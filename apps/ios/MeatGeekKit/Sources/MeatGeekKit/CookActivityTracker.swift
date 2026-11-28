@@ -236,7 +236,13 @@ public final class CookActivityTracker {
         }
         let attributes = CookActivityPresenter.attributes(for: cook)
         let state = content(Tracked(activityID: "", cook: cook))
-        return try? activities.start(attributes, state)
+        if let channel = cook.liveActivityChannelId,
+           let id = try? activities.start(attributes, state, channel: channel) {
+            return id
+        }
+        // No channel, or the system refused one (a build without the
+        // broadcast capability): a local activity, as before #250.
+        return try? activities.start(attributes, state, channel: nil)
     }
 
     private func content(_ tracked: Tracked) -> CookActivityContentState {

@@ -24,7 +24,9 @@ import { createNoopMeter } from '@opentelemetry/api';
 import { ERROR_CODES, type Cook } from '@meatgeekv2/api-interfaces';
 import type { OpenAPIV3 } from 'openapi-types';
 
+import { endCookActivity } from '../functions/cooks/cook-activity';
 import { DEVICE_NOT_OWNED } from '../functions/cooks/device-ownership';
+import { at, COOK, Harness, OWNER } from '../functions/cooks/targets-harness.testing';
 import { broadcastTemperatureHandler } from '../functions/signalr/broadcast-temperature';
 import {
   buildCookEnvelope,
@@ -577,5 +579,50 @@ describe('#244: the push-token routes answer with the shapes the spec names', ()
     expect(compile(schemaAt('PushToken'))({ id: token.toUpperCase(), registeredAt: '2026-11-27T10:00:00.000Z' })).toBe(
       false
     );
+  });
+});
+
+describe('#250: the lock-screen activity pushes carry the spec content state', () => {
+  function contentStates(sent: ReadonlyArray<{ path?: string; body: string }>): unknown[] {
+    return sent
+      .filter(r => r.path?.startsWith('/4/broadcasts/'))
+      .map(r => (JSON.parse(r.body) as { aps: { 'content-state': unknown } }).aps['content-state']);
+  }
+
+  it('each update and the end the server sends validate as CookActivityContentState', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225, probe1: 203 });
+    await h.send({ n: 1, grillTemp: 224, probe1Temp: 202 });
+    await h.send({ n: 2, grillTemp: 224, probe1Temp: 204 });
+    await h.send({ n: 3, grillTemp: 225, probe1Temp: 205 });
+    const stored = await h.repository.getStoredCook(OWNER, COOK);
+    await endCookActivity(
+      { ...stored!, status: 'completed', endTime: at(4) },
+      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
+    );
+
+    const states = contentStates(h.lockScreen.sent);
+    expect(states.length).toBeGreaterThanOrEqual(3);
+    const validate = compile(schemaAt('CookActivityContentState'));
+    for (const state of states) {
+      expectValid(validate, state);
+    }
+    expect(states[states.length - 1]).toMatchObject({ ended: true });
+  });
+
+  it('the cook carries its broadcast channel as the spec describes', async () => {
+    const h = new Harness();
+    h.startCook({});
+    await h.send({ n: 1, grillTemp: 224 });
+
+    const withChannel = await h.cook();
+    expect(withChannel.liveActivityChannelId).toBe('channel-1');
+    expectValid(compile(schemaAt('Cook')), withChannel);
+  });
+
+  it('rejects a content state that does not match (the validation is not vacuous)', () => {
+    const validate = compile(schemaAt('CookActivityContentState'));
+    expect(validate({ temperatureUnit: 'fahrenheit', grillTemp: '224' })).toBe(false);
+    expect(validate({ temperatureUnit: 'fahrenheit', extra: true })).toBe(false);
   });
 });

@@ -95,6 +95,21 @@ export interface StartCookDeps {
   getDeviceOwnership(userId: string, deviceId: string): Promise<DeviceOwnership>;
   /** HAR-66: bring the device twin in line with Cosmos after the write. */
   syncDeviceTwin: SyncDeviceTwin;
+  /** #250: creates the cook's lock-screen broadcast channel, so the app can
+   *  start its activity subscribed to it. Absent, or answering undefined: the
+   *  cook starts without one, and its first reading creates it. */
+  createActivityChannel?: () => Promise<string | undefined>;
+}
+
+/** #250: the APNs channel, or undefined on any failure (missing settings included). */
+async function createActivityChannel(): Promise<string | undefined> {
+  try {
+    const { getSharedApnsClient } =
+      require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client');
+    return await getSharedApnsClient().createChannel();
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -121,6 +136,7 @@ const defaultDeps: StartCookDeps = {
   getRepository: resolveCooksRepository,
   getDeviceOwnership,
   syncDeviceTwin,
+  createActivityChannel,
 };
 
 /**
@@ -248,6 +264,17 @@ export async function startCookHandler(
     };
     if (body.weight !== undefined) {
       newCook.weight = body.weight;
+    }
+    if (deps.createActivityChannel) {
+      let channelId: string | undefined;
+      try {
+        channelId = await deps.createActivityChannel();
+      } catch {
+        channelId = undefined;
+      }
+      if (channelId !== undefined) {
+        newCook.liveActivityChannelId = channelId;
+      }
     }
 
     // Persist BEFORE emitting. The durable write is the event of record; the

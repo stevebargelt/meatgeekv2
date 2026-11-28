@@ -152,6 +152,9 @@ class Harness {
           host: 'api.sandbox.push.apple.com',
           bundleId: 'com.meatgeek.ios',
         }),
+      getActivityChannels: () => {
+        throw new Error('no lock screen in these tests');
+      },
       temperatureUnitOf: async () => 'fahrenheit',
       now: () => this.now,
       meter: noopMeter,

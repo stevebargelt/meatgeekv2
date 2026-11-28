@@ -370,8 +370,11 @@ public protocol LiveActivities: AnyObject {
     /// The activities showing now, including any from an earlier launch.
     func running() -> [RunningCookActivity]
     /// Shows a new activity; returns its id. Throws when the system refuses,
-    /// as it does when Live Activities are off in Settings.
-    func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState) throws -> String
+    /// as it does when Live Activities are off in Settings. With a channel
+    /// (the cook's `liveActivityChannelId`, #250) the activity subscribes to
+    /// that APNs broadcast channel, so the server's updates and end reach it
+    /// with the app closed.
+    func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState, channel: String?) throws -> String
     func update(_ id: String, _ state: CookActivityContentState)
     /// What the activity with this id shows now; nil when none is showing.
     func state(_ id: String) -> CookActivityContentState?
@@ -395,7 +398,7 @@ public final class StubLiveActivities: LiveActivities {
         activities.map { RunningCookActivity(id: $0.key, cookID: $0.value.attributes.cookId) }
     }
 
-    public func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState) throws -> String {
+    public func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState, channel: String?) throws -> String {
         next += 1
         let id = "stub-activity-\(next)"
         activities[id] = (attributes, state)

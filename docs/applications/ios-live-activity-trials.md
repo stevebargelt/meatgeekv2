@@ -174,3 +174,12 @@ channel, and no per-activity token is needed).
 | T3 or T4 shows no fresh activity, or one that never takes an update | The restart cannot be built in that state. #250 to #253 wait for the owner's decision ([#249](https://github.com/stevebargelt/meatgeekv2/issues/249)): an 8-hour limit is not shipped quietly. The lock screen then shows "Open MeatGeek to resume" when the activity ends. |
 | T5: `200` for an ended activity's token | APNs does not say an activity has ended: the server must forget the token itself when it ends the activity, and a token per activity cannot detect a phone-side dismissal from Apple's answers. That weighs towards channels. |
 | T5: `410 Unregistered` or `400 BadDeviceToken` | The server can delete a dead activity token on Apple's answer, as it already does for alert tokens. |
+
+## What was chosen
+
+The owner ran the trials on 2026-11-28 on iOS 27.2.1 ([#249](https://github.com/stevebargelt/meatgeekv2/issues/249)).
+Every start, end and fresh start worked, in the background and swiped away;
+T4's fresh update token was not shown to arrive before the app opened, and T5
+answered `200`. So updates go through **broadcast channels**, one per cook
+(#250). How the server uses them: [data flow, §7](../architecture/data-flow.md#7-lock-screen-kept-current-250).
+
