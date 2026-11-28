@@ -2,7 +2,7 @@ import type { InvocationContext, RetryOptions } from '@azure/functions';
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 import { metrics, type Meter } from '@opentelemetry/api';
 
-import type { ApnsClient } from '../../shared/apns/apns-client';
+import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client';
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
 import {
   getCooksRepository,
@@ -26,6 +26,7 @@ import {
   type AlertOutcome,
   type TemperatureUnit,
 } from './target-alerts';
+import { updateCookActivity } from './cook-activity';
 import { applyReadings, nonEmpty, type TargetState } from './target-rule';
 
 /**
@@ -52,6 +53,13 @@ import { applyReadings, nonEmpty, type TargetState } from './target-rule';
  * stored cook, not from what this batch changed, so a reach whose alert did
  * not go out is sent again by the retry or by the cook's next batch. A cook
  * that is not running (stopped before a late reading arrived) sends nothing.
+ *
+ * LOCK SCREEN (#250). After the alerts, the cook's lock-screen activity is
+ * sent its update through the cook's broadcast channel (./cook-activity.ts):
+ * about once a minute at low priority, at once at high priority when a probe
+ * has reached its target since the last update. It runs after the alerts, so
+ * it never delays one, and a failure in it never throws: it costs that
+ * update, which is due again with the next batch, never a retry of the batch.
  *
  * FAILURES. An owner read or a cook write that fails, or an alert Apple gave
  * no answer for (a network failure, a 5xx, a 429), makes the invocation
@@ -91,6 +99,9 @@ export interface RecordTargetsReachedDeps {
   getPushTokens(): Pick<PushTokensRepository, 'listTokens' | 'remove'>;
   /** The APNs client. Throws when its settings are missing. */
   getApns(): Pick<ApnsClient, 'send'>;
+  /** The lock-screen activity's broadcast channels (#250). Throws when the
+   *  APNs settings are missing. */
+  getActivityChannels(): ActivityChannels;
   /** The unit the cook's device shows temperatures in. */
   temperatureUnitOf(userId: string, deviceId: string): Promise<TemperatureUnit>;
   /** When an alert is sent: the late-reading wording and the accept-lag metric. */
@@ -103,6 +114,7 @@ export const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
   getRepository: getCooksRepository,
   getPushTokens: getPushTokensRepository,
   getApns: getSharedApnsClient,
+  getActivityChannels: getSharedApnsClient,
   temperatureUnitOf: async (userId, deviceId) => {
     const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
     if (ownership.status !== 'owned') {
@@ -156,6 +168,37 @@ const NO_ALERTS: CookAlerts = {
   deadTokens: 0,
   unconfigured: 0,
 };
+
+/** The cook's newest reading in the group. */
+function newest(readings: readonly TemperatureReading[]): TemperatureReading | undefined {
+  return readings.reduce<TemperatureReading | undefined>(
+    (latest, r) => (latest === undefined || r.timestamp > latest.timestamp ? r : latest),
+    undefined
+  );
+}
+
+/** Sends the cook's lock-screen activity update when one is due. Never throws. */
+async function updateActivity(
+  group: CookReadings,
+  cook: StoredCookDocument,
+  repository: CooksRepository,
+  deps: RecordTargetsReachedDeps
+): Promise<number> {
+  try {
+    const unit = await deps.temperatureUnitOf(group.userId, group.deviceId);
+    const outcome = await updateCookActivity(cook, newest(group.readings), unit, {
+      getChannels: () => deps.getActivityChannels(),
+      now: () => deps.now(),
+    });
+    if (outcome.write) {
+      const write = outcome.write;
+      await repository.updateActiveCook(group.userId, group.cookId, () => write);
+    }
+    return outcome.sent === undefined ? 0 : 1;
+  } catch {
+    return 0;
+  }
+}
 
 /**
  * Sends the cook's due alerts and records the ones every phone answered.
@@ -290,9 +333,13 @@ export async function recordTargetsReachedHandler(
           result.outcome !== 'notActive' && result.stored.deviceId === group.deviceId
             ? await alertCook(group, result.stored, repository, deps)
             : NO_ALERTS;
-        return { outcome: result.outcome, alerts };
+        const activityUpdates =
+          result.outcome !== 'notActive' && result.stored.deviceId === group.deviceId
+            ? await updateActivity(group, result.stored, repository, deps)
+            : 0;
+        return { outcome: result.outcome, alerts, activityUpdates };
       } catch {
-        return { outcome: 'failed' as const, alerts: NO_ALERTS };
+        return { outcome: 'failed' as const, alerts: NO_ALERTS, activityUpdates: 0 };
       }
     })
   );
@@ -307,7 +354,8 @@ export async function recordTargetsReachedHandler(
       ` skipped=${skipped} unowned=${unowned} lookupFailed=${failedLookups}` +
       ` alertsAccepted=${sum('accepted')} alertsUnanswered=${unanswered}` +
       ` alertsRefused=${sum('refused')} deadTokens=${sum('deadTokens')}` +
-      ` alertsUnconfigured=${sum('unconfigured')}`
+      ` alertsUnconfigured=${sum('unconfigured')}` +
+      ` activityUpdates=${outcomes.reduce((total, o) => total + o.activityUpdates, 0)}`
   );
   if (failedCooks > 0 || failedLookups > 0 || unanswered > 0) {
     throw new TargetsNotRecordedError(failedCooks, failedLookups, unanswered);

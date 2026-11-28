@@ -64,6 +64,12 @@ export interface Cook {
   targetTemps?: TargetTemperatures;
   /** Which channels have reached their target, and when. Set by the server. */
   targetsReached?: TargetsReached;
+  /**
+   * The APNs broadcast channel the cook's lock-screen activities subscribe to
+   * (#250). Set by the server with the running cook's first reading; after the
+   * cook ends the channel is deleted, and the id names nothing.
+   */
+  liveActivityChannelId?: string;
   actualDuration?: number; // hours
   maxTemps?: TargetTemperatures;
   notes?: string;

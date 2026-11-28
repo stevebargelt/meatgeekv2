@@ -17,6 +17,8 @@ import { CooksRepository, getCooksRepository } from '../../shared/cosmos/cooks-r
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
+import { getSharedApnsClient } from '../../shared/apns/shared-client';
+import { endCookActivity } from './cook-activity';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 
@@ -45,6 +47,11 @@ import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-ste
  * failed sync. A sync failure leaves the cook completed and answers 503
  * DEVICE_TWIN_UPDATE_FAILED; `cook_stopped` is emitted exactly as before.
  *
+ * #250: when this call made the transition, the cook's lock-screen activity
+ * is sent its end ("Cook ended", dismissed 15 minutes later) through the cook's
+ * broadcast channel, which is then deleted (./cook-activity.ts). A failure
+ * there never fails the stop.
+ *
  * Sanitization (MG-51 discipline): a dependency error can carry the account host,
  * the database/container name, or token fragments. None of it reaches a response
  * body or a log line — failures collapse to a fixed error class and the RU charge
@@ -71,6 +78,17 @@ export interface StopCookDeps {
   getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
   /** HAR-66: bring the device twin in line with Cosmos after the write. */
   syncDeviceTwin: SyncDeviceTwin;
+  /** #250: ends the stopped cook's lock-screen activity on every phone. Absent:
+   *  nothing is ended. Its failure never fails the stop. */
+  endActivity?: (userId: string, cookId: string) => Promise<void>;
+}
+
+/** #250: "Cook ended" to the cook's broadcast channel, then the channel is deleted. */
+async function endActivity(userId: string, cookId: string): Promise<void> {
+  const cook = await getCooksRepository().getStoredCook(userId, cookId);
+  if (cook) {
+    await endCookActivity(cook, { getChannels: getSharedApnsClient, now: () => new Date() });
+  }
 }
 
 const defaultDeps: StopCookDeps = {
@@ -78,6 +96,7 @@ const defaultDeps: StopCookDeps = {
   getRepository: getCooksRepository,
   getDeviceOwnership,
   syncDeviceTwin,
+  endActivity,
 };
 
 function jsonResponse(
@@ -218,6 +237,16 @@ export async function stopCookHandler(
       arguments: [buildCookEnvelope(COOK_STOPPED, stopped, correlationId)],
     };
     context.extraOutputs.set(signalROutput, [message]);
+
+    // #250: the lock screen shows "Cook ended" at once. Best effort: a failure
+    // leaves the activity to go stale on its own, never fails the stop.
+    if (deps.endActivity) {
+      try {
+        await deps.endActivity(userId, stopped.id);
+      } catch {
+        context.warn('stopCook: lock-screen activity not ended');
+      }
+    }
   }
 
   // HAR-66: the twin follows Cosmos. Runs on every successful stop, transitioned

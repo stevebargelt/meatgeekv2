@@ -236,7 +236,7 @@ public final class CookActivityTracker {
         }
         let attributes = CookActivityPresenter.attributes(for: cook)
         let state = content(Tracked(activityID: "", cook: cook))
-        return try? activities.start(attributes, state)
+        return try? activities.start(attributes, state, channel: cook.liveActivityChannelId)
     }
 
     private func content(_ tracked: Tracked) -> CookActivityContentState {

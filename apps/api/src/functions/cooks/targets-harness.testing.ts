@@ -83,9 +83,35 @@ export class FakeApnsTransport implements ApnsTransport {
   /** Runs as each push is answered (to move the clock, for instance). */
   onSend?: (request: ApnsRequest) => void;
 
+  /** #250: Apple's answer to a broadcast (a lock-screen activity push); 200 unless set. */
+  broadcastAnswer: FakeAnswer = { status: 200 };
+  /** #250: whether Apple creates a broadcast channel when asked. */
+  createsChannels = true;
+  private channels = 0;
+
   async send(request: ApnsRequest): Promise<ApnsResponse> {
     this.sent.push(request);
     this.onSend?.(request);
+    if (request.path?.endsWith('/channels')) {
+      if (request.method === 'DELETE') {
+        return { status: 204, body: '' };
+      }
+      if (!this.createsChannels) {
+        return { status: 500, body: '' };
+      }
+      this.channels += 1;
+      return { status: 201, channelId: `channel-${this.channels}`, body: '' };
+    }
+    if (request.path?.startsWith('/4/broadcasts/')) {
+      const answer = this.broadcastAnswer;
+      if (answer === 'no-answer') {
+        throw new Error('connect ECONNRESET');
+      }
+      return {
+        status: answer.status,
+        body: answer.reason ? JSON.stringify({ reason: answer.reason }) : '',
+      };
+    }
     const answer = this.answers.get(request.deviceToken) ?? { status: 200 };
     if (answer === 'no-answer') {
       throw new Error(`connect ECONNRESET ${request.deviceToken}`);
@@ -144,6 +170,8 @@ export class Harness {
   now = new Date(at(0));
   readonly pushTokens = new PushTokensRepository(this.usersContainer.asContainer(), () => this.now);
   readonly apple = new FakeApnsTransport();
+  /** #250: Apple as the lock-screen activity's broadcast channels see it. */
+  readonly lockScreen = new FakeApnsTransport();
   readonly meter = new RecordingMeter();
   unit: TemperatureUnit = 'fahrenheit';
   readonly deps: RecordTargetsReachedDeps = {
@@ -153,6 +181,13 @@ export class Harness {
     getApns: () =>
       new ApnsClient({
         transport: this.apple,
+        tokens: { get: async () => 'provider.jwt.token' },
+        host: 'api.sandbox.push.apple.com',
+        bundleId: 'com.meatgeek.ios',
+      }),
+    getActivityChannels: () =>
+      new ApnsClient({
+        transport: this.lockScreen,
         tokens: { get: async () => 'provider.jwt.token' },
         host: 'api.sandbox.push.apple.com',
         bundleId: 'com.meatgeek.ios',

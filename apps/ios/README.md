@@ -586,9 +586,15 @@ marks are unit tested.
 
 A cook started in the app shows on the lock screen as a Live Activity, kept
 current while the app runs, and ends when the cook stops (#271), with reached
-marks, the Dynamic Island and the stale and ended states (#272). Nothing here
-uses push, so it works in the simulator; starting and updating by push are
-later issues of #237.
+marks, the Dynamic Island and the stale and ended states (#272). With the
+app closed the server keeps it current (#250): a cook carries
+`liveActivityChannelId`, the APNs broadcast channel the server made for it,
+and the activity is started subscribed to that channel (`pushType:
+.channel`), so the server's once-a-minute updates, the update at once on a
+reached target, and the end reach it. A cook with no channel gets a local
+activity, which only the running app updates. See
+[data flow, §7](../../docs/architecture/data-flow.md#7-lock-screen-kept-current-250).
+Starting an activity by push is #251.
 
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
   content state (the latest reading's grill and probes in °F, the cook's

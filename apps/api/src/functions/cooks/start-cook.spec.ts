@@ -254,6 +254,42 @@ describe('startCookHandler', () => {
     expect(envelope.payload.id).toBe(persisted.id);
   });
 
+  describe('#250: the lock-screen broadcast channel', () => {
+    it('a new cook carries the channel its activities subscribe to', async () => {
+      const { ctx } = mockContext();
+      const { deps, writes } = authedDeps();
+
+      const res = await startCookHandler(mockRequest(validBody), ctx, {
+        ...deps,
+        createActivityChannel: async () => 'channel-abc',
+      });
+
+      expect(res.status).toBe(201);
+      expect(writes[0].liveActivityChannelId).toBe('channel-abc');
+      expect((res.jsonBody as Cook).liveActivityChannelId).toBe('channel-abc');
+    });
+
+    it('a channel Apple did not create, or a failure, never fails the start', async () => {
+      for (const createActivityChannel of [
+        async () => undefined,
+        async () => {
+          throw new Error('apns_unreachable');
+        },
+      ]) {
+        const { ctx } = mockContext();
+        const { deps, writes } = authedDeps();
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          createActivityChannel,
+        });
+
+        expect(res.status).toBe(201);
+        expect(writes[0]).not.toHaveProperty('liveActivityChannelId');
+      }
+    });
+  });
+
   it('never persists or returns the retired user-1 tenant', async () => {
     const { ctx, messages } = mockContext();
     const { deps, writes } = authedDeps();

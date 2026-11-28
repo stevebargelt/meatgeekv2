@@ -38,6 +38,7 @@ const COOK_FIELDS = [
   'weight',
   'targetTemps',
   'targetsReached',
+  'liveActivityChannelId',
   'actualDuration',
   'maxTemps',
   'notes',
@@ -65,6 +66,10 @@ export interface StoredCookDocument extends Cook {
   targetsPending?: TargetsPending;
   targetsSeen?: TargetsPending;
   targetsAlerted?: TargetsAlerted;
+  /** #250: when the lock-screen activity's last update was accepted by Apple. */
+  activityUpdatedAt?: string;
+  /** #250: the content state of that update, so the end carries the last temperatures. */
+  activityState?: Record<string, unknown>;
 }
 
 /** What {@link CooksRepository.updateActiveCook} did. */
@@ -353,6 +358,15 @@ export class CooksRepository {
    * stopCook replaces the whole document and must not drop stored fields it does
    * not model; public methods map it through {@link toCook} before returning.
    */
+  /** #250: the cook as stored, with the stored-only fields. Internal callers
+   *  only (the lock-screen activity's end); never returned to a caller. */
+  async getStoredCook(userId: string, id: string): Promise<StoredCookDocument | undefined> {
+    const { document } = await this.readCookWithEtag(userId, id);
+    return document === undefined || isLockDocument(document)
+      ? undefined
+      : (document as StoredCookDocument);
+  }
+
   private readCookWithEtag(userId: string, id: string) {
     return this.readDocument<StoredCook>(userId, id);
   }

@@ -288,8 +288,9 @@ describe('recordTargetsReachedHandler', () => {
     });
 
     expect(lookups).toEqual([DEVICE]);
-    // The rule's read, then the alert's record of the reach.
-    expect(h.container.reads.map(r => r.id)).toEqual([COOK, COOK]);
+    // The rule's read, the alert's record of the reach, then the lock-screen
+    // activity's record of its update (#250).
+    expect(h.container.reads.map(r => r.id)).toEqual([COOK, COOK, COOK]);
     expect(h.usersContainer.calls.map(c => [c.operation, c.id])).toEqual([
       ['read', `push-tokens:${OWNER}`],
     ]);
@@ -299,6 +300,8 @@ describe('recordTargetsReachedHandler', () => {
   it('writes the cook only when its state changes', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
+    // No lock-screen channel, so only the rule and the alerts write (#250).
+    h.lockScreen.createsChannels = false;
 
     await h.send({ n: 1, probe1Temp: 150 }, { n: 2, probe1Temp: 160 });
     expect(h.container.replaces).toHaveLength(0);
@@ -332,7 +335,8 @@ describe('recordTargetsReachedHandler', () => {
     const logs = (context as unknown as { logs: string[] }).logs;
     expect(logs).toEqual([
       'recordTargetsReached cooks=1 updated=1 notActive=0 failed=0 untagged=1 skipped=0 unowned=0 lookupFailed=0' +
-        ' alertsAccepted=0 alertsUnanswered=0 alertsRefused=0 deadTokens=0 alertsUnconfigured=0',
+        ' alertsAccepted=0 alertsUnanswered=0 alertsRefused=0 deadTokens=0 alertsUnconfigured=0' +
+        ' activityUpdates=1',
     ]);
     expect(logs.join('\n')).not.toMatch(/smoker|owner|cook-1/);
   });

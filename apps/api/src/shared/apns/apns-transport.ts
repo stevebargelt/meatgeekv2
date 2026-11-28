@@ -11,6 +11,11 @@ export interface ApnsRequest {
   /** `https://api.sandbox.push.apple.com`: scheme and host, no path. */
   readonly authority: string;
   readonly deviceToken: string;
+  /** #250: the path, when not `/3/device/<deviceToken>` (a broadcast, or a
+   *  channel's management). */
+  readonly path?: string;
+  /** `POST` unless set (`DELETE` removes a broadcast channel). */
+  readonly method?: 'POST' | 'DELETE';
   /** Includes `authorization: bearer <provider token>`. */
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
@@ -20,6 +25,8 @@ export interface ApnsResponse {
   readonly status: number;
   /** Apple's `apns-id` response header, when present. */
   readonly apnsId?: string;
+  /** Apple's `apns-channel-id` response header: a created broadcast channel (#250). */
+  readonly channelId?: string;
   /** Apple's JSON body: a `reason` on a refusal, empty on 200. */
   readonly body: string;
 }
@@ -51,17 +58,20 @@ export class Http2ApnsTransport implements ApnsTransport {
       session.setTimeout(REQUEST_TIMEOUT_MS, fail);
 
       const stream = session.request({
-        ':method': 'POST',
-        ':path': `/3/device/${request.deviceToken}`,
+        ':method': request.method ?? 'POST',
+        ':path': request.path ?? `/3/device/${request.deviceToken}`,
         ...request.headers,
       });
       let status = 0;
       let apnsId: string | undefined;
+      let channelId: string | undefined;
       const chunks: Buffer[] = [];
       stream.on('response', (headers) => {
         status = Number(headers[':status']);
         const id = headers['apns-id'];
         apnsId = typeof id === 'string' ? id : undefined;
+        const channel = headers['apns-channel-id'];
+        channelId = typeof channel === 'string' ? channel : undefined;
       });
       stream.on('data', (chunk: Buffer) => chunks.push(chunk));
       stream.on('error', fail);
@@ -75,6 +85,7 @@ export class Http2ApnsTransport implements ApnsTransport {
         resolve({
           status,
           ...(apnsId ? { apnsId } : {}),
+          ...(channelId ? { channelId } : {}),
           body: Buffer.concat(chunks).toString('utf8'),
         });
       });

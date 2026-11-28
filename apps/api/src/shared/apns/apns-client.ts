@@ -31,6 +31,24 @@ export interface ApnsClientOptions {
   readonly bundleId: string;
 }
 
+/** #250: a Live Activity update or end sent to every activity subscribed to a broadcast channel. */
+export interface BroadcastRequest {
+  readonly channelId: string;
+  readonly payload: unknown;
+  readonly priority: 5 | 10;
+}
+
+/**
+ * The broadcast channel management host for a push host: the sandbox's for
+ * `api.sandbox.push.apple.com`, production's otherwise (Apple's "Sending
+ * channel management requests to APNs").
+ */
+export function channelManagementAuthority(host: string): string {
+  return host.includes('sandbox')
+    ? 'https://api-manage-broadcast.sandbox.push.apple.com:2195'
+    : 'https://api-manage-broadcast.push.apple.com:2196';
+}
+
 export class ApnsClient {
   constructor(private readonly options: ApnsClientOptions) {}
 
@@ -56,7 +74,66 @@ export class ApnsClient {
       ...(response.apnsId ? { apnsId: response.apnsId } : {}),
     };
   }
+
+  /**
+   * #250: creates a broadcast channel for Live Activity pushes, with no
+   * message storage (a missed update is replaced by the next one). Answers the
+   * channel id, or undefined when Apple did not create one.
+   */
+  async createChannel(): Promise<string | undefined> {
+    const token = await this.options.tokens.get();
+    const response = await this.options.transport.send({
+      authority: channelManagementAuthority(this.options.host),
+      deviceToken: '',
+      path: `/1/apps/${this.options.bundleId}/channels`,
+      headers: { authorization: `bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ 'message-storage-policy': 0, 'push-type': 'LiveActivity' }),
+    });
+    return response.status === 201 || response.status === 200 ? response.channelId : undefined;
+  }
+
+  /** #250: deletes a broadcast channel. True when Apple deleted it or no longer has it. */
+  async deleteChannel(channelId: string): Promise<boolean> {
+    const token = await this.options.tokens.get();
+    const response = await this.options.transport.send({
+      authority: channelManagementAuthority(this.options.host),
+      deviceToken: '',
+      path: `/1/apps/${this.options.bundleId}/channels`,
+      method: 'DELETE',
+      headers: { authorization: `bearer ${token}`, 'apns-channel-id': channelId },
+      body: '',
+    });
+    return response.status === 204 || response.status === 200 || response.status === 404;
+  }
+
+  /** #250: sends a Live Activity push to every activity subscribed to the channel. */
+  async broadcast(push: BroadcastRequest): Promise<PushResult> {
+    const token = await this.options.tokens.get();
+    const response = await this.options.transport.send({
+      authority: `https://${this.options.host}`,
+      deviceToken: '',
+      path: `/4/broadcasts/apps/${this.options.bundleId}`,
+      headers: {
+        authorization: `bearer ${token}`,
+        'apns-channel-id': push.channelId,
+        'apns-push-type': 'liveactivity',
+        'apns-priority': String(push.priority),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(push.payload),
+    });
+    const reason = parseReason(response.body);
+    return {
+      accepted: response.status === 200,
+      status: response.status,
+      ...(reason ? { reason } : {}),
+      ...(response.apnsId ? { apnsId: response.apnsId } : {}),
+    };
+  }
 }
+
+/** The {@link ApnsClient} methods the lock-screen activity uses (#250). */
+export type ActivityChannels = Pick<ApnsClient, 'createChannel' | 'broadcast' | 'deleteChannel'>;
 
 function parseReason(body: string): string | undefined {
   try {

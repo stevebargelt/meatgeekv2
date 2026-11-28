@@ -32,13 +32,17 @@ final class FakeLiveActivities: LiveActivities {
 
     func running() -> [RunningCookActivity] { shown }
 
-    func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState) throws -> String {
+    /// The broadcast channel each started activity subscribed to (#250).
+    private(set) var channels: [String: String?] = [:]
+
+    func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState, channel: String?) throws -> String {
         calls.append(.start(cookID: attributes.cookId))
         if refuses { throw Refused() }
         next += 1
         let id = "activity-\(next)"
         self.attributes[id] = attributes
         states[id] = state
+        channels[id] = channel
         shown.append(.init(id: id, cookID: attributes.cookId))
         return id
     }
@@ -470,6 +474,22 @@ struct CookActivityTrackerTests {
         return stopped
     }
 
+    @Test("#250: a cook with a broadcast channel starts its activity subscribed to it; one without, a local activity")
+    func subscribesToCookChannel() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        var withChannel = Self.active()
+        withChannel.liveActivityChannelId = "channel-abc"
+        h.cooks.apply(withChannel)
+
+        #expect(h.port.channels["activity-1"] == .some("channel-abc"))
+
+        let local = ActivityHarness()
+        await local.open()
+        local.cooks.apply(Self.active())
+        #expect(local.port.channels["activity-1"] == .some(nil))
+    }
+
     @Test("starting a cook starts its activity with the cook's name, start and targets")
     func startsWithCook() async throws {
         let h = ActivityHarness()
@@ -793,7 +813,7 @@ struct StubLiveActivitiesTests {
     func stub() throws {
         let stub = StubLiveActivities()
         let attributes = CookActivityAttributes(cookId: "cook-1", cookName: "Brisket", startTime: "2026-11-22T18:00:00.000Z")
-        let id = try stub.start(attributes, .init(temperatureUnit: .fahrenheit))
+        let id = try stub.start(attributes, .init(temperatureUnit: .fahrenheit), channel: nil)
         #expect(stub.running() == [.init(id: id, cookID: "cook-1")])
         stub.update(id, .init(grillTemp: 224, temperatureUnit: .fahrenheit))
         #expect(stub.activities[id]?.state.grillTemp == 224)
