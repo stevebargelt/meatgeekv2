@@ -746,7 +746,9 @@ apply publishes `LIVE_ACTIVITY_RESTART_AFTER_MINUTES` on the Function App).
    old one shows "Open MeatGeek to resume" below it. The Function App's log
    shows `activity-restart: due=1 restarted=1`. Keep it locked 2 more
    minutes: the fresh one updates. Then open the app: no second activity is
-   started.
+   started, and the fresh one stays. Do this step once more with the app left
+   in the background (home gesture, not swiped away) before the restart: on
+   opening it, the fresh activity still stays and keeps updating.
 5. **The cook ending.** Lock the phone and stop the cook on the web. The
    activity shows "Cook ended" with the last temperatures at once, and leaves
    the lock screen about 15 minutes later.
