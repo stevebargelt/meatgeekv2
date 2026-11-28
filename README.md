@@ -137,15 +137,16 @@ nx serve device-controller          # Calls: make dev (mock sensors)
 cd apps/device-controller
 make build                          # Local build
 make dev                            # Development server
-make deploy-to-pi PI_HOST=pi@192.168.1.100  # Deploy to Pi
 ```
+
+To get a build onto a Raspberry Pi, follow the [device runbook](docs/devices/runbook.md)
+(`apps/data-pusher/deploy/onboard-pi.sh`, or `make deploy-to-pi PI_HOST=pi@<lan ip>` in `apps/data-pusher`).
 
 ## 📖 Documentation
 
 Comprehensive documentation is available in the `/docs` directory:
 
-- **[Architecture site](https://stevebargelt.github.io/meatgeekv2/)** - The interactive LikeC4 model, published from `docs/architecture/likec4/` on every merge to `main`
-- **[Architecture diagrams](docs/architecture/diagrams.md)** - Generated from the model and rendered on GitHub
+- **[Architecture site](https://stevebargelt.github.io/meatgeekv2/)** - The architecture diagrams: the interactive LikeC4 model, published from the `.c4` files in [`docs/architecture/likec4/`](docs/architecture/likec4/) on every merge to `main`
 - **[Architecture model](docs/architecture/likec4/README.md)** - How to preview the site locally and add an element, a view or a flow
 - **[System Overview](docs/architecture/system-overview.md)** - Architecture and design decisions
 - **[Local Setup](docs/development/local-setup.md)** - Development environment setup
