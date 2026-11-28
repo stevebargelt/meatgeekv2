@@ -16,7 +16,10 @@ import { readConnections } from './device-connection';
  * stays connected while it runs, and `lastActivityTime` lags by minutes, so a
  * stale time on a connected twin is not evidence. A short drop (under
  * {@link SILENT_AFTER_MS}) is a network blip the device reconnects from; its
- * queue sends the readings it buffered.
+ * queue sends the readings it buffered. That holds only while `lastActivityAt`
+ * is fresh when the drop starts: if `lastActivityTime` lags 10 minutes or more
+ * during steady telemetry, a short drop a run catches counts as silent at once
+ * (docs/monitoring/observability.md, `device-silent-during-cook`).
  *
  * Every {@link DEVICE_SILENCE_SCHEDULE} this lists the active cooks' devices
  * (one cross-partition query), reads each device's twin once, and logs one line

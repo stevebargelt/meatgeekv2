@@ -498,7 +498,8 @@ run "no_heartbeat_metric_alert" {
 # (apps/api/src/functions/devices/device-silence.ts) logs one line of counts
 # every 5 minutes to FunctionAppLogs; this rule fires when a line in the window
 # says silent= above 0. The marker and the field name are a contract with that
-# file: the API spec pins the line's format.
+# file: apps/api/src/functions/devices/device-silence.spec.ts pins the line's
+# format.
 run "device_silent_during_cook_log_alert" {
   command = plan
 

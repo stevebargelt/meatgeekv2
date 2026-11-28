@@ -78,7 +78,10 @@ describe('checkDeviceSilence', () => {
         connectionState: 'Disconnected',
         lastActivityTime: minutesAgo(2),
       })
-      // Off between cooks: silent for days, but holds no active cook, so never read.
+      // Off between cooks: silent for days, but holds no active cook, so the
+      // listing never returns it. That the listing returns only `active` cooks is
+      // proven in shared/cosmos/active-cook-devices.spec.ts; this proves the
+      // check reads only what the listing returns.
       .addDevice('pi-off')
       .setConnection('pi-off', {
         connectionState: 'Disconnected',
