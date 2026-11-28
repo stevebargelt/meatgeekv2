@@ -262,3 +262,9 @@ apns_key_signer_enabled = true
 # GitHub secrets as TF_VAR_apns_key_id and TF_VAR_apns_team_id.
 apns_bundle_id = "com.meatgeek.ios"
 apns_host      = "api.sandbox.push.apple.com"
+
+# #252, dev only: restart each lock-screen activity this many minutes after it
+# started instead of 7.5 hours, to watch a restart on a real iPhone
+# (apps/ios/README.md, "Checking the lock screen on a real iPhone"). 0 keeps
+# 7.5 hours and publishes no setting. Set it back to 0 after the check.
+live_activity_restart_after_minutes = 0

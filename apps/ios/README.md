@@ -600,7 +600,10 @@ closed (#251): the app registers its push-to-start token with its push token
 the activity by push. Each time the app opens, `CookActivityTracker` starts
 one for any running cook that has none here, never a duplicate; signing out
 takes them all off the lock screen (`signedOut()`). See the same section,
-"Which cooks appear, and when".
+"Which cooks appear, and when". A cook longer than 8 hours stays on the lock
+screen (#252): before iOS ends the activity at 8 hours, the server ends it and
+starts a fresh one by push, with a banner that makes no sound ("Still
+cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
   content state (the latest reading's grill and probes in °F, the cook's
@@ -637,7 +640,10 @@ takes them all off the lock screen (`signedOut()`). See the same section,
     (`CookActivityPresenter.dismissalDate`).
   - The compact island's trailing side and the minimal island have their
     own text (`islandTrailing`, `islandMinimal`): `as of 3:42 PM` when
-    stale, `Ended` once ended.
+    stale, `Ended` once ended, `Resume` once replaced.
+  - **Replaced** (#252): an activity the server ended past 7.5 hours
+    (`replaced: true` in its content) shows `Open MeatGeek to resume` with
+    its last temperatures and stops ticking.
 
   The views (`CookActivityLockScreenView` and the `CookActivityIsland*Views`,
   MeatGeekActivity) take only the resulting `CookActivityPresentation`.
@@ -685,6 +691,70 @@ link and the tracker over the fake port, fake hubs and a virtual clock.
 `CookActivityViewTests.swift` (MeatGeekActivityTests) renders the lock-screen
 and every Dynamic Island view, current, stale and ended, from presentation
 values with `ImageRenderer`, on CI's unsigned simulator build.
+
+### A long cook (past 8 hours)
+
+iOS ends a Live Activity 8 hours after it starts. 7.5 hours after a cook's
+activity started, the server's timer (`restartCookActivities`, every minute,
+so it is on time when no readings arrive) ends it and starts a fresh one on
+each of the owner's phones by push, on a new broadcast channel. The fresh
+activity is the same cook, its elapsed time still counted from the cook's
+start, with the last temperatures; its banner, "Still cooking: <name>",
+makes no sound. The steps and the reasons are in
+[data flow, §7](../../docs/architecture/data-flow.md#7-lock-screen-kept-current-250).
+
+What the pitmaster sees when a restart fails: a phone the fresh activity did
+not reach (a dropped push, no push-to-start token yet, Live Activities off)
+keeps the ended one, with the last temperatures and **Open MeatGeek to
+resume**. Opening the app starts a new one: `CookActivityTracker` starts an
+activity for each running cook that has none running here, and an ended one
+does not count. On a phone that did restart, the replaced activity also stays
+below the fresh one until iOS clears it (up to 4 hours). Alerts never go
+through the activity, so a failed restart costs none.
+
+### Checking the lock screen on a real iPhone
+
+Needs everything [Checking alerts on a real iPhone](#checking-alerts-on-a-real-iphone)
+needs, its steps 1 to 3 done (the app built from Xcode, signed in,
+notifications allowed), and Live Activities on (Settings → MeatGeek → Live
+Activities). Open the app once after signing in, so it registers its
+push-to-start token with the server. For step 4, the owner first shortens the
+restart interval on dev: a pull request setting
+`live_activity_restart_after_minutes = 10` in
+`apps/infrastructure/environments/dev.tfvars`, merged and applied (the dev
+apply publishes `LIVE_ACTIVITY_RESTART_AFTER_MINUTES` on the Function App).
+
+1. **A cook started on the web appears.** Swipe the app away and lock the
+   phone. Start a cook on the web (<https://meatgeekv2-web.vercel.app>) on a
+   device that is sending readings, with a probe target above its reading.
+   Within a few seconds a banner "Cook started: <name>" shows with no sound,
+   and the lock screen shows the cook's activity: its name, the elapsed time
+   from the start, the grill and the probe against its target.
+2. **The once-a-minute updates.** Leave the phone locked for 3 minutes. The
+   temperatures change about once a minute, and the activity never shows
+   "as of".
+3. **A target being reached.** On the web, set the probe's target at or below
+   its reading. Within about 30 seconds the probe shows `✓` and the time, and
+   the Time Sensitive alert arrives with it.
+4. **One restart** (with the interval shortened above). 10 minutes after the
+   cook started, a banner "Still cooking: <name>" shows with no sound, and a
+   fresh activity for the same cook appears, its elapsed time still counted
+   from the cook's start (about 10 minutes), with the same temperatures. The
+   old one shows "Open MeatGeek to resume" below it. The Function App's log
+   shows `activity-restart: due=1 restarted=1`. Keep it locked 2 more
+   minutes: the fresh one updates. Then open the app: no second activity is
+   started.
+5. **The cook ending.** Lock the phone and stop the cook on the web. The
+   activity shows "Cook ended" with the last temperatures at once, and leaves
+   the lock screen about 15 minutes later.
+
+Afterwards, the owner sets `live_activity_restart_after_minutes` back to `0`
+(or removes the line) in `dev.tfvars` and merges it, so dev restarts every
+7.5 hours again.
+
+If nothing appears in step 1: check Live Activities are on, that the app was
+opened once since signing in, and the Function App's log line for the start
+(`activityStarts=<n> accepted=<n>`).
 
 ### Test pushes by hand
 
