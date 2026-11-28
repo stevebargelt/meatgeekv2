@@ -71,12 +71,16 @@ enum AppComposition {
         }
         let session = makeSession(bundle: bundle)
         let live = LiveServices(createHub: SignalRLiveHub.factory)
+        let activities = ActivityKitLiveActivities()
+        let notifications = NotificationsModel(port: SystemNotifications.shared, session: session, defaults: .standard)
+        // #251: the push-to-start token goes to the API with the device token.
+        notifications.follow(activityStartTokens: activities.pushToStartTokens)
         return AppServices(
             session: session,
             now: { Date() },
             live: live,
-            notifications: NotificationsModel(port: SystemNotifications.shared, session: session, defaults: .standard),
-            activities: ActivityKitLiveActivities(),
+            notifications: notifications,
+            activities: activities,
             activityLive: live
         )
     }

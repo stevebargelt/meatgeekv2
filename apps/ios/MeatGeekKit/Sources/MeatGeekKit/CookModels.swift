@@ -69,7 +69,12 @@ public final class StartCookModel {
         sent = body
         let output: Operations.StartCook.Output
         do {
-            output = try await cooks.session.perform { api in try await api.startCook(body: .json(body)) }
+            // #251: names this phone, so the server does not start a second
+            // activity here for the cook this phone starts itself.
+            let phone = cooks.notifications?.registeredTokenID
+            output = try await cooks.session.perform { api in
+                try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+            }
         } catch SessionError.sessionEnded {
             return nil
         } catch {

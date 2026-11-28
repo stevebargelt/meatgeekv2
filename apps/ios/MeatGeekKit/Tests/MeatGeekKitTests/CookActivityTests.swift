@@ -17,6 +17,7 @@ final class FakeLiveActivities: LiveActivities {
         case start(cookID: String)
         case update(id: String)
         case end(id: String)
+        case dismiss(id: String)
     }
 
     struct Refused: Error {}
@@ -60,6 +61,11 @@ final class FakeLiveActivities: LiveActivities {
     func end(_ id: String, _ state: CookActivityContentState) {
         calls.append(.end(id: id))
         states[id] = state
+        shown.removeAll { $0.id == id }
+    }
+
+    func dismiss(_ id: String) {
+        calls.append(.dismiss(id: id))
         shown.removeAll { $0.id == id }
     }
 
@@ -415,6 +421,8 @@ final class ActivityHarness {
     let readGate = Box<Gate?>(nil)
     /// How many times `GET /cooks/{id}` was called.
     let reads = Box(0)
+    /// #251: what `GET /cooks?status=active` answers (the running cooks).
+    let running = Box<[Cook]>([])
     private(set) var session: SessionModel!
     private(set) var cooks: CooksModel!
 
@@ -436,6 +444,14 @@ final class ActivityHarness {
                 return .notFound(.init(body: .json(CookFixtures.error(.notFound, "Cook not found"))))
             }
             return .ok(.init(body: .json(cook)))
+        }
+        let running = self.running
+        let list = api.listCooksHandler
+        api.listCooksHandler = { input in
+            if input.query.status == .active && input.query.limit == 100 {
+                return .ok(.init(body: .json(.init(cooks: running.value, limit: 100, hasMore: false))))
+            }
+            return try await list(input)
         }
         if let boxUnit {
             var box = DeviceFixtures.box
@@ -807,6 +823,87 @@ struct CookActivityTrackerTests {
         #expect(!h.tracker.isConnected)
         #expect(h.hubs.hubs.isEmpty)
         #expect(h.negotiations.value == 0)
+    }
+
+    @Test("becoming active again while a check is out runs one more check after it, so what appeared meanwhile is checked")
+    func reconcileAgainWhileOut() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        h.port.shown = [.init(id: "earlier", cookID: "cook-1")]
+        h.apiCook.value = nil
+        let gate = Gate()
+        h.readGate.value = gate
+        h.tracker.setAppActive(true)
+        await gate.waitUntilEntered()
+
+        h.port.shown.append(.init(id: "later", cookID: "cook-2"))
+        h.tracker.setAppActive(false)
+        h.tracker.setAppActive(true)
+        h.tracker.setAppActive(false)
+        h.tracker.setAppActive(true)
+        h.readGate.value = nil
+        gate.open()
+        await until("both ended") { h.port.calls == [.end(id: "earlier"), .end(id: "later")] }
+        await until("the checks finished") { !h.tracker.isReconciling }
+        #expect(h.reads.value == 2)
+    }
+
+    @Test("#251: on becoming active, a running cook started elsewhere with no activity here gets one, subscribed to its channel")
+    func repairStartsMissing() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        var web = Self.active("cook-web")
+        web.liveActivityChannelId = "channel-web"
+        h.running.value = [web]
+        h.tracker.setAppActive(true)
+        await until("started") { h.tracker.trackedCookIDs == ["cook-web"] }
+        #expect(h.port.calls == [.start(cookID: "cook-web")])
+        #expect(h.port.channels["activity-1"] == "channel-web")
+        await until("the check finished") { !h.tracker.isReconciling }
+    }
+
+    @Test("#251: an activity already shown for a running cook (started by push) is never doubled")
+    func repairNeverDoubles() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        let cook = Self.active()
+        h.port.shown = [.init(id: "pushed", cookID: cook.id)]
+        h.apiCook.value = cook
+        h.running.value = [cook]
+        h.tracker.setAppActive(true)
+        await until("the check finished") { h.tracker.trackedCookIDs == ["cook-1"] && !h.tracker.isReconciling }
+        h.tracker.setAppActive(false)
+        h.tracker.setAppActive(true)
+        await until("the second check finished") { h.reads.value == 2 && !h.tracker.isReconciling }
+        #expect(!h.port.calls.contains(.start(cookID: "cook-1")))
+        #expect(h.port.shown.map(\.id) == ["pushed"])
+    }
+
+    @Test("#251: two running cooks on two devices show as two activities")
+    func repairTwoCooks() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        h.running.value = [Self.active("cook-1"), Self.active("cook-2", device: DeviceFixtures.kettle.id)]
+        h.tracker.setAppActive(true)
+        await until("both started") { h.tracker.trackedCookIDs == ["cook-1", "cook-2"] }
+        #expect(h.port.shown.count == 2)
+        await until("the check finished") { !h.tracker.isReconciling }
+    }
+
+    @Test("#251: signing out takes every activity off the lock screen and starts none after")
+    func signedOutDismisses() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        h.cooks.apply(Self.active())
+        h.port.shown.append(.init(id: "earlier", cookID: "cook-9"))
+        h.tracker.signedOut()
+        #expect(h.port.calls.suffix(2) == [.dismiss(id: "activity-1"), .dismiss(id: "earlier")])
+        #expect(h.port.shown.isEmpty)
+        #expect(h.tracker.trackedCookIDs.isEmpty)
+        h.running.value = [Self.active("cook-2")]
+        h.tracker.setAppActive(true)
+        h.cooks.apply(Self.active("cook-3"))
+        #expect(h.port.shown.isEmpty)
     }
 
     @Test("with no live services (UI test mode) the activity starts and ends but opens no connection")

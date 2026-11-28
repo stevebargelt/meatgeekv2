@@ -221,8 +221,26 @@ paths:
         sent, else the invocation id (HAR-75). The same value is the twin's
         and the `cook_started` message's correlation id. The body's
         `requestId` is the invocation id.
+
+        Lock screen (#251). After a 201, the cook's activity is started by
+        push on each of the owner's phones that registered an
+        `activityStartToken`, with a banner that makes no sound ("Cook
+        started: <name>"). The phone named by `X-Push-Token-Id` started the
+        activity itself and is skipped. A failed push never fails the start.
       tags:
         - cooks
+      parameters:
+        - name: X-Push-Token-Id
+          in: header
+          required: false
+          description: |
+            The calling phone's push token id (the SHA-256 of its APNs device
+            token, lowercase hex): that phone gets no push-to-start for this
+            cook, since it started the activity itself. A value that is not
+            64 lowercase hexadecimal characters is ignored, not refused: the
+            start goes ahead and every phone gets one.
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -3290,7 +3308,8 @@ components:
       type: object
       description: |
         Body for POST /users/me/push-tokens: the APNs device token the iOS app
-        was given, in hex. Any other field is rejected with 400
+        was given, in hex, and optionally its push-to-start token. Any other
+        field is rejected with 400
         VALIDATION_ERROR. The token travels only here: it is never returned,
         never in a URL and never logged.
       required:
@@ -3301,6 +3320,13 @@ components:
           type: string
           pattern: ^[0-9a-fA-F]{64,200}$
           description: The APNs device token, as hex. Case does not matter.
+        activityStartToken:
+          type: string
+          pattern: ^[0-9a-fA-F]{64,200}$
+          description: |
+            #251: the phone's ActivityKit push-to-start token, as hex. When a
+            cook starts, the server starts its lock-screen activity on this
+            phone with it. Omitted: the one registered before is kept.
     PushToken:
       type: object
       description: |

@@ -594,7 +594,13 @@ and the activity is started subscribed to that channel (`pushType:
 reached target, and the end reach it. A cook with no channel gets a local
 activity, which only the running app updates. See
 [data flow, §7](../../docs/architecture/data-flow.md#7-lock-screen-kept-current-250).
-Starting an activity by push is #251.
+A cook started elsewhere (the web, another phone) appears too, with the app
+closed (#251): the app registers its push-to-start token with its push token
+(`NotificationsModel.follow(activityStartTokens:)`), and the server starts
+the activity by push. Each time the app opens, `CookActivityTracker` starts
+one for any running cook that has none here, never a duplicate; signing out
+takes them all off the lock screen (`signedOut()`). See the same section,
+"Which cooks appear, and when".
 
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
   content state (the latest reading's grill and probes in °F, the cook's
