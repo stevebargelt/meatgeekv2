@@ -126,12 +126,18 @@ export function activityEndPayload(
   };
 }
 
-/** A probe reach newer than the last update the activity took. The grill is never marked. */
+/**
+ * A probe reach the activity has not been sent yet: one missing from, or
+ * different in, the last accepted update's `targetsReached`. Compared with
+ * what was sent, not by time, because `reachedAt` is the device's reading
+ * time and arrives late, so a time comparison with the server's send time
+ * would miss a fresh reach. The grill is never marked.
+ */
 export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
-  const last = cook.activityUpdatedAt === undefined ? -Infinity : Date.parse(cook.activityUpdatedAt);
+  const sent = (cook.activityState as CookActivityContentState | undefined)?.targetsReached;
   return PROBES.some(probe => {
     const at = cook.targetsReached?.[probe]?.reachedAt;
-    return at !== undefined && Date.parse(at) > last;
+    return at !== undefined && sent?.[probe] !== at;
   });
 }
 
@@ -235,7 +241,9 @@ export async function updateCookActivity(
  */
 export async function endCookActivity(
   cook: StoredCookDocument,
-  deps: ActivityUpdateDeps
+  deps: ActivityUpdateDeps,
+  /** The device's unit, for an end with no update before it. */
+  unit: TemperatureUnit = 'fahrenheit'
 ): Promise<{ sent: boolean; deleted: boolean }> {
   const channelId = cook.liveActivityChannelId;
   if (channelId === undefined) {
@@ -243,11 +251,16 @@ export async function endCookActivity(
   }
   let sent = false;
   let deleted = false;
+  let channels: ActivityChannels;
+  try {
+    channels = deps.getChannels();
+  } catch {
+    return { sent, deleted };
+  }
   try {
     const now = deps.now();
-    const channels = deps.getChannels();
     const last = cook.activityState as CookActivityContentState | undefined;
-    const base = last ?? activityContentState(cook, undefined, 'fahrenheit', now);
+    const base = last ?? activityContentState(cook, undefined, unit, now);
     const state: CookActivityContentState = {
       ...base,
       updatedAt: now.toISOString(),
@@ -260,9 +273,14 @@ export async function endCookActivity(
       priority: 10,
     });
     sent = result.accepted;
-    deleted = await channels.deleteChannel(channelId);
   } catch {
     // The activity goes stale on its own, and iOS ends it after 8 hours.
+  }
+  // Deleted whether or not the end went out: nothing would delete it later.
+  try {
+    deleted = await channels.deleteChannel(channelId);
+  } catch {
+    // Left to Apple.
   }
   return { sent, deleted };
 }

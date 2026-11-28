@@ -114,6 +114,23 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F']);
   });
 
+  it('sends a reach at once at high priority when its reading arrives after a later update', async () => {
+    const h = new Harness();
+    h.startCook({ probe1: 203 });
+    // Readings arrive 10 s late: the update for reading 1 goes out at at(3).
+    h.now = new Date(at(3));
+    await h.sendAsIs({ n: 1, probe1Temp: 200 });
+    // Reading 3 confirms the reach: its time is no later than that update's.
+    h.now = new Date(at(4));
+    await h.sendAsIs({ n: 2, probe1Temp: 204 });
+    h.now = new Date(at(5));
+    await h.sendAsIs({ n: 3, probe1Temp: 205 });
+
+    const updates = broadcasts(h.lockScreen.sent);
+    expect(updates.map(u => u.priority)).toEqual(['5', '10']);
+    expect(updates[1].state['targetsReached']).toEqual({ probe1: at(3) });
+  });
+
   it('a failure in sending updates never fails the batch nor costs an alert', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
@@ -200,6 +217,36 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const deleted = last(h.lockScreen.sent)!;
     expect(deleted.method).toBe('DELETE');
     expect(deleted.headers['apns-channel-id']).toBe('channel-1');
+  });
+
+  it('deletes the channel even when the end gets no answer', async () => {
+    const h = new Harness();
+    h.startCook({});
+    await h.send({ n: 1, grillTemp: 224 });
+    h.lockScreen.broadcastAnswer = 'no-answer';
+
+    const stored = await h.repository.getStoredCook(OWNER, COOK);
+    const result = await endCookActivity(
+      { ...stored!, status: 'completed', endTime: at(20) },
+      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
+    );
+
+    expect(result).toEqual({ sent: false, deleted: true });
+    expect(last(h.lockScreen.sent)!.method).toBe('DELETE');
+  });
+
+  it('an end with no update before it carries the device unit', async () => {
+    const h = new Harness();
+    h.startCook({});
+    const stored = await h.repository.getStoredCook(OWNER, COOK);
+
+    await endCookActivity(
+      { ...stored!, liveActivityChannelId: 'channel-9', status: 'completed' },
+      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now },
+      'celsius'
+    );
+
+    expect(broadcasts(h.lockScreen.sent)[0].state['temperatureUnit']).toBe('celsius');
   });
 
   it('a cook with no channel has no end to send', async () => {

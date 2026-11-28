@@ -19,6 +19,7 @@ import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/requ
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
 import { endCookActivity } from './cook-activity';
+import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 
@@ -87,7 +88,16 @@ export interface StopCookDeps {
 async function endActivity(userId: string, cookId: string): Promise<void> {
   const cook = await getCooksRepository().getStoredCook(userId, cookId);
   if (cook) {
-    await endCookActivity(cook, { getChannels: getSharedApnsClient, now: () => new Date() });
+    let unit: TemperatureUnit = 'fahrenheit';
+    try {
+      const ownership = await getDeviceOwnership(userId, cook.deviceId);
+      if (ownership.status === 'owned') {
+        unit = ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
+      }
+    } catch {
+      // The end still goes, in °F.
+    }
+    await endCookActivity(cook, { getChannels: getSharedApnsClient, now: () => new Date() }, unit);
   }
 }
 

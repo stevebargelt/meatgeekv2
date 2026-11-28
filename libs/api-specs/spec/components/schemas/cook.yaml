@@ -179,9 +179,10 @@ Cook:
       description: |
         The APNs broadcast channel the cook's lock-screen activities subscribe
         to (#250): the iOS app starts its activity with this channel, and the
-        server sends every update and the end to it. Set by the server with
-        the running cook's first reading; absent before then. After the cook
-        ends the channel is deleted, and the id names nothing.
+        server sends every update and the end to it. Set by the server when
+        the cook starts, or with its first reading when that failed, and
+        replaced when Apple no longer has it. After the cook ends the channel
+        is deleted, and the id names nothing.
     actualDuration:
       type: number
       format: double

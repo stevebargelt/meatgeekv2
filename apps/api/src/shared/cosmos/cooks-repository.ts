@@ -346,6 +346,15 @@ export class CooksRepository {
     return { cook: toCook(document), requestCharge };
   }
 
+  /** #250: the cook as stored, with the stored-only fields. Internal callers
+   *  only (the lock-screen activity's end); never returned to a caller. */
+  async getStoredCook(userId: string, id: string): Promise<StoredCookDocument | undefined> {
+    const { document } = await this.readCookWithEtag(userId, id);
+    return document === undefined || isLockDocument(document)
+      ? undefined
+      : (document as StoredCookDocument);
+  }
+
   /**
    * Point-read that also surfaces the document's ETag, so a caller can perform an
    * optimistic-concurrency (If-Match) write against the exact version it read.
@@ -358,15 +367,6 @@ export class CooksRepository {
    * stopCook replaces the whole document and must not drop stored fields it does
    * not model; public methods map it through {@link toCook} before returning.
    */
-  /** #250: the cook as stored, with the stored-only fields. Internal callers
-   *  only (the lock-screen activity's end); never returned to a caller. */
-  async getStoredCook(userId: string, id: string): Promise<StoredCookDocument | undefined> {
-    const { document } = await this.readCookWithEtag(userId, id);
-    return document === undefined || isLockDocument(document)
-      ? undefined
-      : (document as StoredCookDocument);
-  }
-
   private readCookWithEtag(userId: string, id: string) {
     return this.readDocument<StoredCook>(userId, id);
   }

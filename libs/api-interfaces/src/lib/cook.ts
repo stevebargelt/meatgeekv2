@@ -66,8 +66,9 @@ export interface Cook {
   targetsReached?: TargetsReached;
   /**
    * The APNs broadcast channel the cook's lock-screen activities subscribe to
-   * (#250). Set by the server with the running cook's first reading; after the
-   * cook ends the channel is deleted, and the id names nothing.
+   * (#250). Set by the server when the cook starts, or with its first reading
+   * when that failed; after the cook ends the channel is deleted, and the id
+   * names nothing.
    */
   liveActivityChannelId?: string;
   actualDuration?: number; // hours

@@ -192,7 +192,12 @@ async function updateActivity(
     });
     if (outcome.write) {
       const write = outcome.write;
-      await repository.updateActiveCook(group.userId, group.cookId, () => write);
+      // Only onto the channel the update used: another writer may have
+      // stored a different one since the cook was read.
+      const used = cook.liveActivityChannelId;
+      await repository.updateActiveCook(group.userId, group.cookId, current =>
+        current.liveActivityChannelId === used ? write : undefined
+      );
     }
     return outcome.sent === undefined ? 0 : 1;
   } catch {

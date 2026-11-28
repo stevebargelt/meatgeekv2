@@ -23,6 +23,8 @@ final class FakeLiveActivities: LiveActivities {
 
     /// Live Activities off in Settings: every start throws.
     var refuses = false
+    /// A build without the broadcast capability: a start with a channel throws.
+    var refusesChannels = false
     /// What the system is already showing (e.g. from an earlier launch).
     var shown: [RunningCookActivity] = []
     private(set) var calls: [Call] = []
@@ -38,6 +40,7 @@ final class FakeLiveActivities: LiveActivities {
     func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState, channel: String?) throws -> String {
         calls.append(.start(cookID: attributes.cookId))
         if refuses { throw Refused() }
+        if refusesChannels, channel != nil { throw Refused() }
         next += 1
         let id = "activity-\(next)"
         self.attributes[id] = attributes
@@ -488,6 +491,19 @@ struct CookActivityTrackerTests {
         await local.open()
         local.cooks.apply(Self.active())
         #expect(local.port.channels["activity-1"] == .some(nil))
+    }
+
+    @Test("#250: a cook whose channel the system refuses still gets a local activity")
+    func refusedChannelFallsBackToLocal() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        h.port.refusesChannels = true
+        var withChannel = Self.active()
+        withChannel.liveActivityChannelId = "channel-abc"
+        h.cooks.apply(withChannel)
+
+        #expect(h.port.channels["activity-1"] == .some(nil))
+        #expect(h.tracker.trackedCookIDs == [withChannel.id])
     }
 
     @Test("starting a cook starts its activity with the cook's name, start and targets")
