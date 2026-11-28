@@ -76,8 +76,8 @@ iot_hub_sku_capacity = 1
 # greenfield so the recreate is acceptable here, but the apply must be authorized
 # through the dev workflow's destroy guard (authorized_changes).
 cosmos_enable_free_tier = true
-# Readings retention is the same in every environment and is set per Reading
-# by the device (ADR 0001), not here.
+# Readings retention is 7 days in every environment, a constant in the cosmos-db
+# module (readings_default_ttl_seconds, ADR 0001), not set here.
 
 # Azure Functions — Flex Consumption (MG-24 hosting revision, 2026-07-23).
 # Replaces the inherited Y1 service plan. Flex resolves the Y1 MI-storage 403 by

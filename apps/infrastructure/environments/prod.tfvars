@@ -69,8 +69,8 @@ iot_hub_sku_capacity = 5    # 5 x 400,000 = 2,000,000/day for 1,728,000/day of l
 # prod that is PRODUCTION DATA LOSS, and nothing in this graph stops it (there is
 # deliberately no prevent_destroy; see the location warning above and MG-35).
 cosmos_enable_free_tier = false
-# Readings retention is the same in every environment and is set per Reading
-# by the device (ADR 0001), not here.
+# Readings retention is 7 days in every environment, a constant in the cosmos-db
+# module (readings_default_ttl_seconds, ADR 0001), not set here.
 
 # Azure Functions — Flex Consumption (MG-24 hosting revision, 2026-07-23).
 # Replaces the inherited EP1 Premium plan. EP1 is NOT retained (MG-24 point 6: no

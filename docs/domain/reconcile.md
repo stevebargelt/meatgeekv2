@@ -4,7 +4,7 @@
 2. `probe1Temp`–`probe4Temp` / `probe1`–`probe4` → Food Probe naming.
 3. `CookChartChannel` and "channel" in chart code and docs → Probe Line.
 4. `CookStatus`: drop `paused`; `planning` → Planned (later feature, not built).
-5. Retention (decided): per-Reading TTL. Readings with no Cook expire in 24h; Cook Readings expire in 7 days in every environment; chart rollups kept forever (already true). Today: one container default for all Readings, 7 days in dev and 90 in prod. See docs/adr/0001.
+5. Retention (decided, done in #286): every Reading expires 7 days after it is written, in every environment, in a Cook or not; chart rollups kept forever. One container default (`default_ttl` 604800 on `temperatures`); the earlier 24h rule for Readings outside a Cook was dropped. See docs/adr/0001.
 6. People terms: User and Owner (glossary). Replace Pitmaster in LikeC4 and docs.
 7. Factory reset on the Device releases it (recovery for a Device whose Owner is gone). Not built: today a claimed Device can only be released by its Owner.
 8. An Owner sees only Readings taken after their Claim. Today device history shows any unexpired Reading, including a previous Owner's.
