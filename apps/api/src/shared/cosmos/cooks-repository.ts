@@ -713,8 +713,14 @@ export class CooksRepository {
       },
       { maxItemCount }
     );
-    const response = await iterator.fetchNext();
-    return response.resources;
+    // Cross-partition: a page can come back empty while later partitions
+    // still hold due cooks, so pages are read until `maxItemCount` or the end.
+    const due: Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>> = [];
+    while (due.length < maxItemCount && iterator.hasMoreResults()) {
+      const response = await iterator.fetchNext();
+      due.push(...response.resources);
+    }
+    return due.slice(0, maxItemCount);
   }
 
   /**

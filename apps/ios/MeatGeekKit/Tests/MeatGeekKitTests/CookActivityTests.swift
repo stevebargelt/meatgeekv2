@@ -802,7 +802,7 @@ struct CookActivityTrackerTests {
         h.port.shown = [.init(id: "earlier", cookID: "cook-1")]
         h.apiFails.value = true
         h.tracker.setAppActive(true)
-        await until("the check finished") { h.reads.value == 1 && !h.tracker.isReconciling }
+        await until("the check finished") { !h.tracker.isReconciling }
         #expect(h.port.calls.isEmpty)
         #expect(h.tracker.trackedCookIDs.isEmpty)
 
@@ -888,6 +888,66 @@ struct CookActivityTrackerTests {
         await until("the second check finished") { h.reads.value == 2 && !h.tracker.isReconciling }
         #expect(!h.port.calls.contains(.start(cookID: "cook-1")))
         #expect(h.port.shown.map(\.id) == ["pushed"])
+    }
+
+    @Test("#252: back from the background after a restart, the app follows the fresh activity the server pushed")
+    func restartedWhileAway() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        let cook = Self.active()
+        h.apiCook.value = cook
+        h.running.value = [cook]
+        h.cooks.apply(cook)
+        h.tracker.setAppActive(false)
+        // The server ended activity-1 ("Open MeatGeek to resume") and pushed a fresh one.
+        h.port.shown = [.init(id: "pushed", cookID: cook.id)]
+        h.tracker.setAppActive(true)
+        await until("the check finished") { !h.tracker.isReconciling }
+        #expect(h.tracker.trackedCookIDs == ["cook-1"])
+        #expect(!h.port.calls.contains(.end(id: "pushed")))
+        #expect(h.port.calls.filter { $0 == .start(cookID: "cook-1") }.count == 1)
+
+        await h.connected()
+        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, grill: 224, probe1: 187))
+        #expect(h.port.calls.last == .update(id: "pushed"))
+    }
+
+    @Test("#252: back from the background after a restart that did not reach this phone, opening the app starts a new activity")
+    func restartMissedWhileAway() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        let cook = Self.active()
+        h.running.value = [cook]
+        h.cooks.apply(cook)
+        h.tracker.setAppActive(false)
+        // The server ended activity-1; no fresh one arrived.
+        h.port.shown = []
+        h.tracker.setAppActive(true)
+        await until("started again") { h.port.shown.map(\.id) == ["activity-2"] }
+        #expect(h.tracker.trackedCookIDs == ["cook-1"])
+        await until("the check finished") { !h.tracker.isReconciling }
+    }
+
+    @Test("#252: two activities for one cook keep the one updated last (a restart on a channel an update made)")
+    func keepsFreshestOfTwo() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        let cook = Self.active()
+        h.apiCook.value = cook
+        h.running.value = [cook]
+        h.cooks.apply(cook)
+        h.tracker.setAppActive(false)
+        // A local activity-1 still runs; the restart pushed a fresh one, updated since.
+        var fresh = try #require(h.port.states["activity-1"])
+        fresh.updatedAt = "2099-01-01T00:00:00Z"
+        h.port.states["pushed"] = fresh
+        h.port.shown.append(.init(id: "pushed", cookID: cook.id))
+        h.tracker.setAppActive(true)
+        await until("the check finished") { !h.tracker.isReconciling }
+        #expect(h.port.calls.contains(.end(id: "activity-1")))
+        #expect(!h.port.calls.contains(.end(id: "pushed")))
+        #expect(h.port.shown.map(\.id) == ["pushed"])
+        #expect(h.tracker.trackedCookIDs == ["cook-1"])
     }
 
     @Test("#251: two running cooks on two devices show as two activities")

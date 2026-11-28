@@ -20,11 +20,19 @@ import type { TemperatureUnit } from './target-alerts';
  * push-to-start goes to every phone with a push-to-start token, subscribed
  * to the new channel, with the cook's attributes (its `startTime`, so the
  * elapsed time still counts from the cook's start), the last temperatures
- * and the banner "Still cooking: <name>" with no sound. 3. An `end` goes to
- * the old channel with those temperatures and `replaced: true`, and no
- * dismissal date: a phone the fresh activity did not reach keeps the ended
- * one on the lock screen (up to iOS's 4 hours) saying "Open MeatGeek to
- * resume"; opening the app starts a new one. 4. The old channel is deleted.
+ * and the banner "Still cooking: <name>" with no sound. 3. The new channel
+ * is recorded on the cook (`deps.record`), only while the cook still runs
+ * on the channel the restart replaces. 4. An `end` goes to the old channel
+ * with those temperatures and `replaced: true`, and no dismissal date: a
+ * phone the fresh activity did not reach keeps the ended one on the lock
+ * screen (up to iOS's 4 hours) saying "Open MeatGeek to resume"; opening the
+ * app starts a new one. 5. The old channel is deleted.
+ *
+ * NOT RECORDED. When step 3 does not land (the cook stopped, or another
+ * writer stored another channel, in between) or fails, the fresh activities
+ * are ended on the new channel at once, leaving the lock screen, and the new
+ * channel is deleted; the old channel is left alone, so a stop's end still
+ * reaches the old activities.
  *
  * The cook then holds the new channel and `activityStartedAt`, so the next
  * restart is due 7½ hours later. The restart is recorded whether or not any
@@ -37,8 +45,9 @@ import type { TemperatureUnit } from './target-alerts';
  * dropped it (`410`/`BadChannelId`) and an update made another, no running
  * activity hears the cook's channel. The update marks the cook
  * `activityResubscribe`, and the timer restarts its activities at once, the
- * same way. Their old activities, local or on the dead channel, hear no end:
- * they go stale, and iOS ends them at 8 hours.
+ * same way. Their old activities, local or on the dead channel, hear no end
+ * and go stale; the app, when it next becomes active, keeps the activity
+ * updated last and ends the other (`CookActivityTracker`).
  *
  * Alerts (./target-alerts.ts) go to the phones' device tokens, not through
  * the activity, so a failed restart costs them nothing. Nothing here throws.
@@ -113,6 +122,12 @@ export interface ActivityRestartDeps {
   getChannels(): ActivityChannels;
   getApns(): Pick<ApnsClient, 'startActivity'>;
   now(): Date;
+  /**
+   * Stores the restart's write on the cook, only while the cook still runs
+   * on the channel the restart replaces. True when it landed. Absent: taken
+   * as landed (the caller writes `outcome.write` itself).
+   */
+  record?(write: ActivityRestartWrite): Promise<boolean>;
 }
 
 /** What the restart wants written on the cook; undefined for nothing. */
@@ -131,10 +146,12 @@ export interface ActivityRestartOutcome {
   readonly accepted: number;
   /** The old activities were sent their "Open MeatGeek to resume" end. */
   readonly endedOld: boolean;
+  /** The restart's write landed on the cook (see `ActivityRestartDeps.record`). */
+  readonly recorded: boolean;
   readonly write?: ActivityRestartWrite;
 }
 
-const NOTHING: ActivityRestartOutcome = { started: 0, accepted: 0, endedOld: false };
+const NOTHING: ActivityRestartOutcome = { started: 0, accepted: 0, endedOld: false, recorded: false };
 
 /** Restarts the cook's lock-screen activity on every phone. Never throws. */
 export async function restartCookActivity(
@@ -170,43 +187,62 @@ export async function restartCookActivity(
     { alert: activityRestartAlert(cook), state }
   );
 
+  const write: ActivityRestartWrite = {
+    liveActivityChannelId: channelId,
+    activityStartedAt: now.toISOString(),
+    activityUpdatedAt: now.toISOString(),
+    activityState: state as unknown as Record<string, unknown>,
+    activityResubscribe: undefined,
+  };
+  let recorded: boolean;
+  try {
+    recorded = deps.record === undefined ? true : await deps.record(write);
+  } catch {
+    recorded = false;
+  }
+  const seconds = Math.floor(now.getTime() / 1000);
+  if (!recorded) {
+    // No one will update the new channel: its fresh activities leave the
+    // lock screen at once.
+    await endChannel(channels, channelId, {
+      timestamp: seconds,
+      event: 'end',
+      'content-state': { ...state, ended: true, endedAt: now.toISOString() },
+      'dismissal-date': seconds,
+    });
+    return { started: fresh.attempted, accepted: fresh.accepted, endedOld: false, recorded, write };
+  }
+
   let endedOld = false;
   const oldChannel = cook.liveActivityChannelId;
   if (oldChannel !== undefined) {
-    try {
-      const seconds = Math.floor(now.getTime() / 1000);
-      const result = await channels.broadcast({
-        channelId: oldChannel,
-        payload: {
-          aps: {
-            timestamp: seconds,
-            event: 'end',
-            'content-state': { ...state, replaced: true },
-          },
-        },
-        priority: 10,
-      });
-      endedOld = result.accepted;
-    } catch {
-      // The old activity goes stale, then iOS ends it at 8 hours.
-    }
-    try {
-      await channels.deleteChannel(oldChannel);
-    } catch {
-      // Left to Apple.
-    }
+    endedOld = await endChannel(channels, oldChannel, {
+      timestamp: seconds,
+      event: 'end',
+      'content-state': { ...state, replaced: true },
+    });
   }
 
-  return {
-    started: fresh.attempted,
-    accepted: fresh.accepted,
-    endedOld,
-    write: {
-      liveActivityChannelId: channelId,
-      activityStartedAt: now.toISOString(),
-      activityUpdatedAt: now.toISOString(),
-      activityState: state as unknown as Record<string, unknown>,
-      activityResubscribe: undefined,
-    },
-  };
+  return { started: fresh.attempted, accepted: fresh.accepted, endedOld, recorded, write };
+}
+
+/** Sends `aps` to the channel's activities, then deletes it. True when Apple took the end. Never throws. */
+async function endChannel(
+  channels: ActivityChannels,
+  channelId: string,
+  aps: Record<string, unknown>
+): Promise<boolean> {
+  let accepted = false;
+  try {
+    const result = await channels.broadcast({ channelId, payload: { aps }, priority: 10 });
+    accepted = result.accepted;
+  } catch {
+    // The activity goes stale, then iOS ends it at 8 hours.
+  }
+  try {
+    await channels.deleteChannel(channelId);
+  } catch {
+    // Left to Apple.
+  }
+  return accepted;
 }

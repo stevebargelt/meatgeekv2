@@ -651,7 +651,10 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   cook `CooksModel.apply(_:)` sees, which is every cook started, stopped or
   changed in the app. A running cook gets an activity (one the system already
   shows for it, from an earlier launch, is taken over); a changed target
-  updates it; a stopped cook ends it, at once. The cook screen's re-read of a
+  updates it; a stopped cook ends it, at once. Each time the app becomes
+  active, an activity it followed that the server has since ended (a #252
+  restart replaced it) is dropped, so the fresh one is taken over or a new one
+  starts; of two activities shown for one cook, the one updated last is kept. The cook screen's re-read of a
   running cook after each reading goes to `cookRead(_:)`, so the activity
   takes the cook's reached probes as the server records them; with the cook
   screen closed nothing re-reads the cook, so a mark waits for the cook screen

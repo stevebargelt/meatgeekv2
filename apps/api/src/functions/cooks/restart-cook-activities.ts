@@ -25,7 +25,8 @@ import type { TemperatureUnit } from './target-alerts';
  * Each cook is read again and checked before anything is sent, and the
  * restart's write lands only while the cook still holds the channel the
  * restart replaced, so a stop or a reading's update in between is never
- * undone. One cook's failure never stops the others. Logs counts only.
+ * undone; the old channel is ended only after that write lands, and when it
+ * does not, the fresh activities are ended instead. One cook's failure never stops the others. Logs counts only.
  */
 
 export interface RestartCookActivitiesDeps {
@@ -78,19 +79,21 @@ export async function restartDueCookActivities(
         deps.getPushTokens().listTokens(userId),
         deps.temperatureUnitOf(userId, deviceId).catch((): TemperatureUnit => 'fahrenheit'),
       ]);
+      const replaced = cook.liveActivityChannelId;
       const outcome = await restartCookActivity(cook, tokens, unit, {
         getChannels: deps.getChannels,
         getApns: deps.getApns,
         now: deps.now,
+        record: async write => {
+          const result = await repository.updateActiveCook(userId, id, current =>
+            current.liveActivityChannelId === replaced ? write : undefined
+          );
+          return result.outcome === 'updated';
+        },
       });
-      if (!outcome.write) {
+      if (!outcome.recorded) {
         continue;
       }
-      const write = outcome.write;
-      const replaced = cook.liveActivityChannelId;
-      await repository.updateActiveCook(userId, id, current =>
-        current.liveActivityChannelId === replaced ? write : undefined
-      );
       sweep.restarted += 1;
       sweep.started += outcome.started;
       sweep.accepted += outcome.accepted;

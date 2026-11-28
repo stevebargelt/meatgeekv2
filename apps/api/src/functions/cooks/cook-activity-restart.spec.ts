@@ -203,6 +203,36 @@ describe('restartCookActivity', () => {
     expect(apple.broadcasts).toHaveLength(0);
   });
 
+  it('ends the old channel only after the new one is recorded', async () => {
+    const apple = fakeApple();
+    const seen: string[] = [];
+    await restartCookActivity(cook(), [phone(1)], 'fahrenheit', {
+      ...deps(apple),
+      record: async write => {
+        seen.push(`record ${write.liveActivityChannelId} after ${apple.broadcasts.length} ends`);
+        return true;
+      },
+    });
+    expect(seen).toEqual(['record channel-new after 0 ends']);
+    expect(apple.broadcasts.map(b => b.channelId)).toEqual(['channel-old']);
+  });
+
+  it.each([
+    ['does not land', async () => false],
+    ['fails', async () => Promise.reject(new Error('Cosmos down'))],
+  ])('when the record %s, ends the fresh activities at once and leaves the old channel alone', async (_name, record) => {
+    const apple = fakeApple();
+    const outcome = await restartCookActivity(cook(), [phone(1)], 'fahrenheit', { ...deps(apple), record });
+    expect(outcome).toMatchObject({ recorded: false, endedOld: false });
+    expect(apple.broadcasts).toHaveLength(1);
+    expect(apple.broadcasts[0].channelId).toBe('channel-new');
+    const aps = (apple.broadcasts[0].payload as { aps: Record<string, unknown> }).aps;
+    expect(aps['event']).toBe('end');
+    expect(aps['dismissal-date']).toBe(Math.floor(at(7.5).getTime() / 1000));
+    expect(aps['content-state']).toMatchObject({ ended: true });
+    expect(apple.deleted).toEqual(['channel-new']);
+  });
+
   it('never throws', async () => {
     const outcome = await restartCookActivity(cook(), [phone(1)], 'fahrenheit', {
       getChannels: () => {
@@ -291,7 +321,23 @@ describe('restartDueCookActivities (the timer)', () => {
       updateActiveCook: (u: string, i: string, change: (c: StoredCookDocument) => Partial<StoredCookDocument> | undefined) =>
         update(u, i, c => change({ ...c, liveActivityChannelId: 'channel-other' })),
     });
-    await restartDueCookActivities(w.deps);
+    const sweep = await restartDueCookActivities(w.deps);
     expect(w.current().liveActivityChannelId).toBe('channel-old');
+    expect(sweep.restarted).toBe(0);
+    expect(w.apple.broadcasts.map(b => b.channelId)).toEqual(['channel-new']);
+    expect(w.apple.deleted).toEqual(['channel-new']);
+  });
+
+  it('a cook stopped between the read and the write gets no fresh activity left behind', async () => {
+    const w = world(cook(), at(7.5));
+    const repository = w.deps.getRepository();
+    w.deps.getRepository = () => ({
+      ...repository,
+      updateActiveCook: async () => ({ outcome: 'notActive', requestCharge: 0 }),
+    });
+    const sweep = await restartDueCookActivities(w.deps);
+    expect(sweep.restarted).toBe(0);
+    expect(w.apple.broadcasts.map(b => b.channelId)).toEqual(['channel-new']);
+    expect(w.apple.deleted).toEqual(['channel-new']);
   });
 });
