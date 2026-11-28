@@ -112,11 +112,13 @@ budget_body() {
 # What a read-back must match, normalised so key order, the timestamp format and
 # the case Azure returns an action-group id in do not matter. contactEmails is
 # compared too: a recipient left on an adopted budget breaks "action group only".
+# `+ 0`: jq 1.7+ keeps a number literal's spelling, and Azure answers 1.0 for 1,
+# so without arithmetic the read-back compare fails on equal values.
 budget_shape() {
-  jq -S '{category: .properties.category, amount: (.properties.amount | tonumber),
+  jq -S '{category: .properties.category, amount: (.properties.amount | tonumber + 0),
     timeGrain: .properties.timeGrain, startDate: (.properties.timePeriod.startDate // "" | .[0:10]),
     notifications: (.properties.notifications | with_entries(.key |= ascii_downcase)
-      | map_values({enabled, operator, threshold: (.threshold | tonumber), thresholdType,
+      | map_values({enabled, operator, threshold: (.threshold | tonumber + 0), thresholdType,
           contactEmails: ((.contactEmails // []) | map(ascii_downcase) | sort),
           contactGroups: ((.contactGroups // []) | map(ascii_downcase) | sort)}))}'
 }
