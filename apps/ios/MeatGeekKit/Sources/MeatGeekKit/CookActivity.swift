@@ -90,6 +90,10 @@ public struct CookActivityPresentation: Equatable, Sendable {
         case stale(asOf: String)
         /// The cook has stopped; the temperatures are its last.
         case ended
+        /// Ended by the server to get past iOS's 8-hour limit while the cook
+        /// runs on (#252); a fresh activity replaces it, and when none came,
+        /// opening the app starts one.
+        case replaced
 
         /// The line the views show for it; nil when current.
         public var note: String? {
@@ -97,6 +101,7 @@ public struct CookActivityPresentation: Equatable, Sendable {
             case .current: nil
             case .stale(let asOf): "as of \(asOf)"
             case .ended: "Cook ended"
+            case .replaced: "Open MeatGeek to resume"
             }
         }
     }
@@ -224,7 +229,9 @@ public enum CookActivityPresenter {
             return .init(label: probe.channel.label, text: text)
         }
         let status: CookActivityPresentation.Status
-        if state.ended == true {
+        if state.replaced == true {
+            status = .replaced
+        } else if state.ended == true {
             status = .ended
         } else if isStale, let updated = date(state.updatedAt) {
             status = .stale(asOf: LiveText.time(updated, locale: locale, timeZone: timeZone))
@@ -244,10 +251,13 @@ public enum CookActivityPresenter {
         case .ended:
             trailing = "Ended"
             minimal = "Ended"
+        case .replaced:
+            trailing = "Resume"
+            minimal = chosen.reading
         }
         return CookActivityPresentation(
             cookName: attributes.cookName,
-            startedAt: status == .ended ? nil : date(attributes.startTime),
+            startedAt: status == .ended || status == .replaced ? nil : date(attributes.startTime),
             grill: grill,
             probes: probes,
             island: chosen.island,

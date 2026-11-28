@@ -349,6 +349,17 @@ struct CookActivityStatesTests {
         #expect(stale.probes == [.init(label: "Probe 1", text: "187°")])
     }
 
+    @Test("an activity the server replaced past 8 hours says \"Open MeatGeek to resume\" and stops ticking")
+    func replaced() {
+        var state = Self.state(probe1: 204, targets: .init(probe1: 203), updatedAt: Self.iso(60), ended: nil)
+        state.replaced = true
+        let shown = Self.present(state, isStale: true)
+        #expect(shown.status == .replaced)
+        #expect(shown.status.note == "Open MeatGeek to resume")
+        #expect(shown.startedAt == nil)
+        #expect(shown.islandTrailing == "Resume")
+    }
+
     @Test("an ended cook shows \"Cook ended\" with its last temperatures, stops ticking, and leaves 15 minutes later")
     func ended() {
         let state = Self.state(probe1: 204, targets: .init(probe1: 203), updatedAt: Self.iso(60), ended: true)

@@ -180,6 +180,8 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     h.lockScreen.broadcastAnswer = { status: 200 };
     await h.send({ n: 14, grillTemp: 225 });
     expect((await h.cook()).liveActivityChannelId).toBe('channel-2');
+    // #252: no running activity is on channel-2, so the restart timer restarts them on it.
+    expect((await h.repository.getStoredCook('owner-a', 'cook-1'))?.activityResubscribe).toBe(true);
   });
 
   it('a cook that is not running gets no update', async () => {

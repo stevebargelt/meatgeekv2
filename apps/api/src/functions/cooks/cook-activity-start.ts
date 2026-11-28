@@ -45,9 +45,13 @@ export function activityStartAlert(cook: Pick<Cook, 'name'>): { title: string; b
 export function activityStartPayload(
   cook: Cook,
   unit: TemperatureUnit,
-  now: Date
+  now: Date,
+  /** #252: a restart's banner and last temperatures, instead of a new cook's. */
+  restart?: { alert: { title: string; body: string }; state?: CookActivityContentState }
 ): Record<string, unknown> {
-  const state: CookActivityContentState = activityContentState(cook, undefined, unit, now);
+  const state: CookActivityContentState = restart?.state
+    ? { ...restart.state, updatedAt: now.toISOString() }
+    : activityContentState(cook, undefined, unit, now);
   const seconds = Math.floor(now.getTime() / 1000);
   const aps: Record<string, unknown> = {
     timestamp: seconds,
@@ -56,7 +60,7 @@ export function activityStartPayload(
     'attributes-type': ACTIVITY_ATTRIBUTES_TYPE,
     attributes: { cookId: cook.id, cookName: cook.name, startTime: cook.startTime },
     'stale-date': seconds + Math.floor(ACTIVITY_STALE_AFTER_MS / 1000),
-    alert: activityStartAlert(cook),
+    alert: restart?.alert ?? activityStartAlert(cook),
   };
   if (cook.liveActivityChannelId !== undefined) {
     aps['input-push-channel'] = cook.liveActivityChannelId;
@@ -85,7 +89,8 @@ export async function startCookActivities(
   phones: readonly StoredPushToken[],
   unit: TemperatureUnit,
   deps: ActivityStartDeps,
-  exceptTokenId?: string
+  exceptTokenId?: string,
+  restart?: Parameters<typeof activityStartPayload>[3]
 ): Promise<ActivityStartOutcome> {
   // One push per phone: two entries can hold the same start token (a device
   // token that rotated before the old entry was deleted), and the calling
@@ -105,7 +110,7 @@ export async function startCookActivities(
   let payload: Record<string, unknown>;
   try {
     apns = deps.getApns();
-    payload = activityStartPayload(cook, unit, deps.now());
+    payload = activityStartPayload(cook, unit, deps.now(), restart);
   } catch {
     return { attempted: 0, accepted: 0 };
   }

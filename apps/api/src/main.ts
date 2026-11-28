@@ -17,6 +17,8 @@ import { getCookChartHandler } from './functions/cooks/get-cook-chart';
 import { getCooksHandler } from './functions/cooks/list-cooks';
 import { startCookHandler } from './functions/cooks/start-cook';
 import { stopCookHandler } from './functions/cooks/stop-cook';
+import { ACTIVITY_RESTART_SCHEDULE } from './functions/cooks/cook-activity-restart';
+import { restartCookActivitiesHandler } from './functions/cooks/restart-cook-activities';
 import { updateCookTargetsHandler } from './functions/cooks/update-cook-targets';
 import { negotiateHandler } from './functions/signalr/negotiate';
 import { signalROutput } from './functions/signalr/envelope';
@@ -348,7 +350,7 @@ app.http('apnsHealth', {
   handler: apnsHealthHandler,
 });
 
-// Host-storage heartbeat (MG-58). The ONLY timer in this app: the host keeps
+// Host-storage heartbeat (MG-58). Once the only timer in this app: the host keeps
 // this timer's schedule status and singleton lease in the host storage account,
 // so the invocation itself is the proof that host storage authenticates. When it
 // was added, every other registration was an HTTP trigger, which needs no host
@@ -358,6 +360,13 @@ app.http('apnsHealth', {
 app.timer('storageHeartbeat', {
   schedule: STORAGE_HEARTBEAT_SCHEDULE,
   handler: storageHeartbeatHandler,
+});
+
+// #252: restarts each long cook's lock-screen activity before iOS's 8 hours,
+// on a timer so it is on time when no readings arrive.
+app.timer('restartCookActivities', {
+  schedule: ACTIVITY_RESTART_SCHEDULE,
+  handler: restartCookActivitiesHandler,
 });
 
 console.log('MeatGeek V2 API Functions registered successfully');

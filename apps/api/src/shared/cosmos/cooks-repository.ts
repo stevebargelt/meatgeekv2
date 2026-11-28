@@ -70,6 +70,13 @@ export interface StoredCookDocument extends Cook {
   activityUpdatedAt?: string;
   /** #250: the content state of that update, so the end carries the last temperatures. */
   activityState?: Record<string, unknown>;
+  /** #252: when the server last restarted the lock-screen activity; the cook's
+   *  `startTime` until then. */
+  activityStartedAt?: string;
+  /** #252: the channel was made after the cook's activities started (none at
+   *  the start, or Apple dropped the old one), so none is subscribed to it;
+   *  the restart timer restarts them on it. */
+  activityResubscribe?: boolean;
 }
 
 /** What {@link CooksRepository.updateActiveCook} did. */
@@ -682,6 +689,32 @@ export class CooksRepository {
         throw error;
       }
     }
+  }
+
+  /**
+   * #252: the running cooks whose lock-screen activity started at or before
+   * `cutoff` (its last restart, else the cook's start), or whose channel no
+   * activity is subscribed to (`activityResubscribe`), across every owner.
+   * The one cross-partition query in this repository: the restart timer has
+   * no user to scope it to, and it reads only ids, owners and devices.
+   */
+  async listActivityRestartsDue(
+    cutoff: string,
+    maxItemCount = MAX_PAGE_SIZE
+  ): Promise<Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>> {
+    const iterator = this.container.items.query<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>(
+      {
+        query:
+          "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)" +
+          ' AND ((IS_DEFINED(c.activityStartedAt) AND c.activityStartedAt <= @cutoff)' +
+          ' OR (NOT IS_DEFINED(c.activityStartedAt) AND c.startTime <= @cutoff)' +
+          ' OR c.activityResubscribe = true)',
+        parameters: [{ name: '@cutoff', value: cutoff }],
+      },
+      { maxItemCount }
+    );
+    const response = await iterator.fetchNext();
+    return response.resources;
   }
 
   /**

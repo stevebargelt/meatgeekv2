@@ -449,6 +449,12 @@ variable "apns_host" {
   default     = ""
 }
 
+variable "live_activity_restart_after_minutes" {
+  description = "Dev only (#252): the lock-screen activity restart interval in minutes, to watch a restart (docs: apps/ios/README.md). 0 (default) keeps 7.5 hours and publishes nothing."
+  type        = number
+  default     = 0
+}
+
 # The Function App identity's grant on that vault (#241): Key Vault Crypto User,
 # scoped to the vault, so the app can sign its APNs provider token and can never
 # read or export the private key.
