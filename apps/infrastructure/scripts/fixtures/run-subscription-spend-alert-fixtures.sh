@@ -129,6 +129,9 @@ check "read-back with another amount: exit 1" '[ "$rc" -eq 1 ]'
 fresh; echo '.properties.notifications |= with_entries(.key |= ascii_upcase) | .properties.notifications[].contactGroups |= map(ascii_upcase)' > "$FAKE/readback.jq"; run ensure
 check "read-back differing only in key and id case: exit 0" '[ "$rc" -eq 0 ]'
 
+fresh; echo '.properties.amount = 200.0 | .properties.notifications[].threshold |= (if . == 50 then 50.0 elif . == 80 then 80.0 else 100.0 end)' > "$FAKE/readback.jq"; run ensure
+check "read-back with Azure's 200.0-style numbers: exit 0" '[ "$rc" -eq 0 ]'
+
 fresh; echo '.properties.notifications.actual_50.contactEmails = ["someone@example.com"]' > "$FAKE/readback.jq"; run ensure
 check "read-back that kept an email recipient: exit 1" '[ "$rc" -eq 1 ]'
 

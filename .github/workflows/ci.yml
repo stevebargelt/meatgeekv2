@@ -620,6 +620,11 @@ jobs:
         # LIVE run has its home in the post-merge apply job.
         run: bash apps/infrastructure/scripts/fixtures/run-collect-live-shared-throughput-fixtures.sh
 
+      - name: Subscription spend alert fixtures (#225)
+        # Fake `az`: no network, no credential. The live budget is an operator
+        # step (scripts/subscription-spend-alert.sh, bootstrap runbook Step 6b).
+        run: bash apps/infrastructure/scripts/fixtures/run-subscription-spend-alert-fixtures.sh
+
       - name: Terraform module tests (every test-bearing module)
         # `terraform test` was not wired into CI at all before MG-23, and when
         # it first was, only modules/monitoring ran. modules/functions (14
