@@ -47,8 +47,12 @@ beforeAll(() => {
   ).DeviceTwinSyncError;
 });
 
-function mockRequest(body: Partial<StartCookRequest>, requestIdHeader?: string): HttpRequest {
-  const headers = new Map<string, string>();
+function mockRequest(
+  body: Partial<StartCookRequest>,
+  requestIdHeader?: string,
+  extraHeaders: Record<string, string> = {}
+): HttpRequest {
+  const headers = new Map<string, string>(Object.entries(extraHeaders));
   if (requestIdHeader !== undefined) {
     headers.set('X-Request-ID', requestIdHeader);
   }
@@ -287,6 +291,81 @@ describe('startCookHandler', () => {
         expect(res.status).toBe(201);
         expect(writes[0]).not.toHaveProperty('liveActivityChannelId');
       }
+    });
+  });
+
+  describe('#251: the cook is started on the lock screen of the owner\'s phones', () => {
+    const ORIGIN = 'a'.repeat(64);
+
+    function recordingStarts() {
+      const calls: Array<{ cook: Cook; unit: string; exceptTokenId?: string }> = [];
+      return {
+        calls,
+        startActivities: async (cook: Cook, unit: string, exceptTokenId?: string) => {
+          calls.push({ cook, unit, exceptTokenId });
+          return { attempted: 1, accepted: 1 };
+        },
+      };
+    }
+
+    it('a new cook starts its activity by push, skipping the phone that started it', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+      const starts = recordingStarts();
+
+      const res = await startCookHandler(
+        mockRequest(validBody, undefined, { 'x-push-token-id': ORIGIN }),
+        ctx,
+        { ...deps, createActivityChannel: async () => 'channel-abc', ...starts }
+      );
+
+      expect(res.status).toBe(201);
+      expect(starts.calls).toHaveLength(1);
+      expect(starts.calls[0].cook.id).toBe(COOK_ID);
+      expect(starts.calls[0].cook.liveActivityChannelId).toBe('channel-abc');
+      expect(starts.calls[0].unit).toBe('fahrenheit');
+      expect(starts.calls[0].exceptTokenId).toBe(ORIGIN);
+    });
+
+    it('started from the web (no phone named), every phone gets one', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+      const starts = recordingStarts();
+
+      await startCookHandler(
+        mockRequest(validBody, undefined, { 'x-push-token-id': 'not-a-token-id' }),
+        ctx,
+        { ...deps, ...starts }
+      );
+
+      expect(starts.calls).toHaveLength(1);
+      expect(starts.calls[0].exceptTokenId).toBeUndefined();
+    });
+
+    it('a replayed start sends no second push-to-start', async () => {
+      const { ctx } = mockContext();
+      const repo = fakeRepository();
+      const { deps } = authedDeps(repo);
+      const starts = recordingStarts();
+
+      await startCookHandler(mockRequest(validBody), ctx, { ...deps, ...starts });
+      await startCookHandler(mockRequest(validBody), mockContext().ctx, { ...deps, ...starts });
+
+      expect(starts.calls).toHaveLength(1);
+    });
+
+    it('a failed push-to-start never fails the start', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+
+      const res = await startCookHandler(mockRequest(validBody), ctx, {
+        ...deps,
+        startActivities: async () => {
+          throw new Error('apns_unreachable');
+        },
+      });
+
+      expect(res.status).toBe(201);
     });
   });
 

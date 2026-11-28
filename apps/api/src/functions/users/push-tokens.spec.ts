@@ -81,7 +81,7 @@ class World {
   };
   readonly logs: string[] = [];
 
-  private async run(
+  async run(
     handler: typeof listPushTokensHandler,
     req: HttpRequest
   ): Promise<HttpResponseInit> {
@@ -101,6 +101,48 @@ class World {
     return this.run(deletePushTokenHandler, request({ params: { tokenId }, oid }));
   }
 }
+
+const START_TOKEN = 'ef'.repeat(40);
+
+describe('#251: the phone\'s push-to-start token', () => {
+  it('is stored with the phone, never returned, and kept when a later registration omits it', async () => {
+    const w = new World();
+
+    const first = await w.run(
+      registerPushTokenHandler,
+      request({ body: { token: TOKEN, activityStartToken: START_TOKEN.toUpperCase() } })
+    );
+    expect(first.status).toBe(201);
+    expect(JSON.stringify(first)).not.toContain(START_TOKEN);
+    await w.register(TOKEN);
+
+    const { tokens } = await w.repository.listTokens(USER_ID);
+    expect(tokens).toEqual([
+      expect.objectContaining({ id: pushTokenId(TOKEN), activityStartToken: START_TOKEN }),
+    ]);
+    expect(JSON.stringify((await w.list()).jsonBody)).not.toContain(START_TOKEN);
+  });
+
+  it('refuses one that is not hex with 400 VALIDATION_ERROR', async () => {
+    const w = new World();
+    const response = await w.run(
+      registerPushTokenHandler,
+      request({ body: { token: TOKEN, activityStartToken: 'not-hex' } })
+    );
+    expect(response.status).toBe(400);
+    expect((await w.repository.listTokens(USER_ID)).tokens).toEqual([]);
+  });
+
+  it('goes when the phone is removed (sign-out)', async () => {
+    const w = new World();
+    await w.run(
+      registerPushTokenHandler,
+      request({ body: { token: TOKEN, activityStartToken: START_TOKEN } })
+    );
+    await w.remove(pushTokenId(TOKEN));
+    expect(JSON.stringify(w.container.stored(`push-tokens:${USER_ID}`))).not.toContain(START_TOKEN);
+  });
+});
 
 describe('POST /users/me/push-tokens', () => {
   it('registers a token for the signed-in user: 201 with its id, never the token', async () => {

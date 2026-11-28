@@ -76,6 +76,20 @@ export class ApnsClient {
   }
 
   /**
+   * #251: starts a Live Activity on a phone with its push-to-start token, on
+   * the `<bundle>.push-type.liveactivity` topic at high priority.
+   */
+  async startActivity(startToken: string, payload: unknown): Promise<PushResult> {
+    return this.send({
+      deviceToken: startToken,
+      payload,
+      pushType: 'liveactivity',
+      topic: `${this.options.bundleId}.push-type.liveactivity`,
+      priority: 10,
+    });
+  }
+
+  /**
    * #250: creates a broadcast channel for Live Activity pushes, with no
    * message storage (a missed update is replaced by the next one). Answers the
    * channel id, or undefined when Apple did not create one.

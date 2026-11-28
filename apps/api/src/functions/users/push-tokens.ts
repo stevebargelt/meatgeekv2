@@ -31,7 +31,8 @@ import {
  *   - DELETE /users/me/push-tokens/{tokenId}  removes one: 204, also when absent.
  *
  * A token is a delivery address. It travels only in a request body, is never
- * returned, never put in a URL and never logged; outside the store it is known
+ * returned, never put in a URL and never logged (#251: so is the phone's
+ * optional `activityStartToken`, its push-to-start token); outside the store it is known
  * by its id, the SHA-256 of the token in hex. Identity is the Easy Auth
  * principal only.
  */
@@ -96,10 +97,14 @@ export async function registerPushTokenHandler(
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     return validationError('The body must be an object with a token.', correlationId, context);
   }
-  const unknown = Object.keys(body).filter(key => key !== 'token');
+  const unknown = Object.keys(body).filter(key => key !== 'token' && key !== 'activityStartToken');
   if (unknown.length > 0) {
     // Field names only: a caller's own key is never echoed.
-    return validationError('The body may carry token only.', correlationId, context);
+    return validationError(
+      'The body may carry token and activityStartToken only.',
+      correlationId,
+      context
+    );
   }
   const token = (body as { token?: unknown }).token;
   if (typeof token !== 'string' || !PUSH_TOKEN_PATTERN.test(token)) {
@@ -110,8 +115,22 @@ export async function registerPushTokenHandler(
     );
   }
 
+  const activityStartToken = (body as { activityStartToken?: unknown }).activityStartToken;
+  if (
+    activityStartToken !== undefined &&
+    (typeof activityStartToken !== 'string' || !PUSH_TOKEN_PATTERN.test(activityStartToken))
+  ) {
+    return validationError(
+      'activityStartToken must be an ActivityKit push-to-start token: 64 to 200 hexadecimal characters.',
+      correlationId,
+      context
+    );
+  }
+
   try {
-    const result = await deps.getRepository().register(principal.principal.userId, token);
+    const result = await deps
+      .getRepository()
+      .register(principal.principal.userId, token, activityStartToken);
     context.log(
       `registerPushToken ${result.created ? 'created' : 'refreshed'} (requestCharge=${result.requestCharge} RU)`
     );

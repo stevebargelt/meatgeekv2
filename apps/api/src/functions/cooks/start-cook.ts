@@ -17,7 +17,12 @@ import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/de
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
 import { correlationIdOf, readJsonBody } from '../devices/devices-http';
+import {
+  startCookActivities,
+  type ActivityStartOutcome,
+} from './cook-activity-start';
 import { validateStartCook } from './cook-requests';
+import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 
@@ -99,6 +104,37 @@ export interface StartCookDeps {
    *  start its activity subscribed to it. Absent, or answering undefined: the
    *  cook starts without one, and its first reading creates it. */
   createActivityChannel?: () => Promise<string | undefined>;
+  /** #251: starts the new cook's lock-screen activity by push on the owner's
+   *  phones, except `exceptTokenId` (the calling phone). Never throws. */
+  startActivities?: (
+    cook: Cook,
+    unit: TemperatureUnit,
+    exceptTokenId?: string
+  ) => Promise<ActivityStartOutcome>;
+}
+
+/** #251: push-to-start on each of the owner's phones; nothing on any failure. */
+async function startActivities(
+  cook: Cook,
+  unit: TemperatureUnit,
+  exceptTokenId?: string
+): Promise<ActivityStartOutcome> {
+  try {
+    const { getSharedApnsClient } =
+      require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client');
+    const { getPushTokensRepository } =
+      require('../../shared/cosmos/push-tokens-repository') as typeof import('../../shared/cosmos/push-tokens-repository');
+    const { tokens } = await getPushTokensRepository().listTokens(cook.userId);
+    return await startCookActivities(
+      cook,
+      tokens,
+      unit,
+      { getApns: getSharedApnsClient, now: () => new Date() },
+      exceptTokenId
+    );
+  } catch {
+    return { attempted: 0, accepted: 0 };
+  }
 }
 
 /** #250: the APNs channel, or undefined on any failure (missing settings included). */
@@ -137,6 +173,7 @@ const defaultDeps: StartCookDeps = {
   getDeviceOwnership,
   syncDeviceTwin,
   createActivityChannel,
+  startActivities,
 };
 
 /**
@@ -336,6 +373,23 @@ export async function startCookHandler(
         arguments: [buildCookEnvelope(COOK_STARTED, storedCook, correlationId)],
       };
       context.extraOutputs.set(signalROutput, [message]);
+
+      // #251: the cook appears on the lock screen of the owner's other
+      // phones. Only on creation, so a retry starts no second activity.
+      if (deps.startActivities) {
+        const unit = ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
+        const origin = request.headers.get('x-push-token-id') ?? undefined;
+        const exceptTokenId =
+          origin !== undefined && /^[0-9a-f]{64}$/.test(origin) ? origin : undefined;
+        try {
+          const started = await deps.startActivities(storedCook, unit, exceptTokenId);
+          context.log(
+            `startCook activityStarts=${started.attempted} accepted=${started.accepted}`
+          );
+        } catch {
+          // The cook is started; the app repairs a missing activity when opened.
+        }
+      }
     }
 
     // HAR-66: the twin follows Cosmos. Runs on creation and on a matching
