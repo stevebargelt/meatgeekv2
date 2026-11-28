@@ -60,6 +60,11 @@ public final class ActivityKitLiveActivities: LiveActivities {
         enqueue { await Self.activity(id)?.end(Self.content(state), dismissalPolicy: policy) }
     }
 
+    /// Signed out (#251): off the lock screen at once, showing what it shows.
+    public func dismiss(_ id: String) {
+        enqueue { await Self.activity(id)?.end(nil, dismissalPolicy: .immediate) }
+    }
+
     /// The state with its stale date: three minutes after it was sent
     /// (`CookActivityPresenter.staleDate(for:)`).
     private nonisolated static func content(_ state: CookActivityContentState) -> ActivityContent<CookActivityContentState> {

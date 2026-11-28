@@ -226,6 +226,29 @@ struct PushTokenRegistrationTests {
         #expect(registered.all == [N.tokenHex])
     }
 
+    @Test("#251: the push-to-start token is registered with the device token, and again when it changes")
+    func startToken() async {
+        let port = FakeNotifications(.granted)
+        let starts = Recorder<String?>()
+        var api = N.api(registered: Recorder(), deleted: Recorder())
+        let inner = api.registerPushTokenHandler
+        api.registerPushTokenHandler = { input in
+            if case .json(let body) = input.body { starts.record(body.activityStartToken) }
+            return try await inner(input)
+        }
+        let (_, _, model) = await N.model(api, port: port)
+        model.refresh()
+        port.deliver(token: N.token)
+        await model.settled()
+        model.activityStartTokenReceived(N.otherToken)
+        await model.settled()
+        model.activityStartTokenReceived(N.otherToken)
+        model.refresh()
+        await model.settled()
+        #expect(starts.all == [nil, String(repeating: "ab", count: 32)])
+        #expect(model.registeredTokenID == N.tokenID)
+    }
+
     @Test("the same token again is not registered twice")
     func sameToken() async {
         let port = FakeNotifications(.granted)

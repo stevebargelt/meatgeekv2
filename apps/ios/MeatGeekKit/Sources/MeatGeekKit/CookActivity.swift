@@ -380,6 +380,9 @@ public protocol LiveActivities: AnyObject {
     func state(_ id: String) -> CookActivityContentState?
     /// Ends the activity, showing `state`, and takes it off the lock screen.
     func end(_ id: String, _ state: CookActivityContentState)
+    /// Takes the activity off the lock screen at once, with no "Cook ended":
+    /// the pitmaster signed out (#251).
+    func dismiss(_ id: String)
     /// The tokens for starting an activity by push, as the system issues them.
     var pushToStartTokens: AsyncStream<Data> { get }
     /// An activity's tokens for updating it by push.
@@ -414,6 +417,10 @@ public final class StubLiveActivities: LiveActivities {
     }
 
     public func end(_ id: String, _ state: CookActivityContentState) {
+        activities[id] = nil
+    }
+
+    public func dismiss(_ id: String) {
         activities[id] = nil
     }
 
