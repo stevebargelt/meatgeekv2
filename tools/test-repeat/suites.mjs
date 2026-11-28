@@ -82,9 +82,11 @@ const FIXTURE_RUNNERS = [
   'run-collect-live-shared-throughput-fixtures.sh',
   'run-cross-module-propagation-fixtures.sh',
   'run-destroy-guard-fixtures.sh',
+  'run-dev-apply-lag-fixtures.sh',
   'run-flex-secret-gate-fixtures.sh',
   'run-iothub-cosmos-partition-key-fixtures.sh',
   'run-live-host-storage-fixtures.sh',
+  'run-subscription-spend-alert-fixtures.sh',
 ];
 
 // HAR-119: Terraform's checkpoint call asks HashiCorp for the latest version
@@ -304,6 +306,17 @@ export const suites = [
     paths: ['tools/no-real-time/**'],
     needs: [],
     timeoutSec: 600,
+  },
+
+  // --- The iOS hand-push sender (#248) ----------------------------------------
+  {
+    id: 'ios-live-activity-push',
+    command: ['node', '--test', 'apps/ios/scripts/test/live-activity-push.test.mjs'],
+    // Not apps/ios/scripts/**: run-live-proof.sh there reads live-proof
+    // variables this suite never uses.
+    paths: ['apps/ios/scripts/live-activity-push.mjs', 'apps/ios/scripts/test/**'],
+    needs: [],
+    timeoutSec: 300,
   },
 
   // --- The harness itself -----------------------------------------------------

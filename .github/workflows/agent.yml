@@ -175,7 +175,7 @@ jobs:
             Run every sub-agent, task and command in the foreground and wait for it: this session ends the
             moment you stop, and anything still running in the background is killed with it.
             Your GitHub access (gh, git push) expires about 60 minutes after this run starts. Push your work and
-            update the pull request by minute 50 at the latest; anything still unfinished then goes under "Left undone".
+            update the pull request by minute 50 at the latest; anything still unfinished then goes in the body's "🙋 Owner" section.
 
             1. Read the issue with `gh issue view ${{ needs.gate.outputs.issue }} --comments`.
             2. Implement what it asks ("What done looks like", when it has one), test-first where it has
@@ -184,10 +184,24 @@ jobs:
                and listed in the pull request.
             3. Commit on your branch following AGENTS.md's commit conventions, referencing `#${{ needs.gate.outputs.issue }}`.
             4. Push, then `gh pr create --draft --base ${{ github.event.repository.default_branch }} --fill-first` with a
-               body that starts with `Closes #${{ needs.gate.outputs.issue }}` and ends with two sections:
-               "Left undone": only what merging needs first (a missing step, a secret, a workflow edit you may not
-               push), or "Nothing"; and "Check by hand later": proofs that can only happen after merging, such as
-               on a real phone or on dev, or "Nothing". A separate review agent reviews the draft next.
+               body laid out like this (a separate review agent reviews the draft next):
+
+               Closes #${{ needs.gate.outputs.issue }}
+
+               ## 🙋 Owner: do this before merging
+               Only what merging needs first: a missing step, a secret, a workflow edit you may not push, a fix
+               that needs the owner's account. Numbered steps, each saying exactly what to edit or run (the file
+               and the change, or the command) and how the owner can tell it worked. If there is none, this
+               section is the single line "Nothing, merges itself when green." Keep the steps one list with no
+               blank lines inside it.
+
+               ## Summary
+               <what changed and why>
+
+               ## Check by hand later
+               Proofs that can only happen after merging, such as on a real phone or on dev. Each item gives
+               the exact steps and what to look for, or links the doc section that has them; never just the
+               check's name. "Nothing" if none.
 
             If you cannot get the checks green, do not open a pull request. Instead comment
             on the issue with what you tried and where it stuck, and run
@@ -227,3 +241,26 @@ jobs:
           gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/parked.md"
           gh issue edit "$ISSUE" --repo "$REPO" --remove-label ready-for-agent --add-label ready-for-human
           echo "#$ISSUE: no pull request; moved to ready-for-human" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
+      - name: Save the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          KEY: ${{ vars.AGENT_LOG_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -f "$EXECUTION_FILE" ]] || { echo "no transcript"; exit 0; }
+          [[ -n "$KEY" ]] || { echo "::warning::AGENT_LOG_KEY is not set, so the transcript is not saved"; exit 0; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) p=linux-amd64 ;; Linux-ARM64) p=linux-arm64 ;; macOS-ARM64) p=darwin-arm64 ;; *) p=darwin-amd64 ;;
+          esac
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: agent-transcript-${{ needs.gate.outputs.issue }}-agent-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.json.age
+          retention-days: 30
+          if-no-files-found: ignore

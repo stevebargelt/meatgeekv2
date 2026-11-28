@@ -58,7 +58,7 @@ apps/api/
 **Purpose**: Mobile interface for BBQ monitoring  
 **Technology**: Native iOS app in Swift  
 
-The mobile client is a native iOS (Swift) app in `apps/ios` (HAR-158), live against dev and run from Xcode (not distributed): Entra sign-in through MSAL (HAR-162), a Devices tab that lists, claims, renames and releases devices (HAR-165), a Cooks tab that lists, starts, opens and stops cooks (HAR-166), a live panel by push (HAR-167) and a chart of the whole cook (HAR-168). It is not an Nx project in this workspace: it builds with Xcode, from `MeatGeek.xcodeproj` and the local Swift package `MeatGeekKit`, which holds its logic. CI's `ios` job builds it and runs its unit and UI tests on a macOS runner on every pull request and push (HAR-160, see [CI/CD](../development/ci-cd.md#ios-job-har-160)), and the daily iOS Live Proof workflow (`ios-live-proof.yml`) proves it against dev, outside the deploy path (HAR-169, HAR-170). See [iOS app](../applications/ios-app.md) and [`apps/ios/README.md`](../../apps/ios/README.md). Because it is Swift, it shares no TypeScript code with the web app: the only thing the two clients share is the OpenAPI contract in `libs/api-specs/spec`.
+The mobile client is a native iOS (Swift) app in `apps/ios` (HAR-158), live against dev and run from Xcode (not distributed): Entra sign-in through MSAL (HAR-162), a Devices tab that lists, claims, renames and releases devices (HAR-165), a Cooks tab that lists, starts, opens and stops cooks (HAR-166), a live panel by push (HAR-167) and a chart of the whole cook (HAR-168). It is not an Nx project in this workspace: it builds with Xcode, from `MeatGeek.xcodeproj` and the local Swift package `MeatGeekKit`, which holds its logic. The iOS workflow (`ios.yml`) builds it and runs its tests on a macOS runner when a pull request or push touches the app or the API spec, with the UI tests on `main` only (HAR-160, see [CI/CD](../development/ci-cd.md#ios-workflow-har-160)), and the daily iOS Live Proof workflow (`ios-live-proof.yml`) proves it against dev, outside the deploy path (HAR-169, HAR-170). See [iOS app](../applications/ios-app.md) and [`apps/ios/README.md`](../../apps/ios/README.md). Because it is Swift, it shares no TypeScript code with the web app: the only thing the two clients share is the OpenAPI contract in `libs/api-specs/spec`.
 
 #### 3. Web Application (`apps/web/`)
 **Purpose**: The live client: sign in, devices, cooks, a live panel by push and a chart of the whole cook  
@@ -171,7 +171,7 @@ Each Go project (`device-controller` and `data-pusher`) uses a standard Makefile
 **Example Makefile** (`apps/device-controller/Makefile`):
 ```makefile
 # Variables
-BINARY_NAME=MeatGeek-DeviceController
+BINARY_NAME=meatgeek-controller
 GO_FILES=$(shell find . -name '*.go' -not -path "./vendor/*")
 
 # Build commands
@@ -221,7 +221,7 @@ BINARY_NAME=meatgeek-pusher
 SERVICE_NAME=meatgeek-pusher
 
 # Build commands  
-.PHONY: build build-arm test lint format clean dev install
+.PHONY: build build-arm test lint format clean dev deploy-to-pi
 
 build:
 	go build -o dist/$(BINARY_NAME) cmd/main.go
@@ -248,12 +248,11 @@ clean:
 dev:
 	go run cmd/main.go --device-url=http://localhost:3000 --debug=true
 
-# Install as systemd service (on Raspberry Pi)
-install:
-	sudo cp dist/$(BINARY_NAME) /usr/local/bin/
-	sudo cp $(SERVICE_NAME).service /etc/systemd/system/
-	sudo systemctl enable $(SERVICE_NAME)
-	sudo systemctl start $(SERVICE_NAME)
+# Onboard or update a Pi: builds both programs, installs them and their units
+# (see docs/devices/runbook.md). The device-controller Makefile has no deploy
+# target; this is the only way onto a Pi.
+deploy-to-pi:
+	deploy/onboard-pi.sh $(PI_HOST) $(ONBOARD_ARGS)
 ```
 
 #### NX Integration via project.json
