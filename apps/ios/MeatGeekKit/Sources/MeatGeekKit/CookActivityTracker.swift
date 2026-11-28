@@ -41,6 +41,8 @@ public final class CookActivityTracker {
     private var appActive = true
     /// The check of the shown activities in progress, if any.
     private var reconciling: Task<Void, Never>?
+    /// The app became active again while a check was out.
+    private var reconcileAgain = false
     /// Activities the tracker has ended, so a check that read their cook
     /// before they ended does not take them over again.
     private var ended: Set<String> = []
@@ -141,7 +143,13 @@ public final class CookActivityTracker {
     /// push-to-start token yet, is repaired the next time the app opens.
     /// One that is already shown is never doubled.
     private func reconcile() {
-        guard reconciling == nil else { return }
+        guard !stopped else { return }
+        // Becoming active again while a check is out: what is shown may have
+        // changed since it began, so one more check runs when it finishes.
+        guard reconciling == nil else {
+            reconcileAgain = true
+            return
+        }
         let shown = activities.running()
         reconciling = Task { [weak self, session] in
             for activity in shown {
@@ -152,8 +160,16 @@ public final class CookActivityTracker {
             if !Task.isCancelled, let running = await Self.runningCooks(session), !Task.isCancelled {
                 self?.repair(running)
             }
-            self?.reconciling = nil
+            self?.checkFinished()
         }
+    }
+
+    /// The check finished: runs the one asked for while it was out, if any.
+    private func checkFinished() {
+        reconciling = nil
+        guard reconcileAgain else { return }
+        reconcileAgain = false
+        reconcile()
     }
 
     /// The user's running cooks; nil when the list could not be read.
@@ -263,6 +279,7 @@ public final class CookActivityTracker {
     /// activities stay.
     public func stop() {
         stopped = true
+        reconcileAgain = false
         reconciling?.cancel()
         closeConnection()
     }

@@ -825,6 +825,29 @@ struct CookActivityTrackerTests {
         #expect(h.negotiations.value == 0)
     }
 
+    @Test("becoming active again while a check is out runs one more check after it, so what appeared meanwhile is checked")
+    func reconcileAgainWhileOut() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        h.port.shown = [.init(id: "earlier", cookID: "cook-1")]
+        h.apiCook.value = nil
+        let gate = Gate()
+        h.readGate.value = gate
+        h.tracker.setAppActive(true)
+        await gate.waitUntilEntered()
+
+        h.port.shown.append(.init(id: "later", cookID: "cook-2"))
+        h.tracker.setAppActive(false)
+        h.tracker.setAppActive(true)
+        h.tracker.setAppActive(false)
+        h.tracker.setAppActive(true)
+        h.readGate.value = nil
+        gate.open()
+        await until("both ended") { h.port.calls == [.end(id: "earlier"), .end(id: "later")] }
+        await until("the checks finished") { !h.tracker.isReconciling }
+        #expect(h.reads.value == 2)
+    }
+
     @Test("#251: on becoming active, a running cook started elsewhere with no activity here gets one, subscribed to its channel")
     func repairStartsMissing() async throws {
         let h = ActivityHarness()

@@ -25,6 +25,7 @@ import { ERROR_CODES, type Cook } from '@meatgeekv2/api-interfaces';
 import type { OpenAPIV3 } from 'openapi-types';
 
 import { endCookActivity } from '../functions/cooks/cook-activity';
+import { activityStartPayload } from '../functions/cooks/cook-activity-start';
 import { DEVICE_NOT_OWNED } from '../functions/cooks/device-ownership';
 import { at, COOK, Harness, OWNER } from '../functions/cooks/targets-harness.testing';
 import { broadcastTemperatureHandler } from '../functions/signalr/broadcast-temperature';
@@ -618,6 +619,27 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
     const withChannel = await h.cook();
     expect(withChannel.liveActivityChannelId).toBe('channel-1');
     expectValid(compile(schemaAt('Cook')), withChannel);
+  });
+
+  it('#251: the push-to-start carries the spec attributes and content state', () => {
+    const cook: Cook = {
+      id: 'cook-1',
+      userId: OWNER,
+      deviceId: 'smoker-a',
+      name: 'Brisket',
+      status: 'active',
+      startTime: '2026-11-28T17:59:59.000Z',
+      targetTemps: { probe1: 203 },
+      liveActivityChannelId: 'channel-abc',
+    };
+    for (const unit of ['fahrenheit', 'celsius'] as const) {
+      const { aps } = activityStartPayload(cook, unit, new Date('2026-11-28T18:00:00.000Z')) as {
+        aps: { attributes: unknown; 'content-state': unknown };
+      };
+      expectValid(compile(schemaAt('CookActivityAttributes')), aps.attributes);
+      expectValid(compile(schemaAt('CookActivityContentState')), aps['content-state']);
+    }
+    expect(compile(schemaAt('CookActivityAttributes'))({ cookId: 'c', cookName: 'n', startTime: 't', extra: 1 })).toBe(false);
   });
 
   it('rejects a content state that does not match (the validation is not vacuous)', () => {

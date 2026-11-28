@@ -354,6 +354,37 @@ describe('startCookHandler', () => {
       expect(starts.calls).toHaveLength(1);
     });
 
+    it('the twin sync does not wait for the push-to-starts, and the response waits for both', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+      let releasePushes: () => void = () => undefined;
+      const pushesOut = new Promise<void>(resolve => {
+        releasePushes = resolve;
+      });
+      let twinSynced = false;
+      let pushesDone = false;
+
+      const pending = startCookHandler(mockRequest(validBody), ctx, {
+        ...deps,
+        syncDeviceTwin: async (...args) => {
+          const result = await deps.syncDeviceTwin(...args);
+          twinSynced = true;
+          releasePushes();
+          return result;
+        },
+        startActivities: async () => {
+          await pushesOut;
+          pushesDone = true;
+          return { attempted: 1, accepted: 1 };
+        },
+      });
+
+      const res = await pending;
+      expect(twinSynced).toBe(true);
+      expect(pushesDone).toBe(true);
+      expect(res.status).toBe(201);
+    });
+
     it('a failed push-to-start never fails the start', async () => {
       const { ctx } = mockContext();
       const { deps } = authedDeps();

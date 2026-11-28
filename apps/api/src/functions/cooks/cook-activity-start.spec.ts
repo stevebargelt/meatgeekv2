@@ -135,6 +135,21 @@ describe('startCookActivities', () => {
     expect(pushes().map(p => p.token)).toEqual([phoneToken(102)]);
   });
 
+  it('two entries holding one start token (a rotated device token) get one push, and none when that phone started the cook', async () => {
+    const shared = phoneToken(150);
+    const old: StoredPushToken = { ...phone(1), activityStartToken: shared };
+    const current: StoredPushToken = { ...phone(2), activityStartToken: shared };
+
+    const fromWeb = world();
+    const outcome = await startCookActivities(cook, [old, current, phone(3)], 'fahrenheit', fromWeb.deps);
+    expect(outcome.attempted).toBe(2);
+    expect(fromWeb.pushes().map(p => p.token)).toEqual([shared, phoneToken(103)]);
+
+    const fromPhone = world();
+    await startCookActivities(cook, [old, current, phone(3)], 'fahrenheit', fromPhone.deps, current.id);
+    expect(fromPhone.pushes().map(p => p.token)).toEqual([phoneToken(103)]);
+  });
+
   it('a refused or unanswered phone does not stop the others, and nothing throws', async () => {
     const { apple, deps, pushes } = world();
     apple.answers.set(phoneToken(101), { status: 410, reason: 'Unregistered' });

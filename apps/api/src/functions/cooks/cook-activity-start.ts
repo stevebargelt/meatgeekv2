@@ -70,7 +70,7 @@ export interface ActivityStartDeps {
 }
 
 export interface ActivityStartOutcome {
-  /** Phones a start was sent to. */
+  /** Phones (distinct start tokens) a start was sent to. */
   readonly attempted: number;
   /** Phones Apple accepted it for. */
   readonly accepted: number;
@@ -87,9 +87,17 @@ export async function startCookActivities(
   deps: ActivityStartDeps,
   exceptTokenId?: string
 ): Promise<ActivityStartOutcome> {
-  const targets = phones.filter(
-    phone => phone.activityStartToken !== undefined && phone.id !== exceptTokenId
-  );
+  // One push per phone: two entries can hold the same start token (a device
+  // token that rotated before the old entry was deleted), and the calling
+  // phone is skipped by its start token, so no entry of it gets one.
+  const origin = phones.find(phone => phone.id === exceptTokenId)?.activityStartToken;
+  const targets = [
+    ...new Set(
+      phones
+        .map(phone => phone.activityStartToken)
+        .filter((token): token is string => token !== undefined && token !== origin)
+    ),
+  ];
   if (targets.length === 0) {
     return { attempted: 0, accepted: 0 };
   }
@@ -102,9 +110,9 @@ export async function startCookActivities(
     return { attempted: 0, accepted: 0 };
   }
   const results = await Promise.all(
-    targets.map(async (phone): Promise<PushResult | undefined> => {
+    targets.map(async (startToken): Promise<PushResult | undefined> => {
       try {
-        return await apns.startActivity(phone.activityStartToken as string, payload);
+        return await apns.startActivity(startToken, payload);
       } catch {
         return undefined;
       }

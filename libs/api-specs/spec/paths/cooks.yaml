@@ -157,10 +157,11 @@ cooks-collection:
         description: |
           The calling phone's push token id (the SHA-256 of its APNs device
           token, lowercase hex): that phone gets no push-to-start for this
-          cook, since it started the activity itself.
+          cook, since it started the activity itself. A value that is not
+          64 lowercase hexadecimal characters is ignored, not refused: the
+          start goes ahead and every phone gets one.
         schema:
           type: string
-          pattern: '^[0-9a-f]{64}$'
     requestBody:
       required: true
       content:
