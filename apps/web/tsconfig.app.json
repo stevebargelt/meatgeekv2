@@ -2,7 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "outDir": "../../dist/out-tsc",
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "module": "esnext",
+    "moduleResolution": "bundler"
   },
   "files": [
     "../../node_modules/@nx/react/typings/cssmodule.d.ts",

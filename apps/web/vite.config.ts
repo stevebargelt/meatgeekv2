@@ -1,4 +1,5 @@
 /// <reference types='vitest' />
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
@@ -31,6 +32,14 @@ export default defineConfig({
     reportCompressedSize: true,
     commonjsOptions: {
       transformMixedEsModules: true,
+    },
+    // silent-renew.html: the page Entra sends MSAL's hidden iframe to
+    // (src/auth/token.ts). Its own entry, so it carries none of the app.
+    rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        'silent-renew': resolve(__dirname, 'silent-renew.html'),
+      },
     },
   },
 
