@@ -1,0 +1,77 @@
+name: Watch Dev Apply
+
+# THE MISSED-RECONCILIATION DETECTOR (#224, carried over from MG-38).
+#
+# infra-apply-dev.yml applies dev only off a green CI/CD Pipeline run of a push
+# to `main`, and a run whose SHA is no longer main's tip skips cleanly. If the
+# superseding commit's CI is red, neither commit is applied and nothing goes red.
+# This workflow is the thing that goes red.
+#
+# Every few hours it compares the last SHA applied to dev with the newest `main`
+# SHA whose CI succeeded (scripts/dev-apply-lag-check.sh, tested by
+# scripts/fixtures/run-dev-apply-lag-fixtures.sh in ci.yml):
+#   - main's tip is red and the newest green SHA is applied -> green (the loop is
+#     correctly withholding the red tip).
+#   - a green SHA is ahead of dev, and its CI finished over 2 hours ago -> RED.
+#     GitHub notifies the owner of a failed scheduled run.
+#   - the check cannot read the APIs -> RED (fail closed).
+#
+# It does not trigger a catch-up apply: that would need `actions: write`, and the
+# recovery path of infra-apply-dev.yml already exists for the owner to run.
+#
+# NO NEW IDENTITY. No Azure login, no `id-token`, no environment, no secret: only
+# the workflow's own GITHUB_TOKEN, read-only.
+
+on:
+  schedule:
+    # Every 6 hours at :41, away from the top of the hour when scheduled runs queue.
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Listing workflow runs and their jobs.
+  actions: read
+
+concurrency:
+  group: infra-dev-apply-watch
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    # Same switch as the apply: before dev's backend is activated there is
+    # nothing to watch, and the job skips cleanly.
+    if: vars.DEV_TF_BACKEND_READY == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the check
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/infrastructure/scripts
+
+      - name: Compare the last applied SHA with the newest green main SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          set -u
+          OUT="$(mktemp)"
+          # The runner's shell is `bash -e`: catch the exit code instead of
+          # letting a 3 end the step before the report is printed.
+          rc=0
+          bash apps/infrastructure/scripts/dev-apply-lag-check.sh --repo "$REPO_SLUG" --grace-minutes 120 >"$OUT" 2>&1 || rc=$?
+          cat "$OUT"
+          {
+            echo '## Dev apply watch'
+            echo '```'
+            cat "$OUT"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          case "$rc" in
+            0) ;;
+            3) echo "::error title=Dev missed a reconciliation::A green main SHA is ahead of the last SHA applied to dev. Run infra-apply-dev.yml's recovery path; see docs/infrastructure/mg23-live-acceptance.md §10 (MG-38)." ;;
+            *) echo "::error title=Dev apply watch could not tell::The check could not tell whether dev is behind (an API error, or no recent run applied anything); see the log." ;;
+          esac
+          exit "$rc"
