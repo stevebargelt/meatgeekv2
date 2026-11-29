@@ -43,7 +43,7 @@ public struct ChartSeries: Equatable, Sendable {
 
     public let rows: [ChartRow]
     /// Channels with a value in at least one row, in `LiveChannel` order
-    /// (`CHART_CHANNELS`: Smoker, Probe 1–4).
+    /// (`CHART_CHANNELS`: Smoker, Food 1–4).
     public let channels: [LiveChannel]
 
     public init(rows: [ChartRow], channels: [LiveChannel]) {
@@ -95,20 +95,20 @@ public struct ChartSeries: Equatable, Sendable {
     static func value(of channel: LiveChannel, in point: Components.Schemas.CookChartPoint) -> Components.Schemas.CookChartChannel? {
         switch channel {
         case .smoker: point.smoker
-        case .probe1: point.probe1
-        case .probe2: point.probe2
-        case .probe3: point.probe3
-        case .probe4: point.probe4
+        case .food1: point.food1
+        case .food2: point.food2
+        case .food3: point.food3
+        case .food4: point.food4
         }
     }
 
     static func value(of channel: LiveChannel, in message: TemperatureMessage) -> Double? {
         switch channel {
         case .smoker: message.smokerTemp
-        case .probe1: message.probe1Temp
-        case .probe2: message.probe2Temp
-        case .probe3: message.probe3Temp
-        case .probe4: message.probe4Temp
+        case .food1: message.food1Temp
+        case .food2: message.food2Temp
+        case .food3: message.food3Temp
+        case .food4: message.food4Temp
         }
     }
 
@@ -168,8 +168,8 @@ public struct ChartSeries: Equatable, Sendable {
     }
 
     /// The chart in words, for VoiceOver: the channels drawn, how many points,
-    /// and each channel's latest value ("Smoker, Probe 1; 2 points; latest
-    /// Smoker 229.5 °F, Probe 1 135 °F").
+    /// and each channel's latest value ("Smoker, Food 1; 2 points; latest
+    /// Smoker 229.5 °F, Food 1 135 °F").
     public func summary(unit: TemperatureUnit) -> String {
         let latest = channels.compactMap { channel in
             rows.last { $0[channel] != nil }?[channel].map { "\(channel.label) \(Self.temperature($0.avg, unit: unit))" }

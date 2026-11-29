@@ -103,11 +103,11 @@ struct CookActivityPresenterTests {
     )
 
     static func state(
-        smoker: Double? = 224, probe1: Double? = nil, probe2: Double? = nil, probe3: Double? = nil, probe4: Double? = nil,
+        smoker: Double? = 224, food1: Double? = nil, food2: Double? = nil, food3: Double? = nil, food4: Double? = nil,
         targets: Components.Schemas.TargetTemperatures? = nil, unit: TemperatureUnit = .fahrenheit
     ) -> CookActivityContentState {
         CookActivityContentState(
-            smokerTemp: smoker, probe1Temp: probe1, probe2Temp: probe2, probe3Temp: probe3, probe4Temp: probe4,
+            smokerTemp: smoker, food1Temp: food1, food2Temp: food2, food3Temp: food3, food4Temp: food4,
             targetTemps: targets, temperatureUnit: unit
         )
     }
@@ -116,21 +116,21 @@ struct CookActivityPresenterTests {
     func full() {
         let shown = CookActivityPresenter.present(
             Self.attributes,
-            Self.state(smoker: 224, probe1: 187, probe2: 150.4, targets: .init(grill: 225, probe1: 203))
+            Self.state(smoker: 224, food1: 187, food2: 150.4, targets: .init(grill: 225, probe1: 203))
         )
         #expect(shown.cookName == "Brisket")
         #expect(shown.startedAt == Date(timeIntervalSince1970: 1_795_348_800))
         #expect(shown.smoker == "224° / 225°")
-        #expect(shown.probes == [.init(label: "Probe 1", text: "187° → 203°"), .init(label: "Probe 2", text: "150°")])
+        #expect(shown.probes == [.init(label: "Food 1", text: "187° → 203°"), .init(label: "Food 2", text: "150°")])
         #expect(shown.url == URL(string: "meatgeek://cook/cook-1"))
     }
 
     @Test("a probe with no reading is left out, even with a target")
     func probeWithoutReading() {
         let shown = CookActivityPresenter.present(
-            Self.attributes, Self.state(probe1: nil, probe3: 160, targets: .init(probe1: 203, probe3: 195))
+            Self.attributes, Self.state(food1: nil, food3: 160, targets: .init(probe1: 203, probe3: 195))
         )
-        #expect(shown.probes == [.init(label: "Probe 3", text: "160° → 195°")])
+        #expect(shown.probes == [.init(label: "Food 3", text: "160° → 195°")])
     }
 
     @Test("the smoker with no target is its reading; with no reading, a dash")
@@ -143,10 +143,10 @@ struct CookActivityPresenterTests {
     func celsius() {
         let shown = CookActivityPresenter.present(
             Self.attributes,
-            Self.state(smoker: 224, probe1: 187, targets: .init(grill: 225, probe1: 203), unit: .celsius)
+            Self.state(smoker: 224, food1: 187, targets: .init(grill: 225, probe1: 203), unit: .celsius)
         )
         #expect(shown.smoker == "107° / 107°")
-        #expect(shown.probes == [.init(label: "Probe 1", text: "86° → 95°")])
+        #expect(shown.probes == [.init(label: "Food 1", text: "86° → 95°")])
         #expect(CookActivityPresenter.degrees(32, unit: .celsius) == "0°")
         #expect(CookActivityPresenter.degrees(31.5, unit: .celsius) == "0°")
     }
@@ -163,11 +163,11 @@ struct CookActivityPresenterTests {
             targetTemps: .init(grill: 225, probe2: 203), temperatureUnit: .celsius, updatedAt: "2026-11-22T18:00:00.000Z"
         ))
 
-        let reading = LiveReading(LiveFixtures.temperature(at: 5, smoker: 224, probe1: 150, probe2: 180))
+        let reading = LiveReading(LiveFixtures.temperature(at: 5, smoker: 224, food1: 150, food2: 180))
         let state = CookActivityPresenter.content(for: cook, reading: reading, unit: .fahrenheit, now: fixedNow)
         #expect(state.smokerTemp == 224)
-        #expect(state.probe1Temp == 150)
-        #expect(state.probe2Temp == 180)
+        #expect(state.food1Temp == 150)
+        #expect(state.food2Temp == 180)
         #expect(state.readingTime == LiveFixtures.iso(5))
         #expect(state.temperatureUnit == .fahrenheit)
         #expect(state.ended == nil)
@@ -200,7 +200,7 @@ struct CookActivityPresenterTests {
     @Test("an activity ended with no reading of its own keeps the temperatures it shows; a gone cook's keeps all it shows")
     func endingKeepsLastTemperatures() {
         let shown = CookActivityContentState(
-            smokerTemp: 224, probe1Temp: 204, targetTemps: .init(probe1: 203), temperatureUnit: .celsius,
+            smokerTemp: 224, food1Temp: 204, targetTemps: .init(probe1: 203), temperatureUnit: .celsius,
             readingTime: "2026-11-22T17:59:00.000Z", updatedAt: "2026-11-22T17:59:00.000Z"
         )
         let end = CookActivityContentState(
@@ -208,7 +208,7 @@ struct CookActivityPresenterTests {
         )
         let kept = CookActivityPresenter.ending(end, shown: shown)
         #expect(kept.smokerTemp == 224)
-        #expect(kept.probe1Temp == 204)
+        #expect(kept.food1Temp == 204)
         #expect(kept.readingTime == "2026-11-22T17:59:00.000Z")
         #expect(kept.updatedAt == "2026-11-22T18:00:00.000Z")
         #expect(kept.ended == true)
@@ -221,7 +221,7 @@ struct CookActivityPresenterTests {
 
         let gone = CookActivityPresenter.gone(shown: shown, now: fixedNow)
         #expect(gone.smokerTemp == 224)
-        #expect(gone.probe1Temp == 204)
+        #expect(gone.food1Temp == 204)
         #expect(gone.targetTemps == .init(probe1: 203))
         #expect(gone.temperatureUnit == .celsius)
         #expect(gone.ended == true)
@@ -243,13 +243,13 @@ struct CookActivityStatesTests {
     }
 
     static func state(
-        smoker: Double? = 224, probe1: Double? = nil, probe2: Double? = nil, probe3: Double? = nil, probe4: Double? = nil,
+        smoker: Double? = 224, food1: Double? = nil, food2: Double? = nil, food3: Double? = nil, food4: Double? = nil,
         targets: Components.Schemas.TargetTemperatures? = nil,
         reached: Components.Schemas.CookActivityTargetsReached? = nil,
         updatedAt: String? = iso(0), ended: Bool? = nil, unit: TemperatureUnit = .fahrenheit
     ) -> CookActivityContentState {
         CookActivityContentState(
-            smokerTemp: smoker, probe1Temp: probe1, probe2Temp: probe2, probe3Temp: probe3, probe4Temp: probe4,
+            smokerTemp: smoker, food1Temp: food1, food2Temp: food2, food3Temp: food3, food4Temp: food4,
             targetTemps: targets, temperatureUnit: unit, targetsReached: reached, updatedAt: updatedAt, ended: ended
         )
     }
@@ -261,15 +261,15 @@ struct CookActivityStatesTests {
     @Test("a reached probe shows its reading, its target, the mark and the local time it was reached")
     func reachedMark() {
         let shown = Self.present(Self.state(
-            probe1: 204, probe2: 150, targets: .init(probe1: 203, probe2: 165), reached: .init(probe1: Self.iso(42 * 60))
+            food1: 204, food2: 150, targets: .init(probe1: 203, probe2: 165), reached: .init(probe1: Self.iso(42 * 60))
         ))
         #expect(shown.probes == [
-            .init(label: "Probe 1", text: "204° · 203° ✓ 6:42\u{202F}PM"),
-            .init(label: "Probe 2", text: "150° → 165°"),
+            .init(label: "Food 1", text: "204° · 203° ✓ 6:42\u{202F}PM"),
+            .init(label: "Food 2", text: "150° → 165°"),
         ])
         let tokyo = CookActivityPresenter.present(
             Self.attributes,
-            Self.state(probe1: 204, targets: .init(probe1: 203), reached: .init(probe1: Self.iso(42 * 60))),
+            Self.state(food1: 204, targets: .init(probe1: 203), reached: .init(probe1: Self.iso(42 * 60))),
             locale: Self.enUS, timeZone: TimeZone(identifier: "Asia/Tokyo")!
         )
         #expect(tokyo.probes.first?.text == "204° · 203° ✓ 3:42\u{202F}AM")
@@ -277,8 +277,8 @@ struct CookActivityStatesTests {
 
     @Test("a probe that re-armed (no longer reached) loses the mark; a reached probe with no target shows none")
     func reArmed() {
-        #expect(Self.present(Self.state(probe1: 185, targets: .init(probe1: 203))).probes.first?.text == "185° → 203°")
-        #expect(Self.present(Self.state(probe1: 204, reached: .init(probe1: Self.iso(0)))).probes.first?.text == "204°")
+        #expect(Self.present(Self.state(food1: 185, targets: .init(probe1: 203))).probes.first?.text == "185° → 203°")
+        #expect(Self.present(Self.state(food1: 204, reached: .init(probe1: Self.iso(0)))).probes.first?.text == "204°")
     }
 
     @Test("the smoker never shows a mark, even reached")
@@ -290,41 +290,41 @@ struct CookActivityStatesTests {
     @Test("the Dynamic Island shows the probe closest to a target it has not reached")
     func islandClosest() {
         let shown = Self.present(Self.state(
-            probe1: 204, probe2: 150, probe3: 190, probe4: 100,
+            food1: 204, food2: 150, food3: 190, food4: 100,
             targets: .init(grill: 225, probe1: 203, probe2: 165, probe3: 203),
             reached: .init(probe1: Self.iso(0))
         ))
-        #expect(shown.island == .init(label: "Probe 3", shortLabel: "P3", text: "190° → 203°"))
+        #expect(shown.island == .init(label: "Food 3", shortLabel: "F3", text: "190° → 203°"))
     }
 
     @Test("a probe at its target but not yet reached is the closest; a tie goes to the lower probe")
     func islandAtTargetAndTie() {
-        let at = Self.present(Self.state(probe1: 190, probe2: 204, targets: .init(probe1: 203, probe2: 203)))
-        #expect(at.island.label == "Probe 2")
-        let tie = Self.present(Self.state(probe1: 193, probe2: 213, targets: .init(probe1: 203, probe2: 203)))
-        #expect(tie.island.label == "Probe 1")
+        let at = Self.present(Self.state(food1: 190, food2: 204, targets: .init(probe1: 203, probe2: 203)))
+        #expect(at.island.label == "Food 2")
+        let tie = Self.present(Self.state(food1: 193, food2: 213, targets: .init(probe1: 203, probe2: 203)))
+        #expect(tie.island.label == "Food 1")
     }
 
     @Test("with every probe's target reached, the most recently reached one, with the mark and no time")
     func islandAllReached() {
         let shown = Self.present(Self.state(
-            probe1: 204, probe2: 170, probe3: 120,
+            food1: 204, food2: 170, food3: 120,
             targets: .init(probe1: 203, probe2: 165),
             reached: .init(probe1: Self.iso(60), probe2: Self.iso(600))
         ))
-        #expect(shown.island == .init(label: "Probe 2", shortLabel: "P2", text: "170° ✓"))
+        #expect(shown.island == .init(label: "Food 2", shortLabel: "F2", text: "170° ✓"))
     }
 
     @Test("with no targets, or targets only on probes with no reading, the smoker")
     func islandSmoker() {
-        #expect(Self.present(Self.state(probe1: 150)).island == .init(label: "Smoker", shortLabel: "Smoker", text: "224°"))
-        let unplugged = Self.present(Self.state(probe2: 150, targets: .init(grill: 225, probe1: 203)))
+        #expect(Self.present(Self.state(food1: 150)).island == .init(label: "Smoker", shortLabel: "Smoker", text: "224°"))
+        let unplugged = Self.present(Self.state(food2: 150, targets: .init(grill: 225, probe1: 203)))
         #expect(unplugged.island == .init(label: "Smoker", shortLabel: "Smoker", text: "224° / 225°"))
     }
 
     @Test("the island is in the device's unit")
     func islandCelsius() {
-        let shown = Self.present(Self.state(probe1: 187, targets: .init(probe1: 203), unit: .celsius))
+        let shown = Self.present(Self.state(food1: 187, targets: .init(probe1: 203), unit: .celsius))
         #expect(shown.island.text == "86° → 95°")
     }
 
@@ -342,16 +342,16 @@ struct CookActivityStatesTests {
         #expect(current.status.note == nil)
         #expect(current.startedAt != nil)
 
-        let stale = Self.present(Self.state(probe1: 187, updatedAt: Self.iso(42 * 60)), isStale: true)
+        let stale = Self.present(Self.state(food1: 187, updatedAt: Self.iso(42 * 60)), isStale: true)
         #expect(stale.status == .stale(asOf: "6:42\u{202F}PM"))
         #expect(stale.status.note == "as of 6:42\u{202F}PM")
         #expect(stale.smoker == "224°")
-        #expect(stale.probes == [.init(label: "Probe 1", text: "187°")])
+        #expect(stale.probes == [.init(label: "Food 1", text: "187°")])
     }
 
     @Test("an activity the server replaced past 8 hours says \"Open MeatGeek to resume\" and stops ticking")
     func replaced() {
-        var state = Self.state(probe1: 204, targets: .init(probe1: 203), updatedAt: Self.iso(60), ended: nil)
+        var state = Self.state(food1: 204, targets: .init(probe1: 203), updatedAt: Self.iso(60), ended: nil)
         state.replaced = true
         let shown = Self.present(state, isStale: true)
         #expect(shown.status == .replaced)
@@ -362,13 +362,13 @@ struct CookActivityStatesTests {
 
     @Test("an ended cook shows \"Cook ended\" with its last temperatures, stops ticking, and leaves 15 minutes later")
     func ended() {
-        let state = Self.state(probe1: 204, targets: .init(probe1: 203), updatedAt: Self.iso(60), ended: true)
+        let state = Self.state(food1: 204, targets: .init(probe1: 203), updatedAt: Self.iso(60), ended: true)
         let shown = Self.present(state, isStale: true)
         #expect(shown.status == .ended)
         #expect(shown.status.note == "Cook ended")
         #expect(shown.startedAt == nil)
         #expect(shown.smoker == "224°")
-        #expect(shown.probes == [.init(label: "Probe 1", text: "204° → 203°")])
+        #expect(shown.probes == [.init(label: "Food 1", text: "204° → 203°")])
         #expect(CookActivityPresenter.dismissalDate(for: state) == fixedNow.addingTimeInterval(60 + 15 * 60))
         #expect(CookActivityPresenter.dismissalDate(for: Self.state(updatedAt: nil, ended: true)) == nil)
 
@@ -381,15 +381,15 @@ struct CookActivityStatesTests {
     @Test("the compact island shows the island's text, \"as of\" when stale, \"Ended\" once ended; the minimal one the reading alone")
     func islandCompactAndMinimal() {
         let targets = Components.Schemas.TargetTemperatures(grill: 225, probe1: 203)
-        let current = Self.present(Self.state(probe1: 187, targets: targets, updatedAt: Self.iso(42 * 60)))
+        let current = Self.present(Self.state(food1: 187, targets: targets, updatedAt: Self.iso(42 * 60)))
         #expect(current.islandTrailing == "187° → 203°")
         #expect(current.islandMinimal == "187°")
 
-        let stale = Self.present(Self.state(probe1: 187, targets: targets, updatedAt: Self.iso(42 * 60)), isStale: true)
+        let stale = Self.present(Self.state(food1: 187, targets: targets, updatedAt: Self.iso(42 * 60)), isStale: true)
         #expect(stale.islandTrailing == "as of 6:42\u{202F}PM")
         #expect(stale.islandMinimal == "187°")
 
-        let ended = Self.present(Self.state(probe1: 204, targets: targets, ended: true))
+        let ended = Self.present(Self.state(food1: 204, targets: targets, ended: true))
         #expect(ended.islandTrailing == "Ended")
         #expect(ended.islandMinimal == "Ended")
 
@@ -556,17 +556,17 @@ struct CookActivityTrackerTests {
         await h.connected()
         let hub = try #require(h.hubs.latest)
 
-        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, probe1: 187))
+        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, food1: 187))
         var shown = CookActivityPresenter.present(try #require(h.port.attributes["activity-1"]), try #require(h.port.states["activity-1"]))
         #expect(shown.smoker == "224° / 225°")
-        #expect(shown.probes == [.init(label: "Probe 1", text: "187° → 203°")])
+        #expect(shown.probes == [.init(label: "Food 1", text: "187° → 203°")])
 
-        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.kettle.id, at: 10, smoker: 300, probe1: 100))
-        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 1, smoker: 200, probe1: 100))
+        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.kettle.id, at: 10, smoker: 300, food1: 100))
+        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 1, smoker: 200, food1: 100))
         shown = CookActivityPresenter.present(try #require(h.port.attributes["activity-1"]), try #require(h.port.states["activity-1"]))
         #expect(shown.smoker == "224° / 225°")
 
-        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 10, smoker: 226, probe1: 190))
+        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 10, smoker: 226, food1: 190))
         shown = CookActivityPresenter.present(try #require(h.port.attributes["activity-1"]), try #require(h.port.states["activity-1"]))
         #expect(shown.smoker == "226° / 225°")
         #expect(h.port.calls == [.start(cookID: "cook-1"), .update(id: "activity-1"), .update(id: "activity-1")])
@@ -578,10 +578,10 @@ struct CookActivityTrackerTests {
         await h.open(boxUnit: .celsius)
         h.cooks.apply(Self.active())
         await h.connected()
-        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 212, probe1: 167))
+        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 212, food1: 167))
         let shown = CookActivityPresenter.present(try #require(h.port.attributes["activity-1"]), try #require(h.port.states["activity-1"]))
         #expect(shown.smoker == "100° / 107°")
-        #expect(shown.probes == [.init(label: "Probe 1", text: "75° → 95°")])
+        #expect(shown.probes == [.init(label: "Food 1", text: "75° → 95°")])
     }
 
     @Test("stopping the cook ends its activity with the last reading, and the connection closes")
@@ -592,7 +592,7 @@ struct CookActivityTrackerTests {
         h.cooks.apply(cook)
         await h.connected()
         let hub = try #require(h.hubs.latest)
-        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, probe1: 187))
+        hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, food1: 187))
 
         h.cooks.apply(Self.stopped(cook))
         #expect(h.port.calls.last == .end(id: "activity-1"))
@@ -721,7 +721,7 @@ struct CookActivityTrackerTests {
         #expect(h.port.calls == [.update(id: "earlier")])
 
         await h.connected()
-        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, probe1: 187))
+        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, food1: 187))
         #expect(h.port.calls.last == .update(id: "earlier"))
         #expect(h.port.states["earlier"]?.smokerTemp == 224)
 
@@ -735,7 +735,7 @@ struct CookActivityTrackerTests {
         let h = ActivityHarness()
         await h.open()
         h.port.shown = [.init(id: "earlier", cookID: "cook-1")]
-        h.port.states["earlier"] = .init(smokerTemp: 224, probe1Temp: 204, temperatureUnit: .fahrenheit)
+        h.port.states["earlier"] = .init(smokerTemp: 224, food1Temp: 204, temperatureUnit: .fahrenheit)
         h.apiCook.value = Self.stopped(Self.active())
         h.tracker.setAppActive(true)
         await until("ended") { h.port.calls == [.end(id: "earlier")] }
@@ -745,7 +745,7 @@ struct CookActivityTrackerTests {
         let ended = try #require(h.port.states["earlier"])
         #expect(ended.ended == true)
         #expect(ended.smokerTemp == 224)
-        #expect(ended.probe1Temp == 204)
+        #expect(ended.food1Temp == 204)
         #expect(CookActivityPresenter.dismissalDate(for: ended) == fixedNow.addingTimeInterval(3600 + 15 * 60))
 
         h.port.shown = [.init(id: "other-account", cookID: "cook-9")]
@@ -908,7 +908,7 @@ struct CookActivityTrackerTests {
         #expect(h.port.calls.filter { $0 == .start(cookID: "cook-1") }.count == 1)
 
         await h.connected()
-        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, probe1: 187))
+        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, food1: 187))
         #expect(h.port.calls.last == .update(id: "pushed"))
     }
 
