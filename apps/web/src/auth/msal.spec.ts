@@ -31,7 +31,8 @@ describe('createMsalInstance', () => {
 
   // Entra matches redirect URIs exactly. The registered sign-in ones are
   // https://meatgeekv2-web.vercel.app and http://localhost:3000: no path, no
-  // trailing slash (silent renew uses /silent-renew.html; see token.ts). Using the page's full URL, or adding a slash, gives AADSTS50011.
+  // trailing slash. Using the page's full URL, or adding a slash, gives
+  // AADSTS50011. (Silent renewal uses /silent-renew.html instead; see token.ts.)
   it('redirects to the bare origin, with no path and no trailing slash', () => {
     createMsalInstance(CONFIG);
 

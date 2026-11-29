@@ -32,19 +32,29 @@ describe('createTokenGetter', () => {
     });
   });
 
+  // Each error is built the way MSAL 5 builds it. Argument order:
+  // AuthError(errorCode, correlationId, errorMessage, subError),
+  // BrowserAuthError(errorCode, correlationId, subError).
   it.each([
     [
-      'the hidden iframe times out (monitor_window_timeout)',
-      new AuthError('timed_out', '', 'monitor_window_timeout'),
-    ],
-    [
+      // The default silent path (waitForBridgeResponse in BrowserUtils).
       'the redirect bridge times out',
       new BrowserAuthError('timed_out', '', 'redirect_bridge_timeout'),
     ],
-    ['Entra answers login_required', new AuthError('login_required', 'AADSTS50058')],
+    [
+      // Only with system.enableLegacyPolling (IframeMonitor), which msal.ts
+      // does not set; covered so that turning it on keeps the fallback.
+      'the legacy iframe monitor times out',
+      new AuthError('timed_out', '', undefined, 'monitor_window_timeout'),
+    ],
+    [
+      // Entra's AADSTS50058 in the iframe: MSAL raises it as interaction required.
+      'Entra answers login_required',
+      new InteractionRequiredAuthError('login_required', '', 'AADSTS50058'),
+    ],
     [
       'Entra needs interaction',
-      new InteractionRequiredAuthError('interaction_required', 'consent needed'),
+      new InteractionRequiredAuthError('interaction_required', '', 'consent needed'),
     ],
   ])('redirects to sign in when %s', async (_case, error) => {
     const { msal, getToken } = getter();
