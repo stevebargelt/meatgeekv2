@@ -243,10 +243,6 @@ extension StubAPI {
             "timeZone": "UTC",
             "notifications": {
               "tempAlerts": true,
-              "cookComplete": true,
-              "deviceOffline": true,
-              "weeklyReports": false,
-              "productUpdates": false,
               "pushNotifications": {
                 "enabled": true,
                 "sound": true,

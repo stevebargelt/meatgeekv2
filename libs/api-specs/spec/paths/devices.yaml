@@ -194,7 +194,7 @@ device-item:
     summary: Change a device's name, location, or configuration
     description: |
       Partial update. `configuration` merges field by field over the stored
-      configuration (`alertSettings` one level deeper), so send only the
+      configuration, so send only the
       fields you want to change. The write is conditioned on the version
       read (If-Match); if the device changed in between, the answer is
       409 CONCURRENT_UPDATE and the client should read it again and retry.

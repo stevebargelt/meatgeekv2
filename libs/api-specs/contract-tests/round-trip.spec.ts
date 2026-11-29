@@ -32,12 +32,6 @@ const DEVICE = {
   configuration: {
     temperatureUnit: 'fahrenheit',
     pollingInterval: 30,
-    alertSettings: {
-      highTempThreshold: 0,
-      lowTempThreshold: 0,
-      enableSounds: false,
-      enablePushNotifications: false,
-    },
   },
 } as const;
 

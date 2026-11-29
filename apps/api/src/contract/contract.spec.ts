@@ -24,7 +24,11 @@ import { createNoopMeter } from '@opentelemetry/api';
 import { ERROR_CODES, type Cook } from '@meatgeekv2/api-interfaces';
 import type { OpenAPIV3 } from 'openapi-types';
 
+import { endCookActivity } from '../functions/cooks/cook-activity';
+import { activityStartPayload } from '../functions/cooks/cook-activity-start';
+import { restartCookActivity } from '../functions/cooks/cook-activity-restart';
 import { DEVICE_NOT_OWNED } from '../functions/cooks/device-ownership';
+import { at, COOK, Harness, OWNER } from '../functions/cooks/targets-harness.testing';
 import { broadcastTemperatureHandler } from '../functions/signalr/broadcast-temperature';
 import {
   buildCookEnvelope,
@@ -306,7 +310,7 @@ describe('(c) the spec validates', () => {
 
 describe('HAR-143: a device carries its live connection, never connectionStatus', () => {
   const DEVICE = {
-    id: 'grill-1',
+    id: 'smoker-1',
     userId: 'tid:oid',
     name: 'Backyard',
     model: 'MeatGeek',
@@ -446,7 +450,7 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
           deviceId: 'spoofed-by-the-body',
           timestamp: '2026-11-20T18:04:05.123Z',
           cookId: '6f1c2b8e-3d4a-4f6b-9c7d-0e1f2a3b4c5d',
-          grillTemp: 225.5,
+          smokerTemp: 225.5,
           probe1Temp: 160.25,
           probe2Temp: 98,
           probe3Temp: 'not a number',
@@ -518,7 +522,7 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     );
   });
 
-  it('the grill target is described as a target, not a setpoint', () => {
+  it('the smoker target is described as a target, not a setpoint', () => {
     for (const name of ['TargetTemperatures', 'StartCookTargetTemperatures']) {
       expect(JSON.stringify(schemaAt(name))).not.toMatch(/setpoint/i);
     }
@@ -577,5 +581,98 @@ describe('#244: the push-token routes answer with the shapes the spec names', ()
     expect(compile(schemaAt('PushToken'))({ id: token.toUpperCase(), registeredAt: '2026-11-27T10:00:00.000Z' })).toBe(
       false
     );
+  });
+});
+
+describe('#250: the lock-screen activity pushes carry the spec content state', () => {
+  function contentStates(sent: ReadonlyArray<{ path?: string; body: string }>): unknown[] {
+    return sent
+      .filter(r => r.path?.startsWith('/4/broadcasts/'))
+      .map(r => (JSON.parse(r.body) as { aps: { 'content-state': unknown } }).aps['content-state']);
+  }
+
+  it('each update and the end the server sends validate as CookActivityContentState', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225, probe1: 203 });
+    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 202 });
+    await h.send({ n: 2, smokerTemp: 224, probe1Temp: 204 });
+    await h.send({ n: 3, smokerTemp: 225, probe1Temp: 205 });
+    const stored = await h.repository.getStoredCook(OWNER, COOK);
+    await endCookActivity(
+      { ...stored!, status: 'completed', endTime: at(4) },
+      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
+    );
+
+    const states = contentStates(h.lockScreen.sent);
+    expect(states.length).toBeGreaterThanOrEqual(3);
+    const validate = compile(schemaAt('CookActivityContentState'));
+    for (const state of states) {
+      expectValid(validate, state);
+    }
+    expect(states[states.length - 1]).toMatchObject({ ended: true });
+  });
+
+  it('the cook carries its broadcast channel as the spec describes', async () => {
+    const h = new Harness();
+    h.startCook({});
+    await h.send({ n: 1, smokerTemp: 224 });
+
+    const withChannel = await h.cook();
+    expect(withChannel.liveActivityChannelId).toBe('channel-1');
+    expectValid(compile(schemaAt('Cook')), withChannel);
+  });
+
+  it('#251: the push-to-start carries the spec attributes and content state', () => {
+    const cook: Cook = {
+      id: 'cook-1',
+      userId: OWNER,
+      deviceId: 'smoker-a',
+      name: 'Brisket',
+      status: 'active',
+      startTime: '2026-11-28T17:59:59.000Z',
+      targetTemps: { probe1: 203 },
+      liveActivityChannelId: 'channel-abc',
+    };
+    for (const unit of ['fahrenheit', 'celsius'] as const) {
+      const { aps } = activityStartPayload(cook, unit, new Date('2026-11-28T18:00:00.000Z')) as {
+        aps: { attributes: unknown; 'content-state': unknown };
+      };
+      expectValid(compile(schemaAt('CookActivityAttributes')), aps.attributes);
+      expectValid(compile(schemaAt('CookActivityContentState')), aps['content-state']);
+    }
+    expect(compile(schemaAt('CookActivityAttributes'))({ cookId: 'c', cookName: 'n', startTime: 't', extra: 1 })).toBe(false);
+  });
+
+  it('#252: the restart\'s push-to-start and its replaced end carry the spec shapes', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225, probe1: 203 });
+    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 202 });
+    const stored = await h.repository.getStoredCook(OWNER, COOK);
+    const starts: unknown[] = [];
+    const phone = { id: 'p1', token: 'aa', registeredAt: at(0), activityStartToken: 'bb' };
+    const outcome = await restartCookActivity(stored!, [phone], 'fahrenheit', {
+      getChannels: () => h.deps.getActivityChannels(),
+      getApns: () => ({
+        startActivity: async (_token: string, payload: unknown) => {
+          starts.push(payload);
+          return { accepted: true, status: 200 } as never;
+        },
+      }),
+      now: () => h.now,
+    });
+    expect(outcome.endedOld).toBe(true);
+    const [start] = starts as Array<{ aps: { attributes: unknown; 'content-state': unknown } }>;
+    expectValid(compile(schemaAt('CookActivityAttributes')), start.aps.attributes);
+    expectValid(compile(schemaAt('CookActivityContentState')), start.aps['content-state']);
+    const states = contentStates(h.lockScreen.sent);
+    const end = states[states.length - 1];
+    expectValid(compile(schemaAt('CookActivityContentState')), end);
+    expect(end).toMatchObject({ replaced: true });
+  });
+
+  it('rejects a content state that does not match (the validation is not vacuous)', () => {
+    const validate = compile(schemaAt('CookActivityContentState'));
+    expect(validate({ temperatureUnit: 'fahrenheit', smokerTemp: '224' })).toBe(false);
+    expect(validate({ temperatureUnit: 'fahrenheit', extra: true })).toBe(false);
   });
 });

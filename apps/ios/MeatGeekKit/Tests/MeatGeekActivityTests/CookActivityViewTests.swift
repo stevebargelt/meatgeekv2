@@ -20,7 +20,7 @@ struct CookActivityViewTests {
         status: CookActivityPresentation.Status = .current
     ) -> CookActivityPresentation {
         CookActivityPresentation(
-            cookName: "Brisket", startedAt: status == .ended ? nil : start, grill: "224° / 225°", probes: probes,
+            cookName: "Brisket", startedAt: status == .ended ? nil : start, smoker: "224° / 225°", probes: probes,
             island: island, islandTrailing: status == .ended ? "Ended" : status.note ?? island.text,
             islandMinimal: status == .ended ? "Ended" : "187°", status: status, url: CookLink.url(cookID: "cook-1")
         )
@@ -52,7 +52,7 @@ struct CookActivityViewTests {
         }
     }
 
-    @Test("renders the cook with the grill and every probe that has a reading")
+    @Test("renders the cook with the smoker and every probe that has a reading")
     func rendersWithProbes() throws {
         let image = try #require(render(Self.presentation(probes: [
             .init(label: "Probe 1", text: "187° → 203°"),
@@ -62,8 +62,8 @@ struct CookActivityViewTests {
         #expect(image.height > 0)
     }
 
-    @Test("renders the grill alone when no probe has a reading")
-    func rendersGrillOnly() throws {
+    @Test("renders the smoker alone when no probe has a reading")
+    func rendersSmokerOnly() throws {
         let image = try #require(render(Self.presentation(probes: [])))
         #expect(image.width == 720)
         #expect(image.height > 0)
@@ -75,7 +75,7 @@ struct CookActivityViewTests {
             probes: [.init(label: "Probe 1", text: "204° · 203° ✓ 3:42\u{202F}PM"), .init(label: "Probe 2", text: "150° → 165°")],
             island: .init(label: "Probe 2", shortLabel: "P2", text: "150° → 165°")
         ))
-        try renderAll(Self.presentation(probes: [], island: .init(label: "Grill", shortLabel: "Grill", text: "224° / 225°")))
+        try renderAll(Self.presentation(probes: [], island: .init(label: "Smoker", shortLabel: "Smoker", text: "224° / 225°")))
         try renderAll(Self.presentation(
             probes: [.init(label: "Probe 1", text: "204° · 203° ✓ 3:42\u{202F}PM")],
             island: .init(label: "Probe 1", shortLabel: "P1", text: "204° ✓")

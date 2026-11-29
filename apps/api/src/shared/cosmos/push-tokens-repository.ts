@@ -56,6 +56,8 @@ export interface StoredPushToken {
   readonly id: string;
   readonly token: string;
   readonly registeredAt: string;
+  /** #251: the phone's ActivityKit push-to-start token, lowercase hex. */
+  readonly activityStartToken?: string;
 }
 
 interface PushTokensDocument {
@@ -321,10 +323,13 @@ export class PushTokensRepository {
    * Registers `token` for `userId`. Registering a token again moves its
    * `registeredAt` to now. `created` is false when it was already registered.
    * A token another user holds moves to `userId`: it leaves their document.
+   * #251: `activityStartToken` is stored with the phone; omitted, the one
+   * registered before is kept.
    */
   async register(
     userId: string,
-    token: string
+    token: string,
+    activityStartToken?: string
   ): Promise<{ token: PushTokenSummary; created: boolean; requestCharge: number }> {
     const normalized = token.toLowerCase();
     const id = pushTokenId(normalized);
@@ -332,13 +337,23 @@ export class PushTokensRepository {
     let created = true;
     let dropped: string[] = [];
     const result = await this.update(userId, tokens => {
-      created = !tokens.some(t => t.id === id);
+      const previous = tokens.find(t => t.id === id);
+      created = previous === undefined;
+      const startToken = activityStartToken?.toLowerCase() ?? previous?.activityStartToken;
       const others = [...tokens.filter(t => t.id !== id)].sort(
         (a, b) => Date.parse(b.registeredAt) - Date.parse(a.registeredAt)
       );
       const kept = others.slice(0, MAX_PUSH_TOKENS_PER_USER - 1);
       dropped = others.slice(MAX_PUSH_TOKENS_PER_USER - 1).map(t => t.id);
-      return [...kept, { id, token: normalized, registeredAt }];
+      return [
+        ...kept,
+        {
+          id,
+          token: normalized,
+          registeredAt,
+          ...(startToken !== undefined ? { activityStartToken: startToken } : {}),
+        },
+      ];
     });
     let requestCharge = result.requestCharge;
     requestCharge += (await this.claimOwner(id, userId)).requestCharge;

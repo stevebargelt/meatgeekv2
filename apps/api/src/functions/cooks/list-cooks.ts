@@ -78,9 +78,7 @@ export const MAX_DEVICE_ID_LENGTH = 128;
 /** Every CookStatus. A Record so the compiler fails if the union gains or loses
  *  a member and this list is not updated with it. */
 const COOK_STATUSES: Record<CookStatus, true> = {
-  planning: true,
   active: true,
-  paused: true,
   completed: true,
   cancelled: true,
 };

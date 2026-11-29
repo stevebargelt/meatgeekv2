@@ -69,7 +69,12 @@ public final class StartCookModel {
         sent = body
         let output: Operations.StartCook.Output
         do {
-            output = try await cooks.session.perform { api in try await api.startCook(body: .json(body)) }
+            // #251: names this phone, so the server does not start a second
+            // activity here for the cook this phone starts itself.
+            let phone = cooks.notifications?.registeredTokenID
+            output = try await cooks.session.perform { api in
+                try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+            }
         } catch SessionError.sessionEnded {
             return nil
         } catch {
@@ -120,7 +125,7 @@ public final class StartCookModel {
     }
 }
 
-/// Changing a running cook's targets (#240): the grill and four probes,
+/// Changing a running cook's targets (#240): the smoker and four probes,
 /// filled from the cook, checked as the start form checks them, then
 /// `PUT /cooks/{cookId}/targets`. The fields are the cook's whole set of
 /// targets: a blank one clears that target. The server re-arms a changed

@@ -184,6 +184,7 @@ describe('signed in', () => {
     expect(instance.acquireTokenSilent).toHaveBeenCalledWith({
       scopes: [TEST_CONFIG.apiScope],
       account: TEST_ACCOUNT,
+      redirectUri: `${window.location.origin}/silent-renew.html`,
     });
     const ids = new Set<string>();
     for (const req of requests) {

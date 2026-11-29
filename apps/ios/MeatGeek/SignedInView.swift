@@ -94,7 +94,8 @@ struct SignedInView: View {
             openCook = nil
         }
         .onDisappear {
-            cooks.activities?.stop()
+            // #251: signed out: this phone's activities leave the lock screen.
+            cooks.activities?.signedOut()
             #if DEBUG
             pushTokens?.stop()
             #endif

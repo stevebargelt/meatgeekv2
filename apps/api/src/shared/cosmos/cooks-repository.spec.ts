@@ -260,7 +260,7 @@ describe('MG-59 cooks repository', () => {
       staged.batchResults = [[{ statusCode: 424 }, { statusCode: 409 }]];
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-0'), etag: 'lock-v1' });
       staged.readResponse = {
-        resource: sampleCook({ id: 'cook-0', status: 'paused' }),
+        resource: sampleCook({ id: 'cook-0', status: 'active' }),
         statusCode: 200,
       };
       const repo = new mod.CooksRepository(container);
@@ -366,10 +366,10 @@ describe('MG-59 cooks repository', () => {
       expect(calls.readAll).toBe(0);
     });
 
-    it.each(['active', 'paused', 'planning'] as const)('a %s holder counts', async status => {
+    it('an active holder counts', async () => {
       const { container, staged } = fakeContainer();
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-7') });
-      staged.readResponse = { resource: sampleCook({ id: 'cook-7', status }) };
+      staged.readResponse = { resource: sampleCook({ id: 'cook-7', status: 'active' }) };
       const repo = new mod.CooksRepository(container);
       expect((await repo.getActiveCookIdForDevice(USER_A, 'meatgeek3')).cookId).toBe('cook-7');
     });
@@ -462,13 +462,13 @@ describe('MG-59 cooks repository', () => {
 
     it('HAR-75: a device lock document in the partition is a miss, with its read charge', async () => {
       const { container, staged } = fakeContainer();
-      const lockId = mod.activeDeviceLockId('grill-1');
+      const lockId = mod.activeDeviceLockId('smoker-1');
       staged.locks.set(lockId, {
         resource: {
           id: lockId,
           userId: USER_A,
           docType: mod.ACTIVE_DEVICE_LOCK_DOC_TYPE,
-          deviceId: 'grill-1',
+          deviceId: 'smoker-1',
           cookId: 'cook-1',
         },
       });
@@ -816,10 +816,10 @@ describe('MG-59 cooks repository', () => {
       });
 
       it('binds deviceId alone', async () => {
-        const spec = await specFor({ deviceId: 'grill-1' });
+        const spec = await specFor({ deviceId: 'smoker-1' });
         expect(spec.query).toContain('AND c.deviceId = @deviceId ORDER BY');
         expect(spec.query).not.toContain('@status');
-        expect(spec.parameters).toContainEqual({ name: '@deviceId', value: 'grill-1' });
+        expect(spec.parameters).toContainEqual({ name: '@deviceId', value: 'smoker-1' });
       });
 
       it('binds status alone', async () => {
@@ -855,12 +855,10 @@ describe('MG-59 cooks repository', () => {
         weight: 14,
         targetTemps: { grill: 250, probe1: 203 },
         targetsReached: { grill: { reachedAt: '2026-08-24T07:10:05Z' } },
-        actualDuration: 12,
         maxTemps: { grill: 270 },
         notes: 'wrapped at 165',
         photos: ['p1.jpg'],
         rating: 5,
-        isPublic: false,
       };
       const stored = { ...storedCook(), ...full } as Cook;
 

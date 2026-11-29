@@ -13,7 +13,7 @@ import (
 // Mock temperature data for testing
 type TemperatureResponse struct {
 	Temps struct {
-		GrillTemp  *float64 `json:"grillTemp"`
+		SmokerTemp  *float64 `json:"smokerTemp"`
 		Probe1Temp *float64 `json:"probe1Temp"`
 		Probe2Temp *float64 `json:"probe2Temp"`
 		Probe3Temp *float64 `json:"probe3Temp"`
@@ -21,12 +21,6 @@ type TemperatureResponse struct {
 	} `json:"temps"`
 	Status struct {
 		SmokerID    string `json:"smokerid"`
-		AugerOn     bool   `json:"augerOn"`
-		BlowerOn    bool   `json:"blowerOn"`
-		IgniterOn   bool   `json:"igniterOn"`
-		FireHealthy bool   `json:"fireHealthy"`
-		Mode        string `json:"mode"`
-		SetPoint    int    `json:"setPoint"`
 		CurrentTime string `json:"currentTime"`
 	} `json:"status"`
 }
@@ -54,24 +48,18 @@ func getStatusHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	
 	// Generate mock temperature data
-	grillTemp := 225.0 + (float64(time.Now().Unix()%20) - 10) // 215-235°F
+	smokerTemp := 225.0 + (float64(time.Now().Unix()%20) - 10) // 215-235°F
 	probe1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5) // 160-170°F
 	probe2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)  // 141-149°F
 	
 	response := TemperatureResponse{}
-	response.Temps.GrillTemp = &grillTemp
+	response.Temps.SmokerTemp = &smokerTemp
 	response.Temps.Probe1Temp = &probe1Temp
 	response.Temps.Probe2Temp = &probe2Temp
 	response.Temps.Probe3Temp = nil // Probe 3 not connected
 	response.Temps.Probe4Temp = nil // Probe 4 not connected
 	
 	response.Status.SmokerID = "meatgeek3"
-	response.Status.AugerOn = false
-	response.Status.BlowerOn = false
-	response.Status.IgniterOn = false
-	response.Status.FireHealthy = true
-	response.Status.Mode = "test"
-	response.Status.SetPoint = 225
 	response.Status.CurrentTime = time.Now().UTC().Format(time.RFC3339)
 	
 	if err := json.NewEncoder(w).Encode(response); err != nil {
@@ -83,13 +71,13 @@ func getTempsHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	
 	// Generate mock temperature data (temps only)
-	grillTemp := 225.0 + (float64(time.Now().Unix()%20) - 10)
+	smokerTemp := 225.0 + (float64(time.Now().Unix()%20) - 10)
 	probe1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5)
 	probe2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)
 	
 	temps := struct {
 		Temps struct {
-			GrillTemp  *float64 `json:"grillTemp"`
+			SmokerTemp  *float64 `json:"smokerTemp"`
 			Probe1Temp *float64 `json:"probe1Temp"`
 			Probe2Temp *float64 `json:"probe2Temp"`
 			Probe3Temp *float64 `json:"probe3Temp"`
@@ -97,7 +85,7 @@ func getTempsHandler(w http.ResponseWriter, r *http.Request) {
 		} `json:"temps"`
 	}{}
 	
-	temps.Temps.GrillTemp = &grillTemp
+	temps.Temps.SmokerTemp = &smokerTemp
 	temps.Temps.Probe1Temp = &probe1Temp
 	temps.Temps.Probe2Temp = &probe2Temp
 	temps.Temps.Probe3Temp = nil

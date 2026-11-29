@@ -23,11 +23,11 @@ import { CookManager } from './cook-manager';
 import { TemperatureCalculator } from './temperature-calculator';
 import type { StartCookRequest, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
-type ProbeAdcKey = 'grillAdc' | 'probe1Adc' | 'probe2Adc' | 'probe3Adc' | 'probe4Adc';
-type ProbeTempKey = 'grillTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp';
+type ProbeAdcKey = 'smokerAdc' | 'probe1Adc' | 'probe2Adc' | 'probe3Adc' | 'probe4Adc';
+type ProbeTempKey = 'smokerTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp';
 
 const PROBES: Array<{ adc: ProbeAdcKey; temp: ProbeTempKey }> = [
-  { adc: 'grillAdc', temp: 'grillTemp' },
+  { adc: 'smokerAdc', temp: 'smokerTemp' },
   { adc: 'probe1Adc', temp: 'probe1Temp' },
   { adc: 'probe2Adc', temp: 'probe2Temp' },
   { adc: 'probe3Adc', temp: 'probe3Temp' },
@@ -71,11 +71,11 @@ describe('MG-27 — ADC=0 boundary routing (processDeviceReading)', () => {
 
   it('routes ADC=0 on ALL probes at once, matching an all-1023 and an empty reading', () => {
     const allZero = calc.processDeviceReading(
-      baseReading({ grillAdc: 0, probe1Adc: 0, probe2Adc: 0, probe3Adc: 0, probe4Adc: 0 })
+      baseReading({ smokerAdc: 0, probe1Adc: 0, probe2Adc: 0, probe3Adc: 0, probe4Adc: 0 })
     ) as TemperatureReading;
     const allHigh = calc.processDeviceReading(
       baseReading({
-        grillAdc: 1023,
+        smokerAdc: 1023,
         probe1Adc: 1023,
         probe2Adc: 1023,
         probe3Adc: 1023,
@@ -104,13 +104,13 @@ describe('MG-27 — ADC=0 boundary routing (processDeviceReading)', () => {
     // The pre-MG-27 truthy gate would skip 0 the same way it skips undefined,
     // but via a DIFFERENT code path. Here we prove 0 and undefined converge on
     // the SAME value AND that a genuine reading (10) diverges from both.
-    const zero = calc.processDeviceReading(baseReading({ grillAdc: 0 })) as TemperatureReading;
+    const zero = calc.processDeviceReading(baseReading({ smokerAdc: 0 })) as TemperatureReading;
     const absent = calc.processDeviceReading(baseReading()) as TemperatureReading;
-    const real = calc.processDeviceReading(baseReading({ grillAdc: 10 })) as TemperatureReading;
+    const real = calc.processDeviceReading(baseReading({ smokerAdc: 10 })) as TemperatureReading;
 
-    expect(zero.grillTemp).toBe(absent.grillTemp); // 0 ≡ absent (both undefined)
-    expect(real.grillTemp).not.toBe(zero.grillTemp); // real reading ≠ sentinel
-    expect(typeof real.grillTemp).toBe('number');
+    expect(zero.smokerTemp).toBe(absent.smokerTemp); // 0 ≡ absent (both undefined)
+    expect(real.smokerTemp).not.toBe(zero.smokerTemp); // real reading ≠ sentinel
+    expect(typeof real.smokerTemp).toBe('number');
   });
 });
 
@@ -138,17 +138,17 @@ describe('MG-27 — ADC=0 is ROUTED through convertAdcToTemperature (white-box p
     'a present ADC=0 on $adc is passed to convertAdcToTemperature (a truthy gate would skip it)',
     ({ adc }) => {
       calc.processDeviceReading(baseReading({ [adc]: 0 }));
-      // Correction is the 2nd arg. Old truthy gate never reaches this call for 0.
-      expect(spy).toHaveBeenCalledWith(0, expect.any(Number));
+      // The old truthy gate never reaches this call for 0.
+      expect(spy).toHaveBeenCalledWith(0);
     }
   );
 
   it('routes a present ADC=0 on ALL probes through convertAdcToTemperature (5 calls with 0)', () => {
     calc.processDeviceReading(
-      baseReading({ grillAdc: 0, probe1Adc: 0, probe2Adc: 0, probe3Adc: 0, probe4Adc: 0 })
+      baseReading({ smokerAdc: 0, probe1Adc: 0, probe2Adc: 0, probe3Adc: 0, probe4Adc: 0 })
     );
     expect(spy).toHaveBeenCalledTimes(PROBES.length);
-    expect(spy).toHaveBeenCalledWith(0, expect.any(Number));
+    expect(spy).toHaveBeenCalledWith(0);
   });
 
   it('a genuinely-absent probe is NOT routed through convertAdcToTemperature', () => {
@@ -158,12 +158,12 @@ describe('MG-27 — ADC=0 is ROUTED through convertAdcToTemperature (white-box p
   });
 
   it('convertAdcToTemperature is never called with undefined (present 0 routes, absent skips)', () => {
-    // grill present as 0, the other four absent: exactly one call, and never with
+    // smoker present as 0, the other four absent: exactly one call, and never with
     // undefined. Proves the presence check discriminates 0 from absent by PATH.
-    calc.processDeviceReading(baseReading({ grillAdc: 0 }));
+    calc.processDeviceReading(baseReading({ smokerAdc: 0 }));
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy).toHaveBeenCalledWith(0, expect.any(Number));
-    expect(spy).not.toHaveBeenCalledWith(undefined, expect.anything());
+    expect(spy).toHaveBeenCalledWith(0);
+    expect(spy).not.toHaveBeenCalledWith(undefined);
   });
 });
 

@@ -12,12 +12,19 @@ import {
   principalFromRequest,
   unauthenticatedResponse,
 } from '../../shared/auth/principal';
+import type { ActivityChannels } from '../../shared/apns/apns-client';
 import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
 import { correlationIdOf, readJsonBody } from '../devices/devices-http';
+import {
+  startCookActivities,
+  type ActivityStartOutcome,
+} from './cook-activity-start';
+import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
+import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 
@@ -95,7 +102,68 @@ export interface StartCookDeps {
   getDeviceOwnership(userId: string, deviceId: string): Promise<DeviceOwnership>;
   /** HAR-66: bring the device twin in line with Cosmos after the write. */
   syncDeviceTwin: SyncDeviceTwin;
+  /** #250: creates the cook's lock-screen broadcast channel, so the app can
+   *  start its activity subscribed to it. Absent, or answering undefined: the
+   *  cook starts without one, and its first reading creates it. A refused
+   *  or unanswered call is warned through `warn` (#329). */
+  createActivityChannel?: (
+    cookId: string,
+    warn: (message: string) => void
+  ) => Promise<string | undefined>;
+  /** #251: starts the new cook's lock-screen activity by push on the owner's
+   *  phones, except `exceptTokenId` (the calling phone). Never throws. */
+  startActivities?: (
+    cook: Cook,
+    unit: TemperatureUnit,
+    exceptTokenId?: string
+  ) => Promise<ActivityStartOutcome>;
 }
+
+/** #251: push-to-start on each of the owner's phones; nothing on any failure. */
+async function startActivities(
+  cook: Cook,
+  unit: TemperatureUnit,
+  exceptTokenId?: string
+): Promise<ActivityStartOutcome> {
+  try {
+    const { getSharedApnsClient } =
+      require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client');
+    const { getPushTokensRepository } =
+      require('../../shared/cosmos/push-tokens-repository') as typeof import('../../shared/cosmos/push-tokens-repository');
+    const { tokens } = await getPushTokensRepository().listTokens(cook.userId);
+    return await startCookActivities(
+      cook,
+      tokens,
+      unit,
+      { getApns: getSharedApnsClient, now: () => new Date() },
+      exceptTokenId
+    );
+  } catch {
+    return { attempted: 0, accepted: 0 };
+  }
+}
+
+/**
+ * #250: the APNs channel, or undefined on any failure (missing settings
+ * included). #329: a call Apple refused or did not answer is one warning.
+ */
+export function activityChannelCreator(
+  getChannels: () => ActivityChannels
+): NonNullable<StartCookDeps['createActivityChannel']> {
+  return async (cookId, warn) => {
+    try {
+      return (await watchChannels(getChannels(), cookId, warn).createChannel()).channelId;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+const createActivityChannel = activityChannelCreator(() =>
+  (
+    require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client')
+  ).getSharedApnsClient()
+);
 
 /**
  * Resolve the adapter-backed cooks repository at INVOCATION time rather than at
@@ -121,6 +189,8 @@ const defaultDeps: StartCookDeps = {
   getRepository: resolveCooksRepository,
   getDeviceOwnership,
   syncDeviceTwin,
+  createActivityChannel,
+  startActivities,
 };
 
 /**
@@ -249,6 +319,17 @@ export async function startCookHandler(
     if (body.weight !== undefined) {
       newCook.weight = body.weight;
     }
+    if (deps.createActivityChannel) {
+      let channelId: string | undefined;
+      try {
+        channelId = await deps.createActivityChannel(newCook.id, message => context.warn(message));
+      } catch {
+        channelId = undefined;
+      }
+      if (channelId !== undefined) {
+        newCook.liveActivityChannelId = channelId;
+      }
+    }
 
     // Persist BEFORE emitting. The durable write is the event of record; the
     // SignalR envelope is a post-commit side effect, so a write failure below
@@ -302,6 +383,7 @@ export async function startCookHandler(
     // `userId` scopes SignalR DELIVERY to the cook's owner: the authenticated
     // principal, whose ownership of the device was checked above (HAR-57,
     // MG-30). Never the deviceId; the Pi gets its cook from the device twin.
+    let activityStarts: Promise<void> = Promise.resolve();
     if (result.outcome === 'created') {
       const message: SignalROutputMessage = {
         target: COOK_STARTED,
@@ -309,18 +391,44 @@ export async function startCookHandler(
         arguments: [buildCookEnvelope(COOK_STARTED, storedCook, correlationId)],
       };
       context.extraOutputs.set(signalROutput, [message]);
+
+      // #251: the cook appears on the lock screen of the owner's other
+      // phones. Only on creation, so a retry starts no second activity. It
+      // runs alongside the twin step below, so a slow APNs never holds up the
+      // device's twin; it is awaited before the response, so the invocation
+      // outlives it.
+      if (deps.startActivities) {
+        const start = deps.startActivities;
+        const unit = ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
+        const origin = request.headers.get('x-push-token-id') ?? undefined;
+        const exceptTokenId =
+          origin !== undefined && /^[0-9a-f]{64}$/.test(origin) ? origin : undefined;
+        activityStarts = (async () => {
+          try {
+            const started = await start(storedCook, unit, exceptTokenId);
+            context.log(
+              `startCook activityStarts=${started.attempted} accepted=${started.accepted}`
+            );
+          } catch {
+            // The cook is started; the app repairs a missing activity when opened.
+          }
+        })();
+      }
     }
 
     // HAR-66: the twin follows Cosmos. Runs on creation and on a matching
     // replay, so retrying a start whose sync failed heals the twin.
-    const twin = await runDeviceTwinStep(
-      deps.syncDeviceTwin,
-      context,
-      'startCook',
-      userId,
-      storedCook.deviceId,
-      correlationId
-    );
+    const [twin] = await Promise.all([
+      runDeviceTwinStep(
+        deps.syncDeviceTwin,
+        context,
+        'startCook',
+        userId,
+        storedCook.deviceId,
+        correlationId
+      ),
+      activityStarts,
+    ]);
     requestCharge += twin.requestCharge;
     if (!twin.ok) {
       return jsonResponse(

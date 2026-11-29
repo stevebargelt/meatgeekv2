@@ -224,23 +224,6 @@ private struct ConfigurationSection: View {
             if let interval = configuration.pollingInterval {
                 LabeledContent("Polling interval", value: "\(interval) s")
             }
-            correction("Grill probe correction", configuration.grillProbeCorrection)
-            correction("Probe 1 correction", configuration.probe1Correction)
-            correction("Probe 2 correction", configuration.probe2Correction)
-            correction("Probe 3 correction", configuration.probe3Correction)
-            correction("Probe 4 correction", configuration.probe4Correction)
-            if let alerts = configuration.alertSettings {
-                LabeledContent("High temperature alert", value: "\(alerts.highTempThreshold.formatted()) °F")
-                LabeledContent("Low temperature alert", value: "\(alerts.lowTempThreshold.formatted()) °F")
-                LabeledContent("Alert sounds", value: alerts.enableSounds ? "On" : "Off")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func correction(_ label: String, _ value: Double?) -> some View {
-        if let value {
-            LabeledContent(label, value: "\(value.formatted()) °F")
         }
     }
 }

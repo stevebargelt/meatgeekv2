@@ -97,6 +97,13 @@ public final class NotificationsModel {
     @ObservationIgnored private var deviceToken: String?
     /// The token this sign-in registered with the API.
     @ObservationIgnored public private(set) var registeredToken: String?
+    /// #251: this phone's ActivityKit push-to-start token, lowercase hex, as
+    /// the system last issued it; sent with the device token so the server
+    /// can start a cook's lock-screen activity here by push.
+    @ObservationIgnored public private(set) var activityStartToken: String?
+    /// The push-to-start token `registeredToken` was registered with.
+    @ObservationIgnored private var registeredStartToken: String?
+    @ObservationIgnored private var startTokenTask: Task<Void, Never>?
     /// The `SessionModel.signIns` that `registeredToken` was registered in.
     @ObservationIgnored private var registeredIn: Int?
     /// The sign-in being signed out of: nothing registers in it any more.
@@ -123,6 +130,29 @@ public final class NotificationsModel {
         port.onAlertTapped { [weak self] cookID in self?.openCookID = cookID }
         session.beforeSignOut = { [weak self] in await self?.signingOut() }
     }
+
+    /// #251: follows the system's push-to-start tokens
+    /// (`LiveActivities.pushToStartTokens`); each new one is registered with
+    /// the phone's device token.
+    public func follow(activityStartTokens tokens: AsyncStream<Data>) {
+        startTokenTask?.cancel()
+        startTokenTask = Task { [weak self] in
+            for await token in tokens {
+                self?.activityStartTokenReceived(token)
+            }
+        }
+    }
+
+    /// #251: a push-to-start token from the system.
+    public func activityStartTokenReceived(_ data: Data) {
+        activityStartToken = Self.hex(data)
+        enqueue { [self] in await syncRegistration() }
+    }
+
+    /// #251: the id at the API of the phone this sign-in registered
+    /// (`X-Push-Token-Id` on `POST /cooks`): the server then starts no
+    /// second activity on this phone for a cook it started itself.
+    public var registeredTokenID: String? { registeredToken.map(Self.tokenID) }
 
     /// Whether a running cook's screen says alerts are off.
     public var alertsOff: Bool { permission == .denied }
@@ -206,14 +236,18 @@ public final class NotificationsModel {
     private func syncRegistration() async {
         let signIn = session.signIns
         guard permission == .granted, case .signedIn = session.state, signIn != closedSignIn,
-              let token = deviceToken, token != registeredToken || registeredIn != signIn else { return }
+              let token = deviceToken,
+              token != registeredToken || registeredIn != signIn || activityStartToken != registeredStartToken
+        else { return }
+        let startToken = activityStartToken
         guard let output = try? await session.perform({ api in
-            try await api.registerPushToken(body: .json(.init(token: token)))
+            try await api.registerPushToken(body: .json(.init(token: token, activityStartToken: startToken)))
         }) else { return }
         switch output {
         case .ok, .created:
             let replaced = Set([registeredToken, lastToken].compactMap { $0 }).subtracting([token])
             registeredToken = token
+            registeredStartToken = startToken
             registeredIn = signIn
             lastToken = token
             for old in replaced.sorted() { await delete(old) }
@@ -238,6 +272,7 @@ public final class NotificationsModel {
             port.unregisterForRemoteNotifications()
             deviceToken = nil
             registeredToken = nil
+            registeredStartToken = nil
             registeredIn = nil
             lastToken = nil
         }

@@ -1,8 +1,7 @@
 # Recipe schemas (HAR-36 / MG-82).
 # The /recipes routes (apps/api/src/functions/recipes/) return a bare Recipe
 # or {recipes: Recipe[]}. Matches libs/api-interfaces/src/lib/recipe.ts.
-# Recipes are private to their owner: there is no isPublic, rating or
-# cookCount.
+# Recipes are private to their owner.
 
 RecipeMeatType:
   type: string

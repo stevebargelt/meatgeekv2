@@ -330,7 +330,7 @@ export const broadcastTemperature: EventHubHandler = async (messages, context) =
           
           msgSpan.setAttributes(msgDimensions);
           msgSpan.setAttributes({
-            'temperature.grill': temp.grillTemp || 0,
+            'temperature.smoker': temp.smokerTemp || 0,
             'temperature.probe1': temp.probe1Temp || 0,
             'processing.latency': Date.now() - temp.timestamp.getTime()
           });
@@ -476,7 +476,7 @@ traces
     timestamp,
     component = customDimensions['component'],
     operation_Name,
-    temperature_grill = todouble(customDimensions['temperature.grill']),
+    temperature_smoker = todouble(customDimensions['temperature.smoker']),
     duration
 | order by timestamp asc
 | extend cook_progress = row_number()
@@ -556,6 +556,34 @@ customMetrics
 - **Failed Traces**: Incomplete end-to-end traces
 - **Dependency Failures**: CosmosDB, SignalR, IoT Hub failures
 - **Recovery Metrics**: Auto-recovery success rates
+
+## Lock-screen activity: refused APNs channel calls (#329)
+
+Each cook's lock-screen activity is fed through one APNs broadcast channel (`apps/api/src/functions/cooks/cook-activity.ts`). The API makes three channel calls: `create` (at `startCook`, on the first reading of a cook that has none, and at the 8-hour restart), `broadcast` (each update and the end), and `delete` (after the end). When Apple refuses one, or it gets no answer, the API logs one warning that starts with `activity channel call failed`:
+
+```
+activity channel call failed op=create cookId=<cook id> status=400 reason=BroadcastFeatureNotEnabled
+```
+
+`status` is Apple's HTTP status, or `none` when there was no answer. `reason` is Apple's `reason` word when Apple answered (`none` if Apple gave none, `no-channel-id` for a create Apple accepted without a channel id). When there was no answer: `apns_unreachable` when the connection failed or Apple did not answer within 10 seconds, the error's code word (such as `ECONNRESET`) for another error that has one, and `error` for anything else, such as a provider token that could not be signed (check `GET /api/health/apns` and the signing key in Key Vault). The warning never carries a provider token, a signing key, a phone token or a channel id. Nothing else changes: the cook still starts, and a failed update is due again with the next reading.
+
+Query in App Insights (Logs):
+
+```kusto
+traces
+| where timestamp > ago(1d)
+| where message startswith "activity channel call failed"
+| parse message with "activity channel call failed op=" op " cookId=" cookId " status=" status " reason=" reason
+| summarize calls = count(), cooks = dcount(cookId), last = max(timestamp) by op, status, reason
+| order by calls desc
+```
+
+What the common reasons mean:
+
+- **`BroadcastFeatureNotEnabled`** (400, on `create`): the App ID has no Broadcast capability yet. In the Apple Developer portal, open Certificates, Identifiers & Profiles → Identifiers → `com.meatgeek.ios`, turn on Push Notifications → Broadcast, and save. It can take a while to reach APNs; the next cook start or reading tries again. Seen on dev on 2026-11-28.
+- **`ExpiredChannel`, `BadChannelId`, or a 410** (on `broadcast`): the channel is gone. The API forgets it and the next reading makes a new one.
+- **`InvalidProviderToken`, `ExpiredProviderToken`** (403): the signing key or its key id or team id is wrong; check `GET /api/health/apns` (`apps/api/src/functions/health/apns-health.ts`).
+- **`TooManyRequests`** (429): too many channel calls; Apple limits how many channels an app may hold.
 
 ## Live alerts: what each one means and what to do
 

@@ -118,7 +118,7 @@ function setup() {
 
 function device(overrides: Partial<Device> = {}): Device {
   return {
-    id: 'grill-1',
+    id: 'smoker-1',
     userId: USER_ID,
     name: 'Backyard Smoker',
     model: 'MeatGeek V1',
@@ -157,17 +157,17 @@ const ROUTES: Array<{ name: string; handler: Handler; request: () => RequestOpti
   {
     name: 'GET /devices/{id}',
     handler: getDeviceHandler,
-    request: () => ({ params: { id: 'grill-1' } }),
+    request: () => ({ params: { id: 'smoker-1' } }),
   },
   {
     name: 'PATCH /devices/{id}',
     handler: updateDeviceHandler,
-    request: () => ({ params: { id: 'grill-1' }, body: { location: 'Garage' } }),
+    request: () => ({ params: { id: 'smoker-1' }, body: { location: 'Garage' } }),
   },
   {
     name: 'DELETE /devices/{id}',
     handler: deleteDeviceHandler,
-    request: () => ({ params: { id: 'grill-1' } }),
+    request: () => ({ params: { id: 'smoker-1' } }),
   },
 ];
 
@@ -275,7 +275,7 @@ describe('GET /devices', () => {
   it('returns 200 { devices } for the caller only', async () => {
     const { fake, deps } = setup();
     fake.seed(device());
-    fake.seed(device({ id: 'grill-2', name: 'Patio' }));
+    fake.seed(device({ id: 'smoker-2', name: 'Patio' }));
     fake.seed(device({ id: 'theirs', userId: OTHER_USER_ID }));
     const { ctx } = context();
 
@@ -285,7 +285,7 @@ describe('GET /devices', () => {
     expect(response.jsonBody).toEqual({
       devices: [
         { ...device(), connection: UNKNOWN },
-        { ...device({ id: 'grill-2', name: 'Patio' }), connection: UNKNOWN },
+        { ...device({ id: 'smoker-2', name: 'Patio' }), connection: UNKNOWN },
       ],
     });
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(String(QUERY_CHARGE));
@@ -293,13 +293,13 @@ describe('GET /devices', () => {
 
   it('HAR-143: maps each twin to connected / disconnected and its lastActivityTime', async () => {
     const { fake, deps, twins } = setup();
-    fake.seed(device({ id: 'grill-1', name: 'A' }));
-    fake.seed(device({ id: 'grill-2', name: 'B' }));
-    twins.addDevice('grill-1').setConnection('grill-1', {
+    fake.seed(device({ id: 'smoker-1', name: 'A' }));
+    fake.seed(device({ id: 'smoker-2', name: 'B' }));
+    twins.addDevice('smoker-1').setConnection('smoker-1', {
       connectionState: 'Connected',
       lastActivityTime: '2026-11-20T12:34:56.1234567Z',
     });
-    twins.addDevice('grill-2').setConnection('grill-2', {
+    twins.addDevice('smoker-2').setConnection('smoker-2', {
       connectionState: 'Disconnected',
       lastActivityTime: '2026-11-19T08:00:00Z',
     });
@@ -310,15 +310,15 @@ describe('GET /devices', () => {
     expect(response.status).toBe(200);
     const { devices } = response.jsonBody as { devices: Device[] };
     expect(devices.map(d => [d.id, d.connection])).toEqual([
-      ['grill-1', { state: 'connected', lastActivityAt: '2026-11-20T12:34:56.123Z' }],
-      ['grill-2', { state: 'disconnected', lastActivityAt: '2026-11-19T08:00:00.000Z' }],
+      ['smoker-1', { state: 'connected', lastActivityAt: '2026-11-20T12:34:56.123Z' }],
+      ['smoker-2', { state: 'disconnected', lastActivityAt: '2026-11-19T08:00:00.000Z' }],
     ]);
   });
 
   it('HAR-143: a device IoT Hub has never heard from (0001-01-01) has lastActivityAt null', async () => {
     const { fake, deps, twins } = setup();
     fake.seed(device());
-    twins.addDevice('grill-1').setConnection('grill-1', {
+    twins.addDevice('smoker-1').setConnection('smoker-1', {
       connectionState: 'Disconnected',
       lastActivityTime: '0001-01-01T00:00:00Z',
     });
@@ -334,11 +334,11 @@ describe('GET /devices', () => {
     fake.seed(device());
     twins
       .addDevice(
-        'grill-1',
+        'smoker-1',
         {},
         { claimGeneration: '0', $metadata: { $lastUpdated: '2026-11-23T09:28:49.5Z' } }
       )
-      .setConnection('grill-1', {
+      .setConnection('smoker-1', {
         connectionState: 'Disconnected',
         lastActivityTime: '0001-01-01T00:00:00Z',
       });
@@ -354,20 +354,20 @@ describe('GET /devices', () => {
 
   it('HAR-143: a twin 404 or a twin failure makes that device unknown, and the list still answers 200', async () => {
     const { fake, deps, twins } = setup();
-    fake.seed(device({ id: 'grill-1', name: 'A' })); // no twin: 404
-    fake.seed(device({ id: 'grill-2', name: 'B' })); // the read fails
-    fake.seed(device({ id: 'grill-3', name: 'C' })); // the read times out (no status)
-    fake.seed(device({ id: 'grill-4', name: 'D' }));
-    twins.addDevice('grill-2');
-    twins.addDevice('grill-3');
-    twins.addDevice('grill-4').setConnection('grill-4', {
+    fake.seed(device({ id: 'smoker-1', name: 'A' })); // no twin: 404
+    fake.seed(device({ id: 'smoker-2', name: 'B' })); // the read fails
+    fake.seed(device({ id: 'smoker-3', name: 'C' })); // the read times out (no status)
+    fake.seed(device({ id: 'smoker-4', name: 'D' }));
+    twins.addDevice('smoker-2');
+    twins.addDevice('smoker-3');
+    twins.addDevice('smoker-4').setConnection('smoker-4', {
       connectionState: 'Connected',
       lastActivityTime: '2026-11-20T12:00:00Z',
     });
     const getTwin = twins.getTwin.bind(twins);
     jest.spyOn(twins, 'getTwin').mockImplementation(async id => {
-      if (id === 'grill-2') throw new DeviceTwinError('get_twin', 500);
-      if (id === 'grill-3') throw new DeviceTwinError('get_twin');
+      if (id === 'smoker-2') throw new DeviceTwinError('get_twin', 500);
+      if (id === 'smoker-3') throw new DeviceTwinError('get_twin');
       return getTwin(id);
     });
     const { ctx, logs, errors } = context();
@@ -377,10 +377,10 @@ describe('GET /devices', () => {
     expect(response.status).toBe(200);
     const { devices } = response.jsonBody as { devices: Device[] };
     expect(devices.map(d => [d.id, d.connection])).toEqual([
-      ['grill-1', UNKNOWN],
-      ['grill-2', UNKNOWN],
-      ['grill-3', UNKNOWN],
-      ['grill-4', { state: 'connected', lastActivityAt: '2026-11-20T12:00:00.000Z' }],
+      ['smoker-1', UNKNOWN],
+      ['smoker-2', UNKNOWN],
+      ['smoker-3', UNKNOWN],
+      ['smoker-4', { state: 'connected', lastActivityAt: '2026-11-20T12:00:00.000Z' }],
     ]);
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(String(QUERY_CHARGE));
     // Counts only: no device id reaches the log.
@@ -388,7 +388,7 @@ describe('GET /devices', () => {
     expect(logged).toContain(
       'getDevices connections connected=1 disconnected=0 unknown=0 no_twin=1 failed=2'
     );
-    for (const id of ['grill-1', 'grill-2', 'grill-3', 'grill-4']) {
+    for (const id of ['smoker-1', 'smoker-2', 'smoker-3', 'smoker-4']) {
       expect(logged).not.toContain(id);
     }
   });
@@ -432,7 +432,7 @@ describe('GET /devices', () => {
 
     expect(response.status).toBe(200);
     const { devices } = response.jsonBody as { devices: Device[] };
-    expect(devices.map(d => d.id)).toEqual(['grill-1']);
+    expect(devices.map(d => d.id)).toEqual(['smoker-1']);
     expect(fake.calls[0].parameters).toEqual([{ name: '@userId', value: USER_ID }]);
     expect(logs.join('\n')).not.toContain(OID);
   });
@@ -451,7 +451,7 @@ describe('GET /devices/{id}', () => {
     fake.seed(device());
     const { ctx } = context();
 
-    const response = await getDeviceHandler(request({ params: { id: 'grill-1' } }), ctx, deps);
+    const response = await getDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
     expect(response.status).toBe(200);
     expect(response.jsonBody).toEqual({ ...device(), connection: UNKNOWN });
@@ -461,13 +461,13 @@ describe('GET /devices/{id}', () => {
   it('HAR-143: carries the connection read from the device twin', async () => {
     const { fake, deps, twins } = setup();
     fake.seed(device());
-    twins.addDevice('grill-1').setConnection('grill-1', {
+    twins.addDevice('smoker-1').setConnection('smoker-1', {
       connectionState: 'Connected',
       lastActivityTime: '2026-11-20T12:00:00Z',
     });
 
     const response = await getDeviceHandler(
-      request({ params: { id: 'grill-1' } }),
+      request({ params: { id: 'smoker-1' } }),
       context().ctx,
       deps
     );
@@ -477,23 +477,23 @@ describe('GET /devices/{id}', () => {
       state: 'connected',
       lastActivityAt: '2026-11-20T12:00:00.000Z',
     });
-    expect(twins.gets).toEqual(['grill-1']);
+    expect(twins.gets).toEqual(['smoker-1']);
   });
 
   it('HAR-143: a twin failure makes the device unknown and still answers 200', async () => {
     const { fake, deps, twins } = setup();
     fake.seed({ ...device(), connectionStatus: 'online' } as Device);
-    twins.addDevice('grill-1');
+    twins.addDevice('smoker-1');
     twins.failNext('get_twin', 503);
     const { ctx, logs } = context();
 
-    const response = await getDeviceHandler(request({ params: { id: 'grill-1' } }), ctx, deps);
+    const response = await getDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
     expect(response.status).toBe(200);
     expect(response.jsonBody).toEqual({ ...device(), connection: UNKNOWN });
     expect(JSON.stringify(response.jsonBody)).not.toContain('connectionStatus');
     expect(logs.join('\n')).toContain('getDevice connection');
-    expect(logs.join('\n')).not.toContain('grill-1');
+    expect(logs.join('\n')).not.toContain('smoker-1');
   });
 
   it('HAR-143: reads no twin for a device the caller does not own', async () => {
@@ -562,13 +562,6 @@ describe('PATCH /devices/{id}', () => {
         configuration: {
           temperatureUnit: 'celsius',
           pollingInterval: 30,
-          probe1Correction: -2,
-          alertSettings: {
-            highTempThreshold: 300,
-            lowTempThreshold: 0,
-            enableSounds: true,
-            enablePushNotifications: false,
-          },
         },
       })
     );
@@ -576,11 +569,11 @@ describe('PATCH /devices/{id}', () => {
 
     const response = await updateDeviceHandler(
       request({
-        params: { id: 'grill-1' },
+        params: { id: 'smoker-1' },
         body: {
           name: 'Renamed',
           location: 'Garage',
-          configuration: { pollingInterval: 10, alertSettings: { lowTempThreshold: 150 } },
+          configuration: { pollingInterval: 10 },
         },
       }),
       ctx,
@@ -595,13 +588,6 @@ describe('PATCH /devices/{id}', () => {
         configuration: {
           temperatureUnit: 'celsius',
           pollingInterval: 10,
-          probe1Correction: -2,
-          alertSettings: {
-            highTempThreshold: 300,
-            lowTempThreshold: 150,
-            enableSounds: true,
-            enablePushNotifications: false,
-          },
         },
       })
     );
@@ -640,7 +626,7 @@ describe('PATCH /devices/{id}', () => {
     fake.beforeReplace = id => fake.touch(id);
 
     const response = await updateDeviceHandler(
-      request({ params: { id: 'grill-1' }, body: { location: 'Late' } }),
+      request({ params: { id: 'smoker-1' }, body: { location: 'Late' } }),
       context().ctx,
       deps
     );
@@ -653,10 +639,10 @@ describe('PATCH /devices/{id}', () => {
   it('answers 409 DEVICE_CONFLICT when renaming onto another of the caller’s devices', async () => {
     const { fake, deps } = setup();
     fake.seed(device());
-    fake.seed(device({ id: 'grill-2', name: 'Patio' }));
+    fake.seed(device({ id: 'smoker-2', name: 'Patio' }));
 
     const response = await updateDeviceHandler(
-      request({ params: { id: 'grill-1' }, body: { name: 'Patio' } }),
+      request({ params: { id: 'smoker-1' }, body: { name: 'Patio' } }),
       context().ctx,
       deps
     );
@@ -677,7 +663,7 @@ describe('PATCH /devices/{id}', () => {
     fake.seed(device());
 
     const response = await updateDeviceHandler(
-      request({ params: { id: 'grill-1' }, body }),
+      request({ params: { id: 'smoker-1' }, body }),
       context().ctx,
       deps
     );
@@ -694,7 +680,7 @@ describe('DELETE /devices/{id} (HAR-85)', () => {
     fake.seed(device());
     const { ctx, logs } = context();
 
-    const response = await deleteDeviceHandler(request({ params: { id: 'grill-1' } }), ctx, deps);
+    const response = await deleteDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
     expect(response.status).toBe(204);
     expect(response.jsonBody).toBeUndefined();
@@ -705,7 +691,7 @@ describe('DELETE /devices/{id} (HAR-85)', () => {
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
       String(READ_CHARGE + COOKS_READ_CHARGE + READ_CHARGE + DELETE_CHARGE)
     );
-    expect(fake.stored('grill-1')).toBeUndefined();
+    expect(fake.stored('smoker-1')).toBeUndefined();
     expect(logs.join('\n')).toContain('deleteDevice deleted');
   });
 
@@ -771,12 +757,12 @@ describe('DELETE /devices/{id} (HAR-85)', () => {
     fake.seed(device());
 
     const first = await deleteDeviceHandler(
-      request({ params: { id: 'grill-1' } }),
+      request({ params: { id: 'smoker-1' } }),
       context().ctx,
       deps
     );
     const second = await deleteDeviceHandler(
-      request({ params: { id: 'grill-1' } }),
+      request({ params: { id: 'smoker-1' } }),
       context().ctx,
       deps
     );
@@ -790,7 +776,7 @@ describe('DELETE /devices/{id} (HAR-85)', () => {
     fake.seed(device());
 
     const response = await deleteDeviceHandler(
-      request({ params: { id: 'grill-1' }, principal: null }),
+      request({ params: { id: 'smoker-1' }, principal: null }),
       context().ctx,
       deps
     );
@@ -799,7 +785,7 @@ describe('DELETE /devices/{id} (HAR-85)', () => {
     expect(response.jsonBody).toMatchObject({ error: 'UNAUTHENTICATED' });
     expect(getRepository).not.toHaveBeenCalled();
     expect(header(response, REQUEST_CHARGE_HEADER)).toBeUndefined();
-    expect(fake.stored('grill-1')).toBeDefined();
+    expect(fake.stored('smoker-1')).toBeDefined();
   });
 
   it('answers a sanitized 500 carrying every read’s RU plus the failed delete’s', async () => {
@@ -808,7 +794,7 @@ describe('DELETE /devices/{id} (HAR-85)', () => {
     fake.failNext('delete', 503);
     const { ctx, errors } = context();
 
-    const response = await deleteDeviceHandler(request({ params: { id: 'grill-1' } }), ctx, deps);
+    const response = await deleteDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
     expect(response.status).toBe(500);
     expect(response.jsonBody).toEqual({

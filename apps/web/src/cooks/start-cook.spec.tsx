@@ -90,7 +90,7 @@ describe('start a cook from a device', () => {
       Name: '  Saturday brisket ',
       'Meat type': 'brisket',
       Weight: '12.5',
-      'Grill target': '225',
+      'Smoker target': '225',
       'Probe 1 target': '203',
     });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));

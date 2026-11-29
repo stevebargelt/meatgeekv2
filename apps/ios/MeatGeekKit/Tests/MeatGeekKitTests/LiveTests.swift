@@ -197,11 +197,11 @@ enum LiveFixtures {
     }
 
     static func temperature(
-        device: String = "box", at seconds: TimeInterval = 0, grill: Double? = 225,
+        device: String = "box", at seconds: TimeInterval = 0, smoker: Double? = 225,
         probe1: Double? = 150, probe2: Double? = nil, probe3: Double? = nil, probe4: Double? = nil
     ) -> TemperatureMessage {
         TemperatureMessage(
-            deviceId: device, timestamp: iso(seconds), grillTemp: grill, probe1Temp: probe1,
+            deviceId: device, timestamp: iso(seconds), smokerTemp: smoker, probe1Temp: probe1,
             probe2Temp: probe2, probe3Temp: probe3, probe4Temp: probe4,
             enqueuedTimeUtc: fixedNow.addingTimeInterval(seconds)
         )
@@ -600,25 +600,25 @@ struct LivePanelModelTests {
         #expect(p.display.badge == "Waiting")
         #expect(p.display.showsWaitingNote)
         #expect(LivePanelModel.waitingNote.contains("up to about 20 s"))
-        #expect(p.channel(.grill) == "—")
+        #expect(p.channel(.smoker) == "—")
         #expect(p.display.readingTime == "No reading yet")
         #expect(p.negotiations.value == 1)
         #expect(p.backfills.value == 1)
         #expect(p.hub.info.accessToken == "tok-1")
 
-        p.hub.emit(LiveFixtures.temperature(device: "kettle", grill: 999))
+        p.hub.emit(LiveFixtures.temperature(device: "kettle", smoker: 999))
         #expect(p.display.state == .waiting)
-        #expect(p.channel(.grill) == "—")
+        #expect(p.channel(.smoker) == "—")
 
-        p.hub.emit(LiveFixtures.temperature(grill: 225.04, probe1: 150, probe3: 98.6))
+        p.hub.emit(LiveFixtures.temperature(smoker: 225.04, probe1: 150, probe3: 98.6))
         #expect(p.display.state == .live)
         #expect(p.display.badge == "Live")
-        #expect(p.display.channels.map(\.label) == ["Grill", "Probe 1", "Probe 2", "Probe 3", "Probe 4"])
+        #expect(p.display.channels.map(\.label) == ["Smoker", "Probe 1", "Probe 2", "Probe 3", "Probe 4"])
         #expect(p.display.channels.map(\.text) == ["225 °F", "150 °F", "—", "98.6 °F", "—"])
         #expect(!p.display.showsWaitingNote)
 
-        p.hub.emit(LiveFixtures.temperature(at: 1, grill: 231, probe1: nil))
-        #expect(p.channel(.grill) == "231 °F")
+        p.hub.emit(LiveFixtures.temperature(at: 1, smoker: 231, probe1: nil))
+        #expect(p.channel(.smoker) == "231 °F")
         #expect(p.channel(.probe1) == "—")
         p.model.disappear()
     }
@@ -627,8 +627,8 @@ struct LivePanelModelTests {
     func celsius() async {
         let p = PanelHarness(configuration: .init(temperatureUnit: .celsius))
         await p.open()
-        p.hub.emit(LiveFixtures.temperature(grill: 212, probe1: 32))
-        #expect(p.channel(.grill) == "100 °C")
+        p.hub.emit(LiveFixtures.temperature(smoker: 212, probe1: 32))
+        #expect(p.channel(.smoker) == "100 °C")
         #expect(p.channel(.probe1) == "0 °C")
         p.model.disappear()
     }
@@ -656,7 +656,7 @@ struct LivePanelModelTests {
         // No reading yet: every channel looks as it does without a target.
         #expect(p.display.channels.allSatisfy { $0.target == nil && $0.reached == nil })
 
-        p.hub.emit(LiveFixtures.temperature(grill: 212, probe1: 150, probe2: nil, probe3: 98.6))
+        p.hub.emit(LiveFixtures.temperature(smoker: 212, probe1: 150, probe2: nil, probe3: 98.6))
         let channels = p.display.channels
         #expect(channels.map(\.text) == ["100 °C", "65.6 °C", "—", "37 °C", "—"])
         #expect(channels.map(\.target) == ["Target 107.2 °C", "Target 95 °C", nil, nil, nil])
@@ -668,12 +668,12 @@ struct LivePanelModelTests {
     func targetsFahrenheit() async {
         let p = PanelHarness(cook: cook(targets: .init(probe1: 203.5)))
         await p.open()
-        p.hub.emit(LiveFixtures.temperature(grill: 225, probe1: 150))
+        p.hub.emit(LiveFixtures.temperature(smoker: 225, probe1: 150))
         #expect(p.display.channels.map(\.target) == [nil, "Target 203.5 °F", nil, nil, nil])
         p.model.disappear()
     }
 
-    @Test("a reached probe shows the mark and the local time it was reached; the grill never shows a mark")
+    @Test("a reached probe shows the mark and the local time it was reached; the smoker never shows a mark")
     func reached() async {
         let at = Components.Schemas.TargetReached(reachedAt: fixedNow.addingTimeInterval(60))
         let p = PanelHarness(cook: cook(
@@ -683,7 +683,7 @@ struct LivePanelModelTests {
             reached: .init(grill: at, probe1: at, probe3: at, probe4: at)
         ))
         await p.open()
-        p.hub.emit(LiveFixtures.temperature(grill: 230, probe1: 204, probe2: 170, probe4: 120))
+        p.hub.emit(LiveFixtures.temperature(smoker: 230, probe1: 204, probe2: 170, probe4: 120))
         let channels = p.model.display(at: fixedNow, locale: Self.enUS, timeZone: Self.utc).channels
         #expect(channels.map(\.reached) == [nil, "✓ Reached 6:01\u{202F}PM", nil, nil, nil])
         #expect(channels.map(\.target) == ["Target 225 °F", "Target 203 °F", "Target 180 °F", nil, nil])
@@ -698,7 +698,7 @@ struct LivePanelModelTests {
     func cookChanged() async {
         let p = PanelHarness(cook: cook(targets: .init(probe1: 203)))
         await p.open()
-        p.hub.emit(LiveFixtures.temperature(grill: 225, probe1: 204))
+        p.hub.emit(LiveFixtures.temperature(smoker: 225, probe1: 204))
         func probe1() -> LivePanelDisplay.Channel {
             p.model.display(at: fixedNow, locale: Self.enUS, timeZone: Self.utc).channels[1]
         }
@@ -769,17 +769,17 @@ struct LivePanelModelTests {
     func reconnecting() async {
         let p = PanelHarness()
         await p.open()
-        p.hub.emit(LiveFixtures.temperature(grill: 225))
+        p.hub.emit(LiveFixtures.temperature(smoker: 225))
         #expect(p.display.state == .live)
 
         p.hub.reconnecting()
         #expect(p.display.state == .stale)
         #expect(p.display.badge == "Reconnecting…")
-        #expect(p.channel(.grill) == "225 °F")
+        #expect(p.channel(.smoker) == "225 °F")
 
-        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(1), grillTemp: 240)
+        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(1), smokerTemp: 240)
         p.hub.reconnected()
-        await until("the backfilled reading") { p.channel(.grill) == "240 °F" }
+        await until("the backfilled reading") { p.channel(.smoker) == "240 °F" }
         #expect(p.backfills.value == 2)
         #expect(p.display.state == .live)
         #expect(p.negotiations.value == 1)
@@ -789,18 +789,18 @@ struct LivePanelModelTests {
     @Test("the backfilled reading on connect; an older backfill never replaces a newer push")
     func backfill() async {
         let p = PanelHarness()
-        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(), grillTemp: 210, probe2Temp: 120)
+        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(), smokerTemp: 210, probe2Temp: 120)
         await p.open()
-        await until("the backfill shown") { p.channel(.grill) == "210 °F" }
+        await until("the backfill shown") { p.channel(.smoker) == "210 °F" }
         #expect(p.channel(.probe2) == "120 °F")
         #expect(p.display.state == .live)
 
-        p.hub.emit(LiveFixtures.temperature(at: 5, grill: 215))
-        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(), grillTemp: 1)
+        p.hub.emit(LiveFixtures.temperature(at: 5, smoker: 215))
+        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(), smokerTemp: 1)
         p.hub.reconnected()
         await until("the second backfill applied") { p.model.backfillsAnswered >= 2 }
         #expect(p.model.backfillsAnswered == 2)
-        #expect(p.channel(.grill) == "215 °F")
+        #expect(p.channel(.smoker) == "215 °F")
         p.model.disappear()
     }
 
@@ -882,20 +882,20 @@ struct LivePanelModelTests {
         let p = PanelHarness()
         await p.open()
         let first = p.hub
-        p.hub.emit(LiveFixtures.temperature(grill: 225))
+        p.hub.emit(LiveFixtures.temperature(smoker: 225))
 
         p.model.setAppActive(false)
         #expect(first.stops == 1)
         #expect(!p.model.isConnected)
-        first.emit(LiveFixtures.temperature(at: 1, grill: 999))
-        #expect(p.channel(.grill) == "225 °F")
+        first.emit(LiveFixtures.temperature(at: 1, smoker: 999))
+        #expect(p.channel(.smoker) == "225 °F")
 
-        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(2), grillTemp: 230)
+        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(2), smokerTemp: 230)
         p.model.setAppActive(true)
         #expect(p.model.status == .connecting)
         await until("the new connection, backfilled") { p.model.status == .connected && p.model.backfillsAnswered >= 2 }
         #expect(p.model.backfillsAnswered == 2)
-        #expect(p.channel(.grill) == "230 °F")
+        #expect(p.channel(.smoker) == "230 °F")
         #expect(p.negotiations.value == 2)
         #expect(p.hubs.hubs.count == 2)
         #expect(p.model.connectionsOpened == 2)
@@ -981,7 +981,7 @@ struct CookDetailLiveTests {
         var active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
         active.targetTemps = .init(grill: 225, probe1: 203)
         var reached = active
-        // The server says the grill and probe 1 are reached; the app shows
+        // The server says the smoker and probe 1 are reached; the app shows
         // what it says and runs no rule of its own.
         reached.targetsReached = .init(
             grill: .init(reachedAt: fixedNow), probe1: .init(reachedAt: fixedNow.addingTimeInterval(5))
@@ -1005,7 +1005,7 @@ struct CookDetailLiveTests {
         // A reading 210 °F against 203 °F: the app does not decide on its own.
         served.value = reached
         let hub = try #require(hubs.latest)
-        hub.emit(LiveFixtures.temperature(at: 5, grill: 230, probe1: 210))
+        hub.emit(LiveFixtures.temperature(at: 5, smoker: 230, probe1: 210))
         #expect(marks() == [nil, nil, nil, nil, nil])
         await until("the reached mark") { detail.cook == reached }
         #expect(reads.value == 2)
@@ -1016,7 +1016,7 @@ struct CookDetailLiveTests {
         var rearmed = active
         rearmed.targetsReached = .init(grill: .init(reachedAt: fixedNow))
         served.value = rearmed
-        hub.emit(LiveFixtures.temperature(at: 10, grill: 230, probe1: 180))
+        hub.emit(LiveFixtures.temperature(at: 10, smoker: 230, probe1: 180))
         await until("the mark cleared") { detail.cook == rearmed }
         #expect(reads.value == 3)
         #expect(marks() == [nil, nil, nil, nil, nil])
@@ -1053,8 +1053,8 @@ struct CookDetailLiveTests {
         let liveA = try #require(phoneA.live)
         let liveB = try #require(phoneB.live)
         await until("both connected") { liveA.status == .connected && liveB.status == .connected }
-        try #require(hubsA.latest).emit(LiveFixtures.temperature(at: 5, grill: 230, probe1: 170))
-        try #require(hubsB.latest).emit(LiveFixtures.temperature(at: 5, grill: 230, probe1: 170))
+        try #require(hubsA.latest).emit(LiveFixtures.temperature(at: 5, smoker: 230, probe1: 170))
+        try #require(hubsB.latest).emit(LiveFixtures.temperature(at: 5, smoker: 230, probe1: 170))
         func probe1(_ live: LivePanelModel) -> LivePanelDisplay.Channel { live.display().channels[1] }
         // Each reading re-reads its phone's cook; the edit starts once both have answered.
         await until("both re-read") { !phoneA.isReReading && !phoneB.isReReading }
@@ -1073,7 +1073,7 @@ struct CookDetailLiveTests {
         #expect(probe1(liveB).target == "Target 165 °F")
 
         // Its next reading re-reads the cook, with no refresh.
-        try #require(hubsB.latest).emit(LiveFixtures.temperature(at: 10, grill: 230, probe1: 171))
+        try #require(hubsB.latest).emit(LiveFixtures.temperature(at: 10, smoker: 230, probe1: 171))
         await until("phone B re-read") { phoneB.cook?.targetTemps?.probe1 == 203 }
         #expect(probe1(liveB).target == "Target 203 °F")
         #expect(probe1(liveB).reached == nil)
@@ -1244,8 +1244,8 @@ struct StubLiveTests {
         let panel = try #require(detail.live)
         #expect(panel.testControls === live)
 
-        func grill() -> String? { panel.display().channels.first { $0.channel == .grill }?.text }
-        await until("the first push") { grill() == "225 °F" }
+        func smoker() -> String? { panel.display().channels.first { $0.channel == .smoker }?.text }
+        await until("the first push") { smoker() == "225 °F" }
         let shown = panel.display()
         #expect(shown.state == .live)
         #expect(shown.channels.map(\.text) == ["225 °F", "150 °F", "—", "—", "—"])
@@ -1255,7 +1255,7 @@ struct StubLiveTests {
         #expect(panel.display().badge == "Reconnecting…")
         #expect(live.openConnections == 0)
         live.reconnectNow()
-        await until("the push on the new connection") { grill() == "226 °F" }
+        await until("the push on the new connection") { smoker() == "226 °F" }
         #expect(panel.display().state == .live)
         #expect(live.openConnections == 1)
 

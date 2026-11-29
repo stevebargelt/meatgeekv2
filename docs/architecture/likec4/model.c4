@@ -13,7 +13,7 @@ model {
   }
 
   smoker = external 'Pellet smoker' {
-    description 'The physical grill: one grill RTD sensor and four food probes.'
+    description 'The physical smoker: one Smoker Probe RTD sensor and four food probes.'
   }
 
   entra = external 'Microsoft Entra ID' {
@@ -52,9 +52,9 @@ model {
         #live
         technology 'Go / Gobot, local HTTP API on :3000'
         description '''
-          Reads the five RTD sensors (grill and four probes) every 10 ms, averages each over
+          Reads the five RTD sensors (the Smoker Probe and four food probes) every 10 ms, averages each over
           5 s, and serves the current status on a local HTTP API. At startup it writes a fixed
-          banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the grill,
+          banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the Smoker Probe,
           and the time. Its OpenTelemetry Go
           SDK samples every span (AlwaysSample) and exports only when
           OTEL_EXPORTER_OTLP_ENDPOINT is set. The HTTP API (internal/deviceapi, HAR-148)
@@ -88,7 +88,7 @@ model {
           description '''
             Polls the controller status endpoint every 5 s (POLL_INTERVAL) and stamps each reading
             with the active cook id and the current correlation id. The V1 to V2 mapping
-            (`internal/wire`, HAR-151) turns a grill or probe temperature outside -40 to 800 °F into
+            (`internal/wire`, HAR-151) turns a Smoker Probe or food probe temperature outside -40 to 800 °F into
             `null`, and the enqueuer counts those in one `out_of_range` log line per poll, with the
             field names only, never the values.
           '''
@@ -321,7 +321,7 @@ model {
             tagged with a running cook on its device, a channel that reads at or above its target
             on two readings in a row is recorded on the cook as reached, at the second reading's
             timestamp (`targetsReached`). A reached probe 15 °F or more below its target re-arms;
-            the grill never re-arms by falling. State is on the cook document, written by an
+            the Smoker Probe never re-arms by falling. State is on the cook document, written by an
             If-Match replace only when a channel's state changes. A failed write throws and the
             host retries the batch; readings already counted are ignored.
 
@@ -335,6 +335,19 @@ model {
             cook sends nothing. Histogram
             meatgeek.alert.accept_lag_ms: from the reach to Apple accepting the alert (aim: under
             30 s).
+          '''
+        }
+        activityRestart = component 'lock-screen restart' {
+          technology 'Timer trigger, every minute'
+          description '''
+            Keeps a long cook on the lock screen (#252). iOS ends a Live Activity after 8 hours, so
+            7.5 hours after a cook's activity started (its last restart, else the cook's start) the
+            timer makes a new broadcast channel, sends every phone a push-to-start on it (the cook's
+            start time, the last temperatures, a silent "Still cooking: <name>" banner), ends the old
+            activities with "Open MeatGeek to resume" and deletes the old channel. A timer, so it is
+            on time with no readings. It also restarts at once a cook whose channel was made after
+            its activities started (`activityResubscribe`). Dev only: LIVE_ACTIVITY_RESTART_AFTER_MINUTES
+            shortens the interval.
           '''
         }
         rollup = component 'rollupTemperatures' {
@@ -568,10 +581,23 @@ model {
         '''
       }
 
+      lockScreen = component 'lock-screen activity' {
+        technology 'ActivityKit Live Activity, iOS 18 broadcast channels; MeatGeekWidgets extension'
+        description '''
+          One per running cook on each phone (#250, #251, #252): the Smoker Probe and food probes against their
+          targets, reached marks, the elapsed time from the cook's start; "as of" once stale,
+          "Cook ended" when it stops, "Open MeatGeek to resume" when the server replaced it past
+          8 hours and the fresh one did not arrive. `CookActivityTracker` starts one for a cook
+          started in the app, and on each open for any running cook that has none here; signing
+          out ends them all.
+        '''
+      }
+
       livePanel -> chart 'pushed readings'
       cooks -> livePanel 'the cook device'
       cooks -> alerts 'a running cook shown: ask once'
       cooks -> chart 'the cook'
+      cooks -> lockScreen 'a running cook with no activity here: start one'
     }
     web = webapp 'Web app' {
       #live
@@ -659,6 +685,22 @@ model {
     cloud.api.targets -> apns "an alert per reach, to each of the owner's phones" {
       technology 'HTTP/2, apns-push-type alert, interruption-level time-sensitive'
       description 'Through the same client and provider-token cache as GET /health/apns (#244). A 410 or BadDeviceToken answer deletes the token.'
+    }
+    cloud.api.targets -> apns "the lock-screen update, about once a minute, to the cook's broadcast channel" {
+      technology 'HTTP/2, apns-push-type liveactivity, apns-priority 5 (10 on a reach or the end)'
+      description 'One channel per running cook (#250); the stop route sends the end and deletes the channel.'
+    }
+    cloud.api.cooks -> apns 'a new cook: its broadcast channel, and a push-to-start to each of the owner\'s other phones' {
+      technology 'HTTP/2, channel management API; apns-push-type liveactivity, event start'
+      description 'Subscribed to the cook\'s channel; the banner "Cook started: <name>" makes no sound (#251).'
+    }
+    cloud.api.activityRestart -> cloud.api.repos "running cooks due a restart; the new channel, If-Match replace; the owner's phones"
+    cloud.api.activityRestart -> apns 'past 7.5 hours: new channel, push-to-start on it, end the old one' {
+      technology 'HTTP/2, apns-push-type liveactivity'
+      description 'The banner "Still cooking: <name>" makes no sound (#252). Alerts do not go this way, so a failed restart costs none.'
+    }
+    apns -> mobile.lockScreen 'start, update, end of the lock-screen activity' {
+      description 'Arrives with the app closed. Delivery is proven on the owner\'s iPhone by the steps in apps/ios/README.md.'
     }
     apns -> mobile.alerts 'Time Sensitive target alert' {
       description "The app registers its token with POST /users/me/push-tokens (#245). Proven on dev without a phone: a made-up token is deleted when Apple answers its alert BadDeviceToken. Delivery to a phone is not proven yet: the owner's iPhone check (the steps in apps/ios/README.md) proves it."

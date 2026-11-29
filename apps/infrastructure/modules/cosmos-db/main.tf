@@ -366,28 +366,6 @@ resource "azurerm_cosmosdb_sql_container" "recipes_shared" {
     included_path {
       path = "/*"
     }
-
-    composite_index {
-      index {
-        path  = "/meatType"
-        order = "ascending"
-      }
-      index {
-        path  = "/rating"
-        order = "descending"
-      }
-    }
-
-    composite_index {
-      index {
-        path  = "/isPublic"
-        order = "ascending"
-      }
-      index {
-        path  = "/rating"
-        order = "descending"
-      }
-    }
   }
 
   lifecycle {

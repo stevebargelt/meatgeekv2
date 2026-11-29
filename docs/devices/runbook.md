@@ -11,7 +11,7 @@ The commands run against the dev environment (`meatgeek-v2-dev-rg`).
 
 ## The device
 
-- A Raspberry Pi 4 with an MCP3008 ADC on SPI (1 grill RTD and 4 probe RTDs)
+- A Raspberry Pi 4 with an MCP3008 ADC on SPI (1 Smoker Probe RTD and 4 food probe RTDs)
   and an LCD on I2C bus 1 at `0x27`.
 - Raspberry Pi OS Lite (64-bit, `aarch64`), Raspberry Pi's port of Debian
   Trixie: the image the enrolled Pi runs. Onboarding also handles plain 64-bit

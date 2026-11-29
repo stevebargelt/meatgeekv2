@@ -313,11 +313,11 @@ export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildW
 // The pushed reading
 
 /**
- * A grill temperature (°F) no earlier run is likely to have left on screen:
+ * A Smoker Probe temperature (°F) no earlier run is likely to have left on screen:
  * 300.0 to 399.9, one decimal, picked from `seed` (the run's start time).
  * The synthetic curve stays near 225, so it never collides with that either.
  */
-export function distinctiveGrillF(seed: number): number {
+export function distinctiveSmokerF(seed: number): number {
   return 300 + (Math.abs(Math.trunc(seed)) % 1000) / 10;
 }
 
@@ -325,7 +325,7 @@ export function distinctiveGrillF(seed: number): number {
  * What the live panel shows for `fahrenheit` on a device with `unit`: the
  * web app's formatTemperature (apps/web/src/live/format.ts), one decimal.
  */
-export function grillText(fahrenheit: number, unit: 'fahrenheit' | 'celsius' | undefined): string {
+export function smokerText(fahrenheit: number, unit: 'fahrenheit' | 'celsius' | undefined): string {
   const celsius = unit === 'celsius';
   const value = celsius ? ((fahrenheit - 32) * 5) / 9 : fahrenheit;
   const rounded = Math.round(value * 10) / 10;

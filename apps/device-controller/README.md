@@ -5,7 +5,7 @@ The hardware interface component of the MeatGeek V2 system, running on Raspberry
 ## Overview
 
 This Go application interfaces directly with hardware components to:
-- Read temperatures from 5 RTD sensors (1 grill + 4 probe sensors)
+- Read temperatures from 5 RTD sensors (1 Smoker Probe + 4 food probes)
 - Display real-time temperatures on an LCD
 - Provide HTTP API endpoints for temperature data
 - Support the existing MeatGeek V1 functionality while integrating with the V2 cloud system
@@ -183,20 +183,13 @@ probe is `null`.
   "ttl": 259200,
   "smokerid": "meatgeek3",
   "type": "",
-  "augerOn": false,
-  "blowerOn": false,
-  "igniterOn": false,
   "temps": {
-    "grillTemp": 64.4,
+    "smokerTemp": 64.4,
     "probe1Temp": 66.2,
     "probe2Temp": 65.9,
     "probe3Temp": 0,
     "probe4Temp": null
   },
-  "fireHealthy": true,
-  "mode": "test",
-  "setPoint": 200,
-  "modeTime": "0001-01-01T00:00:00Z",
   "currentTime": "2026-11-23T15:04:05Z"
 }
 ```

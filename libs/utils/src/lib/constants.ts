@@ -28,8 +28,8 @@ export const TEMPERATURE = {
     RECOMMENDED: 145,
   },
   
-  // Grill temperature ranges
-  GRILL: {
+  // Smoker temperature ranges
+  SMOKER: {
     LOW_AND_SLOW: { min: 200, max: 250 },
     MEDIUM: { min: 250, max: 325 },
     HOT: { min: 325, max: 400 },
@@ -41,9 +41,7 @@ export const TEMPERATURE = {
  * Cook status constants
  */
 export const COOK_STATUS = {
-  PLANNING: 'planning',
   ACTIVE: 'active',
-  PAUSED: 'paused',
   COMPLETED: 'completed',
   CANCELLED: 'cancelled',
 } as const;
@@ -70,7 +68,7 @@ export const ALERT_TYPES = {
  * Probe identifiers
  */
 export const PROBES = {
-  GRILL: 'grill',
+  SMOKER: 'smoker',
   PROBE1: 'probe1',
   PROBE2: 'probe2',
   PROBE3: 'probe3',
@@ -83,42 +81,42 @@ export const PROBES = {
 export const MEAT_TYPES = {
   BRISKET: {
     name: 'Brisket',
-    defaultGrillTemp: 225,
+    defaultSmokerTemp: 225,
     defaultMeatTemp: 203,
     estimatedTimePerPound: 90, // minutes
     icon: '🥩',
   },
   PORK_SHOULDER: {
     name: 'Pork Shoulder',
-    defaultGrillTemp: 225,
+    defaultSmokerTemp: 225,
     defaultMeatTemp: 195,
     estimatedTimePerPound: 90,
     icon: '🐷',
   },
   RIBS: {
     name: 'Ribs',
-    defaultGrillTemp: 225,
+    defaultSmokerTemp: 225,
     defaultMeatTemp: 190,
     estimatedTimePerPound: 60,
     icon: '🍖',
   },
   CHICKEN: {
     name: 'Chicken',
-    defaultGrillTemp: 325,
+    defaultSmokerTemp: 325,
     defaultMeatTemp: 165,
     estimatedTimePerPound: 20,
     icon: '🐔',
   },
   TURKEY: {
     name: 'Turkey',
-    defaultGrillTemp: 325,
+    defaultSmokerTemp: 325,
     defaultMeatTemp: 165,
     estimatedTimePerPound: 15,
     icon: '🦃',
   },
   SALMON: {
     name: 'Salmon',
-    defaultGrillTemp: 400,
+    defaultSmokerTemp: 400,
     defaultMeatTemp: 145,
     estimatedTimePerPound: 10,
     icon: '🐟',
@@ -243,7 +241,7 @@ export const VALIDATION = {
  */
 export const CHART = {
   COLORS: {
-    GRILL_TEMP: '#ef4444',
+    SMOKER_TEMP: '#ef4444',
     PROBE1_TEMP: '#3b82f6',
     PROBE2_TEMP: '#10b981',
     PROBE3_TEMP: '#f59e0b',

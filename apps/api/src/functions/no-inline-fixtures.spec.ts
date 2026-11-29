@@ -249,7 +249,7 @@ describe('MG-59/MG-82: no handler under apps/api/src/functions returns inline fi
     });
 
     it('catches reintroduced hardcoded decimal telemetry', () => {
-      const remocked = cleanCook + '\nconst grillTemp = 225.5;\nvoid grillTemp;\n';
+      const remocked = cleanCook + '\nconst smokerTemp = 225.5;\nvoid smokerTemp;\n';
       expect(fixtureMarkersIn(remocked)).toContain('hardcoded-decimal-telemetry');
     });
 

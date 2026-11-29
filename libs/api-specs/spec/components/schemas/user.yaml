@@ -104,23 +104,11 @@ NotificationPreferences:
   type: object
   required:
     - tempAlerts
-    - cookComplete
-    - deviceOffline
-    - weeklyReports
-    - productUpdates
     - pushNotifications
     - email
     - sms
   properties:
     tempAlerts:
-      type: boolean
-    cookComplete:
-      type: boolean
-    deviceOffline:
-      type: boolean
-    weeklyReports:
-      type: boolean
-    productUpdates:
       type: boolean
     pushNotifications:
       type: object
@@ -195,7 +183,8 @@ RegisterPushTokenRequest:
   type: object
   description: |
     Body for POST /users/me/push-tokens: the APNs device token the iOS app
-    was given, in hex. Any other field is rejected with 400
+    was given, in hex, and optionally its push-to-start token. Any other
+    field is rejected with 400
     VALIDATION_ERROR. The token travels only here: it is never returned,
     never in a URL and never logged.
   required:
@@ -206,6 +195,13 @@ RegisterPushTokenRequest:
       type: string
       pattern: '^[0-9a-fA-F]{64,200}$'
       description: The APNs device token, as hex. Case does not matter.
+    activityStartToken:
+      type: string
+      pattern: '^[0-9a-fA-F]{64,200}$'
+      description: |
+        #251: the phone's ActivityKit push-to-start token, as hex. When a
+        cook starts, the server starts its lock-screen activity on this
+        phone with it. Omitted: the one registered before is kept.
 
 PushToken:
   type: object

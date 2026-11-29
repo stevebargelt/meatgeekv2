@@ -221,8 +221,26 @@ paths:
         sent, else the invocation id (HAR-75). The same value is the twin's
         and the `cook_started` message's correlation id. The body's
         `requestId` is the invocation id.
+
+        Lock screen (#251). After a 201, the cook's activity is started by
+        push on each of the owner's phones that registered an
+        `activityStartToken`, with a banner that makes no sound ("Cook
+        started: <name>"). The phone named by `X-Push-Token-Id` started the
+        activity itself and is skipped. A failed push never fails the start.
       tags:
         - cooks
+      parameters:
+        - name: X-Push-Token-Id
+          in: header
+          required: false
+          description: |
+            The calling phone's push token id (the SHA-256 of its APNs device
+            token, lowercase hex): that phone gets no push-to-start for this
+            cook, since it started the activity itself. A value that is not
+            64 lowercase hexadecimal characters is ignored, not refused: the
+            start goes ahead and every phone gets one.
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -633,7 +651,7 @@ paths:
         Replaces the targets of the caller's running cook `{cookId}` with the
         body's `targetTemps` (#240) and returns the cook directly (NOT wrapped
         in ApiResponse). Mirrors apps/api/src/functions/cooks/update-cook-targets.ts:
-          - The limits are those of POST /cooks: the grill and probes 1 to 4
+          - The limits are those of POST /cooks: the smoker and probes 1 to 4
             only, each from 0 to 1000 degrees F. A channel left out of
             `targetTemps` is cleared; `{}` clears every target. The last save
             wins.
@@ -1242,7 +1260,7 @@ paths:
       summary: Change a device's name, location, or configuration
       description: |
         Partial update. `configuration` merges field by field over the stored
-        configuration (`alertSettings` one level deeper), so send only the
+        configuration, so send only the
         fields you want to change. The write is conditioned on the version
         read (If-Match); if the device changed in between, the answer is
         409 CONCURRENT_UPDATE and the client should read it again and retry.
@@ -2372,17 +2390,15 @@ components:
         Cook session lifecycle state. Named enum — generators (oapi-codegen, etc.)
         must produce a typed constant set, not map[string]interface{}.
       enum:
-        - planning
         - active
-        - paused
         - completed
         - cancelled
     TargetTemperatures:
       type: object
       description: |
         Per-channel targets: the temperature the pitmaster wants to be told
-        about, for the grill and each probe. All members optional — a cook may
-        target the grill only, or any subset of probes.
+        about, for the smoker and each probe. All members optional — a cook may
+        target the smoker only, or any subset of probes.
       additionalProperties: false
       properties:
         grill:
@@ -2390,7 +2406,7 @@ components:
           format: double
           minimum: -50
           maximum: 1000
-          description: Grill chamber target, degrees F.
+          description: Smoker target, degrees F.
         probe1:
           type: number
           format: double
@@ -2432,7 +2448,7 @@ components:
         The channels of a running cook that have reached their current target,
         keyed by channel. A channel that is absent has not. A reached probe that
         reads 15 degrees F or more below its target is removed and can be reached
-        again; the grill stays reached once reached.
+        again; the smoker stays reached once reached.
       additionalProperties: false
       properties:
         grill:
@@ -2498,10 +2514,16 @@ components:
           $ref: '#/components/schemas/TargetTemperatures'
         targetsReached:
           $ref: '#/components/schemas/TargetsReached'
-        actualDuration:
-          type: number
-          format: double
-          description: Total cook duration in hours.
+        liveActivityChannelId:
+          type: string
+          readOnly: true
+          description: |
+            The APNs broadcast channel the cook's lock-screen activities subscribe
+            to (#250): the iOS app starts its activity with this channel, and the
+            server sends every update and the end to it. Set by the server when
+            the cook starts, or with its first reading when that failed, and
+            replaced when Apple no longer has it. After the cook ends the channel
+            is deleted, and the id names nothing.
         maxTemps:
           $ref: '#/components/schemas/TargetTemperatures'
         notes:
@@ -2515,13 +2537,11 @@ components:
           type: integer
           minimum: 1
           maximum: 5
-        isPublic:
-          type: boolean
     StartCookTargetTemperatures:
       type: object
       description: |
         The `targetTemps` POST /cooks (HAR-75) and PUT /cooks/{cookId}/targets
-        (#240) accept: any subset of the grill and the four probes, each a finite
+        (#240) accept: any subset of the smoker and the four probes, each a finite
         number from 0 to 1000 degrees F. Any other key, or a value out of range,
         is 400 VALIDATION_ERROR naming it.
       additionalProperties: false
@@ -2531,7 +2551,7 @@ components:
           format: double
           minimum: 0
           maximum: 1000
-          description: Grill chamber target, degrees F.
+          description: Smoker target, degrees F.
         probe1:
           type: number
           format: double
@@ -2682,7 +2702,7 @@ components:
           type: string
           format: date-time
           description: Bucket start (UTC).
-        grill:
+        smoker:
           $ref: '#/components/schemas/CookChartChannel'
         probe1:
           $ref: '#/components/schemas/CookChartChannel'
@@ -2764,10 +2784,10 @@ components:
             Cook session this reading belongs to, when the device tagged it.
             Strict tag-match semantics: see the GET /temperatures/history `cookId`
             query parameter.
-        grillTemp:
+        smokerTemp:
           type: number
           format: double
-          description: Grill chamber reading in degrees F, as the device sent it.
+          description: Smoker Probe reading in degrees F, as the device sent it.
         probe1Temp:
           type: number
           format: double
@@ -2875,26 +2895,9 @@ components:
     DeviceConfiguration:
       type: object
       description: |
-        Per-device tunable settings, including probe-correction offsets that
-        are added to raw thermistor readings before the API returns them.
+        Per-device tunable settings.
       additionalProperties: false
       properties:
-        grillProbeCorrection:
-          type: number
-          format: double
-          description: Offset °F applied to grill probe.
-        probe1Correction:
-          type: number
-          format: double
-        probe2Correction:
-          type: number
-          format: double
-        probe3Correction:
-          type: number
-          format: double
-        probe4Correction:
-          type: number
-          format: double
         temperatureUnit:
           $ref: '#/components/schemas/TemperatureUnit'
         pollingInterval:
@@ -2902,25 +2905,6 @@ components:
           minimum: 1
           maximum: 3600
           description: Telemetry sample period in seconds.
-        alertSettings:
-          type: object
-          additionalProperties: false
-          required:
-            - highTempThreshold
-            - lowTempThreshold
-            - enableSounds
-            - enablePushNotifications
-          properties:
-            highTempThreshold:
-              type: number
-              format: double
-            lowTempThreshold:
-              type: number
-              format: double
-            enableSounds:
-              type: boolean
-            enablePushNotifications:
-              type: boolean
     DeviceConnection:
       type: object
       description: |
@@ -2967,48 +2951,19 @@ components:
       type: object
       description: |
         A partial DeviceConfiguration, as sent to POST /devices/claim and PATCH
-        /devices/{id}. Every field is optional, `alertSettings` included, and each
+        /devices/{id}. Every field is optional, and each
         one sent replaces only that field. On a claim, required DeviceConfiguration
         fields left out are filled from DEFAULT_DEVICE_CONFIGURATION
-        (fahrenheit, 30 s polling, thresholds 0, sounds and push off). Unknown
+        (fahrenheit, 30 s polling). Unknown
         fields are rejected with 400.
       additionalProperties: false
       properties:
-        grillProbeCorrection:
-          type: number
-          format: double
-        probe1Correction:
-          type: number
-          format: double
-        probe2Correction:
-          type: number
-          format: double
-        probe3Correction:
-          type: number
-          format: double
-        probe4Correction:
-          type: number
-          format: double
         temperatureUnit:
           $ref: '#/components/schemas/TemperatureUnit'
         pollingInterval:
           type: integer
           minimum: 1
           maximum: 3600
-        alertSettings:
-          type: object
-          additionalProperties: false
-          properties:
-            highTempThreshold:
-              type: number
-              format: double
-            lowTempThreshold:
-              type: number
-              format: double
-            enableSounds:
-              type: boolean
-            enablePushNotifications:
-              type: boolean
     ClaimDeviceRequest:
       type: object
       description: |
@@ -3178,23 +3133,11 @@ components:
       type: object
       required:
         - tempAlerts
-        - cookComplete
-        - deviceOffline
-        - weeklyReports
-        - productUpdates
         - pushNotifications
         - email
         - sms
       properties:
         tempAlerts:
-          type: boolean
-        cookComplete:
-          type: boolean
-        deviceOffline:
-          type: boolean
-        weeklyReports:
-          type: boolean
-        productUpdates:
           type: boolean
         pushNotifications:
           type: object
@@ -3280,7 +3223,8 @@ components:
       type: object
       description: |
         Body for POST /users/me/push-tokens: the APNs device token the iOS app
-        was given, in hex. Any other field is rejected with 400
+        was given, in hex, and optionally its push-to-start token. Any other
+        field is rejected with 400
         VALIDATION_ERROR. The token travels only here: it is never returned,
         never in a URL and never logged.
       required:
@@ -3291,6 +3235,13 @@ components:
           type: string
           pattern: ^[0-9a-fA-F]{64,200}$
           description: The APNs device token, as hex. Case does not matter.
+        activityStartToken:
+          type: string
+          pattern: ^[0-9a-fA-F]{64,200}$
+          description: |
+            #251: the phone's ActivityKit push-to-start token, as hex. When a
+            cook starts, the server starts its lock-screen activity on this
+            phone with it. Omitted: the one registered before is kept.
     PushToken:
       type: object
       description: |
@@ -3551,10 +3502,10 @@ components:
             Cook session this reading belongs to, when the device tagged it.
             Strict tag-match semantics: see the GET /temperatures/history `cookId`
             query parameter.
-        grillTemp:
+        smokerTemp:
           type: number
           format: double
-          description: Grill chamber reading in degrees F, as the device sent it.
+          description: Smoker Probe reading in degrees F, as the device sent it.
         probe1Temp:
           type: number
           format: double
@@ -3690,10 +3641,10 @@ components:
         - temperatureUnit
       additionalProperties: false
       properties:
-        grillTemp:
+        smokerTemp:
           type: number
           format: double
-          description: The grill's latest reading, degrees F.
+          description: The Smoker Probe's latest reading, degrees F.
         probe1Temp:
           type: number
           format: double
@@ -3737,12 +3688,20 @@ components:
           description: |
             When the cook ended (its `endTime`), ISO-8601 UTC, with `ended`.
             Absent when the cook is running, or no longer exists.
+        replaced:
+          type: boolean
+          description: |
+            This activity was ended to get past iOS's 8-hour limit while its cook
+            is still running (#252): the server started a fresh one by push. It
+            shows "Open MeatGeek to resume" with these last temperatures, and
+            opening the app starts a new one when the fresh one did not arrive.
+            Absent otherwise.
     CookActivityTargetsReached:
       type: object
       description: |
         The probes that have reached their current target (the cook's
         `targetsReached`), each with the time it was reached, ISO-8601 UTC. The
-        grill is not here: the activity never shows it with a reached mark.
+        smoker is not here: the activity never shows it with a reached mark.
       additionalProperties: false
       properties:
         probe1:

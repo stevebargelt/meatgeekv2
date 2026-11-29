@@ -72,8 +72,8 @@ TemperatureMessage:
       $ref: './temperature.yaml#/TemperatureReading/properties/timestamp'
     cookId:
       $ref: './temperature.yaml#/TemperatureReading/properties/cookId'
-    grillTemp:
-      $ref: './temperature.yaml#/TemperatureReading/properties/grillTemp'
+    smokerTemp:
+      $ref: './temperature.yaml#/TemperatureReading/properties/smokerTemp'
     probe1Temp:
       $ref: './temperature.yaml#/TemperatureReading/properties/probe1Temp'
     probe2Temp:

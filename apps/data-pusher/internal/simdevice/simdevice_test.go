@@ -201,8 +201,8 @@ func TestMain_CountThreeAgainstMockClient(t *testing.T) {
 		if !reading.Timestamp.Equal(ts) {
 			t.Errorf("call %d payload timestamp %s != stdout timestamp %s", i, reading.Timestamp, line.Timestamp)
 		}
-		if reading.GrillTemp == nil || reading.Probe1Temp == nil {
-			t.Errorf("call %d payload lacks grill/probe temps: %s", i, calls[i].Payload)
+		if reading.SmokerTemp == nil || reading.Probe1Temp == nil {
+			t.Errorf("call %d payload lacks smoker/probe temps: %s", i, calls[i].Payload)
 		}
 
 		props := calls[i].Properties
@@ -822,9 +822,9 @@ func TestMain_StartStepUsageErrors(t *testing.T) {
 	}
 }
 
-func TestMain_GrillSetsEveryReadingsGrillTemp(t *testing.T) {
+func TestMain_SmokerSetsEveryReadingsSmokerTemp(t *testing.T) {
 	for _, extra := range [][]string{nil, {"--inflight", "3"}} {
-		args := append([]string{"--count", "4", "--grill", "317.4"}, extra...)
+		args := append([]string{"--count", "4", "--smoker", "317.4"}, extra...)
 		res := runMain(t, args, validEnv, nil)
 		if res.code != ExitOK {
 			t.Fatalf("args %q: exit = %d; stderr=%q", args, res.code, res.stderr)
@@ -838,8 +838,8 @@ func TestMain_GrillSetsEveryReadingsGrillTemp(t *testing.T) {
 			if err := json.Unmarshal(call.Payload, &reading); err != nil {
 				t.Fatalf("args %q: call %d payload: %v", args, i, err)
 			}
-			if reading.GrillTemp == nil || *reading.GrillTemp != 317.4 {
-				t.Errorf("args %q: call %d grillTemp = %v, want 317.4", args, i, reading.GrillTemp)
+			if reading.SmokerTemp == nil || *reading.SmokerTemp != 317.4 {
+				t.Errorf("args %q: call %d smokerTemp = %v, want 317.4", args, i, reading.SmokerTemp)
 			}
 			if reading.Probe1Temp == nil {
 				t.Errorf("args %q: call %d lost its probe1Temp", args, i)
@@ -848,7 +848,7 @@ func TestMain_GrillSetsEveryReadingsGrillTemp(t *testing.T) {
 	}
 }
 
-func TestMain_WithoutGrillKeepsTheSyntheticCurve(t *testing.T) {
+func TestMain_WithoutSmokerKeepsTheSyntheticCurve(t *testing.T) {
 	res := runMain(t, []string{"--count", "2"}, validEnv, nil)
 	if res.code != ExitOK {
 		t.Fatalf("exit = %d; stderr=%q", res.code, res.stderr)
@@ -858,18 +858,18 @@ func TestMain_WithoutGrillKeepsTheSyntheticCurve(t *testing.T) {
 		if err := json.Unmarshal(call.Payload, &reading); err != nil {
 			t.Fatalf("call %d payload: %v", i, err)
 		}
-		want := *SyntheticStatus("sim-device-1", i).Temps.GrillTemp
-		if reading.GrillTemp == nil || *reading.GrillTemp != want {
-			t.Errorf("call %d grillTemp = %v, want the synthetic %v", i, reading.GrillTemp, want)
+		want := *SyntheticStatus("sim-device-1", i).Temps.SmokerTemp
+		if reading.SmokerTemp == nil || *reading.SmokerTemp != want {
+			t.Errorf("call %d smokerTemp = %v, want the synthetic %v", i, reading.SmokerTemp, want)
 		}
 	}
 }
 
-func TestMain_GrillUsageErrors(t *testing.T) {
+func TestMain_SmokerUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
-		{"--grill", "hot"},
-		{"--grill", "NaN"},
-		{"--grill", "+Inf"},
+		{"--smoker", "hot"},
+		{"--smoker", "NaN"},
+		{"--smoker", "+Inf"},
 	} {
 		res := runMain(t, args, validEnv, nil)
 		if res.code != ExitUsage {

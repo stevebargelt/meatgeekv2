@@ -76,7 +76,7 @@ func TestProperties_NoSpanNoTraceparent(t *testing.T) {
 func TestReadingPayload_MapsAndMarshals(t *testing.T) {
 	ts := time.Date(2026, 11, 19, 10, 30, 15, 123_000_000, time.UTC)
 	cook := "cook-1"
-	status := wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{GrillTemp: f64(225), Probe1Temp: f64(160)}}
+	status := wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{SmokerTemp: f64(225), Probe1Temp: f64(160)}}
 
 	b, err := ReadingPayload(status, ts, &cook)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestReadingPayload_MapsAndMarshals(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatalf("payload is not a TemperatureReading: %v", err)
 	}
-	if got.DeviceID != "meatgeek3" || !got.Timestamp.Equal(ts) || got.GrillTemp == nil || *got.GrillTemp != 225 {
+	if got.DeviceID != "meatgeek3" || !got.Timestamp.Equal(ts) || got.SmokerTemp == nil || *got.SmokerTemp != 225 {
 		t.Errorf("unexpected reading: %+v", got)
 	}
 }

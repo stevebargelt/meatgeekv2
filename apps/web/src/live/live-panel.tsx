@@ -16,7 +16,7 @@ export const DEFAULT_POLLING_INTERVAL_S = 30;
 export const STALE_AFTER_INTERVALS = 3;
 
 const CHANNELS = [
-  { key: 'grillTemp', channel: 'grill', label: 'Grill' },
+  { key: 'smokerTemp', channel: 'smoker', label: 'Smoker' },
   { key: 'probe1Temp', channel: 'probe1', label: 'Probe 1' },
   { key: 'probe2Temp', channel: 'probe2', label: 'Probe 2' },
   { key: 'probe3Temp', channel: 'probe3', label: 'Probe 3' },

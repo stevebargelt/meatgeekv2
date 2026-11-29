@@ -46,7 +46,8 @@
 #   6. The dev WEB SPA REGISTRATION and the ACCEPTANCE TEST USER (HAR-82). An
 #      AAD app `meatgeek-v2-dev-web` on the SPA platform (auth-code + PKCE; NO
 #      client secret, NO certificate, no implicit grant) with redirect URIs
-#      https://meatgeekv2-web.vercel.app and http://localhost:3000, requesting
+#      https://meatgeekv2-web.vercel.app and http://localhost:3000, each also
+#      with /silent-renew.html (MSAL's silent-renew iframe), requesting
 #      the dev API's access_as_user (pre-authorized on the API, MERGED with the
 #      smoke-test callers) and Graph openid/profile/offline_access (admin
 #      consent, tenant-wide). A member user meatgeek-dev-acceptance@<default
@@ -427,7 +428,9 @@ SMOKE_TEST_CLIENT_IDS="${SMOKE_TEST_CLIENT_IDS:-${AZURE_CLI_PUBLIC_CLIENT_ID}} $
 # delivers an authorization code, so adding one is a security decision made in a
 # reviewed commit, not from the operator's shell.
 DEV_WEB_APP_NAME="${DEV_WEB_APP_NAME:-meatgeek-v2-dev-web}"
-DEV_WEB_REDIRECT_URIS="https://meatgeekv2-web.vercel.app http://localhost:3000"
+# Each origin twice: the bare origin for sign-in redirects, and
+# /silent-renew.html, where MSAL's hidden silent-renew iframe lands (#331).
+DEV_WEB_REDIRECT_URIS="https://meatgeekv2-web.vercel.app https://meatgeekv2-web.vercel.app/silent-renew.html http://localhost:3000 http://localhost:3000/silent-renew.html"
 
 # --- dev iOS public-client registration (HAR-159) ---------------------------
 # The native iOS app signs users in with MSAL for iOS in the system browser

@@ -39,8 +39,8 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
 
-    await h.send({ n: 1, grillTemp: 226 });
-    await h.send({ n: 2, grillTemp: 227 });
+    await h.send({ n: 1, smokerTemp: 226 });
+    await h.send({ n: 2, smokerTemp: 227 });
 
     expect((await h.cook()).targetsReached).toEqual({ grill: { reachedAt: at(2) } });
   });
@@ -80,14 +80,14 @@ describe('recordTargetsReachedHandler', () => {
     });
   });
 
-  it('never re-arms the grill by falling', async () => {
+  it('never re-arms the smoker by falling', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
 
-    await h.send({ n: 1, grillTemp: 230 }, { n: 2, grillTemp: 231 });
+    await h.send({ n: 1, smokerTemp: 230 }, { n: 2, smokerTemp: 231 });
     // The lid is lifted: the chamber falls far more than 15 °F, then recovers.
-    await h.send({ n: 3, grillTemp: 150 }, { n: 4, grillTemp: 120 });
-    await h.send({ n: 5, grillTemp: 226 }, { n: 6, grillTemp: 227 });
+    await h.send({ n: 3, smokerTemp: 150 }, { n: 4, smokerTemp: 120 });
+    await h.send({ n: 5, smokerTemp: 226 }, { n: 6, smokerTemp: 227 });
 
     expect((await h.cook()).targetsReached).toEqual({ grill: { reachedAt: at(2) } });
   });
@@ -96,10 +96,10 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ grill: 100, probe1: 50 });
 
-    await h.send({ n: 1, grillTemp: 240, probe1Temp: 60 });
+    await h.send({ n: 1, smokerTemp: 240, probe1Temp: 60 });
     expect((await h.cook()).targetsReached).toBeUndefined();
 
-    await h.send({ n: 2, grillTemp: 241, probe1Temp: 61 });
+    await h.send({ n: 2, smokerTemp: 241, probe1Temp: 61 });
     expect((await h.cook()).targetsReached).toEqual({
       grill: { reachedAt: at(2) },
       probe1: { reachedAt: at(2) },
@@ -128,7 +128,7 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, grillTemp: 900, probe2Temp: 900 }, { n: 2, grillTemp: 900, probe2Temp: 900 });
+    await h.send({ n: 1, smokerTemp: 900, probe2Temp: 900 }, { n: 2, smokerTemp: 900, probe2Temp: 900 });
 
     expect((await h.cook()).targetsReached).toBeUndefined();
   });
@@ -288,8 +288,9 @@ describe('recordTargetsReachedHandler', () => {
     });
 
     expect(lookups).toEqual([DEVICE]);
-    // The rule's read, then the alert's record of the reach.
-    expect(h.container.reads.map(r => r.id)).toEqual([COOK, COOK]);
+    // The rule's read, the alert's record of the reach, then the lock-screen
+    // activity's record of its update (#250).
+    expect(h.container.reads.map(r => r.id)).toEqual([COOK, COOK, COOK]);
     expect(h.usersContainer.calls.map(c => [c.operation, c.id])).toEqual([
       ['read', `push-tokens:${OWNER}`],
     ]);
@@ -299,6 +300,8 @@ describe('recordTargetsReachedHandler', () => {
   it('writes the cook only when its state changes', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
+    // No lock-screen channel, so only the rule and the alerts write (#250).
+    h.lockScreen.createsChannels = false;
 
     await h.send({ n: 1, probe1Temp: 150 }, { n: 2, probe1Temp: 160 });
     expect(h.container.replaces).toHaveLength(0);
@@ -332,7 +335,8 @@ describe('recordTargetsReachedHandler', () => {
     const logs = (context as unknown as { logs: string[] }).logs;
     expect(logs).toEqual([
       'recordTargetsReached cooks=1 updated=1 notActive=0 failed=0 untagged=1 skipped=0 unowned=0 lookupFailed=0' +
-        ' alertsAccepted=0 alertsUnanswered=0 alertsRefused=0 deadTokens=0 alertsUnconfigured=0',
+        ' alertsAccepted=0 alertsUnanswered=0 alertsRefused=0 deadTokens=0 alertsUnconfigured=0' +
+        ' activityUpdates=1',
     ]);
     expect(logs.join('\n')).not.toMatch(/smoker|owner|cook-1/);
   });

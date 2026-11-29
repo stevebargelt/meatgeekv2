@@ -49,7 +49,7 @@ func TestContract_ControllerGetStatusGolden_MapsToReading(t *testing.T) {
 		t.Fatalf("fetchDeviceStatus: %v", err)
 	}
 
-	if status.SmokerID != "meatgeek3" || status.Mode != "test" || status.SetPoint != 200 || !status.FireHealthy {
+	if status.SmokerID != "meatgeek3" {
 		t.Errorf("status fields: %+v", status)
 	}
 	wantCurrent := time.Date(2026, 11, 23, 15, 4, 5, 0, time.UTC)
@@ -63,7 +63,7 @@ func TestContract_ControllerGetStatusGolden_MapsToReading(t *testing.T) {
 	if reading.DeviceID != "meatgeek3" {
 		t.Errorf("DeviceID = %q, want meatgeek3", reading.DeviceID)
 	}
-	assertTemp(t, "grill", reading.GrillTemp, float64Ptr(64.4))
+	assertTemp(t, "smoker", reading.SmokerTemp, float64Ptr(64.4))
 	assertTemp(t, "probe1", reading.Probe1Temp, float64Ptr(66.2))
 	assertTemp(t, "probe2", reading.Probe2Temp, float64Ptr(65.9))
 	// A probe reading 0 °F stays 0 (in range; cleanProbe keeps a real zero);

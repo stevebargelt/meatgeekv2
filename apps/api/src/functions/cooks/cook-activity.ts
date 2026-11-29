@@ -1,0 +1,380 @@
+import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
+
+import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client';
+import { ApnsTransportError } from '../../shared/apns/apns-transport';
+import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import type { TemperatureUnit } from './target-alerts';
+
+/**
+ * #250 — the server keeps each running cook's lock-screen activity current
+ * with the app closed (spec #237, "The lock-screen activity").
+ *
+ * BROADCAST CHANNELS, NOT A TOKEN PER ACTIVITY. The owner's trials (#249)
+ * showed that a fresh activity's update token is not shown to reach the
+ * server while the app is swiped away (T4), and that APNs answers 200 for the
+ * token of an ended activity (T5), so per-activity tokens would leave a
+ * restarted activity unupdatable and would have to be expired by the server
+ * on its own. One iOS 18 broadcast channel per cook avoids both: the server
+ * creates it, stores its id on the cook (`liveActivityChannelId`), every
+ * phone's activity for that cook subscribes to it, and the server sends each
+ * update once, to the channel, whatever phones are listening.
+ *
+ * RATE. About one update a minute per running cook, at low priority (5),
+ * which does not count against the update budget: an update goes when the
+ * last accepted one is {@link ACTIVITY_UPDATE_INTERVAL_MS} old or more, never
+ * one per reading. A target reached since the last update goes at once, at
+ * high priority (10), with no alert of its own: the normal notification
+ * (./target-alerts.ts) is the alert.
+ *
+ * STALE. Each update sets `stale-date` {@link ACTIVITY_STALE_AFTER_MS} ahead,
+ * so the activity shows "as of" by itself when updates stop.
+ *
+ * END. When the cook stops, an end goes at once at high priority with the
+ * last temperatures and a `dismissal-date` {@link ACTIVITY_DISMISS_AFTER_MS}
+ * later; then the channel is deleted (the way a dead phone token is).
+ *
+ * The payload's `content-state` is the spec's `CookActivityContentState`
+ * (libs/api-specs/spec/components/schemas/live-activity.yaml), held by the
+ * contract tests. Nothing here throws to its caller.
+ *
+ * LOGGED. Each channel call Apple refuses, or that gets no answer, is one
+ * warning, {@link ACTIVITY_CHANNEL_FAILED}, with the cook id, the operation,
+ * Apple's status and reason (#329; see docs/monitoring/observability.md). No
+ * token, key or channel id is logged.
+ */
+
+export const ACTIVITY_UPDATE_INTERVAL_MS = 60 * 1000;
+export const ACTIVITY_STALE_AFTER_MS = 3 * 60 * 1000;
+export const ACTIVITY_DISMISS_AFTER_MS = 15 * 60 * 1000;
+
+/** The spec's `CookActivityContentState`. */
+export interface CookActivityContentState {
+  smokerTemp?: number;
+  probe1Temp?: number;
+  probe2Temp?: number;
+  probe3Temp?: number;
+  probe4Temp?: number;
+  targetTemps?: StoredCookDocument['targetTemps'];
+  temperatureUnit: TemperatureUnit;
+  readingTime?: string;
+  targetsReached?: { probe1?: string; probe2?: string; probe3?: string; probe4?: string };
+  updatedAt?: string;
+  ended?: boolean;
+  endedAt?: string;
+  /** #252: ended and replaced by a fresh activity; "Open MeatGeek to resume". */
+  replaced?: boolean;
+}
+
+const PROBES = ['probe1', 'probe2', 'probe3', 'probe4'] as const;
+const TEMPS = ['smokerTemp', 'probe1Temp', 'probe2Temp', 'probe3Temp', 'probe4Temp'] as const;
+
+/** The content state for the cook's latest reading. The smoker is never in `targetsReached`. */
+export function activityContentState(
+  cook: Pick<StoredCookDocument, 'targetTemps' | 'targetsReached'>,
+  reading: Partial<TemperatureReading> | undefined,
+  unit: TemperatureUnit,
+  now: Date
+): CookActivityContentState {
+  const state: CookActivityContentState = { temperatureUnit: unit };
+  for (const field of TEMPS) {
+    const value = reading?.[field];
+    if (typeof value === 'number') {
+      state[field] = value;
+    }
+  }
+  if (cook.targetTemps && Object.keys(cook.targetTemps).length > 0) {
+    state.targetTemps = { ...cook.targetTemps };
+  }
+  if (typeof reading?.timestamp === 'string') {
+    state.readingTime = reading.timestamp;
+  }
+  const reached: NonNullable<CookActivityContentState['targetsReached']> = {};
+  for (const probe of PROBES) {
+    const at = cook.targetsReached?.[probe]?.reachedAt;
+    if (at !== undefined) {
+      reached[probe] = at;
+    }
+  }
+  if (Object.keys(reached).length > 0) {
+    state.targetsReached = reached;
+  }
+  state.updatedAt = now.toISOString();
+  return state;
+}
+
+const seconds = (ms: number) => Math.floor(ms / 1000);
+
+/** The APNs payload of an update. */
+export function activityUpdatePayload(
+  state: CookActivityContentState,
+  now: Date
+): Record<string, unknown> {
+  return {
+    aps: {
+      timestamp: seconds(now.getTime()),
+      event: 'update',
+      'content-state': state,
+      'stale-date': seconds(now.getTime() + ACTIVITY_STALE_AFTER_MS),
+    },
+  };
+}
+
+/** The APNs payload of the end: "Cook ended", dismissed 15 minutes later. */
+export function activityEndPayload(
+  state: CookActivityContentState,
+  now: Date
+): Record<string, unknown> {
+  return {
+    aps: {
+      timestamp: seconds(now.getTime()),
+      event: 'end',
+      'content-state': state,
+      'dismissal-date': seconds(now.getTime() + ACTIVITY_DISMISS_AFTER_MS),
+    },
+  };
+}
+
+/**
+ * A probe reach the activity has not been sent yet: one missing from, or
+ * different in, the last accepted update's `targetsReached`. Compared with
+ * what was sent, not by time, because `reachedAt` is the device's reading
+ * time and arrives late, so a time comparison with the server's send time
+ * would miss a fresh reach. The smoker is never marked.
+ */
+export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
+  const sent = (cook.activityState as CookActivityContentState | undefined)?.targetsReached;
+  return PROBES.some(probe => {
+    const at = cook.targetsReached?.[probe]?.reachedAt;
+    return at !== undefined && sent?.[probe] !== at;
+  });
+}
+
+/** What to send now: nothing, a low-priority update, or a high-priority one. */
+export function updatePriority(cook: StoredCookDocument, now: Date): 5 | 10 | undefined {
+  if (reachedSinceLastUpdate(cook)) {
+    return 10;
+  }
+  if (
+    cook.activityUpdatedAt === undefined ||
+    now.getTime() - Date.parse(cook.activityUpdatedAt) >= ACTIVITY_UPDATE_INTERVAL_MS
+  ) {
+    return 5;
+  }
+  return undefined;
+}
+
+/** A channel Apple no longer has: it is forgotten, and a new one is made. */
+export function isDeadChannel(result: PushResult): boolean {
+  return result.status === 410 || (result.status === 400 && result.reason === 'BadChannelId');
+}
+
+export interface ActivityUpdateDeps {
+  getChannels(): ActivityChannels;
+  now(): Date;
+  /** #329: where a failed channel call is warned; absent, nothing is logged. */
+  warn?(message: string): void;
+}
+
+/** #329: the stable start of the warning for a failed channel call, for App Insights. */
+export const ACTIVITY_CHANNEL_FAILED = 'activity channel call failed';
+
+export type ChannelOperation = 'create' | 'broadcast' | 'delete';
+
+/**
+ * A thrown error as one word, never its text: `apns_unreachable` for the
+ * transport's own failure (no connection, or no answer in time), the error's
+ * code (e.g. `ECONNRESET`) when it is a bare code word, and `error` for
+ * anything else, such as a provider token that could not be signed.
+ */
+function errorCode(error: unknown): string {
+  if (error instanceof ApnsTransportError) {
+    return 'apns_unreachable';
+  }
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : 'error';
+}
+
+/** #329: the one warning for a failed channel call. */
+export function channelFailureMessage(
+  operation: ChannelOperation,
+  cookId: string,
+  status: number | 'none',
+  reason: string | undefined
+): string {
+  return `${ACTIVITY_CHANNEL_FAILED} op=${operation} cookId=${cookId} status=${status} reason=${reason ?? 'none'}`;
+}
+
+/**
+ * #329: the same channels, warning once for each call Apple refused or did
+ * not answer. Answers and errors pass through unchanged.
+ */
+export function watchChannels(
+  channels: ActivityChannels,
+  cookId: string,
+  warn: ((message: string) => void) | undefined
+): ActivityChannels {
+  if (warn === undefined) {
+    return channels;
+  }
+  const report = (operation: ChannelOperation, status: number | 'none', reason?: string) => {
+    try {
+      warn(channelFailureMessage(operation, cookId, status, reason));
+    } catch {
+      // Logging never changes the outcome.
+    }
+  };
+  const watched = async <T>(
+    operation: ChannelOperation,
+    call: () => Promise<T>,
+    failed: (result: T) => { status: number; reason?: string } | undefined
+  ): Promise<T> => {
+    let result: T;
+    try {
+      result = await call();
+    } catch (error) {
+      report(operation, 'none', errorCode(error));
+      throw error;
+    }
+    const failure = failed(result);
+    if (failure) {
+      report(operation, failure.status, failure.reason);
+    }
+    return result;
+  };
+  return {
+    createChannel: () =>
+      watched('create', () => channels.createChannel(), r =>
+        r.channelId !== undefined
+          ? undefined
+          : // A 2xx without a channel id is a failure too; say which.
+            { status: r.status, reason: r.reason ?? (r.status < 300 ? 'no-channel-id' : undefined) }
+      ),
+    broadcast: push =>
+      watched('broadcast', () => channels.broadcast(push), r => (r.accepted ? undefined : r)),
+    deleteChannel: channelId =>
+      watched('delete', () => channels.deleteChannel(channelId), r => (r.deleted ? undefined : r)),
+  };
+}
+
+/** What the update step wants written on the cook; undefined for nothing. */
+export type ActivityWrite = Pick<
+  StoredCookDocument,
+  'liveActivityChannelId' | 'activityUpdatedAt' | 'activityState' | 'activityResubscribe'
+>;
+
+export interface ActivityUpdateOutcome {
+  readonly sent?: 5 | 10;
+  readonly write?: ActivityWrite;
+}
+
+/**
+ * Sends the cook's activity update when one is due, creating the cook's
+ * channel first if it has none. Never throws: a failure costs the update,
+ * which is due again with the next batch.
+ */
+export async function updateCookActivity(
+  cook: StoredCookDocument,
+  reading: Partial<TemperatureReading> | undefined,
+  unit: TemperatureUnit,
+  deps: ActivityUpdateDeps
+): Promise<ActivityUpdateOutcome> {
+  try {
+    const now = deps.now();
+    const priority = updatePriority(cook, now);
+    if (priority === undefined) {
+      return {};
+    }
+    const channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
+    let channelId = cook.liveActivityChannelId;
+    let created = false;
+    if (channelId === undefined) {
+      channelId = (await channels.createChannel()).channelId;
+      if (channelId === undefined) {
+        return {};
+      }
+      created = true;
+    }
+    const state = activityContentState(cook, reading, unit, now);
+    let result: PushResult;
+    try {
+      result = await channels.broadcast({
+        channelId,
+        payload: activityUpdatePayload(state, now),
+        priority,
+      });
+    } catch {
+      // No answer: a channel made just now is kept for the next update.
+      return created ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } } : {};
+    }
+    if (result.accepted) {
+      return {
+        sent: priority,
+        write: {
+          liveActivityChannelId: channelId,
+          activityUpdatedAt: now.toISOString(),
+          activityState: state as unknown as Record<string, unknown>,
+          // #252: no running activity took a channel made here; the restart
+          // timer starts them on it.
+          ...(created ? { activityResubscribe: true } : {}),
+        },
+      };
+    }
+    if (isDeadChannel(result) && !created) {
+      return { write: { liveActivityChannelId: undefined } };
+    }
+    return created ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The end of a stopped cook's activity: "Cook ended" with the last
+ * temperatures, sent at once at high priority, dismissed 15 minutes later;
+ * then the channel is deleted. Never throws.
+ */
+export async function endCookActivity(
+  cook: StoredCookDocument,
+  deps: ActivityUpdateDeps,
+  /** The device's unit, for an end with no update before it. */
+  unit: TemperatureUnit = 'fahrenheit'
+): Promise<{ sent: boolean; deleted: boolean }> {
+  const channelId = cook.liveActivityChannelId;
+  if (channelId === undefined) {
+    return { sent: false, deleted: false };
+  }
+  let sent = false;
+  let deleted = false;
+  let channels: ActivityChannels;
+  try {
+    channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
+  } catch {
+    return { sent, deleted };
+  }
+  try {
+    const now = deps.now();
+    const last = cook.activityState as CookActivityContentState | undefined;
+    const base = last ?? activityContentState(cook, undefined, unit, now);
+    const state: CookActivityContentState = {
+      ...base,
+      updatedAt: now.toISOString(),
+      ended: true,
+      ...(cook.endTime ? { endedAt: cook.endTime } : {}),
+    };
+    const result = await channels.broadcast({
+      channelId,
+      payload: activityEndPayload(state, now),
+      priority: 10,
+    });
+    sent = result.accepted;
+  } catch {
+    // The activity goes stale on its own, and iOS ends it after 8 hours.
+  }
+  // Deleted whether or not the end went out: nothing would delete it later.
+  try {
+    deleted = (await channels.deleteChannel(channelId)).deleted;
+  } catch {
+    // Left to Apple.
+  }
+  return { sent, deleted };
+}

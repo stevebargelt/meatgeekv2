@@ -34,7 +34,7 @@ const OID = 'oid-aaaa-1111';
 const USER_ID = `${TID}:${OID}`;
 const OTHER_OID = 'oid-zzzz-9999';
 const COOK_ID = '3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c';
-const DEVICE = 'grill-1';
+const DEVICE = 'smoker-1';
 const OWNERSHIP_CHARGE = 1;
 
 function encodedPrincipal(oid: string): string {
@@ -124,7 +124,7 @@ class Harness {
   }
 
   /** One batch of readings through the real target rule. */
-  async readings(...readings: Array<{ n: number; grillTemp?: number; probe1Temp?: number }>) {
+  async readings(...readings: Array<{ n: number; smokerTemp?: number; probe1Temp?: number }>) {
     const events = readings.map(({ n, ...temps }) => ({
       timestamp: at(n),
       cookId: COOK_ID,
@@ -152,6 +152,9 @@ class Harness {
           host: 'api.sandbox.push.apple.com',
           bundleId: 'com.meatgeek.ios',
         }),
+      getActivityChannels: () => {
+        throw new Error('no lock screen in these tests');
+      },
       temperatureUnitOf: async () => 'fahrenheit',
       now: () => this.now,
       meter: noopMeter,
@@ -178,7 +181,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
     expect(response.headers).toMatchObject({ 'X-Request-ID': 'req-1' });
     const cook = bodyOf(response) as unknown as Cook;
     expect(cook.id).toBe(COOK_ID);
-    // grill cleared (absent from the body), probe1 changed, probe2 added.
+    // smoker target cleared (absent from the body), probe1 changed, probe2 added.
     expect(cook.targetTemps).toEqual({ probe1: 165, probe2: 160 });
     expect(h.stored()['targetTemps']).toEqual({ probe1: 165, probe2: 160 });
     expect(h.stored()['targetsPending']).toBeUndefined();
@@ -556,7 +559,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
 
     expect(response.status).toBe(200);
     expect(h.stored()['targetTemps']).toEqual({ grill: 225, probe1: 165 });
-    // Re-read after the 412: the grill keeps its mark, probe1's pending goes.
+    // Re-read after the 412: the smoker keeps its mark, probe1's pending goes.
     expect(h.stored()['targetsReached']).toEqual({ grill: { reachedAt: at(2) } });
     expect(h.stored()['targetsPending']).toBeUndefined();
   });

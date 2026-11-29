@@ -120,7 +120,7 @@ function newCook(userId: string, overrides: Partial<Cook> = {}): Cook {
   return {
     id: randomUUID(),
     userId,
-    deviceId: `grill-${randomUUID().slice(0, 8)}`,
+    deviceId: `smoker-${randomUUID().slice(0, 8)}`,
     name: 'Emulator brisket',
     status: 'active',
     startTime: START_TIME,
@@ -279,8 +279,8 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
 
   it('MG-84: a second cook on a busy device is refused until the first is stopped', async () => {
     const userId = `user-${randomUUID()}`;
-    const holder = newCook(userId, { deviceId: 'grill-shared' });
-    const contender = newCook(userId, { deviceId: 'grill-shared' });
+    const holder = newCook(userId, { deviceId: 'smoker-shared' });
+    const contender = newCook(userId, { deviceId: 'smoker-shared' });
 
     expect((await repository.startCook(holder)).outcome).toBe('created');
 
@@ -297,19 +297,19 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
 
   it('HAR-66: the device active cook follows start and stop', async () => {
     const userId = `user-${randomUUID()}`;
-    const cook = newCook(userId, { deviceId: 'grill-twin' });
+    const cook = newCook(userId, { deviceId: 'smoker-twin' });
 
-    const before = await repository.getActiveCookIdForDevice(userId, 'grill-twin');
+    const before = await repository.getActiveCookIdForDevice(userId, 'smoker-twin');
     expect(before.cookId).toBeUndefined();
 
     await repository.startCook(cook);
-    const during = await repository.getActiveCookIdForDevice(userId, 'grill-twin');
+    const during = await repository.getActiveCookIdForDevice(userId, 'smoker-twin');
     expect(during.cookId).toBe(cook.id);
     expectPositiveCharge(during.requestCharge);
 
     await repository.stopCook(userId, cook.id, STOP_TIME);
     expect(
-      (await repository.getActiveCookIdForDevice(userId, 'grill-twin')).cookId
+      (await repository.getActiveCookIdForDevice(userId, 'smoker-twin')).cookId
     ).toBeUndefined();
   });
 
@@ -405,8 +405,8 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
   });
   it('MG-87: filters by deviceId and status, never returning a lock document', async () => {
     const userId = `user-${randomUUID()}`;
-    const deviceX = `grill-x-${randomUUID().slice(0, 8)}`;
-    const deviceY = `grill-y-${randomUUID().slice(0, 8)}`;
+    const deviceX = `smoker-x-${randomUUID().slice(0, 8)}`;
+    const deviceY = `smoker-y-${randomUUID().slice(0, 8)}`;
     const base = Date.parse('2026-02-01T00:00:00.000Z');
     const at = (hour: number) => new Date(base + hour * 3_600_000).toISOString();
 
@@ -473,7 +473,7 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
     // No filter: all five cooks and still no lock document.
     expect(await listIds({})).toEqual([xActive.id, yActive.id, yDone.id, xDoneNew.id, xDoneOld.id]);
     // Filters that match nothing return an empty page, not an error.
-    expect(await listIds({ deviceId: deviceY, status: 'paused' })).toEqual([]);
-    expect(await listIds({ deviceId: `grill-${randomUUID()}` })).toEqual([]);
+    expect(await listIds({ deviceId: deviceY, status: 'cancelled' })).toEqual([]);
+    expect(await listIds({ deviceId: `smoker-${randomUUID()}` })).toEqual([]);
   });
 });

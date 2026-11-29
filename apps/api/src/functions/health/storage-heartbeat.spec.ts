@@ -172,10 +172,10 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
       require('../../main');
     });
 
-    it('registers exactly one timer, pointing at this handler on this schedule', () => {
-      // Exactly one: a second timer would be a second lease-holder in the host
-      // storage account, and would make "the timer fired" ambiguous evidence.
-      expect(Object.keys(timerRegistrations)).toEqual(['storageHeartbeat']);
+    it('registers the heartbeat timer, pointing at this handler on this schedule', () => {
+      // The heartbeat and #252's lock-screen restart are the only timers. The
+      // evidence stays unambiguous: only the heartbeat logs its marker.
+      expect(Object.keys(timerRegistrations)).toEqual(['storageHeartbeat', 'restartCookActivities']);
       expect(timerRegistrations['storageHeartbeat']).toEqual({
         schedule: STORAGE_HEARTBEAT_SCHEDULE,
         handler: storageHeartbeatHandler,

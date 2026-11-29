@@ -224,6 +224,7 @@ function mockContext(): Captured {
   const ctx = {
     invocationId: INVOCATION_ID,
     log: () => undefined,
+    warn: () => undefined,
     error: () => undefined,
     extraOutputs: {
       set: (output: unknown, value: unknown) => {
@@ -330,6 +331,67 @@ describe('stopCookHandler', () => {
     expect(body.endTime).toBe(firstEndTime);
     // No new durable transition → no duplicate downstream notification.
     expect(messages()).toBeUndefined();
+  });
+
+  describe('#250: the lock-screen activity ends with the cook', () => {
+    const stoppedBy = (transitioned: boolean) =>
+      fakeRepository((userId, id, endTime) => ({
+        cook: { ...storedCook(), userId, id, status: 'completed', endTime },
+        requestCharge: 1,
+        transitioned,
+      }));
+
+    it('ends the activity of the cook this call stopped', async () => {
+      const { ctx } = mockContext();
+      const ended: Array<[string, string]> = [];
+
+      const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () => stoppedBy(true),
+        syncDeviceTwin: noTwinSync,
+        getDeviceOwnership: owned,
+        endActivity: async (userId, cookId) => {
+          ended.push([userId, cookId]);
+        },
+      });
+
+      expect(res.status).toBe(200);
+      expect(ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
+    });
+
+    it('does not end it again for a retried stop', async () => {
+      const { ctx } = mockContext();
+      const ended: string[] = [];
+
+      await stopCookHandler(mockRequest('cook-abc'), ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () => stoppedBy(false),
+        syncDeviceTwin: noTwinSync,
+        getDeviceOwnership: owned,
+        endActivity: async (_userId, cookId) => {
+          ended.push(cookId);
+        },
+      });
+
+      expect(ended).toEqual([]);
+    });
+
+    it('a failure to end it never fails the stop nor drops cook_stopped', async () => {
+      const { ctx, messages } = mockContext();
+
+      const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () => stoppedBy(true),
+        syncDeviceTwin: noTwinSync,
+        getDeviceOwnership: owned,
+        endActivity: async () => {
+          throw new Error('apns_unreachable');
+        },
+      });
+
+      expect(res.status).toBe(200);
+      expect(messages()).toHaveLength(1);
+    });
   });
 
   it('returns 401 with no update and no emit when unauthenticated', async () => {

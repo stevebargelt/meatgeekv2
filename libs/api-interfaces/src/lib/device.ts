@@ -50,19 +50,8 @@ export interface DeviceConnection {
  * Device configuration settings
  */
 export interface DeviceConfiguration {
-  grillProbeCorrection?: number;
-  probe1Correction?: number;
-  probe2Correction?: number;
-  probe3Correction?: number;
-  probe4Correction?: number;
   temperatureUnit: 'fahrenheit' | 'celsius';
   pollingInterval: number; // seconds
-  alertSettings: {
-    highTempThreshold: number;
-    lowTempThreshold: number;
-    enableSounds: boolean;
-    enablePushNotifications: boolean;
-  };
 }
 
 /**
@@ -95,14 +84,8 @@ export interface UpdateDeviceRequest {
 export interface DeviceStatus {
   deviceId: string;
   timestamp: string;
-  augerOn: boolean;
-  blowerOn: boolean;
-  igniterOn: boolean;
-  fireHealthy: boolean;
-  mode: string;
-  setPoint: number;
   currentTemps: {
-    grill: number;
+    smoker: number;
     probe1?: number;
     probe2?: number;
     probe3?: number;
@@ -149,7 +132,7 @@ export interface DeviceTelemetryBatch {
   endTime: string;
   readings: Array<{
     timestamp: string;
-    grillTemp?: number;
+    smokerTemp?: number;
     probe1Temp?: number;
     probe2Temp?: number;
     probe3Temp?: number;

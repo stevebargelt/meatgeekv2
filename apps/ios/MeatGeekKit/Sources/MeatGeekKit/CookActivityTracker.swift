@@ -1,4 +1,5 @@
 import Foundation
+import MeatGeekAPI
 
 /// Keeps one lock-screen activity per running cook the app started or
 /// stopped (#271), through the `LiveActivities` port.
@@ -40,6 +41,8 @@ public final class CookActivityTracker {
     private var appActive = true
     /// The check of the shown activities in progress, if any.
     private var reconciling: Task<Void, Never>?
+    /// The app became active again while a check was out.
+    private var reconcileAgain = false
     /// Activities the tracker has ended, so a check that read their cook
     /// before they ended does not take them over again.
     private var ended: Set<String> = []
@@ -132,20 +135,70 @@ public final class CookActivityTracker {
     /// launch, against its cook on the API: one whose cook still runs is
     /// taken over and followed; one whose cook has stopped (while the app
     /// was in the background, or before this launch) or no longer exists is
-    /// ended. A failed read leaves the activity as it is. Activities are
-    /// never started here.
+    /// ended. A failed read leaves the activity as it is.
+    ///
+    /// #251: then every running cook of the signed-in user (`GET
+    /// /cooks?status=active`) that has no activity on this phone gets one:
+    /// a push-to-start that did not arrive, or a phone that had no
+    /// push-to-start token yet, is repaired the next time the app opens.
+    /// One that is already shown is never doubled.
     private func reconcile() {
-        guard reconciling == nil else { return }
+        guard !stopped else { return }
+        // Becoming active again while a check is out: what is shown may have
+        // changed since it began, so one more check runs when it finishes.
+        guard reconciling == nil else {
+            reconcileAgain = true
+            return
+        }
         let shown = activities.running()
-        guard !shown.isEmpty else { return }
+        // #252: an activity the server ended (a restart replaced it) is no
+        // longer shown as running: it is dropped, so the fresh one the
+        // restart pushed is taken over below, or one is started.
+        let shownIDs = Set(shown.map(\.id))
+        let replaced = tracked.filter { !shownIDs.contains($0.value.activityID) }.map(\.key)
+        for cookID in replaced { tracked[cookID] = nil }
+        if !replaced.isEmpty { updateConnection() }
         reconciling = Task { [weak self, session] in
             for activity in shown {
                 let found = await Self.read(activity.cookID, session)
                 guard !Task.isCancelled else { break }
                 self?.reconciled(activity, found)
             }
-            self?.reconciling = nil
+            if !Task.isCancelled, let running = await Self.runningCooks(session), !Task.isCancelled {
+                self?.repair(running)
+            }
+            self?.checkFinished()
         }
+    }
+
+    /// The check finished: runs the one asked for while it was out, if any.
+    private func checkFinished() {
+        reconciling = nil
+        guard reconcileAgain else { return }
+        reconcileAgain = false
+        reconcile()
+    }
+
+    /// The user's running cooks; nil when the list could not be read.
+    private static func runningCooks(_ session: SessionModel) async -> [Cook]? {
+        let query = Operations.ListCooks.Input.Query(status: .active, limit: 100)
+        guard let output = try? await session.perform({ api in try await api.listCooks(query: query) }),
+              case .ok(let ok) = output, let page = try? ok.body.json
+        else { return nil }
+        return page.cooks
+    }
+
+    /// #251: starts an activity for each running cook that has none here.
+    private func repair(_ running: [Cook]) {
+        guard !stopped else { return }
+        var changed = false
+        for cook in running where cook.status == .active && tracked[cook.id] == nil {
+            if let id = activityID(for: cook) {
+                tracked[cook.id] = Tracked(activityID: id, cook: cook, reading: nil)
+                changed = true
+            }
+        }
+        if changed { updateConnection() }
     }
 
     private enum Found {
@@ -195,17 +248,32 @@ public final class CookActivityTracker {
             }
         case .cook(let cook):
             if let current = tracked[cook.id] {
-                // A second activity for a cook that already has one.
-                if current.activityID != activity.id {
+                guard current.activityID != activity.id else { return }
+                // A second activity for a cook that already has one. #252:
+                // the one updated last is kept. After a restart on a channel
+                // an update made, the old one (local, or on a dropped channel)
+                // hears no more updates, and the fresh one does.
+                guard Self.updatedLater(activities.state(activity.id), than: activities.state(current.activityID)) else {
                     end(activity.id, content(current))
+                    return
                 }
-                return
+                tracked[cook.id] = nil
+                end(current.activityID, content(current))
             }
             let adopted = Tracked(activityID: activity.id, cook: cook, reading: nil)
             tracked[cook.id] = adopted
             activities.update(activity.id, content(adopted))
             updateConnection()
         }
+    }
+
+    /// Whether `state` was sent after `other`; false when either time is unknown.
+    private static func updatedLater(_ state: CookActivityContentState?, than other: CookActivityContentState?) -> Bool {
+        guard let raw = state?.updatedAt, let otherRaw = other?.updatedAt,
+              let at = try? APIDateTranscoder().decode(raw),
+              let otherAt = try? APIDateTranscoder().decode(otherRaw)
+        else { return false }
+        return at > otherAt
     }
 
     /// Ends the activity with `state`, keeping the temperatures it shows
@@ -215,11 +283,25 @@ public final class CookActivityTracker {
         activities.end(activityID, CookActivityPresenter.ending(state, shown: activities.state(activityID)))
     }
 
+    /// #251: signed out. Every activity on this phone leaves the lock
+    /// screen at once (they belong to the account signed out of), then
+    /// `stop()`. What the server holds for this phone (its push-to-start
+    /// token) goes with its push token, removed by `NotificationsModel`.
+    public func signedOut() {
+        stop()
+        for activity in activities.running() {
+            ended.insert(activity.id)
+            activities.dismiss(activity.id)
+        }
+        tracked = [:]
+    }
+
     /// Signed out: stops following readings, for good. A check still out is
     /// dropped, and later calls take over, start and end nothing. The
     /// activities stay.
     public func stop() {
         stopped = true
+        reconcileAgain = false
         reconciling?.cancel()
         closeConnection()
     }
@@ -236,7 +318,13 @@ public final class CookActivityTracker {
         }
         let attributes = CookActivityPresenter.attributes(for: cook)
         let state = content(Tracked(activityID: "", cook: cook))
-        return try? activities.start(attributes, state)
+        if let channel = cook.liveActivityChannelId,
+           let id = try? activities.start(attributes, state, channel: channel) {
+            return id
+        }
+        // No channel, or the system refused one (a build without the
+        // broadcast capability): a local activity, as before #250.
+        return try? activities.start(attributes, state, channel: nil)
     }
 
     private func content(_ tracked: Tracked) -> CookActivityContentState {

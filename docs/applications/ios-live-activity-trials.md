@@ -38,7 +38,7 @@ Terms (lock-screen activity, running cook, closed) are the spec's (#237).
     would add one). A start's alert needs a body: without one iOS drops the
     push and `liveactivitiesd` logs "Received start without an alert
     configuration", while APNs still answers `200` (#249).
-  - `update --token <update token>` with readings (`--grill 230 --probe1 171`)
+  - `update --token <update token>` with readings (`--smoker 230 --probe1 171`)
     and targets (`--target-probe1 203`), degrees F.
   - `end --token <update token>` shows "Cook ended" and dismisses it 15
     minutes later.
@@ -93,7 +93,7 @@ Each push prints APNs' answer; record it with what the phone showed.
 screen (do not swipe it away), lock the phone.
 
 ```sh
-PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --grill 225 --probe1 160 --target-probe1 203
+PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --smoker 225 --probe1 160 --target-probe1 203
 ```
 
 Record: did the banner show, silently; did the activity appear on the lock
@@ -101,7 +101,7 @@ screen. Then open the app's Push tab: does the new activity have an update
 token? Copy it (token A), go to the home screen, and send an update:
 
 ```sh
-PUSH update --token <token A> --grill 226 --probe1 165 --target-probe1 203
+PUSH update --token <token A> --smoker 226 --probe1 165 --target-probe1 203
 ```
 
 Record whether the lock screen changed. (Opening the app also takes the
@@ -128,13 +128,13 @@ running activity's update token (token A or B), not the start token:
 
 ```sh
 PUSH end --token <its token>
-PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --alert-title "Still cooking: Brisket" --grill 225
+PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --alert-title "Still cooking: Brisket" --smoker 225
 ```
 
 Record: did "Cook ended" show, did the fresh activity appear, did its banner
 show silently. To update the fresh activity you need its token: open the app,
 record whether the Push tab already shows it and its Received time against App active since, copy it (token C), return to the
-home screen, and send `PUSH update --token <token C> --grill 230`. Record
+home screen, and send `PUSH update --token <token C> --smoker 230`. Record
 whether the lock screen took the update.
 
 **T4. End and start a fresh one, app swiped away.** As T3, with the app
@@ -147,7 +147,7 @@ since.
 the ended activity's token:
 
 ```sh
-PUSH update --token <the ended activity's token> --grill 231
+PUSH update --token <the ended activity's token> --smoker 231
 ```
 
 Record APNs' answer exactly (status and reason; `200`, `400 BadDeviceToken`
@@ -174,3 +174,12 @@ channel, and no per-activity token is needed).
 | T3 or T4 shows no fresh activity, or one that never takes an update | The restart cannot be built in that state. #250 to #253 wait for the owner's decision ([#249](https://github.com/stevebargelt/meatgeekv2/issues/249)): an 8-hour limit is not shipped quietly. The lock screen then shows "Open MeatGeek to resume" when the activity ends. |
 | T5: `200` for an ended activity's token | APNs does not say an activity has ended: the server must forget the token itself when it ends the activity, and a token per activity cannot detect a phone-side dismissal from Apple's answers. That weighs towards channels. |
 | T5: `410 Unregistered` or `400 BadDeviceToken` | The server can delete a dead activity token on Apple's answer, as it already does for alert tokens. |
+
+## What was chosen
+
+The owner ran the trials on 2026-11-28 on iOS 27.2.1 ([#249](https://github.com/stevebargelt/meatgeekv2/issues/249)).
+Every start, end and fresh start worked, in the background and swiped away;
+T4's fresh update token was not shown to arrive before the app opened, and T5
+answered `200`. So updates go through **broadcast channels**, one per cook
+(#250). How the server uses them: [data flow, §7](../architecture/data-flow.md#7-lock-screen-kept-current-250).
+
