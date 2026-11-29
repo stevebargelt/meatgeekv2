@@ -97,6 +97,22 @@ type UnmappedDeviceField = Exclude<keyof StoredDevice, (typeof DEVICE_FIELDS)[nu
 const deviceFieldsAreExhaustive: [UnmappedDeviceField] extends [never] ? true : never = true;
 void deviceFieldsAreExhaustive;
 
+/** The {@link DeviceConfiguration} fields {@link toDevice} keeps from a stored document. */
+const CONFIGURATION_FIELDS = [
+  'temperatureUnit',
+  'pollingInterval',
+] as const satisfies readonly (keyof DeviceConfiguration)[];
+
+type UnmappedConfigurationField = Exclude<
+  keyof DeviceConfiguration,
+  (typeof CONFIGURATION_FIELDS)[number]
+>;
+/** Compile-time guard: fails if DeviceConfiguration gains a field not listed above. */
+const configurationFieldsAreExhaustive: [UnmappedConfigurationField] extends [never]
+  ? true
+  : never = true;
+void configurationFieldsAreExhaustive;
+
 /** A devices document as Cosmos returns it: the Device fields but the live
  *  `connection`, plus system properties the static type cannot see. Never
  *  returned without {@link toDevice}. */
@@ -113,9 +129,16 @@ export function toDevice(document: StoredDevice): Device {
     }
   }
   // An older document may still store configuration fields the contract no
-  // longer has; keep only the declared ones.
+  // longer has; keep only the declared ones, and fill in nothing.
   if (document.configuration !== undefined) {
-    device['configuration'] = mergeDeviceConfiguration(document.configuration, undefined);
+    const stored = document.configuration as unknown as Record<string, unknown>;
+    const configuration: Record<string, unknown> = {};
+    for (const field of CONFIGURATION_FIELDS) {
+      if (stored[field] !== undefined) {
+        configuration[field] = stored[field];
+      }
+    }
+    device['configuration'] = configuration;
   }
   return device as unknown as Device;
 }

@@ -57,6 +57,16 @@ describe('toDevice', () => {
     };
     expect(toDevice(stored as unknown as Device)).toEqual(device({ location: 'Patio' }));
   });
+
+  it('keeps only declared configuration fields and fills in none', () => {
+    const stored = {
+      ...device(),
+      configuration: { pollingInterval: 5, probe1Correction: -2, alertSettings: { highTemp: 300 } },
+    };
+    expect(toDevice(stored as unknown as Device)).toEqual(
+      device({ configuration: { pollingInterval: 5 } as DeviceConfiguration })
+    );
+  });
 });
 
 describe('DEVICE_ID_PATTERN', () => {

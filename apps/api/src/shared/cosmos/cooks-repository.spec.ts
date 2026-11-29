@@ -366,10 +366,10 @@ describe('MG-59 cooks repository', () => {
       expect(calls.readAll).toBe(0);
     });
 
-    it.each(['active'] as const)('a %s holder counts', async status => {
+    it('an active holder counts', async () => {
       const { container, staged } = fakeContainer();
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-7') });
-      staged.readResponse = { resource: sampleCook({ id: 'cook-7', status }) };
+      staged.readResponse = { resource: sampleCook({ id: 'cook-7', status: 'active' }) };
       const repo = new mod.CooksRepository(container);
       expect((await repo.getActiveCookIdForDevice(USER_A, 'meatgeek3')).cookId).toBe('cook-7');
     });
