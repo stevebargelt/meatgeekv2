@@ -45,7 +45,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 150 });
+    await h.send({ n: 1, smokerTemp: 224, food1Temp: 150 });
 
     const created = h.lockScreen.sent.filter(r => r.path?.endsWith('/channels'));
     expect(created).toHaveLength(1);
@@ -59,7 +59,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     expect(update).toMatchObject({ channel: 'channel-1', event: 'update', priority: '5' });
     expect(update.state).toEqual({
       smokerTemp: 224,
-      probe1Temp: 150,
+      food1Temp: 150,
       targetTemps: { probe1: 203 },
       temperatureUnit: 'fahrenheit',
       readingTime: at(1),
@@ -73,7 +73,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
 
     // Readings every 5 s for two and a half minutes: 30 batches.
     for (let n = 1; n <= 30; n++) {
-      await h.send({ n, probe1Temp: 150 });
+      await h.send({ n, food1Temp: 150 });
     }
 
     const updates = broadcasts(h.lockScreen.sent);
@@ -98,10 +98,10 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     h.startCook({ probe1: 203 });
     await h.registerPhone(phoneToken(1));
 
-    await h.send({ n: 1, probe1Temp: 200 });
-    await h.send({ n: 2, probe1Temp: 204 });
-    await h.send({ n: 3, probe1Temp: 205 });
-    await h.send({ n: 4, probe1Temp: 205 });
+    await h.send({ n: 1, food1Temp: 200 });
+    await h.send({ n: 2, food1Temp: 204 });
+    await h.send({ n: 3, food1Temp: 205 });
+    await h.send({ n: 4, food1Temp: 205 });
 
     const updates = broadcasts(h.lockScreen.sent);
     expect(updates.map(u => [u.timestamp, u.priority])).toEqual([
@@ -111,7 +111,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     expect(updates[1].hasAlert).toBe(false);
     expect(updates[1].state['targetsReached']).toEqual({ probe1: at(3) });
     // The normal notification is the alert.
-    expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F']);
+    expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F']);
   });
 
   it('sends a reach at once at high priority when its reading arrives after a later update', async () => {
@@ -119,12 +119,12 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     h.startCook({ probe1: 203 });
     // Readings arrive 10 s late: the update for reading 1 goes out at at(3).
     h.now = new Date(at(3));
-    await h.sendAsIs({ n: 1, probe1Temp: 200 });
+    await h.sendAsIs({ n: 1, food1Temp: 200 });
     // Reading 3 confirms the reach: its time is no later than that update's.
     h.now = new Date(at(4));
-    await h.sendAsIs({ n: 2, probe1Temp: 204 });
+    await h.sendAsIs({ n: 2, food1Temp: 204 });
     h.now = new Date(at(5));
-    await h.sendAsIs({ n: 3, probe1Temp: 205 });
+    await h.sendAsIs({ n: 3, food1Temp: 205 });
 
     const updates = broadcasts(h.lockScreen.sent);
     expect(updates.map(u => u.priority)).toEqual(['5', '10']);
@@ -137,15 +137,15 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     await h.registerPhone(phoneToken(1));
     h.lockScreen.broadcastAnswer = 'no-answer';
 
-    await h.send({ n: 1, probe1Temp: 204 });
-    const context = await h.send({ n: 2, probe1Temp: 205 });
+    await h.send({ n: 1, food1Temp: 204 });
+    const context = await h.send({ n: 2, food1Temp: 205 });
 
-    expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F']);
+    expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F']);
     expect(logsOf(context).join('\n')).toContain('activityUpdates=0');
     // The channel is kept; the update is due again with the next batch.
     expect((await h.cook()).liveActivityChannelId).toBe('channel-1');
     h.lockScreen.broadcastAnswer = { status: 200 };
-    await h.send({ n: 3, probe1Temp: 205 });
+    await h.send({ n: 3, food1Temp: 205 });
     expect(last(broadcasts(h.lockScreen.sent))).toMatchObject({ priority: '10' });
   });
 
@@ -196,7 +196,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
   it('the end goes at once at high priority with the last temperatures, dismissed 15 minutes later, then the channel is deleted', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
-    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 187 });
+    await h.send({ n: 1, smokerTemp: 224, food1Temp: 187 });
     h.now = new Date(at(20));
 
     const stored = await h.repository.getStoredCook(OWNER, COOK);
@@ -211,7 +211,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     expect(end.dismissalDate! - end.timestamp).toBe(15 * 60);
     expect(end.state).toMatchObject({
       smokerTemp: 224,
-      probe1Temp: 187,
+      food1Temp: 187,
       ended: true,
       endedAt: at(20),
       updatedAt: at(20),

@@ -20,10 +20,10 @@ import { CHART_CHANNELS, type ChartChannel, type ChartRow } from './chart-series
 /** Categorical slots 1-5 of the dataviz default palette, validated on the white card (adjacent pairs). */
 const CHANNEL_COLORS: Record<ChartChannel, string> = {
   smoker: '#2a78d6',
-  probe1: '#eb6834',
-  probe2: '#1baf7a',
-  probe3: '#eda100',
-  probe4: '#e87ba4',
+  food1: '#eb6834',
+  food2: '#1baf7a',
+  food3: '#eda100',
+  food4: '#e87ba4',
 };
 
 const LEGEND_ORDER: string[] = CHART_CHANNELS.map(({ label }) => label);

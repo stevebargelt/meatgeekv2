@@ -14,10 +14,10 @@ import (
 type TemperatureResponse struct {
 	Temps struct {
 		SmokerTemp  *float64 `json:"smokerTemp"`
-		Probe1Temp *float64 `json:"probe1Temp"`
-		Probe2Temp *float64 `json:"probe2Temp"`
-		Probe3Temp *float64 `json:"probe3Temp"`
-		Probe4Temp *float64 `json:"probe4Temp"`
+		Food1Temp *float64 `json:"food1Temp"`
+		Food2Temp *float64 `json:"food2Temp"`
+		Food3Temp *float64 `json:"food3Temp"`
+		Food4Temp *float64 `json:"food4Temp"`
 	} `json:"temps"`
 	Status struct {
 		SmokerID    string `json:"smokerid"`
@@ -49,15 +49,15 @@ func getStatusHandler(w http.ResponseWriter, r *http.Request) {
 	
 	// Generate mock temperature data
 	smokerTemp := 225.0 + (float64(time.Now().Unix()%20) - 10) // 215-235°F
-	probe1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5) // 160-170°F
-	probe2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)  // 141-149°F
+	food1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5) // 160-170°F
+	food2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)  // 141-149°F
 	
 	response := TemperatureResponse{}
 	response.Temps.SmokerTemp = &smokerTemp
-	response.Temps.Probe1Temp = &probe1Temp
-	response.Temps.Probe2Temp = &probe2Temp
-	response.Temps.Probe3Temp = nil // Probe 3 not connected
-	response.Temps.Probe4Temp = nil // Probe 4 not connected
+	response.Temps.Food1Temp = &food1Temp
+	response.Temps.Food2Temp = &food2Temp
+	response.Temps.Food3Temp = nil // Food Port 3 empty
+	response.Temps.Food4Temp = nil // Food Port 4 empty
 	
 	response.Status.SmokerID = "meatgeek3"
 	response.Status.CurrentTime = time.Now().UTC().Format(time.RFC3339)
@@ -72,24 +72,24 @@ func getTempsHandler(w http.ResponseWriter, r *http.Request) {
 	
 	// Generate mock temperature data (temps only)
 	smokerTemp := 225.0 + (float64(time.Now().Unix()%20) - 10)
-	probe1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5)
-	probe2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)
+	food1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5)
+	food2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)
 	
 	temps := struct {
 		Temps struct {
 			SmokerTemp  *float64 `json:"smokerTemp"`
-			Probe1Temp *float64 `json:"probe1Temp"`
-			Probe2Temp *float64 `json:"probe2Temp"`
-			Probe3Temp *float64 `json:"probe3Temp"`
-			Probe4Temp *float64 `json:"probe4Temp"`
+			Food1Temp *float64 `json:"food1Temp"`
+			Food2Temp *float64 `json:"food2Temp"`
+			Food3Temp *float64 `json:"food3Temp"`
+			Food4Temp *float64 `json:"food4Temp"`
 		} `json:"temps"`
 	}{}
 	
 	temps.Temps.SmokerTemp = &smokerTemp
-	temps.Temps.Probe1Temp = &probe1Temp
-	temps.Temps.Probe2Temp = &probe2Temp
-	temps.Temps.Probe3Temp = nil
-	temps.Temps.Probe4Temp = nil
+	temps.Temps.Food1Temp = &food1Temp
+	temps.Temps.Food2Temp = &food2Temp
+	temps.Temps.Food3Temp = nil
+	temps.Temps.Food4Temp = nil
 	
 	if err := json.NewEncoder(w).Encode(temps); err != nil {
 		http.Error(w, "Failed to encode response", http.StatusInternalServerError)

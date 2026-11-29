@@ -1337,8 +1337,8 @@ paths:
 
         Only the device goes. Its cooks stay in the caller's history (GET
         /cooks still lists them), and its readings expire on the temperatures
-        container's TTL (7 days in dev, 90 in prod). A later owner sees only
-        readings from their own `claimedAt` on.
+        container's TTL (ADR 0001: 7 days in every environment). A later
+        owner sees only readings from their own `claimedAt` on.
 
         Unlike GET and PATCH, which answer 404 for both, DELETE tells a device
         someone else owns (403 DEVICE_NOT_OWNED) from one nobody registered
@@ -2704,13 +2704,13 @@ components:
           description: Bucket start (UTC).
         smoker:
           $ref: '#/components/schemas/CookChartChannel'
-        probe1:
+        food1:
           $ref: '#/components/schemas/CookChartChannel'
-        probe2:
+        food2:
           $ref: '#/components/schemas/CookChartChannel'
-        probe3:
+        food3:
           $ref: '#/components/schemas/CookChartChannel'
-        probe4:
+        food4:
           $ref: '#/components/schemas/CookChartChannel'
     CookChart:
       type: object
@@ -2788,18 +2788,22 @@ components:
           type: number
           format: double
           description: Smoker Probe reading in degrees F, as the device sent it.
-        probe1Temp:
+        food1Temp:
           type: number
           format: double
-        probe2Temp:
+          description: Food Probe reading on Food Port 1 in degrees F, as the device sent it.
+        food2Temp:
           type: number
           format: double
-        probe3Temp:
+          description: Food Probe reading on Food Port 2 in degrees F, as the device sent it.
+        food3Temp:
           type: number
           format: double
-        probe4Temp:
+          description: Food Probe reading on Food Port 3 in degrees F, as the device sent it.
+        food4Temp:
           type: number
           format: double
+          description: Food Probe reading on Food Port 4 in degrees F, as the device sent it.
     TemperatureHistoryResponse:
       type: object
       description: |
@@ -3506,18 +3510,22 @@ components:
           type: number
           format: double
           description: Smoker Probe reading in degrees F, as the device sent it.
-        probe1Temp:
+        food1Temp:
           type: number
           format: double
-        probe2Temp:
+          description: Food Probe reading on Food Port 1 in degrees F, as the device sent it.
+        food2Temp:
           type: number
           format: double
-        probe3Temp:
+          description: Food Probe reading on Food Port 2 in degrees F, as the device sent it.
+        food3Temp:
           type: number
           format: double
-        probe4Temp:
+          description: Food Probe reading on Food Port 3 in degrees F, as the device sent it.
+        food4Temp:
           type: number
           format: double
+          description: Food Probe reading on Food Port 4 in degrees F, as the device sent it.
         enqueuedTimeUtc:
           type: string
           format: date-time
@@ -3645,22 +3653,22 @@ components:
           type: number
           format: double
           description: The Smoker Probe's latest reading, degrees F.
-        probe1Temp:
+        food1Temp:
           type: number
           format: double
-          description: Probe 1's latest reading, degrees F.
-        probe2Temp:
+          description: Food Port 1's latest reading, degrees F.
+        food2Temp:
           type: number
           format: double
-          description: Probe 2's latest reading, degrees F.
-        probe3Temp:
+          description: Food Port 2's latest reading, degrees F.
+        food3Temp:
           type: number
           format: double
-          description: Probe 3's latest reading, degrees F.
-        probe4Temp:
+          description: Food Port 3's latest reading, degrees F.
+        food4Temp:
           type: number
           format: double
-          description: Probe 4's latest reading, degrees F.
+          description: Food Port 4's latest reading, degrees F.
         targetTemps:
           $ref: '#/components/schemas/TargetTemperatures'
         temperatureUnit:
@@ -3706,13 +3714,13 @@ components:
       properties:
         probe1:
           type: string
-          description: When probe 1 reached its target.
+          description: When Food 1 reached its target.
         probe2:
           type: string
-          description: When probe 2 reached its target.
+          description: When Food 2 reached its target.
         probe3:
           type: string
-          description: When probe 3 reached its target.
+          description: When Food 3 reached its target.
         probe4:
           type: string
-          description: When probe 4 reached its target.
+          description: When Food 4 reached its target.

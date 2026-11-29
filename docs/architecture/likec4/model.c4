@@ -326,7 +326,7 @@ model {
             host retries the batch; readings already counted are ignored.
 
             Alerts (#244): each reach not yet alerted is sent to every phone the cook's owner
-            registered, as a Time Sensitive notification ("Probe 1 reached 203 °F", body the cook's
+            registered, as a Time Sensitive notification ("Food 1 reached 203 °F", body the cook's
             name, in the device's unit; a late reading adds "40 minutes ago"), one thread per cook.
             The reach is recorded as alerted on the cook (`targetsAlerted`, never returned) only
             once every phone answered: accepted, a dead token (410, BadDeviceToken), which is
@@ -400,9 +400,9 @@ model {
           description '''
             Only writer: IoT Hub `cosmos-storage-route`, partition value from `{deviceid}` (the
             authenticated device, never the payload). Device-side writers: the Pi data-pusher
-            and, in dev, the simulated device. The API only reads it. Readings expire by
-            container `default_ttl` = `temperature_data_ttl_days` × 86400 s (dev 7 days,
-            prod 90).
+            and, in dev, the simulated device. The API only reads it. Every reading expires 7 days
+            after it is written (ADR 0001): container `default_ttl` = 604800 s in every
+            environment, in a cook or not.
           '''
         }
         cooks = collection 'cooks' {
@@ -489,7 +489,9 @@ model {
             ingestion-cap-reached fires when _LogOperation has an OverQuota row in 30 minutes,
             checked every 15 minutes. ingestion-near-cap fires when billable Usage over a trailing
             24 hours passes 80% of the daily cap (1600 MB in dev), checked hourly. The cap rule
-            was proven to fire on 2026-11-25 (HAR-179).
+            was proven to fire on 2026-11-25 (HAR-179). device-silent-during-cook (#231) fires
+            when the API's deviceSilence timer line in FunctionAppLogs shows silent= above 0 in
+            10 minutes, checked every 5 minutes; not yet shown to fire on dev.
           '''
         }
         activityAlerts = service 'Activity-log alerts' {
@@ -510,9 +512,9 @@ model {
         appinsights -> logs 'stores in'
         workbook -> appinsights 'queries'
         appinsights -> metricAlerts 'function-failure-rate'
-        logAlerts -> logs 'queries: ingestion-cap-reached, ingestion-near-cap'
+        logAlerts -> logs 'queries: ingestion-cap-reached, ingestion-near-cap, device-silent-during-cook'
         metricAlerts -> actionGroup 'three metric alerts'
-        logAlerts -> actionGroup 'two log search alerts'
+        logAlerts -> actionGroup 'three log search alerts'
         activityAlerts -> actionGroup 'three activity-log alerts'
       }
     }

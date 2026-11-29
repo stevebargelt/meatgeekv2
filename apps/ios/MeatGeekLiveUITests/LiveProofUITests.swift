@@ -288,13 +288,13 @@ final class Proof {
     private func pushedReading(since startedAt: Date) throws {
         let badge = app.staticTexts[ID.liveBadge]
         let smoker = app.staticTexts[ID.liveChannel("smoker")]
-        let probe1 = app.staticTexts[ID.liveChannel("probe1")]
+        let food1 = app.staticTexts[ID.liveChannel("food1")]
         var first: String?
         let pushed = LivePoll.find(by: startedAt.addingTimeInterval(LiveBound.push)) { () -> Int? in
             guard badge.exists, badge.value as? String == "live", smoker.exists, !smoker.label.hasSuffix("—") else {
                 return nil
             }
-            let shown = "\(smoker.label); \(probe1.exists ? probe1.label : "Probe 1, —")"
+            let shown = "\(smoker.label); \(food1.exists ? food1.label : "Food 1, —")"
             guard let earlier = first else {
                 first = shown
                 log("The cook screen is live, showing \(shown)")

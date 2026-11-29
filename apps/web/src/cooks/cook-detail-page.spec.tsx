@@ -92,7 +92,7 @@ describe('cook detail', () => {
     expect(field('Started')).toBe(formatDateTime(COOK.startTime));
     expect(field('Elapsed')).toMatch(/^\d+:\d\d:\d\d$/);
     expect(field('Weight')).toBe('12.5 lb');
-    expect(field('Targets')).toBe('Smoker target: 225 °FProbe 1 target: 203 °F');
+    expect(field('Targets')).toBe('Smoker target: 225 °FFood 1 target: 203 °F');
     expect(field('Notes')).toBe('Post oak, wrapped at 165');
     expect(screen.queryByText('Ended', { selector: 'dt' })).toBeNull();
   });

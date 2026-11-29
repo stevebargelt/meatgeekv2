@@ -81,7 +81,7 @@ struct CookActivityReadingView: View {
 }
 
 /// The Dynamic Island's compact leading side: the island channel's short
-/// label ("P1", "Smoker").
+/// label ("F1", "Smoker").
 public struct CookActivityIslandLeadingView: View {
     public let presentation: CookActivityPresentation
 

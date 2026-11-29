@@ -17,7 +17,7 @@ public import MeatGeekAPI
 /// - `POST /cooks/{id}/stop` completes it; `GET /cooks/{id}` for an unknown
 ///   id is 404.
 /// - `GET /cooks/{id}/chart`: a seeded cook's 6 h in 1-minute buckets (smoker,
-///   probe 1, and probe 2 with gaps: unplugged for its first 10 minutes and
+///   Food Port 1, and Food Port 2 with gaps: unplugged for its first 10 minutes and
 ///   from 2:00 to 2:45); `noChartCookID` is 404; `failsOnceCookID` answers
 ///   500 the first time, so Retry can be seen. A started cook's chart is
 ///   empty while it is active (the live readings append on screen) and, once
@@ -226,8 +226,8 @@ public actor StubCooks {
         readings[message.deviceId, default: []].append((at, message))
     }
 
-    /// A seeded cook's 360 one-minute buckets: smoker around 225 °F, probe 1
-    /// rising towards 200 °F, probe 2 rising more slowly with two gaps.
+    /// A seeded cook's 360 one-minute buckets: smoker around 225 °F, Food Port 1
+    /// rising towards 200 °F, Food Port 2 rising more slowly with two gaps.
     static func seededPoints(from start: Date) -> [Components.Schemas.CookChartPoint] {
         func channel(_ avg: Double, spread: Double) -> Components.Schemas.CookChartChannel {
             func round(_ value: Double) -> Double { (value * 10).rounded() / 10 }
@@ -235,12 +235,12 @@ public actor StubCooks {
         }
         return (0..<360).map { minute in
             let m = Double(minute)
-            let probe2Unplugged = minute < 10 || (120..<165).contains(minute)
+            let food2Unplugged = minute < 10 || (120..<165).contains(minute)
             return .init(
                 t: start.addingTimeInterval(m * 60),
                 smoker: channel(225 + 10 * sin(m / 20), spread: 4),
-                probe1: channel(40 + 160 * (1 - exp(-m / 120)), spread: 0.5),
-                probe2: probe2Unplugged ? nil : channel(38 + 150 * (1 - exp(-m / 150)), spread: 0.5)
+                food1: channel(40 + 160 * (1 - exp(-m / 120)), spread: 0.5),
+                food2: food2Unplugged ? nil : channel(38 + 150 * (1 - exp(-m / 150)), spread: 0.5)
             )
         }
     }
@@ -268,10 +268,10 @@ public actor StubCooks {
             return .init(
                 t: Date(timeIntervalSince1970: first + Double(k) * bucket),
                 smoker: channel(messages.compactMap(\.smokerTemp)),
-                probe1: channel(messages.compactMap(\.probe1Temp)),
-                probe2: channel(messages.compactMap(\.probe2Temp)),
-                probe3: channel(messages.compactMap(\.probe3Temp)),
-                probe4: channel(messages.compactMap(\.probe4Temp))
+                food1: channel(messages.compactMap(\.food1Temp)),
+                food2: channel(messages.compactMap(\.food2Temp)),
+                food3: channel(messages.compactMap(\.food3Temp)),
+                food4: channel(messages.compactMap(\.food4Temp))
             )
         }
     }

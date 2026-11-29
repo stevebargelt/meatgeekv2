@@ -395,7 +395,7 @@ The cook routes are served by `StubCooks`, an actor over the same devices:
 - `POST /cooks/{id}/stop` completes it, ended at the clock.
   `GET /cooks/{id}` (and stop) for an unknown id is 404.
 - `GET /cooks/{id}/chart`: a seeded cook's 6 h as 360 one-minute buckets of
-  smoker, probe 1 and probe 2, with probe 2 missing from the first 10 minutes
+  smoker, Food Port 1 and Food Port 2, with Food Port 2 missing from the first 10 minutes
   and from 2:00 to 2:45 (a gap in its line). `seeded-cook-2`
   (`StubCooks.noChartCookID`) is 404; `seeded-cook-3`
   (`StubCooks.failsOnceCookID`) answers 500 the first time and 200 after, so
@@ -566,7 +566,7 @@ delays; `LiveHubProtocolTests.swift` (MeatGeekLiveTests) decodes a real
 **UI test mode.** `UITestMode.makeApp` runs the panel on `StubLive`, over the
 same `StubCooks`: negotiate answers a stub URL and a numbered token; once a hub
 starts, it is pushed a reading for every device with an active cook (smoker
-225 °F and probe 1 150 °F, one degree more each push, probes 2–4 absent);
+225 °F and Food Port 1 150 °F, one degree more each push, Food Ports 2–4 absent);
 `GET /temperatures/current` answers the last one pushed. The clock is
 `StubClock`, `UITestMode.fixedNow` until moved. The cook screen's navigation
 bar has a "UI test" menu, in UI test mode only, with the hooks the UI tests
@@ -893,7 +893,7 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
 5. **Start a cook on the web** (<https://meatgeekv2-web.vercel.app>) on the
    same device, with a probe target (or the smoker's) at or below that
    channel's current reading. Within about 30 seconds (two readings, 5 s
-   apart, then Apple) the lock screen shows "Probe 1 reached 203 °F" (or
+   apart, then Apple) the lock screen shows "Food 1 reached 203 °F" (or
    "Smoker reached 225 °F"), with the cook's name, and the phone sounds.
 6. **Repeat with a Focus on.** Stop that cook on the web. Turn on a Focus
    (Do Not Disturb) that does not allow MeatGeek but keeps Time Sensitive
@@ -931,7 +931,7 @@ app's `apps/web/src/cooks/chart-series.ts`, `cook-chart.tsx` and
   reading at or after the last bucket's end (`t + bucketSeconds`) as one row
   (`avg = lo = hi`), oldest first, at most 2,000 (the newest kept). Values
   are in the device's unit, converted and rounded as the live panel does.
-  `channels` is the channels with a value in some row, in Smoker, Probe 1–4
+  `channels` is the channels with a value in some row, in Smoker, Food 1–4
   order. A channel missing from a row is a gap, never zero: `segments(of:)`
   splits its line there.
 - **States** (`CookChartModel`): "Loading chart…", "Chart not available" on

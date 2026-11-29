@@ -18,7 +18,7 @@ func TestMapV1ToTemperatureReading_NaNSmokerMapsToNil(t *testing.T) {
 		SmokerID: "meatgeek3",
 		Temps: V1Temps{
 			SmokerTemp: &nan,
-			Probe1Temp: float64Ptr(225.0),
+			Food1Temp:  float64Ptr(225.0),
 		},
 	}
 
@@ -27,8 +27,8 @@ func TestMapV1ToTemperatureReading_NaNSmokerMapsToNil(t *testing.T) {
 	if got.SmokerTemp != nil {
 		t.Fatalf("NaN smoker should map to nil, got %v", *got.SmokerTemp)
 	}
-	if got.Probe1Temp == nil || *got.Probe1Temp != 225.0 {
-		t.Fatalf("Probe1 with valid reading should round-trip, got %v", got.Probe1Temp)
+	if got.Food1Temp == nil || *got.Food1Temp != 225.0 {
+		t.Fatalf("Food1 with valid reading should round-trip, got %v", got.Food1Temp)
 	}
 	if got.DeviceID != "meatgeek3" {
 		t.Fatalf("DeviceID should come from V1 SmokerID, got %q", got.DeviceID)
@@ -57,12 +57,12 @@ func TestMapV1ToTemperatureReading_ZeroProbePreserved(t *testing.T) {
 	v1 := V1Status{
 		SmokerID: "meatgeek3",
 		Temps: V1Temps{
-			Probe2Temp: float64Ptr(0.0),
+			Food2Temp: float64Ptr(0.0),
 		},
 	}
 	got := MapV1ToTemperatureReading(v1, fixedTS, nil)
-	if got.Probe2Temp == nil || *got.Probe2Temp != 0.0 {
-		t.Fatalf("Probe 0.0 should round-trip, got %v", got.Probe2Temp)
+	if got.Food2Temp == nil || *got.Food2Temp != 0.0 {
+		t.Fatalf("Probe 0.0 should round-trip, got %v", got.Food2Temp)
 	}
 }
 
@@ -75,8 +75,8 @@ func TestMapV1ToTemperatureReading_NilTempsAreNil(t *testing.T) {
 		Temps:    V1Temps{},
 	}
 	got := MapV1ToTemperatureReading(v1, fixedTS, nil)
-	if got.SmokerTemp != nil || got.Probe1Temp != nil || got.Probe2Temp != nil ||
-		got.Probe3Temp != nil || got.Probe4Temp != nil {
+	if got.SmokerTemp != nil || got.Food1Temp != nil || got.Food2Temp != nil ||
+		got.Food3Temp != nil || got.Food4Temp != nil {
 		t.Fatalf("nil V1 temps should produce nil V2 pointers, got %+v", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestMapV1ToDeviceStatus_TempsCarryThrough(t *testing.T) {
 		SmokerID: "meatgeek3",
 		Temps: V1Temps{
 			SmokerTemp: float64Ptr(220.5),
-			Probe1Temp: float64Ptr(150.0),
+			Food1Temp:  float64Ptr(150.0),
 		},
 	}
 
@@ -110,11 +110,11 @@ func TestMapV1ToDeviceStatus_TempsCarryThrough(t *testing.T) {
 	if got.CurrentTemps.Smoker != 220.5 {
 		t.Fatalf("Smoker currentTemp should be a numeric (not pointer), got %v", got.CurrentTemps.Smoker)
 	}
-	if got.CurrentTemps.Probe1 == nil || *got.CurrentTemps.Probe1 != 150.0 {
-		t.Fatalf("Probe1 currentTemp should be present, got %v", got.CurrentTemps.Probe1)
+	if got.CurrentTemps.Food1 == nil || *got.CurrentTemps.Food1 != 150.0 {
+		t.Fatalf("Food1 currentTemp should be present, got %v", got.CurrentTemps.Food1)
 	}
-	if got.CurrentTemps.Probe2 != nil {
-		t.Fatalf("Missing Probe2 should be nil, got %v", *got.CurrentTemps.Probe2)
+	if got.CurrentTemps.Food2 != nil {
+		t.Fatalf("Missing Food2 should be nil, got %v", *got.CurrentTemps.Food2)
 	}
 	if got.SystemHealth.NetworkStatus != "connected" {
 		t.Fatalf("SystemHealth default network status should be 'connected', got %q",
@@ -183,7 +183,7 @@ func TestTemperatureReading_JSON_OmitsNilProbes(t *testing.T) {
 		t.Fatalf("marshal failed: %v", err)
 	}
 	s := string(b)
-	for _, k := range []string{"probe1Temp", "probe2Temp", "probe3Temp", "probe4Temp"} {
+	for _, k := range []string{"food1Temp", "food2Temp", "food3Temp", "food4Temp"} {
 		if strings.Contains(s, k) {
 			t.Fatalf("nil %s should be omitted, got %s", k, s)
 		}
@@ -212,18 +212,18 @@ func TestMapV1_OutOfRangeIsNoReading(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			v1 := V1Status{SmokerID: "meatgeek3", Temps: V1Temps{
 				SmokerTemp: float64Ptr(tc.v),
-				Probe1Temp: float64Ptr(tc.v),
-				Probe2Temp: float64Ptr(tc.v),
-				Probe3Temp: float64Ptr(tc.v),
-				Probe4Temp: float64Ptr(tc.v),
+				Food1Temp:  float64Ptr(tc.v),
+				Food2Temp:  float64Ptr(tc.v),
+				Food3Temp:  float64Ptr(tc.v),
+				Food4Temp:  float64Ptr(tc.v),
 			}}
 			r := MapV1ToTemperatureReading(v1, fixedTS, nil)
 			s := MapV1ToDeviceStatus(v1, fixedTS)
 			fields := OutOfRangeFields(v1.Temps)
 			all := map[string]*float64{
-				"smoker": r.SmokerTemp, "probe1": r.Probe1Temp, "probe2": r.Probe2Temp,
-				"probe3": r.Probe3Temp, "probe4": r.Probe4Temp,
-				"status.probe1": s.CurrentTemps.Probe1, "status.probe4": s.CurrentTemps.Probe4,
+				"smoker": r.SmokerTemp, "food1": r.Food1Temp, "food2": r.Food2Temp,
+				"food3": r.Food3Temp, "food4": r.Food4Temp,
+				"status.food1": s.CurrentTemps.Food1, "status.food4": s.CurrentTemps.Food4,
 			}
 			for name, got := range all {
 				if tc.inRange && (got == nil || *got != tc.v) {
@@ -253,13 +253,13 @@ func TestOutOfRangeFields_NamesOnlyTheOutOfRangeNumbers(t *testing.T) {
 	nan := math.NaN()
 	got := OutOfRangeFields(V1Temps{
 		SmokerTemp: float64Ptr(225),    // in range
-		Probe1Temp: &nan,               // the controller's "no reading": not counted
-		Probe2Temp: nil,                // null: not counted
-		Probe3Temp: float64Ptr(2409.9), // out of range
-		Probe4Temp: float64Ptr(-41),    // out of range
+		Food1Temp:  &nan,               // the controller's "no reading": not counted
+		Food2Temp:  nil,                // null: not counted
+		Food3Temp:  float64Ptr(2409.9), // out of range
+		Food4Temp:  float64Ptr(-41),    // out of range
 	})
-	if strings.Join(got, ",") != "probe3,probe4" {
-		t.Fatalf("OutOfRangeFields = %v, want [probe3 probe4]", got)
+	if strings.Join(got, ",") != "food3,food4" {
+		t.Fatalf("OutOfRangeFields = %v, want [food3 food4]", got)
 	}
 	if got := OutOfRangeFields(V1Temps{SmokerTemp: float64Ptr(801)}); strings.Join(got, ",") != "smoker" {
 		t.Fatalf("OutOfRangeFields = %v, want [smoker]", got)

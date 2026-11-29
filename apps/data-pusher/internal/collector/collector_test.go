@@ -53,7 +53,7 @@ func TestDecodeGobotStatus_UnwrapsResultStringIntoV1Status(t *testing.T) {
 		SmokerID: "meatgeek3",
 		Temps: wire.V1Temps{
 			SmokerTemp: temp,
-			Probe1Temp: float64Ptr(150.0),
+			Food1Temp:  float64Ptr(150.0),
 		},
 	}
 
@@ -103,8 +103,8 @@ func TestCollector_PollEmitsSampleWithAllHardwareFlags(t *testing.T) {
 		CurrentTime: now,
 		Temps: wire.V1Temps{
 			SmokerTemp: float64Ptr(220.5),
-			Probe1Temp: float64Ptr(150.0),
-			Probe2Temp: float64Ptr(99.0),
+			Food1Temp:  float64Ptr(150.0),
+			Food2Temp:  float64Ptr(99.0),
 		},
 	}
 
@@ -187,7 +187,7 @@ func TestEndToEnd_CollectorQueueMockClient(t *testing.T) {
 	expected := wire.V1Status{
 		ID:       "evt-1",
 		SmokerID: "meatgeek3",
-		Temps:    wire.V1Temps{SmokerTemp: float64Ptr(220.5), Probe1Temp: float64Ptr(150.0)},
+		Temps:    wire.V1Temps{SmokerTemp: float64Ptr(220.5), Food1Temp: float64Ptr(150.0)},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(gobotResponseFor(t, expected))

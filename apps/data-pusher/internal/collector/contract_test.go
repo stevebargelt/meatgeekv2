@@ -64,12 +64,12 @@ func TestContract_ControllerGetStatusGolden_MapsToReading(t *testing.T) {
 		t.Errorf("DeviceID = %q, want meatgeek3", reading.DeviceID)
 	}
 	assertTemp(t, "smoker", reading.SmokerTemp, float64Ptr(64.4))
-	assertTemp(t, "probe1", reading.Probe1Temp, float64Ptr(66.2))
-	assertTemp(t, "probe2", reading.Probe2Temp, float64Ptr(65.9))
+	assertTemp(t, "food1", reading.Food1Temp, float64Ptr(66.2))
+	assertTemp(t, "food2", reading.Food2Temp, float64Ptr(65.9))
 	// A probe reading 0 °F stays 0 (in range; cleanProbe keeps a real zero);
 	// a probe with no reading, served as null, is absent.
-	assertTemp(t, "probe3", reading.Probe3Temp, float64Ptr(0))
-	assertTemp(t, "probe4", reading.Probe4Temp, nil)
+	assertTemp(t, "food3", reading.Food3Temp, float64Ptr(0))
+	assertTemp(t, "food4", reading.Food4Temp, nil)
 }
 
 func assertTemp(t *testing.T, name string, got, want *float64) {

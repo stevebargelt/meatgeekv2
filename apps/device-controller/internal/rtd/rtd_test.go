@@ -20,7 +20,7 @@ func window(n int, r float64) []float64 {
 
 // floating is a window as an unplugged input fills it on the owner's Pi
 // (2026-11-23): 59 zeros and 41 samples near 25 kΩ, averaging about
-// 10,323 Ω, the "P3 resAverageQueue 10323.232323" in the controller log.
+// 10,323 Ω, the "Food3 resAverageQueue 10323.232323" in the controller log.
 func floating() []float64 {
 	s := window(100, 0)
 	for i := 0; i < 41; i++ {
@@ -123,28 +123,28 @@ func TestEvaluate(t *testing.T) {
 func TestValidThenInvalidReportsNull(t *testing.T) {
 	var temps deviceapi.Temps
 
-	temps.Probe3Temp = Reading(window(100, 1100), -1)
-	if math.IsNaN(temps.Probe3Temp) {
+	temps.Food3Temp = Reading(window(100, 1100), -1)
+	if math.IsNaN(temps.Food3Temp) {
 		t.Fatal("first window: want a reading, got none")
 	}
 	b, err := json.Marshal(temps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(b), `"probe3Temp":null`) {
+	if strings.Contains(string(b), `"food3Temp":null`) {
 		t.Fatalf("first window served as null: %s", b)
 	}
 
-	temps.Probe3Temp = Reading(floating(), -1)
+	temps.Food3Temp = Reading(floating(), -1)
 	b, err = json.Marshal(temps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), `"probe3Temp":null`) {
-		t.Fatalf("second window: want probe3Temp null, got %s", b)
+	if !strings.Contains(string(b), `"food3Temp":null`) {
+		t.Fatalf("second window: want food3Temp null, got %s", b)
 	}
-	if got := Format("P3", temps.Probe3Temp); got != "P3 unplg" {
-		t.Fatalf("second window LCD = %q, want %q", got, "P3 unplg")
+	if got := Format("Food3", temps.Food3Temp); got != "Food3 unplg" {
+		t.Fatalf("second window LCD = %q, want %q", got, "Food3 unplg")
 	}
 }
 
@@ -168,14 +168,14 @@ func TestFormat(t *testing.T) {
 		temp float64
 		want string
 	}{
-		{225.4, "P1 225 F"},
-		{0, "P1 0 F"},
-		{-12.6, "P1 -13 F"},
-		{math.NaN(), "P1 unplg"},
-		{math.Inf(1), "P1 unplg"},
+		{225.4, "Food1 225 F"},
+		{0, "Food1 0 F"},
+		{-12.6, "Food1 -13 F"},
+		{math.NaN(), "Food1 unplg"},
+		{math.Inf(1), "Food1 unplg"},
 	}
 	for _, tc := range tests {
-		if got := Format("P1", tc.temp); got != tc.want {
+		if got := Format("Food1", tc.temp); got != tc.want {
 			t.Errorf("Format(%v) = %q, want %q", tc.temp, got, tc.want)
 		}
 	}

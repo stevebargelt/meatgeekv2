@@ -17,10 +17,10 @@ export const STALE_AFTER_INTERVALS = 3;
 
 const CHANNELS = [
   { key: 'smokerTemp', channel: 'smoker', label: 'Smoker' },
-  { key: 'probe1Temp', channel: 'probe1', label: 'Probe 1' },
-  { key: 'probe2Temp', channel: 'probe2', label: 'Probe 2' },
-  { key: 'probe3Temp', channel: 'probe3', label: 'Probe 3' },
-  { key: 'probe4Temp', channel: 'probe4', label: 'Probe 4' },
+  { key: 'food1Temp', channel: 'food1', label: 'Food 1' },
+  { key: 'food2Temp', channel: 'food2', label: 'Food 2' },
+  { key: 'food3Temp', channel: 'food3', label: 'Food 3' },
+  { key: 'food4Temp', channel: 'food4', label: 'Food 4' },
 ] as const;
 
 /** `waiting`, `live` and `stale` are the panel's states; `connecting` is only the first connect. */

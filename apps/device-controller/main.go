@@ -36,10 +36,10 @@ var smoker = deviceapi.NewStore(deviceapi.Status{
     // No probe has a reading until its first window is evaluated.
     Temps: deviceapi.Temps{
         SmokerTemp: math.NaN(),
-        Probe1Temp: math.NaN(),
-        Probe2Temp: math.NaN(),
-        Probe3Temp: math.NaN(),
-        Probe4Temp: math.NaN(),
+        Food1Temp: math.NaN(),
+        Food2Temp: math.NaN(),
+        Food3Temp: math.NaN(),
+        Food4Temp: math.NaN(),
     },
 })
 
@@ -103,7 +103,7 @@ func main() {
     RTDs := []*RTD{}
     for i := 0; i<5 ;i++ {
         probe := new(RTD)
-        probe.title = "P" + strconv.Itoa(i)
+        probe.title = "Food" + strconv.Itoa(i)
         probe.channel = i
         probe.resistanceQueue = *queue.New(100)
         probe.temp = math.NaN()
@@ -149,10 +149,10 @@ func main() {
             }
             smoker.Update(func(s *deviceapi.Status) {
                 s.Temps.SmokerTemp = RTDs[0].temp
-                s.Temps.Probe1Temp = RTDs[1].temp
-                s.Temps.Probe2Temp = RTDs[2].temp
-                s.Temps.Probe3Temp = RTDs[3].temp
-                s.Temps.Probe4Temp = RTDs[4].temp
+                s.Temps.Food1Temp = RTDs[1].temp
+                s.Temps.Food2Temp = RTDs[2].temp
+                s.Temps.Food3Temp = RTDs[3].temp
+                s.Temps.Food4Temp = RTDs[4].temp
                 s.CurrentTime = time.Now()
             })
 

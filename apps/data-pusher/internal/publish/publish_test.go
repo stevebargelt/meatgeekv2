@@ -76,7 +76,7 @@ func TestProperties_NoSpanNoTraceparent(t *testing.T) {
 func TestReadingPayload_MapsAndMarshals(t *testing.T) {
 	ts := time.Date(2026, 11, 19, 10, 30, 15, 123_000_000, time.UTC)
 	cook := "cook-1"
-	status := wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{SmokerTemp: f64(225), Probe1Temp: f64(160)}}
+	status := wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{SmokerTemp: f64(225), Food1Temp: f64(160)}}
 
 	b, err := ReadingPayload(status, ts, &cook)
 	if err != nil {

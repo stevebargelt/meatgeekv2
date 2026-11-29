@@ -24,6 +24,10 @@ locals {
     0,
     44
   )
+
+  # Every Reading's TTL, 7 days. See the comment on the temperatures
+  # container's default_ttl and ADR 0001.
+  readings_default_ttl_seconds = 604800
 }
 
 # V2-owned CosmosDB account
@@ -225,7 +229,12 @@ resource "azurerm_cosmosdb_sql_container" "temperatures_shared" {
   # temperatures container carries throughput = 400; that is intentionally NOT
   # reproduced here.
 
-  default_ttl = var.temperature_data_ttl
+  # Every Reading expires 7 days after it is written, in a Cook or not (ADR
+  # 0001, docs/adr/0001-readings-are-short-lived-charts-are-permanent.md). No
+  # Reading carries its own ttl: IoT Hub nests the device message under Body,
+  # and Cosmos reads a per-item ttl only at the top level. The same in every
+  # environment: no variable on purpose.
+  default_ttl = local.readings_default_ttl_seconds
 
   indexing_policy {
     indexing_mode = "consistent"

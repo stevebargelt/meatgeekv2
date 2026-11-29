@@ -23,15 +23,15 @@ import { CookManager } from './cook-manager';
 import { TemperatureCalculator } from './temperature-calculator';
 import type { StartCookRequest, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
-type ProbeAdcKey = 'smokerAdc' | 'probe1Adc' | 'probe2Adc' | 'probe3Adc' | 'probe4Adc';
-type ProbeTempKey = 'smokerTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp';
+type ProbeAdcKey = 'smokerAdc' | 'food1Adc' | 'food2Adc' | 'food3Adc' | 'food4Adc';
+type ProbeTempKey = 'smokerTemp' | 'food1Temp' | 'food2Temp' | 'food3Temp' | 'food4Temp';
 
 const PROBES: Array<{ adc: ProbeAdcKey; temp: ProbeTempKey }> = [
   { adc: 'smokerAdc', temp: 'smokerTemp' },
-  { adc: 'probe1Adc', temp: 'probe1Temp' },
-  { adc: 'probe2Adc', temp: 'probe2Temp' },
-  { adc: 'probe3Adc', temp: 'probe3Temp' },
-  { adc: 'probe4Adc', temp: 'probe4Temp' },
+  { adc: 'food1Adc', temp: 'food1Temp' },
+  { adc: 'food2Adc', temp: 'food2Temp' },
+  { adc: 'food3Adc', temp: 'food3Temp' },
+  { adc: 'food4Adc', temp: 'food4Temp' },
 ];
 
 const baseReading = (overrides: Record<string, unknown> = {}) => ({
@@ -71,15 +71,15 @@ describe('MG-27 — ADC=0 boundary routing (processDeviceReading)', () => {
 
   it('routes ADC=0 on ALL probes at once, matching an all-1023 and an empty reading', () => {
     const allZero = calc.processDeviceReading(
-      baseReading({ smokerAdc: 0, probe1Adc: 0, probe2Adc: 0, probe3Adc: 0, probe4Adc: 0 })
+      baseReading({ smokerAdc: 0, food1Adc: 0, food2Adc: 0, food3Adc: 0, food4Adc: 0 })
     ) as TemperatureReading;
     const allHigh = calc.processDeviceReading(
       baseReading({
         smokerAdc: 1023,
-        probe1Adc: 1023,
-        probe2Adc: 1023,
-        probe3Adc: 1023,
-        probe4Adc: 1023,
+        food1Adc: 1023,
+        food2Adc: 1023,
+        food3Adc: 1023,
+        food4Adc: 1023,
       })
     ) as TemperatureReading;
     const empty = calc.processDeviceReading(baseReading()) as TemperatureReading;
@@ -145,7 +145,7 @@ describe('MG-27 — ADC=0 is ROUTED through convertAdcToTemperature (white-box p
 
   it('routes a present ADC=0 on ALL probes through convertAdcToTemperature (5 calls with 0)', () => {
     calc.processDeviceReading(
-      baseReading({ smokerAdc: 0, probe1Adc: 0, probe2Adc: 0, probe3Adc: 0, probe4Adc: 0 })
+      baseReading({ smokerAdc: 0, food1Adc: 0, food2Adc: 0, food3Adc: 0, food4Adc: 0 })
     );
     expect(spy).toHaveBeenCalledTimes(PROBES.length);
     expect(spy).toHaveBeenCalledWith(0);

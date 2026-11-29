@@ -249,7 +249,7 @@ export class FakeApi {
     return cook;
   }
 
-  /** CHART_BUCKETS one-minute buckets of the smoker and probe 1 from the cook's start. */
+  /** CHART_BUCKETS one-minute buckets of the Smoker Probe and Food 1 from the cook's start. */
   private chart(cook: Cook): Json<'getCookChart', 200> {
     const start = Date.parse(cook.startTime);
     return {
@@ -261,7 +261,7 @@ export class FakeApi {
       points: Array.from({ length: CHART_BUCKETS }, (_, i) => ({
         t: new Date(start + i * BUCKET_SECONDS * 1000).toISOString(),
         smoker: { min: 218 + i, max: 226 + i, avg: 222 + i },
-        probe1: { min: 120 + 5 * i, max: 124 + 5 * i, avg: 122 + 5 * i },
+        food1: { min: 120 + 5 * i, max: 124 + 5 * i, avg: 122 + 5 * i },
       })),
     };
   }

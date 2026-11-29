@@ -33,10 +33,10 @@ type V1Status struct {
 // here to distinguish "absent" from a real zero reading.
 type V1Temps struct {
 	SmokerTemp *float64 `json:"smokerTemp"`
-	Probe1Temp *float64 `json:"probe1Temp"`
-	Probe2Temp *float64 `json:"probe2Temp"`
-	Probe3Temp *float64 `json:"probe3Temp"`
-	Probe4Temp *float64 `json:"probe4Temp"`
+	Food1Temp  *float64 `json:"food1Temp"`
+	Food2Temp  *float64 `json:"food2Temp"`
+	Food3Temp  *float64 `json:"food3Temp"`
+	Food4Temp  *float64 `json:"food4Temp"`
 }
 
 // TemperatureReading mirrors libs/api-specs/spec/components/schemas/
@@ -49,10 +49,10 @@ type TemperatureReading struct {
 	Timestamp  time.Time `json:"timestamp"`
 	CookID     *string   `json:"cookId,omitempty"`
 	SmokerTemp *float64  `json:"smokerTemp,omitempty"`
-	Probe1Temp *float64  `json:"probe1Temp,omitempty"`
-	Probe2Temp *float64  `json:"probe2Temp,omitempty"`
-	Probe3Temp *float64  `json:"probe3Temp,omitempty"`
-	Probe4Temp *float64  `json:"probe4Temp,omitempty"`
+	Food1Temp  *float64  `json:"food1Temp,omitempty"`
+	Food2Temp  *float64  `json:"food2Temp,omitempty"`
+	Food3Temp  *float64  `json:"food3Temp,omitempty"`
+	Food4Temp  *float64  `json:"food4Temp,omitempty"`
 }
 
 // V2DeviceStatus mirrors device.yaml#/DeviceStatus — the hardware
@@ -68,10 +68,10 @@ type V2DeviceStatus struct {
 // per the spec; the probe fields are optional.
 type V2CurrentTemps struct {
 	Smoker float64  `json:"smoker"`
-	Probe1 *float64 `json:"probe1,omitempty"`
-	Probe2 *float64 `json:"probe2,omitempty"`
-	Probe3 *float64 `json:"probe3,omitempty"`
-	Probe4 *float64 `json:"probe4,omitempty"`
+	Food1  *float64 `json:"food1,omitempty"`
+	Food2  *float64 `json:"food2,omitempty"`
+	Food3  *float64 `json:"food3,omitempty"`
+	Food4  *float64 `json:"food4,omitempty"`
 }
 
 // V2SystemHealth mirrors DeviceStatus.systemHealth. The pusher does not

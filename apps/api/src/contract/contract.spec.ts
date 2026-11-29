@@ -451,9 +451,9 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
           timestamp: '2026-11-20T18:04:05.123Z',
           cookId: '6f1c2b8e-3d4a-4f6b-9c7d-0e1f2a3b4c5d',
           smokerTemp: 225.5,
-          probe1Temp: 160.25,
-          probe2Temp: 98,
-          probe3Temp: 'not a number',
+          food1Temp: 160.25,
+          food2Temp: 98,
+          food3Temp: 'not a number',
         },
       ],
       context,
@@ -594,9 +594,9 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
   it('each update and the end the server sends validate as CookActivityContentState', async () => {
     const h = new Harness();
     h.startCook({ grill: 225, probe1: 203 });
-    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 202 });
-    await h.send({ n: 2, smokerTemp: 224, probe1Temp: 204 });
-    await h.send({ n: 3, smokerTemp: 225, probe1Temp: 205 });
+    await h.send({ n: 1, smokerTemp: 224, food1Temp: 202 });
+    await h.send({ n: 2, smokerTemp: 224, food1Temp: 204 });
+    await h.send({ n: 3, smokerTemp: 225, food1Temp: 205 });
     const stored = await h.repository.getStoredCook(OWNER, COOK);
     await endCookActivity(
       { ...stored!, status: 'completed', endTime: at(4) },
@@ -646,7 +646,7 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
   it('#252: the restart\'s push-to-start and its replaced end carry the spec shapes', async () => {
     const h = new Harness();
     h.startCook({ grill: 225, probe1: 203 });
-    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 202 });
+    await h.send({ n: 1, smokerTemp: 224, food1Temp: 202 });
     const stored = await h.repository.getStoredCook(OWNER, COOK);
     const starts: unknown[] = [];
     const phone = { id: 'p1', token: 'aa', registeredAt: at(0), activityStartToken: 'bb' };

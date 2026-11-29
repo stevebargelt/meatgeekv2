@@ -54,10 +54,10 @@ func (fixedSource) Status() Status {
 		SmokerID: "meatgeek3",
 		Temps: Temps{
 			SmokerTemp: 64.4,
-			Probe1Temp: 66.2,
-			Probe2Temp: 65.9,
-			Probe3Temp: 0,
-			Probe4Temp: math.NaN(),
+			Food1Temp:  66.2,
+			Food2Temp:  65.9,
+			Food3Temp:  0,
+			Food4Temp:  math.NaN(),
 		},
 		CurrentTime: time.Date(2026, 11, 23, 15, 4, 5, 0, time.UTC),
 	}
@@ -202,7 +202,7 @@ func TestGetTemps_PusherRequest(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("get_temps: status %d, body %q; want 200", code, body)
 	}
-	want := `{"result":"{\"smokerTemp\":64.4,\"probe1Temp\":66.2,\"probe2Temp\":65.9,\"probe3Temp\":0,\"probe4Temp\":null}"}`
+	want := `{"result":"{\"smokerTemp\":64.4,\"food1Temp\":66.2,\"food2Temp\":65.9,\"food3Temp\":0,\"food4Temp\":null}"}`
 	if body != want {
 		t.Fatalf("get_temps body\n got: %s\nwant: %s", body, want)
 	}

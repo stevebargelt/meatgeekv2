@@ -28,10 +28,10 @@ Data structures available:
 {
   "temps": {
     "grillTemp": 225.0,
-    "probe1Temp": 160.0,
-    "probe2Temp": 145.0,
-    "probe3Temp": null,
-    "probe4Temp": 200.0
+    "food1Temp": 160.0,
+    "food2Temp": 145.0,
+    "food3Temp": null,
+    "food4Temp": 200.0
   },
   "status": {
     "smokerid": "meatgeek3",
@@ -340,10 +340,10 @@ type TemperatureReading struct {
     DeviceID    string    `json:"deviceId"`
     Timestamp   time.Time `json:"timestamp"`
     GrillTemp   *float64  `json:"grillTemp"`
-    Probe1Temp  *float64  `json:"probe1Temp"`
-    Probe2Temp  *float64  `json:"probe2Temp"`
-    Probe3Temp  *float64  `json:"probe3Temp"`
-    Probe4Temp  *float64  `json:"probe4Temp"`
+    Probe1Temp  *float64  `json:"food1Temp"`
+    Probe2Temp  *float64  `json:"food2Temp"`
+    Probe3Temp  *float64  `json:"food3Temp"`
+    Probe4Temp  *float64  `json:"food4Temp"`
     CookID      *string   `json:"cookId,omitempty"`
 }
 
@@ -459,18 +459,19 @@ type DeviceStatus struct {
 
 **Partition Key**: `/deviceId`
 
+**Retention**: every Reading expires 7 days after it is written, on the container's `default_ttl`; no Reading carries its own `ttl` ([ADR 0001](adr/0001-readings-are-short-lived-charts-are-permanent.md)).
+
 ```json
 {
   "id": "meatgeek3-2025-01-26-10-30-15-123",
   "deviceId": "meatgeek3",
   "timestamp": "2025-01-26T10:30:15.123Z",
   "grillTemp": 225.5,
-  "probe1Temp": 165.2,
-  "probe2Temp": 145.8,
-  "probe3Temp": null,
-  "probe4Temp": 200.1,
-  "cookId": "cook-456",
-  "ttl": 7776000
+  "food1Temp": 165.2,
+  "food2Temp": 145.8,
+  "food3Temp": null,
+  "food4Temp": 200.1,
+  "cookId": "cook-456"
 }
 ```
 
@@ -1636,18 +1637,18 @@ TemperatureReading:
       type: number
       nullable: true
       example: 225.0
-    probe1Temp:
+    food1Temp:
       type: number
       nullable: true
       example: 160.0
-    probe2Temp:
+    food2Temp:
       type: number
       nullable: true
       example: 145.0
-    probe3Temp:
+    food3Temp:
       type: number
       nullable: true
-    probe4Temp:
+    food4Temp:
       type: number
       nullable: true
       example: 200.0
@@ -2024,8 +2025,8 @@ class MeatGeekMockServer {
       deviceId: 'meatgeek3',
       timestamp: faker.date.recent(),
       grillTemp: faker.number.float({ min: 220, max: 250, precision: 0.1 }),
-      probe1Temp: faker.number.float({ min: 140, max: 203, precision: 0.1 }),
-      probe2Temp: faker.helpers.maybe(
+      food1Temp: faker.number.float({ min: 140, max: 203, precision: 0.1 }),
+      food2Temp: faker.helpers.maybe(
         () => faker.number.float({ min: 140, max: 203, precision: 0.1 }),
         { probability: 0.7 }
       ),

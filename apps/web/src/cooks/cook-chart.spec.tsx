@@ -27,12 +27,12 @@ const CHART: CookChart = {
     {
       t: '2026-11-20T14:00:00.000Z',
       smoker: { min: 220, max: 240, avg: 230 },
-      probe1: { min: 40, max: 120, avg: 80 },
+      food1: { min: 40, max: 120, avg: 80 },
     },
     {
       t: '2026-11-20T15:00:00.000Z',
       smoker: { min: 225, max: 235, avg: 229.5 },
-      probe1: { min: 120, max: 150, avg: 135 },
+      food1: { min: 120, max: 150, avg: 135 },
     },
   ],
 };
@@ -97,11 +97,11 @@ describe('cook chart', () => {
     await waitFor(() => expect(avgLines()).toHaveLength(2));
     expect(chartSection().querySelector('svg')).not.toBeNull();
     expect(chartSection().querySelector('.chart-line-smoker')).not.toBeNull();
-    expect(chartSection().querySelector('.chart-line-probe1')).not.toBeNull();
-    expect(chartSection().querySelector('.chart-line-probe2')).toBeNull();
+    expect(chartSection().querySelector('.chart-line-food1')).not.toBeNull();
+    expect(chartSection().querySelector('.chart-line-food2')).toBeNull();
     // The legend names each channel drawn.
     const legend = chartSection().querySelector('.recharts-legend-wrapper');
-    expect(legend?.textContent).toBe('SmokerProbe 1');
+    expect(legend?.textContent).toBe('SmokerFood 1');
     expect(chartSection().getAttribute('data-state')).toBe('loaded');
     expect(api.chartCalls()).toBe(1);
   });
@@ -165,11 +165,11 @@ describe('cook chart', () => {
     expect(frame().getAttribute('data-rows')).toBe('2');
     const pushedAt = '2026-11-20T16:00:30.000Z';
     act(() =>
-      hubs.latest().emit('temperature', makeTemperature({ timestamp: pushedAt, probe2Temp: 70 }))
+      hubs.latest().emit('temperature', makeTemperature({ timestamp: pushedAt, food2Temp: 70 }))
     );
     expect(frame().getAttribute('data-rows')).toBe('3');
     expect(frame().getAttribute('data-last-t')).toBe(String(Date.parse(pushedAt)));
-    // probe2 is only in the pushed row, and gets its own line.
+    // food2 is only in the pushed row, and gets its own line.
     await waitFor(() => expect(avgLines()).toHaveLength(3));
 
     // Another device's reading never reaches the chart.

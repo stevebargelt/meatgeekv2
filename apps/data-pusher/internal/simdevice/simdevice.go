@@ -575,8 +575,8 @@ func SyntheticStatus(deviceID string, i int) wire.V1Status {
 		Type:     "status",
 		Temps: wire.V1Temps{
 			SmokerTemp: round(225 + 4*math.Sin(float64(i)/3)),
-			Probe1Temp: round(150 + 0.5*float64(i)),
-			Probe2Temp: round(140 + 0.4*float64(i)),
+			Food1Temp:  round(150 + 0.5*float64(i)),
+			Food2Temp:  round(140 + 0.4*float64(i)),
 		},
 	}
 }
