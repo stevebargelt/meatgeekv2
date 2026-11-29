@@ -565,7 +565,7 @@ Each cook's lock-screen activity is fed through one APNs broadcast channel (`app
 activity channel call failed op=create cookId=<cook id> status=400 reason=BroadcastFeatureNotEnabled
 ```
 
-`status` is Apple's HTTP status, or `none` when there was no answer. `reason` is Apple's `reason` word, the error code (such as `ECONNRESET`) when there was no answer, or `none`. The warning never carries a provider token, a signing key, a phone token or a channel id. Nothing else changes: the cook still starts, and a failed update is due again with the next reading.
+`status` is Apple's HTTP status, or `none` when there was no answer. `reason` is Apple's `reason` word when Apple answered (`none` if Apple gave none, `no-channel-id` for a create Apple accepted without a channel id). When there was no answer: `apns_unreachable` when the connection failed or Apple did not answer within 10 seconds, the error's code word (such as `ECONNRESET`) for another error that has one, and `error` for anything else, such as a provider token that could not be signed (check `GET /api/health/apns` and the signing key in Key Vault). The warning never carries a provider token, a signing key, a phone token or a channel id. Nothing else changes: the cook still starts, and a failed update is due again with the next reading.
 
 Query in App Insights (Logs):
 

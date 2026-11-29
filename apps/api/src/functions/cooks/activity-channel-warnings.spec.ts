@@ -5,7 +5,12 @@
  * the same as without the warning.
  */
 import { ApnsClient } from '../../shared/apns/apns-client';
-import type { ApnsRequest, ApnsResponse, ApnsTransport } from '../../shared/apns/apns-transport';
+import {
+  ApnsTransportError,
+  type ApnsRequest,
+  type ApnsResponse,
+  type ApnsTransport,
+} from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import {
   ACTIVITY_CHANNEL_FAILED,
@@ -140,6 +145,67 @@ describe('a failed channel call is one warning', () => {
       `${ACTIVITY_CHANNEL_FAILED} op=create cookId=cook-329 status=none reason=ECONNRESET`,
     ]);
     expect(messages.join('\n')).not.toContain(PROVIDER_TOKEN);
+  });
+
+  it('the real transport\'s own failure is reason=apns_unreachable', async () => {
+    const { messages, warn } = warnings();
+    const channels = watchChannels(
+      new ApnsClient({
+        transport: {
+          send: async () => {
+            throw new ApnsTransportError();
+          },
+        },
+        tokens: { get: async () => PROVIDER_TOKEN },
+        host: 'api.sandbox.push.apple.com',
+        bundleId: 'com.meatgeek.ios',
+      }),
+      'cook-329',
+      warn
+    );
+
+    await expect(channels.createChannel()).rejects.toBeInstanceOf(ApnsTransportError);
+    expect(messages).toEqual([
+      `${ACTIVITY_CHANNEL_FAILED} op=create cookId=cook-329 status=none reason=apns_unreachable`,
+    ]);
+  });
+
+  it('a provider token that cannot be signed is reason=error, never its text', async () => {
+    const apple = new ScriptedApple();
+    const { messages, warn } = warnings();
+    const channels = watchChannels(
+      new ApnsClient({
+        transport: apple,
+        tokens: {
+          get: async () => {
+            throw Object.assign(new Error(`Key Vault refused ${PROVIDER_TOKEN}`), { code: 'Forbidden' });
+          },
+        },
+        host: 'api.sandbox.push.apple.com',
+        bundleId: 'com.meatgeek.ios',
+      }),
+      'cook-329',
+      warn
+    );
+
+    await expect(channels.createChannel()).rejects.toThrow();
+    expect(apple.sent).toHaveLength(0);
+    expect(messages).toEqual([
+      `${ACTIVITY_CHANNEL_FAILED} op=create cookId=cook-329 status=none reason=error`,
+    ]);
+  });
+
+  it('a 201 without a channel id is reason=no-channel-id', async () => {
+    const apple = new ScriptedApple();
+    apple.create = { status: 201 };
+    const { messages, warn } = warnings();
+
+    const result = await watchChannels(client(apple), 'cook-329', warn).createChannel();
+
+    expect(result).toEqual({ status: 201 });
+    expect(messages).toEqual([
+      `${ACTIVITY_CHANNEL_FAILED} op=create cookId=cook-329 status=201 reason=no-channel-id`,
+    ]);
   });
 
   it('a 410 dead channel on a broadcast, and the channel is still forgotten', async () => {

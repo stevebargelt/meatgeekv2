@@ -1,6 +1,7 @@
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client';
+import { ApnsTransportError } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { TemperatureUnit } from './target-alerts';
 
@@ -179,10 +180,18 @@ export const ACTIVITY_CHANNEL_FAILED = 'activity channel call failed';
 
 export type ChannelOperation = 'create' | 'broadcast' | 'delete';
 
-/** A thrown error's code (e.g. `ECONNRESET`) when it is a bare code word; never its text. */
+/**
+ * A thrown error as one word, never its text: `apns_unreachable` for the
+ * transport's own failure (no connection, or no answer in time), the error's
+ * code (e.g. `ECONNRESET`) when it is a bare code word, and `error` for
+ * anything else, such as a provider token that could not be signed.
+ */
 function errorCode(error: unknown): string {
+  if (error instanceof ApnsTransportError) {
+    return 'apns_unreachable';
+  }
   const code = (error as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : 'no-answer';
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : 'error';
 }
 
 /** #329: the one warning for a failed channel call. */
@@ -234,7 +243,12 @@ export function watchChannels(
   };
   return {
     createChannel: () =>
-      watched('create', () => channels.createChannel(), r => (r.channelId === undefined ? r : undefined)),
+      watched('create', () => channels.createChannel(), r =>
+        r.channelId !== undefined
+          ? undefined
+          : // A 2xx without a channel id is a failure too; say which.
+            { status: r.status, reason: r.reason ?? (r.status < 300 ? 'no-channel-id' : undefined) }
+      ),
     broadcast: push =>
       watched('broadcast', () => channels.broadcast(push), r => (r.accepted ? undefined : r)),
     deleteChannel: channelId =>
