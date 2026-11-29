@@ -34,7 +34,12 @@ import type { TemperatureUnit } from './target-alerts';
  *
  * The payload's `content-state` is the spec's `CookActivityContentState`
  * (libs/api-specs/spec/components/schemas/live-activity.yaml), held by the
- * contract tests. Nothing here throws to its caller and nothing here logs.
+ * contract tests. Nothing here throws to its caller.
+ *
+ * LOGGED. Each channel call Apple refuses, or that gets no answer, is one
+ * warning, {@link ACTIVITY_CHANNEL_FAILED}, with the cook id, the operation,
+ * Apple's status and reason (#329; see docs/monitoring/observability.md). No
+ * token, key or channel id is logged.
  */
 
 export const ACTIVITY_UPDATE_INTERVAL_MS = 60 * 1000;
@@ -165,6 +170,76 @@ export function isDeadChannel(result: PushResult): boolean {
 export interface ActivityUpdateDeps {
   getChannels(): ActivityChannels;
   now(): Date;
+  /** #329: where a failed channel call is warned; absent, nothing is logged. */
+  warn?(message: string): void;
+}
+
+/** #329: the stable start of the warning for a failed channel call, for App Insights. */
+export const ACTIVITY_CHANNEL_FAILED = 'activity channel call failed';
+
+export type ChannelOperation = 'create' | 'broadcast' | 'delete';
+
+/** A thrown error's code (e.g. `ECONNRESET`) when it is a bare code word; never its text. */
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : 'no-answer';
+}
+
+/** #329: the one warning for a failed channel call. */
+export function channelFailureMessage(
+  operation: ChannelOperation,
+  cookId: string,
+  status: number | 'none',
+  reason: string | undefined
+): string {
+  return `${ACTIVITY_CHANNEL_FAILED} op=${operation} cookId=${cookId} status=${status} reason=${reason ?? 'none'}`;
+}
+
+/**
+ * #329: the same channels, warning once for each call Apple refused or did
+ * not answer. Answers and errors pass through unchanged.
+ */
+export function watchChannels(
+  channels: ActivityChannels,
+  cookId: string,
+  warn: ((message: string) => void) | undefined
+): ActivityChannels {
+  if (warn === undefined) {
+    return channels;
+  }
+  const report = (operation: ChannelOperation, status: number | 'none', reason?: string) => {
+    try {
+      warn(channelFailureMessage(operation, cookId, status, reason));
+    } catch {
+      // Logging never changes the outcome.
+    }
+  };
+  const watched = async <T>(
+    operation: ChannelOperation,
+    call: () => Promise<T>,
+    failed: (result: T) => { status: number; reason?: string } | undefined
+  ): Promise<T> => {
+    let result: T;
+    try {
+      result = await call();
+    } catch (error) {
+      report(operation, 'none', errorCode(error));
+      throw error;
+    }
+    const failure = failed(result);
+    if (failure) {
+      report(operation, failure.status, failure.reason);
+    }
+    return result;
+  };
+  return {
+    createChannel: () =>
+      watched('create', () => channels.createChannel(), r => (r.channelId === undefined ? r : undefined)),
+    broadcast: push =>
+      watched('broadcast', () => channels.broadcast(push), r => (r.accepted ? undefined : r)),
+    deleteChannel: channelId =>
+      watched('delete', () => channels.deleteChannel(channelId), r => (r.deleted ? undefined : r)),
+  };
 }
 
 /** What the update step wants written on the cook; undefined for nothing. */
@@ -195,11 +270,11 @@ export async function updateCookActivity(
     if (priority === undefined) {
       return {};
     }
-    const channels = deps.getChannels();
+    const channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
     let channelId = cook.liveActivityChannelId;
     let created = false;
     if (channelId === undefined) {
-      channelId = await channels.createChannel();
+      channelId = (await channels.createChannel()).channelId;
       if (channelId === undefined) {
         return {};
       }
@@ -258,7 +333,7 @@ export async function endCookActivity(
   let deleted = false;
   let channels: ActivityChannels;
   try {
-    channels = deps.getChannels();
+    channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
   } catch {
     return { sent, deleted };
   }
@@ -283,7 +358,7 @@ export async function endCookActivity(
   }
   // Deleted whether or not the end went out: nothing would delete it later.
   try {
-    deleted = await channels.deleteChannel(channelId);
+    deleted = (await channels.deleteChannel(channelId)).deleted;
   } catch {
     // Left to Apple.
   }

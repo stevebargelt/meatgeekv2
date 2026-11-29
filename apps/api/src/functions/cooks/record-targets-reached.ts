@@ -182,13 +182,15 @@ async function updateActivity(
   group: CookReadings,
   cook: StoredCookDocument,
   repository: CooksRepository,
-  deps: RecordTargetsReachedDeps
+  deps: RecordTargetsReachedDeps,
+  context: InvocationContext
 ): Promise<number> {
   try {
     const unit = await deps.temperatureUnitOf(group.userId, group.deviceId);
     const outcome = await updateCookActivity(cook, newest(group.readings), unit, {
       getChannels: () => deps.getActivityChannels(),
       now: () => deps.now(),
+      warn: message => context.warn(message),
     });
     if (outcome.write) {
       const write = outcome.write;
@@ -340,7 +342,7 @@ export async function recordTargetsReachedHandler(
             : NO_ALERTS;
         const activityUpdates =
           result.outcome !== 'notActive' && result.stored.deviceId === group.deviceId
-            ? await updateActivity(group, result.stored, repository, deps)
+            ? await updateActivity(group, result.stored, repository, deps, context)
             : 0;
         return { outcome: result.outcome, alerts, activityUpdates };
       } catch {

@@ -67,13 +67,16 @@ function mockRequest(
 interface Captured {
   ctx: InvocationContext;
   messages: () => SignalROutputMessage[] | undefined;
+  warnings: string[];
 }
 
 function mockContext(): Captured {
   let captured: SignalROutputMessage[] | undefined;
+  const warnings: string[] = [];
   const ctx = {
     invocationId: INVOCATION_ID,
     log: () => undefined,
+    warn: (message: string) => void warnings.push(message),
     error: () => undefined,
     extraOutputs: {
       set: (output: unknown, value: unknown) => {
@@ -83,7 +86,7 @@ function mockContext(): Captured {
       },
     },
   } as unknown as InvocationContext;
-  return { ctx, messages: () => captured };
+  return { ctx, messages: () => captured, warnings };
 }
 
 /**
@@ -290,6 +293,42 @@ describe('startCookHandler', () => {
 
         expect(res.status).toBe(201);
         expect(writes[0]).not.toHaveProperty('liveActivityChannelId');
+      }
+    });
+
+    it('#329: a refused or unanswered create is one warning, and the cook still starts', async () => {
+      const { ApnsClient } = require('../../shared/apns/apns-client') as typeof import('../../shared/apns/apns-client');
+      const { activityChannelCreator } = require('./start-cook') as typeof import('./start-cook');
+      const answers: Array<() => Promise<{ status: number; body: string }>> = [
+        async () => ({ status: 400, body: JSON.stringify({ reason: 'BroadcastFeatureNotEnabled' }) }),
+        async () => {
+          throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+        },
+      ];
+      const expected = [
+        'status=400 reason=BroadcastFeatureNotEnabled',
+        'status=none reason=ECONNREFUSED',
+      ];
+      for (const [i, answer] of answers.entries()) {
+        const { ctx, warnings } = mockContext();
+        const { deps, writes } = authedDeps();
+        const apns = new ApnsClient({
+          transport: { send: answer },
+          tokens: { get: async () => 'provider-token' },
+          host: 'api.sandbox.push.apple.com',
+          bundleId: 'com.meatgeek.ios',
+        });
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          createActivityChannel: activityChannelCreator(() => apns),
+        });
+
+        expect(res.status).toBe(201);
+        expect(writes[0]).not.toHaveProperty('liveActivityChannelId');
+        expect(warnings).toEqual([
+          `activity channel call failed op=create cookId=${validBody.id} ${expected[i]}`,
+        ]);
       }
     });
   });

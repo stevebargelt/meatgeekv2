@@ -12,6 +12,7 @@ import {
   principalFromRequest,
   unauthenticatedResponse,
 } from '../../shared/auth/principal';
+import type { ActivityChannels } from '../../shared/apns/apns-client';
 import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
@@ -21,6 +22,7 @@ import {
   startCookActivities,
   type ActivityStartOutcome,
 } from './cook-activity-start';
+import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
 import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
@@ -102,8 +104,12 @@ export interface StartCookDeps {
   syncDeviceTwin: SyncDeviceTwin;
   /** #250: creates the cook's lock-screen broadcast channel, so the app can
    *  start its activity subscribed to it. Absent, or answering undefined: the
-   *  cook starts without one, and its first reading creates it. */
-  createActivityChannel?: () => Promise<string | undefined>;
+   *  cook starts without one, and its first reading creates it. A refused
+   *  or unanswered call is warned through `warn` (#329). */
+  createActivityChannel?: (
+    cookId: string,
+    warn: (message: string) => void
+  ) => Promise<string | undefined>;
   /** #251: starts the new cook's lock-screen activity by push on the owner's
    *  phones, except `exceptTokenId` (the calling phone). Never throws. */
   startActivities?: (
@@ -137,16 +143,27 @@ async function startActivities(
   }
 }
 
-/** #250: the APNs channel, or undefined on any failure (missing settings included). */
-async function createActivityChannel(): Promise<string | undefined> {
-  try {
-    const { getSharedApnsClient } =
-      require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client');
-    return await getSharedApnsClient().createChannel();
-  } catch {
-    return undefined;
-  }
+/**
+ * #250: the APNs channel, or undefined on any failure (missing settings
+ * included). #329: a call Apple refused or did not answer is one warning.
+ */
+export function activityChannelCreator(
+  getChannels: () => ActivityChannels
+): NonNullable<StartCookDeps['createActivityChannel']> {
+  return async (cookId, warn) => {
+    try {
+      return (await watchChannels(getChannels(), cookId, warn).createChannel()).channelId;
+    } catch {
+      return undefined;
+    }
+  };
 }
+
+const createActivityChannel = activityChannelCreator(() =>
+  (
+    require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client')
+  ).getSharedApnsClient()
+);
 
 /**
  * Resolve the adapter-backed cooks repository at INVOCATION time rather than at
@@ -305,7 +322,7 @@ export async function startCookHandler(
     if (deps.createActivityChannel) {
       let channelId: string | undefined;
       try {
-        channelId = await deps.createActivityChannel();
+        channelId = await deps.createActivityChannel(newCook.id, message => context.warn(message));
       } catch {
         channelId = undefined;
       }

@@ -24,6 +24,20 @@ export interface PushResult {
   readonly apnsId?: string;
 }
 
+/** #329: Apple's answer to a channel create; `channelId` only when one was made. */
+export interface ChannelCreateResult {
+  readonly channelId?: string;
+  readonly status: number;
+  readonly reason?: string;
+}
+
+/** #329: Apple's answer to a channel delete. */
+export interface ChannelDeleteResult {
+  readonly deleted: boolean;
+  readonly status: number;
+  readonly reason?: string;
+}
+
 export interface ApnsClientOptions {
   readonly transport: ApnsTransport;
   readonly tokens: Pick<ProviderTokenCache, 'get'>;
@@ -91,10 +105,10 @@ export class ApnsClient {
 
   /**
    * #250: creates a broadcast channel for Live Activity pushes, with no
-   * message storage (a missed update is replaced by the next one). Answers the
-   * channel id, or undefined when Apple did not create one.
+   * message storage (a missed update is replaced by the next one). Answers
+   * Apple's status and reason, with the channel id when Apple created one (#329).
    */
-  async createChannel(): Promise<string | undefined> {
+  async createChannel(): Promise<ChannelCreateResult> {
     const token = await this.options.tokens.get();
     const response = await this.options.transport.send({
       authority: channelManagementAuthority(this.options.host),
@@ -103,11 +117,21 @@ export class ApnsClient {
       headers: { authorization: `bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ 'message-storage-policy': 0, 'push-type': 'LiveActivity' }),
     });
-    return response.status === 201 || response.status === 200 ? response.channelId : undefined;
+    const channelId =
+      response.status === 201 || response.status === 200 ? response.channelId : undefined;
+    const reason = parseReason(response.body);
+    return {
+      status: response.status,
+      ...(channelId !== undefined ? { channelId } : {}),
+      ...(reason ? { reason } : {}),
+    };
   }
 
-  /** #250: deletes a broadcast channel. True when Apple deleted it or no longer has it. */
-  async deleteChannel(channelId: string): Promise<boolean> {
+  /**
+   * #250: deletes a broadcast channel. `deleted` when Apple deleted it or no
+   * longer has it; Apple's status and reason either way (#329).
+   */
+  async deleteChannel(channelId: string): Promise<ChannelDeleteResult> {
     const token = await this.options.tokens.get();
     const response = await this.options.transport.send({
       authority: channelManagementAuthority(this.options.host),
@@ -117,7 +141,12 @@ export class ApnsClient {
       headers: { authorization: `bearer ${token}`, 'apns-channel-id': channelId },
       body: '',
     });
-    return response.status === 204 || response.status === 200 || response.status === 404;
+    const reason = parseReason(response.body);
+    return {
+      deleted: response.status === 204 || response.status === 200 || response.status === 404,
+      status: response.status,
+      ...(reason ? { reason } : {}),
+    };
   }
 
   /** #250: sends a Live Activity push to every activity subscribed to the channel. */

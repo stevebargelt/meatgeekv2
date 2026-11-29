@@ -1,7 +1,7 @@
 import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
-import { type CookActivityContentState, activityContentState } from './cook-activity';
+import { type CookActivityContentState, activityContentState, watchChannels } from './cook-activity';
 import { startCookActivities } from './cook-activity-start';
 import type { TemperatureUnit } from './target-alerts';
 
@@ -122,6 +122,8 @@ export interface ActivityRestartDeps {
   getChannels(): ActivityChannels;
   getApns(): Pick<ApnsClient, 'startActivity'>;
   now(): Date;
+  /** #329: where a failed channel call is warned; absent, nothing is logged. */
+  warn?(message: string): void;
   /**
    * Stores the restart's write on the cook, only while the cook still runs
    * on the channel the restart replaces. True when it landed. Absent: taken
@@ -164,9 +166,9 @@ export async function restartCookActivity(
   let now: Date;
   let channelId: string | undefined;
   try {
-    channels = deps.getChannels();
+    channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
     now = deps.now();
-    channelId = await channels.createChannel();
+    channelId = (await channels.createChannel()).channelId;
   } catch {
     return NOTHING;
   }

@@ -50,14 +50,17 @@ function fakeApple(options: { channel?: string | undefined; startAccepted?: bool
   const deleted: string[] = [];
   const starts: Array<{ token: string; payload: { aps: Record<string, unknown> } }> = [];
   const channels: ActivityChannels = {
-    createChannel: async () => ('channel' in options ? options.channel : 'channel-new'),
+    createChannel: async () => {
+      const channelId = 'channel' in options ? options.channel : 'channel-new';
+      return channelId === undefined ? { status: 500 } : { status: 201, channelId };
+    },
     broadcast: async (request: BroadcastRequest): Promise<PushResult> => {
       broadcasts.push(request);
       return { accepted: true, status: 200 } as PushResult;
     },
     deleteChannel: async (id: string) => {
       deleted.push(id);
-      return true;
+      return { deleted: true, status: 204 };
     },
   } as ActivityChannels;
   const apns = {
