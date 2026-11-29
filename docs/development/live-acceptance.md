@@ -297,11 +297,11 @@ evidence that a deep page no longer costs more. (Before HAR-75 history paged by
 the first.) It relies on the round-trip proof, which runs first, having
 registered the device to the caller.
 
-- **Why a top-up.** The volume cannot be loaded once by hand: readings expire on
-  the dev `temperatures` container TTL, 7 days (`temperature_data_ttl_days` in
-  `apps/infrastructure/environments/dev.tfvars`). Each run restores it when it
-  is short, sending the shortfall plus 60 for readings that expire during the
-  run.
+- **Why a top-up.** The volume cannot be loaded once by hand: every reading
+  expires 7 days after it is written, on the `temperatures` container's
+  `default_ttl` ([ADR 0001](../adr/0001-readings-are-short-lived-charts-are-permanent.md)).
+  Each run restores the volume when it is short, sending the shortfall plus 60
+  for readings that expire during the run.
 - **When it happens.** On the first run, and then on the first run after the
   previous top-up's readings expire. A top-up writes its readings within one
   run, so they all expire together 7 days later: whatever the run frequency,

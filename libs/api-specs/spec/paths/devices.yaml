@@ -271,8 +271,8 @@ device-item:
 
       Only the device goes. Its cooks stay in the caller's history (GET
       /cooks still lists them), and its readings expire on the temperatures
-      container's TTL (7 days in dev, 90 in prod). A later owner sees only
-      readings from their own `claimedAt` on.
+      container's TTL (ADR 0001: 7 days in every environment). A later
+      owner sees only readings from their own `claimedAt` on.
 
       Unlike GET and PATCH, which answer 404 for both, DELETE tells a device
       someone else owns (403 DEVICE_NOT_OWNED) from one nobody registered

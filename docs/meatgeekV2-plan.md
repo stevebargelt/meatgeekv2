@@ -459,6 +459,8 @@ type DeviceStatus struct {
 
 **Partition Key**: `/deviceId`
 
+**Retention**: every Reading expires 7 days after it is written, on the container's `default_ttl`; no Reading carries its own `ttl` ([ADR 0001](adr/0001-readings-are-short-lived-charts-are-permanent.md)).
+
 ```json
 {
   "id": "meatgeek3-2025-01-26-10-30-15-123",
@@ -469,8 +471,7 @@ type DeviceStatus struct {
   "food2Temp": 145.8,
   "food3Temp": null,
   "food4Temp": 200.1,
-  "cookId": "cook-456",
-  "ttl": 7776000
+  "cookId": "cook-456"
 }
 ```
 

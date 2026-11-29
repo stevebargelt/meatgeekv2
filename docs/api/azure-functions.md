@@ -175,7 +175,8 @@ tells a foreign device from an unknown one, as the cook routes' `403` does.
 Every answer after the principal check carries `x-meatgeek-request-charge`.
 Only the device document goes. Its cooks stay in the owner's history (`getCooks`
 and `getCook` still return them), and its readings expire on the `temperatures`
-container's TTL (`temperature_data_ttl_days`: 7 in dev, 90 in prod).
+container's TTL, 7 days after each is written
+([ADR 0001](../adr/0001-readings-are-short-lived-charts-are-permanent.md)).
 
 **Readings from the claim onward (HAR-136).** A device with `claimedAt` (claimed
 through `claimDevice`) bounds every route that returns its readings below by
