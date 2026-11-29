@@ -253,6 +253,11 @@ locals {
     var.apns_key_vault_uri == "" || var.apns_team_id == "" ? {} : { "APNS_TEAM_ID" = var.apns_team_id },
     var.apns_key_vault_uri == "" || var.apns_bundle_id == "" ? {} : { "APNS_BUNDLE_ID" = var.apns_bundle_id },
     var.apns_key_vault_uri == "" || var.apns_host == "" ? {} : { "APNS_HOST" = var.apns_host },
+    # Dev only (#252): a shorter lock-screen restart interval, so a restart can
+    # be watched in minutes. Absent unless set; the API ignores it outside dev.
+    var.live_activity_restart_after_minutes == 0 ? {} : {
+      "LIVE_ACTIVITY_RESTART_AFTER_MINUTES" = tostring(var.live_activity_restart_after_minutes)
+    },
   )
 }
 

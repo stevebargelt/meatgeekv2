@@ -273,6 +273,17 @@ variable "apns_host" {
   }
 }
 
+variable "live_activity_restart_after_minutes" {
+  description = "Dev only (#252): restart each cook's lock-screen activity this many minutes after it started, instead of 7.5 hours, so a restart can be watched. Published as LIVE_ACTIVITY_RESTART_AFTER_MINUTES when above 0; the API ignores it outside dev. 0 (default) publishes nothing."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.live_activity_restart_after_minutes == 0 || (var.environment == "dev" && var.live_activity_restart_after_minutes >= 1 && var.live_activity_restart_after_minutes < 450 && floor(var.live_activity_restart_after_minutes) == var.live_activity_restart_after_minutes)
+    error_message = "live_activity_restart_after_minutes must be 0, or a whole number of minutes from 1 to 449 in dev only."
+  }
+}
+
 # --- HTTP posture (S2) ------------------------------------------------------
 
 variable "cors_allowed_origins" {

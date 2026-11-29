@@ -151,6 +151,13 @@ public final class CookActivityTracker {
             return
         }
         let shown = activities.running()
+        // #252: an activity the server ended (a restart replaced it) is no
+        // longer shown as running: it is dropped, so the fresh one the
+        // restart pushed is taken over below, or one is started.
+        let shownIDs = Set(shown.map(\.id))
+        let replaced = tracked.filter { !shownIDs.contains($0.value.activityID) }.map(\.key)
+        for cookID in replaced { tracked[cookID] = nil }
+        if !replaced.isEmpty { updateConnection() }
         reconciling = Task { [weak self, session] in
             for activity in shown {
                 let found = await Self.read(activity.cookID, session)
@@ -241,17 +248,32 @@ public final class CookActivityTracker {
             }
         case .cook(let cook):
             if let current = tracked[cook.id] {
-                // A second activity for a cook that already has one.
-                if current.activityID != activity.id {
+                guard current.activityID != activity.id else { return }
+                // A second activity for a cook that already has one. #252:
+                // the one updated last is kept. After a restart on a channel
+                // an update made, the old one (local, or on a dropped channel)
+                // hears no more updates, and the fresh one does.
+                guard Self.updatedLater(activities.state(activity.id), than: activities.state(current.activityID)) else {
                     end(activity.id, content(current))
+                    return
                 }
-                return
+                tracked[cook.id] = nil
+                end(current.activityID, content(current))
             }
             let adopted = Tracked(activityID: activity.id, cook: cook, reading: nil)
             tracked[cook.id] = adopted
             activities.update(activity.id, content(adopted))
             updateConnection()
         }
+    }
+
+    /// Whether `state` was sent after `other`; false when either time is unknown.
+    private static func updatedLater(_ state: CookActivityContentState?, than other: CookActivityContentState?) -> Bool {
+        guard let raw = state?.updatedAt, let otherRaw = other?.updatedAt,
+              let at = try? APIDateTranscoder().decode(raw),
+              let otherAt = try? APIDateTranscoder().decode(otherRaw)
+        else { return false }
+        return at > otherAt
     }
 
     /// Ends the activity with `state`, keeping the temperatures it shows

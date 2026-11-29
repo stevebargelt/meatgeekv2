@@ -55,6 +55,8 @@ export interface CookActivityContentState {
   updatedAt?: string;
   ended?: boolean;
   endedAt?: string;
+  /** #252: ended and replaced by a fresh activity; "Open MeatGeek to resume". */
+  replaced?: boolean;
 }
 
 const PROBES = ['probe1', 'probe2', 'probe3', 'probe4'] as const;
@@ -168,7 +170,7 @@ export interface ActivityUpdateDeps {
 /** What the update step wants written on the cook; undefined for nothing. */
 export type ActivityWrite = Pick<
   StoredCookDocument,
-  'liveActivityChannelId' | 'activityUpdatedAt' | 'activityState'
+  'liveActivityChannelId' | 'activityUpdatedAt' | 'activityState' | 'activityResubscribe'
 >;
 
 export interface ActivityUpdateOutcome {
@@ -213,7 +215,7 @@ export async function updateCookActivity(
       });
     } catch {
       // No answer: a channel made just now is kept for the next update.
-      return created ? { write: { liveActivityChannelId: channelId } } : {};
+      return created ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } } : {};
     }
     if (result.accepted) {
       return {
@@ -222,13 +224,16 @@ export async function updateCookActivity(
           liveActivityChannelId: channelId,
           activityUpdatedAt: now.toISOString(),
           activityState: state as unknown as Record<string, unknown>,
+          // #252: no running activity took a channel made here; the restart
+          // timer starts them on it.
+          ...(created ? { activityResubscribe: true } : {}),
         },
       };
     }
     if (isDeadChannel(result) && !created) {
       return { write: { liveActivityChannelId: undefined } };
     }
-    return created ? { write: { liveActivityChannelId: channelId } } : {};
+    return created ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } } : {};
   } catch {
     return {};
   }

@@ -93,6 +93,14 @@ CookActivityContentState:
       description: |
         When the cook ended (its `endTime`), ISO-8601 UTC, with `ended`.
         Absent when the cook is running, or no longer exists.
+    replaced:
+      type: boolean
+      description: |
+        This activity was ended to get past iOS's 8-hour limit while its cook
+        is still running (#252): the server started a fresh one by push. It
+        shows "Open MeatGeek to resume" with these last temperatures, and
+        opening the app starts a new one when the fresh one did not arrive.
+        Absent otherwise.
 
 CookActivityTargetsReached:
   type: object

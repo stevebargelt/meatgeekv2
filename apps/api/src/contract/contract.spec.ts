@@ -26,6 +26,7 @@ import type { OpenAPIV3 } from 'openapi-types';
 
 import { endCookActivity } from '../functions/cooks/cook-activity';
 import { activityStartPayload } from '../functions/cooks/cook-activity-start';
+import { restartCookActivity } from '../functions/cooks/cook-activity-restart';
 import { DEVICE_NOT_OWNED } from '../functions/cooks/device-ownership';
 import { at, COOK, Harness, OWNER } from '../functions/cooks/targets-harness.testing';
 import { broadcastTemperatureHandler } from '../functions/signalr/broadcast-temperature';
@@ -640,6 +641,33 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
       expectValid(compile(schemaAt('CookActivityContentState')), aps['content-state']);
     }
     expect(compile(schemaAt('CookActivityAttributes'))({ cookId: 'c', cookName: 'n', startTime: 't', extra: 1 })).toBe(false);
+  });
+
+  it('#252: the restart\'s push-to-start and its replaced end carry the spec shapes', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225, probe1: 203 });
+    await h.send({ n: 1, grillTemp: 224, probe1Temp: 202 });
+    const stored = await h.repository.getStoredCook(OWNER, COOK);
+    const starts: unknown[] = [];
+    const phone = { id: 'p1', token: 'aa', registeredAt: at(0), activityStartToken: 'bb' };
+    const outcome = await restartCookActivity(stored!, [phone], 'fahrenheit', {
+      getChannels: () => h.deps.getActivityChannels(),
+      getApns: () => ({
+        startActivity: async (_token: string, payload: unknown) => {
+          starts.push(payload);
+          return { accepted: true, status: 200 } as never;
+        },
+      }),
+      now: () => h.now,
+    });
+    expect(outcome.endedOld).toBe(true);
+    const [start] = starts as Array<{ aps: { attributes: unknown; 'content-state': unknown } }>;
+    expectValid(compile(schemaAt('CookActivityAttributes')), start.aps.attributes);
+    expectValid(compile(schemaAt('CookActivityContentState')), start.aps['content-state']);
+    const states = contentStates(h.lockScreen.sent);
+    const end = states[states.length - 1];
+    expectValid(compile(schemaAt('CookActivityContentState')), end);
+    expect(end).toMatchObject({ replaced: true });
   });
 
   it('rejects a content state that does not match (the validation is not vacuous)', () => {
