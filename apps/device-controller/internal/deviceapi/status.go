@@ -13,10 +13,10 @@ import (
 // 0 °F reading, not "unplugged".
 type Temps struct {
 	SmokerTemp float64 `json:"smokerTemp"`
-	Probe1Temp float64 `json:"probe1Temp"`
-	Probe2Temp float64 `json:"probe2Temp"`
-	Probe3Temp float64 `json:"probe3Temp"`
-	Probe4Temp float64 `json:"probe4Temp"`
+	Food1Temp  float64 `json:"food1Temp"`
+	Food2Temp  float64 `json:"food2Temp"`
+	Food3Temp  float64 `json:"food3Temp"`
+	Food4Temp  float64 `json:"food4Temp"`
 }
 
 // Status is the smoker state get_status serves. Its JSON shape is the
@@ -38,20 +38,20 @@ func (t Temps) MarshalJSON() ([]byte, error) {
 	type Alias Temps
 	temp := struct {
 		SmokerTemp interface{} `json:"smokerTemp"`
-		Probe1Temp interface{} `json:"probe1Temp"`
-		Probe2Temp interface{} `json:"probe2Temp"`
-		Probe3Temp interface{} `json:"probe3Temp"`
-		Probe4Temp interface{} `json:"probe4Temp"`
+		Food1Temp  interface{} `json:"food1Temp"`
+		Food2Temp  interface{} `json:"food2Temp"`
+		Food3Temp  interface{} `json:"food3Temp"`
+		Food4Temp  interface{} `json:"food4Temp"`
 		Alias
 	}{
 		Alias: Alias(t),
 	}
 
 	temp.SmokerTemp = handleNaN(t.SmokerTemp)
-	temp.Probe1Temp = handleNaN(t.Probe1Temp)
-	temp.Probe2Temp = handleNaN(t.Probe2Temp)
-	temp.Probe3Temp = handleNaN(t.Probe3Temp)
-	temp.Probe4Temp = handleNaN(t.Probe4Temp)
+	temp.Food1Temp = handleNaN(t.Food1Temp)
+	temp.Food2Temp = handleNaN(t.Food2Temp)
+	temp.Food3Temp = handleNaN(t.Food3Temp)
+	temp.Food4Temp = handleNaN(t.Food4Temp)
 
 	return json.Marshal(temp)
 }
