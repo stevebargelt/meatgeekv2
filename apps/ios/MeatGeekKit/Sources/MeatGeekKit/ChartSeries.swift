@@ -5,7 +5,7 @@ public typealias CookChart = Components.Schemas.CookChart
 
 /// A Probe Line: the line on a cook's chart for one probe, the Smoker Probe
 /// or a Food Probe. It is keyed like the live panel's rows (`LiveChannel`):
-/// Smoker, Food 1–4.
+/// Smoker, Food 1 to 4.
 public typealias ProbeLine = LiveChannel
 
 /// One Probe Line at one time, in the display unit.
@@ -48,7 +48,7 @@ public struct ChartSeries: Equatable, Sendable {
 
     public let rows: [ChartRow]
     /// Probe Lines with a value in at least one row, in `ProbeLine` order
-    /// (`PROBE_LINES`: Smoker, Food 1â4).
+    /// (`PROBE_LINES`: Smoker, Food 1–4).
     public let lines: [ProbeLine]
 
     public init(rows: [ChartRow], lines: [ProbeLine]) {
@@ -60,7 +60,7 @@ public struct ChartSeries: Equatable, Sendable {
     /// pushed reading earlier than the last bucket's end is already counted
     /// in the server series and is dropped. The kept ones become one row
     /// each (`avg = lo = hi`), oldest first, capped at `maxPushedRows`.
-    /// Values arrive in Â°F and are converted as the live panel converts them.
+    /// Values arrive in °F and are converted as the live panel converts them.
     public init(chart: CookChart, pushed: [TemperatureMessage], unit: TemperatureUnit) {
         func shown(_ fahrenheit: Double) -> Double { LiveText.displayValue(fahrenheit, unit: unit) }
 
@@ -159,14 +159,14 @@ public struct ChartSeries: Equatable, Sendable {
         rows.min { abs($0.t.timeIntervalSince(date)) < abs($1.t.timeIntervalSince(date)) }
     }
 
-    /// Each Probe Line's value in `row`, as the selection lists it: "230 Â°F",
-    /// with the bucket's range when it has one ("230 Â°F (220â240)").
+    /// Each Probe Line's value in `row`, as the selection lists it: "230 °F",
+    /// with the bucket's range when it has one ("230 °F (220–240)").
     public func values(in row: ChartRow, unit: TemperatureUnit) -> [(line: ProbeLine, text: String)] {
         lines.compactMap { line in
             guard let value = row[line] else { return nil }
             var text = Self.temperature(value.avg, unit: unit)
             if value.lo != value.hi {
-                text += " (\(CookText.number(value.lo))â\(CookText.number(value.hi)))"
+                text += " (\(CookText.number(value.lo))–\(CookText.number(value.hi)))"
             }
             return (line, text)
         }
@@ -174,7 +174,7 @@ public struct ChartSeries: Equatable, Sendable {
 
     /// The chart in words, for VoiceOver: the Probe Lines drawn, how many points,
     /// and each Probe Line's latest value ("Smoker, Food 1; 2 points; latest
-    /// Smoker 229.5 Â°F, Food 1 135 Â°F").
+    /// Smoker 229.5 °F, Food 1 135 °F").
     public func summary(unit: TemperatureUnit) -> String {
         let latest = lines.compactMap { line in
             rows.last { $0[line] != nil }?[line].map { "\(line.label) \(Self.temperature($0.avg, unit: unit))" }
