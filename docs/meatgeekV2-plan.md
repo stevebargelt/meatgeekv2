@@ -27,7 +27,7 @@ Data structures available:
 ```json
 {
   "temps": {
-    "smokerTemp": 225.0,
+    "grillTemp": 225.0,
     "probe1Temp": 160.0,
     "probe2Temp": 145.0,
     "probe3Temp": null,
@@ -339,7 +339,7 @@ nx dep-graph
 type TemperatureReading struct {
     DeviceID    string    `json:"deviceId"`
     Timestamp   time.Time `json:"timestamp"`
-    SmokerTemp   *float64  `json:"smokerTemp"`
+    GrillTemp   *float64  `json:"grillTemp"`
     Probe1Temp  *float64  `json:"probe1Temp"`
     Probe2Temp  *float64  `json:"probe2Temp"`
     Probe3Temp  *float64  `json:"probe3Temp"`
@@ -464,7 +464,7 @@ type DeviceStatus struct {
   "id": "meatgeek3-2025-01-26-10-30-15-123",
   "deviceId": "meatgeek3",
   "timestamp": "2025-01-26T10:30:15.123Z",
-  "smokerTemp": 225.5,
+  "grillTemp": 225.5,
   "probe1Temp": 165.2,
   "probe2Temp": 145.8,
   "probe3Temp": null,
@@ -559,7 +559,7 @@ type DeviceStatus struct {
     {
       "name": "Initial Smoke",
       "duration": 6.0,
-      "smokerTemp": 225,
+      "grillTemp": 225,
       "notes": "Heavy smoke for first 6 hours"
     },
     {
@@ -1624,7 +1624,7 @@ TemperatureReading:
   required:
     - deviceId
     - timestamp
-    - smokerTemp
+    - grillTemp
   properties:
     deviceId:
       type: string
@@ -1632,7 +1632,7 @@ TemperatureReading:
     timestamp:
       type: string
       format: date-time
-    smokerTemp:
+    grillTemp:
       type: number
       nullable: true
       example: 225.0
@@ -2023,7 +2023,7 @@ class MeatGeekMockServer {
     this.mockTemperatures = Array.from({ length: 100 }, () => ({
       deviceId: 'meatgeek3',
       timestamp: faker.date.recent(),
-      smokerTemp: faker.number.float({ min: 220, max: 250, precision: 0.1 }),
+      grillTemp: faker.number.float({ min: 220, max: 250, precision: 0.1 }),
       probe1Temp: faker.number.float({ min: 140, max: 203, precision: 0.1 }),
       probe2Temp: faker.helpers.maybe(
         () => faker.number.float({ min: 140, max: 203, precision: 0.1 }),
@@ -2996,7 +2996,7 @@ const eventHubTrigger: AzureFunction = async (context: Context, eventHubMessages
         span.setAttributes({
           'device.id': deviceMetadata.deviceId,
           'cook.id': deviceMetadata.cookId || tempData.cookId || 'none',
-          'temperature.grill': tempData.smokerTemp || 0,
+          'temperature.grill': tempData.grillTemp || 0,
           'message.enqueuedTime': eventData.enqueuedTimeUtc?.toISOString() || '',
           'eventhub.partitionKey': eventData.partitionKey || '',
         });

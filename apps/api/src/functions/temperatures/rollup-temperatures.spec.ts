@@ -115,7 +115,7 @@ describe('rollupTemperatures', () => {
     const { ctx, logs } = context();
     await rollupTemperaturesHandler(
       [
-        stored({ body: 'eyJncmlsbFRlbXAiOjk5OX0=' }), // non-JSON payload, stored as base64
+        stored({ body: 'eyJzbW9rZXJUZW1wIjo5OTl9' }), // non-JSON payload, stored as base64
         stored({ body: { smokerTemp: 999 }, hubDeviceId: 'neighbour' }), // foreign identity
         { id: 'no-device', Body: { smokerTemp: 1 } },
         null,
