@@ -46,10 +46,10 @@ CookActivityContentState:
     - temperatureUnit
   additionalProperties: false
   properties:
-    grillTemp:
+    smokerTemp:
       type: number
       format: double
-      description: The grill's latest reading, degrees F.
+      description: The Smoker Probe's latest reading, degrees F.
     probe1Temp:
       type: number
       format: double
@@ -107,7 +107,7 @@ CookActivityTargetsReached:
   description: |
     The probes that have reached their current target (the cook's
     `targetsReached`), each with the time it was reached, ISO-8601 UTC. The
-    grill is not here: the activity never shows it with a reached mark.
+    smoker is not here: the activity never shows it with a reached mark.
   additionalProperties: false
   properties:
     probe1:

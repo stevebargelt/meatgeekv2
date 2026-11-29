@@ -107,7 +107,7 @@ export function getTemperatureColor(temp: number | null, targetTemp?: number): s
     }
   }
   
-  // Default color ranges for grill temperatures
+  // Default color ranges for smoker temperatures
   if (temp < 200) {
     return '#3b82f6'; // Blue - low
   } else if (temp < 250) {

@@ -157,29 +157,29 @@ describe('live cook panel', () => {
     await waitFor(() => expect(state()).toBe('waiting'));
     expect(panel().textContent).toContain('Waiting for the first reading…');
     expect(panel().textContent).toContain('up to about 20 s');
-    expect(channel('grill')).toBe('—');
+    expect(channel('smoker')).toBe('—');
     expect(screen.getByTestId('live-reading-time').textContent).toBe('No reading yet');
     // The connection was negotiated once and backfilled once (404: no reading yet).
     await waitFor(() => expect(api.backfills()).toBe(1));
     expect(api.negotiations()).toBe(1);
     expect(hubs.latest().info.accessToken).toBe('tok-1');
 
-    push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), grillTemp: 999 });
+    push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 999 });
     expect(state()).toBe('waiting');
-    expect(channel('grill')).toBe('—');
+    expect(channel('smoker')).toBe('—');
 
-    push(hubs, { timestamp: nowIso(), grillTemp: 225.04, probe1Temp: 150, probe3Temp: 98.6 });
+    push(hubs, { timestamp: nowIso(), smokerTemp: 225.04, probe1Temp: 150, probe3Temp: 98.6 });
     expect(state()).toBe('live');
     expect(badge()).toBe('Live');
-    expect(channel('grill')).toBe('225 °F');
+    expect(channel('smoker')).toBe('225 °F');
     expect(channel('probe1')).toBe('150 °F');
     expect(channel('probe2')).toBe('—');
     expect(channel('probe3')).toBe('98.6 °F');
     expect(channel('probe4')).toBe('—');
     expect(panel().textContent).not.toContain('Waiting for the first reading');
 
-    push(hubs, { timestamp: nowIso(), grillTemp: 231 });
-    expect(channel('grill')).toBe('231 °F');
+    push(hubs, { timestamp: nowIso(), smokerTemp: 231 });
+    expect(channel('smoker')).toBe('231 °F');
     expect(channel('probe1')).toBe('150 °F');
   });
 
@@ -190,8 +190,8 @@ describe('live cook panel', () => {
     });
     await waitFor(() => expect(state()).toBe('waiting'));
     // The device answer can land after the hub starts; wait for the unit.
-    push(hubs, { timestamp: nowIso(), grillTemp: 212, probe1Temp: 32 });
-    await waitFor(() => expect(channel('grill')).toBe('100 °C'));
+    push(hubs, { timestamp: nowIso(), smokerTemp: 212, probe1Temp: 32 });
+    await waitFor(() => expect(channel('smoker')).toBe('100 °C'));
     expect(channel('probe1')).toBe('0 °C');
   });
 
@@ -253,7 +253,7 @@ describe('live cook panel', () => {
   });
 
   it('is stale with "Reconnecting…" during an automatic reconnect, then live again after a backfill', async () => {
-    const reading = { timestamp: nowIso(), grillTemp: 225 };
+    const reading = { timestamp: nowIso(), smokerTemp: 225 };
     let current: TemperatureReading | undefined;
     const { api, hubs } = await openCook({
       cook: COOK,
@@ -268,11 +268,11 @@ describe('live cook panel', () => {
     act(() => hubs.latest().reconnecting());
     expect(state()).toBe('stale');
     expect(badge()).toBe('Reconnecting…');
-    expect(channel('grill')).toBe('225 °F');
+    expect(channel('smoker')).toBe('225 °F');
 
-    current = { deviceId: BRISKET_BOX.id, timestamp: nowIso(1), grillTemp: 240 };
+    current = { deviceId: BRISKET_BOX.id, timestamp: nowIso(1), smokerTemp: 240 };
     act(() => hubs.latest().reconnected());
-    await waitFor(() => expect(channel('grill')).toBe('240 °F'));
+    await waitFor(() => expect(channel('smoker')).toBe('240 °F'));
     expect(api.backfills()).toBe(2);
     expect(state()).toBe('live');
     expect(api.negotiations()).toBe(1);
@@ -282,7 +282,7 @@ describe('live cook panel', () => {
     let current: TemperatureReading = {
       deviceId: BRISKET_BOX.id,
       timestamp: nowIso(),
-      grillTemp: 210,
+      smokerTemp: 210,
       probe2Temp: 120,
     };
     const { api, hubs, gets } = await openCook({
@@ -290,12 +290,12 @@ describe('live cook panel', () => {
       device: device(),
       current: () => jsonResponse(200, current),
     });
-    await waitFor(() => expect(channel('grill')).toBe('210 °F'));
+    await waitFor(() => expect(channel('smoker')).toBe('210 °F'));
     expect(channel('probe2')).toBe('120 °F');
     expect(state()).toBe('live');
 
-    push(hubs, { timestamp: nowIso(5_000), grillTemp: 215 });
-    current = { ...current, grillTemp: 1 };
+    push(hubs, { timestamp: nowIso(5_000), smokerTemp: 215 });
+    current = { ...current, smokerTemp: 1 };
     act(() => hubs.latest().reconnected());
     // The reconnect sent the second backfill. Wait until the panel has applied its answer.
     expect(gets(BACKFILL)).toHaveLength(2);
@@ -303,9 +303,9 @@ describe('live cook panel', () => {
     await act(async () => {
       answer = await gets(BACKFILL)[1];
     });
-    expect(answer).toMatchObject({ data: { grillTemp: 1 } });
+    expect(answer).toMatchObject({ data: { smokerTemp: 1 } });
     expect(api.backfills()).toBe(2);
-    expect(channel('grill')).toBe('215 °F');
+    expect(channel('smoker')).toBe('215 °F');
   });
 
   it('after a close negotiates again and starts a new connection', async () => {
@@ -434,16 +434,16 @@ describe('live cook panel', () => {
     await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
     await waitFor(() => expect(state()).toBe('waiting'));
 
-    push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), grillTemp: 999 });
+    push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 999 });
     expect(onReading).not.toHaveBeenCalled();
 
-    const first = makeTemperature({ timestamp: nowIso(), grillTemp: 226 });
-    const second = makeTemperature({ timestamp: nowIso(1000), grillTemp: 227 });
+    const first = makeTemperature({ timestamp: nowIso(), smokerTemp: 226 });
+    const second = makeTemperature({ timestamp: nowIso(1000), smokerTemp: 227 });
     act(() => hubs.latest().emit('temperature', first));
     act(() => hubs.latest().emit('temperature', second));
     expect(onReading.mock.calls).toEqual([[first], [second]]);
     // The backfill (GET /temperatures/current) is not a pushed message.
-    expect(channel('grill')).toBe('227 °F');
+    expect(channel('smoker')).toBe('227 °F');
   });
 
   it('unmount stops the connection and leaves no timers running', async () => {

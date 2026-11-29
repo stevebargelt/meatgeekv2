@@ -43,7 +43,7 @@ func TestClientInterface_SatisfiedByBothImplementations(t *testing.T) {
 
 func TestMockClient_RecordsMessageIDAndCorrelationProperties(t *testing.T) {
 	m := NewMockClient()
-	payload := []byte(`{"deviceId":"meatgeek3","grillTemp":225}`)
+	payload := []byte(`{"deviceId":"meatgeek3","smokerTemp":225}`)
 	props := map[string]string{
 		MessageIDPropertyName:     "abc123-deterministic",
 		CorrelationIDPropertyName: "corr-xyz",

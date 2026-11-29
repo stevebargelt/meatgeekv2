@@ -38,10 +38,10 @@ func TestEnqueuer_OutOfRangeIsNoReadingLoggedOncePerPoll(t *testing.T) {
 	ts := time.Date(2026, 11, 23, 15, 4, 6, 0, time.UTC)
 	samples := make(chan collector.Sample, 2)
 	samples <- collector.Sample{Timestamp: ts, Status: wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{
-		GrillTemp: f64(64.4), Probe1Temp: f64(66.2), Probe3Temp: f64(2409.9), Probe4Temp: f64(-50),
+		SmokerTemp: f64(64.4), Probe1Temp: f64(66.2), Probe3Temp: f64(2409.9), Probe4Temp: f64(-50),
 	}}}
 	samples <- collector.Sample{Timestamp: ts.Add(5 * time.Second), Status: wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{
-		GrillTemp: f64(64.4), Probe3Temp: f64(2409.9),
+		SmokerTemp: f64(64.4), Probe3Temp: f64(2409.9),
 	}}}
 	close(samples)
 	runEnqueuer(context.Background(), samples, sess, q, "meatgeek3", noop.NewTracerProvider().Tracer("t"))

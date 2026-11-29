@@ -12,7 +12,7 @@ import (
 // MarshalJSON); internal/rtd decides what is a reading (HAR-151). 0 is a real
 // 0 °F reading, not "unplugged".
 type Temps struct {
-	GrillTemp  float64 `json:"grillTemp"`
+	SmokerTemp float64 `json:"smokerTemp"`
 	Probe1Temp float64 `json:"probe1Temp"`
 	Probe2Temp float64 `json:"probe2Temp"`
 	Probe3Temp float64 `json:"probe3Temp"`
@@ -37,7 +37,7 @@ type Status struct {
 func (t Temps) MarshalJSON() ([]byte, error) {
 	type Alias Temps
 	temp := struct {
-		GrillTemp  interface{} `json:"grillTemp"`
+		SmokerTemp interface{} `json:"smokerTemp"`
 		Probe1Temp interface{} `json:"probe1Temp"`
 		Probe2Temp interface{} `json:"probe2Temp"`
 		Probe3Temp interface{} `json:"probe3Temp"`
@@ -47,7 +47,7 @@ func (t Temps) MarshalJSON() ([]byte, error) {
 		Alias: Alias(t),
 	}
 
-	temp.GrillTemp = handleNaN(t.GrillTemp)
+	temp.SmokerTemp = handleNaN(t.SmokerTemp)
 	temp.Probe1Temp = handleNaN(t.Probe1Temp)
 	temp.Probe2Temp = handleNaN(t.Probe2Temp)
 	temp.Probe3Temp = handleNaN(t.Probe3Temp)

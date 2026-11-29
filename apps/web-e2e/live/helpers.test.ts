@@ -12,8 +12,8 @@ import {
   REQUIRED_VARIABLES,
   checkDeployedSha,
   claimCodeResult,
-  distinctiveGrillF,
-  grillText,
+  distinctiveSmokerF,
+  smokerText,
   isAncestorCommit,
   livePanelConnection,
   livePanelGaveUp,
@@ -577,16 +577,16 @@ describe('waitForBuild', () => {
 });
 
 describe('the pushed reading', () => {
-  it('picks a grill value from 300.0 to 399.9 with one decimal', () => {
-    expect(distinctiveGrillF(1_763_600_000_123)).toBe(312.3);
-    expect(distinctiveGrillF(0)).toBe(300);
-    expect(distinctiveGrillF(999)).toBe(399.9);
+  it('picks a smoker value from 300.0 to 399.9 with one decimal', () => {
+    expect(distinctiveSmokerF(1_763_600_000_123)).toBe(312.3);
+    expect(distinctiveSmokerF(0)).toBe(300);
+    expect(distinctiveSmokerF(999)).toBe(399.9);
   });
 
   it('shows it as the web app does', () => {
-    expect(grillText(312.3, 'fahrenheit')).toBe('312.3 °F');
-    expect(grillText(300, undefined)).toBe('300 °F');
-    expect(grillText(312.3, 'celsius')).toBe('155.7 °C');
+    expect(smokerText(312.3, 'fahrenheit')).toBe('312.3 °F');
+    expect(smokerText(300, undefined)).toBe('300 °F');
+    expect(smokerText(312.3, 'celsius')).toBe('155.7 °C');
   });
 });
 

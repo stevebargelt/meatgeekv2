@@ -43,7 +43,7 @@ public struct ChartSeries: Equatable, Sendable {
 
     public let rows: [ChartRow]
     /// Channels with a value in at least one row, in `LiveChannel` order
-    /// (`CHART_CHANNELS`: Grill, Probe 1–4).
+    /// (`CHART_CHANNELS`: Smoker, Probe 1–4).
     public let channels: [LiveChannel]
 
     public init(rows: [ChartRow], channels: [LiveChannel]) {
@@ -94,7 +94,7 @@ public struct ChartSeries: Equatable, Sendable {
 
     static func value(of channel: LiveChannel, in point: Components.Schemas.CookChartPoint) -> Components.Schemas.CookChartChannel? {
         switch channel {
-        case .grill: point.grill
+        case .smoker: point.smoker
         case .probe1: point.probe1
         case .probe2: point.probe2
         case .probe3: point.probe3
@@ -104,7 +104,7 @@ public struct ChartSeries: Equatable, Sendable {
 
     static func value(of channel: LiveChannel, in message: TemperatureMessage) -> Double? {
         switch channel {
-        case .grill: message.grillTemp
+        case .smoker: message.smokerTemp
         case .probe1: message.probe1Temp
         case .probe2: message.probe2Temp
         case .probe3: message.probe3Temp
@@ -168,8 +168,8 @@ public struct ChartSeries: Equatable, Sendable {
     }
 
     /// The chart in words, for VoiceOver: the channels drawn, how many points,
-    /// and each channel's latest value ("Grill, Probe 1; 2 points; latest
-    /// Grill 229.5 °F, Probe 1 135 °F").
+    /// and each channel's latest value ("Smoker, Probe 1; 2 points; latest
+    /// Smoker 229.5 °F, Probe 1 135 °F").
     public func summary(unit: TemperatureUnit) -> String {
         let latest = channels.compactMap { channel in
             rows.last { $0[channel] != nil }?[channel].map { "\(channel.label) \(Self.temperature($0.avg, unit: unit))" }

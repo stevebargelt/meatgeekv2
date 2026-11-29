@@ -20,7 +20,7 @@ import {
   type RollupTemperaturesDeps,
 } from './rollup-temperatures';
 
-const DEVICE = 'grill-1';
+const DEVICE = 'smoker-1';
 
 /** A stored `temperatures` document as IoT Hub's routing endpoint writes it. */
 function stored(options: {
@@ -73,20 +73,20 @@ describe('rollupTemperatures', () => {
   it('one batch touching two hours makes exactly two writes, one per document', async () => {
     const { fake, deps } = setup();
     const batch = [
-      stored({ body: { timestamp: '2026-11-20T10:58:00.000Z', grillTemp: 225 } }),
-      stored({ body: { timestamp: '2026-11-20T10:59:59.000Z', grillTemp: 226 } }),
-      stored({ body: { timestamp: '2026-11-20T11:00:00.000Z', grillTemp: 227 } }),
-      stored({ body: { timestamp: '2026-11-20T11:00:05.000Z', grillTemp: 228 } }),
+      stored({ body: { timestamp: '2026-11-20T10:58:00.000Z', smokerTemp: 225 } }),
+      stored({ body: { timestamp: '2026-11-20T10:59:59.000Z', smokerTemp: 226 } }),
+      stored({ body: { timestamp: '2026-11-20T11:00:00.000Z', smokerTemp: 227 } }),
+      stored({ body: { timestamp: '2026-11-20T11:00:05.000Z', smokerTemp: 228 } }),
     ];
 
     await rollupTemperaturesHandler(batch, context().ctx, deps);
 
     expect(fake.writes()).toEqual([
-      { op: 'create', id: 'grill-1:2026-11-20T10' },
-      { op: 'create', id: 'grill-1:2026-11-20T11' },
+      { op: 'create', id: 'smoker-1:2026-11-20T10' },
+      { op: 'create', id: 'smoker-1:2026-11-20T11' },
     ]);
-    expect(fake.get(DEVICE, 'grill-1:2026-11-20T11')?.['slots']).toEqual({
-      '0': { grill: { n: 2, min: 227, max: 228, sum: 455 } },
+    expect(fake.get(DEVICE, 'smoker-1:2026-11-20T11')?.['slots']).toEqual({
+      '0': { smoker: { n: 2, min: 227, max: 228, sum: 455 } },
     });
   });
 
@@ -95,17 +95,17 @@ describe('rollupTemperatures', () => {
     await rollupTemperaturesHandler(
       [
         // Body.deviceId is ignored; the reading belongs to the hub identity.
-        stored({ body: { deviceId: 'spoofed', timestamp: '2026-11-20T10:01:00Z', grillTemp: 1 } }),
+        stored({ body: { deviceId: 'spoofed', timestamp: '2026-11-20T10:01:00Z', smokerTemp: 1 } }),
         // No Body.timestamp: the enqueued time places it.
-        stored({ body: { grillTemp: 2 }, enqueuedTime: '2026-11-20T10:02:30.000Z' }),
+        stored({ body: { smokerTemp: 2 }, enqueuedTime: '2026-11-20T10:02:30.000Z' }),
       ],
       context().ctx,
       deps
     );
 
-    expect(fake.get(DEVICE, 'grill-1:2026-11-20T10')?.['slots']).toEqual({
-      '1': { grill: { n: 1, min: 1, max: 1, sum: 1 } },
-      '2': { grill: { n: 1, min: 2, max: 2, sum: 2 } },
+    expect(fake.get(DEVICE, 'smoker-1:2026-11-20T10')?.['slots']).toEqual({
+      '1': { smoker: { n: 1, min: 1, max: 1, sum: 1 } },
+      '2': { smoker: { n: 1, min: 2, max: 2, sum: 2 } },
     });
     expect(fake.get('spoofed', 'spoofed:2026-11-20T10')).toBeUndefined();
   });
@@ -116,18 +116,18 @@ describe('rollupTemperatures', () => {
     await rollupTemperaturesHandler(
       [
         stored({ body: 'eyJncmlsbFRlbXAiOjk5OX0=' }), // non-JSON payload, stored as base64
-        stored({ body: { grillTemp: 999 }, hubDeviceId: 'neighbour' }), // foreign identity
-        { id: 'no-device', Body: { grillTemp: 1 } },
+        stored({ body: { smokerTemp: 999 }, hubDeviceId: 'neighbour' }), // foreign identity
+        { id: 'no-device', Body: { smokerTemp: 1 } },
         null,
-        stored({ body: { timestamp: '2026-11-20T10:01:00Z', grillTemp: 225 } }),
+        stored({ body: { timestamp: '2026-11-20T10:01:00Z', smokerTemp: 225 } }),
       ],
       ctx,
       deps
     );
 
     expect(fake.writes()).toHaveLength(1);
-    expect(fake.get(DEVICE, 'grill-1:2026-11-20T10')?.['slots']).toEqual({
-      '1': { grill: { n: 1, min: 225, max: 225, sum: 225 } },
+    expect(fake.get(DEVICE, 'smoker-1:2026-11-20T10')?.['slots']).toEqual({
+      '1': { smoker: { n: 1, min: 225, max: 225, sum: 225 } },
     });
     expect(logs.join('\n')).toContain(
       `rollupTemperatures documents=5 readings=1 skipped=4 buckets=1 requestCharge=${
@@ -146,14 +146,14 @@ describe('rollupTemperatures', () => {
   it('throws when a bucket cannot be written, so the lease does not checkpoint', async () => {
     const { fake, deps } = setup();
     fake.seed({
-      id: 'grill-1:2026-11-20T10',
+      id: 'smoker-1:2026-11-20T10',
       deviceId: DEVICE,
       hourStart: '2026-11-20T10:00:00.000Z',
       slots: {},
     });
     fake.beforeWrite(() =>
       fake.seed({
-        id: 'grill-1:2026-11-20T10',
+        id: 'smoker-1:2026-11-20T10',
         deviceId: DEVICE,
         hourStart: '2026-11-20T10:00:00.000Z',
         slots: {},
@@ -163,7 +163,7 @@ describe('rollupTemperatures', () => {
 
     await expect(
       rollupTemperaturesHandler(
-        [stored({ body: { timestamp: '2026-11-20T10:01:00Z', grillTemp: 225 } })],
+        [stored({ body: { timestamp: '2026-11-20T10:01:00Z', smokerTemp: 225 } })],
         ctx,
         deps
       )
@@ -184,7 +184,7 @@ describe('rollupTemperatures', () => {
 
     await expect(
       rollupTemperaturesHandler(
-        [stored({ body: { timestamp: '2026-11-20T10:01:00Z', grillTemp: 225 } })],
+        [stored({ body: { timestamp: '2026-11-20T10:01:00Z', smokerTemp: 225 } })],
         ctx,
         deps
       )
@@ -199,8 +199,8 @@ describe('rollupTemperatures', () => {
     deps.now = () => clock;
     const fold = rollupTemperaturesHandler(
       [
-        stored({ body: { timestamp: '2026-11-20T10:01:00Z', grillTemp: 225 } }),
-        stored({ body: { timestamp: '2026-11-20T11:01:00Z', grillTemp: 225 } }),
+        stored({ body: { timestamp: '2026-11-20T10:01:00Z', smokerTemp: 225 } }),
+        stored({ body: { timestamp: '2026-11-20T11:01:00Z', smokerTemp: 225 } }),
       ],
       context().ctx,
       deps

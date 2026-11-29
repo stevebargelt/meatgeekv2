@@ -26,7 +26,7 @@ const STRANGER = 'tid-1:oid-stranger';
 
 function device(overrides: Partial<Device> = {}): Device {
   return {
-    id: 'grill-1',
+    id: 'smoker-1',
     userId: OWNER,
     name: 'Backyard Smoker',
     model: 'MeatGeek V1',
@@ -70,7 +70,7 @@ describe('toDevice', () => {
 });
 
 describe('DEVICE_ID_PATTERN', () => {
-  it.each(['meatgeek3', 'a', 'grill_1.local:2-b', 'x'.repeat(128)])('accepts %s', id => {
+  it.each(['meatgeek3', 'a', 'smoker_1.local:2-b', 'x'.repeat(128)])('accepts %s', id => {
     expect(DEVICE_ID_PATTERN.test(id)).toBe(true);
   });
   it.each(['', 'x'.repeat(129), 'a/b', 'a?b', 'a#b', 'a\\b', 'a b'])('rejects %p', id => {
@@ -117,10 +117,10 @@ describe('DevicesRepository.getDeviceOwnership', () => {
     const { fake, repository } = setup();
     fake.seed(device());
 
-    const ownership = await repository.getDeviceOwnership(OWNER, 'grill-1');
+    const ownership = await repository.getDeviceOwnership(OWNER, 'smoker-1');
 
     expect(ownership).toEqual({ status: 'owned', device: device(), requestCharge: READ_CHARGE });
-    expect(fake.calls).toEqual([{ operation: 'read', id: 'grill-1', partitionKey: 'grill-1' }]);
+    expect(fake.calls).toEqual([{ operation: 'read', id: 'smoker-1', partitionKey: 'smoker-1' }]);
     if (ownership.status === 'owned') {
       expect(systemKeys(ownership.device)).toEqual([]);
     }
@@ -130,7 +130,7 @@ describe('DevicesRepository.getDeviceOwnership', () => {
     const { fake, repository } = setup();
     fake.seed(device({ userId: STRANGER }));
 
-    const ownership = await repository.getDeviceOwnership(OWNER, 'grill-1');
+    const ownership = await repository.getDeviceOwnership(OWNER, 'smoker-1');
 
     expect(ownership).toEqual({ status: 'foreign', requestCharge: READ_CHARGE });
   });
@@ -155,7 +155,7 @@ describe('DevicesRepository.getDeviceOwnership', () => {
   it('propagates a Cosmos failure other than 404', async () => {
     const { fake, repository } = setup();
     fake.failNext('read', 503);
-    await expect(repository.getDeviceOwnership(OWNER, 'grill-1')).rejects.toMatchObject({
+    await expect(repository.getDeviceOwnership(OWNER, 'smoker-1')).rejects.toMatchObject({
       statusCode: 503,
     });
   });
@@ -166,11 +166,11 @@ describe('DevicesRepository.getDeviceOwner (HAR-81)', () => {
     const { fake, repository } = setup();
     fake.seed(device({ userId: STRANGER }));
 
-    expect(await repository.getDeviceOwner('grill-1')).toEqual({
+    expect(await repository.getDeviceOwner('smoker-1')).toEqual({
       userId: STRANGER,
       requestCharge: READ_CHARGE,
     });
-    expect(fake.calls).toEqual([{ operation: 'read', id: 'grill-1', partitionKey: 'grill-1' }]);
+    expect(fake.calls).toEqual([{ operation: 'read', id: 'smoker-1', partitionKey: 'smoker-1' }]);
   });
 
   it('is undefined when there is no such device', async () => {
@@ -190,7 +190,7 @@ describe('DevicesRepository.getDeviceOwner (HAR-81)', () => {
   it('propagates a Cosmos failure other than 404', async () => {
     const { fake, repository } = setup();
     fake.failNext('read', 503);
-    await expect(repository.getDeviceOwner('grill-1')).rejects.toMatchObject({ statusCode: 503 });
+    await expect(repository.getDeviceOwner('smoker-1')).rejects.toMatchObject({ statusCode: 503 });
   });
 });
 
@@ -229,7 +229,7 @@ describe('DevicesRepository.claimDevice (HAR-130)', () => {
       requestCharge: QUERY_CHARGE + WRITE_CHARGE,
     });
     expect(fake.calls.map(call => call.operation)).toEqual(['query', 'create']);
-    expect(fake.stored('grill-1')?.['claimedAt']).toBe('2026-11-22T12:00:00.000Z');
+    expect(fake.stored('smoker-1')?.['claimedAt']).toBe('2026-11-22T12:00:00.000Z');
   });
 
   it('allows the same name under a different owner', async () => {
@@ -254,7 +254,7 @@ describe('DevicesRepository.claimDevice (HAR-130)', () => {
 
   it('is nameConflict when another of the owner’s devices has the name, without a create', async () => {
     const { fake, repository } = setup();
-    fake.seed(device({ id: 'grill-2' }));
+    fake.seed(device({ id: 'smoker-2' }));
 
     const result = await repository.claimDevice(claimed());
 
@@ -273,7 +273,7 @@ describe('DevicesRepository.claimDevice (HAR-130)', () => {
       requestCharge: QUERY_CHARGE + WRITE_CHARGE + READ_CHARGE,
     });
     expect(fake.calls.map(call => call.operation)).toEqual(['query', 'create', 'read']);
-    expect(fake.stored('grill-1')?.['userId']).toBe(STRANGER);
+    expect(fake.stored('smoker-1')?.['userId']).toBe(STRANGER);
   });
 
   it('is ownedByCaller when the caller’s own concurrent claim created it between the list and the create', async () => {
@@ -341,9 +341,9 @@ describe('DevicesRepository.updateDevice', () => {
       legacyField: 'kept',
     };
     fake.seed(legacy);
-    const etag = fake.stored('grill-1')?.['_etag'];
+    const etag = fake.stored('smoker-1')?.['_etag'];
 
-    const result = await repository.updateDevice(OWNER, 'grill-1', {
+    const result = await repository.updateDevice(OWNER, 'smoker-1', {
       location: 'Garage',
       configuration: { pollingInterval: 5 },
     });
@@ -355,18 +355,18 @@ describe('DevicesRepository.updateDevice', () => {
     expect(systemKeys(result.device)).toEqual([]);
     expect(result.requestCharge).toBe(READ_CHARGE + WRITE_CHARGE);
     expect(fake.calls.find(c => c.operation === 'replace')).toMatchObject({
-      id: 'grill-1',
-      partitionKey: 'grill-1',
+      id: 'smoker-1',
+      partitionKey: 'smoker-1',
       ifMatch: etag,
     });
-    expect(fake.stored('grill-1')?.['legacyField']).toBe('kept');
+    expect(fake.stored('smoker-1')?.['legacyField']).toBe('kept');
   });
 
   it('is notFound for a foreign device and writes nothing', async () => {
     const { fake, repository } = setup();
     fake.seed(device({ userId: STRANGER }));
 
-    const result = await repository.updateDevice(OWNER, 'grill-1', { location: 'Mine now' });
+    const result = await repository.updateDevice(OWNER, 'smoker-1', { location: 'Mine now' });
 
     expect(result).toEqual({ outcome: 'notFound', requestCharge: READ_CHARGE });
     expect(fake.calls.map(c => c.operation)).toEqual(['read']);
@@ -382,7 +382,7 @@ describe('DevicesRepository.updateDevice', () => {
     fake.seed(device());
     fake.beforeReplace = id => fake.touch(id);
 
-    const result = await repository.updateDevice(OWNER, 'grill-1', { location: 'Late' });
+    const result = await repository.updateDevice(OWNER, 'smoker-1', { location: 'Late' });
 
     expect(result).toEqual({
       outcome: 'concurrentUpdate',
@@ -393,9 +393,9 @@ describe('DevicesRepository.updateDevice', () => {
   it('is nameConflict when renaming onto another of the owner’s devices', async () => {
     const { fake, repository } = setup();
     fake.seed(device());
-    fake.seed(device({ id: 'grill-2', name: 'Patio' }));
+    fake.seed(device({ id: 'smoker-2', name: 'Patio' }));
 
-    const result = await repository.updateDevice(OWNER, 'grill-1', { name: 'Patio' });
+    const result = await repository.updateDevice(OWNER, 'smoker-1', { name: 'Patio' });
 
     expect(result).toEqual({ outcome: 'nameConflict', requestCharge: READ_CHARGE + QUERY_CHARGE });
   });
@@ -404,7 +404,7 @@ describe('DevicesRepository.updateDevice', () => {
     const { fake, repository } = setup();
     fake.seed(device());
 
-    const result = await repository.updateDevice(OWNER, 'grill-1', { name: 'Backyard Smoker' });
+    const result = await repository.updateDevice(OWNER, 'smoker-1', { name: 'Backyard Smoker' });
 
     expect(result.outcome).toBe('updated');
     expect(fake.calls.map(c => c.operation)).toEqual(['read', 'replace']);
@@ -416,25 +416,25 @@ describe('DevicesRepository.deleteDevice (HAR-85)', () => {
     const { fake, repository } = setup();
     fake.seed(device());
 
-    const result = await repository.deleteDevice(OWNER, 'grill-1');
+    const result = await repository.deleteDevice(OWNER, 'smoker-1');
 
     expect(result).toEqual({ outcome: 'deleted', requestCharge: READ_CHARGE + DELETE_CHARGE });
     expect(fake.calls).toEqual([
-      { operation: 'read', id: 'grill-1', partitionKey: 'grill-1' },
-      { operation: 'delete', id: 'grill-1', partitionKey: 'grill-1' },
+      { operation: 'read', id: 'smoker-1', partitionKey: 'smoker-1' },
+      { operation: 'delete', id: 'smoker-1', partitionKey: 'smoker-1' },
     ]);
-    expect(fake.stored('grill-1')).toBeUndefined();
+    expect(fake.stored('smoker-1')).toBeUndefined();
   });
 
   it('is foreign for someone else’s device and deletes nothing', async () => {
     const { fake, repository } = setup();
     fake.seed(device({ userId: STRANGER }));
 
-    const result = await repository.deleteDevice(OWNER, 'grill-1');
+    const result = await repository.deleteDevice(OWNER, 'smoker-1');
 
     expect(result).toEqual({ outcome: 'foreign', requestCharge: READ_CHARGE });
     expect(fake.calls.map(c => c.operation)).toEqual(['read']);
-    expect(fake.stored('grill-1')).toBeDefined();
+    expect(fake.stored('smoker-1')).toBeDefined();
   });
 
   it('is notFound for an unknown device, without a delete', async () => {
@@ -462,7 +462,7 @@ describe('DevicesRepository.deleteDevice (HAR-85)', () => {
     fake.seed(device());
     fake.beforeDelete = id => fake.remove(id);
 
-    expect(await repository.deleteDevice(OWNER, 'grill-1')).toEqual({
+    expect(await repository.deleteDevice(OWNER, 'smoker-1')).toEqual({
       outcome: 'notFound',
       requestCharge: READ_CHARGE + DELETE_CHARGE,
     });
@@ -473,7 +473,7 @@ describe('DevicesRepository.deleteDevice (HAR-85)', () => {
     fake.seed(device());
     fake.failNext('delete', 503);
 
-    const error = await repository.deleteDevice(OWNER, 'grill-1').catch((e: unknown) => e);
+    const error = await repository.deleteDevice(OWNER, 'smoker-1').catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(DevicesStoreError);
     expect(error).toMatchObject({
@@ -481,6 +481,6 @@ describe('DevicesRepository.deleteDevice (HAR-85)', () => {
       requestCharge: READ_CHARGE + DELETE_CHARGE,
       message: 'devices store operation failed',
     });
-    expect(fake.stored('grill-1')).toBeDefined();
+    expect(fake.stored('smoker-1')).toBeDefined();
   });
 });

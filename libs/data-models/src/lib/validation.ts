@@ -147,10 +147,10 @@ export class DataValidator {
     const errors: string[] = [];
     const warnings: string[] = [];
 
-    // Validate grill temperature
+    // Validate smoker target
     if (targetTemps.grill !== undefined) {
       if (targetTemps.grill < 150 || targetTemps.grill > 500) {
-        errors.push('Grill temperature must be between 150°F and 500°F');
+        errors.push('Smoker temperature must be between 150°F and 500°F');
       }
     }
 
@@ -172,7 +172,7 @@ export class DataValidator {
     // Validate logical relationships
     if (targetTemps.grill && targetTemps.probe1) {
       if (targetTemps.probe1 > targetTemps.grill + 50) {
-        warnings.push('Meat target temperature is significantly higher than grill temperature');
+        warnings.push('Meat target temperature is significantly higher than smoker temperature');
       }
     }
 

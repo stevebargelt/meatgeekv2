@@ -112,7 +112,7 @@ function storedUser(overrides: Record<string, unknown> = {}) {
 
 function device(overrides: Partial<Device> = {}): Device {
   return {
-    id: 'grill-1',
+    id: 'smoker-1',
     userId: USER_ID,
     name: 'Backyard Smoker',
     model: 'MeatGeek V1',
@@ -243,7 +243,7 @@ describe('HAR-27 /users/me — shared contract', () => {
       const { users, devices, deps, listDevicesByOwner } = setup();
       users.seed(storedUser({ unmodelled: 'kept out of responses' }));
       devices.seed(device());
-      devices.seed(device({ id: 'grill-2', name: 'Patio' }));
+      devices.seed(device({ id: 'smoker-2', name: 'Patio' }));
       devices.seed(device({ id: 'theirs', userId: OTHER_USER_ID, name: 'Theirs' }));
       const { ctx } = context();
 
@@ -255,7 +255,7 @@ describe('HAR-27 /users/me — shared contract', () => {
       expect(Object.keys(user).sort()).toEqual(
         ['createdAt', 'devices', 'email', 'id', 'name', 'preferences'].sort()
       );
-      expect(user.devices).toEqual(['grill-1', 'grill-2']);
+      expect(user.devices).toEqual(['smoker-1', 'smoker-2']);
       expect(listDevicesByOwner).toHaveBeenCalledWith(USER_ID);
       expect(devices.calls.filter(c => c.operation === 'query')[0].parameters).toEqual([
         { name: '@userId', value: USER_ID },
@@ -281,7 +281,7 @@ describe('GET /users/me', () => {
       email: EMAIL,
       preferences: DEFAULT_USER_PREFERENCES,
       createdAt: CREATED_AT,
-      devices: ['grill-1'],
+      devices: ['smoker-1'],
     });
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(String(READ_CHARGE + QUERY_CHARGE));
     expect(users.calls).toEqual([{ operation: 'read', id: USER_ID, partitionKey: USER_ID }]);
@@ -367,7 +367,7 @@ describe('PUT /users/me', () => {
         display: { ...DEFAULT_USER_PREFERENCES.display, theme: 'dark' },
       },
       createdAt: NOW,
-      devices: ['grill-1'],
+      devices: ['smoker-1'],
     });
     expect(users.stored(USER_ID)!['createdAt']).toBe(NOW);
     expect(users.calls.map(c => c.operation)).toEqual(['read', 'create']);
@@ -543,7 +543,7 @@ describe('PUT /users/me', () => {
       ['body id (another user)', { body: { ...VALID_PUT, id: OTHER_USER_ID } }],
       ['body userId (another user)', { body: { ...VALID_PUT, userId: OTHER_USER_ID } }],
       ['body id equal to the caller', { body: { ...VALID_PUT, id: USER_ID } }],
-      ['an unknown field', { body: { ...VALID_PUT, devices: ['grill-1'] } }],
+      ['an unknown field', { body: { ...VALID_PUT, devices: ['smoker-1'] } }],
       ['createdAt', { body: { ...VALID_PUT, createdAt: CREATED_AT } }],
       ['a missing name', { body: { email: EMAIL } }],
       ['a non-string name', { body: { ...VALID_PUT, name: 42 } }],

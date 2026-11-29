@@ -125,7 +125,7 @@ public final class StartCookModel {
     }
 }
 
-/// Changing a running cook's targets (#240): the grill and four probes,
+/// Changing a running cook's targets (#240): the smoker and four probes,
 /// filled from the cook, checked as the start form checks them, then
 /// `PUT /cooks/{cookId}/targets`. The fields are the cook's whole set of
 /// targets: a blank one clears that target. The server re-arms a changed

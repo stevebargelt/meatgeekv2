@@ -210,13 +210,13 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
       routed({
         partitionDeviceId: deviceId,
         enqueuedTime: '2026-08-14T16:00:00.120Z',
-        body: { deviceId, timestamp: '2026-08-14T16:00:00.000Z', grillTemp: 210 },
+        body: { deviceId, timestamp: '2026-08-14T16:00:00.000Z', smokerTemp: 210 },
       }),
       // Two readings within the same second; the later one is the newest valid.
       routed({
         partitionDeviceId: deviceId,
         enqueuedTime: '2026-08-14T16:00:10.100Z',
-        body: { deviceId, timestamp: '2026-08-14T16:00:10.050Z', grillTemp: 220 },
+        body: { deviceId, timestamp: '2026-08-14T16:00:10.050Z', smokerTemp: 220 },
       }),
       routed({
         partitionDeviceId: deviceId,
@@ -227,7 +227,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
           deviceId: 'spoofed-device',
           timestamp: '2026-08-14T16:00:10.850Z',
           cookId: 'cook-emu',
-          grillTemp: 225.5,
+          smokerTemp: 225.5,
           probe1Temp: 160.25,
           probe2Temp: 'n/a',
         },
@@ -237,7 +237,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
         partitionDeviceId: deviceId,
         hubDeviceId: neighbour,
         enqueuedTime: '2026-08-14T16:00:20.000Z',
-        body: { deviceId, timestamp: '2026-08-14T16:00:20.000Z', grillTemp: 999 },
+        body: { deviceId, timestamp: '2026-08-14T16:00:20.000Z', smokerTemp: 999 },
       }),
       // Newest, but its body is not a JSON object: skipped.
       routed({
@@ -249,7 +249,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
       routed({
         partitionDeviceId: neighbour,
         enqueuedTime: '2026-08-14T17:00:00.000Z',
-        body: { deviceId: neighbour, timestamp: '2026-08-14T17:00:00.000Z', grillTemp: 300 },
+        body: { deviceId: neighbour, timestamp: '2026-08-14T17:00:00.000Z', smokerTemp: 300 },
       }),
     ];
     for (const document of documents) {
@@ -280,7 +280,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
       deviceId,
       timestamp: '2026-08-14T16:00:10.850Z',
       cookId: 'cook-emu',
-      grillTemp: 225.5,
+      smokerTemp: 225.5,
       probe1Temp: 160.25,
     });
     expect(systemKeys(latest.reading)).toEqual([]);
@@ -290,7 +290,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
     expectPositiveCharge(latest.requestCharge);
 
     const other = await repository.getLatestReading(neighbour);
-    expect(other.status === 'found' && other.reading.grillTemp).toBe(300);
+    expect(other.status === 'found' && other.reading.smokerTemp).toBe(300);
   });
 
   it('is none, with a real request charge, for a device with no documents or none that map', async () => {
@@ -322,12 +322,12 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
       routed({
         partitionDeviceId: deviceId,
         enqueuedTime: '2026-08-14T16:00:04.999Z',
-        body: { deviceId, timestamp: '2026-08-14T16:00:04.999Z', grillTemp: 999 },
+        body: { deviceId, timestamp: '2026-08-14T16:00:04.999Z', smokerTemp: 999 },
       }),
       routed({
         partitionDeviceId: deviceId,
         enqueuedTime: claimedAt,
-        body: { deviceId, timestamp: claimedAt, grillTemp: 225 },
+        body: { deviceId, timestamp: claimedAt, smokerTemp: 225 },
       }),
       ...Array.from({ length: 9 }, (_, i) =>
         routed({
@@ -345,7 +345,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
     expect(bounded.status === 'found' && bounded.reading).toEqual({
       deviceId,
       timestamp: claimedAt,
-      grillTemp: 225,
+      smokerTemp: 225,
     });
     expectPositiveCharge(bounded.requestCharge);
 
@@ -372,7 +372,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
               // A Body.deviceId naming another device is ignored.
               deviceId: seconds === 10 ? 'spoofed-device' : deviceId,
               timestamp: at(seconds),
-              grillTemp: 200 + seconds,
+              smokerTemp: 200 + seconds,
               ...(seconds % 20 === 0 ? { cookId: 'cook-a' } : {}),
             },
           })
@@ -381,14 +381,14 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
         routed({
           partitionDeviceId: deviceId,
           enqueuedTime: at(25),
-          body: { deviceId, timestamp: at(25), grillTemp: 225, cookId: 'cook-ab' },
+          body: { deviceId, timestamp: at(25), smokerTemp: 225, cookId: 'cook-ab' },
         }),
         // Excluded: a foreign hub identity in this partition.
         routed({
           partitionDeviceId: deviceId,
           hubDeviceId: neighbour,
           enqueuedTime: at(15),
-          body: { deviceId, timestamp: at(15), grillTemp: 999, cookId: 'cook-a' },
+          body: { deviceId, timestamp: at(15), smokerTemp: 999, cookId: 'cook-a' },
         }),
         // Excluded: a non-object Body.
         routed({
@@ -401,7 +401,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
           routed({
             partitionDeviceId: neighbour,
             enqueuedTime: at(seconds),
-            body: { deviceId: neighbour, timestamp: at(seconds), grillTemp: 300, cookId: 'cook-a' },
+            body: { deviceId: neighbour, timestamp: at(seconds), smokerTemp: 300, cookId: 'cook-a' },
           })
         ),
       ];
@@ -428,7 +428,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
             expect(reading).not.toHaveProperty(key);
           }
         }
-        pages.push(page.readings.map(reading => reading.grillTemp as number));
+        pages.push(page.readings.map(reading => reading.smokerTemp as number));
         continuationToken = page.continuationToken;
       } while (continuationToken !== undefined);
       return { temps: pages.flat(), pages };
@@ -473,7 +473,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
     it('never reads the other partition', async () => {
       const other = { deviceId: neighbour };
       const page = await repository.getReadingsPage(other, { limit: 100 });
-      expect(page.readings.map(reading => reading.grillTemp)).toEqual([300, 300, 300]);
+      expect(page.readings.map(reading => reading.smokerTemp)).toEqual([300, 300, 300]);
       expect(page.readings.every(reading => reading.deviceId === neighbour)).toBe(true);
     });
 

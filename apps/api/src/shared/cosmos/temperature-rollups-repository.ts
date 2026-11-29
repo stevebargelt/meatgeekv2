@@ -22,7 +22,7 @@ import { getCosmosAdapter } from './cosmos-adapter';
  *     deviceId: "<deviceId>",                // the partition key
  *     hourStart: "2026-11-20T10:00:00.000Z", // ISO, UTC, millisecond form
  *     slots: {                               // keyed by minute "0".."59"
- *       "15": { grill: {n, min, max, sum}, probe1: {...}, ... },
+ *       "15": { smoker: {n, min, max, sum}, probe1: {...}, ... },
  *     }
  *   }
  *
@@ -41,12 +41,12 @@ import { getCosmosAdapter } from './cosmos-adapter';
  */
 
 /** The chart channels, in response order. */
-export const ROLLUP_CHANNELS = ['grill', 'probe1', 'probe2', 'probe3', 'probe4'] as const;
+export const ROLLUP_CHANNELS = ['smoker', 'probe1', 'probe2', 'probe3', 'probe4'] as const;
 export type RollupChannel = (typeof ROLLUP_CHANNELS)[number];
 
 /** The reading field each channel is folded from. */
 const CHANNEL_FIELD: Record<RollupChannel, keyof TemperatureReading> = {
-  grill: 'grillTemp',
+  smoker: 'smokerTemp',
   probe1: 'probe1Temp',
   probe2: 'probe2Temp',
   probe3: 'probe3Temp',

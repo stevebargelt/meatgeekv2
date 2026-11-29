@@ -225,7 +225,7 @@ export function makeTemperature(overrides: Partial<TemperatureMessage> = {}): Te
     deviceId: BRISKET_BOX.id,
     timestamp: '2026-11-20T15:00:00.000Z',
     enqueuedTimeUtc: '2026-11-20T15:00:00.500Z',
-    grillTemp: 225,
+    smokerTemp: 225,
     probe1Temp: 150,
     ...overrides,
   };

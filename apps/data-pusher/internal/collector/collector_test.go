@@ -52,7 +52,7 @@ func TestDecodeGobotStatus_UnwrapsResultStringIntoV1Status(t *testing.T) {
 		ID:       "evt-1",
 		SmokerID: "meatgeek3",
 		Temps: wire.V1Temps{
-			GrillTemp:  temp,
+			SmokerTemp: temp,
 			Probe1Temp: float64Ptr(150.0),
 		},
 	}
@@ -65,8 +65,8 @@ func TestDecodeGobotStatus_UnwrapsResultStringIntoV1Status(t *testing.T) {
 	if got.SmokerID != "meatgeek3" {
 		t.Errorf("SmokerID: got %q, want %q", got.SmokerID, "meatgeek3")
 	}
-	if got.Temps.GrillTemp == nil || *got.Temps.GrillTemp != 225.5 {
-		t.Errorf("GrillTemp: got %v, want 225.5", got.Temps.GrillTemp)
+	if got.Temps.SmokerTemp == nil || *got.Temps.SmokerTemp != 225.5 {
+		t.Errorf("SmokerTemp: got %v, want 225.5", got.Temps.SmokerTemp)
 	}
 }
 
@@ -74,7 +74,7 @@ func TestDecodeGobotStatus_UnwrapsResultStringIntoV1Status(t *testing.T) {
 // previous-version decode path (envelope-less V1Status JSON) is now
 // rejected, surfacing the bug rather than silently zeroing temps.
 func TestDecodeGobotStatus_RejectsBareV1Status(t *testing.T) {
-	bare := wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{GrillTemp: float64Ptr(220)}}
+	bare := wire.V1Status{SmokerID: "meatgeek3", Temps: wire.V1Temps{SmokerTemp: float64Ptr(220)}}
 	body, err := json.Marshal(bare)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -102,7 +102,7 @@ func TestCollector_PollEmitsSampleWithAllHardwareFlags(t *testing.T) {
 		Type:        "status",
 		CurrentTime: now,
 		Temps: wire.V1Temps{
-			GrillTemp:  float64Ptr(220.5),
+			SmokerTemp: float64Ptr(220.5),
 			Probe1Temp: float64Ptr(150.0),
 			Probe2Temp: float64Ptr(99.0),
 		},
@@ -139,8 +139,8 @@ func TestCollector_PollEmitsSampleWithAllHardwareFlags(t *testing.T) {
 		if s.Status.SmokerID != "meatgeek3" {
 			t.Errorf("SmokerID: got %q, want %q", s.Status.SmokerID, "meatgeek3")
 		}
-		if s.Status.Temps.GrillTemp == nil || *s.Status.Temps.GrillTemp != 220.5 {
-			t.Errorf("grill temp wrong, got %v", s.Status.Temps.GrillTemp)
+		if s.Status.Temps.SmokerTemp == nil || *s.Status.Temps.SmokerTemp != 220.5 {
+			t.Errorf("smoker temp wrong, got %v", s.Status.Temps.SmokerTemp)
 		}
 		if s.Timestamp.IsZero() {
 			t.Errorf("Timestamp should be set by collector")
@@ -187,7 +187,7 @@ func TestEndToEnd_CollectorQueueMockClient(t *testing.T) {
 	expected := wire.V1Status{
 		ID:       "evt-1",
 		SmokerID: "meatgeek3",
-		Temps:    wire.V1Temps{GrillTemp: float64Ptr(220.5), Probe1Temp: float64Ptr(150.0)},
+		Temps:    wire.V1Temps{SmokerTemp: float64Ptr(220.5), Probe1Temp: float64Ptr(150.0)},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(gobotResponseFor(t, expected))

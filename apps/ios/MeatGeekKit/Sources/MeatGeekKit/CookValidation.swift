@@ -1,14 +1,14 @@
 import Foundation
 public import MeatGeekAPI
 
-/// The target temperatures a cook can start with: the grill and four probes.
+/// The target temperatures a cook can start with: the smoker and four probes.
 /// Mirrors `TARGET_KEYS` and `TARGET_LABELS` in apps/web/src/cooks/validation.ts.
 public enum TargetKey: String, CaseIterable, Sendable, Hashable {
     case grill, probe1, probe2, probe3, probe4
 
     public var label: String {
         switch self {
-        case .grill: "Grill target"
+        case .grill: "Smoker target"
         case .probe1: "Probe 1 target"
         case .probe2: "Probe 2 target"
         case .probe3: "Probe 3 target"

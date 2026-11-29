@@ -364,10 +364,10 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(status.label, "Status, Active")
 
         // Live readings, pushed by the stub hub once the panel connects:
-        // grill and probe 1, and "—" for the probes the device did not send.
+        // smoker and probe 1, and "—" for the probes the device did not send.
         let badge = app.staticTexts[ID.liveBadge]
-        let grill = app.staticTexts[ID.liveChannel("grill")]
-        waitUntilLabel(grill, "Grill, 225 °F", "the pushed grill reading")
+        let smoker = app.staticTexts[ID.liveChannel("smoker")]
+        waitUntilLabel(smoker, "Smoker, 225 °F", "the pushed smoker reading")
         XCTAssertEqual(app.staticTexts[ID.liveChannel("probe1")].label, "Probe 1, 150 °F")
         XCTAssertEqual(app.staticTexts[ID.liveChannel("probe2")].label, "Probe 2, —")
         XCTAssertEqual(app.staticTexts[ID.liveChannel("probe4")].label, "Probe 4, —")
@@ -376,7 +376,7 @@ final class MeatGeekUITests: XCTestCase {
         let probe1Target = app.staticTexts[ID.liveTarget("probe1")]
         waitUntilExists(probe1Target, "probe 1's target on the live screen")
         XCTAssertEqual(probe1Target.label, "Probe 1, Target 203 °F")
-        XCTAssertFalse(app.staticTexts[ID.liveTarget("grill")].exists)
+        XCTAssertFalse(app.staticTexts[ID.liveTarget("smoker")].exists)
         XCTAssertFalse(app.staticTexts[ID.liveReached("probe1")].exists)
         waitUntilLabel(badge, "Live", "the live badge")
         screenshot(app, "4-live-panel-live")
@@ -387,20 +387,20 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(chart, "the chart")
         XCTAssertEqual(chart.label, "Temperature chart")
         waitUntilChart(
-            app, "value == 'Grill, Probe 1; 1 point; latest Grill 225 °F, Probe 1 150 °F'", "the pushed point"
+            app, "value == 'Smoker, Probe 1; 1 point; latest Smoker 225 °F, Probe 1 150 °F'", "the pushed point"
         )
 
         // The connection drops and automatic reconnect gives up: the panel
         // says so and keeps the last reading until it negotiates again.
         liveTestHook(app, ID.liveTestDrop)
         waitUntilLabel(badge, "Reconnecting…", "the reconnecting badge")
-        XCTAssertEqual(grill.label, "Grill, 225 °F")
+        XCTAssertEqual(smoker.label, "Smoker, 225 °F")
         screenshot(app, "5-live-panel-reconnecting")
         liveTestHook(app, ID.liveTestReconnect)
-        waitUntilLabel(grill, "Grill, 226 °F", "a reading on the new connection")
+        waitUntilLabel(smoker, "Smoker, 226 °F", "a reading on the new connection")
         waitUntilLabel(badge, "Live", "the live badge after recovering")
         waitUntilChart(
-            app, "value == 'Grill, Probe 1; 2 points; latest Grill 226 °F, Probe 1 151 °F'", "the second pushed point"
+            app, "value == 'Smoker, Probe 1; 2 points; latest Smoker 226 °F, Probe 1 151 °F'", "the second pushed point"
         )
         screenshot(app, "7-chart-active-cook")
 
@@ -443,7 +443,7 @@ final class MeatGeekUITests: XCTestCase {
         // one-minute buckets with probe 2 unplugged for two stretches.
         app.staticTexts[ID.cookName(Stub.newestSeededCookID)].tap()
         waitUntilChart(
-            app, "value BEGINSWITH 'Grill, Probe 1, Probe 2; 360 points; latest Grill '", "the seeded cook's buckets"
+            app, "value BEGINSWITH 'Smoker, Probe 1, Probe 2; 360 points; latest Smoker '", "the seeded cook's buckets"
         )
         // Touch and hold it where probe 2 has a gap (2:00 to 2:45 of 6 h): a
         // rule and each channel's value there, which stay after the finger lifts.
@@ -459,7 +459,7 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(openedStatus.label, "Status, Active")
         // This screen's own push (the fourth hub start, 228 °F), one point.
         waitUntilChart(
-            app, "value == 'Grill, Probe 1; 1 point; latest Grill 228 °F, Probe 1 153 °F'", "this screen's pushed point"
+            app, "value == 'Smoker, Probe 1; 1 point; latest Smoker 228 °F, Probe 1 153 °F'", "this screen's pushed point"
         )
 
         // Change probe 1's target on the running cook: the live screen shows
@@ -504,7 +504,7 @@ final class MeatGeekUITests: XCTestCase {
             app.swipeDown()
         }
         waitUntilChart(
-            app, "value == 'Grill, Probe 1; 2 points; latest Grill 227.5 °F, Probe 1 152.5 °F'", "the reloaded chart"
+            app, "value == 'Smoker, Probe 1; 2 points; latest Smoker 227.5 °F, Probe 1 152.5 °F'", "the reloaded chart"
         )
         screenshot(app, "9-chart-after-stop")
     }
@@ -532,7 +532,7 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertTrue(problem.label.contains("Internal server error"), "unexpected problem: \(problem.label)")
         screenshot(app, "chart-error")
         app.buttons[ID.chartRetry].tap()
-        waitUntilChart(app, "value BEGINSWITH 'Grill, Probe 1, Probe 2; 360 points;'", "the chart after Retry")
+        waitUntilChart(app, "value BEGINSWITH 'Smoker, Probe 1, Probe 2; 360 points;'", "the chart after Retry")
         XCTAssertFalse(app.staticTexts[ID.chartError].exists, "the problem is still shown")
     }
 
@@ -558,7 +558,7 @@ final class MeatGeekUITests: XCTestCase {
         meatType.typeText("pork")
         app.buttons[ID.startSubmit].tap()
 
-        waitUntilLabel(app.staticTexts[ID.liveChannel("grill")], "Grill, 225 °F", "the pushed grill reading")
+        waitUntilLabel(app.staticTexts[ID.liveChannel("smoker")], "Smoker, 225 °F", "the pushed smoker reading")
         liveTestHook(app, ID.liveTestCookStopped)
 
         waitUntilLabel(app.staticTexts[ID.cookDetailStatus], "Status, Completed", "the cook's status")

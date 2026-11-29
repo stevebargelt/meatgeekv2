@@ -19,9 +19,9 @@ struct LiveHubProtocolTests {
     /// The second reading of the producer test "sends a 3-event, 2-device
     /// batch to each device's owner" (apps/api/src/functions/signalr/
     /// broadcast-temperature.spec.ts): the hub-stamped device id, the body's
-    /// timestamp, grill and cook id, and the enqueued time.
+    /// timestamp, smoker and cook id, and the enqueued time.
     static let temperature = """
-    {"deviceId":"smoker-b","timestamp":"2026-11-19T10:00:05.000Z","cookId":"cook-1","grillTemp":250,"enqueuedTimeUtc":"2026-11-19T10:00:05.000Z"}
+    {"deviceId":"smoker-b","timestamp":"2026-11-19T10:00:05.000Z","cookId":"cook-1","smokerTemp":250,"enqueuedTimeUtc":"2026-11-19T10:00:05.000Z"}
     """
 
     static func argument<T: Decodable>(_ type: T.Type, from frame: Data, protocol hubProtocol: JSONHubProtocol) throws -> T {
@@ -39,11 +39,11 @@ struct LiveHubProtocolTests {
         #expect(message.deviceId == "smoker-b")
         #expect(message.timestamp == "2026-11-19T10:00:05.000Z")
         #expect(message.cookId == "cook-1")
-        #expect(message.grillTemp == 250)
+        #expect(message.smokerTemp == 250)
         #expect(message.probe1Temp == nil)
         #expect(message.probe2Temp == nil)
         #expect(message.enqueuedTimeUtc == Date(timeIntervalSince1970: 1_795_082_405))
-        #expect(LiveReading(message).value(.grill) == 250)
+        #expect(LiveReading(message).value(.smoker) == 250)
         #expect(LiveText.temperature(LiveReading(message).value(.probe2), unit: .fahrenheit) == "—")
     }
 

@@ -161,7 +161,7 @@ views {
       `publisher.publish` span; `broadcastTemperature` continues it with one span per reading.
     '''
 
-    smoker -> meatgeek.edge.controller 'grill and probe temperatures'
+    smoker -> meatgeek.edge.controller 'Smoker Probe and food probe temperatures'
     meatgeek.edge.pusher.collector -> meatgeek.edge.controller 'GET get_status' {
       notes 'Local HTTP poll of `/api/robots/MeatGeekBot/commands/get_status`, every 5 s.'
     }

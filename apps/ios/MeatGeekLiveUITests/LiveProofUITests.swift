@@ -261,9 +261,9 @@ final class Proof {
         let meatType = app.textFields[ID.startMeatType]
         meatType.tap()
         meatType.typeText("Brisket")
-        let grill = app.textFields[ID.startTarget("grill")]
-        grill.tap()
-        grill.typeText("225")
+        let smokerTarget = app.textFields[ID.startTarget("grill")]
+        smokerTarget.tap()
+        smokerTarget.typeText("225")
         let startedAt = Date()
         app.buttons[ID.startSubmit].tap()
         let problem = app.staticTexts[ID.startProblem]
@@ -279,7 +279,7 @@ final class Proof {
         return startedAt
     }
 
-    /// The live panel is live with a grill value, then shows a newer reading
+    /// The live panel is live with a smoker value, then shows a newer reading
     /// than the first it showed: one that reached the screen while it was
     /// open, which only a push does (the panel reads
     /// `GET /temperatures/current` once, when it connects). simdevice's
@@ -287,14 +287,14 @@ final class Proof {
     /// differently.
     private func pushedReading(since startedAt: Date) throws {
         let badge = app.staticTexts[ID.liveBadge]
-        let grill = app.staticTexts[ID.liveChannel("grill")]
+        let smoker = app.staticTexts[ID.liveChannel("smoker")]
         let probe1 = app.staticTexts[ID.liveChannel("probe1")]
         var first: String?
         let pushed = LivePoll.find(by: startedAt.addingTimeInterval(LiveBound.push)) { () -> Int? in
-            guard badge.exists, badge.value as? String == "live", grill.exists, !grill.label.hasSuffix("—") else {
+            guard badge.exists, badge.value as? String == "live", smoker.exists, !smoker.label.hasSuffix("—") else {
                 return nil
             }
-            let shown = "\(grill.label); \(probe1.exists ? probe1.label : "Probe 1, —")"
+            let shown = "\(smoker.label); \(probe1.exists ? probe1.label : "Probe 1, —")"
             guard let earlier = first else {
                 first = shown
                 log("The cook screen is live, showing \(shown)")
@@ -306,7 +306,7 @@ final class Proof {
         }
         guard let ms = pushed else {
             let state = badge.exists ? "\(badge.label) (\(badge.value as? String ?? "?"))" : "no live panel"
-            let seen = grill.exists ? grill.label : "no grill"
+            let seen = smoker.exists ? smoker.label : "no smoker"
             throw LiveFailure(
                 "the cook screen did not show a pushed reading within \(Int(LiveBound.push)) s of Start "
                     + "(badge \(state), \(seen))"

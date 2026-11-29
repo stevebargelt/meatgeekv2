@@ -15,7 +15,7 @@ import type {
  * a little below it. A probe that reads {@link PROBE_REARM_DROP_F} °F or more
  * below its target RE-ARMS: it is no longer reached and can be reached again,
  * with a new time (the probe was moved to another piece of meat, or pulled).
- * The grill never re-arms by falling: lifting the lid drops the chamber far
+ * The smoker never re-arms by falling: lifting the lid drops the chamber far
  * more than that.
  *
  * A target that is already met when the cook starts is reached under the same
@@ -61,7 +61,7 @@ function latest(a: string | undefined, b: string | undefined): string | undefine
 }
 
 const CHANNELS: ReadonlyArray<{ channel: TemperatureChannel; field: keyof TemperatureReading }> = [
-  { channel: 'grill', field: 'grillTemp' },
+  { channel: 'grill', field: 'smokerTemp' },
   { channel: 'probe1', field: 'probe1Temp' },
   { channel: 'probe2', field: 'probe2Temp' },
   { channel: 'probe3', field: 'probe3Temp' },

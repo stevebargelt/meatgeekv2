@@ -482,7 +482,7 @@ describe('POST /devices/claim — 403 CLAIM_REFUSED', () => {
 describe('POST /devices/claim — 409, 503, 500', () => {
   it('409 DEVICE_CONFLICT when the caller already has another device with that name', async () => {
     const { fake, deps } = setup();
-    fake.seed(storedDevice({ id: 'grill-1', name: 'Backyard Smoker' }));
+    fake.seed(storedDevice({ id: 'smoker-1', name: 'Backyard Smoker' }));
 
     const response = await claimDeviceHandler(request(), context().ctx, deps);
 

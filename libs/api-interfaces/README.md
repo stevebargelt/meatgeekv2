@@ -111,7 +111,7 @@ const CookMonitor: React.FC<Props> = ({ cook, currentTemps }) => {
   return (
     <div>
       <h2>{cook.name}</h2>
-      <p>Grill: {currentTemps.grillTemp}°F</p>
+      <p>Smoker: {currentTemps.smoker}°F</p>
     </div>
   );
 };

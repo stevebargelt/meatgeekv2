@@ -71,7 +71,7 @@ test('passes a connected panel whose backfilled reading is an old one', async ({
 }) => {
   const old = frozenIso(-24 * 60_000);
   const hub = await openCookPage(page, baseURL, {
-    currentReading: { deviceId: DEVICE.id, timestamp: old, grillTemp: 312.3 },
+    currentReading: { deviceId: DEVICE.id, timestamp: old, smokerTemp: 312.3 },
   });
   const panel = page.getByTestId('cook-live-panel');
 

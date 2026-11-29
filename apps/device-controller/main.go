@@ -35,7 +35,7 @@ var smoker = deviceapi.NewStore(deviceapi.Status{
     TTL: 259200,
     // No probe has a reading until its first window is evaluated.
     Temps: deviceapi.Temps{
-        GrillTemp: math.NaN(),
+        SmokerTemp: math.NaN(),
         Probe1Temp: math.NaN(),
         Probe2Temp: math.NaN(),
         Probe3Temp: math.NaN(),
@@ -109,7 +109,7 @@ func main() {
         probe.temp = math.NaN()
         RTDs = append(RTDs, probe)
     }
-    RTDs[0].title = "Grill"
+    RTDs[0].title = "Smoker"
     
     // Ahh yes magic numbers. Every RTD circuit can report resistances differently
     // these are the corrected values that I've observed for MY system and circuits. 
@@ -148,7 +148,7 @@ func main() {
                 fmt.Printf("%s resAverageQueue %f temp %f\n", probe.title, probe.resistanceQueue.Average(), probe.temp)
             }
             smoker.Update(func(s *deviceapi.Status) {
-                s.Temps.GrillTemp = RTDs[0].temp
+                s.Temps.SmokerTemp = RTDs[0].temp
                 s.Temps.Probe1Temp = RTDs[1].temp
                 s.Temps.Probe2Temp = RTDs[2].temp
                 s.Temps.Probe3Temp = RTDs[3].temp

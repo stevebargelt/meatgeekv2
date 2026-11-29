@@ -197,9 +197,9 @@ describe('DataValidator', () => {
 
     it('bubbles up errors and warnings from invalid targetTemps', () => {
       const req = baseRequest();
-      req.targetTemps = { grill: 50, probe1: 130 }; // grill below 150 (error), probe1 below 140 (warning)
+      req.targetTemps = { grill: 50, probe1: 130 }; // smoker below 150 (error), probe1 below 140 (warning)
       const result = DataValidator.validateStartCookRequest(req);
-      expect(result.errors).toContain('Grill temperature must be between 150°F and 500°F');
+      expect(result.errors).toContain('Smoker temperature must be between 150°F and 500°F');
       expect(result.warnings).toContain(
         `probe1 temperature of ${130}°F may not be safe for all meats`
       );
@@ -256,7 +256,7 @@ describe('DataValidator', () => {
         targetTemps: { grill: 1000, probe1: 130 },
       };
       const result = DataValidator.validateUpdateCookRequest(req);
-      expect(result.errors).toContain('Grill temperature must be between 150°F and 500°F');
+      expect(result.errors).toContain('Smoker temperature must be between 150°F and 500°F');
       expect(result.warnings).toContain(
         `probe1 temperature of ${130}°F may not be safe for all meats`
       );
@@ -271,21 +271,21 @@ describe('DataValidator', () => {
       expect(result.warnings).toEqual([]);
     });
 
-    it('flags grill below 150 as an error', () => {
+    it('flags smoker below 150 as an error', () => {
       const result = DataValidator.validateTargetTemperatures({ grill: 149 });
-      expect(result.errors).toContain('Grill temperature must be between 150°F and 500°F');
+      expect(result.errors).toContain('Smoker temperature must be between 150°F and 500°F');
     });
 
-    it('flags grill above 500 as an error', () => {
+    it('flags smoker above 500 as an error', () => {
       const result = DataValidator.validateTargetTemperatures({ grill: 501 });
-      expect(result.errors).toContain('Grill temperature must be between 150°F and 500°F');
+      expect(result.errors).toContain('Smoker temperature must be between 150°F and 500°F');
     });
 
-    it('accepts boundary grill values 150 and 500', () => {
+    it('accepts boundary smoker values 150 and 500', () => {
       const lo = DataValidator.validateTargetTemperatures({ grill: 150 });
       const hi = DataValidator.validateTargetTemperatures({ grill: 500 });
-      expect(lo.errors).not.toContain('Grill temperature must be between 150°F and 500°F');
-      expect(hi.errors).not.toContain('Grill temperature must be between 150°F and 500°F');
+      expect(lo.errors).not.toContain('Smoker temperature must be between 150°F and 500°F');
+      expect(hi.errors).not.toContain('Smoker temperature must be between 150°F and 500°F');
     });
 
     it('flags each probe below 100 as an error', () => {
@@ -312,16 +312,16 @@ describe('DataValidator', () => {
       );
     });
 
-    it('warns when meat (probe1) is more than 50°F above grill', () => {
+    it('warns when meat (probe1) is more than 50°F above smoker', () => {
       const result = DataValidator.validateTargetTemperatures({ grill: 225, probe1: 280 });
       // probe1=280 exceeds 250 boundary so we expect both warning and error; test
       // only the cross-relationship warning here.
       expect(result.warnings).toContain(
-        'Meat target temperature is significantly higher than grill temperature'
+        'Meat target temperature is significantly higher than smoker temperature'
       );
     });
 
-    it('does not flag a valid grill+probe combo', () => {
+    it('does not flag a valid smoker+probe combo', () => {
       const result = DataValidator.validateTargetTemperatures({ grill: 225, probe1: 203 });
       expect(result.isValid).toBe(true);
       expect(result.errors).toEqual([]);

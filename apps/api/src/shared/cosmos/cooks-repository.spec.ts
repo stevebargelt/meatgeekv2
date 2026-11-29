@@ -462,13 +462,13 @@ describe('MG-59 cooks repository', () => {
 
     it('HAR-75: a device lock document in the partition is a miss, with its read charge', async () => {
       const { container, staged } = fakeContainer();
-      const lockId = mod.activeDeviceLockId('grill-1');
+      const lockId = mod.activeDeviceLockId('smoker-1');
       staged.locks.set(lockId, {
         resource: {
           id: lockId,
           userId: USER_A,
           docType: mod.ACTIVE_DEVICE_LOCK_DOC_TYPE,
-          deviceId: 'grill-1',
+          deviceId: 'smoker-1',
           cookId: 'cook-1',
         },
       });
@@ -816,10 +816,10 @@ describe('MG-59 cooks repository', () => {
       });
 
       it('binds deviceId alone', async () => {
-        const spec = await specFor({ deviceId: 'grill-1' });
+        const spec = await specFor({ deviceId: 'smoker-1' });
         expect(spec.query).toContain('AND c.deviceId = @deviceId ORDER BY');
         expect(spec.query).not.toContain('@status');
-        expect(spec.parameters).toContainEqual({ name: '@deviceId', value: 'grill-1' });
+        expect(spec.parameters).toContainEqual({ name: '@deviceId', value: 'smoker-1' });
       });
 
       it('binds status alone', async () => {

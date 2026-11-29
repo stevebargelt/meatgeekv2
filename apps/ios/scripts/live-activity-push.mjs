@@ -7,7 +7,7 @@
 //   node apps/ios/scripts/live-activity-push.mjs start \
 //     --key-file ~/keys/AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --team-id YYYYYYYYYY \
 //     --token <push-to-start token> --cook-id <id> --cook-name Brisket
-//   node apps/ios/scripts/live-activity-push.mjs update --token <update token> ... --grill 230 --probe1 171
+//   node apps/ios/scripts/live-activity-push.mjs update --token <update token> ... --smoker 230 --probe1 171
 //   node apps/ios/scripts/live-activity-push.mjs end --token <update token> ...
 //
 // `--help` lists every option. `--dry-run` prints the request and sends
@@ -45,7 +45,10 @@ export const STALE_AFTER_SECONDS = 3 * 60;
 export const DISMISS_AFTER_SECONDS = 15 * 60;
 
 const EVENTS = ['start', 'update', 'end'];
-const CHANNELS = ['grill', 'probe1', 'probe2', 'probe3', 'probe4'];
+const CHANNELS = ['smoker', 'probe1', 'probe2', 'probe3', 'probe4'];
+/// A channel's key in the cook's targets: the Smoker Probe's target is still
+/// keyed `grill` (TargetTemperatures).
+const targetKey = channel => (channel === 'smoker' ? 'grill' : channel);
 
 export const USAGE = `Usage: live-activity-push.mjs <start|update|end> [options]
 
@@ -64,10 +67,11 @@ Content:
                         it cannot find.
   --cook-name <name>    start: the cook's name (default "${DEFAULTS.cookName}").
   --start-time <iso>    start: when the cook started (default: now).
-  --grill <F> --probe1 <F> ... --probe4 <F>
+  --smoker <F> --probe1 <F> ... --probe4 <F>
                         Readings, degrees F.
-  --target-grill <F> --target-probe1 <F> ... --target-probe4 <F>
-                        Targets, degrees F.
+  --target-smoker <F> --target-probe1 <F> ... --target-probe4 <F>
+                        Targets, degrees F. --target-smoker sets the cook's
+                        targetTemps.grill.
   --unit <fahrenheit|celsius>   (default fahrenheit)
 
 Alert (start sends one by default; update and end send none unless asked):
@@ -132,7 +136,7 @@ export function parseArgs(argv, env = {}) {
     if (isChannel) {
       const number = Number(value);
       if (!Number.isFinite(number)) throw new UsageError(`${arg} must be a number, not ${JSON.stringify(value)}.`);
-      if (arg.startsWith('--target-')) options.targets[arg.slice('--target-'.length)] = number;
+      if (arg.startsWith('--target-')) options.targets[targetKey(arg.slice('--target-'.length))] = number;
       else options.readings[arg.slice(2)] = number;
     } else {
       options[strings[arg]] = value;

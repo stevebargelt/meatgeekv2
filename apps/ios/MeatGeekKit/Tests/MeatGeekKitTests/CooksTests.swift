@@ -31,7 +31,7 @@ struct CookValidationTests {
             meatType: "Meat type must be at most 100 characters.",
             weight: "Weight must be a number greater than 0 and at most 1000.",
             targets: [
-                .grill: "Grill target must be a number from 0 to 1000.",
+                .grill: "Smoker target must be a number from 0 to 1000.",
                 .probe1: "Probe 1 target must be a number from 0 to 1000.",
                 .probe4: "Probe 4 target must be a number from 0 to 1000.",
             ]
@@ -62,7 +62,7 @@ struct CookValidationTests {
     @Test("the labels are TARGET_LABELS")
     func labels() {
         #expect(TargetKey.allCases.map(\.label)
-            == ["Grill target", "Probe 1 target", "Probe 2 target", "Probe 3 target", "Probe 4 target"])
+            == ["Smoker target", "Probe 1 target", "Probe 2 target", "Probe 3 target", "Probe 4 target"])
         #expect(TargetKey.allCases.map(\.rawValue) == ["grill", "probe1", "probe2", "probe3", "probe4"])
     }
 
@@ -856,7 +856,7 @@ struct EditTargetsModelTests {
         #expect(await edit.save() == nil)
 
         #expect(edit.fieldErrors == [
-            .grill: "Grill target must be a number from 0 to 1000.",
+            .grill: "Smoker target must be a number from 0 to 1000.",
             .probe1: "Probe 1 target must be a number from 0 to 1000.",
             .probe4: "Probe 4 target must be a number from 0 to 1000.",
         ])

@@ -395,7 +395,7 @@ The cook routes are served by `StubCooks`, an actor over the same devices:
 - `POST /cooks/{id}/stop` completes it, ended at the clock.
   `GET /cooks/{id}` (and stop) for an unknown id is 404.
 - `GET /cooks/{id}/chart`: a seeded cook's 6 h as 360 one-minute buckets of
-  grill, probe 1 and probe 2, with probe 2 missing from the first 10 minutes
+  smoker, probe 1 and probe 2, with probe 2 missing from the first 10 minutes
   and from 2:00 to 2:45 (a gap in its line). `seeded-cook-2`
   (`StubCooks.noChartCookID`) is 404; `seeded-cook-3`
   (`StubCooks.failsOnceCookID`) answers 500 the first time and 200 after, so
@@ -522,7 +522,7 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   session. Callbacks from a replaced or stopped connection are ignored. Each
   retry wait is a `Task` on an injected sleeper (`LiveSleep`); stopping
   cancels it.
-- **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Grill and
+- **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Smoker and
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
   backfills with `GET /temperatures/current/{deviceId}`, keeping the newer
@@ -536,7 +536,7 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   shows "Target 203 °F" under its reading, in the device's unit, converted
   and rounded as readings are. A probe the server reports in the cook's
   `targetsReached` shows "✓ Reached 3:42 PM", the local time it was reached;
-  the grill never shows a mark. A channel with no target or no reading shows
+  the smoker never shows a mark. A channel with no target or no reading shows
   only its reading. The app runs no target rule: after each pushed reading
   `CookDetailModel` reads `GET /cooks/{cookId}` again and hands the cook to
   the panel (`cookChanged(_:)`), so a mark appears and clears with no
@@ -546,7 +546,7 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   and one answered after the cook was shown again (stopped, reloaded) is
   dropped.
 - **Changing targets** (#240): a running cook's screen has "Edit targets",
-  a sheet with the grill and the four probes filled from the cook, checked
+  a sheet with the smoker and the four probes filled from the cook, checked
   with the start form's messages (`EditTargetsModel`,
   `CookValidation.validateTargets`). Save sends the whole set to
   `PUT /cooks/{cookId}/targets`; a blank field clears its target. The saved
@@ -565,7 +565,7 @@ delays; `LiveHubProtocolTests.swift` (MeatGeekLiveTests) decodes a real
 
 **UI test mode.** `UITestMode.makeApp` runs the panel on `StubLive`, over the
 same `StubCooks`: negotiate answers a stub URL and a numbered token; once a hub
-starts, it is pushed a reading for every device with an active cook (grill
+starts, it is pushed a reading for every device with an active cook (smoker
 225 °F and probe 1 150 °F, one degree more each push, probes 2–4 absent);
 `GET /temperatures/current` answers the last one pushed. The clock is
 `StubClock`, `UITestMode.fixedNow` until moved. The cook screen's navigation
@@ -606,7 +606,7 @@ starts a fresh one by push, with a banner that makes no sound ("Still
 cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
-  content state (the latest reading's grill and probes in °F, the cook's
+  content state (the latest reading's smoker and probes in °F, the cook's
   targets, the device's unit, the reading's time, the probes' reached times
   (`targetsReached`), the update's send time (`updatedAt`), `ended` and the
   cook's end (`endedAt`)) are the spec's
@@ -617,17 +617,17 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   app carry the same JSON. Dates in them are ISO strings, not `date-time`:
   ActivityKit decodes a push with a default `JSONDecoder`.
 - **What it shows** (`CookActivityPresenter`, MeatGeekKit): the cook's name;
-  the elapsed time, ticking from the cook's start; the grill as reading
+  the elapsed time, ticking from the cook's start; the smoker as reading
   against target (`224° / 225°`, `224°` with no target, `—` with no reading);
   and each probe that has a reading next to its target (`187° → 203°`). A
   probe with no reading is left out. A reached probe shows the mark and the
   local time it was reached (`204° · 203° ✓ 3:42 PM`) until it re-arms; the
-  grill never shows a mark. Whole degrees in the device's unit, converted
+  smoker never shows a mark. Whole degrees in the device's unit, converted
   from °F as the live panel converts.
   - The **Dynamic Island** shows the probe closest to a target it has not
     reached (a tie goes to the lower probe); when every shown probe with a
     target has reached it, the most recently reached one with the mark and
-    no time (`204° ✓`); with no probe target, the grill.
+    no time (`204° ✓`); with no probe target, the smoker.
   - **Stale**: each update's stale date is three minutes after its
     `updatedAt` (`CookActivityPresenter.staleDate`). When the system says it
     has passed (`context.isStale`), the activity shows `as of 3:42 PM`, the
@@ -732,7 +732,7 @@ apply publishes `LIVE_ACTIVITY_RESTART_AFTER_MINUTES` on the Function App).
    device that is sending readings, with a probe target above its reading.
    Within a few seconds a banner "Cook started: <name>" shows with no sound,
    and the lock screen shows the cook's activity: its name, the elapsed time
-   from the start, the grill and the probe against its target.
+   from the start, the smoker and the probe against its target.
 2. **The once-a-minute updates.** Leave the phone locked for 3 minutes. The
    temperatures change about once a minute, and the activity never shows
    "as of".
@@ -891,10 +891,10 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
    now shows **Time Sensitive Notifications**; leave it on.
 4. **Close the app**: swipe it away in the app switcher, and lock the phone.
 5. **Start a cook on the web** (<https://meatgeekv2-web.vercel.app>) on the
-   same device, with a probe target (or the grill's) at or below that
+   same device, with a probe target (or the smoker's) at or below that
    channel's current reading. Within about 30 seconds (two readings, 5 s
    apart, then Apple) the lock screen shows "Probe 1 reached 203 °F" (or
-   "Grill reached 225 °F"), with the cook's name, and the phone sounds.
+   "Smoker reached 225 °F"), with the cook's name, and the phone sounds.
 6. **Repeat with a Focus on.** Stop that cook on the web. Turn on a Focus
    (Do Not Disturb) that does not allow MeatGeek but keeps Time Sensitive
    notifications allowed (the Focus default), lock the phone, and start
@@ -931,7 +931,7 @@ app's `apps/web/src/cooks/chart-series.ts`, `cook-chart.tsx` and
   reading at or after the last bucket's end (`t + bucketSeconds`) as one row
   (`avg = lo = hi`), oldest first, at most 2,000 (the newest kept). Values
   are in the device's unit, converted and rounded as the live panel does.
-  `channels` is the channels with a value in some row, in Grill, Probe 1–4
+  `channels` is the channels with a value in some row, in Smoker, Probe 1–4
   order. A channel missing from a row is a gap, never zero: `segments(of:)`
   splits its line there.
 - **States** (`CookChartModel`): "Loading chart…", "Chart not available" on

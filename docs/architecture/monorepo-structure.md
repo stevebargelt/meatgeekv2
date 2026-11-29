@@ -353,7 +353,7 @@ export interface TemperatureReading {
   deviceId: string;
   timestamp: Date;
   cookId?: string;
-  grillTemp?: number;
+  smokerTemp?: number;
   probe1Temp?: number;
   probe2Temp?: number;
   probe3Temp?: number;

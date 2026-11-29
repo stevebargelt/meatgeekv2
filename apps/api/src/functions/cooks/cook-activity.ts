@@ -49,7 +49,7 @@ export const ACTIVITY_DISMISS_AFTER_MS = 15 * 60 * 1000;
 
 /** The spec's `CookActivityContentState`. */
 export interface CookActivityContentState {
-  grillTemp?: number;
+  smokerTemp?: number;
   probe1Temp?: number;
   probe2Temp?: number;
   probe3Temp?: number;
@@ -66,9 +66,9 @@ export interface CookActivityContentState {
 }
 
 const PROBES = ['probe1', 'probe2', 'probe3', 'probe4'] as const;
-const TEMPS = ['grillTemp', 'probe1Temp', 'probe2Temp', 'probe3Temp', 'probe4Temp'] as const;
+const TEMPS = ['smokerTemp', 'probe1Temp', 'probe2Temp', 'probe3Temp', 'probe4Temp'] as const;
 
-/** The content state for the cook's latest reading. The grill is never in `targetsReached`. */
+/** The content state for the cook's latest reading. The smoker is never in `targetsReached`. */
 export function activityContentState(
   cook: Pick<StoredCookDocument, 'targetTemps' | 'targetsReached'>,
   reading: Partial<TemperatureReading> | undefined,
@@ -139,7 +139,7 @@ export function activityEndPayload(
  * different in, the last accepted update's `targetsReached`. Compared with
  * what was sent, not by time, because `reachedAt` is the device's reading
  * time and arrives late, so a time comparison with the server's send time
- * would miss a fresh reach. The grill is never marked.
+ * would miss a fresh reach. The smoker is never marked.
  */
 export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
   const sent = (cook.activityState as CookActivityContentState | undefined)?.targetsReached;

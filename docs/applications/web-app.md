@@ -124,7 +124,7 @@ need a new code from the device to claim it again." **Yes, release** sends
 
 Each device row has **Start cook**, which opens a form: name and meat type
 (required, 1-100 characters after trimming), weight in lb (optional, > 0 and
-≤ 1000) and grill/probe 1-4 targets in °F (optional, 0-1000). The checks mirror
+≤ 1000) and Smoker Target and probe 1-4 targets in °F (optional, 0-1000). The checks mirror
 `StartCookRequest`; the server stays authoritative.
 
 The cook `id` is `crypto.randomUUID()`, generated once when the form opens. It
@@ -171,7 +171,7 @@ An active cook also has the live panel (below). Every cook has the chart
 ### Live panel
 
 `src/live/live-panel.tsx`, `data-testid="cook-live-panel"`, rendered only while
-the cook is active. It shows the grill and probe 1-4 temperatures of the cook's
+the cook is active. It shows the Smoker Probe and probe 1-4 temperatures of the cook's
 device, the reading's time and its age ("12 s ago", updated every second). A
 channel with no value shows "—". Readings arrive in °F (the spec's
 `TemperatureReading`); a device whose `configuration.temperatureUnit` is
@@ -222,7 +222,7 @@ Tests inject a fake hub through `HubFactoryProvider` (`src/live/hub-context.tsx`
 
 `src/cooks/cook-chart.tsx`, `data-testid="cook-chart"`, on every cook's detail
 page. One `recharts` `ComposedChart`, 320 px high, as wide as the card. For each
-channel with data (grill, probe 1-4, each its own colour, named in the legend)
+channel with data (Smoker Probe, probe 1-4, each its own colour, named in the legend)
 it draws the bucket's average as a line over a faint min-max band. The x axis
 is local time; the y axis and the tooltip (avg, min and max of each channel at
 the hovered time) are in the device's unit (`configuration.temperatureUnit`

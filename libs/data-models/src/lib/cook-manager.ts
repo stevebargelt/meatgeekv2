@@ -47,7 +47,7 @@ export class CookManager {
       meatType: request.meatType,
       weight: request.weight,
       targetTemps: request.targetTemps || {
-        grill: meatTypeConfig?.defaultGrillTemp,
+        grill: meatTypeConfig?.defaultSmokerTemp,
         probe1: meatTypeConfig?.defaultMeatTemp,
       },
       notes: request.notes,
@@ -134,7 +134,7 @@ export class CookManager {
     if (cook.targetTemps) {
       const { targetTemps } = cook;
       if (targetTemps.grill !== undefined && (targetTemps.grill < 150 || targetTemps.grill > 500)) {
-        errors.push('Grill target temperature must be between 150°F and 500°F');
+        errors.push('Smoker target temperature must be between 150°F and 500°F');
       }
       
       ['probe1', 'probe2', 'probe3', 'probe4'].forEach(probe => {
@@ -215,23 +215,23 @@ export class CookManager {
       return {
         cookId: cook.id,
         totalDuration: 0,
-        averageGrillTemp: 0,
-        peakGrillTemp: 0,
+        averageSmokerTemp: 0,
+        peakSmokerTemp: 0,
         temperatureStability: 0,
       };
     }
 
-    // Calculate grill temperature stats
-    const grillTemps = cookReadings
-      .map(r => r.grillTemp)
+    // Calculate smoker temperature stats
+    const smokerTemps = cookReadings
+      .map(r => r.smokerTemp)
       .filter((t): t is number => t !== null && t !== undefined);
     
-    const averageGrillTemp = grillTemps.reduce((sum, t) => sum + t, 0) / grillTemps.length;
-    const peakGrillTemp = Math.max(...grillTemps);
+    const averageSmokerTemp = smokerTemps.reduce((sum, t) => sum + t, 0) / smokerTemps.length;
+    const peakSmokerTemp = Math.max(...smokerTemps);
 
     // Calculate stability (inverse of temperature variance)
-    const grillVariance = grillTemps.reduce((sum, t) => sum + Math.pow(t - averageGrillTemp, 2), 0) / grillTemps.length;
-    const temperatureStability = Math.max(0, 100 - Math.sqrt(grillVariance));
+    const smokerVariance = smokerTemps.reduce((sum, t) => sum + Math.pow(t - averageSmokerTemp, 2), 0) / smokerTemps.length;
+    const temperatureStability = Math.max(0, 100 - Math.sqrt(smokerVariance));
 
     // Calculate total duration
     const firstReading = new Date(cookReadings[0].timestamp);
@@ -241,8 +241,8 @@ export class CookManager {
     return {
       cookId: cook.id,
       totalDuration,
-      averageGrillTemp: Number(averageGrillTemp.toFixed(1)),
-      peakGrillTemp: Number(peakGrillTemp.toFixed(1)),
+      averageSmokerTemp: Number(averageSmokerTemp.toFixed(1)),
+      peakSmokerTemp: Number(peakSmokerTemp.toFixed(1)),
       temperatureStability: Number(temperatureStability.toFixed(1)),
     };
   }
