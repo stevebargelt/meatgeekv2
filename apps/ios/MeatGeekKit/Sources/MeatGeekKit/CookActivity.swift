@@ -67,11 +67,11 @@ public struct CookActivityPresentation: Equatable, Sendable {
         }
     }
 
-    /// One channel in the Dynamic Island: "Food 1" / "P1", "187° → 203°"
+    /// One channel in the Dynamic Island: "Food 1" / "F1", "187° → 203°"
     /// (a reached probe: "204° ✓", the mark and no time).
     public struct Island: Equatable, Sendable {
         public let label: String
-        /// For the compact island: "Smoker" or "P1".
+        /// For the compact island: "Smoker" or "F1".
         public let shortLabel: String
         public let text: String
 
