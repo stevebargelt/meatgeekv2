@@ -2,7 +2,7 @@ import MeatGeekKit
 import SwiftUI
 
 /// An active cook's live readings: a badge (Live, Waiting, Reconnecting…,
-/// No reading for …), Grill and Probes 1–4 with each one's target and a
+/// No reading for …), Smoker and Probes 1–4 with each one's target and a
 /// reached probe's mark, and when the reading was taken.
 /// Re-read every second, so the age and "No reading for …" advance without a
 /// new message. Mirrors apps/web/src/live/live-panel.tsx, except that the

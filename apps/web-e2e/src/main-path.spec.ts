@@ -98,7 +98,7 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
   await form.getByLabel('Name', { exact: true }).fill('Saturday brisket');
   await form.getByLabel('Meat type').fill('Brisket');
   await form.getByLabel('Weight (lb)').fill('14.5');
-  await form.getByLabel('Grill target (°F)').fill('225');
+  await form.getByLabel('Smoker target (°F)').fill('225');
   await form.getByRole('button', { name: 'Start', exact: true }).click();
 
   await expect(page).toHaveURL(/\/cooks\/[^/]+$/);
@@ -117,11 +117,11 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
     cookId,
     timestamp: frozenIso(),
     enqueuedTimeUtc: frozenIso(),
-    grillTemp: 231.4,
+    smokerTemp: 231.4,
     probe1Temp: 141.2,
   });
   await expect(panel).toHaveAttribute('data-state', 'live');
-  await expect(panel.locator('[data-channel="grill"] dd')).toHaveText('231.4 °F');
+  await expect(panel.locator('[data-channel="smoker"] dd')).toHaveText('231.4 °F');
   await expect(panel.locator('[data-channel="probe1"] dd')).toHaveText('141.2 °F');
 
   // Chart: the fake's buckets, then the pushed reading after them.
@@ -132,9 +132,9 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
     String(CHART_BUCKETS + 1)
   );
   await expect(chart.locator('.recharts-wrapper > svg.recharts-surface')).toBeVisible();
-  // One line per channel; the grill line's path has a vertex per row (M, then an L each).
+  // One line per channel; the smoker line's path has a vertex per row (M, then an L each).
   const vertices = new RegExp(`^M[^ML]+(L[^ML]+){${CHART_BUCKETS}}$`);
-  await expect(chart.locator('.chart-line-grill path.recharts-line-curve')).toHaveAttribute(
+  await expect(chart.locator('.chart-line-smoker path.recharts-line-curve')).toHaveAttribute(
     'd',
     vertices
   );

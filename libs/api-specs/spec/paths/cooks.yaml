@@ -521,7 +521,7 @@ cook-targets:
       Replaces the targets of the caller's running cook `{cookId}` with the
       body's `targetTemps` (#240) and returns the cook directly (NOT wrapped
       in ApiResponse). Mirrors apps/api/src/functions/cooks/update-cook-targets.ts:
-        - The limits are those of POST /cooks: the grill and probes 1 to 4
+        - The limits are those of POST /cooks: the smoker and probes 1 to 4
           only, each from 0 to 1000 degrees F. A channel left out of
           `targetTemps` is cleared; `{}` clears every target. The last save
           wins.

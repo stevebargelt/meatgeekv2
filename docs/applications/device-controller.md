@@ -16,7 +16,7 @@ The device layer consists of two Go applications running on Raspberry Pi:
 - Maintains existing functionality while integrating with new architecture
 
 ### **Key Features**
-- **5 RTD Sensors**: Grill + 4 probe temperatures
+- **5 RTD Sensors**: Smoker Probe + 4 food probe temperatures
 - **MCP3008 ADC**: Analog-to-digital conversion  
 - **Temperature Averaging**: 100-sample queues for stability
 - **LCD Display**: Real-time local temperature display
@@ -65,7 +65,7 @@ type APIServer struct {
 // Returns temperature readings only
 func (s *APIServer) GetTemps(w http.ResponseWriter, r *http.Request) {
     temps := Temps{
-        GrillTemp:  s.rtds[0].temp,
+        SmokerTemp:  s.rtds[0].temp,
         Probe1Temp: s.rtds[1].temp,
         Probe2Temp: s.rtds[2].temp,
         Probe3Temp: s.rtds[3].temp,
@@ -94,7 +94,7 @@ func (s *APIServer) GetStatus(w http.ResponseWriter, r *http.Request) {
 ```go
 // Temperature readings
 type Temps struct {
-    GrillTemp  float64 `json:"grillTemp"`
+    SmokerTemp  float64 `json:"smokerTemp"`
     Probe1Temp float64 `json:"probe1Temp"`
     Probe2Temp float64 `json:"probe2Temp"`
     Probe3Temp float64 `json:"probe3Temp"`
@@ -281,7 +281,7 @@ type EnrichedTemperatureReading struct {
     DeviceID    string    `json:"deviceId"`
     CookID      *string   `json:"cookId,omitempty"`
     Timestamp   time.Time `json:"timestamp"`
-    GrillTemp   *float64  `json:"grillTemp"`
+    SmokerTemp   *float64  `json:"smokerTemp"`
     Probe1Temp  *float64  `json:"probe1Temp"`
     Probe2Temp  *float64  `json:"probe2Temp"`
     Probe3Temp  *float64  `json:"probe3Temp"`
@@ -307,7 +307,7 @@ func (tc *TemperatureCollector) CollectTemperatures() (*EnrichedTemperatureReadi
         MessageType: "temperature",
         DeviceID:    "meatgeek3", // TODO: Make configurable
         Timestamp:   time.Now(),
-        GrillTemp:   &temps.GrillTemp,
+        SmokerTemp:   &temps.SmokerTemp,
         Probe1Temp:  &temps.Probe1Temp,
         Probe2Temp:  &temps.Probe2Temp,
         Probe3Temp:  &temps.Probe3Temp,

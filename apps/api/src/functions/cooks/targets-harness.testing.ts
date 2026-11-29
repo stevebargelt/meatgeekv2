@@ -36,7 +36,7 @@ export function at(n: number): string {
 
 export interface Reading {
   n: number;
-  grillTemp?: number;
+  smokerTemp?: number;
   probe1Temp?: number;
   probe2Temp?: number;
   cookId?: string;

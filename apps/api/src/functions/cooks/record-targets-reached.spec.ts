@@ -39,8 +39,8 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
 
-    await h.send({ n: 1, grillTemp: 226 });
-    await h.send({ n: 2, grillTemp: 227 });
+    await h.send({ n: 1, smokerTemp: 226 });
+    await h.send({ n: 2, smokerTemp: 227 });
 
     expect((await h.cook()).targetsReached).toEqual({ grill: { reachedAt: at(2) } });
   });
@@ -80,14 +80,14 @@ describe('recordTargetsReachedHandler', () => {
     });
   });
 
-  it('never re-arms the grill by falling', async () => {
+  it('never re-arms the smoker by falling', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
 
-    await h.send({ n: 1, grillTemp: 230 }, { n: 2, grillTemp: 231 });
+    await h.send({ n: 1, smokerTemp: 230 }, { n: 2, smokerTemp: 231 });
     // The lid is lifted: the chamber falls far more than 15 °F, then recovers.
-    await h.send({ n: 3, grillTemp: 150 }, { n: 4, grillTemp: 120 });
-    await h.send({ n: 5, grillTemp: 226 }, { n: 6, grillTemp: 227 });
+    await h.send({ n: 3, smokerTemp: 150 }, { n: 4, smokerTemp: 120 });
+    await h.send({ n: 5, smokerTemp: 226 }, { n: 6, smokerTemp: 227 });
 
     expect((await h.cook()).targetsReached).toEqual({ grill: { reachedAt: at(2) } });
   });
@@ -96,10 +96,10 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ grill: 100, probe1: 50 });
 
-    await h.send({ n: 1, grillTemp: 240, probe1Temp: 60 });
+    await h.send({ n: 1, smokerTemp: 240, probe1Temp: 60 });
     expect((await h.cook()).targetsReached).toBeUndefined();
 
-    await h.send({ n: 2, grillTemp: 241, probe1Temp: 61 });
+    await h.send({ n: 2, smokerTemp: 241, probe1Temp: 61 });
     expect((await h.cook()).targetsReached).toEqual({
       grill: { reachedAt: at(2) },
       probe1: { reachedAt: at(2) },
@@ -128,7 +128,7 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, grillTemp: 900, probe2Temp: 900 }, { n: 2, grillTemp: 900, probe2Temp: 900 });
+    await h.send({ n: 1, smokerTemp: 900, probe2Temp: 900 }, { n: 2, smokerTemp: 900, probe2Temp: 900 });
 
     expect((await h.cook()).targetsReached).toBeUndefined();
   });

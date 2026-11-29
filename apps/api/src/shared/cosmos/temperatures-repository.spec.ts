@@ -16,7 +16,7 @@ import {
   toTemperatureReading,
 } from './temperatures-repository';
 
-const DEVICE = 'grill-1';
+const DEVICE = 'smoker-1';
 const ENQUEUED = '2026-08-14T16:04:49.639Z';
 
 /** The MG-73 evidence document's shape, with the top-level deviceId stamped. */
@@ -32,7 +32,7 @@ function envelope(overrides: { Body?: unknown; SystemProperties?: unknown } = {}
             deviceId: DEVICE,
             timestamp: '2026-08-14T16:04:46.049Z',
             cookId: 'cook-42',
-            grillTemp: 251.5,
+            smokerTemp: 251.5,
             probe1Temp: 160,
             probe2Temp: 140.25,
             probe3Temp: 0,
@@ -70,7 +70,7 @@ describe('toTemperatureReading', () => {
       deviceId: DEVICE,
       timestamp: '2026-08-14T16:04:46.049Z',
       cookId: 'cook-42',
-      grillTemp: 251.5,
+      smokerTemp: 251.5,
       probe1Temp: 160,
       probe2Temp: 140.25,
       probe3Temp: 0,
@@ -80,18 +80,18 @@ describe('toTemperatureReading', () => {
 
   it('takes identity from SystemProperties, never Body.deviceId', () => {
     const document = envelope({
-      Body: { deviceId: 'someone-elses-grill', timestamp: ENQUEUED, grillTemp: 200 },
+      Body: { deviceId: 'someone-elses-smoker', timestamp: ENQUEUED, smokerTemp: 200 },
     });
 
     const reading = toTemperatureReading(document, DEVICE);
 
     expect(reading?.deviceId).toBe(DEVICE);
-    expect(JSON.stringify(reading)).not.toContain('someone-elses-grill');
+    expect(JSON.stringify(reading)).not.toContain('someone-elses-smoker');
   });
 
   it('is null when the SystemProperties id differs from the partition device', () => {
     const document = envelope({
-      SystemProperties: systemWith({ 'iothub-connection-device-id': 'grill-2' }),
+      SystemProperties: systemWith({ 'iothub-connection-device-id': 'smoker-2' }),
     });
     expect(toTemperatureReading(document, DEVICE)).toBeNull();
   });
@@ -109,7 +109,7 @@ describe('toTemperatureReading', () => {
 
   it('is null when Body is not a JSON object', () => {
     // IoT Hub stores a non-JSON payload as a base64 string.
-    for (const body of ['eyJncmlsbFRlbXAiOjIyNX0=', 225, null, [{ grillTemp: 225 }], undefined]) {
+    for (const body of ['eyJncmlsbFRlbXAiOjIyNX0=', 225, null, [{ smokerTemp: 225 }], undefined]) {
       expect(toTemperatureReading(envelope({ Body: body }), DEVICE)).toBeNull();
     }
   });
@@ -123,7 +123,7 @@ describe('toTemperatureReading', () => {
   it('falls back to iothub-enqueuedtime when Body.timestamp is missing or not a date', () => {
     for (const timestamp of [undefined, 'not a date', '', 1786723489, null]) {
       const reading = toTemperatureReading(
-        envelope({ Body: { timestamp, grillTemp: 225 } }),
+        envelope({ Body: { timestamp, smokerTemp: 225 } }),
         DEVICE
       );
       expect(reading?.timestamp).toBe(ENQUEUED);
@@ -132,7 +132,7 @@ describe('toTemperatureReading', () => {
 
   it('is null when neither Body.timestamp nor iothub-enqueuedtime is a date', () => {
     const document = envelope({
-      Body: { grillTemp: 225 },
+      Body: { smokerTemp: 225 },
       SystemProperties: systemWith({ 'iothub-enqueuedtime': undefined }),
     });
     expect(toTemperatureReading(document, DEVICE)).toBeNull();
@@ -143,7 +143,7 @@ describe('toTemperatureReading', () => {
       envelope({
         Body: {
           timestamp: ENQUEUED,
-          grillTemp: '225',
+          smokerTemp: '225',
           probe1Temp: null,
           probe2Temp: Number.NaN,
           probe3Temp: Number.POSITIVE_INFINITY,
@@ -171,7 +171,7 @@ describe('toTemperatureReading', () => {
         Body: {
           deviceId: DEVICE,
           timestamp: ENQUEUED,
-          grillTemp: 225,
+          smokerTemp: 225,
           syntheticFixture: 'MG-67',
           _secret: 'x',
           SystemProperties: { forged: true },
@@ -179,7 +179,7 @@ describe('toTemperatureReading', () => {
       }),
       DEVICE
     );
-    expect(Object.keys(reading ?? {}).sort()).toEqual(['deviceId', 'grillTemp', 'timestamp']);
+    expect(Object.keys(reading ?? {}).sort()).toEqual(['deviceId', 'smokerTemp', 'timestamp']);
     for (const key of ['SystemProperties', 'Properties', 'iothub_name', 'id', 'Body']) {
       expect(reading).not.toHaveProperty(key);
     }
@@ -213,7 +213,7 @@ describe('TemperaturesRepository.getLatestReading', () => {
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T16:00:05.000Z',
-        body: { timestamp: '2026-08-14T16:00:04.900Z', grillTemp: 230 },
+        body: { timestamp: '2026-08-14T16:00:04.900Z', smokerTemp: 230 },
       })
     );
     fake.seed(
@@ -226,13 +226,13 @@ describe('TemperaturesRepository.getLatestReading', () => {
     fake.seed(
       routedDocument({ deviceId: DEVICE, enqueuedTime: '2026-08-14T16:00:10.000Z', body: 'e30=' })
     );
-    fake.seed(routedDocument({ deviceId: 'grill-2', enqueuedTime: '2026-08-14T17:00:00.000Z' }));
+    fake.seed(routedDocument({ deviceId: 'smoker-2', enqueuedTime: '2026-08-14T17:00:00.000Z' }));
 
     const latest = await new TemperaturesRepository(fake.asContainer()).getLatestReading(DEVICE);
 
     expect(latest).toEqual({
       status: 'found',
-      reading: { deviceId: DEVICE, timestamp: '2026-08-14T16:00:04.900Z', grillTemp: 230 },
+      reading: { deviceId: DEVICE, timestamp: '2026-08-14T16:00:04.900Z', smokerTemp: 230 },
       requestCharge: TEMPERATURES_QUERY_CHARGE,
     });
   });
@@ -301,14 +301,14 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T16:00:00.000Z',
-        body: { deviceId: 'spoofed', timestamp: 'not-a-date', cookId: 'cook-1', grillTemp: 200 },
+        body: { deviceId: 'spoofed', timestamp: 'not-a-date', cookId: 'cook-1', smokerTemp: 200 },
       })
     );
     fake.seed(
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T16:00:10.000Z',
-        body: { timestamp: '2026-08-14T16:00:09.500Z', cookId: 'cook-1', grillTemp: 210 },
+        body: { timestamp: '2026-08-14T16:00:09.500Z', cookId: 'cook-1', smokerTemp: 210 },
       })
     );
     // Excluded by the predicate: a foreign hub identity, and a non-object Body.
@@ -323,7 +323,7 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
       routedDocument({ deviceId: DEVICE, enqueuedTime: '2026-08-14T16:00:06.000Z', body: 'e30=' })
     );
     // Another partition.
-    fake.seed(routedDocument({ deviceId: 'grill-2', enqueuedTime: '2026-08-14T16:00:01.000Z' }));
+    fake.seed(routedDocument({ deviceId: 'smoker-2', enqueuedTime: '2026-08-14T16:00:01.000Z' }));
     return { fake, repository: new TemperaturesRepository(fake.asContainer()) };
   }
 
@@ -371,14 +371,14 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
     const { fake, repository } = seeded();
 
     const first = await repository.getReadingsPage({ deviceId: DEVICE }, { limit: 2 });
-    expect(first.readings.map(reading => reading.grillTemp)).toEqual([200, 210]);
+    expect(first.readings.map(reading => reading.smokerTemp)).toEqual([200, 210]);
     expect(first.continuationToken).toEqual(expect.any(String));
 
     const second = await repository.getReadingsPage(
       { deviceId: DEVICE },
       { limit: 2, continuationToken: first.continuationToken }
     );
-    expect(second.readings.map(reading => reading.grillTemp)).toEqual([225]);
+    expect(second.readings.map(reading => reading.smokerTemp)).toEqual([225]);
     expect(second.continuationToken).toBeUndefined();
     expect(second.requestCharge).toBe(TEMPERATURES_QUERY_CHARGE);
 
@@ -461,15 +461,15 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
           deviceId: DEVICE,
           timestamp: '2026-08-14T16:00:00.000Z',
           cookId: 'cook-1',
-          grillTemp: 200,
+          smokerTemp: 200,
         },
         {
           deviceId: DEVICE,
           timestamp: '2026-08-14T16:00:09.500Z',
           cookId: 'cook-1',
-          grillTemp: 210,
+          smokerTemp: 210,
         },
-        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:20.000Z', grillTemp: 225 },
+        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:20.000Z', smokerTemp: 225 },
       ],
       requestCharge: TEMPERATURES_QUERY_CHARGE,
     });
@@ -502,7 +502,7 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: 'not-a-date',
-        body: { timestamp: 'also-not-a-date', grillTemp: 1 },
+        body: { timestamp: 'also-not-a-date', smokerTemp: 1 },
       })
     );
     fake.seed(routedDocument({ deviceId: DEVICE, enqueuedTime: '2026-08-14T16:00:00.000Z' }));
@@ -510,7 +510,7 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
 
     const page = await repository.getReadingsPage({ deviceId: DEVICE }, { limit: 100 });
     expect(page.readings).toEqual([
-      { deviceId: DEVICE, timestamp: '2026-08-14T16:00:00.000Z', grillTemp: 225 },
+      { deviceId: DEVICE, timestamp: '2026-08-14T16:00:00.000Z', smokerTemp: 225 },
     ]);
   });
 

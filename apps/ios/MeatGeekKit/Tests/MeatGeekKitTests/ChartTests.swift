@@ -26,19 +26,19 @@ enum ChartFixtures {
         .init(min: min, max: max, avg: avg)
     }
 
-    /// Two hourly buckets of grill and probe 1 (`TWO_HOURS`).
+    /// Two hourly buckets of smoker and probe 1 (`TWO_HOURS`).
     static let twoHours = chart([
-        .init(t: t0, grill: channel(220, 240, 230), probe1: channel(40, 120, 80)),
-        .init(t: t0.addingTimeInterval(hour), grill: channel(225, 235, 229.5), probe1: channel(120, 150, 135)),
+        .init(t: t0, smoker: channel(220, 240, 230), probe1: channel(40, 120, 80)),
+        .init(t: t0.addingTimeInterval(hour), smoker: channel(225, 235, 229.5), probe1: channel(120, 150, 135)),
     ])
 
-    /// `makeTemperature`: grill 225 and probe 1 150 unless given, on "box".
+    /// `makeTemperature`: smoker 225 and probe 1 150 unless given, on "box".
     static func reading(
-        at date: Date, device: String = "box", grill: Double? = 225, probe1: Double? = 150,
+        at date: Date, device: String = "box", smoker: Double? = 225, probe1: Double? = 150,
         probe2: Double? = nil, probe3: Double? = nil, probe4: Double? = nil
     ) -> TemperatureMessage {
         TemperatureMessage(
-            deviceId: device, timestamp: iso(date), grillTemp: grill, probe1Temp: probe1,
+            deviceId: device, timestamp: iso(date), smokerTemp: smoker, probe1Temp: probe1,
             probe2Temp: probe2, probe3Temp: probe3, probe4Temp: probe4, enqueuedTimeUtc: date
         )
     }
@@ -57,23 +57,23 @@ struct ChartSeriesTests {
         let series = ChartSeries(chart: F.twoHours, pushed: [], unit: .fahrenheit)
         #expect(series.rows == [
             ChartRow(t: F.t0, values: [
-                .grill: .init(avg: 230, lo: 220, hi: 240), .probe1: .init(avg: 80, lo: 40, hi: 120),
+                .smoker: .init(avg: 230, lo: 220, hi: 240), .probe1: .init(avg: 80, lo: 40, hi: 120),
             ]),
             ChartRow(t: F.t0.addingTimeInterval(F.hour), values: [
-                .grill: .init(avg: 229.5, lo: 225, hi: 235), .probe1: .init(avg: 135, lo: 120, hi: 150),
+                .smoker: .init(avg: 229.5, lo: 225, hi: 235), .probe1: .init(avg: 135, lo: 120, hi: 150),
             ]),
         ])
-        #expect(series.channels == [.grill, .probe1])
+        #expect(series.channels == [.smoker, .probe1])
     }
 
     @Test("omits a channel absent from every point, and keeps one present in only some")
     func channels() {
         let chart = F.chart([
-            .init(t: F.t0, grill: F.channel(1, 3, 2)),
-            .init(t: F.t0.addingTimeInterval(F.hour), grill: F.channel(1, 3, 2), probe3: F.channel(5, 5, 5)),
+            .init(t: F.t0, smoker: F.channel(1, 3, 2)),
+            .init(t: F.t0.addingTimeInterval(F.hour), smoker: F.channel(1, 3, 2), probe3: F.channel(5, 5, 5)),
         ])
         let series = ChartSeries(chart: chart, pushed: [], unit: .fahrenheit)
-        #expect(series.channels == [.grill, .probe3])
+        #expect(series.channels == [.smoker, .probe3])
         #expect(series.rows[0][.probe3] == nil)
         for row in series.rows {
             #expect(row[.probe1] == nil)
@@ -85,25 +85,25 @@ struct ChartSeriesTests {
     @Test("drops a pushed reading inside the last bucket and appends ones at and after its end")
     func pushedAroundTheEnd() {
         let lastBucketEnd = F.t0.addingTimeInterval(2 * F.hour)
-        let inside = F.reading(at: lastBucketEnd.addingTimeInterval(-1), grill: 999)
-        let atEnd = F.reading(at: lastBucketEnd, grill: 231)
-        let after = F.reading(at: lastBucketEnd.addingTimeInterval(30), grill: 232, probe1: nil, probe2: 70)
+        let inside = F.reading(at: lastBucketEnd.addingTimeInterval(-1), smoker: 999)
+        let atEnd = F.reading(at: lastBucketEnd, smoker: 231)
+        let after = F.reading(at: lastBucketEnd.addingTimeInterval(30), smoker: 232, probe1: nil, probe2: 70)
 
         let series = ChartSeries(chart: F.twoHours, pushed: [after, inside, atEnd], unit: .fahrenheit)
 
         #expect(series.rows.count == 4)
-        #expect(series.rows[2] == ChartRow(t: lastBucketEnd, values: [.grill: F.value(231), .probe1: F.value(150)]))
-        #expect(series.rows[3] == ChartRow(t: lastBucketEnd.addingTimeInterval(30), values: [.grill: F.value(232), .probe2: F.value(70)]))
-        #expect(!series.rows.contains { $0[.grill]?.avg == 999 })
-        #expect(series.channels == [.grill, .probe1, .probe2])
+        #expect(series.rows[2] == ChartRow(t: lastBucketEnd, values: [.smoker: F.value(231), .probe1: F.value(150)]))
+        #expect(series.rows[3] == ChartRow(t: lastBucketEnd.addingTimeInterval(30), values: [.smoker: F.value(232), .probe2: F.value(70)]))
+        #expect(!series.rows.contains { $0[.smoker]?.avg == 999 })
+        #expect(series.channels == [.smoker, .probe1, .probe2])
     }
 
     @Test("appends every pushed reading when the chart has no points")
     func noPoints() {
-        let pushed = [F.reading(at: F.t0, grill: 200, probe1: nil)]
+        let pushed = [F.reading(at: F.t0, smoker: 200, probe1: nil)]
         let series = ChartSeries(chart: F.chart([]), pushed: pushed, unit: .fahrenheit)
-        #expect(series.rows == [ChartRow(t: F.t0, values: [.grill: F.value(200)])])
-        #expect(series.channels == [.grill])
+        #expect(series.rows == [ChartRow(t: F.t0, values: [.smoker: F.value(200)])])
+        #expect(series.channels == [.smoker])
     }
 
     @Test("an empty chart with nothing pushed has no rows and no channels")
@@ -118,25 +118,25 @@ struct ChartSeriesTests {
         #expect(ChartSeries.maxPushedRows == 2000)
         let start = F.t0.addingTimeInterval(2 * F.hour)
         let pushed = (0..<(ChartSeries.maxPushedRows + 50)).map { i in
-            F.reading(at: start.addingTimeInterval(Double(i)), grill: Double(i))
+            F.reading(at: start.addingTimeInterval(Double(i)), smoker: Double(i))
         }
         let series = ChartSeries(chart: F.twoHours, pushed: pushed.reversed(), unit: .fahrenheit)
         #expect(series.rows.count == 2 + ChartSeries.maxPushedRows)
         let live = Array(series.rows.dropFirst(2))
-        #expect(live.first?[.grill]?.avg == 50)
-        #expect(live.last?[.grill]?.avg == Double(ChartSeries.maxPushedRows + 49))
+        #expect(live.first?[.smoker]?.avg == 50)
+        #expect(live.last?[.smoker]?.avg == Double(ChartSeries.maxPushedRows + 49))
         #expect(zip(live, live.dropFirst()).allSatisfy { $0.t < $1.t })
     }
 
     @Test("converts server and pushed values to celsius with the live panel's rounding")
     func celsius() {
-        let pushed = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), grill: 225, probe1: 32)]
+        let pushed = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), smoker: 225, probe1: 32)]
         let series = ChartSeries(chart: F.twoHours, pushed: pushed, unit: .celsius)
         // 230 °F = 110 °C, 220 °F = 104.4 °C, 240 °F = 115.6 °C.
-        #expect(series.rows[0][.grill] == ChannelValue(avg: 110, lo: 104.4, hi: 115.6))
-        #expect(series.rows[1][.grill] == ChannelValue(avg: 109.7, lo: 107.2, hi: 112.8))
+        #expect(series.rows[0][.smoker] == ChannelValue(avg: 110, lo: 104.4, hi: 115.6))
+        #expect(series.rows[1][.smoker] == ChannelValue(avg: 109.7, lo: 107.2, hi: 112.8))
         #expect(series.rows[2] == ChartRow(
-            t: F.t0.addingTimeInterval(2 * F.hour), values: [.grill: F.value(107.2), .probe1: F.value(0)]
+            t: F.t0.addingTimeInterval(2 * F.hour), values: [.smoker: F.value(107.2), .probe1: F.value(0)]
         ))
     }
 
@@ -151,23 +151,23 @@ struct ChartSeriesTests {
     @Test("a channel missing from a row is a gap: its line breaks there, and a lone value is its own run")
     func gaps() {
         let chart = F.chart([
-            .init(t: F.t0, grill: F.channel(1, 3, 2), probe2: F.channel(10, 10, 10)),
-            .init(t: F.t0.addingTimeInterval(F.hour), grill: F.channel(1, 3, 2), probe2: F.channel(11, 11, 11)),
-            .init(t: F.t0.addingTimeInterval(2 * F.hour), grill: F.channel(1, 3, 2)),
-            .init(t: F.t0.addingTimeInterval(3 * F.hour), grill: F.channel(1, 3, 2), probe2: F.channel(12, 12, 12)),
+            .init(t: F.t0, smoker: F.channel(1, 3, 2), probe2: F.channel(10, 10, 10)),
+            .init(t: F.t0.addingTimeInterval(F.hour), smoker: F.channel(1, 3, 2), probe2: F.channel(11, 11, 11)),
+            .init(t: F.t0.addingTimeInterval(2 * F.hour), smoker: F.channel(1, 3, 2)),
+            .init(t: F.t0.addingTimeInterval(3 * F.hour), smoker: F.channel(1, 3, 2), probe2: F.channel(12, 12, 12)),
         ])
         let series = ChartSeries(chart: chart, pushed: [], unit: .fahrenheit)
         let probe2 = series.segments(of: .probe2)
         #expect(probe2.map(\.id) == ["probe2-0", "probe2-1"])
         #expect(probe2.map { $0.points.map(\.value.avg) } == [[10, 11], [12]])
         #expect(probe2[1].points[0].t == F.t0.addingTimeInterval(3 * F.hour))
-        #expect(series.segments(of: .grill).map(\.points.count) == [4])
+        #expect(series.segments(of: .smoker).map(\.points.count) == [4])
         #expect(series.segments(of: .probe4).isEmpty)
     }
 
     @Test("the nearest row to a time, and each channel's value there with the bucket's range")
     func selection() throws {
-        let pushed = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), grill: 231, probe1: nil)]
+        let pushed = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), smoker: 231, probe1: nil)]
         let series = ChartSeries(chart: F.twoHours, pushed: pushed, unit: .fahrenheit)
         #expect(series.row(nearest: F.t0.addingTimeInterval(-600))?.t == F.t0)
         #expect(series.row(nearest: F.t0.addingTimeInterval(0.4 * F.hour))?.t == F.t0)
@@ -176,7 +176,7 @@ struct ChartSeriesTests {
         #expect(last.t == F.t0.addingTimeInterval(2 * F.hour))
 
         let first = series.values(in: series.rows[1], unit: .fahrenheit)
-        #expect(first.map(\.channel) == [.grill, .probe1])
+        #expect(first.map(\.channel) == [.smoker, .probe1])
         #expect(first.map(\.text) == ["229.5 °F (225–235)", "135 °F (120–150)"])
         // A pushed reading has no range, and lists only the channels it has.
         #expect(series.values(in: last, unit: .fahrenheit).map(\.text) == ["231 °F"])
@@ -185,11 +185,11 @@ struct ChartSeriesTests {
 
     @Test("the summary names the channels, counts the points, and gives each channel's latest value")
     func summary() {
-        let pushed = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), grill: 231, probe1: nil)]
+        let pushed = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), smoker: 231, probe1: nil)]
         let series = ChartSeries(chart: F.twoHours, pushed: pushed, unit: .fahrenheit)
-        #expect(series.summary(unit: .fahrenheit) == "Grill, Probe 1; 3 points; latest Grill 231 °F, Probe 1 135 °F")
-        let one = ChartSeries(chart: F.chart([]), pushed: [F.reading(at: F.t0, grill: 212, probe1: nil)], unit: .celsius)
-        #expect(one.summary(unit: .celsius) == "Grill; 1 point; latest Grill 100 °C")
+        #expect(series.summary(unit: .fahrenheit) == "Smoker, Probe 1; 3 points; latest Smoker 231 °F, Probe 1 135 °F")
+        let one = ChartSeries(chart: F.chart([]), pushed: [F.reading(at: F.t0, smoker: 212, probe1: nil)], unit: .celsius)
+        #expect(one.summary(unit: .celsius) == "Smoker; 1 point; latest Smoker 100 °C")
     }
 }
 
@@ -242,7 +242,7 @@ struct CookChartModelTests {
         #expect(h.model.state == .loaded(F.twoHours))
         let series = try #require(h.model.series)
         #expect(series.rows.count == 2)
-        #expect(series.channels == [.grill, .probe1])
+        #expect(series.channels == [.smoker, .probe1])
         #expect(h.calls.value == 1)
 
         // The same status again reads nothing.
@@ -335,7 +335,7 @@ struct CookChartModelTests {
         let series = try #require(h.model.series)
         #expect(series.rows.count == 3)
         #expect(series.rows.last?.t == pushedAt)
-        #expect(series.channels == [.grill, .probe1, .probe2])
+        #expect(series.channels == [.smoker, .probe1, .probe2])
     }
 
     @Test("readings pushed before the chart loads are drawn once it has")
@@ -353,10 +353,10 @@ struct CookChartModelTests {
         let h = ChartHarness()
         await h.open { _ in ChartHarness.ok() }
         for i in 0..<(ChartSeries.maxPushedRows + 5) {
-            h.model.append(F.reading(at: F.t0.addingTimeInterval(Double(i)), grill: Double(i)))
+            h.model.append(F.reading(at: F.t0.addingTimeInterval(Double(i)), smoker: Double(i)))
         }
         #expect(h.model.pushed.count == ChartSeries.maxPushedRows)
-        #expect(h.model.pushed.first?.grillTemp == 5)
+        #expect(h.model.pushed.first?.smokerTemp == 5)
     }
 
     @Test("the series is in the device's unit, read when it is built")
@@ -365,10 +365,10 @@ struct CookChartModelTests {
         await h.open { _ in ChartHarness.ok() }
         h.model.cookStatus(.completed)
         await h.model.waitForLoad()
-        #expect(try #require(h.model.series).rows[0][.grill]?.avg == 230)
+        #expect(try #require(h.model.series).rows[0][.smoker]?.avg == 230)
         h.unit.value = .celsius
         #expect(h.model.unit == .celsius)
-        #expect(try #require(h.model.series).rows[0][.grill]?.avg == 110)
+        #expect(try #require(h.model.series).rows[0][.smoker]?.avg == 110)
     }
 
     @Test("a status change reads the chart again, keeping the old one until the new one answers")
@@ -441,7 +441,7 @@ struct CookDetailChartTests {
         api.stopCookHandler = { [stopped] _ in .ok(.init(body: .json(stopped))) }
         api.negotiateHandler = { _ in .ok(.init(body: .json(LiveFixtures.info(1)))) }
         api.getCurrentTemperaturesHandler = { _ in
-            .ok(.init(body: .json(TemperatureReading(deviceId: "box", timestamp: F.iso(F.t0.addingTimeInterval(9 * F.hour)), grillTemp: 1))))
+            .ok(.init(body: .json(TemperatureReading(deviceId: "box", timestamp: F.iso(F.t0.addingTimeInterval(9 * F.hour)), smokerTemp: 1))))
         }
         api.getCookChartHandler = { input in
             #expect(input.path.cookId == "c1")
@@ -515,7 +515,7 @@ struct CookDetailChartTests {
         let chart = try #require(detail.chart)
         await chart.waitForLoad()
         #expect(chart.unit == .celsius)
-        #expect(try #require(chart.series).rows[0][.grill]?.avg == 110)
+        #expect(try #require(chart.series).rows[0][.smoker]?.avg == 110)
     }
 }
 
@@ -539,10 +539,10 @@ struct StubChartTests {
         #expect(chart.bucketSeconds == ._60)
         #expect(chart.points.count == 360)
         #expect(chart.points.first?.t == chart.startTime)
-        #expect(chart.points.allSatisfy { $0.grill != nil && $0.probe1 != nil && $0.probe3 == nil })
+        #expect(chart.points.allSatisfy { $0.smoker != nil && $0.probe1 != nil && $0.probe3 == nil })
         #expect(chart.points.filter { $0.probe2 == nil }.count == 55)
         let series = ChartSeries(chart: chart, pushed: [], unit: .fahrenheit)
-        #expect(series.channels == [.grill, .probe1, .probe2])
+        #expect(series.channels == [.smoker, .probe1, .probe2])
         #expect(series.segments(of: .probe2).map(\.points.count) == [110, 195])
 
         guard case .notFound = try await Self.chart(api, StubCooks.noChartCookID) else {
@@ -584,7 +584,7 @@ struct StubChartTests {
         )))
         await until("the first push on the chart") { (chart.series?.rows.count ?? 0) >= 1 }
         #expect(chart.series?.rows.count == 1)
-        #expect(chart.series?.summary(unit: .fahrenheit) == "Grill, Probe 1; 1 point; latest Grill 225 °F, Probe 1 150 °F")
+        #expect(chart.series?.summary(unit: .fahrenheit) == "Smoker, Probe 1; 1 point; latest Smoker 225 °F, Probe 1 150 °F")
         live.dropConnection()
         live.reconnectNow()
         await until("the second push on the chart") { (chart.series?.rows.count ?? 0) >= 2 }
@@ -597,8 +597,8 @@ struct StubChartTests {
         // rows fall inside it, so they are not drawn again.
         #expect(series.rows.count == 1)
         #expect(series.rows[0].t == cook.startTime)
-        #expect(series.rows[0][.grill] == ChannelValue(avg: 225.5, lo: 225, hi: 226))
+        #expect(series.rows[0][.smoker] == ChannelValue(avg: 225.5, lo: 225, hi: 226))
         #expect(series.rows[0][.probe1] == ChannelValue(avg: 150.5, lo: 150, hi: 151))
-        #expect(series.summary(unit: .fahrenheit) == "Grill, Probe 1; 1 point; latest Grill 225.5 °F, Probe 1 150.5 °F")
+        #expect(series.summary(unit: .fahrenheit) == "Smoker, Probe 1; 1 point; latest Smoker 225.5 °F, Probe 1 150.5 °F")
     }
 }

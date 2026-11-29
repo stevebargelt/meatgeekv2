@@ -15,7 +15,7 @@ export interface TargetTemperatures {
 }
 
 /**
- * A channel: the grill, or one of probes 1 to 4.
+ * A channel: the smoker, or one of probes 1 to 4.
  */
 export type TemperatureChannel = keyof TargetTemperatures;
 
@@ -153,8 +153,8 @@ export interface CookListResponse {
 export interface CookSummary {
   cookId: string;
   totalDuration: number; // minutes
-  averageGrillTemp: number;
-  peakGrillTemp: number;
+  averageSmokerTemp: number;
+  peakSmokerTemp: number;
   temperatureStability: number; // percentage
 }
 
@@ -190,7 +190,7 @@ export interface CookChartChannel {
 export interface CookChartPoint {
   /** Bucket start, ISO 8601 (UTC). */
   t: string;
-  grill?: CookChartChannel;
+  smoker?: CookChartChannel;
   probe1?: CookChartChannel;
   probe2?: CookChartChannel;
   probe3?: CookChartChannel;

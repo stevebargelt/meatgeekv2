@@ -2,7 +2,7 @@ public import MeatGeekKit
 public import SwiftUI
 
 /// The cook on the lock screen: its name, the elapsed time ticking from its
-/// start, the grill against its target, each probe with a reading against
+/// start, the smoker against its target, each probe with a reading against
 /// its target (a reached one with the mark and the time), and "as of 3:42"
 /// or "Cook ended" when it is stale or over. Takes only the presentation
 /// value: what it shows is decided by `CookActivityPresenter` (MeatGeekKit).
@@ -48,13 +48,13 @@ struct CookActivityTimeView: View {
     }
 }
 
-/// The grill and each probe with a reading.
+/// The smoker and each probe with a reading.
 struct CookActivityReadingsView: View {
     let presentation: CookActivityPresentation
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            CookActivityReadingView(label: "Grill", text: presentation.grill)
+            CookActivityReadingView(label: "Smoker", text: presentation.smoker)
             ForEach(presentation.probes) { probe in
                 CookActivityReadingView(label: probe.label, text: probe.text)
             }
@@ -81,7 +81,7 @@ struct CookActivityReadingView: View {
 }
 
 /// The Dynamic Island's compact leading side: the island channel's short
-/// label ("P1", "Grill").
+/// label ("P1", "Smoker").
 public struct CookActivityIslandLeadingView: View {
     public let presentation: CookActivityPresentation
 

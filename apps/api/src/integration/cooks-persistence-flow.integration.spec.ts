@@ -30,9 +30,9 @@ const OWNER = { tenantId: 'tenant-owner', objectId: 'owner-oid' };
 const OTHER = { tenantId: 'tenant-other', objectId: 'other-oid' };
 
 /** Devices the OWNER registered (HAR-26: a cook may only start on one of these). */
-const OWNER_DEVICES = ['grill-1', 'grill-2', 'grill-7', 'grill-8', 'grill-9'];
+const OWNER_DEVICES = ['smoker-1', 'smoker-2', 'smoker-7', 'smoker-8', 'smoker-9'];
 /** A device registered to OTHER. */
-const OTHER_DEVICE = 'grill-other';
+const OTHER_DEVICE = 'smoker-other';
 /** HAR-152: the fixed time the twin sync stamps on each PATCH (cookUpdatedAt). */
 const TWIN_WRITTEN_AT = '2026-11-23T19:35:19.000Z';
 
@@ -300,7 +300,7 @@ describe('MG-59 cooks persistence flow', () => {
         body: {
           id: '0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f',
           name: 'Sunday brisket',
-          deviceId: 'grill-7',
+          deviceId: 'smoker-7',
           meatType: 'brisket',
           userId: 'user-1',
         },
@@ -338,7 +338,7 @@ describe('MG-59 cooks persistence flow', () => {
         body: {
           id: '0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f',
           name: '  Sunday brisket  ',
-          deviceId: 'grill-7',
+          deviceId: 'smoker-7',
           meatType: 'brisket',
         },
       }),
@@ -362,7 +362,7 @@ describe('MG-59 cooks persistence flow', () => {
     expect(JSON.stringify(created)).not.toContain('user-1');
     expect(startContext.messages()).toHaveLength(1);
     // HAR-66: the twin now names the cook, with the start's correlation id.
-    expect(store.twins.desired('grill-7')).toEqual({
+    expect(store.twins.desired('smoker-7')).toEqual({
       activeCookId: created.id,
       correlationId: 'start-request',
       cookUpdatedAt: TWIN_WRITTEN_AT,
@@ -393,7 +393,7 @@ describe('MG-59 cooks persistence flow', () => {
     expect(stopContext.messages()).toHaveLength(1);
     // HAR-66: the stop cleared both desired properties (HAR-152: and stamped
     // when it did).
-    expect(store.twins.desired('grill-7')).toEqual({ cookUpdatedAt: TWIN_WRITTEN_AT });
+    expect(store.twins.desired('smoker-7')).toEqual({ cookUpdatedAt: TWIN_WRITTEN_AT });
 
     const finalRead = await getCooksHandler(
       request({ identity: OWNER }),
@@ -421,7 +421,7 @@ describe('MG-59 cooks persistence flow', () => {
         body: {
           id: '2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b',
           name: 'Pork butt',
-          deviceId: 'grill-9',
+          deviceId: 'smoker-9',
           meatType: 'pork',
         },
       }),
@@ -443,8 +443,8 @@ describe('MG-59 cooks persistence flow', () => {
     expect((await getCook(OTHER, created.id)).status).toBe(404);
     expect((await getCook(OWNER, '9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a')).status).toBe(404);
     // The MG-84 lock exists in the owner's partition while the cook runs.
-    expect([...store.cooks.keys()]).toContain('tenant-owner:owner-oid/active-device:grill-9');
-    const lock = await getCook(OWNER, 'active-device:grill-9');
+    expect([...store.cooks.keys()]).toContain('tenant-owner:owner-oid/active-device:smoker-9');
+    const lock = await getCook(OWNER, 'active-device:smoker-9');
     expect(lock.status).toBe(404);
     expect(lock.jsonBody).toMatchObject({ error: 'NOT_FOUND' });
 
@@ -468,7 +468,7 @@ describe('MG-59 cooks persistence flow', () => {
         body: {
           id: '1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a',
           name: 'Ribs',
-          deviceId: 'grill-8',
+          deviceId: 'smoker-8',
           meatType: 'pork',
         },
       }),
@@ -497,7 +497,7 @@ describe('MG-59 cooks persistence flow', () => {
     expect(response.status).toBe(404);
     expect(intruderContext.messages()).toEqual([]);
     // HAR-66: the refused stop did not touch the owner's twin.
-    expect(store.twins.desired('grill-8')).toEqual({
+    expect(store.twins.desired('smoker-8')).toEqual({
       activeCookId: created.id,
       correlationId: 'owner-start',
       cookUpdatedAt: TWIN_WRITTEN_AT,
@@ -516,7 +516,7 @@ describe('MG-59 cooks persistence flow', () => {
         body: {
           id: '2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b',
           name: 'Pork butt',
-          deviceId: 'grill-9',
+          deviceId: 'smoker-9',
           meatType: 'pork',
         },
       }),
@@ -591,7 +591,7 @@ describe('MG-84 retry-safe start through the real repository', () => {
     getDeviceOwnership: store.getDeviceOwnership,
     syncDeviceTwin: store.syncDeviceTwin,
   });
-  const body = (id: string, deviceId = 'grill-1') => ({
+  const body = (id: string, deviceId = 'smoker-1') => ({
     id,
     name: 'Brisket',
     deviceId,
@@ -644,8 +644,8 @@ describe('MG-84 retry-safe start through the real repository', () => {
   it('distinct ids on different devices create distinct cooks, each announced once', async () => {
     const store = containerContract();
 
-    const x = await start(store, body(COOK_X, 'grill-1'));
-    const y = await start(store, body(COOK_Y, 'grill-2'));
+    const x = await start(store, body(COOK_X, 'smoker-1'));
+    const y = await start(store, body(COOK_Y, 'smoker-2'));
 
     expect([x.response.status, y.response.status]).toEqual([201, 201]);
     expect([x.messages.length, y.messages.length]).toEqual([1, 1]);
@@ -671,7 +671,7 @@ describe('MG-84 retry-safe start through the real repository', () => {
 
     expect((await stop(store, COOK_X)).status).toBe(200);
     // The stop released the lock in the same batch.
-    expect(store.cooks.has(`${OWNER_PARTITION}/active-device:grill-1`)).toBe(false);
+    expect(store.cooks.has(`${OWNER_PARTITION}/active-device:smoker-1`)).toBe(false);
 
     const next = await start(store, body(COOK_Y));
     expect(next.response.status).toBe(201);
@@ -688,7 +688,7 @@ describe('MG-84 retry-safe start through the real repository', () => {
     const next = await start(store, body(COOK_Y));
 
     expect(next.response.status).toBe(201);
-    expect(store.cooks.get(`${OWNER_PARTITION}/active-device:grill-1`)).toMatchObject({
+    expect(store.cooks.get(`${OWNER_PARTITION}/active-device:smoker-1`)).toMatchObject({
       cookId: COOK_Y,
     });
   });
@@ -707,10 +707,10 @@ describe('MG-84 retry-safe start through the real repository', () => {
 
   it('the list never returns lock documents, and no response carries lock or system fields', async () => {
     const store = containerContract();
-    const x = await start(store, body(COOK_X, 'grill-1'));
-    await start(store, body(COOK_Y, 'grill-2'));
-    const replay = await start(store, body(COOK_X, 'grill-1'));
-    const busy = await start(store, body('5b6c7d8e-9f0a-4b1c-8d3e-4f5a6b7c8d9e', 'grill-1'));
+    const x = await start(store, body(COOK_X, 'smoker-1'));
+    await start(store, body(COOK_Y, 'smoker-2'));
+    const replay = await start(store, body(COOK_X, 'smoker-1'));
+    const busy = await start(store, body('5b6c7d8e-9f0a-4b1c-8d3e-4f5a6b7c8d9e', 'smoker-1'));
     // Two cooks and two locks are stored in the caller's partition.
     expect(store.cooks.size).toBe(4);
 
@@ -764,7 +764,7 @@ describe('HAR-26 device ownership through the real repositories', () => {
 
   it.each([
     ['registered to another user', OTHER_DEVICE],
-    ['not registered', 'grill-unregistered'],
+    ['not registered', 'smoker-unregistered'],
   ])(
     'a start on a device %s is 403 with no cook, no lock and no emit',
     async (_label, deviceId) => {
@@ -781,11 +781,11 @@ describe('HAR-26 device ownership through the real repositories', () => {
 
   it('a cook whose device the caller no longer owns cannot be stopped', async () => {
     const store = containerContract();
-    const { response } = await startOn(store, 'grill-1');
+    const { response } = await startOn(store, 'smoker-1');
     const created = response.jsonBody as Cook;
     // The device is now someone else's (no transfer route exists; model it in
     // the store).
-    store.reassignDevice('grill-1', 'tenant-other:other-oid');
+    store.reassignDevice('smoker-1', 'tenant-other:other-oid');
     const ctx = context('stop-foreign');
 
     const stopped = await stopCookHandler(

@@ -41,7 +41,7 @@ const (
 )
 
 // fixedSource is a StatusSource with fixed temperatures: what the owner's Pi
-// read on 2026-11-23 (grill 64, P1 66, P2 66), with P3 reading exactly 0 °F
+// read on 2026-11-23 (smoker 64, P1 66, P2 66), with P3 reading exactly 0 °F
 // (a real, in-range reading: since HAR-151 an unplugged probe is never 0) and
 // P4 with no reading (NaN, served as null). Every field is fixed, so the body
 // has nothing variable to normalise. Every reading is inside -40..800 °F, so
@@ -53,7 +53,7 @@ func (fixedSource) Status() Status {
 		TTL:      259200,
 		SmokerID: "meatgeek3",
 		Temps: Temps{
-			GrillTemp:  64.4,
+			SmokerTemp: 64.4,
 			Probe1Temp: 66.2,
 			Probe2Temp: 65.9,
 			Probe3Temp: 0,
@@ -202,7 +202,7 @@ func TestGetTemps_PusherRequest(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("get_temps: status %d, body %q; want 200", code, body)
 	}
-	want := `{"result":"{\"grillTemp\":64.4,\"probe1Temp\":66.2,\"probe2Temp\":65.9,\"probe3Temp\":0,\"probe4Temp\":null}"}`
+	want := `{"result":"{\"smokerTemp\":64.4,\"probe1Temp\":66.2,\"probe2Temp\":65.9,\"probe3Temp\":0,\"probe4Temp\":null}"}`
 	if body != want {
 		t.Fatalf("get_temps body\n got: %s\nwant: %s", body, want)
 	}
@@ -303,11 +303,11 @@ func TestStore_UpdateIsVisibleToStatus(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		st.Update(func(s *Status) { s.Temps.GrillTemp = 225 })
+		st.Update(func(s *Status) { s.Temps.SmokerTemp = 225 })
 	}()
 	_ = st.Status() // a concurrent read, for the race detector
 	<-done
-	if got := st.Status(); got.Temps.GrillTemp != 225 || got.SmokerID != "meatgeek3" {
+	if got := st.Status(); got.Temps.SmokerTemp != 225 || got.SmokerID != "meatgeek3" {
 		t.Fatalf("Status() = %+v", got)
 	}
 }

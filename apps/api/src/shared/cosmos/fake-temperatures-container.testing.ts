@@ -240,7 +240,7 @@ export function routedDocument(options: {
     iothub_name: 'meatgeek-v2-dev-iothub-test',
     Body:
       options.body === undefined
-        ? { deviceId: options.deviceId, timestamp: options.enqueuedTime, grillTemp: 225 }
+        ? { deviceId: options.deviceId, timestamp: options.enqueuedTime, smokerTemp: 225 }
         : options.body,
     Properties: {},
     SystemProperties: {

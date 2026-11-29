@@ -134,7 +134,7 @@ struct SignalRMessageTests {
         #expect(message.timestamp == "2026-11-20T15:00:00.000Z")
         #expect(message.enqueuedTimeUtc == Date(timeIntervalSince1970: 1_795_186_800.5))
         #expect(message.cookId == "cook-7")
-        #expect(message.grillTemp == 225.5)
+        #expect(message.smokerTemp == 225.5)
         #expect(message.probe1Temp == 140)
         #expect(message.probe2Temp == nil) // null
         #expect(message.probe3Temp == nil) // absent
@@ -148,7 +148,7 @@ struct SignalRMessageTests {
             from: Data(#"{"deviceId":"meatgeek3","timestamp":"t","enqueuedTimeUtc":"2026-11-20T15:00:00Z"}"#.utf8)
         )
         #expect(message.enqueuedTimeUtc == Date(timeIntervalSince1970: 1_795_186_800))
-        #expect(message.grillTemp == nil)
+        #expect(message.smokerTemp == nil)
     }
 
     @Test("a temperature message with a field the spec lacks is rejected")
@@ -288,7 +288,7 @@ enum Fixtures {
           "deviceId": "meatgeek3",
           "timestamp": "2026-11-20T15:00:00.000Z",
           "cookId": "cook-7",
-          "grillTemp": 225.5,
+          "smokerTemp": 225.5,
           "probe1Temp": 140,
           "probe2Temp": null,
           "enqueuedTimeUtc": "2026-11-20T15:00:00.500Z"

@@ -16,7 +16,7 @@ import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository
  * WHEN. A channel is due when the cook says it is reached (`targetsReached`)
  * and its `reachedAt` is not the one recorded in `targetsAlerted`. Each reach
  * is its own alert: a probe that re-arms and is reached again has a new
- * `reachedAt` and is due again; the grill never re-arms by falling, so it
+ * `reachedAt` and is due again; the smoker never re-arms by falling, so it
  * alerts once per target.
  *
  * RECORDED ONLY ON AN ANSWER. A channel is recorded as alerted only when
@@ -31,7 +31,7 @@ import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository
  * A user with no phones has nothing to send, and the channel is recorded so a
  * phone registered later is not sent an old alert.
  *
- * TEXT. Title "Probe 1 reached 203 °F" or "Grill reached 225 °F", in the
+ * TEXT. Title "Probe 1 reached 203 °F" or "Smoker reached 225 °F", in the
  * device's unit, converted from °F as the app's live panel converts it. Body:
  * the cook's name. When the push is sent more than
  * {@link LATE_READING_MS} after the reach (a late reading, buffered while the
@@ -61,7 +61,7 @@ export const LATE_READING_MS = 2 * 60 * 1000;
 export const ALERT_ACCEPT_LAG_METRIC = 'meatgeek.alert.accept_lag_ms';
 
 const CHANNEL_NAMES: Readonly<Record<TemperatureChannel, string>> = {
-  grill: 'Grill',
+  grill: 'Smoker',
   probe1: 'Probe 1',
   probe2: 'Probe 2',
   probe3: 'Probe 3',

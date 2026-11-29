@@ -141,7 +141,7 @@ describe('broadcastTemperature registration (main.ts)', () => {
     } as unknown as InvocationContext;
 
     await mockEventHubRegistrations['broadcastTemperature'].handler(
-      [{ deviceId: 'not-this-one', timestamp: '2026-11-19T09:59:59.900Z', grillTemp: 225 }],
+      [{ deviceId: 'not-this-one', timestamp: '2026-11-19T09:59:59.900Z', smokerTemp: 225 }],
       ctx
     );
 
@@ -154,7 +154,7 @@ describe('broadcastTemperature registration (main.ts)', () => {
           {
             deviceId: 'meatgeek3',
             timestamp: '2026-11-19T09:59:59.900Z',
-            grillTemp: 225,
+            smokerTemp: 225,
             enqueuedTimeUtc: '2026-11-19T10:00:00.250Z',
           },
         ],

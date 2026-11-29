@@ -330,7 +330,7 @@ export const broadcastTemperature: EventHubHandler = async (messages, context) =
           
           msgSpan.setAttributes(msgDimensions);
           msgSpan.setAttributes({
-            'temperature.grill': temp.grillTemp || 0,
+            'temperature.smoker': temp.smokerTemp || 0,
             'temperature.probe1': temp.probe1Temp || 0,
             'processing.latency': Date.now() - temp.timestamp.getTime()
           });
@@ -476,7 +476,7 @@ traces
     timestamp,
     component = customDimensions['component'],
     operation_Name,
-    temperature_grill = todouble(customDimensions['temperature.grill']),
+    temperature_smoker = todouble(customDimensions['temperature.smoker']),
     duration
 | order by timestamp asc
 | extend cook_progress = row_number()

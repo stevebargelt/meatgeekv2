@@ -45,7 +45,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, grillTemp: 224, probe1Temp: 150 });
+    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 150 });
 
     const created = h.lockScreen.sent.filter(r => r.path?.endsWith('/channels'));
     expect(created).toHaveLength(1);
@@ -58,7 +58,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const [update] = broadcasts(h.lockScreen.sent);
     expect(update).toMatchObject({ channel: 'channel-1', event: 'update', priority: '5' });
     expect(update.state).toEqual({
-      grillTemp: 224,
+      smokerTemp: 224,
       probe1Temp: 150,
       targetTemps: { probe1: 203 },
       temperatureUnit: 'fahrenheit',
@@ -86,8 +86,8 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const h = new Harness();
     h.startCook({});
 
-    await h.send({ n: 1, grillTemp: 225 });
-    await h.send({ n: 13, grillTemp: 226 });
+    await h.send({ n: 1, smokerTemp: 225 });
+    await h.send({ n: 13, smokerTemp: 226 });
 
     const updates = broadcasts(h.lockScreen.sent);
     expect(updates.map(u => u.staleDate! - u.timestamp)).toEqual([180, 180]);
@@ -153,7 +153,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const h = new Harness();
     h.startCook({});
     const { events, context } = await import('./targets-harness.testing').then(m =>
-      m.batchOf([{ n: 1, grillTemp: 225 }])
+      m.batchOf([{ n: 1, smokerTemp: 225 }])
     );
     const { recordTargetsReachedHandler } = await import('./record-targets-reached');
 
@@ -171,14 +171,14 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
   it('forgets a channel Apple no longer has, and makes a new one', async () => {
     const h = new Harness();
     h.startCook({});
-    await h.send({ n: 1, grillTemp: 225 });
+    await h.send({ n: 1, smokerTemp: 225 });
     h.lockScreen.broadcastAnswer = { status: 410 };
 
-    await h.send({ n: 13, grillTemp: 225 });
+    await h.send({ n: 13, smokerTemp: 225 });
     expect((await h.cook()).liveActivityChannelId).toBeUndefined();
 
     h.lockScreen.broadcastAnswer = { status: 200 };
-    await h.send({ n: 14, grillTemp: 225 });
+    await h.send({ n: 14, smokerTemp: 225 });
     expect((await h.cook()).liveActivityChannelId).toBe('channel-2');
     // #252: no running activity is on channel-2, so the restart timer restarts them on it.
     expect((await h.repository.getStoredCook('owner-a', 'cook-1'))?.activityResubscribe).toBe(true);
@@ -188,7 +188,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const h = new Harness();
     h.startCook({}, 'completed');
 
-    await h.send({ n: 1, grillTemp: 225 });
+    await h.send({ n: 1, smokerTemp: 225 });
 
     expect(h.lockScreen.sent).toHaveLength(0);
   });
@@ -196,7 +196,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
   it('the end goes at once at high priority with the last temperatures, dismissed 15 minutes later, then the channel is deleted', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
-    await h.send({ n: 1, grillTemp: 224, probe1Temp: 187 });
+    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 187 });
     h.now = new Date(at(20));
 
     const stored = await h.repository.getStoredCook(OWNER, COOK);
@@ -210,7 +210,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     expect(end).toMatchObject({ event: 'end', priority: '10', channel: 'channel-1' });
     expect(end.dismissalDate! - end.timestamp).toBe(15 * 60);
     expect(end.state).toMatchObject({
-      grillTemp: 224,
+      smokerTemp: 224,
       probe1Temp: 187,
       ended: true,
       endedAt: at(20),
@@ -224,7 +224,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
   it('deletes the channel even when the end gets no answer', async () => {
     const h = new Harness();
     h.startCook({});
-    await h.send({ n: 1, grillTemp: 224 });
+    await h.send({ n: 1, smokerTemp: 224 });
     h.lockScreen.broadcastAnswer = 'no-answer';
 
     const stored = await h.repository.getStoredCook(OWNER, COOK);

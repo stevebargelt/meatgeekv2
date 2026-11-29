@@ -99,7 +99,7 @@ function newDevice(userId: string, overrides: Partial<Device> = {}): Device {
   return {
     id: `emu-${randomUUID()}`,
     userId,
-    name: `Emulator grill ${randomUUID().slice(0, 8)}`,
+    name: `Emulator smoker ${randomUUID().slice(0, 8)}`,
     model: 'MeatGeek V2',
     isActive: true,
     ...overrides,

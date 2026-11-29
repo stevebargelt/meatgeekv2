@@ -479,7 +479,7 @@ func runEnqueuer(ctx context.Context, samples <-chan collector.Sample, sess *coo
 	logrus.Info("enqueuer: samples channel closed, exiting")
 }
 
-// logOutOfRange counts the grill and probe temperatures in one poll that the
+// logOutOfRange counts the smoker and probe temperatures in one poll that the
 // mapper publishes as "no reading" because they are outside the plausible
 // range (wire.OutOfRangeFields, HAR-151), and logs them in ONE line per poll:
 // `out_of_range` with the field names, this poll's count and the running

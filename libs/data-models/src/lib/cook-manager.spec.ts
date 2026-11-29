@@ -96,7 +96,7 @@ describe('CookManager', () => {
         'tid-test:oid-test'
       );
       expect(cook.targetTemps).toEqual({
-        grill: MEAT_TYPES.BRISKET.defaultGrillTemp,
+        grill: MEAT_TYPES.BRISKET.defaultSmokerTemp,
         probe1: MEAT_TYPES.BRISKET.defaultMeatTemp,
       });
     });
@@ -107,7 +107,7 @@ describe('CookManager', () => {
         'tid-test:oid-test'
       );
       expect(cook.targetTemps).toEqual({
-        grill: MEAT_TYPES.PORK_SHOULDER.defaultGrillTemp,
+        grill: MEAT_TYPES.PORK_SHOULDER.defaultSmokerTemp,
         probe1: MEAT_TYPES.PORK_SHOULDER.defaultMeatTemp,
       });
     });
@@ -118,7 +118,7 @@ describe('CookManager', () => {
         'tid-test:oid-test'
       );
       expect(cook.targetTemps).toEqual({
-        grill: MEAT_TYPES.BRISKET.defaultGrillTemp,
+        grill: MEAT_TYPES.BRISKET.defaultSmokerTemp,
         probe1: MEAT_TYPES.BRISKET.defaultMeatTemp,
       });
     });
@@ -129,7 +129,7 @@ describe('CookManager', () => {
         'tid-test:oid-test'
       );
       expect(cook.targetTemps).toEqual({
-        grill: MEAT_TYPES.PORK_SHOULDER.defaultGrillTemp,
+        grill: MEAT_TYPES.PORK_SHOULDER.defaultSmokerTemp,
         probe1: MEAT_TYPES.PORK_SHOULDER.defaultMeatTemp,
       });
     });
@@ -495,7 +495,7 @@ describe('CookManager', () => {
       );
     });
 
-    it('flags grill target below 150', () => {
+    it('flags smoker target below 150', () => {
       const result = CookManager.validateCook({
         name: 'Sunday Brisket',
         deviceId: 'device-1',
@@ -503,11 +503,11 @@ describe('CookManager', () => {
         targetTemps: { grill: 100 },
       });
       expect(result.errors).toContain(
-        'Grill target temperature must be between 150°F and 500°F'
+        'Smoker target temperature must be between 150°F and 500°F'
       );
     });
 
-    it('flags grill target above 500', () => {
+    it('flags smoker target above 500', () => {
       const result = CookManager.validateCook({
         name: 'Sunday Brisket',
         deviceId: 'device-1',
@@ -515,11 +515,11 @@ describe('CookManager', () => {
         targetTemps: { grill: 600 },
       });
       expect(result.errors).toContain(
-        'Grill target temperature must be between 150°F and 500°F'
+        'Smoker target temperature must be between 150°F and 500°F'
       );
     });
 
-    it('accepts grill target at boundary values 150 and 500', () => {
+    it('accepts smoker target at boundary values 150 and 500', () => {
       const low = CookManager.validateCook({
         name: 'Sunday Brisket',
         deviceId: 'device-1',
@@ -533,10 +533,10 @@ describe('CookManager', () => {
         targetTemps: { grill: 500 },
       });
       expect(low.errors).not.toContain(
-        'Grill target temperature must be between 150°F and 500°F'
+        'Smoker target temperature must be between 150°F and 500°F'
       );
       expect(high.errors).not.toContain(
-        'Grill target temperature must be between 150°F and 500°F'
+        'Smoker target temperature must be between 150°F and 500°F'
       );
     });
 
@@ -693,8 +693,8 @@ describe('CookManager', () => {
       expect(result).toEqual({
         cookId: 'cook-1',
         totalDuration: 0,
-        averageGrillTemp: 0,
-        peakGrillTemp: 0,
+        averageSmokerTemp: 0,
+        peakSmokerTemp: 0,
         temperatureStability: 0,
       });
     });
@@ -706,27 +706,27 @@ describe('CookManager', () => {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:00:00.000Z',
           cookId: 'cook-other',
-          grillTemp: 999,
+          smokerTemp: 999,
         },
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:00:00.000Z',
           cookId: 'cook-target',
-          grillTemp: 200,
+          smokerTemp: 200,
           probe1Temp: 100,
         },
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:10:00.000Z',
           cookId: 'cook-target',
-          grillTemp: 210,
+          smokerTemp: 210,
           probe1Temp: 110,
         },
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:20:00.000Z',
           cookId: 'cook-target',
-          grillTemp: 190,
+          smokerTemp: 190,
           probe1Temp: 120,
           probe2Temp: 70,
         },
@@ -734,59 +734,59 @@ describe('CookManager', () => {
       const result = CookManager.generateCookSummary(cook, readings);
 
       // Hand-computed against the cook-target subset only (3 readings):
-      //   grillTemps = [200, 210, 190]   → avg = 200.0, peak = 210.0
+      //   smokerTemps = [200, 210, 190]   → avg = 200.0, peak = 210.0
       //   variance   = ((0)^2 + (10)^2 + (-10)^2) / 3 = 200/3 ≈ 66.667
       //   stability  = max(0, 100 - sqrt(66.667)) ≈ 100 - 8.165 ≈ 91.8
       //   duration   = floor((20*60*1000) / 60000) = 20 minutes
       expect(result.cookId).toBe('cook-target');
-      expect(result.averageGrillTemp).toBeCloseTo(200.0, 1);
-      expect(result.peakGrillTemp).toBeCloseTo(210.0, 1);
+      expect(result.averageSmokerTemp).toBeCloseTo(200.0, 1);
+      expect(result.peakSmokerTemp).toBeCloseTo(210.0, 1);
       expect(result.temperatureStability).toBeCloseTo(91.8, 1);
       expect(result.totalDuration).toBe(20);
     });
 
-    it('summarises grill-only readings', () => {
+    it('summarises smoker-only readings', () => {
       const cook = buildCook({ id: 'cook-target' });
       const readings: TemperatureReading[] = [
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:00:00.000Z',
           cookId: 'cook-target',
-          grillTemp: 200,
+          smokerTemp: 200,
         },
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:05:00.000Z',
           cookId: 'cook-target',
-          grillTemp: 200,
+          smokerTemp: 200,
         },
       ];
       const result = CookManager.generateCookSummary(cook, readings);
-      // Two equal grillTemps → variance 0 → stability 100
+      // Two equal smokerTemps → variance 0 → stability 100
       expect(result.temperatureStability).toBeCloseTo(100, 1);
       expect(result.totalDuration).toBe(5);
     });
 
-    it('computes a perfect stability of 100 when grill temperatures are constant', () => {
+    it('computes a perfect stability of 100 when smoker temperatures are constant', () => {
       const cook = buildCook({ id: 'cook-target' });
       const readings: TemperatureReading[] = [
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:00:00.000Z',
           cookId: 'cook-target',
-          grillTemp: 225,
+          smokerTemp: 225,
         },
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T01:00:00.000Z',
           cookId: 'cook-target',
-          grillTemp: 225,
+          smokerTemp: 225,
         },
       ];
       const result = CookManager.generateCookSummary(cook, readings);
       expect(result.temperatureStability).toBeCloseTo(100, 1);
-      expect(result.peakGrillTemp).toBeCloseTo(225, 1);
-      expect(result.averageGrillTemp).toBeCloseTo(225, 1);
+      expect(result.peakSmokerTemp).toBeCloseTo(225, 1);
+      expect(result.averageSmokerTemp).toBeCloseTo(225, 1);
       expect(result.totalDuration).toBe(60);
     });
   });

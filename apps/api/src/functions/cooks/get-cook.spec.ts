@@ -68,7 +68,7 @@ function cook(overrides: Partial<Cook> = {}): Cook {
   return {
     id: COOK_ID,
     userId: USER_ID,
-    deviceId: 'grill-1',
+    deviceId: 'smoker-1',
     name: 'Weekend Brisket',
     status: 'active',
     startTime: '2026-11-20T06:00:00.000Z',
@@ -205,12 +205,12 @@ describe('GET /cooks/{cookId}', () => {
 
   it('404 for the device lock document (active-device:<deviceId>), which is not a cook', async () => {
     const fixture = store();
-    const lockId = activeDeviceLockId('grill-1');
+    const lockId = activeDeviceLockId('smoker-1');
     fixture.seed({
       id: lockId,
       userId: USER_ID,
       docType: ACTIVE_DEVICE_LOCK_DOC_TYPE,
-      deviceId: 'grill-1',
+      deviceId: 'smoker-1',
       cookId: COOK_ID,
     });
 
@@ -218,7 +218,7 @@ describe('GET /cooks/{cookId}', () => {
 
     expect(response.status).toBe(404);
     expect(response.jsonBody).toMatchObject({ error: 'NOT_FOUND' });
-    expect(JSON.stringify(response.jsonBody)).not.toContain('grill-1');
+    expect(JSON.stringify(response.jsonBody)).not.toContain('smoker-1');
     expect(fixture.reads).toEqual([{ id: lockId, partitionKey: USER_ID }]);
   });
 

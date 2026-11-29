@@ -16,7 +16,7 @@ import (
 // V1Status mirrors the JSON the device-controller serves at
 // GET /api/robots/MeatGeekBot/commands/get_status. The shape lives in
 // apps/device-controller/internal/deviceapi/status.go (Status); the NaN-aware MarshalJSON
-// on Temps means GrillTemp et al. arrive as `null` from the wire (not NaN),
+// on Temps means SmokerTemp et al. arrive as `null` from the wire (not NaN),
 // so the V1 unwrap uses *float64 to model both the "missing" and the
 // "explicit 0.0 unplugged" cases.
 type V1Status struct {
@@ -32,7 +32,7 @@ type V1Status struct {
 // emits null for NaN/Inf via its custom MarshalJSON, so we accept pointers
 // here to distinguish "absent" from a real zero reading.
 type V1Temps struct {
-	GrillTemp  *float64 `json:"grillTemp"`
+	SmokerTemp *float64 `json:"smokerTemp"`
 	Probe1Temp *float64 `json:"probe1Temp"`
 	Probe2Temp *float64 `json:"probe2Temp"`
 	Probe3Temp *float64 `json:"probe3Temp"`
@@ -48,7 +48,7 @@ type TemperatureReading struct {
 	DeviceID   string    `json:"deviceId"`
 	Timestamp  time.Time `json:"timestamp"`
 	CookID     *string   `json:"cookId,omitempty"`
-	GrillTemp  *float64  `json:"grillTemp,omitempty"`
+	SmokerTemp *float64  `json:"smokerTemp,omitempty"`
 	Probe1Temp *float64  `json:"probe1Temp,omitempty"`
 	Probe2Temp *float64  `json:"probe2Temp,omitempty"`
 	Probe3Temp *float64  `json:"probe3Temp,omitempty"`
@@ -64,10 +64,10 @@ type V2DeviceStatus struct {
 	SystemHealth V2SystemHealth `json:"systemHealth"`
 }
 
-// V2CurrentTemps mirrors DeviceStatus.currentTemps. `grill` is required
+// V2CurrentTemps mirrors DeviceStatus.currentTemps. `smoker` is required
 // per the spec; the probe fields are optional.
 type V2CurrentTemps struct {
-	Grill  float64  `json:"grill"`
+	Smoker float64  `json:"smoker"`
 	Probe1 *float64 `json:"probe1,omitempty"`
 	Probe2 *float64 `json:"probe2,omitempty"`
 	Probe3 *float64 `json:"probe3,omitempty"`

@@ -38,7 +38,7 @@ Terms (lock-screen activity, running cook, closed) are the spec's (#237).
     would add one). A start's alert needs a body: without one iOS drops the
     push and `liveactivitiesd` logs "Received start without an alert
     configuration", while APNs still answers `200` (#249).
-  - `update --token <update token>` with readings (`--grill 230 --probe1 171`)
+  - `update --token <update token>` with readings (`--smoker 230 --probe1 171`)
     and targets (`--target-probe1 203`), degrees F.
   - `end --token <update token>` shows "Cook ended" and dismisses it 15
     minutes later.
@@ -93,7 +93,7 @@ Each push prints APNs' answer; record it with what the phone showed.
 screen (do not swipe it away), lock the phone.
 
 ```sh
-PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --grill 225 --probe1 160 --target-probe1 203
+PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --smoker 225 --probe1 160 --target-probe1 203
 ```
 
 Record: did the banner show, silently; did the activity appear on the lock
@@ -101,7 +101,7 @@ screen. Then open the app's Push tab: does the new activity have an update
 token? Copy it (token A), go to the home screen, and send an update:
 
 ```sh
-PUSH update --token <token A> --grill 226 --probe1 165 --target-probe1 203
+PUSH update --token <token A> --smoker 226 --probe1 165 --target-probe1 203
 ```
 
 Record whether the lock screen changed. (Opening the app also takes the
@@ -128,13 +128,13 @@ running activity's update token (token A or B), not the start token:
 
 ```sh
 PUSH end --token <its token>
-PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --alert-title "Still cooking: Brisket" --grill 225
+PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --alert-title "Still cooking: Brisket" --smoker 225
 ```
 
 Record: did "Cook ended" show, did the fresh activity appear, did its banner
 show silently. To update the fresh activity you need its token: open the app,
 record whether the Push tab already shows it and its Received time against App active since, copy it (token C), return to the
-home screen, and send `PUSH update --token <token C> --grill 230`. Record
+home screen, and send `PUSH update --token <token C> --smoker 230`. Record
 whether the lock screen took the update.
 
 **T4. End and start a fresh one, app swiped away.** As T3, with the app
@@ -147,7 +147,7 @@ since.
 the ended activity's token:
 
 ```sh
-PUSH update --token <the ended activity's token> --grill 231
+PUSH update --token <the ended activity's token> --smoker 231
 ```
 
 Record APNs' answer exactly (status and reason; `200`, `400 BadDeviceToken`

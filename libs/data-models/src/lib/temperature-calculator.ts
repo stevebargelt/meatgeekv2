@@ -59,7 +59,7 @@ export class TemperatureCalculator {
   processDeviceReading(rawReading: {
     deviceId: string;
     timestamp: string;
-    grillAdc?: number;
+    smokerAdc?: number;
     probe1Adc?: number;
     probe2Adc?: number;
     probe3Adc?: number;
@@ -70,8 +70,8 @@ export class TemperatureCalculator {
       deviceId: rawReading.deviceId,
       timestamp: rawReading.timestamp,
       cookId: rawReading.cookId,
-      grillTemp: rawReading.grillAdc !== undefined && rawReading.grillAdc !== null
-        ? this.convertAdcToTemperature(rawReading.grillAdc) ?? undefined
+      smokerTemp: rawReading.smokerAdc !== undefined && rawReading.smokerAdc !== null
+        ? this.convertAdcToTemperature(rawReading.smokerAdc) ?? undefined
         : undefined,
       probe1Temp: rawReading.probe1Adc !== undefined && rawReading.probe1Adc !== null
         ? this.convertAdcToTemperature(rawReading.probe1Adc) ?? undefined
@@ -91,7 +91,7 @@ export class TemperatureCalculator {
   /**
    * Calculates temperature statistics from readings
    */
-  calculateStatistics(readings: TemperatureReading[], probe: keyof Pick<TemperatureReading, 'grillTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp'>) {
+  calculateStatistics(readings: TemperatureReading[], probe: keyof Pick<TemperatureReading, 'smokerTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp'>) {
     const validReadings = readings
       .map(r => ({ timestamp: r.timestamp, temperature: r[probe] }))
       .filter(r => r.temperature !== null && r.temperature !== undefined) as Array<{ timestamp: string; temperature: number }>;
@@ -159,7 +159,7 @@ export class TemperatureCalculator {
       severity: 'low' | 'medium' | 'high';
     }> = [];
 
-    const probes = ['grillTemp', 'probe1Temp', 'probe2Temp', 'probe3Temp', 'probe4Temp'] as const;
+    const probes = ['smokerTemp', 'probe1Temp', 'probe2Temp', 'probe3Temp', 'probe4Temp'] as const;
 
     for (const probe of probes) {
       for (let i = 1; i < readings.length; i++) {

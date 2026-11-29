@@ -31,10 +31,10 @@ TemperatureReading:
         Cook session this reading belongs to, when the device tagged it.
         Strict tag-match semantics: see the GET /temperatures/history `cookId`
         query parameter.
-    grillTemp:
+    smokerTemp:
       type: number
       format: double
-      description: Grill chamber reading in degrees F, as the device sent it.
+      description: Smoker Probe reading in degrees F, as the device sent it.
     probe1Temp:
       type: number
       format: double

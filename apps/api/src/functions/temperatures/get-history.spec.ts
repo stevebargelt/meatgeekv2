@@ -32,7 +32,7 @@ const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
 const USER_ID = `${TID}:${OID}`;
 const OTHER_USER_ID = `${TID}:oid-zzzz-9999`;
-const DEVICE = 'grill-1';
+const DEVICE = 'smoker-1';
 
 function encodedPrincipal(oid: string, tid = TID): string {
   const payload = {
@@ -111,7 +111,7 @@ function ownedWithReadings(count: number) {
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime,
-        body: { deviceId: DEVICE, timestamp: enqueuedTime, grillTemp: 200 + i },
+        body: { deviceId: DEVICE, timestamp: enqueuedTime, smokerTemp: 200 + i },
       })
     );
   }
@@ -147,9 +147,9 @@ describe('GET /temperatures/history', () => {
     expect(response.status).toBe(200);
     expect(response.jsonBody).toEqual({
       readings: [
-        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:00.000Z', grillTemp: 200 },
-        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:01.000Z', grillTemp: 201 },
-        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:02.000Z', grillTemp: 202 },
+        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:00.000Z', smokerTemp: 200 },
+        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:01.000Z', smokerTemp: 201 },
+        { deviceId: DEVICE, timestamp: '2026-08-14T16:00:02.000Z', smokerTemp: 202 },
       ],
       limit: 100,
       hasMore: false,
@@ -246,16 +246,16 @@ describe('GET /temperatures/history', () => {
       );
 
     const first = page(await run());
-    expect(first.readings.map(r => r.grillTemp)).toEqual([200, 201]);
+    expect(first.readings.map(r => r.smokerTemp)).toEqual([200, 201]);
     expect(first).toMatchObject({ limit: 2, hasMore: true });
     expect(first.continuationToken).toEqual(expect.any(String));
 
     const second = page(await run(first.continuationToken));
-    expect(second.readings.map(r => r.grillTemp)).toEqual([202, 203]);
+    expect(second.readings.map(r => r.smokerTemp)).toEqual([202, 203]);
     expect(second).toMatchObject({ limit: 2, hasMore: true });
 
     const last = page(await run(second.continuationToken));
-    expect(last.readings.map(r => r.grillTemp)).toEqual([204]);
+    expect(last.readings.map(r => r.smokerTemp)).toEqual([204]);
     expect(last).toEqual({ readings: last.readings, limit: 2, hasMore: false });
     expect(last).not.toHaveProperty('continuationToken');
 
@@ -290,14 +290,14 @@ describe('GET /temperatures/history', () => {
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T16:00:00.000Z',
         systemDeviceId: 'intruder',
-        body: { deviceId: DEVICE, timestamp: '2026-08-14T16:00:00.000Z', grillTemp: 999 },
+        body: { deviceId: DEVICE, timestamp: '2026-08-14T16:00:00.000Z', smokerTemp: 999 },
       })
     );
     temperatures.seed(
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T16:00:01.000Z',
-        body: { deviceId: 'spoofed-device', timestamp: '2026-08-14T16:00:01.000Z', grillTemp: 250 },
+        body: { deviceId: 'spoofed-device', timestamp: '2026-08-14T16:00:01.000Z', smokerTemp: 250 },
       })
     );
 
@@ -308,7 +308,7 @@ describe('GET /temperatures/history', () => {
     );
 
     expect(page(response)).toEqual({
-      readings: [{ deviceId: DEVICE, timestamp: '2026-08-14T16:00:01.000Z', grillTemp: 250 }],
+      readings: [{ deviceId: DEVICE, timestamp: '2026-08-14T16:00:01.000Z', smokerTemp: 250 }],
       limit: 100,
       hasMore: false,
     });

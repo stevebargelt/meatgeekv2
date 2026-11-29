@@ -184,7 +184,7 @@ describe('HAR-27 users repository against the Cosmos emulator', () => {
     await devicesRepository.claimDevice({
       id: deviceId,
       userId,
-      name: 'Emulator grill',
+      name: 'Emulator smoker',
       model: 'MeatGeek V2',
       isActive: true,
     });

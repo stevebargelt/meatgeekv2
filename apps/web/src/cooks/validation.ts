@@ -10,7 +10,7 @@ export const TARGET_KEYS = ['grill', 'probe1', 'probe2', 'probe3', 'probe4'] as 
 export type TargetKey = (typeof TARGET_KEYS)[number];
 
 export const TARGET_LABELS: Record<TargetKey, string> = {
-  grill: 'Grill target',
+  grill: 'Smoker target',
   probe1: 'Probe 1 target',
   probe2: 'Probe 2 target',
   probe3: 'Probe 3 target',

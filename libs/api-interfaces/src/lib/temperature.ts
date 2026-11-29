@@ -5,7 +5,7 @@ export interface TemperatureReading {
   deviceId: string;
   timestamp: string; // ISO 8601 datetime
   cookId?: string;
-  grillTemp?: number;
+  smokerTemp?: number;
   probe1Temp?: number;
   probe2Temp?: number;
   probe3Temp?: number;
@@ -51,7 +51,7 @@ export interface LiveTemperatureUpdate {
   timestamp: string;
   cookId?: string;
   temperatures: {
-    grill?: number;
+    smoker?: number;
     probe1?: number;
     probe2?: number;
     probe3?: number;
@@ -66,7 +66,7 @@ export interface LiveTemperatureUpdate {
 export interface TemperatureAlert {
   id: string;
   type: 'high' | 'low' | 'target_reached';
-  probe: 'grill' | 'probe1' | 'probe2' | 'probe3' | 'probe4';
+  probe: 'smoker' | 'probe1' | 'probe2' | 'probe3' | 'probe4';
   threshold: number;
   isActive: boolean;
   message: string;

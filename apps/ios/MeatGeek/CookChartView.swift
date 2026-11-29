@@ -181,7 +181,7 @@ extension LiveChannel {
     /// so the legend and the selection callout name every channel.
     var chartColor: Color {
         let (light, dark): (UInt32, UInt32) = switch self {
-        case .grill: (0x2a78d6, 0x3987e5)
+        case .smoker: (0x2a78d6, 0x3987e5)
         case .probe1: (0xeb6834, 0xd95926)
         case .probe2: (0x1baf7a, 0x199e70)
         case .probe3: (0xeda100, 0xc98500)

@@ -310,7 +310,7 @@ describe('(c) the spec validates', () => {
 
 describe('HAR-143: a device carries its live connection, never connectionStatus', () => {
   const DEVICE = {
-    id: 'grill-1',
+    id: 'smoker-1',
     userId: 'tid:oid',
     name: 'Backyard',
     model: 'MeatGeek',
@@ -450,7 +450,7 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
           deviceId: 'spoofed-by-the-body',
           timestamp: '2026-11-20T18:04:05.123Z',
           cookId: '6f1c2b8e-3d4a-4f6b-9c7d-0e1f2a3b4c5d',
-          grillTemp: 225.5,
+          smokerTemp: 225.5,
           probe1Temp: 160.25,
           probe2Temp: 98,
           probe3Temp: 'not a number',
@@ -522,7 +522,7 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     );
   });
 
-  it('the grill target is described as a target, not a setpoint', () => {
+  it('the smoker target is described as a target, not a setpoint', () => {
     for (const name of ['TargetTemperatures', 'StartCookTargetTemperatures']) {
       expect(JSON.stringify(schemaAt(name))).not.toMatch(/setpoint/i);
     }
@@ -594,9 +594,9 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
   it('each update and the end the server sends validate as CookActivityContentState', async () => {
     const h = new Harness();
     h.startCook({ grill: 225, probe1: 203 });
-    await h.send({ n: 1, grillTemp: 224, probe1Temp: 202 });
-    await h.send({ n: 2, grillTemp: 224, probe1Temp: 204 });
-    await h.send({ n: 3, grillTemp: 225, probe1Temp: 205 });
+    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 202 });
+    await h.send({ n: 2, smokerTemp: 224, probe1Temp: 204 });
+    await h.send({ n: 3, smokerTemp: 225, probe1Temp: 205 });
     const stored = await h.repository.getStoredCook(OWNER, COOK);
     await endCookActivity(
       { ...stored!, status: 'completed', endTime: at(4) },
@@ -615,7 +615,7 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
   it('the cook carries its broadcast channel as the spec describes', async () => {
     const h = new Harness();
     h.startCook({});
-    await h.send({ n: 1, grillTemp: 224 });
+    await h.send({ n: 1, smokerTemp: 224 });
 
     const withChannel = await h.cook();
     expect(withChannel.liveActivityChannelId).toBe('channel-1');
@@ -646,7 +646,7 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
   it('#252: the restart\'s push-to-start and its replaced end carry the spec shapes', async () => {
     const h = new Harness();
     h.startCook({ grill: 225, probe1: 203 });
-    await h.send({ n: 1, grillTemp: 224, probe1Temp: 202 });
+    await h.send({ n: 1, smokerTemp: 224, probe1Temp: 202 });
     const stored = await h.repository.getStoredCook(OWNER, COOK);
     const starts: unknown[] = [];
     const phone = { id: 'p1', token: 'aa', registeredAt: at(0), activityStartToken: 'bb' };
@@ -672,7 +672,7 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
 
   it('rejects a content state that does not match (the validation is not vacuous)', () => {
     const validate = compile(schemaAt('CookActivityContentState'));
-    expect(validate({ temperatureUnit: 'fahrenheit', grillTemp: '224' })).toBe(false);
+    expect(validate({ temperatureUnit: 'fahrenheit', smokerTemp: '224' })).toBe(false);
     expect(validate({ temperatureUnit: 'fahrenheit', extra: true })).toBe(false);
   });
 });

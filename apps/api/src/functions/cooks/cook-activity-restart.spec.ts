@@ -33,7 +33,7 @@ function cook(overrides: Partial<StoredCookDocument> = {}): StoredCookDocument {
     targetTemps: { probe1: 203 },
     liveActivityChannelId: 'channel-old',
     activityUpdatedAt: at(7.4).toISOString(),
-    activityState: { temperatureUnit: 'fahrenheit', grillTemp: 250, probe1Temp: 180, updatedAt: at(7.4).toISOString() },
+    activityState: { temperatureUnit: 'fahrenheit', smokerTemp: 250, probe1Temp: 180, updatedAt: at(7.4).toISOString() },
     ...overrides,
   };
 }
@@ -161,7 +161,7 @@ describe('restartCookActivity', () => {
     const aps = apple.starts[0].payload.aps;
     expect(aps['attributes']).toEqual({ cookId: 'cook-1', cookName: 'Brisket', startTime: START });
     expect(aps['content-state']).toMatchObject({
-      grillTemp: 250,
+      smokerTemp: 250,
       probe1Temp: 180,
       updatedAt: at(7.5).toISOString(),
     });
@@ -178,7 +178,7 @@ describe('restartCookActivity', () => {
     expect(end.priority).toBe(10);
     const aps = (end.payload as { aps: Record<string, unknown> }).aps;
     expect(aps['event']).toBe('end');
-    expect(aps['content-state']).toMatchObject({ replaced: true, grillTemp: 250 });
+    expect(aps['content-state']).toMatchObject({ replaced: true, smokerTemp: 250 });
     expect(aps).not.toHaveProperty('dismissal-date');
     expect(apple.deleted).toEqual(['channel-old']);
   });

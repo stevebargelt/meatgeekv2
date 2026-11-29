@@ -10,7 +10,7 @@ public struct LiveReading: Equatable, Sendable {
     public let timestamp: String
     /// `timestamp` as a date; nil if it does not parse (the API says it does).
     public let date: Date?
-    public let grill: Double?
+    public let smoker: Double?
     public let probe1: Double?
     public let probe2: Double?
     public let probe3: Double?
@@ -18,26 +18,26 @@ public struct LiveReading: Equatable, Sendable {
 
     public init(_ message: TemperatureMessage) {
         self.init(
-            deviceID: message.deviceId, timestamp: message.timestamp, grill: message.grillTemp,
+            deviceID: message.deviceId, timestamp: message.timestamp, smoker: message.smokerTemp,
             probe1: message.probe1Temp, probe2: message.probe2Temp, probe3: message.probe3Temp, probe4: message.probe4Temp
         )
     }
 
     public init(_ reading: TemperatureReading) {
         self.init(
-            deviceID: reading.deviceId, timestamp: reading.timestamp, grill: reading.grillTemp,
+            deviceID: reading.deviceId, timestamp: reading.timestamp, smoker: reading.smokerTemp,
             probe1: reading.probe1Temp, probe2: reading.probe2Temp, probe3: reading.probe3Temp, probe4: reading.probe4Temp
         )
     }
 
     init(
-        deviceID: String, timestamp: String, grill: Double?,
+        deviceID: String, timestamp: String, smoker: Double?,
         probe1: Double?, probe2: Double?, probe3: Double?, probe4: Double?
     ) {
         self.deviceID = deviceID
         self.timestamp = timestamp
         self.date = try? APIDateTranscoder().decode(timestamp)
-        self.grill = grill
+        self.smoker = smoker
         self.probe1 = probe1
         self.probe2 = probe2
         self.probe3 = probe3
@@ -47,7 +47,7 @@ public struct LiveReading: Equatable, Sendable {
     /// The value of `channel`, in °F; nil when the device sent none.
     public func value(_ channel: LiveChannel) -> Double? {
         switch channel {
-        case .grill: grill
+        case .smoker: smoker
         case .probe1: probe1
         case .probe2: probe2
         case .probe3: probe3
@@ -58,12 +58,12 @@ public struct LiveReading: Equatable, Sendable {
 
 /// The panel's channels, in order (`CHANNELS`).
 public enum LiveChannel: String, CaseIterable, Sendable {
-    case grill, probe1, probe2, probe3, probe4
+    case smoker, probe1, probe2, probe3, probe4
 
     /// The channel's key in a cook's targets.
     public var targetKey: TargetKey {
         switch self {
-        case .grill: .grill
+        case .smoker: .grill
         case .probe1: .probe1
         case .probe2: .probe2
         case .probe3: .probe3
@@ -76,7 +76,7 @@ public enum LiveChannel: String, CaseIterable, Sendable {
     public func reachedAt(in reached: Components.Schemas.TargetsReached?) -> Date? {
         guard let reached else { return nil }
         switch self {
-        case .grill: return reached.grill?.reachedAt
+        case .smoker: return reached.grill?.reachedAt
         case .probe1: return reached.probe1?.reachedAt
         case .probe2: return reached.probe2?.reachedAt
         case .probe3: return reached.probe3?.reachedAt
@@ -86,7 +86,7 @@ public enum LiveChannel: String, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .grill: "Grill"
+        case .smoker: "Smoker"
         case .probe1: "Probe 1"
         case .probe2: "Probe 2"
         case .probe3: "Probe 3"
@@ -123,7 +123,7 @@ public struct LivePanelDisplay: Equatable, Sendable {
         public let target: String?
         /// "✓ Reached 3:42 PM", the local time the server recorded; nil
         /// unless this probe has a target, a reading, and the server says
-        /// it is reached. Never set for the grill.
+        /// it is reached. Never set for the smoker.
         public let reached: String?
         public var id: String { channel.rawValue }
 
@@ -355,7 +355,7 @@ public final class LivePanelModel {
             let value = reading?.value(channel)
             // A channel with no reading, or no target, shows only its reading.
             let target = value == nil ? nil : channel.targetKey.value(in: targets)
-            let reachedAt = target == nil || channel == .grill ? nil : channel.reachedAt(in: reached)
+            let reachedAt = target == nil || channel == .smoker ? nil : channel.reachedAt(in: reached)
             return LivePanelDisplay.Channel(
                 channel: channel, label: channel.label,
                 text: LiveText.temperature(value, unit: unit),

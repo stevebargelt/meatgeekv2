@@ -85,7 +85,7 @@ export interface DeviceStatus {
   deviceId: string;
   timestamp: string;
   currentTemps: {
-    grill: number;
+    smoker: number;
     probe1?: number;
     probe2?: number;
     probe3?: number;
@@ -132,7 +132,7 @@ export interface DeviceTelemetryBatch {
   endTime: string;
   readings: Array<{
     timestamp: string;
-    grillTemp?: number;
+    smokerTemp?: number;
     probe1Temp?: number;
     probe2Temp?: number;
     probe3Temp?: number;

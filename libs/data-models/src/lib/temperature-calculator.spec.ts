@@ -17,7 +17,7 @@ function makeReading(
     deviceId: 'device-1',
     timestamp: '2026-01-01T00:00:00.000Z',
     cookId: undefined,
-    grillTemp: undefined,
+    smokerTemp: undefined,
     probe1Temp: undefined,
     probe2Temp: undefined,
     probe3Temp: undefined,
@@ -27,7 +27,7 @@ function makeReading(
 }
 
 function readingsForProbe(
-  probe: 'grillTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp',
+  probe: 'smokerTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp',
   temps: Array<number | undefined>,
   startMs = new Date('2026-01-01T00:00:00.000Z').getTime(),
   stepMs = 60_000
@@ -165,7 +165,7 @@ describe('TemperatureCalculator', () => {
       const result = calc.processDeviceReading({
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
-        grillAdc: 10,
+        smokerAdc: 10,
         probe1Adc: 10,
         probe2Adc: 10,
         probe3Adc: 10,
@@ -176,7 +176,7 @@ describe('TemperatureCalculator', () => {
       expect(result.deviceId).toBe('d1');
       expect(result.timestamp).toBe('2026-01-01T00:00:00.000Z');
       expect(result.cookId).toBe('cook-1');
-      expect(result.grillTemp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
+      expect(result.smokerTemp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
       expect(result.probe1Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
       expect(result.probe2Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
       expect(result.probe3Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
@@ -189,7 +189,7 @@ describe('TemperatureCalculator', () => {
         timestamp: '2026-01-01T00:00:00.000Z',
       });
 
-      expect(result.grillTemp).toBeUndefined();
+      expect(result.smokerTemp).toBeUndefined();
       expect(result.probe1Temp).toBeUndefined();
       expect(result.probe2Temp).toBeUndefined();
       expect(result.probe3Temp).toBeUndefined();
@@ -204,19 +204,19 @@ describe('TemperatureCalculator', () => {
       const zero = calc.processDeviceReading({
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
-        grillAdc: 0,
+        smokerAdc: 0,
         probe1Adc: 0,
       });
       const outOfRange = calc.processDeviceReading({
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
-        grillAdc: 1023,
+        smokerAdc: 1023,
         probe1Adc: 1023,
       });
 
-      expect(zero.grillTemp).toBeUndefined();
+      expect(zero.smokerTemp).toBeUndefined();
       expect(zero.probe1Temp).toBeUndefined();
-      expect(zero.grillTemp).toBe(outOfRange.grillTemp);
+      expect(zero.smokerTemp).toBe(outOfRange.smokerTemp);
       expect(zero.probe1Temp).toBe(outOfRange.probe1Temp);
     });
 
@@ -224,7 +224,7 @@ describe('TemperatureCalculator', () => {
       const result = calc.processDeviceReading({
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
-        grillAdc: 10,
+        smokerAdc: 10,
       });
       expect(result.cookId).toBeUndefined();
     });
@@ -234,9 +234,9 @@ describe('TemperatureCalculator', () => {
       const result = calc.processDeviceReading({
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
-        grillAdc: 1024,
+        smokerAdc: 1024,
       });
-      expect(result.grillTemp).toBeUndefined();
+      expect(result.smokerTemp).toBeUndefined();
     });
   });
 
@@ -248,7 +248,7 @@ describe('TemperatureCalculator', () => {
     });
 
     it('returns nulls and stability=0 when there are no valid readings', () => {
-      const result = calc.calculateStatistics([], 'grillTemp');
+      const result = calc.calculateStatistics([], 'smokerTemp');
       expect(result).toEqual({
         current: null,
         average: null,
@@ -261,10 +261,10 @@ describe('TemperatureCalculator', () => {
 
     it('returns nulls when all probe readings are undefined', () => {
       const readings = [
-        makeReading({ grillTemp: undefined }),
-        makeReading({ grillTemp: undefined }),
+        makeReading({ smokerTemp: undefined }),
+        makeReading({ smokerTemp: undefined }),
       ];
-      const result = calc.calculateStatistics(readings, 'grillTemp');
+      const result = calc.calculateStatistics(readings, 'smokerTemp');
       expect(result.current).toBeNull();
       expect(result.average).toBeNull();
       expect(result.min).toBeNull();
@@ -277,8 +277,8 @@ describe('TemperatureCalculator', () => {
       //   avg=150, min=100, max=200
       //   variance=((-50)^2 + 0^2 + 50^2)/3 = 5000/3 ≈ 1666.667
       //   stddev ≈ 40.825, stability = 100 - 40.825 ≈ 59.175 → rounded 59.2
-      const readings = readingsForProbe('grillTemp', [100, 150, 200]);
-      const result = calc.calculateStatistics(readings, 'grillTemp');
+      const readings = readingsForProbe('smokerTemp', [100, 150, 200]);
+      const result = calc.calculateStatistics(readings, 'smokerTemp');
       expect(result.current).toBe(200);
       expect(result.average).toBeCloseTo(150.0, 1);
       expect(result.min).toBeCloseTo(100.0, 1);
@@ -287,8 +287,8 @@ describe('TemperatureCalculator', () => {
     });
 
     it('returns stability=100 when all readings are equal (zero variance)', () => {
-      const readings = readingsForProbe('grillTemp', [200, 200, 200, 200]);
-      const result = calc.calculateStatistics(readings, 'grillTemp');
+      const readings = readingsForProbe('smokerTemp', [200, 200, 200, 200]);
+      const result = calc.calculateStatistics(readings, 'smokerTemp');
       expect(result.current).toBe(200);
       expect(result.average).toBeCloseTo(200, 1);
       expect(result.min).toBeCloseTo(200, 1);
@@ -297,24 +297,24 @@ describe('TemperatureCalculator', () => {
     });
 
     it("passes trend through from calculateTrend ('rising' for monotonically rising temps)", () => {
-      const readings = readingsForProbe('grillTemp', [100, 150, 200]);
-      const result = calc.calculateStatistics(readings, 'grillTemp');
+      const readings = readingsForProbe('smokerTemp', [100, 150, 200]);
+      const result = calc.calculateStatistics(readings, 'smokerTemp');
       expect(result.trend).toBe('rising');
     });
 
     it("returns trend='falling' for monotonically falling temps", () => {
-      const readings = readingsForProbe('grillTemp', [200, 150, 100]);
-      const result = calc.calculateStatistics(readings, 'grillTemp');
+      const readings = readingsForProbe('smokerTemp', [200, 150, 100]);
+      const result = calc.calculateStatistics(readings, 'smokerTemp');
       expect(result.trend).toBe('falling');
     });
 
     it('filters out undefined/null probe entries and computes over the remainder', () => {
       const readings = [
-        makeReading({ grillTemp: 100 }),
-        makeReading({ grillTemp: undefined }),
-        makeReading({ grillTemp: 200 }),
+        makeReading({ smokerTemp: 100 }),
+        makeReading({ smokerTemp: undefined }),
+        makeReading({ smokerTemp: 200 }),
       ];
-      const result = calc.calculateStatistics(readings, 'grillTemp');
+      const result = calc.calculateStatistics(readings, 'smokerTemp');
       expect(result.current).toBe(200);
       expect(result.min).toBeCloseTo(100, 1);
       expect(result.max).toBeCloseTo(200, 1);
@@ -342,101 +342,101 @@ describe('TemperatureCalculator', () => {
 
     it('returns empty array for empty or single-element readings', () => {
       expect(calc.detectAnomalies([])).toEqual([]);
-      expect(calc.detectAnomalies([makeReading({ grillTemp: 100 })])).toEqual([]);
+      expect(calc.detectAnomalies([makeReading({ smokerTemp: 100 })])).toEqual([]);
     });
 
     it('detects a high-severity spike when |Δ| > 50 and change is positive', () => {
-      const readings = readingsForProbe('grillTemp', [100, 200]); // Δ=+100
+      const readings = readingsForProbe('smokerTemp', [100, 200]); // Δ=+100
       const anomalies = calc.detectAnomalies(readings);
       expect(anomalies.length).toBeGreaterThanOrEqual(1);
-      const grill = anomalies.find((a) => a.probe === 'grill');
-      expect(grill).toBeDefined();
-      expect(grill?.anomaly).toBe('spike');
-      expect(grill?.severity).toBe('high');
-      expect(grill?.value).toBe(200);
+      const smoker = anomalies.find((a) => a.probe === 'smoker');
+      expect(smoker).toBeDefined();
+      expect(smoker?.anomaly).toBe('spike');
+      expect(smoker?.severity).toBe('high');
+      expect(smoker?.value).toBe(200);
     });
 
     it('detects a high-severity drop when |Δ| > 50 and change is negative', () => {
-      const readings = readingsForProbe('grillTemp', [200, 100]); // Δ=-100
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill?.anomaly).toBe('drop');
-      expect(grill?.severity).toBe('high');
-      expect(grill?.value).toBe(100);
+      const readings = readingsForProbe('smokerTemp', [200, 100]); // Δ=-100
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker?.anomaly).toBe('drop');
+      expect(smoker?.severity).toBe('high');
+      expect(smoker?.value).toBe(100);
     });
 
     it('detects a medium-severity spike when 25 < |Δ| <= 50', () => {
-      const readings = readingsForProbe('grillTemp', [100, 130]); // Δ=+30
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill?.anomaly).toBe('spike');
-      expect(grill?.severity).toBe('medium');
+      const readings = readingsForProbe('smokerTemp', [100, 130]); // Δ=+30
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker?.anomaly).toBe('spike');
+      expect(smoker?.severity).toBe('medium');
     });
 
     it('detects a medium-severity drop when 25 < |Δ| <= 50 and change is negative', () => {
-      const readings = readingsForProbe('grillTemp', [130, 100]); // Δ=-30
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill?.anomaly).toBe('drop');
-      expect(grill?.severity).toBe('medium');
+      const readings = readingsForProbe('smokerTemp', [130, 100]); // Δ=-30
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker?.anomaly).toBe('drop');
+      expect(smoker?.severity).toBe('medium');
     });
 
     it('detects a low-severity spike when 15 < |Δ| <= 25', () => {
-      const readings = readingsForProbe('grillTemp', [100, 120]); // Δ=+20
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill?.anomaly).toBe('spike');
-      expect(grill?.severity).toBe('low');
+      const readings = readingsForProbe('smokerTemp', [100, 120]); // Δ=+20
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker?.anomaly).toBe('spike');
+      expect(smoker?.severity).toBe('low');
     });
 
     it('detects a low-severity drop when 15 < |Δ| <= 25 and change is negative', () => {
-      const readings = readingsForProbe('grillTemp', [120, 100]); // Δ=-20
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill?.anomaly).toBe('drop');
-      expect(grill?.severity).toBe('low');
+      const readings = readingsForProbe('smokerTemp', [120, 100]); // Δ=-20
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker?.anomaly).toBe('drop');
+      expect(smoker?.severity).toBe('low');
     });
 
     it('reports no anomaly when |Δ| <= 15', () => {
-      const readings = readingsForProbe('grillTemp', [100, 110]); // Δ=+10
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill).toBeUndefined();
+      const readings = readingsForProbe('smokerTemp', [100, 110]); // Δ=+10
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker).toBeUndefined();
     });
 
     it('reports disconnect (severity=high) when previous reading was valid and current is null/undefined', () => {
       const readings = [
-        makeReading({ grillTemp: 100 }),
-        makeReading({ grillTemp: undefined }),
+        makeReading({ smokerTemp: 100 }),
+        makeReading({ smokerTemp: undefined }),
       ];
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill).toBeDefined();
-      expect(grill?.anomaly).toBe('disconnect');
-      expect(grill?.severity).toBe('high');
-      expect(grill?.value).toBeNull();
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker).toBeDefined();
+      expect(smoker?.anomaly).toBe('disconnect');
+      expect(smoker?.severity).toBe('high');
+      expect(smoker?.value).toBeNull();
     });
 
     it('skips when both previous and current are null/undefined', () => {
       const readings = [
-        makeReading({ grillTemp: undefined }),
-        makeReading({ grillTemp: undefined }),
+        makeReading({ smokerTemp: undefined }),
+        makeReading({ smokerTemp: undefined }),
       ];
       expect(calc.detectAnomalies(readings)).toEqual([]);
     });
 
     it('skips when previous is null but current is valid (no anomaly type for reconnect)', () => {
       const readings = [
-        makeReading({ grillTemp: undefined }),
-        makeReading({ grillTemp: 100 }),
+        makeReading({ smokerTemp: undefined }),
+        makeReading({ smokerTemp: 100 }),
       ];
       expect(calc.detectAnomalies(readings)).toEqual([]);
     });
 
-    it('iterates every probe key (grill + probe1..4) and detects independently', () => {
+    it('iterates every probe key (smoker + probe1..4) and detects independently', () => {
       const readings = [
         makeReading({
-          grillTemp: 100,
+          smokerTemp: 100,
           probe1Temp: 100,
           probe2Temp: 100,
           probe3Temp: 100,
           probe4Temp: 100,
         }),
         makeReading({
-          grillTemp: 200, // spike high
+          smokerTemp: 200, // spike high
           probe1Temp: 130, // spike medium
           probe2Temp: 120, // spike low
           probe3Temp: 105, // no anomaly
@@ -445,8 +445,8 @@ describe('TemperatureCalculator', () => {
       ];
       const result = calc.detectAnomalies(readings);
       const byProbe = Object.fromEntries(result.map((a) => [a.probe, a]));
-      expect(byProbe['grill']?.severity).toBe('high');
-      expect(byProbe['grill']?.anomaly).toBe('spike');
+      expect(byProbe['smoker']?.severity).toBe('high');
+      expect(byProbe['smoker']?.anomaly).toBe('spike');
       expect(byProbe['probe1']?.severity).toBe('medium');
       expect(byProbe['probe1']?.anomaly).toBe('spike');
       expect(byProbe['probe2']?.severity).toBe('low');
@@ -460,27 +460,27 @@ describe('TemperatureCalculator', () => {
       const t0 = '2026-01-01T00:00:00.000Z';
       const t1 = '2026-01-01T00:01:00.000Z';
       const readings = [
-        makeReading({ timestamp: t0, grillTemp: 100 }),
-        makeReading({ timestamp: t1, grillTemp: 200 }),
+        makeReading({ timestamp: t0, smokerTemp: 100 }),
+        makeReading({ timestamp: t1, smokerTemp: 200 }),
       ];
-      const grill = calc.detectAnomalies(readings).find((a) => a.probe === 'grill');
-      expect(grill?.timestamp).toBe(t1);
+      const smoker = calc.detectAnomalies(readings).find((a) => a.probe === 'smoker');
+      expect(smoker?.timestamp).toBe(t1);
     });
 
     it('honors custom thresholds passed by the caller', () => {
       // Δ=+20 is a low-severity spike under the defaults (>15), but with tighter
       // thresholds it becomes high (>10); with looser ones it is not an anomaly.
-      const readings = readingsForProbe('grillTemp', [100, 120]); // Δ=+20
+      const readings = readingsForProbe('smokerTemp', [100, 120]); // Δ=+20
 
       const tight = calc
         .detectAnomalies(readings, { high: 10, medium: 5, low: 2 })
-        .find((a) => a.probe === 'grill');
+        .find((a) => a.probe === 'smoker');
       expect(tight?.anomaly).toBe('spike');
       expect(tight?.severity).toBe('high');
 
       const loose = calc
         .detectAnomalies(readings, { high: 100, medium: 50, low: 30 })
-        .find((a) => a.probe === 'grill');
+        .find((a) => a.probe === 'smoker');
       expect(loose).toBeUndefined();
     });
   });
