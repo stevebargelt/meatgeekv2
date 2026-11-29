@@ -21,6 +21,7 @@ import {
   formatStorageHeartbeat,
   storageHeartbeatHandler,
 } from './storage-heartbeat';
+import { DEVICE_SILENCE_SCHEDULE, deviceSilenceHandler } from '../devices/device-silence';
 
 interface TimerRegistration {
   schedule: string;
@@ -173,12 +174,24 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
     });
 
     it('registers the heartbeat timer, pointing at this handler on this schedule', () => {
-      // The heartbeat and #252's lock-screen restart are the only timers. The
-      // evidence stays unambiguous: only the heartbeat logs its marker.
-      expect(Object.keys(timerRegistrations)).toEqual(['storageHeartbeat', 'restartCookActivities']);
+      // The heartbeat's evidence is its own marker line (STORAGE_HEARTBEAT_MARKER),
+      // so the other timers (#252 restartCookActivities, #231 deviceSilence) do
+      // not make it ambiguous. Any further timer is added here on purpose.
+      expect(Object.keys(timerRegistrations).sort()).toEqual([
+        'deviceSilence',
+        'restartCookActivities',
+        'storageHeartbeat',
+      ]);
       expect(timerRegistrations['storageHeartbeat']).toEqual({
         schedule: STORAGE_HEARTBEAT_SCHEDULE,
         handler: storageHeartbeatHandler,
+      });
+    });
+
+    it('registers the #231 device-silence timer on its schedule', () => {
+      expect(timerRegistrations['deviceSilence']).toEqual({
+        schedule: DEVICE_SILENCE_SCHEDULE,
+        handler: deviceSilenceHandler,
       });
     });
 
