@@ -31,7 +31,7 @@ import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository
  * A user with no phones has nothing to send, and the channel is recorded so a
  * phone registered later is not sent an old alert.
  *
- * TEXT. Title "Probe 1 reached 203 °F" or "Smoker reached 225 °F", in the
+ * TEXT. Title "Food 1 reached 203 °F" or "Smoker reached 225 °F", in the
  * device's unit, converted from °F as the app's live panel converts it. Body:
  * the cook's name. When the push is sent more than
  * {@link LATE_READING_MS} after the reach (a late reading, buffered while the
@@ -62,10 +62,10 @@ export const ALERT_ACCEPT_LAG_METRIC = 'meatgeek.alert.accept_lag_ms';
 
 const CHANNEL_NAMES: Readonly<Record<TemperatureChannel, string>> = {
   grill: 'Smoker',
-  probe1: 'Probe 1',
-  probe2: 'Probe 2',
-  probe3: 'Probe 3',
-  probe4: 'Probe 4',
+  probe1: 'Food 1',
+  probe2: 'Food 2',
+  probe3: 'Food 3',
+  probe4: 'Food 4',
 };
 
 const CHANNEL_ORDER: readonly TemperatureChannel[] = [

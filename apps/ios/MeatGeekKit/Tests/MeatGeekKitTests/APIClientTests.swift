@@ -135,10 +135,10 @@ struct SignalRMessageTests {
         #expect(message.enqueuedTimeUtc == Date(timeIntervalSince1970: 1_795_186_800.5))
         #expect(message.cookId == "cook-7")
         #expect(message.smokerTemp == 225.5)
-        #expect(message.probe1Temp == 140)
-        #expect(message.probe2Temp == nil) // null
-        #expect(message.probe3Temp == nil) // absent
-        #expect(message.probe4Temp == nil) // absent
+        #expect(message.food1Temp == 140)
+        #expect(message.food2Temp == nil) // null
+        #expect(message.food3Temp == nil) // absent
+        #expect(message.food4Temp == nil) // absent
     }
 
     @Test("a date without fractional seconds decodes too")
@@ -289,8 +289,8 @@ enum Fixtures {
           "timestamp": "2026-11-20T15:00:00.000Z",
           "cookId": "cook-7",
           "smokerTemp": 225.5,
-          "probe1Temp": 140,
-          "probe2Temp": null,
+          "food1Temp": 140,
+          "food2Temp": null,
           "enqueuedTimeUtc": "2026-11-20T15:00:00.500Z"
         }
         """#.utf8

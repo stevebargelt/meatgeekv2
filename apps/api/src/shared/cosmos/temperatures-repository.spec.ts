@@ -33,10 +33,10 @@ function envelope(overrides: { Body?: unknown; SystemProperties?: unknown } = {}
             timestamp: '2026-08-14T16:04:46.049Z',
             cookId: 'cook-42',
             smokerTemp: 251.5,
-            probe1Temp: 160,
-            probe2Temp: 140.25,
-            probe3Temp: 0,
-            probe4Temp: -3,
+            food1Temp: 160,
+            food2Temp: 140.25,
+            food3Temp: 0,
+            food4Temp: -3,
           },
     Properties: { anything: 'device-set' },
     SystemProperties:
@@ -71,10 +71,10 @@ describe('toTemperatureReading', () => {
       timestamp: '2026-08-14T16:04:46.049Z',
       cookId: 'cook-42',
       smokerTemp: 251.5,
-      probe1Temp: 160,
-      probe2Temp: 140.25,
-      probe3Temp: 0,
-      probe4Temp: -3,
+      food1Temp: 160,
+      food2Temp: 140.25,
+      food3Temp: 0,
+      food4Temp: -3,
     });
   });
 
@@ -144,15 +144,15 @@ describe('toTemperatureReading', () => {
         Body: {
           timestamp: ENQUEUED,
           smokerTemp: '225',
-          probe1Temp: null,
-          probe2Temp: Number.NaN,
-          probe3Temp: Number.POSITIVE_INFINITY,
-          probe4Temp: 180.5,
+          food1Temp: null,
+          food2Temp: Number.NaN,
+          food3Temp: Number.POSITIVE_INFINITY,
+          food4Temp: 180.5,
         },
       }),
       DEVICE
     );
-    expect(reading).toEqual({ deviceId: DEVICE, timestamp: ENQUEUED, probe4Temp: 180.5 });
+    expect(reading).toEqual({ deviceId: DEVICE, timestamp: ENQUEUED, food4Temp: 180.5 });
   });
 
   it('keeps cookId only when it is a non-empty string', () => {

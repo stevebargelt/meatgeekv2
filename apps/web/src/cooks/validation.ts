@@ -11,10 +11,10 @@ export type TargetKey = (typeof TARGET_KEYS)[number];
 
 export const TARGET_LABELS: Record<TargetKey, string> = {
   grill: 'Smoker target',
-  probe1: 'Probe 1 target',
-  probe2: 'Probe 2 target',
-  probe3: 'Probe 3 target',
-  probe4: 'Probe 4 target',
+  probe1: 'Food 1 target',
+  probe2: 'Food 2 target',
+  probe3: 'Food 3 target',
+  probe4: 'Food 4 target',
 };
 
 /** What the start form holds: every field as typed. */

@@ -6,10 +6,10 @@ export interface TemperatureReading {
   timestamp: string; // ISO 8601 datetime
   cookId?: string;
   smokerTemp?: number;
-  probe1Temp?: number;
-  probe2Temp?: number;
-  probe3Temp?: number;
-  probe4Temp?: number;
+  food1Temp?: number;
+  food2Temp?: number;
+  food3Temp?: number;
+  food4Temp?: number;
 }
 
 /**
@@ -52,10 +52,10 @@ export interface LiveTemperatureUpdate {
   cookId?: string;
   temperatures: {
     smoker?: number;
-    probe1?: number;
-    probe2?: number;
-    probe3?: number;
-    probe4?: number;
+    food1?: number;
+    food2?: number;
+    food3?: number;
+    food4?: number;
   };
   alerts?: TemperatureAlert[];
 }
@@ -66,7 +66,7 @@ export interface LiveTemperatureUpdate {
 export interface TemperatureAlert {
   id: string;
   type: 'high' | 'low' | 'target_reached';
-  probe: 'smoker' | 'probe1' | 'probe2' | 'probe3' | 'probe4';
+  probe: 'smoker' | 'food1' | 'food2' | 'food3' | 'food4';
   threshold: number;
   isActive: boolean;
   message: string;

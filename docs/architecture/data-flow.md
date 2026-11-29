@@ -36,10 +36,10 @@ The [`edge`](https://stevebargelt.github.io/meatgeekv2/#/view/edge/) view shows 
   "cookId": "cook-abc123",
   "timestamp": "2025-01-26T10:05:00Z",
   "smokerTemp": 225.5,
-  "probe1Temp": 160.2,
-  "probe2Temp": 145.8,
-  "probe3Temp": null,
-  "probe4Temp": 200.1
+  "food1Temp": 160.2,
+  "food2Temp": 145.8,
+  "food3Temp": null,
+  "food4Temp": 200.1
 }
 ```
 
@@ -95,7 +95,7 @@ See the [`data`](https://stevebargelt.github.io/meatgeekv2/#/view/data/) view. I
     "cookId": "cook-abc123",
     "timestamp": "2025-01-26T10:05:00Z",
     "smokerTemp": 225.5,
-    "probe1Temp": 160.2
+    "food1Temp": 160.2
     // ... all temperature readings, in the data-pusher wire shape
   },
   "Properties": { "messageId": "…", "correlation.id": "corr-xyz", "traceparent": "00-…" },
@@ -154,7 +154,7 @@ The change feed is **at-least-once**: a batch written but not checkpointed (a ho
 - **Re-arm.** A reached probe that reads 15 °F or more below its target (`PROBE_REARM_DROP_F`) is no longer reached and can be reached again with a new time. The Smoker Probe never re-arms by falling. Hovering at the target, or dipping less than 15 °F, keeps the first time.
 - **State.** The cook document holds it: `targetsReached` (in the API contract) and `targetsPending`, the first reading at or above a target, stored and never returned. So it holds across batches, restarts and instances. The write is a replace under If-Match on the ETag read, retried on 412, so it never undoes a concurrent stop. It writes only when a channel's state changes.
 - **Order and repeats.** A batch's readings for a cook are applied oldest first. A reading no newer than a channel's pending or reached time is ignored, so a batch delivered again does not count one reading twice. The data-pusher drains its offline queue oldest first, ahead of new readings.
-- **Alerts (#244).** After the rule, every channel the cook says is reached and whose `reachedAt` is not yet in `targetsAlerted` (stored, never returned) is sent as an alert to each phone the cook's owner registered with `POST /users/me/push-tokens` (`target-alerts.ts`). It goes to Apple through the same APNs client and provider-token cache as `GET /health/apns`: a normal notification at the Time Sensitive interruption level, title `Probe 1 reached 203 °F` or `Smoker reached 225 °F` in the device's temperature unit (converted from °F as the live panel converts it), body the cook's name, `thread-id` and `cookId` the cook's id. When it is sent more than 2 minutes after the reach (a late reading), the title ends with a duration, `… 40 minutes ago`. Each reach is its own alert: a probe that re-arms and is reached again alerts again; the Smoker Probe alerts once per target. A cook that is not running sends nothing.
+- **Alerts (#244).** After the rule, every channel the cook says is reached and whose `reachedAt` is not yet in `targetsAlerted` (stored, never returned) is sent as an alert to each phone the cook's owner registered with `POST /users/me/push-tokens` (`target-alerts.ts`). It goes to Apple through the same APNs client and provider-token cache as `GET /health/apns`: a normal notification at the Time Sensitive interruption level, title `Food 1 reached 203 °F` or `Smoker reached 225 °F` in the device's temperature unit (converted from °F as the live panel converts it), body the cook's name, `thread-id` and `cookId` the cook's id. When it is sent more than 2 minutes after the reach (a late reading), the title ends with a duration, `… 40 minutes ago`. Each reach is its own alert: a probe that re-arms and is reached again alerts again; the Smoker Probe alerts once per target. A cook that is not running sends nothing.
 - **Recorded on an answer.** A reach is recorded in `targetsAlerted` only once every phone's push had an answer from Apple: accepted (`200`), the token is dead (`410`, or `400 BadDeviceToken`) and is deleted, or refused for another reason, which keeps the token. A refusal is final: the same push would be refused again, and resending it would repeat the alert on every phone that accepted it with each batch. No answer (a network failure, a `5xx`, a `429`) makes the batch throw, so the host retries and sends again. A rare duplicate is accepted; a missed alert is not. Missing APNs settings do not throw, since a retry cannot fix them and would hold up the rule for every cook on the partition: the reach stays due and is sent with the cook's next batch once the settings are in place. A user with no phones has nothing to send, and the reach is recorded so a phone registered later gets no old alert. The histogram `meatgeek.alert.accept_lag_ms` records the time from the reach (the reading's timestamp) to Apple accepting the alert, with `late: true` on a late reach; the aim is under 30 s.
 - **Phones.** One document per user in the `users` container, id `push-tokens:<userId>`, at most 10 tokens. A token is in the POST body only: it is never returned, never in a URL and never logged; every route and log names it by its id, the token's SHA-256. A token belongs to one user: a document `push-token-owner:<tokenId>` names who registered it last, and registering a token another user holds moves it to the caller (#278). A signed-out iOS app deletes its token and unregisters from APNs, so Apple answers `410 Unregistered` for it and the alert path removes it.
 - **Failures.** A failed owner read or cook write, or an alert with no answer from Apple, makes the invocation throw after the rest of the batch is handled; the host retries the batch (exponential backoff, 8 retries). While it retries, only this consumer group waits: the live push on `api-broadcast` carries on. Each batch logs `recordTargetsReached cooks=<n> updated=<u> notActive=<a> failed=<f> untagged=<t> skipped=<s> unowned=<o> lookupFailed=<l> alertsAccepted=<a> alertsUnanswered=<u> alertsRefused=<r> deadTokens=<d>`, counts only.

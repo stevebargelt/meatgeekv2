@@ -467,10 +467,10 @@ declarations.
   "type": "status",
   "temps": {
     "smokerTemp": 225.0,
-    "probe1Temp": 160.0,
-    "probe2Temp": 145.0,
-    "probe3Temp": null,
-    "probe4Temp": 200.0
+    "food1Temp": 160.0,
+    "food2Temp": 145.0,
+    "food3Temp": null,
+    "food4Temp": 200.0
   },
   "currentTime": "2026-05-26T10:30:00Z"
 }
@@ -482,7 +482,7 @@ nullable `*float64` (i.e. JSON `null`) in V2.
 A smoker or probe temperature outside −40…800 °F is also published as no reading
 (`null`), whatever controller sent it (`wire.OutOfRangeFields`, HAR-151). The
 enqueuer logs one `out_of_range` warning per poll that had any, with the field
-names (`fields: ["probe3"]`), that poll's `count` and the running `total`, never
+names (`fields: ["food3"]`), that poll's `count` and the running `total`, never
 the value.
 
 The collector polls with a plain `GET` and no body; the controller answers it
@@ -501,10 +501,10 @@ fails one of the two.
   "timestamp": "2026-05-26T10:30:15.123Z",
   "cookId": "cook-456",
   "smokerTemp": 225.0,
-  "probe1Temp": 160.0,
-  "probe2Temp": 145.0,
-  "probe3Temp": null,
-  "probe4Temp": 200.0
+  "food1Temp": 160.0,
+  "food2Temp": 145.0,
+  "food3Temp": null,
+  "food4Temp": 200.0
 }
 ```
 

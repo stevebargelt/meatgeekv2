@@ -354,10 +354,10 @@ export interface TemperatureReading {
   timestamp: Date;
   cookId?: string;
   smokerTemp?: number;
-  probe1Temp?: number;
-  probe2Temp?: number;
-  probe3Temp?: number;
-  probe4Temp?: number;
+  food1Temp?: number;
+  food2Temp?: number;
+  food3Temp?: number;
+  food4Temp?: number;
 }
 
 export interface Cook {

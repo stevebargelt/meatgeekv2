@@ -9,10 +9,10 @@ public enum TargetKey: String, CaseIterable, Sendable, Hashable {
     public var label: String {
         switch self {
         case .grill: "Smoker target"
-        case .probe1: "Probe 1 target"
-        case .probe2: "Probe 2 target"
-        case .probe3: "Probe 3 target"
-        case .probe4: "Probe 4 target"
+        case .probe1: "Food 1 target"
+        case .probe2: "Food 2 target"
+        case .probe3: "Food 3 target"
+        case .probe4: "Food 4 target"
         }
     }
 

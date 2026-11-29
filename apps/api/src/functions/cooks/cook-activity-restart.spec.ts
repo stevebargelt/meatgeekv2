@@ -33,7 +33,7 @@ function cook(overrides: Partial<StoredCookDocument> = {}): StoredCookDocument {
     targetTemps: { probe1: 203 },
     liveActivityChannelId: 'channel-old',
     activityUpdatedAt: at(7.4).toISOString(),
-    activityState: { temperatureUnit: 'fahrenheit', smokerTemp: 250, probe1Temp: 180, updatedAt: at(7.4).toISOString() },
+    activityState: { temperatureUnit: 'fahrenheit', smokerTemp: 250, food1Temp: 180, updatedAt: at(7.4).toISOString() },
     ...overrides,
   };
 }
@@ -162,7 +162,7 @@ describe('restartCookActivity', () => {
     expect(aps['attributes']).toEqual({ cookId: 'cook-1', cookName: 'Brisket', startTime: START });
     expect(aps['content-state']).toMatchObject({
       smokerTemp: 250,
-      probe1Temp: 180,
+      food1Temp: 180,
       updatedAt: at(7.5).toISOString(),
     });
     expect(aps['content-state']).not.toHaveProperty('replaced');

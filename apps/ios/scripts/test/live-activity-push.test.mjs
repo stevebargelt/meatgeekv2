@@ -38,7 +38,7 @@ function harness(answer = { status: 200, apnsId: 'id-1', body: '' }) {
 }
 
 describe('start', () => {
-  const options = parseArgs(['start', ...AUTH, '--cook-id', 'cook-1', '--cook-name', 'Brisket', '--smoker', '224', '--target-smoker', '225', '--target-probe1', '203']);
+  const options = parseArgs(['start', ...AUTH, '--cook-id', 'cook-1', '--cook-name', 'Brisket', '--smoker', '224', '--target-smoker', '225', '--target-food1', '203']);
 
   it('starts the CookActivityAttributes activity for the cook', () => {
     const { aps } = payload(options, NOW);
@@ -92,12 +92,12 @@ describe('start', () => {
 
 describe('update and end', () => {
   it('an update carries the readings and no alert', () => {
-    const { aps } = payload(parseArgs(['update', ...AUTH, '--probe1', '171.5', '--unit', 'celsius']), NOW);
+    const { aps } = payload(parseArgs(['update', ...AUTH, '--food1', '171.5', '--unit', 'celsius']), NOW);
     assert.equal(aps.event, 'update');
     assert.equal(aps.alert, undefined);
     assert.equal(aps.attributes, undefined);
     assert.deepEqual(aps['content-state'], {
-      probe1Temp: 171.5,
+      food1Temp: 171.5,
       temperatureUnit: 'celsius',
       readingTime: NOW.toISOString(),
       updatedAt: NOW.toISOString(),

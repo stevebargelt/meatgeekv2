@@ -545,8 +545,8 @@ const simReading = (timestamp: string) => ({
   deviceId: SIM_DEVICE,
   timestamp,
   smokerTemp: 225.4,
-  probe1Temp: 151.2,
-  probe2Temp: 149.8,
+  food1Temp: 151.2,
+  food2Temp: 149.8,
 });
 
 /** The charge each route reports. `POST /negotiate` reads no Cosmos since
@@ -1064,7 +1064,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             deviceId,
             timestamp,
             smokerTemp: 225.4,
-            probe1Temp: 150,
+            food1Temp: 150,
             enqueuedTimeUtc: new Date(now).toISOString(),
           };
           const message = `${JSON.stringify({ type: 1, target: 'temperature', arguments: [payload] })}${RS}`;
@@ -1140,7 +1140,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           const reachedAt =
             options.targetsFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP;
           for (const [channel, target] of Object.entries(tagged.targetTemps ?? {})) {
-            const value = reading[channel === 'grill' ? 'smokerTemp' : `${channel}Temp`];
+            const value = reading[channel === 'grill' ? 'smokerTemp' : `${channel.replace('probe', 'food')}Temp`];
             if (typeof value === 'number' && value >= target) {
               tagged.targetsReached = { ...tagged.targetsReached, [channel]: { reachedAt } };
             }
@@ -2726,7 +2726,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
       'FAIL cooks lifecycle › GET /cooks/{cookId} as the owner returns the started cook'
     );
     expect(result.failures[1]).toContain(
-      'FAIL targets reached › GET /cooks/{cookId} shows the smoker and probe 1 reached'
+      'FAIL targets reached › GET /cooks/{cookId} shows the smoker and Food 1 reached'
     );
     result.failures.forEach(failure => expect(failure).toContain('GET /cooks/{cookId} → 503'));
   });
@@ -4395,7 +4395,7 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     'POST /users/me/push-tokens registers a made-up phone token, and GET lists it by its id',
     'POST /cooks with targets below the simulated readings starts a cook that has reached nothing: 201',
     'simdevice --twin --count 2 applies the cook and sends two readings tagged with it',
-    'GET /cooks/{cookId} shows the smoker and probe 1 reached at the second reading, probe 2 not',
+    'GET /cooks/{cookId} shows the smoker and Food 1 reached at the second reading, Food 2 not',
     'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the alert BadDeviceToken',
     'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its reached targets',
     'no cook is left active on the simulated device, and no made-up token is registered',
@@ -4421,10 +4421,10 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
   it('targets sit under the simulated readings, so the cook starts with them already met', () => {
     const sim = simReading(TWIN_TIMESTAMP);
     expect(TARGETS.grill).toBeLessThanOrEqual(sim.smokerTemp);
-    expect(TARGETS.probe1).toBeLessThanOrEqual(sim.probe1Temp);
+    expect(TARGETS.probe1).toBeLessThanOrEqual(sim.food1Temp);
   });
 
-  it('(a) passes: the cook reports the smoker and probe 1 reached at the second reading, and keeps them when stopped', async () => {
+  it('(a) passes: the cook reports the smoker and Food 1 reached at the second reading, and keeps them when stopped', async () => {
     const result = await runTargets();
 
     expect(result.failures).toEqual([]);
@@ -4459,7 +4459,7 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       5,
-      'the smoker and probe 1 were not both reached within the 90 s cap; last targetsReached absent'
+      'the smoker and Food 1 were not both reached within the 90 s cap; last targetsReached absent'
     );
     const polls = stub!.requests.filter(
       r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)

@@ -23,7 +23,7 @@ public final class StubClock: @unchecked Sendable {
 ///
 /// - `POST /negotiate` answers a stub URL and a numbered token;
 /// - each hub it hands out, once started, is pushed a `temperature` message
-///   for every device with an active cook: smoker and probe 1 values (225 °F
+///   for every device with an active cook: smoker and Food Port 1 values (225 °F
 ///   and 150 °F, one degree more each push), probes 2–4 absent;
 /// - `GET /temperatures/current/{deviceId}` answers the last reading pushed
 ///   for the device, or 404 NO_READINGS;
@@ -36,7 +36,7 @@ public final class StubClock: @unchecked Sendable {
 @MainActor
 public final class StubLive {
     public nonisolated static let firstSmoker = 225.0
-    public nonisolated static let firstProbe1 = 150.0
+    public nonisolated static let firstFood1 = 150.0
     public nonisolated static let hubURL = "https://stub.invalid/client/?hub=temperatureHub"
 
     private let cooks: StubCooks
@@ -156,12 +156,12 @@ public final class StubLive {
             let at = clock.now.addingTimeInterval(Double(pushes) / 1000)
             let timestamp = (try? APIDateTranscoder().encode(at)) ?? ""
             let smoker = Self.firstSmoker + Double(pushes - 1)
-            let probe1 = Self.firstProbe1 + Double(pushes - 1)
+            let food1 = Self.firstFood1 + Double(pushes - 1)
             latest[deviceID] = TemperatureReading(
-                deviceId: deviceID, timestamp: timestamp, smokerTemp: smoker, probe1Temp: probe1
+                deviceId: deviceID, timestamp: timestamp, smokerTemp: smoker, food1Temp: food1
             )
             let message = TemperatureMessage(
-                deviceId: deviceID, timestamp: timestamp, smokerTemp: smoker, probe1Temp: probe1, enqueuedTimeUtc: at
+                deviceId: deviceID, timestamp: timestamp, smokerTemp: smoker, food1Temp: food1, enqueuedTimeUtc: at
             )
             await cooks.record(message, at: at)
             for hub in open { hub.emit(message) }

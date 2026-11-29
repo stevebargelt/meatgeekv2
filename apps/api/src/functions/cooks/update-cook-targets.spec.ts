@@ -124,7 +124,7 @@ class Harness {
   }
 
   /** One batch of readings through the real target rule. */
-  async readings(...readings: Array<{ n: number; smokerTemp?: number; probe1Temp?: number }>) {
+  async readings(...readings: Array<{ n: number; smokerTemp?: number; food1Temp?: number }>) {
     const events = readings.map(({ n, ...temps }) => ({
       timestamp: at(n),
       cookId: COOK_ID,
@@ -275,15 +275,15 @@ describe('PUT /cooks/{cookId}/targets', () => {
     it('lets a changed target be reached again, at the second reading after the change', async () => {
       const h = new Harness();
       h.seed({ targetTemps: { probe1: 165 } });
-      await h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 });
+      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(2) } });
 
       // Wrap done: the finish target is set. It is not met yet.
       await h.put({ probe1: 203 });
-      await h.readings({ n: 3, probe1Temp: 190 });
+      await h.readings({ n: 3, food1Temp: 190 });
       expect(h.stored()['targetsReached']).toBeUndefined();
 
-      await h.readings({ n: 4, probe1Temp: 203 }, { n: 5, probe1Temp: 204 });
+      await h.readings({ n: 4, food1Temp: 203 }, { n: 5, food1Temp: 204 });
       expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(5) } });
     });
 
@@ -291,15 +291,15 @@ describe('PUT /cooks/{cookId}/targets', () => {
       const h = new Harness();
       await h.pushTokens.register(USER_ID, phoneToken(1));
       h.seed({ targetTemps: { probe1: 165 } });
-      await h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 });
-      expect(h.apple.titles()).toEqual(['Probe 1 reached 165 °F']);
+      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
+      expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F']);
 
       await h.put({ probe1: 203 });
-      await h.readings({ n: 3, probe1Temp: 190 });
-      expect(h.apple.titles()).toEqual(['Probe 1 reached 165 °F']);
+      await h.readings({ n: 3, food1Temp: 190 });
+      expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F']);
 
-      await h.readings({ n: 4, probe1Temp: 203 }, { n: 5, probe1Temp: 204 });
-      expect(h.apple.titles()).toEqual(['Probe 1 reached 165 °F', 'Probe 1 reached 203 °F']);
+      await h.readings({ n: 4, food1Temp: 203 }, { n: 5, food1Temp: 204 });
+      expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F', 'Food 1 reached 203 °F']);
       expect(h.stored()['targetsAlerted']).toEqual({ probe1: at(5) });
     });
 
@@ -309,50 +309,50 @@ describe('PUT /cooks/{cookId}/targets', () => {
       h.seed({ targetTemps: { probe1: 165 } });
       h.apple.answers.set(phoneToken(1), 'no-answer');
       await expect(
-        h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 })
+        h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 })
       ).rejects.toThrow();
       expect(h.stored()['targetsAlerted']).toBeUndefined();
 
       // Apple answers again, but the target moved on before the retry.
       h.apple.answers.delete(phoneToken(1));
       await h.put({ probe1: 203 });
-      await h.readings({ n: 3, probe1Temp: 172 });
+      await h.readings({ n: 3, food1Temp: 172 });
 
-      expect(h.apple.titles()).toEqual(['Probe 1 reached 165 °F']);
+      expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F']);
     });
 
     it('reaches a new target that is already met on the next two readings, not on one', async () => {
       const h = new Harness();
       h.seed({ targetTemps: { probe1: 203 } });
       // The probe sits at 181, below its target: nothing is pending.
-      await h.readings({ n: 1, probe1Temp: 181 });
+      await h.readings({ n: 1, food1Temp: 181 });
 
       await h.put({ probe1: 175 });
-      await h.readings({ n: 2, probe1Temp: 181 });
+      await h.readings({ n: 2, food1Temp: 181 });
       expect(h.stored()['targetsReached']).toBeUndefined();
 
-      await h.readings({ n: 3, probe1Temp: 181 });
+      await h.readings({ n: 3, food1Temp: 181 });
       expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(3) } });
     });
 
     it('does not let a reading pending under the old target count towards the new one', async () => {
       const h = new Harness();
       h.seed({ targetTemps: { probe1: 180 } });
-      await h.readings({ n: 1, probe1Temp: 185 });
+      await h.readings({ n: 1, food1Temp: 185 });
       expect(h.stored()['targetsPending']).toEqual({ probe1: at(1) });
 
       await h.put({ probe1: 182 });
-      await h.readings({ n: 2, probe1Temp: 185 });
+      await h.readings({ n: 2, food1Temp: 185 });
       expect(h.stored()['targetsReached']).toBeUndefined();
 
-      await h.readings({ n: 3, probe1Temp: 185 });
+      await h.readings({ n: 3, food1Temp: 185 });
       expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(3) } });
     });
 
     it('does not count a redelivered reading already counted under the old target', async () => {
       const h = new Harness();
       h.seed({ targetTemps: { probe1: 165 } });
-      await h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 });
+      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(2) } });
 
       const response = await h.put({ probe1: 168 });
@@ -361,13 +361,13 @@ describe('PUT /cooks/{cookId}/targets', () => {
       expect(h.stored()['targetsSeen']).toEqual({ probe1: at(2) });
 
       // The event hub delivers the same batch again: nothing new was read.
-      await h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 });
+      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       expect(h.stored()['targetsReached']).toBeUndefined();
       expect(h.stored()['targetsPending']).toBeUndefined();
 
-      await h.readings({ n: 3, probe1Temp: 172 });
+      await h.readings({ n: 3, food1Temp: 172 });
       expect(h.stored()['targetsReached']).toBeUndefined();
-      await h.readings({ n: 4, probe1Temp: 172 });
+      await h.readings({ n: 4, food1Temp: 172 });
       expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(4) } });
       expect(h.stored()['targetsSeen']).toBeUndefined();
     });
@@ -375,15 +375,15 @@ describe('PUT /cooks/{cookId}/targets', () => {
     it('keeps the watermark while a new reading is pending, even when the next falls short', async () => {
       const h = new Harness();
       h.seed({ targetTemps: { probe1: 165 } });
-      await h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 });
+      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       await h.put({ probe1: 168 });
 
-      await h.readings({ n: 3, probe1Temp: 170 });
-      await h.readings({ n: 4, probe1Temp: 160 });
+      await h.readings({ n: 3, food1Temp: 170 });
+      await h.readings({ n: 4, food1Temp: 160 });
       expect(h.stored()['targetsPending']).toBeUndefined();
 
       // The old batch is delivered again after the pending reading went.
-      await h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 });
+      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       expect(h.stored()['targetsReached']).toBeUndefined();
       expect(h.stored()['targetsPending']).toBeUndefined();
       expect(h.stored()['targetsSeen']).toEqual({ probe1: at(2) });
@@ -395,7 +395,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
 
       await h.put({ probe1: 168 });
       await h.put({ probe1: 166 });
-      await h.readings({ n: 1, probe1Temp: 170 }, { n: 2, probe1Temp: 171 });
+      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
 
       expect(h.stored()['targetsSeen']).toEqual({ probe1: at(2) });
       expect(h.stored()['targetsReached']).toBeUndefined();

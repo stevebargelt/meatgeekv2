@@ -62,10 +62,10 @@ const PAYLOAD_FIELDS: ReadonlySet<string> = new Set([
   'timestamp',
   'cookId',
   'smokerTemp',
-  'probe1Temp',
-  'probe2Temp',
-  'probe3Temp',
-  'probe4Temp',
+  'food1Temp',
+  'food2Temp',
+  'food3Temp',
+  'food4Temp',
   'enqueuedTimeUtc',
 ]);
 

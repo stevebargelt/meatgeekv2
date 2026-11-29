@@ -7,10 +7,10 @@ export type CookChart = components['schemas']['CookChart'];
 /** The chart's channels, in legend and colour order. */
 export const CHART_CHANNELS = [
   { channel: 'smoker', reading: 'smokerTemp', label: 'Smoker' },
-  { channel: 'probe1', reading: 'probe1Temp', label: 'Probe 1' },
-  { channel: 'probe2', reading: 'probe2Temp', label: 'Probe 2' },
-  { channel: 'probe3', reading: 'probe3Temp', label: 'Probe 3' },
-  { channel: 'probe4', reading: 'probe4Temp', label: 'Probe 4' },
+  { channel: 'food1', reading: 'food1Temp', label: 'Food 1' },
+  { channel: 'food2', reading: 'food2Temp', label: 'Food 2' },
+  { channel: 'food3', reading: 'food3Temp', label: 'Food 3' },
+  { channel: 'food4', reading: 'food4Temp', label: 'Food 4' },
 ] as const;
 
 export type ChartChannel = (typeof CHART_CHANNELS)[number]['channel'];

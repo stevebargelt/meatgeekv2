@@ -38,8 +38,8 @@ Terms (lock-screen activity, running cook, closed) are the spec's (#237).
     would add one). A start's alert needs a body: without one iOS drops the
     push and `liveactivitiesd` logs "Received start without an alert
     configuration", while APNs still answers `200` (#249).
-  - `update --token <update token>` with readings (`--smoker 230 --probe1 171`)
-    and targets (`--target-probe1 203`), degrees F.
+  - `update --token <update token>` with readings (`--smoker 230 --food1 171`)
+    and targets (`--target-food1 203`), degrees F.
   - `end --token <update token>` shows "Cook ended" and dismisses it 15
     minutes later.
   - `--priority 5` sends at low priority; the default is 10.
@@ -93,7 +93,7 @@ Each push prints APNs' answer; record it with what the phone showed.
 screen (do not swipe it away), lock the phone.
 
 ```sh
-PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --smoker 225 --probe1 160 --target-probe1 203
+PUSH start --token <start token> --cook-id <cook id> --cook-name Brisket --smoker 225 --food1 160 --target-food1 203
 ```
 
 Record: did the banner show, silently; did the activity appear on the lock
@@ -101,7 +101,7 @@ screen. Then open the app's Push tab: does the new activity have an update
 token? Copy it (token A), go to the home screen, and send an update:
 
 ```sh
-PUSH update --token <token A> --smoker 226 --probe1 165 --target-probe1 203
+PUSH update --token <token A> --smoker 226 --food1 165 --target-food1 203
 ```
 
 Record whether the lock screen changed. (Opening the app also takes the

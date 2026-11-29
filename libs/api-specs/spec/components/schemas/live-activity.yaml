@@ -50,22 +50,22 @@ CookActivityContentState:
       type: number
       format: double
       description: The Smoker Probe's latest reading, degrees F.
-    probe1Temp:
+    food1Temp:
       type: number
       format: double
-      description: Probe 1's latest reading, degrees F.
-    probe2Temp:
+      description: Food Port 1's latest reading, degrees F.
+    food2Temp:
       type: number
       format: double
-      description: Probe 2's latest reading, degrees F.
-    probe3Temp:
+      description: Food Port 2's latest reading, degrees F.
+    food3Temp:
       type: number
       format: double
-      description: Probe 3's latest reading, degrees F.
-    probe4Temp:
+      description: Food Port 3's latest reading, degrees F.
+    food4Temp:
       type: number
       format: double
-      description: Probe 4's latest reading, degrees F.
+      description: Food Port 4's latest reading, degrees F.
     targetTemps:
       $ref: './cook.yaml#/TargetTemperatures'
     temperatureUnit:
@@ -112,13 +112,13 @@ CookActivityTargetsReached:
   properties:
     probe1:
       type: string
-      description: When probe 1 reached its target.
+      description: When Food 1 reached its target.
     probe2:
       type: string
-      description: When probe 2 reached its target.
+      description: When Food 2 reached its target.
     probe3:
       type: string
-      description: When probe 3 reached its target.
+      description: When Food 3 reached its target.
     probe4:
       type: string
-      description: When probe 4 reached its target.
+      description: When Food 4 reached its target.
