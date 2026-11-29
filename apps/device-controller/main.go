@@ -32,13 +32,7 @@ const smokerID = "meatgeek3"
 // smoker is the state the hardware loop writes and the HTTP commands read.
 var smoker = deviceapi.NewStore(deviceapi.Status{
     SmokerID: smokerID,
-    AugerOn: false,
     TTL: 259200,
-    BlowerOn: false,
-    IgniterOn: false,
-    FireHealthy: true,
-    Mode: "test",
-    SetPoint: 200,
     // No probe has a reading until its first window is evaluated.
     Temps: deviceapi.Temps{
         GrillTemp: math.NaN(),

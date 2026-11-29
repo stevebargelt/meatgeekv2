@@ -21,9 +21,7 @@ import { getCosmosAdapter } from './cosmos-adapter';
  * Another user's recipe lives in another partition, so it is simply not found:
  * there is no ownership check that could leak its existence.
  *
- * PRIVATE. Recipes are private to their owner. The container's composite indexes
- * on `isPublic` and `rating` are for a later sharing feature; nothing here reads
- * or writes those fields.
+ * PRIVATE. Recipes are private to their owner.
  *
  * Nothing here puts an account, database, container, credential, or identity
  * value into a thrown message or a log line. The RU charge it surfaces is a bare

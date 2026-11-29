@@ -3,7 +3,7 @@
  * Azure and no credentials. The real-Cosmos behaviour is exercised by
  * devices-repository.emulator.spec.ts.
  */
-import type { Device } from '@meatgeekv2/api-interfaces';
+import type { Device, DeviceConfiguration } from '@meatgeekv2/api-interfaces';
 
 import {
   DEFAULT_DEVICE_CONFIGURATION,
@@ -73,42 +73,31 @@ describe('mergeDeviceConfiguration', () => {
     expect(mergeDeviceConfiguration(undefined, {})).toEqual({
       temperatureUnit: 'fahrenheit',
       pollingInterval: 30,
-      alertSettings: {
-        highTempThreshold: 0,
-        lowTempThreshold: 0,
-        enableSounds: false,
-        enablePushNotifications: false,
-      },
     });
   });
 
-  it('merges field by field over the stored configuration, alertSettings included', () => {
-    const stored = mergeDeviceConfiguration(undefined, {
+  it('merges field by field over the stored configuration', () => {
+    const stored = mergeDeviceConfiguration(undefined, { temperatureUnit: 'celsius' });
+    const merged = mergeDeviceConfiguration(stored, { pollingInterval: 10 });
+    expect(merged).toEqual({ temperatureUnit: 'celsius', pollingInterval: 10 });
+  });
+
+  it('drops fields an older document still stores', () => {
+    const legacy = {
       temperatureUnit: 'celsius',
+      pollingInterval: 15,
       probe1Correction: -2,
-      alertSettings: { highTempThreshold: 300, enableSounds: true },
-    });
-    const merged = mergeDeviceConfiguration(stored, {
-      pollingInterval: 10,
-      alertSettings: { lowTempThreshold: 150 },
-    });
-    expect(merged).toEqual({
+      legacyAlertThreshold: 300,
+    } as Partial<DeviceConfiguration>;
+    expect(mergeDeviceConfiguration(legacy, undefined)).toEqual({
       temperatureUnit: 'celsius',
-      probe1Correction: -2,
-      pollingInterval: 10,
-      alertSettings: {
-        highTempThreshold: 300,
-        lowTempThreshold: 150,
-        enableSounds: true,
-        enablePushNotifications: false,
-      },
+      pollingInterval: 15,
     });
   });
 
   it('never mutates the shared default', () => {
-    const merged = mergeDeviceConfiguration(undefined, {});
-    merged.alertSettings.enableSounds = true;
-    expect(DEFAULT_DEVICE_CONFIGURATION.alertSettings.enableSounds).toBe(false);
+    mergeDeviceConfiguration(undefined, { pollingInterval: 5 });
+    expect(DEFAULT_DEVICE_CONFIGURATION.pollingInterval).toBe(30);
     expect(Object.isFrozen(DEFAULT_DEVICE_CONFIGURATION)).toBe(true);
   });
 });
@@ -338,7 +327,7 @@ describe('DevicesRepository.updateDevice', () => {
   it('merges the change, writes with If-Match on the read ETag, and keeps unmodelled fields', async () => {
     const { fake, repository } = setup();
     const legacy = {
-      ...device({ configuration: mergeDeviceConfiguration(undefined, { probe2Correction: 3 }) }),
+      ...device({ configuration: mergeDeviceConfiguration(undefined, { temperatureUnit: 'celsius' }) }),
       legacyField: 'kept',
     };
     fake.seed(legacy);
@@ -352,7 +341,7 @@ describe('DevicesRepository.updateDevice', () => {
     expect(result.outcome).toBe('updated');
     if (result.outcome !== 'updated') return;
     expect(result.device.location).toBe('Garage');
-    expect(result.device.configuration).toMatchObject({ probe2Correction: 3, pollingInterval: 5 });
+    expect(result.device.configuration).toEqual({ temperatureUnit: 'celsius', pollingInterval: 5 });
     expect(systemKeys(result.device)).toEqual([]);
     expect(result.requestCharge).toBe(READ_CHARGE + WRITE_CHARGE);
     expect(fake.calls.find(c => c.operation === 'replace')).toMatchObject({

@@ -323,8 +323,7 @@ struct ProfileModelTests {
         "temperatureUnit": "celsius",
         "timeZone": "UTC",
         "notifications": {
-          "tempAlerts": true, "cookComplete": true, "deviceOffline": true,
-          "weeklyReports": false, "productUpdates": false,
+          "tempAlerts": true,
           "pushNotifications": {
             "enabled": true, "sound": true, "vibration": true,
             "quietHours": { "enabled": false, "startTime": "22:00", "endTime": "07:00" }

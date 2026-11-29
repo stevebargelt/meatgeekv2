@@ -7,9 +7,7 @@ CookStatus:
     Cook session lifecycle state. Named enum — generators (oapi-codegen, etc.)
     must produce a typed constant set, not map[string]interface{}.
   enum:
-    - planning
     - active
-    - paused
     - completed
     - cancelled
 
@@ -183,10 +181,6 @@ Cook:
         the cook starts, or with its first reading when that failed, and
         replaced when Apple no longer has it. After the cook ends the channel
         is deleted, and the id names nothing.
-    actualDuration:
-      type: number
-      format: double
-      description: Total cook duration in hours.
     maxTemps:
       $ref: '#/TargetTemperatures'
     notes:
@@ -200,8 +194,6 @@ Cook:
       type: integer
       minimum: 1
       maximum: 5
-    isPublic:
-      type: boolean
 
 UpdateCookTargetsRequest:
   type: object

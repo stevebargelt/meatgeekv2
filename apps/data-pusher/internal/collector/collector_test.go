@@ -49,14 +49,8 @@ func gobotResponseFor(t *testing.T, status wire.V1Status) []byte {
 func TestDecodeGobotStatus_UnwrapsResultStringIntoV1Status(t *testing.T) {
 	temp := float64Ptr(225.5)
 	expected := wire.V1Status{
-		ID:          "evt-1",
-		SmokerID:    "meatgeek3",
-		AugerOn:     true,
-		BlowerOn:    true,
-		IgniterOn:   false,
-		FireHealthy: true,
-		Mode:        "smoke",
-		SetPoint:    225,
+		ID:       "evt-1",
+		SmokerID: "meatgeek3",
 		Temps: wire.V1Temps{
 			GrillTemp:  temp,
 			Probe1Temp: float64Ptr(150.0),
@@ -73,12 +67,6 @@ func TestDecodeGobotStatus_UnwrapsResultStringIntoV1Status(t *testing.T) {
 	}
 	if got.Temps.GrillTemp == nil || *got.Temps.GrillTemp != 225.5 {
 		t.Errorf("GrillTemp: got %v, want 225.5", got.Temps.GrillTemp)
-	}
-	if !got.AugerOn || !got.BlowerOn || got.IgniterOn || !got.FireHealthy {
-		t.Errorf("hardware flags lost in decode, got %+v", got)
-	}
-	if got.Mode != "smoke" || got.SetPoint != 225 {
-		t.Errorf("mode/setPoint lost in decode, got mode=%q setPoint=%d", got.Mode, got.SetPoint)
 	}
 }
 
@@ -112,13 +100,6 @@ func TestCollector_PollEmitsSampleWithAllHardwareFlags(t *testing.T) {
 		TTL:         60,
 		SmokerID:    "meatgeek3",
 		Type:        "status",
-		AugerOn:     true,
-		BlowerOn:    false,
-		IgniterOn:   true,
-		FireHealthy: true,
-		Mode:        "warmup",
-		SetPoint:    275,
-		ModeTime:    now,
 		CurrentTime: now,
 		Temps: wire.V1Temps{
 			GrillTemp:  float64Ptr(220.5),
@@ -157,12 +138,6 @@ func TestCollector_PollEmitsSampleWithAllHardwareFlags(t *testing.T) {
 	case s := <-c.Samples():
 		if s.Status.SmokerID != "meatgeek3" {
 			t.Errorf("SmokerID: got %q, want %q", s.Status.SmokerID, "meatgeek3")
-		}
-		if !s.Status.AugerOn || s.Status.BlowerOn || !s.Status.IgniterOn || !s.Status.FireHealthy {
-			t.Errorf("hardware flags wrong, got %+v", s.Status)
-		}
-		if s.Status.Mode != "warmup" || s.Status.SetPoint != 275 {
-			t.Errorf("mode/setPoint wrong, got mode=%q setPoint=%d", s.Status.Mode, s.Status.SetPoint)
 		}
 		if s.Status.Temps.GrillTemp == nil || *s.Status.Temps.GrillTemp != 220.5 {
 			t.Errorf("grill temp wrong, got %v", s.Status.Temps.GrillTemp)
@@ -212,8 +187,6 @@ func TestEndToEnd_CollectorQueueMockClient(t *testing.T) {
 	expected := wire.V1Status{
 		ID:       "evt-1",
 		SmokerID: "meatgeek3",
-		Mode:     "smoke",
-		SetPoint: 225,
 		Temps:    wire.V1Temps{GrillTemp: float64Ptr(220.5), Probe1Temp: float64Ptr(150.0)},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

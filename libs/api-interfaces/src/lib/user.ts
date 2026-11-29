@@ -49,10 +49,6 @@ interface TargetTemps {
  */
 export interface NotificationPreferences {
   tempAlerts: boolean;
-  cookComplete: boolean;
-  deviceOffline: boolean;
-  weeklyReports: boolean;
-  productUpdates: boolean;
   pushNotifications: {
     enabled: boolean;
     sound: boolean;
@@ -136,35 +132,4 @@ export interface ChangePasswordRequest {
  */
 export interface ResetPasswordRequest {
   email: string;
-}
-
-/**
- * User activity summary
- */
-export interface UserActivity {
-  userId: string;
-  totalCooks: number;
-  totalCookTime: number; // hours
-  averageCookDuration: number; // hours
-  favoriteMetType?: string;
-  recentCooks: Array<{
-    cookId: string;
-    name: string;
-    startTime: string;
-    duration: number; // hours
-    meatType: string;
-  }>;
-  achievements: Achievement[];
-}
-
-/**
- * User achievement/badge
- */
-export interface Achievement {
-  id: string;
-  name: string;
-  description: string;
-  icon: string;
-  unlockedAt: string;
-  category: 'cooking' | 'duration' | 'consistency' | 'exploration';
 }

@@ -562,13 +562,6 @@ describe('PATCH /devices/{id}', () => {
         configuration: {
           temperatureUnit: 'celsius',
           pollingInterval: 30,
-          probe1Correction: -2,
-          alertSettings: {
-            highTempThreshold: 300,
-            lowTempThreshold: 0,
-            enableSounds: true,
-            enablePushNotifications: false,
-          },
         },
       })
     );
@@ -580,7 +573,7 @@ describe('PATCH /devices/{id}', () => {
         body: {
           name: 'Renamed',
           location: 'Garage',
-          configuration: { pollingInterval: 10, alertSettings: { lowTempThreshold: 150 } },
+          configuration: { pollingInterval: 10 },
         },
       }),
       ctx,
@@ -595,13 +588,6 @@ describe('PATCH /devices/{id}', () => {
         configuration: {
           temperatureUnit: 'celsius',
           pollingInterval: 10,
-          probe1Correction: -2,
-          alertSettings: {
-            highTempThreshold: 300,
-            lowTempThreshold: 150,
-            enableSounds: true,
-            enablePushNotifications: false,
-          },
         },
       })
     );

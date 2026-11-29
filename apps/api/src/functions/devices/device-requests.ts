@@ -45,22 +45,7 @@ export const DEFAULT_CLAIMED_DEVICE_MODEL = 'MeatGeek';
 
 const CLAIM_KEYS = ['deviceId', 'claimCode', 'name', 'model', 'location', 'configuration'];
 const UPDATE_KEYS = ['name', 'location', 'configuration'];
-const CORRECTION_KEYS = [
-  'grillProbeCorrection',
-  'probe1Correction',
-  'probe2Correction',
-  'probe3Correction',
-  'probe4Correction',
-] as const;
-const CONFIGURATION_KEYS = [
-  ...CORRECTION_KEYS,
-  'temperatureUnit',
-  'pollingInterval',
-  'alertSettings',
-];
-const ALERT_NUMBER_KEYS = ['highTempThreshold', 'lowTempThreshold'] as const;
-const ALERT_BOOLEAN_KEYS = ['enableSounds', 'enablePushNotifications'] as const;
-const ALERT_KEYS: readonly string[] = [...ALERT_NUMBER_KEYS, ...ALERT_BOOLEAN_KEYS];
+const CONFIGURATION_KEYS = ['temperatureUnit', 'pollingInterval'];
 const TEMPERATURE_UNITS: readonly DeviceConfiguration['temperatureUnit'][] = [
   'fahrenheit',
   'celsius',
@@ -79,10 +64,6 @@ function unknownKey(
   allowed: readonly string[]
 ): string | undefined {
   return Object.keys(value).find(key => !allowed.includes(key));
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
 }
 
 /** A required-or-optional bounded text field, trimmed; blank is invalid. */
@@ -108,14 +89,6 @@ function configurationPatch(value: unknown): Validated<DeviceConfigurationPatch>
   }
 
   const patch: Record<string, unknown> = {};
-  for (const key of CORRECTION_KEYS) {
-    if (value[key] !== undefined) {
-      if (!isFiniteNumber(value[key])) {
-        return fail(`configuration.${key} must be a number`);
-      }
-      patch[key] = value[key];
-    }
-  }
   if (value['temperatureUnit'] !== undefined) {
     if (!TEMPERATURE_UNITS.includes(value['temperatureUnit'] as never)) {
       return fail('configuration.temperatureUnit must be fahrenheit or celsius');
@@ -134,34 +107,6 @@ function configurationPatch(value: unknown): Validated<DeviceConfigurationPatch>
       );
     }
     patch['pollingInterval'] = interval;
-  }
-  if (value['alertSettings'] !== undefined) {
-    const alerts = value['alertSettings'];
-    if (!isPlainObject(alerts)) {
-      return fail('configuration.alertSettings must be an object');
-    }
-    const extraAlert = unknownKey(alerts, ALERT_KEYS);
-    if (extraAlert !== undefined) {
-      return fail(`configuration.alertSettings.${extraAlert} is not an alert setting`);
-    }
-    const alertPatch: Record<string, unknown> = {};
-    for (const key of ALERT_NUMBER_KEYS) {
-      if (alerts[key] !== undefined) {
-        if (!isFiniteNumber(alerts[key])) {
-          return fail(`configuration.alertSettings.${key} must be a number`);
-        }
-        alertPatch[key] = alerts[key];
-      }
-    }
-    for (const key of ALERT_BOOLEAN_KEYS) {
-      if (alerts[key] !== undefined) {
-        if (typeof alerts[key] !== 'boolean') {
-          return fail(`configuration.alertSettings.${key} must be a boolean`);
-        }
-        alertPatch[key] = alerts[key];
-      }
-    }
-    patch['alertSettings'] = alertPatch;
   }
   return { ok: true, value: patch as DeviceConfigurationPatch };
 }

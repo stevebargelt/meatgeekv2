@@ -260,7 +260,7 @@ describe('MG-59 cooks repository', () => {
       staged.batchResults = [[{ statusCode: 424 }, { statusCode: 409 }]];
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-0'), etag: 'lock-v1' });
       staged.readResponse = {
-        resource: sampleCook({ id: 'cook-0', status: 'paused' }),
+        resource: sampleCook({ id: 'cook-0', status: 'active' }),
         statusCode: 200,
       };
       const repo = new mod.CooksRepository(container);
@@ -366,7 +366,7 @@ describe('MG-59 cooks repository', () => {
       expect(calls.readAll).toBe(0);
     });
 
-    it.each(['active', 'paused', 'planning'] as const)('a %s holder counts', async status => {
+    it.each(['active'] as const)('a %s holder counts', async status => {
       const { container, staged } = fakeContainer();
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-7') });
       staged.readResponse = { resource: sampleCook({ id: 'cook-7', status }) };
@@ -855,12 +855,10 @@ describe('MG-59 cooks repository', () => {
         weight: 14,
         targetTemps: { grill: 250, probe1: 203 },
         targetsReached: { grill: { reachedAt: '2026-08-24T07:10:05Z' } },
-        actualDuration: 12,
         maxTemps: { grill: 270 },
         notes: 'wrapped at 165',
         photos: ['p1.jpg'],
         rating: 5,
-        isPublic: false,
       };
       const stored = { ...storedCook(), ...full } as Cook;
 

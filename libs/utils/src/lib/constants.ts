@@ -41,9 +41,7 @@ export const TEMPERATURE = {
  * Cook status constants
  */
 export const COOK_STATUS = {
-  PLANNING: 'planning',
   ACTIVE: 'active',
-  PAUSED: 'paused',
   COMPLETED: 'completed',
   CANCELLED: 'cancelled',
 } as const;

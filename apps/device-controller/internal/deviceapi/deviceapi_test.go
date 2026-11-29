@@ -50,11 +50,8 @@ type fixedSource struct{}
 
 func (fixedSource) Status() Status {
 	return Status{
-		TTL:         259200,
-		SmokerID:    "meatgeek3",
-		FireHealthy: true,
-		Mode:        "test",
-		SetPoint:    200,
+		TTL:      259200,
+		SmokerID: "meatgeek3",
 		Temps: Temps{
 			GrillTemp:  64.4,
 			Probe1Temp: 66.2,

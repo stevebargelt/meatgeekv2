@@ -473,7 +473,7 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
     // No filter: all five cooks and still no lock document.
     expect(await listIds({})).toEqual([xActive.id, yActive.id, yDone.id, xDoneNew.id, xDoneOld.id]);
     // Filters that match nothing return an empty page, not an error.
-    expect(await listIds({ deviceId: deviceY, status: 'paused' })).toEqual([]);
+    expect(await listIds({ deviceId: deviceY, status: 'cancelled' })).toEqual([]);
     expect(await listIds({ deviceId: `grill-${randomUUID()}` })).toEqual([]);
   });
 });

@@ -212,7 +212,7 @@ describe('HAR-20 devices repository against the Cosmos emulator', () => {
     // patch
     const updated = await repository.updateDevice(userId, device.id, {
       location: 'Garage',
-      configuration: { pollingInterval: 15, alertSettings: { highTempThreshold: 275 } },
+      configuration: { pollingInterval: 15 },
     });
     expect(updated.outcome).toBe('updated');
     if (updated.outcome !== 'updated') return;
@@ -220,12 +220,6 @@ describe('HAR-20 devices repository against the Cosmos emulator', () => {
     expect(updated.device.configuration).toEqual({
       temperatureUnit: 'fahrenheit',
       pollingInterval: 15,
-      alertSettings: {
-        highTempThreshold: 275,
-        lowTempThreshold: 0,
-        enableSounds: false,
-        enablePushNotifications: false,
-      },
     });
     expect(systemKeys(updated.device)).toEqual([]);
     expectPositiveCharge(updated.requestCharge);

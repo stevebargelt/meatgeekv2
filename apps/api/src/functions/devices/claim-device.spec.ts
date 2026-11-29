@@ -270,12 +270,6 @@ describe('POST /devices/claim — success', () => {
       configuration: {
         temperatureUnit: 'celsius',
         pollingInterval: 30,
-        alertSettings: {
-          highTempThreshold: 0,
-          lowTempThreshold: 0,
-          enableSounds: false,
-          enablePushNotifications: false,
-        },
       },
     });
   });
@@ -609,8 +603,8 @@ describe('POST /devices/claim — 400 and 401', () => {
     ['a bad temperatureUnit', claimBody({ configuration: { temperatureUnit: 'kelvin' } })],
     ['a fractional pollingInterval', claimBody({ configuration: { pollingInterval: 1.5 } })],
     [
-      'a non-boolean alert flag',
-      claimBody({ configuration: { alertSettings: { enableSounds: 1 } } }),
+      'a probe correction, which is not a configuration field',
+      claimBody({ configuration: { probe1Correction: -2 } }),
     ],
   ])('400 VALIDATION_ERROR for %s, before any twin or Cosmos call', async (_name, body) => {
     const { hub, deps, getRepository } = setup();

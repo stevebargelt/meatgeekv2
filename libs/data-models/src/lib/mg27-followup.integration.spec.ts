@@ -138,8 +138,8 @@ describe('MG-27 — ADC=0 is ROUTED through convertAdcToTemperature (white-box p
     'a present ADC=0 on $adc is passed to convertAdcToTemperature (a truthy gate would skip it)',
     ({ adc }) => {
       calc.processDeviceReading(baseReading({ [adc]: 0 }));
-      // Correction is the 2nd arg. Old truthy gate never reaches this call for 0.
-      expect(spy).toHaveBeenCalledWith(0, expect.any(Number));
+      // The old truthy gate never reaches this call for 0.
+      expect(spy).toHaveBeenCalledWith(0);
     }
   );
 
@@ -148,7 +148,7 @@ describe('MG-27 — ADC=0 is ROUTED through convertAdcToTemperature (white-box p
       baseReading({ grillAdc: 0, probe1Adc: 0, probe2Adc: 0, probe3Adc: 0, probe4Adc: 0 })
     );
     expect(spy).toHaveBeenCalledTimes(PROBES.length);
-    expect(spy).toHaveBeenCalledWith(0, expect.any(Number));
+    expect(spy).toHaveBeenCalledWith(0);
   });
 
   it('a genuinely-absent probe is NOT routed through convertAdcToTemperature', () => {
@@ -162,8 +162,8 @@ describe('MG-27 — ADC=0 is ROUTED through convertAdcToTemperature (white-box p
     // undefined. Proves the presence check discriminates 0 from absent by PATH.
     calc.processDeviceReading(baseReading({ grillAdc: 0 }));
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy).toHaveBeenCalledWith(0, expect.any(Number));
-    expect(spy).not.toHaveBeenCalledWith(undefined, expect.anything());
+    expect(spy).toHaveBeenCalledWith(0);
+    expect(spy).not.toHaveBeenCalledWith(undefined);
   });
 });
 

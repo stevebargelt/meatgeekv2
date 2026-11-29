@@ -365,7 +365,7 @@ export interface Cook {
   userId: string;
   deviceId: string;
   name: string;
-  status: 'planning' | 'active' | 'paused' | 'completed';
+  status: 'active' | 'completed' | 'cancelled';
   startTime: Date;
   endTime?: Date;
   targetTemps?: TargetTemperatures;

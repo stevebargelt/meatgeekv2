@@ -27,7 +27,7 @@ This library contains all the shared TypeScript interfaces used throughout the M
 
 ### Device Management (`device.ts`)
 - `Device` - BBQ device information and configuration
-- `DeviceConfiguration` - Device settings and calibration
+- `DeviceConfiguration` - Device settings
 - `DeviceStatus` - Hardware status from device controller
 - `DeviceCommand/DeviceCommandResponse` - Remote device control
 - `DeviceTelemetryBatch` - Efficient telemetry batching
@@ -36,7 +36,6 @@ This library contains all the shared TypeScript interfaces used throughout the M
 - `User` - User account and profile information
 - `UserPreferences` - User settings and preferences
 - `AuthResponse` - Authentication and authorization
-- `UserActivity` - User statistics and achievements
 - `NotificationPreferences` - Notification settings
 
 ### Common Types (`common.ts`)
@@ -160,7 +159,7 @@ nx lint api-interfaces --fix
 
 ### Type Safety
 - No `any` types - everything is properly typed
-- Union types for enums (e.g., `'active' | 'paused' | 'completed'`)
+- Union types for enums (e.g., `'active' | 'completed' | 'cancelled'`)
 - Generic types for reusable patterns (e.g., `ApiResponse<T>`)
 
 ### Extensibility
