@@ -214,7 +214,7 @@ module "cosmos_db" {
   cosmos_account_name = local.cosmos_account_name   # V2 owns this account
   resource_group_name = azurerm_resource_group.main.name
   location            = azurerm_resource_group.main.location
-  # ... free-tier / ttl / tags
+  # ... free-tier / tags
 }
 ```
 
