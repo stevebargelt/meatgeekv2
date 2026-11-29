@@ -67,11 +67,11 @@ public struct CookActivityPresentation: Equatable, Sendable {
         }
     }
 
-    /// One channel in the Dynamic Island: "Probe 1" / "P1", "187° → 203°"
+    /// One channel in the Dynamic Island: "Food 1" / "F1", "187° → 203°"
     /// (a reached probe: "204° ✓", the mark and no time).
     public struct Island: Equatable, Sendable {
         public let label: String
-        /// For the compact island: "Smoker" or "P1".
+        /// For the compact island: "Smoker" or "F1".
         public let shortLabel: String
         public let text: String
 
@@ -125,7 +125,7 @@ public struct CookActivityPresentation: Equatable, Sendable {
 /// Everything that decides what the lock-screen activity holds and shows.
 public enum CookActivityPresenter {
     /// The probes, in order.
-    static let probeChannels: [LiveChannel] = [.probe1, .probe2, .probe3, .probe4]
+    static let probeChannels: [LiveChannel] = [.food1, .food2, .food3, .food4]
 
     /// An activity goes stale this long after its last update (#272).
     public static let staleAfter: TimeInterval = 3 * 60
@@ -147,10 +147,10 @@ public enum CookActivityPresenter {
     public static func content(for cook: Cook, reading: LiveReading?, unit: TemperatureUnit, now: Date) -> CookActivityContentState {
         CookActivityContentState(
             smokerTemp: reading?.smoker,
-            probe1Temp: reading?.probe1,
-            probe2Temp: reading?.probe2,
-            probe3Temp: reading?.probe3,
-            probe4Temp: reading?.probe4,
+            food1Temp: reading?.food1,
+            food2Temp: reading?.food2,
+            food3Temp: reading?.food3,
+            food4Temp: reading?.food4,
             targetTemps: cook.targetTemps,
             temperatureUnit: unit,
             readingTime: reading?.timestamp,
@@ -178,10 +178,10 @@ public enum CookActivityPresenter {
         guard let shown, !hasReading(end) else { return end }
         var state = end
         state.smokerTemp = shown.smokerTemp
-        state.probe1Temp = shown.probe1Temp
-        state.probe2Temp = shown.probe2Temp
-        state.probe3Temp = shown.probe3Temp
-        state.probe4Temp = shown.probe4Temp
+        state.food1Temp = shown.food1Temp
+        state.food2Temp = shown.food2Temp
+        state.food3Temp = shown.food3Temp
+        state.food4Temp = shown.food4Temp
         state.readingTime = shown.readingTime
         return state
     }
@@ -298,7 +298,7 @@ public enum CookActivityPresenter {
     private static func island(
         _ probe: ShownProbe, text: String, unit: TemperatureUnit
     ) -> (island: CookActivityPresentation.Island, reading: String) {
-        (.init(label: probe.channel.label, shortLabel: "P" + probe.channel.label.suffix(1), text: text), degrees(probe.value, unit: unit))
+        (.init(label: probe.channel.label, shortLabel: "F" + probe.channel.label.suffix(1), text: text), degrees(probe.value, unit: unit))
     }
 
     private static func distance(_ probe: ShownProbe) -> Double {
@@ -335,10 +335,10 @@ public enum CookActivityPresenter {
     private static func reachedTime(_ channel: LiveChannel, in reached: Components.Schemas.CookActivityTargetsReached?) -> String? {
         switch channel {
         case .smoker: nil
-        case .probe1: reached?.probe1
-        case .probe2: reached?.probe2
-        case .probe3: reached?.probe3
-        case .probe4: reached?.probe4
+        case .food1: reached?.probe1
+        case .food2: reached?.probe2
+        case .food3: reached?.probe3
+        case .food4: reached?.probe4
         }
     }
 
@@ -353,10 +353,10 @@ public enum CookActivityPresenter {
     private static func value(_ channel: LiveChannel, in state: CookActivityContentState) -> Double? {
         switch channel {
         case .smoker: state.smokerTemp
-        case .probe1: state.probe1Temp
-        case .probe2: state.probe2Temp
-        case .probe3: state.probe3Temp
-        case .probe4: state.probe4Temp
+        case .food1: state.food1Temp
+        case .food2: state.food2Temp
+        case .food3: state.food3Temp
+        case .food4: state.food4Temp
         }
     }
 }

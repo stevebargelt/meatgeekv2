@@ -441,10 +441,10 @@ describe('GET /cooks/{cookId}/chart: buckets', () => {
     fixture.seedHour('2026-11-20T06', {
       '0': {
         smoker: { n: 3, min: 220, max: 230, sum: 675 },
-        probe1: { n: 2, min: 140, max: 150, sum: 290 },
+        food1: { n: 2, min: 140, max: 150, sum: 290 },
       },
       '1': { smoker: { n: 1, min: 210, max: 210, sum: 210 } },
-      '2': { probe4: { n: 1, min: 100, max: 100, sum: 100 } },
+      '2': { food4: { n: 1, min: 100, max: 100, sum: 100 } },
     });
 
     const chart = await chartOf(fixture);
@@ -454,9 +454,9 @@ describe('GET /cooks/{cookId}/chart: buckets', () => {
       {
         t: '2026-11-20T06:00:00.000Z',
         smoker: { min: 210, max: 230, avg: (675 + 210) / 4 },
-        probe1: { min: 140, max: 150, avg: 145 },
+        food1: { min: 140, max: 150, avg: 145 },
       },
-      { t: '2026-11-20T06:02:00.000Z', probe4: { min: 100, max: 100, avg: 100 } },
+      { t: '2026-11-20T06:02:00.000Z', food4: { min: 100, max: 100, avg: 100 } },
     ]);
   });
 

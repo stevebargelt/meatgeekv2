@@ -39,7 +39,7 @@ func inRange(v float64) bool {
 // Both shapes mean "sensor unplugged" in the V1 contract; we collapse both
 // to *float64(nil) here so the V2 reading carries a clean "absent" signal.
 //
-// The probe1..probe4 fields are NOT collapsed on 0.0 — a probe genuinely
+// The food1..food4 fields are NOT collapsed on 0.0 — a probe genuinely
 // reading 0°F is a valid sample. They are still collapsed on NaN/null
 // (the controller's MarshalJSON path).
 //
@@ -52,10 +52,10 @@ func MapV1ToTemperatureReading(v1 V1Status, timestamp time.Time, cookID *string)
 		Timestamp:  timestamp,
 		CookID:     cookID,
 		SmokerTemp: cleanSmoker(v1.Temps.SmokerTemp),
-		Probe1Temp: cleanProbe(v1.Temps.Probe1Temp),
-		Probe2Temp: cleanProbe(v1.Temps.Probe2Temp),
-		Probe3Temp: cleanProbe(v1.Temps.Probe3Temp),
-		Probe4Temp: cleanProbe(v1.Temps.Probe4Temp),
+		Food1Temp:  cleanProbe(v1.Temps.Food1Temp),
+		Food2Temp:  cleanProbe(v1.Temps.Food2Temp),
+		Food3Temp:  cleanProbe(v1.Temps.Food3Temp),
+		Food4Temp:  cleanProbe(v1.Temps.Food4Temp),
 	}
 }
 
@@ -73,10 +73,10 @@ func MapV1ToDeviceStatus(v1 V1Status, timestamp time.Time) V2DeviceStatus {
 		Timestamp: timestamp,
 		CurrentTemps: V2CurrentTemps{
 			Smoker: smokerRequired(v1.Temps.SmokerTemp),
-			Probe1: cleanProbe(v1.Temps.Probe1Temp),
-			Probe2: cleanProbe(v1.Temps.Probe2Temp),
-			Probe3: cleanProbe(v1.Temps.Probe3Temp),
-			Probe4: cleanProbe(v1.Temps.Probe4Temp),
+			Food1:  cleanProbe(v1.Temps.Food1Temp),
+			Food2:  cleanProbe(v1.Temps.Food2Temp),
+			Food3:  cleanProbe(v1.Temps.Food3Temp),
+			Food4:  cleanProbe(v1.Temps.Food4Temp),
 		},
 		SystemHealth: V2SystemHealth{
 			NetworkStatus: "connected",
@@ -85,7 +85,7 @@ func MapV1ToDeviceStatus(v1 V1Status, timestamp time.Time) V2DeviceStatus {
 }
 
 // OutOfRangeFields names the temperatures in t that are numbers but outside
-// MinTempF..MaxTempF ("smoker", "probe1".."probe4"), in that order. The
+// MinTempF..MaxTempF ("smoker", "food1".."food4"), in that order. The
 // mapper publishes each of them as "no reading". nil, NaN and Inf are not
 // listed: they are the controller's ordinary "no reading", not a bad value.
 func OutOfRangeFields(t V1Temps) []string {
@@ -95,10 +95,10 @@ func OutOfRangeFields(t V1Temps) []string {
 		v    *float64
 	}{
 		{"smoker", t.SmokerTemp},
-		{"probe1", t.Probe1Temp},
-		{"probe2", t.Probe2Temp},
-		{"probe3", t.Probe3Temp},
-		{"probe4", t.Probe4Temp},
+		{"food1", t.Food1Temp},
+		{"food2", t.Food2Temp},
+		{"food3", t.Food3Temp},
+		{"food4", t.Food4Temp},
 	} {
 		if f.v == nil || math.IsNaN(*f.v) || math.IsInf(*f.v, 0) {
 			continue

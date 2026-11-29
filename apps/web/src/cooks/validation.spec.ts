@@ -28,7 +28,7 @@ describe('validateStartCook', () => {
       meatType: 'Meat type must be at most 100 characters.',
       weight: 'Weight must be a number greater than 0 and at most 1000.',
       grill: 'Smoker target must be a number from 0 to 1000.',
-      probe1: 'Probe 1 target must be a number from 0 to 1000.',
+      probe1: 'Food 1 target must be a number from 0 to 1000.',
     });
     expect(
       validateStartCook({ ...EMPTY_START_COOK, name: 'a', meatType: 'b', weight: '0' })

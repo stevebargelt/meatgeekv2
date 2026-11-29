@@ -46,9 +46,9 @@ describe('rollupDocumentId', () => {
 describe('foldReadings', () => {
   it('three readings in one minute give n=3 and the min, max and sum per channel', () => {
     const deltas = foldReadings([
-      reading('2026-11-20T10:15:05.000Z', { smokerTemp: 225, probe1Temp: 150 }),
-      reading('2026-11-20T10:15:25.000Z', { smokerTemp: 231.5, probe1Temp: 152 }),
-      reading('2026-11-20T10:15:55.999Z', { smokerTemp: 228, probe1Temp: 149.5 }),
+      reading('2026-11-20T10:15:05.000Z', { smokerTemp: 225, food1Temp: 150 }),
+      reading('2026-11-20T10:15:25.000Z', { smokerTemp: 231.5, food1Temp: 152 }),
+      reading('2026-11-20T10:15:55.999Z', { smokerTemp: 228, food1Temp: 149.5 }),
     ]);
 
     expect(deltas).toEqual([
@@ -59,22 +59,22 @@ describe('foldReadings', () => {
         slots: {
           '15': {
             smoker: { n: 3, min: 225, max: 231.5, sum: 684.5 },
-            probe1: { n: 3, min: 149.5, max: 152, sum: 451.5 },
+            food1: { n: 3, min: 149.5, max: 152, sum: 451.5 },
           },
         },
       },
     ]);
   });
 
-  it('a reading without probe2Temp does not count towards probe2', () => {
+  it('a reading without food2Temp does not count towards food2', () => {
     const [delta] = foldReadings([
-      reading('2026-11-20T10:15:05.000Z', { smokerTemp: 225, probe2Temp: 140 }),
+      reading('2026-11-20T10:15:05.000Z', { smokerTemp: 225, food2Temp: 140 }),
       reading('2026-11-20T10:15:10.000Z', { smokerTemp: 226 }),
     ]);
 
     expect(delta.slots['15']).toEqual({
       smoker: { n: 2, min: 225, max: 226, sum: 451 },
-      probe2: { n: 1, min: 140, max: 140, sum: 140 },
+      food2: { n: 1, min: 140, max: 140, sum: 140 },
     });
   });
 
@@ -114,7 +114,7 @@ describe('mergeSlots', () => {
       {
         '1': {
           smoker: { n: 1, min: 210, max: 210, sum: 210 },
-          probe3: { n: 1, min: 100, max: 100, sum: 100 },
+          food3: { n: 1, min: 100, max: 100, sum: 100 },
         },
         '2': { smoker: { n: 1, min: 240, max: 240, sum: 240 } },
       }
@@ -122,7 +122,7 @@ describe('mergeSlots', () => {
     expect(merged).toEqual({
       '1': {
         smoker: { n: 3, min: 210, max: 230, sum: 660 },
-        probe3: { n: 1, min: 100, max: 100, sum: 100 },
+        food3: { n: 1, min: 100, max: 100, sum: 100 },
       },
       '2': { smoker: { n: 1, min: 240, max: 240, sum: 240 } },
     });
@@ -222,7 +222,7 @@ describe('TemperatureRollupsRepository.applyBucket', () => {
         id: 'smoker-1:2026-11-20T10',
         deviceId: DEVICE,
         hourStart: '2026-11-20T10:00:00.000Z',
-        slots: { '7': { probe1: { n: 1, min: 150, max: 150, sum: 150 } } },
+        slots: { '7': { food1: { n: 1, min: 150, max: 150, sum: 150 } } },
       });
     });
     const repository = new TemperatureRollupsRepository(fake.container);
@@ -232,7 +232,7 @@ describe('TemperatureRollupsRepository.applyBucket', () => {
     expect(fake.calls.map(c => c.op)).toEqual(['read', 'create', 'read', 'replace']);
     expect(fake.get(DEVICE, 'smoker-1:2026-11-20T10')?.['slots']).toEqual({
       '5': { smoker: { n: 1, min: 230, max: 230, sum: 230 } },
-      '7': { probe1: { n: 1, min: 150, max: 150, sum: 150 } },
+      '7': { food1: { n: 1, min: 150, max: 150, sum: 150 } },
     });
   });
 

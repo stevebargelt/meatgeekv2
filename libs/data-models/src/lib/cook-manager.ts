@@ -178,7 +178,7 @@ export class CookManager {
     // Calculate progress for each probe with a target
     (['probe1', 'probe2', 'probe3', 'probe4'] as const).forEach(probe => {
       const targetTemp = cook.targetTemps![probe];
-      const currentTemp = currentTemps[`${probe}Temp` as keyof TemperatureReading] as number | null;
+      const currentTemp = currentTemps[`${probe.replace('probe', 'food')}Temp` as keyof TemperatureReading] as number | null;
 
       if (targetTemp && currentTemp !== null) {
         const startTemp = 70; // Assume starting temp around room temperature
@@ -251,11 +251,11 @@ export class CookManager {
    * Estimates remaining cook time
    */
   static estimateRemainingTime(cook: Cook, currentTemps: TemperatureReading): string | null {
-    if (!cook.targetTemps?.probe1 || !currentTemps.probe1Temp) {
+    if (!cook.targetTemps?.probe1 || !currentTemps.food1Temp) {
       return null;
     }
 
-    const currentTemp = currentTemps.probe1Temp;
+    const currentTemp = currentTemps.food1Temp;
     const targetTemp = cook.targetTemps.probe1;
 
     if (currentTemp >= targetTemp) {

@@ -61,7 +61,7 @@ describe('toDevice', () => {
   it('keeps only declared configuration fields and fills in none', () => {
     const stored = {
       ...device(),
-      configuration: { pollingInterval: 5, probe1Correction: -2, alertSettings: { highTemp: 300 } },
+      configuration: { pollingInterval: 5, food1Correction: -2, alertSettings: { highTemp: 300 } },
     };
     expect(toDevice(stored as unknown as Device)).toEqual(
       device({ configuration: { pollingInterval: 5 } as DeviceConfiguration })
@@ -96,7 +96,7 @@ describe('mergeDeviceConfiguration', () => {
     const legacy = {
       temperatureUnit: 'celsius',
       pollingInterval: 15,
-      probe1Correction: -2,
+      food1Correction: -2,
       legacyAlertThreshold: 300,
     } as Partial<DeviceConfiguration>;
     expect(mergeDeviceConfiguration(legacy, undefined)).toEqual({

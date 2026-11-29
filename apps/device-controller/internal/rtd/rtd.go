@@ -104,8 +104,8 @@ func Samples(values []interface{}) []float64 {
 	return out
 }
 
-// Format is the LCD and console text for one probe: "P3 225 F", or
-// "P3 unplg" when the probe has no reading (NaN). A real reading at or below
+// Format is the LCD and console text for one probe: "Food3 225 F", or
+// "Food3 unplg" when the probe has no reading (NaN). A real reading at or below
 // 0 °F is shown as a number.
 func Format(title string, tempF float64) string {
 	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {

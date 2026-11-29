@@ -62,10 +62,10 @@ function latest(a: string | undefined, b: string | undefined): string | undefine
 
 const CHANNELS: ReadonlyArray<{ channel: TemperatureChannel; field: keyof TemperatureReading }> = [
   { channel: 'grill', field: 'smokerTemp' },
-  { channel: 'probe1', field: 'probe1Temp' },
-  { channel: 'probe2', field: 'probe2Temp' },
-  { channel: 'probe3', field: 'probe3Temp' },
-  { channel: 'probe4', field: 'probe4Temp' },
+  { channel: 'probe1', field: 'food1Temp' },
+  { channel: 'probe2', field: 'food2Temp' },
+  { channel: 'probe3', field: 'food3Temp' },
+  { channel: 'probe4', field: 'food4Temp' },
 ];
 
 function isNewer(timestamp: string, than: string | undefined): boolean {

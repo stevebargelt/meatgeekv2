@@ -185,10 +185,10 @@ probe is `null`.
   "type": "",
   "temps": {
     "smokerTemp": 64.4,
-    "probe1Temp": 66.2,
-    "probe2Temp": 65.9,
-    "probe3Temp": 0,
-    "probe4Temp": null
+    "food1Temp": 66.2,
+    "food2Temp": 65.9,
+    "food3Temp": 0,
+    "food4Temp": null
   },
   "currentTime": "2026-11-23T15:04:05Z"
 }

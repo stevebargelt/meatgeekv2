@@ -177,15 +177,15 @@ extension LiveChannel {
     /// A fixed colour per channel: the dataviz palette's categorical slots
     /// 1–5 (the web chart's), each with its dark-mode step. Checked with the
     /// palette validator: adjacent pairs clear the colour-blind separation
-    /// target in both modes; in light mode Probe 2–4 sit below 3:1 on white,
+    /// target in both modes; in light mode Food 2–4 sit below 3:1 on white,
     /// so the legend and the selection callout name every channel.
     var chartColor: Color {
         let (light, dark): (UInt32, UInt32) = switch self {
         case .smoker: (0x2a78d6, 0x3987e5)
-        case .probe1: (0xeb6834, 0xd95926)
-        case .probe2: (0x1baf7a, 0x199e70)
-        case .probe3: (0xeda100, 0xc98500)
-        case .probe4: (0xe87ba4, 0xd55181)
+        case .food1: (0xeb6834, 0xd95926)
+        case .food2: (0x1baf7a, 0x199e70)
+        case .food3: (0xeda100, 0xc98500)
+        case .food4: (0xe87ba4, 0xd55181)
         }
         return Color(UIColor { traits in
             UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light)

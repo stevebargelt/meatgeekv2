@@ -40,11 +40,11 @@ struct LiveHubProtocolTests {
         #expect(message.timestamp == "2026-11-19T10:00:05.000Z")
         #expect(message.cookId == "cook-1")
         #expect(message.smokerTemp == 250)
-        #expect(message.probe1Temp == nil)
-        #expect(message.probe2Temp == nil)
+        #expect(message.food1Temp == nil)
+        #expect(message.food2Temp == nil)
         #expect(message.enqueuedTimeUtc == Date(timeIntervalSince1970: 1_795_082_405))
         #expect(LiveReading(message).value(.smoker) == 250)
-        #expect(LiveText.temperature(LiveReading(message).value(.probe2), unit: .fahrenheit) == "—")
+        #expect(LiveText.temperature(LiveReading(message).value(.food2), unit: .fahrenheit) == "—")
     }
 
     @Test("the client's default decoder cannot read the API's dates: the hub uses the API's")

@@ -108,7 +108,7 @@ instead.
   (`COSMOSDB_TEMPERATURE_ROLLUPS_CONTAINER_NAME`, partition `/deviceId`), id
   `<deviceId>:<yyyy-mm-ddThh>` (the device id URI-encoded), with `deviceId`,
   `hourStart` (ISO, UTC) and `slots` keyed by minute `0`..`59`. Each slot holds,
-  per channel (`smoker`, `probe1`..`probe4`), `{n, min, max, sum}`. A channel a
+  per channel (`smoker`, `food1`..`food4`), `{n, min, max, sum}`. A channel a
   reading does not carry is not counted.
 - **The fold.** Each changed document goes through `toTemperatureReading` with its
   own `deviceId`, so the device is the hub identity and the time is

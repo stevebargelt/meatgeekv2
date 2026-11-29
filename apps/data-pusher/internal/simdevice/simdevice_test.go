@@ -201,7 +201,7 @@ func TestMain_CountThreeAgainstMockClient(t *testing.T) {
 		if !reading.Timestamp.Equal(ts) {
 			t.Errorf("call %d payload timestamp %s != stdout timestamp %s", i, reading.Timestamp, line.Timestamp)
 		}
-		if reading.SmokerTemp == nil || reading.Probe1Temp == nil {
+		if reading.SmokerTemp == nil || reading.Food1Temp == nil {
 			t.Errorf("call %d payload lacks smoker/probe temps: %s", i, calls[i].Payload)
 		}
 
@@ -841,8 +841,8 @@ func TestMain_SmokerSetsEveryReadingsSmokerTemp(t *testing.T) {
 			if reading.SmokerTemp == nil || *reading.SmokerTemp != 317.4 {
 				t.Errorf("args %q: call %d smokerTemp = %v, want 317.4", args, i, reading.SmokerTemp)
 			}
-			if reading.Probe1Temp == nil {
-				t.Errorf("args %q: call %d lost its probe1Temp", args, i)
+			if reading.Food1Temp == nil {
+				t.Errorf("args %q: call %d lost its food1Temp", args, i)
 			}
 		}
 	}

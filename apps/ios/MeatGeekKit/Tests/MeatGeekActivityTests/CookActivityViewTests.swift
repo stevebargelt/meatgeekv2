@@ -12,7 +12,7 @@ import Testing
 struct CookActivityViewTests {
     static let start = Date(timeIntervalSince1970: 1_795_370_400)
 
-    static let island = CookActivityPresentation.Island(label: "Probe 1", shortLabel: "P1", text: "187° → 203°")
+    static let island = CookActivityPresentation.Island(label: "Food 1", shortLabel: "F1", text: "187° → 203°")
 
     static func presentation(
         probes: [CookActivityPresentation.Probe],
@@ -55,8 +55,8 @@ struct CookActivityViewTests {
     @Test("renders the cook with the smoker and every probe that has a reading")
     func rendersWithProbes() throws {
         let image = try #require(render(Self.presentation(probes: [
-            .init(label: "Probe 1", text: "187° → 203°"),
-            .init(label: "Probe 2", text: "150°"),
+            .init(label: "Food 1", text: "187° → 203°"),
+            .init(label: "Food 2", text: "150°"),
         ])))
         #expect(image.width == 720)
         #expect(image.height > 0)
@@ -72,25 +72,25 @@ struct CookActivityViewTests {
     @Test("renders a reached probe and every Dynamic Island view (#272)")
     func rendersReachedAndIsland() throws {
         try renderAll(Self.presentation(
-            probes: [.init(label: "Probe 1", text: "204° · 203° ✓ 3:42\u{202F}PM"), .init(label: "Probe 2", text: "150° → 165°")],
-            island: .init(label: "Probe 2", shortLabel: "P2", text: "150° → 165°")
+            probes: [.init(label: "Food 1", text: "204° · 203° ✓ 3:42\u{202F}PM"), .init(label: "Food 2", text: "150° → 165°")],
+            island: .init(label: "Food 2", shortLabel: "F2", text: "150° → 165°")
         ))
         try renderAll(Self.presentation(probes: [], island: .init(label: "Smoker", shortLabel: "Smoker", text: "224° / 225°")))
         try renderAll(Self.presentation(
-            probes: [.init(label: "Probe 1", text: "204° · 203° ✓ 3:42\u{202F}PM")],
-            island: .init(label: "Probe 1", shortLabel: "P1", text: "204° ✓")
+            probes: [.init(label: "Food 1", text: "204° · 203° ✓ 3:42\u{202F}PM")],
+            island: .init(label: "Food 1", shortLabel: "F1", text: "204° ✓")
         ))
     }
 
     @Test("renders the stale state: \"as of\" the last update's time")
     func rendersStale() throws {
         try renderAll(Self.presentation(
-            probes: [.init(label: "Probe 1", text: "187° → 203°")], status: .stale(asOf: "3:42\u{202F}PM")
+            probes: [.init(label: "Food 1", text: "187° → 203°")], status: .stale(asOf: "3:42\u{202F}PM")
         ))
     }
 
     @Test("renders the ended state: \"Cook ended\" with the last temperatures")
     func rendersEnded() throws {
-        try renderAll(Self.presentation(probes: [.init(label: "Probe 1", text: "204° → 203°")], status: .ended))
+        try renderAll(Self.presentation(probes: [.init(label: "Food 1", text: "204° → 203°")], status: .ended))
     }
 }

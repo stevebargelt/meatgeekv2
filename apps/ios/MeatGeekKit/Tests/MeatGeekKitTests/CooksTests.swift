@@ -32,8 +32,8 @@ struct CookValidationTests {
             weight: "Weight must be a number greater than 0 and at most 1000.",
             targets: [
                 .grill: "Smoker target must be a number from 0 to 1000.",
-                .probe1: "Probe 1 target must be a number from 0 to 1000.",
-                .probe4: "Probe 4 target must be a number from 0 to 1000.",
+                .probe1: "Food 1 target must be a number from 0 to 1000.",
+                .probe4: "Food 4 target must be a number from 0 to 1000.",
             ]
         ))
         #expect(CookValidation.validate(StartCookInput()) == StartCookFieldErrors(
@@ -62,7 +62,7 @@ struct CookValidationTests {
     @Test("the labels are TARGET_LABELS")
     func labels() {
         #expect(TargetKey.allCases.map(\.label)
-            == ["Smoker target", "Probe 1 target", "Probe 2 target", "Probe 3 target", "Probe 4 target"])
+            == ["Smoker target", "Food 1 target", "Food 2 target", "Food 3 target", "Food 4 target"])
         #expect(TargetKey.allCases.map(\.rawValue) == ["grill", "probe1", "probe2", "probe3", "probe4"])
     }
 
@@ -857,8 +857,8 @@ struct EditTargetsModelTests {
 
         #expect(edit.fieldErrors == [
             .grill: "Smoker target must be a number from 0 to 1000.",
-            .probe1: "Probe 1 target must be a number from 0 to 1000.",
-            .probe4: "Probe 4 target must be a number from 0 to 1000.",
+            .probe1: "Food 1 target must be a number from 0 to 1000.",
+            .probe4: "Food 4 target must be a number from 0 to 1000.",
         ])
         #expect(edit.fieldErrors == CookValidation.validate(StartCookInput(name: "a", meatType: "b", targets: edit.input)).targets)
         #expect(bodies.all.isEmpty)

@@ -60,10 +60,10 @@ export class TemperatureCalculator {
     deviceId: string;
     timestamp: string;
     smokerAdc?: number;
-    probe1Adc?: number;
-    probe2Adc?: number;
-    probe3Adc?: number;
-    probe4Adc?: number;
+    food1Adc?: number;
+    food2Adc?: number;
+    food3Adc?: number;
+    food4Adc?: number;
     cookId?: string;
   }): TemperatureReading {
     return {
@@ -73,17 +73,17 @@ export class TemperatureCalculator {
       smokerTemp: rawReading.smokerAdc !== undefined && rawReading.smokerAdc !== null
         ? this.convertAdcToTemperature(rawReading.smokerAdc) ?? undefined
         : undefined,
-      probe1Temp: rawReading.probe1Adc !== undefined && rawReading.probe1Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe1Adc) ?? undefined
+      food1Temp: rawReading.food1Adc !== undefined && rawReading.food1Adc !== null
+        ? this.convertAdcToTemperature(rawReading.food1Adc) ?? undefined
         : undefined,
-      probe2Temp: rawReading.probe2Adc !== undefined && rawReading.probe2Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe2Adc) ?? undefined
+      food2Temp: rawReading.food2Adc !== undefined && rawReading.food2Adc !== null
+        ? this.convertAdcToTemperature(rawReading.food2Adc) ?? undefined
         : undefined,
-      probe3Temp: rawReading.probe3Adc !== undefined && rawReading.probe3Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe3Adc) ?? undefined
+      food3Temp: rawReading.food3Adc !== undefined && rawReading.food3Adc !== null
+        ? this.convertAdcToTemperature(rawReading.food3Adc) ?? undefined
         : undefined,
-      probe4Temp: rawReading.probe4Adc !== undefined && rawReading.probe4Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe4Adc) ?? undefined
+      food4Temp: rawReading.food4Adc !== undefined && rawReading.food4Adc !== null
+        ? this.convertAdcToTemperature(rawReading.food4Adc) ?? undefined
         : undefined,
     };
   }
@@ -91,7 +91,7 @@ export class TemperatureCalculator {
   /**
    * Calculates temperature statistics from readings
    */
-  calculateStatistics(readings: TemperatureReading[], probe: keyof Pick<TemperatureReading, 'smokerTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp'>) {
+  calculateStatistics(readings: TemperatureReading[], probe: keyof Pick<TemperatureReading, 'smokerTemp' | 'food1Temp' | 'food2Temp' | 'food3Temp' | 'food4Temp'>) {
     const validReadings = readings
       .map(r => ({ timestamp: r.timestamp, temperature: r[probe] }))
       .filter(r => r.temperature !== null && r.temperature !== undefined) as Array<{ timestamp: string; temperature: number }>;
@@ -159,7 +159,7 @@ export class TemperatureCalculator {
       severity: 'low' | 'medium' | 'high';
     }> = [];
 
-    const probes = ['smokerTemp', 'probe1Temp', 'probe2Temp', 'probe3Temp', 'probe4Temp'] as const;
+    const probes = ['smokerTemp', 'food1Temp', 'food2Temp', 'food3Temp', 'food4Temp'] as const;
 
     for (const probe of probes) {
       for (let i = 1; i < readings.length; i++) {
@@ -221,7 +221,7 @@ export class TemperatureCalculator {
   estimateCompletionTime(
     readings: TemperatureReading[],
     targetTemp: number,
-    probe: keyof Pick<TemperatureReading, 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp'>
+    probe: keyof Pick<TemperatureReading, 'food1Temp' | 'food2Temp' | 'food3Temp' | 'food4Temp'>
   ): {
     estimatedMinutes: number | null;
     confidence: 'low' | 'medium' | 'high';

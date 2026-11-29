@@ -65,14 +65,14 @@ export const ALERT_TYPES = {
 } as const;
 
 /**
- * Probe identifiers
+ * Channel identifiers: the Smoker Probe and Food Ports 1 to 4
  */
 export const PROBES = {
   SMOKER: 'smoker',
-  PROBE1: 'probe1',
-  PROBE2: 'probe2',
-  PROBE3: 'probe3',
-  PROBE4: 'probe4',
+  FOOD1: 'food1',
+  FOOD2: 'food2',
+  FOOD3: 'food3',
+  FOOD4: 'food4',
 } as const;
 
 /**
@@ -242,10 +242,10 @@ export const VALIDATION = {
 export const CHART = {
   COLORS: {
     SMOKER_TEMP: '#ef4444',
-    PROBE1_TEMP: '#3b82f6',
-    PROBE2_TEMP: '#10b981',
-    PROBE3_TEMP: '#f59e0b',
-    PROBE4_TEMP: '#8b5cf6',
+    FOOD1_TEMP: '#3b82f6',
+    FOOD2_TEMP: '#10b981',
+    FOOD3_TEMP: '#f59e0b',
+    FOOD4_TEMP: '#8b5cf6',
     TARGET_TEMP: '#6b7280',
   },
   MAX_POINTS: 500, // Maximum points to show on live charts

@@ -326,7 +326,7 @@ model {
             host retries the batch; readings already counted are ignored.
 
             Alerts (#244): each reach not yet alerted is sent to every phone the cook's owner
-            registered, as a Time Sensitive notification ("Probe 1 reached 203 °F", body the cook's
+            registered, as a Time Sensitive notification ("Food 1 reached 203 °F", body the cook's
             name, in the device's unit; a late reading adds "40 minutes ago"), one thread per cook.
             The reach is recorded as alerted on the cook (`targetsAlerted`, never returned) only
             once every phone answered: accepted, a dead token (410, BadDeviceToken), which is

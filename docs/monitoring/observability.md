@@ -331,7 +331,7 @@ export const broadcastTemperature: EventHubHandler = async (messages, context) =
           msgSpan.setAttributes(msgDimensions);
           msgSpan.setAttributes({
             'temperature.smoker': temp.smokerTemp || 0,
-            'temperature.probe1': temp.probe1Temp || 0,
+            'temperature.food1': temp.food1Temp || 0,
             'processing.latency': Date.now() - temp.timestamp.getTime()
           });
 

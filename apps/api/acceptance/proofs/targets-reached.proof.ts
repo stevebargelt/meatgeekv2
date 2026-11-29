@@ -20,7 +20,7 @@ import {
  * for each reach to every phone the owner registered.
  *
  * simdevice's synthetic readings never put the smoker below 221 °F and start
- * probe 1 at 150 °F. The cook's targets are under both, so the target is
+ * Food 1 at 150 °F. The cook's targets are under both, so the target is
  * already met when the cook starts, which the rule treats like any other
  * reading: two readings in a row at or above it.
  *
@@ -28,12 +28,12 @@ import {
  *   2. any cook active on it is stopped, so the device lock is free;
  *   3. #244: `POST /users/me/push-tokens` registers a made-up phone token
  *      ({@link MADE_UP_PHONE_TOKEN}), and `GET` lists it by its id;
- *   4. `POST /cooks` with targets smoker (`grill`) 200 and probe 1 140 is 201, and the
+ *   4. `POST /cooks` with targets smoker (`grill`) 200 and Food 1 140 is 201, and the
  *      cook has reached nothing yet;
  *   5. `simdevice --twin --count 2 --interval 2s`: the device applies the cook
  *      and sends two readings tagged with it;
- *   6. `GET /cooks/{cookId}` is polled until the smoker and probe 1 are reached,
- *      each at the second reading's timestamp. Probe 2 has no target and is
+ *   6. `GET /cooks/{cookId}` is polled until the smoker and Food 1 are reached,
+ *      each at the second reading's timestamp. Food 2 has no target and is
  *      not. `METRIC targets-reached-ms`: simdevice's exit to the reach being
  *      readable;
  *   7. #244: `GET /users/me/push-tokens` is polled until the made-up token is
@@ -78,7 +78,7 @@ export const TARGETS_POLL: { readonly intervalMs: number; readonly capMs: number
   capMs: 90_000,
 };
 
-/** Under simdevice's synthetic smoker (225 ± 4 °F) and probe 1 (from 150 °F). */
+/** Under simdevice's synthetic smoker (225 ± 4 °F) and Food 1 (from 150 °F). */
 export const TARGETS = { grill: 200, probe1: 140 } as const;
 
 const SIMDEVICE_ARGS = ['--twin', '--count', '2', '--interval', '2s', '--timeout', '60s'];
@@ -112,7 +112,7 @@ async function stopCook(api: AcceptanceApi, id: string): Promise<AcceptanceRespo
 }
 
 /** Whether both target channels are reached; fails if one is reached at
- *  another time than the second reading's, or probe 2 is reached at all. */
+ *  another time than the second reading's, or Food 2 is reached at all. */
 function reachedAtSecondReading(
   api: AcceptanceApi,
   response: AcceptanceResponse<Cook>,
@@ -253,7 +253,7 @@ export default defineProofs('targets reached', () => {
       },
     },
     {
-      name: 'GET /cooks/{cookId} shows the smoker and probe 1 reached at the second reading, probe 2 not',
+      name: 'GET /cooks/{cookId} shows the smoker and Food 1 reached at the second reading, Food 2 not',
       async run(api: AcceptanceApi) {
         const id = startedCook();
         if (!second || sentAt === undefined) {
@@ -281,7 +281,7 @@ export default defineProofs('targets reached', () => {
           await clock().sleep(TARGETS_POLL.intervalMs);
         }
         throw new ProofFailure(
-          `the smoker and probe 1 were not both reached within the ${TARGETS_POLL.capMs / 1000} s ` +
+          `the smoker and Food 1 were not both reached within the ${TARGETS_POLL.capMs / 1000} s ` +
             `cap; last targetsReached ${show(last.body?.targetsReached)}`,
           last
         );

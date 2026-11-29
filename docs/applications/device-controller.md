@@ -66,10 +66,10 @@ type APIServer struct {
 func (s *APIServer) GetTemps(w http.ResponseWriter, r *http.Request) {
     temps := Temps{
         SmokerTemp:  s.rtds[0].temp,
-        Probe1Temp: s.rtds[1].temp,
-        Probe2Temp: s.rtds[2].temp,
-        Probe3Temp: s.rtds[3].temp,
-        Probe4Temp: s.rtds[4].temp,
+        Food1Temp: s.rtds[1].temp,
+        Food2Temp: s.rtds[2].temp,
+        Food3Temp: s.rtds[3].temp,
+        Food4Temp: s.rtds[4].temp,
     }
     
     json.NewEncoder(w).Encode(temps)
@@ -95,10 +95,10 @@ func (s *APIServer) GetStatus(w http.ResponseWriter, r *http.Request) {
 // Temperature readings
 type Temps struct {
     SmokerTemp  float64 `json:"smokerTemp"`
-    Probe1Temp float64 `json:"probe1Temp"`
-    Probe2Temp float64 `json:"probe2Temp"`
-    Probe3Temp float64 `json:"probe3Temp"`
-    Probe4Temp float64 `json:"probe4Temp"`
+    Food1Temp float64 `json:"food1Temp"`
+    Food2Temp float64 `json:"food2Temp"`
+    Food3Temp float64 `json:"food3Temp"`
+    Food4Temp float64 `json:"food4Temp"`
 }
 
 // Complete device status
@@ -282,10 +282,10 @@ type EnrichedTemperatureReading struct {
     CookID      *string   `json:"cookId,omitempty"`
     Timestamp   time.Time `json:"timestamp"`
     SmokerTemp   *float64  `json:"smokerTemp"`
-    Probe1Temp  *float64  `json:"probe1Temp"`
-    Probe2Temp  *float64  `json:"probe2Temp"`
-    Probe3Temp  *float64  `json:"probe3Temp"`
-    Probe4Temp  *float64  `json:"probe4Temp"`
+    Food1Temp  *float64  `json:"food1Temp"`
+    Food2Temp  *float64  `json:"food2Temp"`
+    Food3Temp  *float64  `json:"food3Temp"`
+    Food4Temp  *float64  `json:"food4Temp"`
 }
 
 // Collect and enrich temperature data
@@ -308,10 +308,10 @@ func (tc *TemperatureCollector) CollectTemperatures() (*EnrichedTemperatureReadi
         DeviceID:    "meatgeek3", // TODO: Make configurable
         Timestamp:   time.Now(),
         SmokerTemp:   &temps.SmokerTemp,
-        Probe1Temp:  &temps.Probe1Temp,
-        Probe2Temp:  &temps.Probe2Temp,
-        Probe3Temp:  &temps.Probe3Temp,
-        Probe4Temp:  &temps.Probe4Temp,
+        Food1Temp:  &temps.Food1Temp,
+        Food2Temp:  &temps.Food2Temp,
+        Food3Temp:  &temps.Food3Temp,
+        Food4Temp:  &temps.Food4Temp,
     }
     
     // Add cook ID if there's an active cook

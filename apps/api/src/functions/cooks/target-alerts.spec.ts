@@ -32,19 +32,19 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
     await h.registerPhone(PHONE_2);
 
-    await h.send({ n: 1, probe1Temp: 203 }, { n: 2, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 203 }, { n: 2, food1Temp: 204 });
 
     expect(h.apple.alerts()).toEqual([
       {
         token: PHONE_1,
-        title: 'Probe 1 reached 203 °F',
+        title: 'Food 1 reached 203 °F',
         body: 'Brisket',
         thread: COOK,
         cookId: COOK,
       },
       {
         token: PHONE_2,
-        title: 'Probe 1 reached 203 °F',
+        title: 'Food 1 reached 203 °F',
         body: 'Brisket',
         thread: COOK,
         cookId: COOK,
@@ -58,7 +58,7 @@ describe('target alerts', () => {
     });
     expect(JSON.parse(request.body)).toEqual({
       aps: {
-        alert: { title: 'Probe 1 reached 203 °F', body: 'Brisket' },
+        alert: { title: 'Food 1 reached 203 °F', body: 'Brisket' },
         sound: 'default',
         'interruption-level': 'time-sensitive',
         'thread-id': COOK,
@@ -72,7 +72,7 @@ describe('target alerts', () => {
     h.startCook({ probe1: 203 });
     await h.registerPhone(PHONE_1);
 
-    await h.send({ n: 1, probe1Temp: 190 }, { n: 2, probe1Temp: 260 }, { n: 3, probe1Temp: 191 });
+    await h.send({ n: 1, food1Temp: 190 }, { n: 2, food1Temp: 260 }, { n: 3, food1Temp: 191 });
 
     expect(h.apple.sent).toHaveLength(0);
   });
@@ -96,12 +96,12 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
 
     await h.send(
-      { n: 1, smokerTemp: 230, probe1Temp: 204 },
-      { n: 2, smokerTemp: 231, probe1Temp: 205 }
+      { n: 1, smokerTemp: 230, food1Temp: 204 },
+      { n: 2, smokerTemp: 231, food1Temp: 205 }
     );
 
     // (225 - 32) × 5/9 = 107.2̅ → 107.2; (203 - 32) × 5/9 = 95.
-    expect(h.apple.titles()).toEqual(['Smoker reached 107.2 °C', 'Probe 1 reached 95 °C']);
+    expect(h.apple.titles()).toEqual(['Smoker reached 107.2 °C', 'Food 1 reached 95 °C']);
   });
 
   it('sends each target reached as its own alert, in one thread for the cook', async () => {
@@ -110,12 +110,12 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
 
     await h.send(
-      { n: 1, probe1Temp: 204, probe2Temp: 170 },
-      { n: 2, probe1Temp: 205, probe2Temp: 171 }
+      { n: 1, food1Temp: 204, food2Temp: 170 },
+      { n: 2, food1Temp: 205, food2Temp: 171 }
     );
 
     const alerts = h.apple.alerts();
-    expect(alerts.map(a => a.title)).toEqual(['Probe 1 reached 203 °F', 'Probe 2 reached 165 °F']);
+    expect(alerts.map(a => a.title)).toEqual(['Food 1 reached 203 °F', 'Food 2 reached 165 °F']);
     expect(new Set(alerts.map(a => a.thread))).toEqual(new Set([COOK]));
     expect(alerts.every(a => a.cookId === COOK)).toBe(true);
   });
@@ -127,9 +127,9 @@ describe('target alerts', () => {
 
     // The device was offline and sends its backlog 40 minutes later.
     h.now = new Date(Date.parse(at(2)) + 40 * 60_000);
-    await h.sendAsIs({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.sendAsIs({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
-    expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F 40 minutes ago']);
+    expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F 40 minutes ago']);
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
 
@@ -138,16 +138,16 @@ describe('target alerts', () => {
     late.startCook({ probe1: 203 });
     await late.registerPhone(PHONE_1);
     late.now = new Date(Date.parse(at(2)) + 125 * 60_000);
-    await late.sendAsIs({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await late.sendAsIs({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
     const onTime = new Harness();
     onTime.startCook({ probe1: 203 });
     await onTime.registerPhone(PHONE_1);
     onTime.now = new Date(Date.parse(at(2)) + 2 * 60_000);
-    await onTime.sendAsIs({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await onTime.sendAsIs({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
-    expect(late.apple.titles()).toEqual(['Probe 1 reached 203 °F 2 hours 5 minutes ago']);
-    expect(onTime.apple.titles()).toEqual(['Probe 1 reached 203 °F']);
+    expect(late.apple.titles()).toEqual(['Food 1 reached 203 °F 2 hours 5 minutes ago']);
+    expect(onTime.apple.titles()).toEqual(['Food 1 reached 203 °F']);
   });
 
   it('alerts again when a probe re-arms and is reached again', async () => {
@@ -155,12 +155,12 @@ describe('target alerts', () => {
     h.startCook({ probe1: 203 });
     await h.registerPhone(PHONE_1);
 
-    await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
     // Moved to a cold piece of meat: 15 °F below re-arms.
-    await h.send({ n: 3, probe1Temp: 150 });
-    await h.send({ n: 40, probe1Temp: 203 }, { n: 41, probe1Temp: 204 });
+    await h.send({ n: 3, food1Temp: 150 });
+    await h.send({ n: 40, food1Temp: 203 }, { n: 41, food1Temp: 204 });
 
-    expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F', 'Probe 1 reached 203 °F']);
+    expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F', 'Food 1 reached 203 °F']);
   });
 
   it('alerts the smoker once per target, even after the lid is lifted', async () => {
@@ -179,10 +179,10 @@ describe('target alerts', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     await h.registerPhone(PHONE_1);
-    await h.send({ n: 1, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 });
     await h.repository.stopCook(OWNER, COOK, at(2));
 
-    await h.send({ n: 2, probe1Temp: 205 }, { n: 3, probe1Temp: 206 });
+    await h.send({ n: 2, food1Temp: 205 }, { n: 3, food1Temp: 206 });
 
     expect(h.apple.sent).toHaveLength(0);
   });
@@ -194,8 +194,8 @@ describe('target alerts', () => {
     h.apple.answers.set(PHONE_1, 'no-answer');
 
     const { events, context } = batchOf([
-      { n: 1, probe1Temp: 204 },
-      { n: 2, probe1Temp: 205 },
+      { n: 1, food1Temp: 204 },
+      { n: 2, food1Temp: 205 },
     ]);
     h.now = new Date(at(2));
     // The batch throws so the host retries it.
@@ -209,10 +209,10 @@ describe('target alerts', () => {
     // The host's retry of the same batch, once Apple answers: sent again.
     h.apple.answers.delete(PHONE_1);
     await recordTargetsReachedHandler(events, context, h.deps);
-    expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F', 'Probe 1 reached 203 °F']);
+    expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F', 'Food 1 reached 203 °F']);
 
     // Recorded now: the next readings send nothing.
-    await h.send({ n: 3, probe1Temp: 206 });
+    await h.send({ n: 3, food1Temp: 206 });
     expect(h.apple.sent).toHaveLength(2);
   });
 
@@ -222,18 +222,18 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
 
     h.apple.answers.set(PHONE_1, { status: 503, reason: 'ServiceUnavailable' });
-    await expect(h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 })).rejects.toThrow(
+    await expect(h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 })).rejects.toThrow(
       TargetsNotRecordedError
     );
     h.apple.answers.set(PHONE_1, { status: 429, reason: 'TooManyRequests' });
-    await expect(h.send({ n: 3, probe1Temp: 205 })).rejects.toThrow(TargetsNotRecordedError);
+    await expect(h.send({ n: 3, food1Temp: 205 })).rejects.toThrow(TargetsNotRecordedError);
 
     // A refusal for another reason does not hold the batch up, and is final.
     h.apple.answers.set(PHONE_1, { status: 403, reason: 'InvalidProviderToken' });
-    await h.send({ n: 4, probe1Temp: 205 });
+    await h.send({ n: 4, food1Temp: 205 });
 
     h.apple.answers.delete(PHONE_1);
-    await h.send({ n: 5, probe1Temp: 205 });
+    await h.send({ n: 5, food1Temp: 205 });
 
     expect(h.apple.sent).toHaveLength(3);
     // No failure deleted the phone.
@@ -247,9 +247,9 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_2);
     h.apple.answers.set(PHONE_2, { status: 400, reason: 'DeviceTokenNotForTopic' });
 
-    await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
-    await h.send({ n: 3, probe1Temp: 205 });
-    await h.send({ n: 4, probe1Temp: 206 });
+    await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
+    await h.send({ n: 3, food1Temp: 205 });
+    await h.send({ n: 4, food1Temp: 206 });
 
     expect(h.apple.sent.map(r => r.deviceToken)).toEqual([PHONE_1, PHONE_2]);
     expect(await h.phoneIds()).toHaveLength(2);
@@ -267,15 +267,15 @@ describe('target alerts', () => {
     h.apple.answers.set(bad, { status: 400, reason: 'BadDeviceToken' });
 
     await h.send(
-      { n: 1, probe1Temp: 204, probe2Temp: 170 },
-      { n: 2, probe1Temp: 205, probe2Temp: 171 }
+      { n: 1, food1Temp: 204, food2Temp: 170 },
+      { n: 2, food1Temp: 205, food2Temp: 171 }
     );
 
     expect(await h.phoneIds()).toEqual([pushTokenId(PHONE_1)]);
     // A dead token is not tried again for the second alert of the batch.
     expect(h.apple.sent.map(r => r.deviceToken)).toEqual([PHONE_1, gone, bad, PHONE_1]);
     // Both reaches are done: every phone had a final answer.
-    await h.send({ n: 3, probe1Temp: 205, probe2Temp: 171 });
+    await h.send({ n: 3, food1Temp: 205, food2Temp: 171 });
     expect(h.apple.sent).toHaveLength(4);
   });
 
@@ -285,7 +285,7 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
     h.apple.answers.set(PHONE_1, { status: 400, reason: 'BadTopic' });
 
-    await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
     expect(await h.phoneIds()).toEqual([pushTokenId(PHONE_1)]);
   });
@@ -294,9 +294,9 @@ describe('target alerts', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
     await h.registerPhone(PHONE_1);
-    await h.send({ n: 3, probe1Temp: 205 });
+    await h.send({ n: 3, food1Temp: 205 });
 
     expect(h.apple.sent).toHaveLength(0);
   });
@@ -307,7 +307,7 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
     await h.registerPhone(PHONE_2, 'someone-else');
 
-    await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
     expect(h.apple.sent.map(r => r.deviceToken)).toEqual([PHONE_1]);
   });
@@ -322,7 +322,7 @@ describe('target alerts', () => {
       h.now = new Date(h.now.getTime() + 1_000);
     };
 
-    await h.sendAsIs({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.sendAsIs({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
     expect(h.meter.records).toEqual([
       { name: ALERT_ACCEPT_LAG_METRIC, value: 4_000, attributes: {} },
@@ -335,7 +335,7 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
     h.now = new Date(Date.parse(at(2)) + 40 * 60_000);
 
-    await h.sendAsIs({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.sendAsIs({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
     expect(h.meter.records).toEqual([
       { name: ALERT_ACCEPT_LAG_METRIC, value: 40 * 60_000, attributes: { late: true } },
@@ -349,12 +349,12 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_2);
     h.apple.answers.set(PHONE_2, { status: 410, reason: 'Unregistered' });
 
-    const context = await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    const context = await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
     h.apple.answers.set(PHONE_1, 'no-answer');
     h.startCook({ probe1: 100 });
     const { events, context: failing } = batchOf([
-      { n: 3, probe1Temp: 204 },
-      { n: 4, probe1Temp: 205 },
+      { n: 3, food1Temp: 204 },
+      { n: 4, food1Temp: 205 },
     ]);
     const error = await recordTargetsReachedHandler(events, failing, h.deps).catch((e: Error) => e);
 
@@ -375,8 +375,8 @@ describe('target alerts', () => {
       h.apple.answers.set(PHONE_1, 'no-answer');
       const pushed: unknown[] = [];
       const { events, context } = batchOf([
-        { n: 1, probe1Temp: 204 },
-        { n: 2, probe1Temp: 205 },
+        { n: 1, food1Temp: 204 },
+        { n: 2, food1Temp: 205 },
       ]);
       (context as unknown as { extraOutputs: unknown }).extraOutputs = {
         set: (_output: unknown, value: unknown) => pushed.push(value),
@@ -404,13 +404,13 @@ describe('target alerts', () => {
       await h.registerPhone(PHONE_1);
       h.usersContainer.failNext('read', 503);
 
-      await expect(h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 })).rejects.toThrow(
+      await expect(h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 })).rejects.toThrow(
         TargetsNotRecordedError
       );
       expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
 
-      await h.send({ n: 3, probe1Temp: 205 });
-      expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F']);
+      await h.send({ n: 3, food1Temp: 205 });
+      expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F']);
     });
 
     it('does not retry the batch when the APNs settings are missing, and sends once they are in place', async () => {
@@ -418,8 +418,8 @@ describe('target alerts', () => {
       h.startCook({ probe1: 203 });
       await h.registerPhone(PHONE_1);
       const { events, context } = batchOf([
-        { n: 1, probe1Temp: 204 },
-        { n: 2, probe1Temp: 205 },
+        { n: 1, food1Temp: 204 },
+        { n: 2, food1Temp: 205 },
       ]);
 
       // A retry cannot fix a missing setting, so the batch does not throw.
@@ -434,8 +434,8 @@ describe('target alerts', () => {
       expect(logsOf(context).join('\n')).toContain('alertsUnconfigured=1');
 
       // Not recorded: it goes out with the cook's next batch.
-      await h.send({ n: 3, probe1Temp: 205 });
-      expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F']);
+      await h.send({ n: 3, food1Temp: 205 });
+      expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F']);
     });
   });
 });

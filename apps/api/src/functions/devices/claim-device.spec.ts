@@ -603,8 +603,8 @@ describe('POST /devices/claim — 400 and 401', () => {
     ['a bad temperatureUnit', claimBody({ configuration: { temperatureUnit: 'kelvin' } })],
     ['a fractional pollingInterval', claimBody({ configuration: { pollingInterval: 1.5 } })],
     [
-      'a probe correction, which is not a configuration field',
-      claimBody({ configuration: { probe1Correction: -2 } }),
+      'a Food Port correction, which is not a configuration field',
+      claimBody({ configuration: { food1Correction: -2 } }),
     ],
   ])('400 VALIDATION_ERROR for %s, before any twin or Cosmos call', async (_name, body) => {
     const { hub, deps, getRepository } = setup();

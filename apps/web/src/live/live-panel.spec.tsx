@@ -168,19 +168,19 @@ describe('live cook panel', () => {
     expect(state()).toBe('waiting');
     expect(channel('smoker')).toBe('—');
 
-    push(hubs, { timestamp: nowIso(), smokerTemp: 225.04, probe1Temp: 150, probe3Temp: 98.6 });
+    push(hubs, { timestamp: nowIso(), smokerTemp: 225.04, food1Temp: 150, food3Temp: 98.6 });
     expect(state()).toBe('live');
     expect(badge()).toBe('Live');
     expect(channel('smoker')).toBe('225 °F');
-    expect(channel('probe1')).toBe('150 °F');
-    expect(channel('probe2')).toBe('—');
-    expect(channel('probe3')).toBe('98.6 °F');
-    expect(channel('probe4')).toBe('—');
+    expect(channel('food1')).toBe('150 °F');
+    expect(channel('food2')).toBe('—');
+    expect(channel('food3')).toBe('98.6 °F');
+    expect(channel('food4')).toBe('—');
     expect(panel().textContent).not.toContain('Waiting for the first reading');
 
     push(hubs, { timestamp: nowIso(), smokerTemp: 231 });
     expect(channel('smoker')).toBe('231 °F');
-    expect(channel('probe1')).toBe('150 °F');
+    expect(channel('food1')).toBe('150 °F');
   });
 
   it("shows readings in a celsius device's unit", async () => {
@@ -190,9 +190,9 @@ describe('live cook panel', () => {
     });
     await waitFor(() => expect(state()).toBe('waiting'));
     // The device answer can land after the hub starts; wait for the unit.
-    push(hubs, { timestamp: nowIso(), smokerTemp: 212, probe1Temp: 32 });
+    push(hubs, { timestamp: nowIso(), smokerTemp: 212, food1Temp: 32 });
     await waitFor(() => expect(channel('smoker')).toBe('100 °C'));
-    expect(channel('probe1')).toBe('0 °C');
+    expect(channel('food1')).toBe('0 °C');
   });
 
   it('shows the reading time and its age, updated every second', async () => {
@@ -283,7 +283,7 @@ describe('live cook panel', () => {
       deviceId: BRISKET_BOX.id,
       timestamp: nowIso(),
       smokerTemp: 210,
-      probe2Temp: 120,
+      food2Temp: 120,
     };
     const { api, hubs, gets } = await openCook({
       cook: COOK,
@@ -291,7 +291,7 @@ describe('live cook panel', () => {
       current: () => jsonResponse(200, current),
     });
     await waitFor(() => expect(channel('smoker')).toBe('210 °F'));
-    expect(channel('probe2')).toBe('120 °F');
+    expect(channel('food2')).toBe('120 °F');
     expect(state()).toBe('live');
 
     push(hubs, { timestamp: nowIso(5_000), smokerTemp: 215 });

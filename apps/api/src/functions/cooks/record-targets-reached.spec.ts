@@ -20,7 +20,7 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 203 }, { n: 2, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 203 }, { n: 2, food1Temp: 204 });
 
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
@@ -29,8 +29,8 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 190 }, { n: 2, probe1Temp: 260 }, { n: 3, probe1Temp: 191 });
-    await h.send({ n: 4, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 190 }, { n: 2, food1Temp: 260 }, { n: 3, food1Temp: 191 });
+    await h.send({ n: 4, food1Temp: 204 });
 
     expect((await h.cook()).targetsReached).toBeUndefined();
   });
@@ -49,9 +49,9 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 203 }, { n: 2, probe1Temp: 203 });
-    await h.send({ n: 3, probe1Temp: 202 }, { n: 4, probe1Temp: 189 }, { n: 5, probe1Temp: 204 });
-    await h.send({ n: 6, probe1Temp: 205 }, { n: 7, probe1Temp: 206 });
+    await h.send({ n: 1, food1Temp: 203 }, { n: 2, food1Temp: 203 });
+    await h.send({ n: 3, food1Temp: 202 }, { n: 4, food1Temp: 189 }, { n: 5, food1Temp: 204 });
+    await h.send({ n: 6, food1Temp: 205 }, { n: 7, food1Temp: 206 });
 
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
@@ -61,8 +61,8 @@ describe('recordTargetsReachedHandler', () => {
     h.startCook({ probe1: 203, probe2: 165 });
 
     await h.send(
-      { n: 1, probe1Temp: 203, probe2Temp: 170 },
-      { n: 2, probe1Temp: 204, probe2Temp: 171 }
+      { n: 1, food1Temp: 203, food2Temp: 170 },
+      { n: 2, food1Temp: 204, food2Temp: 171 }
     );
     expect((await h.cook()).targetsReached).toEqual({
       probe1: { reachedAt: at(2) },
@@ -70,10 +70,10 @@ describe('recordTargetsReachedHandler', () => {
     });
 
     // The probe is moved to a cold piece of meat: exactly 15 below re-arms.
-    await h.send({ n: 3, probe1Temp: 188, probe2Temp: 171 });
+    await h.send({ n: 3, food1Temp: 188, food2Temp: 171 });
     expect((await h.cook()).targetsReached).toEqual({ probe2: { reachedAt: at(2) } });
 
-    await h.send({ n: 40, probe1Temp: 203 }, { n: 41, probe1Temp: 203.5 });
+    await h.send({ n: 40, food1Temp: 203 }, { n: 41, food1Temp: 203.5 });
     expect((await h.cook()).targetsReached).toEqual({
       probe1: { reachedAt: at(41) },
       probe2: { reachedAt: at(2) },
@@ -96,10 +96,10 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ grill: 100, probe1: 50 });
 
-    await h.send({ n: 1, smokerTemp: 240, probe1Temp: 60 });
+    await h.send({ n: 1, smokerTemp: 240, food1Temp: 60 });
     expect((await h.cook()).targetsReached).toBeUndefined();
 
-    await h.send({ n: 2, smokerTemp: 241, probe1Temp: 61 });
+    await h.send({ n: 2, smokerTemp: 241, food1Temp: 61 });
     expect((await h.cook()).targetsReached).toEqual({
       grill: { reachedAt: at(2) },
       probe1: { reachedAt: at(2) },
@@ -111,13 +111,13 @@ describe('recordTargetsReachedHandler', () => {
     h.startCook({ probe1: 203, probe2: 160 });
 
     // probe2 is unplugged for the first readings, then plugged back in.
-    await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 205 });
+    await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
 
-    await h.send({ n: 3, probe2Temp: 161 });
+    await h.send({ n: 3, food2Temp: 161 });
     // A reading without probe2 changes nothing for it, pending included.
-    await h.send({ n: 4, probe1Temp: 205 });
-    await h.send({ n: 5, probe2Temp: 162 });
+    await h.send({ n: 4, food1Temp: 205 });
+    await h.send({ n: 5, food2Temp: 162 });
     expect((await h.cook()).targetsReached).toEqual({
       probe1: { reachedAt: at(2) },
       probe2: { reachedAt: at(5) },
@@ -128,7 +128,7 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, smokerTemp: 900, probe2Temp: 900 }, { n: 2, smokerTemp: 900, probe2Temp: 900 });
+    await h.send({ n: 1, smokerTemp: 900, food2Temp: 900 }, { n: 2, smokerTemp: 900, food2Temp: 900 });
 
     expect((await h.cook()).targetsReached).toBeUndefined();
   });
@@ -136,13 +136,13 @@ describe('recordTargetsReachedHandler', () => {
   it('changes nothing for a reading that arrives after its cook was stopped', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
-    await h.send({ n: 1, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 });
 
     const { cook } = await h.repository.stopCook(OWNER, COOK, at(2));
     const writesBefore = h.container.replaces.length;
 
     // The device's backlog arrives after the stop.
-    await h.send({ n: 3, probe1Temp: 205 }, { n: 4, probe1Temp: 206 });
+    await h.send({ n: 3, food1Temp: 205 }, { n: 4, food1Temp: 206 });
 
     expect(h.container.replaces).toHaveLength(writesBefore);
     expect(await h.cook()).toEqual(cook);
@@ -156,9 +156,9 @@ describe('recordTargetsReachedHandler', () => {
     // The device was offline for an hour and sends its buffered backlog now:
     // the batch arrives long after the readings were taken.
     const { events, context } = batchOf([
-      { n: 1, probe1Temp: 200 },
-      { n: 2, probe1Temp: 203 },
-      { n: 3, probe1Temp: 204 },
+      { n: 1, food1Temp: 200 },
+      { n: 2, food1Temp: 203 },
+      { n: 3, food1Temp: 204 },
     ]);
     const meta = context.triggerMetadata as { enqueuedTimeUtcArray: string[] };
     meta.enqueuedTimeUtcArray = meta.enqueuedTimeUtcArray.map(() => at(720));
@@ -171,7 +171,7 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 3, probe1Temp: 204 }, { n: 1, probe1Temp: 150 }, { n: 2, probe1Temp: 203 });
+    await h.send({ n: 3, food1Temp: 204 }, { n: 1, food1Temp: 150 }, { n: 2, food1Temp: 203 });
 
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(3) } });
   });
@@ -180,13 +180,13 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 });
     // The host retries the same batch.
-    await h.send({ n: 1, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 });
     expect((await h.cook()).targetsReached).toBeUndefined();
 
-    await h.send({ n: 2, probe1Temp: 204 });
-    await h.send({ n: 1, probe1Temp: 204 }, { n: 2, probe1Temp: 204 });
+    await h.send({ n: 2, food1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 204 });
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
 
@@ -194,9 +194,9 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 2, probe1Temp: 204 }, { n: 3, probe1Temp: 205 });
+    await h.send({ n: 2, food1Temp: 204 }, { n: 3, food1Temp: 205 });
     // A batch from before the reach is delivered again: the probe was cold then.
-    await h.send({ n: 1, probe1Temp: 150 });
+    await h.send({ n: 1, food1Temp: 150 });
 
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(3) } });
   });
@@ -205,12 +205,12 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 });
 
     // A different instance: a new repository and handler over the same store,
     // with nothing carried over in memory.
     const other = new CooksRepository(h.container.asContainer());
-    const { events, context } = batchOf([{ n: 2, probe1Temp: 205 }]);
+    const { events, context } = batchOf([{ n: 2, food1Temp: 205 }]);
     await recordTargetsReachedHandler(events, context, {
       ...h.deps,
       ownerOf: async () => OWNER,
@@ -223,7 +223,7 @@ describe('recordTargetsReachedHandler', () => {
   it('does not undo a stop that lands between its read and its write', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
-    await h.send({ n: 1, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 });
 
     let stopped = false;
     h.container.beforeReplace = () => {
@@ -233,7 +233,7 @@ describe('recordTargetsReachedHandler', () => {
         h.container.seed({ ...h.container.peek(OWNER, COOK), status: 'completed', endTime: at(2) });
       }
     };
-    await h.send({ n: 2, probe1Temp: 205 });
+    await h.send({ n: 2, food1Temp: 205 });
 
     const cook = await h.cook();
     expect(cook.status).toBe('completed');
@@ -248,8 +248,8 @@ describe('recordTargetsReachedHandler', () => {
     // Another device of the same owner tags its readings with this cook's id.
     const harness = { ...h.deps, ownerOf: async () => OWNER };
     const { events, context } = batchOf([
-      { n: 1, probe1Temp: 204, deviceId: 'smoker-b' },
-      { n: 2, probe1Temp: 205, deviceId: 'smoker-b' },
+      { n: 1, food1Temp: 204, deviceId: 'smoker-b' },
+      { n: 2, food1Temp: 205, deviceId: 'smoker-b' },
     ]);
     await recordTargetsReachedHandler(events, context, harness);
 
@@ -260,7 +260,7 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 204, cookId: '' }, { n: 2, probe1Temp: 205, cookId: '' });
+    await h.send({ n: 1, food1Temp: 204, cookId: '' }, { n: 2, food1Temp: 205, cookId: '' });
 
     expect((await h.cook()).targetsReached).toBeUndefined();
     expect(h.container.reads).toEqual([{ id: COOK, partitionKey: OWNER }]);
@@ -276,8 +276,8 @@ describe('recordTargetsReachedHandler', () => {
     // documents alone: any query, or any read of a user or device settings
     // document, would show up here.
     const { events, context } = batchOf([
-      { n: 1, probe1Temp: 204 },
-      { n: 2, probe1Temp: 205 },
+      { n: 1, food1Temp: 204 },
+      { n: 2, food1Temp: 205 },
     ]);
     await recordTargetsReachedHandler(events, context, {
       ...h.deps,
@@ -303,12 +303,12 @@ describe('recordTargetsReachedHandler', () => {
     // No lock-screen channel, so only the rule and the alerts write (#250).
     h.lockScreen.createsChannels = false;
 
-    await h.send({ n: 1, probe1Temp: 150 }, { n: 2, probe1Temp: 160 });
+    await h.send({ n: 1, food1Temp: 150 }, { n: 2, food1Temp: 160 });
     expect(h.container.replaces).toHaveLength(0);
 
     // The reach is written, then its alert is recorded: two writes, once.
-    await h.send({ n: 3, probe1Temp: 204 }, { n: 4, probe1Temp: 205 });
-    await h.send({ n: 5, probe1Temp: 205 }, { n: 6, probe1Temp: 206 });
+    await h.send({ n: 3, food1Temp: 204 }, { n: 4, food1Temp: 205 });
+    await h.send({ n: 5, food1Temp: 205 }, { n: 6, food1Temp: 206 });
     expect(h.container.replaces).toHaveLength(2);
   });
 
@@ -316,7 +316,7 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, probe1Temp: 204 });
+    await h.send({ n: 1, food1Temp: 204 });
 
     expect(h.container.peek(OWNER, COOK)).toHaveProperty('targetsPending', { probe1: at(1) });
     expect(Object.keys(await h.cook())).not.toContain('targetsPending');
@@ -326,8 +326,8 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     const { events, context } = batchOf([
-      { n: 1, probe1Temp: 204 },
-      { n: 2, probe1Temp: 205, cookId: '' },
+      { n: 1, food1Temp: 204 },
+      { n: 2, food1Temp: 205, cookId: '' },
     ]);
 
     await recordTargetsReachedHandler(events, context, h.deps);
@@ -360,10 +360,10 @@ describe('recordTargetsReachedHandler', () => {
         }
       };
       const { events, context } = batchOf([
-        { n: 1, probe1Temp: 204 },
-        { n: 1, probe1Temp: 195, deviceId: 'smoker-b', cookId: 'cook-2' },
-        { n: 2, probe1Temp: 205 },
-        { n: 2, probe1Temp: 196, deviceId: 'smoker-b', cookId: 'cook-2' },
+        { n: 1, food1Temp: 204 },
+        { n: 1, food1Temp: 195, deviceId: 'smoker-b', cookId: 'cook-2' },
+        { n: 2, food1Temp: 205 },
+        { n: 2, food1Temp: 196, deviceId: 'smoker-b', cookId: 'cook-2' },
       ]);
       const deps: RecordTargetsReachedDeps = {
         ...h.deps,
@@ -388,7 +388,7 @@ describe('recordTargetsReachedHandler', () => {
     it('throws when an owner read fails, so the host retries the batch', async () => {
       const h = new Harness();
       h.startCook({ probe1: 203 });
-      const { events, context } = batchOf([{ n: 1, probe1Temp: 204 }]);
+      const { events, context } = batchOf([{ n: 1, food1Temp: 204 }]);
 
       await expect(
         recordTargetsReachedHandler(events, context, {
@@ -408,8 +408,8 @@ describe('recordTargetsReachedHandler', () => {
       };
       const pushed: unknown[] = [];
       const { events, context } = batchOf([
-        { n: 1, probe1Temp: 204 },
-        { n: 2, probe1Temp: 205 },
+        { n: 1, food1Temp: 204 },
+        { n: 2, food1Temp: 205 },
       ]);
       (context as unknown as { extraOutputs: unknown }).extraOutputs = {
         set: (_output: unknown, value: unknown) => pushed.push(value),
