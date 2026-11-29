@@ -10,7 +10,7 @@ import {
   YAxis,
 } from 'recharts';
 import { unitSymbol, type TemperatureUnit } from '../live/format';
-import { CHART_CHANNELS, type ChartChannel, type ChartRow } from './chart-series';
+import { PROBE_LINES, type ProbeLine, type ChartRow } from './chart-series';
 
 /**
  * Loaded with React.lazy (cook-chart.tsx), so recharts is its own chunk and
@@ -18,7 +18,7 @@ import { CHART_CHANNELS, type ChartChannel, type ChartRow } from './chart-series
  */
 
 /** Categorical slots 1-5 of the dataviz default palette, validated on the white card (adjacent pairs). */
-const CHANNEL_COLORS: Record<ChartChannel, string> = {
+const PROBE_LINE_COLORS: Record<ProbeLine, string> = {
   smoker: '#2a78d6',
   food1: '#eb6834',
   food2: '#1baf7a',
@@ -26,12 +26,12 @@ const CHANNEL_COLORS: Record<ChartChannel, string> = {
   food4: '#e87ba4',
 };
 
-const LEGEND_ORDER: string[] = CHART_CHANNELS.map(({ label }) => label);
+const LEGEND_ORDER: string[] = PROBE_LINES.map(({ label }) => label);
 
 const CHART_HEIGHT_PX = 320;
 
-const LABELS = Object.fromEntries(CHART_CHANNELS.map(c => [c.channel, c.label])) as Record<
-  ChartChannel,
+const LABELS = Object.fromEntries(PROBE_LINES.map(c => [c.line, c.label])) as Record<
+  ProbeLine,
   string
 >;
 
@@ -41,11 +41,11 @@ function formatTime(t: number): string {
 
 export default function CookChartView({
   rows,
-  channels,
+  lines,
   unit,
 }: {
   rows: ChartRow[];
-  channels: ChartChannel[];
+  lines: ProbeLine[];
   unit: TemperatureUnit;
 }) {
   const symbol = unitSymbol(unit);
@@ -72,31 +72,31 @@ export default function CookChartView({
           width={56}
         />
         <Tooltip
-          content={props => <ChartTooltip {...props} channels={channels} symbol={symbol} />}
+          content={props => <ChartTooltip {...props} lines={lines} symbol={symbol} />}
         />
-        {/* In CHART_CHANNELS order; recharts would otherwise sort the labels alphabetically. */}
+        {/* In PROBE_LINES order; recharts would otherwise sort the labels alphabetically. */}
         <Legend itemSorter={item => LEGEND_ORDER.indexOf(String(item.value))} />
-        {channels.map(channel => (
+        {lines.map(line => (
           <Area
-            key={`${channel}-band`}
-            dataKey={(row: ChartRow) => (row[channel] ? [row[channel].lo, row[channel].hi] : null)}
-            name={`${LABELS[channel]} min–max`}
+            key={`${line}-band`}
+            dataKey={(row: ChartRow) => (row[line] ? [row[line].lo, row[line].hi] : null)}
+            name={`${LABELS[line]} min–max`}
             legendType="none"
             tooltipType="none"
             stroke="none"
-            fill={CHANNEL_COLORS[channel]}
+            fill={PROBE_LINE_COLORS[line]}
             fillOpacity={0.15}
             isAnimationActive={false}
             activeDot={false}
           />
         ))}
-        {channels.map(channel => (
+        {lines.map(line => (
           <Line
-            key={`${channel}-avg`}
-            className={`chart-line chart-line-${channel}`}
-            dataKey={(row: ChartRow) => row[channel]?.avg ?? null}
-            name={LABELS[channel]}
-            stroke={CHANNEL_COLORS[channel]}
+            key={`${line}-avg`}
+            className={`chart-line chart-line-${line}`}
+            dataKey={(row: ChartRow) => row[line]?.avg ?? null}
+            name={LABELS[line]}
+            stroke={PROBE_LINE_COLORS[line]}
             strokeWidth={2}
             dot={dot}
             isAnimationActive={false}
@@ -107,18 +107,18 @@ export default function CookChartView({
   );
 }
 
-/** At the hovered time: each channel's avg, min and max, in the device's unit. */
+/** At the hovered time: each Probe Line's avg, min and max, in the device's unit. */
 function ChartTooltip({
   active,
   payload,
   label,
-  channels,
+  lines,
   symbol,
 }: {
   active?: boolean;
   payload?: readonly { payload?: unknown }[];
   label?: string | number;
-  channels: ChartChannel[];
+  lines: ProbeLine[];
   symbol: string;
 }) {
   const row = payload?.[0]?.payload as ChartRow | undefined;
@@ -136,19 +136,19 @@ function ChartTooltip({
           </tr>
         </thead>
         <tbody>
-          {channels
-            .filter(channel => row[channel])
-            .map(channel => {
-              const value = row[channel] as NonNullable<ChartRow[ChartChannel]>;
+          {lines
+            .filter(line => row[line])
+            .map(line => {
+              const value = row[line] as NonNullable<ChartRow[ProbeLine]>;
               return (
-                <tr key={channel}>
+                <tr key={line}>
                   <th scope="row">
                     <span
                       className="chart-swatch"
-                      style={{ background: CHANNEL_COLORS[channel] }}
+                      style={{ background: PROBE_LINE_COLORS[line] }}
                       aria-hidden="true"
                     />
-                    {LABELS[channel]}
+                    {LABELS[line]}
                   </th>
                   <td>
                     {value.avg} {symbol}

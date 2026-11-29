@@ -94,7 +94,7 @@ export function CookChart({
         data-last-t={series.rows[series.rows.length - 1].t}
       >
         <Suspense fallback={<p className="muted">Loading chart…</p>}>
-          <CookChartView rows={series.rows} channels={series.channels} unit={unit} />
+          <CookChartView rows={series.rows} lines={series.lines} unit={unit} />
         </Suspense>
       </div>
     );

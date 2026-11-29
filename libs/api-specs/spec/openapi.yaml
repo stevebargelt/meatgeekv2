@@ -200,8 +200,8 @@ components:
       $ref: './components/schemas/cook.yaml#/UpdateCookTargetsRequest'
     CookListResponse:
       $ref: './components/schemas/cook.yaml#/CookListResponse'
-    CookChartChannel:
-      $ref: './components/schemas/cook.yaml#/CookChartChannel'
+    CookChartProbeLine:
+      $ref: './components/schemas/cook.yaml#/CookChartProbeLine'
     CookChartPoint:
       $ref: './components/schemas/cook.yaml#/CookChartPoint'
     CookChart:

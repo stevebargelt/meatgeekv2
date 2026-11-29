@@ -295,10 +295,10 @@ CookListResponse:
         Opaque cursor for the next page. Present exactly when `hasMore` is
         true; send it back unchanged as the `continuationToken` query param.
 
-CookChartChannel:
+CookChartProbeLine:
   type: object
   description: |
-    One channel of one chart point: the readings of that channel in the
+    One Probe Line of one chart point: the readings of that Probe Line in the
     bucket. `avg` is the sum of the readings over their count.
   required:
     - min
@@ -319,7 +319,7 @@ CookChartChannel:
 CookChartPoint:
   type: object
   description: |
-    One bucket of a CookChart. A channel with no reading in the bucket is
+    One bucket of a CookChart. A Probe Line with no reading in the bucket is
     absent.
   required:
     - t
@@ -330,15 +330,15 @@ CookChartPoint:
       format: date-time
       description: Bucket start (UTC).
     smoker:
-      $ref: '#/CookChartChannel'
+      $ref: '#/CookChartProbeLine'
     food1:
-      $ref: '#/CookChartChannel'
+      $ref: '#/CookChartProbeLine'
     food2:
-      $ref: '#/CookChartChannel'
+      $ref: '#/CookChartProbeLine'
     food3:
-      $ref: '#/CookChartChannel'
+      $ref: '#/CookChartProbeLine'
     food4:
-      $ref: '#/CookChartChannel'
+      $ref: '#/CookChartProbeLine'
 
 CookChart:
   type: object

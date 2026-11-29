@@ -3,8 +3,13 @@ public import MeatGeekAPI
 
 public typealias CookChart = Components.Schemas.CookChart
 
-/// One channel at one time, in the display unit.
-public struct ChannelValue: Equatable, Sendable {
+/// A Probe Line: the line on a cook's chart for one probe, the Smoker Probe
+/// or a Food Probe. It is keyed like the live panel's rows (`LiveChannel`):
+/// Smoker, Food 1–4.
+public typealias ProbeLine = LiveChannel
+
+/// One Probe Line at one time, in the display unit.
+public struct ProbeLineValue: Equatable, Sendable {
     public let avg: Double
     public let lo: Double
     public let hi: Double
@@ -17,19 +22,19 @@ public struct ChannelValue: Equatable, Sendable {
 }
 
 /// One x position: a server bucket (at its start) or a pushed reading (at its
-/// timestamp). A channel with no value here is a gap in its line, not zero.
+/// timestamp). A Probe Line with no value here is a gap in its line, not zero.
 public struct ChartRow: Equatable, Sendable {
     public let t: Date
-    public private(set) var values: [LiveChannel: ChannelValue]
+    public private(set) var values: [ProbeLine: ProbeLineValue]
 
-    public init(t: Date, values: [LiveChannel: ChannelValue] = [:]) {
+    public init(t: Date, values: [ProbeLine: ProbeLineValue] = [:]) {
         self.t = t
         self.values = values
     }
 
-    public subscript(channel: LiveChannel) -> ChannelValue? {
-        get { values[channel] }
-        set { values[channel] = newValue }
+    public subscript(line: ProbeLine) -> ProbeLineValue? {
+        get { values[line] }
+        set { values[line] = newValue }
     }
 }
 
@@ -42,28 +47,28 @@ public struct ChartSeries: Equatable, Sendable {
     public static let maxPushedRows = 2000
 
     public let rows: [ChartRow]
-    /// Channels with a value in at least one row, in `LiveChannel` order
-    /// (`CHART_CHANNELS`: Smoker, Food 1–4).
-    public let channels: [LiveChannel]
+    /// Probe Lines with a value in at least one row, in `ProbeLine` order
+    /// (`PROBE_LINES`: Smoker, Food 1â4).
+    public let lines: [ProbeLine]
 
-    public init(rows: [ChartRow], channels: [LiveChannel]) {
+    public init(rows: [ChartRow], lines: [ProbeLine]) {
         self.rows = rows
-        self.channels = channels
+        self.lines = lines
     }
 
     /// `buildChartSeries`. A bucket covers `[t, t + bucketSeconds)`, so a
     /// pushed reading earlier than the last bucket's end is already counted
     /// in the server series and is dropped. The kept ones become one row
     /// each (`avg = lo = hi`), oldest first, capped at `maxPushedRows`.
-    /// Values arrive in °F and are converted as the live panel converts them.
+    /// Values arrive in Â°F and are converted as the live panel converts them.
     public init(chart: CookChart, pushed: [TemperatureMessage], unit: TemperatureUnit) {
         func shown(_ fahrenheit: Double) -> Double { LiveText.displayValue(fahrenheit, unit: unit) }
 
         var rows: [ChartRow] = chart.points.map { point in
             var row = ChartRow(t: point.t)
-            for channel in LiveChannel.allCases {
-                if let value = Self.value(of: channel, in: point) {
-                    row[channel] = ChannelValue(avg: shown(value.avg), lo: shown(value.min), hi: shown(value.max))
+            for line in ProbeLine.allCases {
+                if let value = Self.value(of: line, in: point) {
+                    row[line] = ProbeLineValue(avg: shown(value.avg), lo: shown(value.min), hi: shown(value.max))
                 }
             }
             return row
@@ -79,21 +84,21 @@ public struct ChartSeries: Equatable, Sendable {
             .suffix(Self.maxPushedRows)
         for (message, t) in live {
             var row = ChartRow(t: t)
-            for channel in LiveChannel.allCases {
-                if let value = Self.value(of: channel, in: message) {
+            for line in ProbeLine.allCases {
+                if let value = Self.value(of: line, in: message) {
                     let display = shown(value)
-                    row[channel] = ChannelValue(avg: display, lo: display, hi: display)
+                    row[line] = ProbeLineValue(avg: display, lo: display, hi: display)
                 }
             }
             rows.append(row)
         }
 
         self.rows = rows
-        channels = LiveChannel.allCases.filter { channel in rows.contains { $0[channel] != nil } }
+        lines = ProbeLine.allCases.filter { line in rows.contains { $0[line] != nil } }
     }
 
-    static func value(of channel: LiveChannel, in point: Components.Schemas.CookChartPoint) -> Components.Schemas.CookChartChannel? {
-        switch channel {
+    static func value(of line: ProbeLine, in point: Components.Schemas.CookChartPoint) -> Components.Schemas.CookChartProbeLine? {
+        switch line {
         case .smoker: point.smoker
         case .food1: point.food1
         case .food2: point.food2
@@ -102,8 +107,8 @@ public struct ChartSeries: Equatable, Sendable {
         }
     }
 
-    static func value(of channel: LiveChannel, in message: TemperatureMessage) -> Double? {
-        switch channel {
+    static func value(of line: ProbeLine, in message: TemperatureMessage) -> Double? {
+        switch line {
         case .smoker: message.smokerTemp
         case .food1: message.food1Temp
         case .food2: message.food2Temp
@@ -114,32 +119,32 @@ public struct ChartSeries: Equatable, Sendable {
 
     // MARK: Drawing
 
-    /// One unbroken run of a channel's values.
+    /// One unbroken run of a Probe Line's values.
     public struct Segment: Equatable, Sendable, Identifiable {
-        /// "<channel>-<n>": unique in the series, so each run is its own line.
+        /// "<line>-<n>": unique in the series, so each run is its own line.
         public let id: String
-        public let channel: LiveChannel
+        public let line: ProbeLine
         public let points: [Point]
     }
 
     public struct Point: Equatable, Sendable {
         public let t: Date
-        public let value: ChannelValue
+        public let value: ProbeLineValue
     }
 
-    /// `channel`'s values split at every row that has none, so a line breaks
+    /// `line`'s values split at every row that has none, so a line breaks
     /// there instead of joining across the gap (recharts' `connectNulls`
     /// off). A run of one point has no line to draw: the view marks it.
-    public func segments(of channel: LiveChannel) -> [Segment] {
+    public func segments(of line: ProbeLine) -> [Segment] {
         var segments: [Segment] = []
         var run: [Point] = []
         func close() {
             guard !run.isEmpty else { return }
-            segments.append(Segment(id: "\(channel.rawValue)-\(segments.count)", channel: channel, points: run))
+            segments.append(Segment(id: "\(line.rawValue)-\(segments.count)", line: line, points: run))
             run = []
         }
         for row in rows {
-            if let value = row[channel] {
+            if let value = row[line] {
                 run.append(Point(t: row.t, value: value))
             } else {
                 close()
@@ -154,28 +159,28 @@ public struct ChartSeries: Equatable, Sendable {
         rows.min { abs($0.t.timeIntervalSince(date)) < abs($1.t.timeIntervalSince(date)) }
     }
 
-    /// Each channel's value in `row`, as the selection lists it: "230 °F",
-    /// with the bucket's range when it has one ("230 °F (220–240)").
-    public func values(in row: ChartRow, unit: TemperatureUnit) -> [(channel: LiveChannel, text: String)] {
-        channels.compactMap { channel in
-            guard let value = row[channel] else { return nil }
+    /// Each Probe Line's value in `row`, as the selection lists it: "230 Â°F",
+    /// with the bucket's range when it has one ("230 Â°F (220â240)").
+    public func values(in row: ChartRow, unit: TemperatureUnit) -> [(line: ProbeLine, text: String)] {
+        lines.compactMap { line in
+            guard let value = row[line] else { return nil }
             var text = Self.temperature(value.avg, unit: unit)
             if value.lo != value.hi {
-                text += " (\(CookText.number(value.lo))–\(CookText.number(value.hi)))"
+                text += " (\(CookText.number(value.lo))â\(CookText.number(value.hi)))"
             }
-            return (channel, text)
+            return (line, text)
         }
     }
 
-    /// The chart in words, for VoiceOver: the channels drawn, how many points,
-    /// and each channel's latest value ("Smoker, Food 1; 2 points; latest
-    /// Smoker 229.5 °F, Food 1 135 °F").
+    /// The chart in words, for VoiceOver: the Probe Lines drawn, how many points,
+    /// and each Probe Line's latest value ("Smoker, Food 1; 2 points; latest
+    /// Smoker 229.5 Â°F, Food 1 135 Â°F").
     public func summary(unit: TemperatureUnit) -> String {
-        let latest = channels.compactMap { channel in
-            rows.last { $0[channel] != nil }?[channel].map { "\(channel.label) \(Self.temperature($0.avg, unit: unit))" }
+        let latest = lines.compactMap { line in
+            rows.last { $0[line] != nil }?[line].map { "\(line.label) \(Self.temperature($0.avg, unit: unit))" }
         }
         let count = rows.count == 1 ? "1 point" : "\(rows.count) points"
-        return "\(channels.map(\.label).joined(separator: ", ")); \(count); latest \(latest.joined(separator: ", "))"
+        return "\(lines.map(\.label).joined(separator: ", ")); \(count); latest \(latest.joined(separator: ", "))"
     }
 
     static func temperature(_ value: Double, unit: TemperatureUnit) -> String {

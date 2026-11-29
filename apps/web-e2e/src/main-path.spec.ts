@@ -132,7 +132,7 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
     String(CHART_BUCKETS + 1)
   );
   await expect(chart.locator('.recharts-wrapper > svg.recharts-surface')).toBeVisible();
-  // One line per channel; the smoker line's path has a vertex per row (M, then an L each).
+  // One line per Probe Line; the smoker line's path has a vertex per row (M, then an L each).
   const vertices = new RegExp(`^M[^ML]+(L[^ML]+){${CHART_BUCKETS}}$`);
   await expect(chart.locator('.chart-line-smoker path.recharts-line-curve')).toHaveAttribute(
     'd',
