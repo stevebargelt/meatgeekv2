@@ -161,9 +161,9 @@ func Main(ctx context.Context, env Env) int {
 	timeout := fs.Duration("timeout", defaultTwinTimeout, "with --twin, how long to wait for the twin before exiting 1")
 	startFlag := fs.String("start", "", "with --step, stamp reading i (0-based) start + i×step instead of the wall clock (RFC 3339); pacing still comes from --interval/--inflight")
 	step := fs.Duration("step", 0, "with --start, the gap between consecutive readings' timestamps (Go duration, at least 1ms)")
-	grill := fs.Float64("grill", 0, "send this grill temperature (°F) on every reading instead of the synthetic one, so a reader can tell this run's readings from older ones")
+	smoker := fs.Float64("smoker", 0, "send this smoker temperature (°F) on every reading instead of the synthetic one, so a reader can tell this run's readings from older ones")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: simdevice [--twin [--timeout DURATION]] [--count N] [--interval DURATION] [--inflight N] [--start RFC3339 --step DURATION] [--grill °F]\n"+
+		fmt.Fprintf(fs.Output(), "usage: simdevice [--twin [--timeout DURATION]] [--count N] [--interval DURATION] [--inflight N] [--start RFC3339 --step DURATION] [--smoker °F]\n"+
 			"       simdevice identity init --device-id <id> [--state-dir <dir>]\n"+
 			"       simdevice claim-code [--state-dir <dir>]\n"+
 			"Sends synthetic readings as the IoT Hub device $%s, connecting in DPS mode (ID scope $%s) with the device's own X.509 identity under $%s.\n", dpsmode.EnvDeviceID, dpsmode.EnvIDScope, dpsmode.EnvStateDir)
@@ -195,25 +195,25 @@ func Main(ctx context.Context, env Env) int {
 	}
 	// --start and --step stamp synthetic timestamps (HAR-87); one without the
 	// other is a usage error, not a silent fall-back to the wall clock.
-	stepSet, grillSet := false, false
+	stepSet, smokerSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "step":
 			stepSet = true
-		case "grill":
-			grillSet = true
+		case "smoker":
+			smokerSet = true
 		}
 	})
-	if grillSet && (math.IsNaN(*grill) || math.IsInf(*grill, 0)) {
-		return fail(ExitUsage, "--grill must be a finite number, got %v", *grill)
+	if smokerSet && (math.IsNaN(*smoker) || math.IsInf(*smoker, 0)) {
+		return fail(ExitUsage, "--smoker must be a finite number, got %v", *smoker)
 	}
-	// The status of reading i (0-based): the synthetic curve, with --grill's
-	// value in place of its grill temperature when set.
+	// The status of reading i (0-based): the synthetic curve, with --smoker's
+	// value in place of its smoker temperature when set.
 	status := func(deviceID string, i int) wire.V1Status {
 		s := SyntheticStatus(deviceID, i)
-		if grillSet {
-			g := *grill
-			s.Temps.GrillTemp = &g
+		if smokerSet {
+			g := *smoker
+			s.Temps.SmokerTemp = &g
 		}
 		return s
 	}
@@ -571,15 +571,10 @@ func (s Sender) Send(ctx context.Context, status wire.V1Status, ts time.Time, se
 func SyntheticStatus(deviceID string, i int) wire.V1Status {
 	round := func(v float64) *float64 { r := math.Round(v*10) / 10; return &r }
 	return wire.V1Status{
-		SmokerID:    deviceID,
-		Type:        "status",
-		Mode:        "smoke",
-		SetPoint:    225,
-		FireHealthy: true,
-		AugerOn:     i%2 == 0,
-		BlowerOn:    true,
+		SmokerID: deviceID,
+		Type:     "status",
 		Temps: wire.V1Temps{
-			GrillTemp:  round(225 + 4*math.Sin(float64(i)/3)),
+			SmokerTemp: round(225 + 4*math.Sin(float64(i)/3)),
 			Probe1Temp: round(150 + 0.5*float64(i)),
 			Probe2Temp: round(140 + 0.4*float64(i)),
 		},

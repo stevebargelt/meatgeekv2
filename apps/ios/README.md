@@ -395,7 +395,7 @@ The cook routes are served by `StubCooks`, an actor over the same devices:
 - `POST /cooks/{id}/stop` completes it, ended at the clock.
   `GET /cooks/{id}` (and stop) for an unknown id is 404.
 - `GET /cooks/{id}/chart`: a seeded cook's 6 h as 360 one-minute buckets of
-  grill, probe 1 and probe 2, with probe 2 missing from the first 10 minutes
+  smoker, probe 1 and probe 2, with probe 2 missing from the first 10 minutes
   and from 2:00 to 2:45 (a gap in its line). `seeded-cook-2`
   (`StubCooks.noChartCookID`) is 404; `seeded-cook-3`
   (`StubCooks.failsOnceCookID`) answers 500 the first time and 200 after, so
@@ -522,7 +522,7 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   session. Callbacks from a replaced or stopped connection are ignored. Each
   retry wait is a `Task` on an injected sleeper (`LiveSleep`); stopping
   cancels it.
-- **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Grill and
+- **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Smoker and
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
   backfills with `GET /temperatures/current/{deviceId}`, keeping the newer
@@ -536,7 +536,7 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   shows "Target 203 °F" under its reading, in the device's unit, converted
   and rounded as readings are. A probe the server reports in the cook's
   `targetsReached` shows "✓ Reached 3:42 PM", the local time it was reached;
-  the grill never shows a mark. A channel with no target or no reading shows
+  the smoker never shows a mark. A channel with no target or no reading shows
   only its reading. The app runs no target rule: after each pushed reading
   `CookDetailModel` reads `GET /cooks/{cookId}` again and hands the cook to
   the panel (`cookChanged(_:)`), so a mark appears and clears with no
@@ -546,7 +546,7 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   and one answered after the cook was shown again (stopped, reloaded) is
   dropped.
 - **Changing targets** (#240): a running cook's screen has "Edit targets",
-  a sheet with the grill and the four probes filled from the cook, checked
+  a sheet with the smoker and the four probes filled from the cook, checked
   with the start form's messages (`EditTargetsModel`,
   `CookValidation.validateTargets`). Save sends the whole set to
   `PUT /cooks/{cookId}/targets`; a blank field clears its target. The saved
@@ -565,7 +565,7 @@ delays; `LiveHubProtocolTests.swift` (MeatGeekLiveTests) decodes a real
 
 **UI test mode.** `UITestMode.makeApp` runs the panel on `StubLive`, over the
 same `StubCooks`: negotiate answers a stub URL and a numbered token; once a hub
-starts, it is pushed a reading for every device with an active cook (grill
+starts, it is pushed a reading for every device with an active cook (smoker
 225 °F and probe 1 150 °F, one degree more each push, probes 2–4 absent);
 `GET /temperatures/current` answers the last one pushed. The clock is
 `StubClock`, `UITestMode.fixedNow` until moved. The cook screen's navigation
@@ -586,12 +586,27 @@ marks are unit tested.
 
 A cook started in the app shows on the lock screen as a Live Activity, kept
 current while the app runs, and ends when the cook stops (#271), with reached
-marks, the Dynamic Island and the stale and ended states (#272). Nothing here
-uses push, so it works in the simulator; starting and updating by push are
-later issues of #237.
+marks, the Dynamic Island and the stale and ended states (#272). With the
+app closed the server keeps it current (#250): a cook carries
+`liveActivityChannelId`, the APNs broadcast channel the server made for it,
+and the activity is started subscribed to that channel (`pushType:
+.channel`), so the server's once-a-minute updates, the update at once on a
+reached target, and the end reach it. A cook with no channel gets a local
+activity, which only the running app updates. See
+[data flow, §7](../../docs/architecture/data-flow.md#7-lock-screen-kept-current-250).
+A cook started elsewhere (the web, another phone) appears too, with the app
+closed (#251): the app registers its push-to-start token with its push token
+(`NotificationsModel.follow(activityStartTokens:)`), and the server starts
+the activity by push. Each time the app opens, `CookActivityTracker` starts
+one for any running cook that has none here, never a duplicate; signing out
+takes them all off the lock screen (`signedOut()`). See the same section,
+"Which cooks appear, and when". A cook longer than 8 hours stays on the lock
+screen (#252): before iOS ends the activity at 8 hours, the server ends it and
+starts a fresh one by push, with a banner that makes no sound ("Still
+cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
-  content state (the latest reading's grill and probes in °F, the cook's
+  content state (the latest reading's smoker and probes in °F, the cook's
   targets, the device's unit, the reading's time, the probes' reached times
   (`targetsReached`), the update's send time (`updatedAt`), `ended` and the
   cook's end (`endedAt`)) are the spec's
@@ -602,17 +617,17 @@ later issues of #237.
   app carry the same JSON. Dates in them are ISO strings, not `date-time`:
   ActivityKit decodes a push with a default `JSONDecoder`.
 - **What it shows** (`CookActivityPresenter`, MeatGeekKit): the cook's name;
-  the elapsed time, ticking from the cook's start; the grill as reading
+  the elapsed time, ticking from the cook's start; the smoker as reading
   against target (`224° / 225°`, `224°` with no target, `—` with no reading);
   and each probe that has a reading next to its target (`187° → 203°`). A
   probe with no reading is left out. A reached probe shows the mark and the
   local time it was reached (`204° · 203° ✓ 3:42 PM`) until it re-arms; the
-  grill never shows a mark. Whole degrees in the device's unit, converted
+  smoker never shows a mark. Whole degrees in the device's unit, converted
   from °F as the live panel converts.
   - The **Dynamic Island** shows the probe closest to a target it has not
     reached (a tie goes to the lower probe); when every shown probe with a
     target has reached it, the most recently reached one with the mark and
-    no time (`204° ✓`); with no probe target, the grill.
+    no time (`204° ✓`); with no probe target, the smoker.
   - **Stale**: each update's stale date is three minutes after its
     `updatedAt` (`CookActivityPresenter.staleDate`). When the system says it
     has passed (`context.isStale`), the activity shows `as of 3:42 PM`, the
@@ -625,7 +640,10 @@ later issues of #237.
     (`CookActivityPresenter.dismissalDate`).
   - The compact island's trailing side and the minimal island have their
     own text (`islandTrailing`, `islandMinimal`): `as of 3:42 PM` when
-    stale, `Ended` once ended.
+    stale, `Ended` once ended, `Resume` once replaced.
+  - **Replaced** (#252): an activity the server ended past 7.5 hours
+    (`replaced: true` in its content) shows `Open MeatGeek to resume` with
+    its last temperatures and stops ticking.
 
   The views (`CookActivityLockScreenView` and the `CookActivityIsland*Views`,
   MeatGeekActivity) take only the resulting `CookActivityPresentation`.
@@ -633,7 +651,10 @@ later issues of #237.
   cook `CooksModel.apply(_:)` sees, which is every cook started, stopped or
   changed in the app. A running cook gets an activity (one the system already
   shows for it, from an earlier launch, is taken over); a changed target
-  updates it; a stopped cook ends it, at once. The cook screen's re-read of a
+  updates it; a stopped cook ends it, at once. Each time the app becomes
+  active, an activity it followed that the server has since ended (a #252
+  restart replaced it) is dropped, so the fresh one is taken over or a new one
+  starts; of two activities shown for one cook, the one updated last is kept. The cook screen's re-read of a
   running cook after each reading goes to `cookRead(_:)`, so the activity
   takes the cook's reached probes as the server records them; with the cook
   screen closed nothing re-reads the cook, so a mark waits for the cook screen
@@ -673,6 +694,72 @@ link and the tracker over the fake port, fake hubs and a virtual clock.
 `CookActivityViewTests.swift` (MeatGeekActivityTests) renders the lock-screen
 and every Dynamic Island view, current, stale and ended, from presentation
 values with `ImageRenderer`, on CI's unsigned simulator build.
+
+### A long cook (past 8 hours)
+
+iOS ends a Live Activity 8 hours after it starts. 7.5 hours after a cook's
+activity started, the server's timer (`restartCookActivities`, every minute,
+so it is on time when no readings arrive) ends it and starts a fresh one on
+each of the owner's phones by push, on a new broadcast channel. The fresh
+activity is the same cook, its elapsed time still counted from the cook's
+start, with the last temperatures; its banner, "Still cooking: <name>",
+makes no sound. The steps and the reasons are in
+[data flow, §7](../../docs/architecture/data-flow.md#7-lock-screen-kept-current-250).
+
+What the pitmaster sees when a restart fails: a phone the fresh activity did
+not reach (a dropped push, no push-to-start token yet, Live Activities off)
+keeps the ended one, with the last temperatures and **Open MeatGeek to
+resume**. Opening the app starts a new one: `CookActivityTracker` starts an
+activity for each running cook that has none running here, and an ended one
+does not count. On a phone that did restart, the replaced activity also stays
+below the fresh one until iOS clears it (up to 4 hours). Alerts never go
+through the activity, so a failed restart costs none.
+
+### Checking the lock screen on a real iPhone
+
+Needs everything [Checking alerts on a real iPhone](#checking-alerts-on-a-real-iphone)
+needs, its steps 1 to 3 done (the app built from Xcode, signed in,
+notifications allowed), and Live Activities on (Settings → MeatGeek → Live
+Activities). Open the app once after signing in, so it registers its
+push-to-start token with the server. For step 4, the owner first shortens the
+restart interval on dev: a pull request setting
+`live_activity_restart_after_minutes = 10` in
+`apps/infrastructure/environments/dev.tfvars`, merged and applied (the dev
+apply publishes `LIVE_ACTIVITY_RESTART_AFTER_MINUTES` on the Function App).
+
+1. **A cook started on the web appears.** Swipe the app away and lock the
+   phone. Start a cook on the web (<https://meatgeekv2-web.vercel.app>) on a
+   device that is sending readings, with a probe target above its reading.
+   Within a few seconds a banner "Cook started: <name>" shows with no sound,
+   and the lock screen shows the cook's activity: its name, the elapsed time
+   from the start, the smoker and the probe against its target.
+2. **The once-a-minute updates.** Leave the phone locked for 3 minutes. The
+   temperatures change about once a minute, and the activity never shows
+   "as of".
+3. **A target being reached.** On the web, set the probe's target at or below
+   its reading. Within about 30 seconds the probe shows `✓` and the time, and
+   the Time Sensitive alert arrives with it.
+4. **One restart** (with the interval shortened above). 10 minutes after the
+   cook started, a banner "Still cooking: <name>" shows with no sound, and a
+   fresh activity for the same cook appears, its elapsed time still counted
+   from the cook's start (about 10 minutes), with the same temperatures. The
+   old one shows "Open MeatGeek to resume" below it. The Function App's log
+   shows `activity-restart: due=1 restarted=1`. Keep it locked 2 more
+   minutes: the fresh one updates. Then open the app: no second activity is
+   started, and the fresh one stays. Do this step once more with the app left
+   in the background (home gesture, not swiped away) before the restart: on
+   opening it, the fresh activity still stays and keeps updating.
+5. **The cook ending.** Lock the phone and stop the cook on the web. The
+   activity shows "Cook ended" with the last temperatures at once, and leaves
+   the lock screen about 15 minutes later.
+
+Afterwards, the owner sets `live_activity_restart_after_minutes` back to `0`
+(or removes the line) in `dev.tfvars` and merges it, so dev restarts every
+7.5 hours again.
+
+If nothing appears in step 1: check Live Activities are on, that the app was
+opened once since signing in, and the Function App's log line for the start
+(`activityStarts=<n> accepted=<n>`).
 
 ### Test pushes by hand
 
@@ -804,10 +891,10 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
    now shows **Time Sensitive Notifications**; leave it on.
 4. **Close the app**: swipe it away in the app switcher, and lock the phone.
 5. **Start a cook on the web** (<https://meatgeekv2-web.vercel.app>) on the
-   same device, with a probe target (or the grill's) at or below that
+   same device, with a probe target (or the smoker's) at or below that
    channel's current reading. Within about 30 seconds (two readings, 5 s
    apart, then Apple) the lock screen shows "Probe 1 reached 203 °F" (or
-   "Grill reached 225 °F"), with the cook's name, and the phone sounds.
+   "Smoker reached 225 °F"), with the cook's name, and the phone sounds.
 6. **Repeat with a Focus on.** Stop that cook on the web. Turn on a Focus
    (Do Not Disturb) that does not allow MeatGeek but keeps Time Sensitive
    notifications allowed (the Focus default), lock the phone, and start
@@ -844,7 +931,7 @@ app's `apps/web/src/cooks/chart-series.ts`, `cook-chart.tsx` and
   reading at or after the last bucket's end (`t + bucketSeconds`) as one row
   (`avg = lo = hi`), oldest first, at most 2,000 (the newest kept). Values
   are in the device's unit, converted and rounded as the live panel does.
-  `channels` is the channels with a value in some row, in Grill, Probe 1–4
+  `channels` is the channels with a value in some row, in Smoker, Probe 1–4
   order. A channel missing from a row is a gap, never zero: `segments(of:)`
   splits its line there.
 - **States** (`CookChartModel`): "Loading chart…", "Chart not available" on

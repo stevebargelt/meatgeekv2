@@ -19,12 +19,14 @@ import { CHART_CHANNELS, type ChartChannel, type ChartRow } from './chart-series
 
 /** Categorical slots 1-5 of the dataviz default palette, validated on the white card (adjacent pairs). */
 const CHANNEL_COLORS: Record<ChartChannel, string> = {
-  grill: '#2a78d6',
+  smoker: '#2a78d6',
   probe1: '#eb6834',
   probe2: '#1baf7a',
   probe3: '#eda100',
   probe4: '#e87ba4',
 };
+
+const LEGEND_ORDER: string[] = CHART_CHANNELS.map(({ label }) => label);
 
 const CHART_HEIGHT_PX = 320;
 
@@ -72,7 +74,8 @@ export default function CookChartView({
         <Tooltip
           content={props => <ChartTooltip {...props} channels={channels} symbol={symbol} />}
         />
-        <Legend />
+        {/* In CHART_CHANNELS order; recharts would otherwise sort the labels alphabetically. */}
+        <Legend itemSorter={item => LEGEND_ORDER.indexOf(String(item.value))} />
         {channels.map(channel => (
           <Area
             key={`${channel}-band`}

@@ -38,7 +38,7 @@ function harness(answer = { status: 200, apnsId: 'id-1', body: '' }) {
 }
 
 describe('start', () => {
-  const options = parseArgs(['start', ...AUTH, '--cook-id', 'cook-1', '--cook-name', 'Brisket', '--grill', '224', '--target-probe1', '203']);
+  const options = parseArgs(['start', ...AUTH, '--cook-id', 'cook-1', '--cook-name', 'Brisket', '--smoker', '224', '--target-smoker', '225', '--target-probe1', '203']);
 
   it('starts the CookActivityAttributes activity for the cook', () => {
     const { aps } = payload(options, NOW);
@@ -51,8 +51,8 @@ describe('start', () => {
   it('carries the content state the app decodes', () => {
     const { aps } = payload(options, NOW);
     assert.deepEqual(aps['content-state'], {
-      grillTemp: 224,
-      targetTemps: { probe1: 203 },
+      smokerTemp: 224,
+      targetTemps: { grill: 225, probe1: 203 },
       temperatureUnit: 'fahrenheit',
       readingTime: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
@@ -133,7 +133,7 @@ describe('the request', () => {
     assert.throws(() => parseArgs(['update', ...AUTH.slice(0, -1), 'not-hex']), /hex/);
     assert.throws(() => parseArgs(['update', ...AUTH, '--colour', 'red']), /Unknown option --colour/);
     assert.throws(() => parseArgs(['restart', ...AUTH]), /start, update or end/);
-    assert.throws(() => parseArgs(['update', ...AUTH, '--grill', 'hot']), /number/);
+    assert.throws(() => parseArgs(['update', ...AUTH, '--smoker', 'hot']), /number/);
   });
 });
 
@@ -168,12 +168,12 @@ describe('the provider token', () => {
 describe('run', () => {
   it('sends to the sandbox, signed, and says APNs accepted it', async () => {
     const h = harness();
-    const code = await run(['update', ...AUTH, '--grill', '230'], h.io);
+    const code = await run(['update', ...AUTH, '--smoker', '230'], h.io);
     assert.equal(code, 0);
     assert.equal(h.sent.length, 1);
     assert.equal(h.sent[0].host, 'api.sandbox.push.apple.com');
     assert.match(h.sent[0].headers.authorization, /^bearer [\w-]+\.[\w-]+\.[\w-]+$/);
-    assert.equal(JSON.parse(h.sent[0].body).aps['content-state'].grillTemp, 230);
+    assert.equal(JSON.parse(h.sent[0].body).aps['content-state'].smokerTemp, 230);
     assert.deepEqual(h.reads, ['/keys/AuthKey.p8']);
     assert.match(h.out.at(-1), /^200: APNs accepted/);
   });

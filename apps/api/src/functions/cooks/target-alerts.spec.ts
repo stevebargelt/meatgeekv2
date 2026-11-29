@@ -77,16 +77,16 @@ describe('target alerts', () => {
     expect(h.apple.sent).toHaveLength(0);
   });
 
-  it('names the grill, and alerts once while a channel hovers at its target', async () => {
+  it('names the smoker, and alerts once while a channel hovers at its target', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
     await h.registerPhone(PHONE_1);
 
-    await h.send({ n: 1, grillTemp: 226 }, { n: 2, grillTemp: 227 });
-    await h.send({ n: 3, grillTemp: 224 }, { n: 4, grillTemp: 226 });
-    await h.send({ n: 5, grillTemp: 225 }, { n: 6, grillTemp: 225 });
+    await h.send({ n: 1, smokerTemp: 226 }, { n: 2, smokerTemp: 227 });
+    await h.send({ n: 3, smokerTemp: 224 }, { n: 4, smokerTemp: 226 });
+    await h.send({ n: 5, smokerTemp: 225 }, { n: 6, smokerTemp: 225 });
 
-    expect(h.apple.titles()).toEqual(['Grill reached 225 °F']);
+    expect(h.apple.titles()).toEqual(['Smoker reached 225 °F']);
   });
 
   it("shows the temperature in the device's unit, converted as the live panel converts it", async () => {
@@ -96,12 +96,12 @@ describe('target alerts', () => {
     await h.registerPhone(PHONE_1);
 
     await h.send(
-      { n: 1, grillTemp: 230, probe1Temp: 204 },
-      { n: 2, grillTemp: 231, probe1Temp: 205 }
+      { n: 1, smokerTemp: 230, probe1Temp: 204 },
+      { n: 2, smokerTemp: 231, probe1Temp: 205 }
     );
 
     // (225 - 32) × 5/9 = 107.2̅ → 107.2; (203 - 32) × 5/9 = 95.
-    expect(h.apple.titles()).toEqual(['Grill reached 107.2 °C', 'Probe 1 reached 95 °C']);
+    expect(h.apple.titles()).toEqual(['Smoker reached 107.2 °C', 'Probe 1 reached 95 °C']);
   });
 
   it('sends each target reached as its own alert, in one thread for the cook', async () => {
@@ -163,16 +163,16 @@ describe('target alerts', () => {
     expect(h.apple.titles()).toEqual(['Probe 1 reached 203 °F', 'Probe 1 reached 203 °F']);
   });
 
-  it('alerts the grill once per target, even after the lid is lifted', async () => {
+  it('alerts the smoker once per target, even after the lid is lifted', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
     await h.registerPhone(PHONE_1);
 
-    await h.send({ n: 1, grillTemp: 230 }, { n: 2, grillTemp: 231 });
-    await h.send({ n: 3, grillTemp: 150 }, { n: 4, grillTemp: 120 });
-    await h.send({ n: 5, grillTemp: 226 }, { n: 6, grillTemp: 227 });
+    await h.send({ n: 1, smokerTemp: 230 }, { n: 2, smokerTemp: 231 });
+    await h.send({ n: 3, smokerTemp: 150 }, { n: 4, smokerTemp: 120 });
+    await h.send({ n: 5, smokerTemp: 226 }, { n: 6, smokerTemp: 227 });
 
-    expect(h.apple.titles()).toEqual(['Grill reached 225 °F']);
+    expect(h.apple.titles()).toEqual(['Smoker reached 225 °F']);
   });
 
   it('sends nothing for a reading that arrives after its cook was stopped', async () => {

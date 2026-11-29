@@ -353,7 +353,7 @@ export interface TemperatureReading {
   deviceId: string;
   timestamp: Date;
   cookId?: string;
-  grillTemp?: number;
+  smokerTemp?: number;
   probe1Temp?: number;
   probe2Temp?: number;
   probe3Temp?: number;
@@ -365,7 +365,7 @@ export interface Cook {
   userId: string;
   deviceId: string;
   name: string;
-  status: 'planning' | 'active' | 'paused' | 'completed';
+  status: 'active' | 'completed' | 'cancelled';
   startTime: Date;
   endTime?: Date;
   targetTemps?: TargetTemperatures;

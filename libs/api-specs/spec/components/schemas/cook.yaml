@@ -7,9 +7,7 @@ CookStatus:
     Cook session lifecycle state. Named enum — generators (oapi-codegen, etc.)
     must produce a typed constant set, not map[string]interface{}.
   enum:
-    - planning
     - active
-    - paused
     - completed
     - cancelled
 
@@ -17,8 +15,8 @@ TargetTemperatures:
   type: object
   description: |
     Per-channel targets: the temperature the pitmaster wants to be told
-    about, for the grill and each probe. All members optional — a cook may
-    target the grill only, or any subset of probes.
+    about, for the smoker and each probe. All members optional — a cook may
+    target the smoker only, or any subset of probes.
   additionalProperties: false
   properties:
     grill:
@@ -26,7 +24,7 @@ TargetTemperatures:
       format: double
       minimum: -50
       maximum: 1000
-      description: Grill chamber target, degrees F.
+      description: Smoker target, degrees F.
     probe1:
       type: number
       format: double
@@ -70,7 +68,7 @@ TargetsReached:
     The channels of a running cook that have reached their current target,
     keyed by channel. A channel that is absent has not. A reached probe that
     reads 15 degrees F or more below its target is removed and can be reached
-    again; the grill stays reached once reached.
+    again; the smoker stays reached once reached.
   additionalProperties: false
   properties:
     grill:
@@ -88,7 +86,7 @@ StartCookTargetTemperatures:
   type: object
   description: |
     The `targetTemps` POST /cooks (HAR-75) and PUT /cooks/{cookId}/targets
-    (#240) accept: any subset of the grill and the four probes, each a finite
+    (#240) accept: any subset of the smoker and the four probes, each a finite
     number from 0 to 1000 degrees F. Any other key, or a value out of range,
     is 400 VALIDATION_ERROR naming it.
   additionalProperties: false
@@ -98,7 +96,7 @@ StartCookTargetTemperatures:
       format: double
       minimum: 0
       maximum: 1000
-      description: Grill chamber target, degrees F.
+      description: Smoker target, degrees F.
     probe1:
       type: number
       format: double
@@ -173,10 +171,16 @@ Cook:
       $ref: '#/TargetTemperatures'
     targetsReached:
       $ref: '#/TargetsReached'
-    actualDuration:
-      type: number
-      format: double
-      description: Total cook duration in hours.
+    liveActivityChannelId:
+      type: string
+      readOnly: true
+      description: |
+        The APNs broadcast channel the cook's lock-screen activities subscribe
+        to (#250): the iOS app starts its activity with this channel, and the
+        server sends every update and the end to it. Set by the server when
+        the cook starts, or with its first reading when that failed, and
+        replaced when Apple no longer has it. After the cook ends the channel
+        is deleted, and the id names nothing.
     maxTemps:
       $ref: '#/TargetTemperatures'
     notes:
@@ -190,8 +194,6 @@ Cook:
       type: integer
       minimum: 1
       maximum: 5
-    isPublic:
-      type: boolean
 
 UpdateCookTargetsRequest:
   type: object
@@ -327,7 +329,7 @@ CookChartPoint:
       type: string
       format: date-time
       description: Bucket start (UTC).
-    grill:
+    smoker:
       $ref: '#/CookChartChannel'
     probe1:
       $ref: '#/CookChartChannel'

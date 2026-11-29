@@ -270,12 +270,6 @@ describe('POST /devices/claim — success', () => {
       configuration: {
         temperatureUnit: 'celsius',
         pollingInterval: 30,
-        alertSettings: {
-          highTempThreshold: 0,
-          lowTempThreshold: 0,
-          enableSounds: false,
-          enablePushNotifications: false,
-        },
       },
     });
   });
@@ -488,7 +482,7 @@ describe('POST /devices/claim — 403 CLAIM_REFUSED', () => {
 describe('POST /devices/claim — 409, 503, 500', () => {
   it('409 DEVICE_CONFLICT when the caller already has another device with that name', async () => {
     const { fake, deps } = setup();
-    fake.seed(storedDevice({ id: 'grill-1', name: 'Backyard Smoker' }));
+    fake.seed(storedDevice({ id: 'smoker-1', name: 'Backyard Smoker' }));
 
     const response = await claimDeviceHandler(request(), context().ctx, deps);
 
@@ -609,8 +603,8 @@ describe('POST /devices/claim — 400 and 401', () => {
     ['a bad temperatureUnit', claimBody({ configuration: { temperatureUnit: 'kelvin' } })],
     ['a fractional pollingInterval', claimBody({ configuration: { pollingInterval: 1.5 } })],
     [
-      'a non-boolean alert flag',
-      claimBody({ configuration: { alertSettings: { enableSounds: 1 } } }),
+      'a probe correction, which is not a configuration field',
+      claimBody({ configuration: { probe1Correction: -2 } }),
     ],
   ])('400 VALIDATION_ERROR for %s, before any twin or Cosmos call', async (_name, body) => {
     const { hub, deps, getRepository } = setup();

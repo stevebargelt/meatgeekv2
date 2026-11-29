@@ -30,7 +30,7 @@ import { nonEmpty, retarget } from './target-rule';
  * of the caller's RUNNING cooks.
  *
  * The body's `targetTemps` is the cook's whole set of targets after the save,
- * with the limits POST /cooks applies (grill and probes 1 to 4, each 0 to
+ * with the limits POST /cooks applies (smoker and probes 1 to 4, each 0 to
  * 1000 °F). A channel left out is cleared. Saves are not merged, so the last
  * save wins.
  *

@@ -30,7 +30,7 @@ const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
 const USER_ID = `${TID}:${OID}`;
 const OTHER_USER_ID = `${TID}:oid-zzzz-9999`;
-const DEVICE = 'grill-1';
+const DEVICE = 'smoker-1';
 
 function encodedPrincipal(oid: string, tid = TID): string {
   const payload = {
@@ -112,7 +112,7 @@ describe('GET /temperatures/current/{deviceId}', () => {
           deviceId: 'spoofed-device',
           timestamp: '2026-08-14T16:00:29.500Z',
           cookId: 'cook-7',
-          grillTemp: 251.5,
+          smokerTemp: 251.5,
           probe1Temp: 160,
         },
       })
@@ -126,7 +126,7 @@ describe('GET /temperatures/current/{deviceId}', () => {
       deviceId: DEVICE,
       timestamp: '2026-08-14T16:00:29.500Z',
       cookId: 'cook-7',
-      grillTemp: 251.5,
+      smokerTemp: 251.5,
       probe1Temp: 160,
     });
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(BOTH_CHARGES);
@@ -333,21 +333,21 @@ describe('GET /temperatures/current/{deviceId}: the claim bound (HAR-136)', () =
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T15:00:00.000Z',
-        body: { deviceId: DEVICE, timestamp: '2026-08-14T17:00:00.000Z', grillTemp: 999 },
+        body: { deviceId: DEVICE, timestamp: '2026-08-14T17:00:00.000Z', smokerTemp: 999 },
       })
     );
     temperatures.seed(
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T16:30:00.000Z',
-        body: { deviceId: DEVICE, timestamp: '2026-08-14T16:30:00.000Z', grillTemp: 225 },
+        body: { deviceId: DEVICE, timestamp: '2026-08-14T16:30:00.000Z', smokerTemp: 225 },
       })
     );
 
     const response = await getCurrentTemperaturesHandler(request(DEVICE), context().ctx, deps);
 
     expect(response.status).toBe(200);
-    expect(response.jsonBody).toMatchObject({ grillTemp: 225 });
+    expect(response.jsonBody).toMatchObject({ smokerTemp: 225 });
   });
 
   it('404 NO_READINGS when every reading is from before claimedAt, as with no reading', async () => {

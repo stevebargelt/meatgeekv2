@@ -16,7 +16,7 @@ public import MeatGeekAPI
 ///   is a 200 replay;
 /// - `POST /cooks/{id}/stop` completes it; `GET /cooks/{id}` for an unknown
 ///   id is 404.
-/// - `GET /cooks/{id}/chart`: a seeded cook's 6 h in 1-minute buckets (grill,
+/// - `GET /cooks/{id}/chart`: a seeded cook's 6 h in 1-minute buckets (smoker,
 ///   probe 1, and probe 2 with gaps: unplugged for its first 10 minutes and
 ///   from 2:00 to 2:45); `noChartCookID` is 404; `failsOnceCookID` answers
 ///   500 the first time, so Retry can be seen. A started cook's chart is
@@ -226,7 +226,7 @@ public actor StubCooks {
         readings[message.deviceId, default: []].append((at, message))
     }
 
-    /// A seeded cook's 360 one-minute buckets: grill around 225 °F, probe 1
+    /// A seeded cook's 360 one-minute buckets: smoker around 225 °F, probe 1
     /// rising towards 200 °F, probe 2 rising more slowly with two gaps.
     static func seededPoints(from start: Date) -> [Components.Schemas.CookChartPoint] {
         func channel(_ avg: Double, spread: Double) -> Components.Schemas.CookChartChannel {
@@ -238,7 +238,7 @@ public actor StubCooks {
             let probe2Unplugged = minute < 10 || (120..<165).contains(minute)
             return .init(
                 t: start.addingTimeInterval(m * 60),
-                grill: channel(225 + 10 * sin(m / 20), spread: 4),
+                smoker: channel(225 + 10 * sin(m / 20), spread: 4),
                 probe1: channel(40 + 160 * (1 - exp(-m / 120)), spread: 0.5),
                 probe2: probe2Unplugged ? nil : channel(38 + 150 * (1 - exp(-m / 150)), spread: 0.5)
             )
@@ -267,7 +267,7 @@ public actor StubCooks {
             let messages = buckets[k] ?? []
             return .init(
                 t: Date(timeIntervalSince1970: first + Double(k) * bucket),
-                grill: channel(messages.compactMap(\.grillTemp)),
+                smoker: channel(messages.compactMap(\.smokerTemp)),
                 probe1: channel(messages.compactMap(\.probe1Temp)),
                 probe2: channel(messages.compactMap(\.probe2Temp)),
                 probe3: channel(messages.compactMap(\.probe3Temp)),

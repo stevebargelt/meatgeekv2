@@ -46,10 +46,10 @@ CookActivityContentState:
     - temperatureUnit
   additionalProperties: false
   properties:
-    grillTemp:
+    smokerTemp:
       type: number
       format: double
-      description: The grill's latest reading, degrees F.
+      description: The Smoker Probe's latest reading, degrees F.
     probe1Temp:
       type: number
       format: double
@@ -93,13 +93,21 @@ CookActivityContentState:
       description: |
         When the cook ended (its `endTime`), ISO-8601 UTC, with `ended`.
         Absent when the cook is running, or no longer exists.
+    replaced:
+      type: boolean
+      description: |
+        This activity was ended to get past iOS's 8-hour limit while its cook
+        is still running (#252): the server started a fresh one by push. It
+        shows "Open MeatGeek to resume" with these last temperatures, and
+        opening the app starts a new one when the fresh one did not arrive.
+        Absent otherwise.
 
 CookActivityTargetsReached:
   type: object
   description: |
     The probes that have reached their current target (the cook's
     `targetsReached`), each with the time it was reached, ISO-8601 UTC. The
-    grill is not here: the activity never shows it with a reached mark.
+    smoker is not here: the activity never shows it with a reached mark.
   additionalProperties: false
   properties:
     probe1:

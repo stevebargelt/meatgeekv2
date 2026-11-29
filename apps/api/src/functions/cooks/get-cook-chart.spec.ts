@@ -48,7 +48,7 @@ const OID = 'oid-aaaa-1111';
 const USER_ID = `${TID}:${OID}`;
 const OTHER_OID = 'oid-zzzz-9999';
 const COOK_ID = '3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c';
-const DEVICE = 'grill-1';
+const DEVICE = 'smoker-1';
 const READ_CHARGE = 1.24;
 
 function encodedPrincipal(oid: string, tid = TID): string {
@@ -156,8 +156,8 @@ function setup(nowIso = '2026-11-20T08:00:00.000Z') {
   };
 }
 
-function grill(n: number, min: number, max: number, sum: number): MinuteSlot {
-  return { grill: { n, min, max, sum } };
+function smoker(n: number, min: number, max: number, sum: number): MinuteSlot {
+  return { smoker: { n, min, max, sum } };
 }
 
 function header(response: HttpResponseInit, name: string): string | undefined {
@@ -253,18 +253,18 @@ describe('GET /cooks/{cookId}/chart: the window', () => {
     fixture.seedCook({
       ...cook({ status: 'completed', endTime: '2026-11-20T07:30:00.000Z' }),
     });
-    fixture.seedHour('2026-11-20T05', { '59': grill(1, 1, 1, 1) }); // before the window
+    fixture.seedHour('2026-11-20T05', { '59': smoker(1, 1, 1, 1) }); // before the window
     fixture.seedHour('2026-11-20T06', {
-      '14': grill(1, 2, 2, 2), // the minute before startTime's
-      '15': grill(1, 225, 225, 225), // startTime's minute is kept whole
-      '16': grill(1, 226, 226, 226),
+      '14': smoker(1, 2, 2, 2), // the minute before startTime's
+      '15': smoker(1, 225, 225, 225), // startTime's minute is kept whole
+      '16': smoker(1, 226, 226, 226),
     });
     fixture.seedHour('2026-11-20T07', {
-      '29': grill(1, 230, 230, 230),
-      '30': grill(1, 999, 999, 999), // at endTime: excluded
-      '45': grill(1, 999, 999, 999), // after endTime
+      '29': smoker(1, 230, 230, 230),
+      '30': smoker(1, 999, 999, 999), // at endTime: excluded
+      '45': smoker(1, 999, 999, 999), // after endTime
     });
-    fixture.seedHour('2026-11-20T08', { '0': grill(1, 999, 999, 999) }); // after endTime
+    fixture.seedHour('2026-11-20T08', { '0': smoker(1, 999, 999, 999) }); // after endTime
 
     const chart = await chartOf(fixture);
 
@@ -284,9 +284,9 @@ describe('GET /cooks/{cookId}/chart: the window', () => {
       endTime: '2026-11-20T07:30:00.000Z',
       bucketSeconds: 60,
       points: [
-        { t: '2026-11-20T06:15:00.000Z', grill: { min: 225, max: 225, avg: 225 } },
-        { t: '2026-11-20T06:16:00.000Z', grill: { min: 226, max: 226, avg: 226 } },
-        { t: '2026-11-20T07:29:00.000Z', grill: { min: 230, max: 230, avg: 230 } },
+        { t: '2026-11-20T06:15:00.000Z', smoker: { min: 225, max: 225, avg: 225 } },
+        { t: '2026-11-20T06:16:00.000Z', smoker: { min: 226, max: 226, avg: 226 } },
+        { t: '2026-11-20T07:29:00.000Z', smoker: { min: 230, max: 230, avg: 230 } },
       ],
     });
   });
@@ -294,9 +294,9 @@ describe('GET /cooks/{cookId}/chart: the window', () => {
   it('an active cook has no upper bound, and includes slots after now', async () => {
     const fixture = setup('2026-11-20T07:00:00.000Z');
     fixture.seedCook({ ...cook() });
-    fixture.seedHour('2026-11-20T06', { '20': grill(1, 225, 225, 225) });
+    fixture.seedHour('2026-11-20T06', { '20': smoker(1, 225, 225, 225) });
     // A device clock ahead of the server: data after now still counts.
-    fixture.seedHour('2026-11-20T09', { '10': grill(1, 240, 240, 240) });
+    fixture.seedHour('2026-11-20T09', { '10': smoker(1, 240, 240, 240) });
 
     const chart = await chartOf(fixture);
 
@@ -317,7 +317,7 @@ describe('GET /cooks/{cookId}/chart: the window', () => {
   it("only reads the cook's own device", async () => {
     const fixture = setup();
     fixture.seedCook({ ...cook() });
-    fixture.seedHour('2026-11-20T06', { '20': grill(1, 999, 999, 999) }, 'someone-elses-device');
+    fixture.seedHour('2026-11-20T06', { '20': smoker(1, 999, 999, 999) }, 'someone-elses-device');
 
     const chart = await chartOf(fixture);
 
@@ -332,11 +332,11 @@ describe('GET /cooks/{cookId}/chart: the claim bound (HAR-136)', () => {
     fixture.seedCook({
       ...cook({ status: 'completed', endTime: '2026-11-20T07:30:00.000Z' }),
     });
-    fixture.seedHour('2026-11-20T06', { '20': grill(1, 999, 999, 999) }); // before the claim
+    fixture.seedHour('2026-11-20T06', { '20': smoker(1, 999, 999, 999) }); // before the claim
     fixture.seedHour('2026-11-20T07', {
-      '9': grill(1, 999, 999, 999), // the minute before the claim
-      '10': grill(1, 230, 230, 230), // the claim's minute starts at claimedAt: kept
-      '20': grill(1, 231, 231, 231),
+      '9': smoker(1, 999, 999, 999), // the minute before the claim
+      '10': smoker(1, 230, 230, 230), // the claim's minute starts at claimedAt: kept
+      '20': smoker(1, 231, 231, 231),
     });
 
     const chart = await chartOf(fixture);
@@ -353,8 +353,8 @@ describe('GET /cooks/{cookId}/chart: the claim bound (HAR-136)', () => {
     });
     expect(chart.startTime).toBe('2026-11-20T06:15:30.000Z');
     expect(chart.points).toEqual([
-      { t: '2026-11-20T07:10:00.000Z', grill: { min: 230, max: 230, avg: 230 } },
-      { t: '2026-11-20T07:20:00.000Z', grill: { min: 231, max: 231, avg: 231 } },
+      { t: '2026-11-20T07:10:00.000Z', smoker: { min: 230, max: 230, avg: 230 } },
+      { t: '2026-11-20T07:20:00.000Z', smoker: { min: 231, max: 231, avg: 231 } },
     ]);
   });
 
@@ -363,9 +363,9 @@ describe('GET /cooks/{cookId}/chart: the claim bound (HAR-136)', () => {
     fixture.claimDevice('2026-11-20T06:40:20.000Z');
     fixture.seedCook({ ...cook() });
     fixture.seedHour('2026-11-20T06', {
-      '20': grill(1, 999, 999, 999),
-      '40': grill(1, 999, 999, 999), // 06:40:00-06:41:00 straddles the claim
-      '41': grill(1, 241, 241, 241),
+      '20': smoker(1, 999, 999, 999),
+      '40': smoker(1, 999, 999, 999), // 06:40:00-06:41:00 straddles the claim
+      '41': smoker(1, 241, 241, 241),
     });
 
     const chart = await chartOf(fixture);
@@ -378,8 +378,8 @@ describe('GET /cooks/{cookId}/chart: the claim bound (HAR-136)', () => {
     fixture.claimDevice('2026-11-19T12:00:00.000Z');
     fixture.seedCook({ ...cook() });
     fixture.seedHour('2026-11-20T06', {
-      '14': grill(1, 999, 999, 999),
-      '15': grill(1, 225, 225, 225),
+      '14': smoker(1, 999, 999, 999),
+      '15': smoker(1, 225, 225, 225),
     });
 
     const chart = await chartOf(fixture);
@@ -397,7 +397,7 @@ describe('GET /cooks/{cookId}/chart: the claim bound (HAR-136)', () => {
   it('a device without claimedAt (registered before HAR-145 removed POST /devices) is not bounded', async () => {
     const fixture = setup('2026-11-20T08:00:00.000Z');
     fixture.seedCook({ ...cook() });
-    fixture.seedHour('2026-11-20T06', { '15': grill(1, 225, 225, 225) });
+    fixture.seedHour('2026-11-20T06', { '15': smoker(1, 225, 225, 225) });
 
     const chart = await chartOf(fixture);
 
@@ -418,7 +418,7 @@ describe('GET /cooks/{cookId}/chart: buckets', () => {
     });
     for (let h = 6; h < 19; h += 1) {
       const slots: HourSlots = {};
-      for (let m = 0; m < 60; m += 1) slots[String(m)] = grill(1, 225, 225, 225);
+      for (let m = 0; m < 60; m += 1) slots[String(m)] = smoker(1, 225, 225, 225);
       fixture.seedHour(`2026-11-20T${String(h).padStart(2, '0')}`, slots);
     }
 
@@ -440,10 +440,10 @@ describe('GET /cooks/{cookId}/chart: buckets', () => {
     });
     fixture.seedHour('2026-11-20T06', {
       '0': {
-        grill: { n: 3, min: 220, max: 230, sum: 675 },
+        smoker: { n: 3, min: 220, max: 230, sum: 675 },
         probe1: { n: 2, min: 140, max: 150, sum: 290 },
       },
-      '1': { grill: { n: 1, min: 210, max: 210, sum: 210 } },
+      '1': { smoker: { n: 1, min: 210, max: 210, sum: 210 } },
       '2': { probe4: { n: 1, min: 100, max: 100, sum: 100 } },
     });
 
@@ -453,7 +453,7 @@ describe('GET /cooks/{cookId}/chart: buckets', () => {
     expect(chart.points).toEqual([
       {
         t: '2026-11-20T06:00:00.000Z',
-        grill: { min: 210, max: 230, avg: (675 + 210) / 4 },
+        smoker: { min: 210, max: 230, avg: (675 + 210) / 4 },
         probe1: { min: 140, max: 150, avg: 145 },
       },
       { t: '2026-11-20T06:02:00.000Z', probe4: { min: 100, max: 100, avg: 100 } },
@@ -478,8 +478,8 @@ describe('GET /cooks/{cookId}/chart: headers', () => {
   it('x-meatgeek-request-charge sums the point reads and every query page', async () => {
     const fixture = setup();
     fixture.seedCook({ ...cook() });
-    fixture.seedHour('2026-11-20T06', { '20': grill(1, 225, 225, 225) });
-    fixture.seedHour('2026-11-20T07', { '20': grill(1, 226, 226, 226) });
+    fixture.seedHour('2026-11-20T06', { '20': smoker(1, 225, 225, 225) });
+    fixture.seedHour('2026-11-20T07', { '20': smoker(1, 226, 226, 226) });
 
     const response = await getCookChartHandler(
       request({ cookId: COOK_ID, requestId: 'req-9' }),
@@ -532,7 +532,7 @@ describe('GET /cooks/{cookId}/chart: the 720-point bound', () => {
     // One reading every 6 h for 200 days: 800 buckets of data.
     for (let k = 0; k < 800; k += 1) {
       const hour = new Date(start + k * 6 * 3_600_000).toISOString().slice(0, 13);
-      fixture.seedHour(hour, { '0': grill(1, 225, 225, 225) });
+      fixture.seedHour(hour, { '0': smoker(1, 225, 225, 225) });
     }
 
     const chart = await chartOf(fixture);

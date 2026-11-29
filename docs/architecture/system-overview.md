@@ -19,7 +19,7 @@ MeatGeek V2 is a comprehensive cloud-based BBQ temperature monitoring and cook m
 The existing Go-based device controller provides a solid foundation:
 
 ### Hardware Integration
-- **Temperature monitoring** from 5 RTD sensors (grill + 4 probes)
+- **Temperature monitoring** from 5 RTD sensors (1 Smoker Probe + 4 food probes)
 - **MCP3008 ADC** for analog-to-digital conversion
 - **LCD display** for local temperature readouts
 - **Raspberry Pi** hardware platform
@@ -38,7 +38,7 @@ The existing Go-based device controller provides a solid foundation:
 ```json
 {
   "temps": {
-    "grillTemp": 225.0,
+    "smokerTemp": 225.0,
     "probe1Temp": 160.0,
     "probe2Temp": 145.0,
     "probe3Temp": null,
@@ -52,12 +52,6 @@ The existing Go-based device controller provides a solid foundation:
 {
   "status": {
     "smokerid": "meatgeek3",
-    "augerOn": false,
-    "blowerOn": false,
-    "igniterOn": false,
-    "fireHealthy": true,
-    "mode": "test",
-    "setPoint": 200,
     "currentTime": "2025-01-26T10:30:00Z"
   }
 }

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// The plausible range of a smoker probe, in Fahrenheit. A grill or probe
+// The plausible range of a smoker probe, in Fahrenheit. A Smoker Probe or food probe
 // temperature outside it is an unplugged input or a faulty probe (a floating
 // MCP3008 input read as about 2,410 °F on the owner's Pi, HAR-151), so the
 // mapper publishes it as "no reading" instead of as data. The controller
@@ -33,8 +33,8 @@ func inRange(v float64) bool {
 // the caller controls the wall clock for tests and so the MessageId
 // (minted from the same ts) stays consistent with the reading.
 //
-// V1 grill probe quirk: older controller firmware emits 0.0 for an
-// unplugged grill probe; the current controller emits null (via
+// V1 Smoker Probe quirk: older controller firmware emits 0.0 for an
+// unplugged Smoker Probe; the current controller emits null (via
 // Temps.MarshalJSON) for a probe with no reading (internal/rtd, HAR-151).
 // Both shapes mean "sensor unplugged" in the V1 contract; we collapse both
 // to *float64(nil) here so the V2 reading carries a clean "absent" signal.
@@ -43,7 +43,7 @@ func inRange(v float64) bool {
 // reading 0°F is a valid sample. They are still collapsed on NaN/null
 // (the controller's MarshalJSON path).
 //
-// Any grill or probe temperature outside MinTempF..MaxTempF is also
+// Any Smoker Probe or food probe temperature outside MinTempF..MaxTempF is also
 // collapsed to nil; OutOfRangeFields names the ones that were, for the
 // caller to count and log.
 func MapV1ToTemperatureReading(v1 V1Status, timestamp time.Time, cookID *string) TemperatureReading {
@@ -51,7 +51,7 @@ func MapV1ToTemperatureReading(v1 V1Status, timestamp time.Time, cookID *string)
 		DeviceID:   v1.SmokerID,
 		Timestamp:  timestamp,
 		CookID:     cookID,
-		GrillTemp:  cleanGrill(v1.Temps.GrillTemp),
+		SmokerTemp: cleanSmoker(v1.Temps.SmokerTemp),
 		Probe1Temp: cleanProbe(v1.Temps.Probe1Temp),
 		Probe2Temp: cleanProbe(v1.Temps.Probe2Temp),
 		Probe3Temp: cleanProbe(v1.Temps.Probe3Temp),
@@ -64,21 +64,15 @@ func MapV1ToTemperatureReading(v1 V1Status, timestamp time.Time, cookID *string)
 // not currently sample host CPU/memory/disk); the integration step or a
 // future ticket can wire real host metrics in.
 //
-// The grill currentTemp is required by the spec (it is not nullable),
+// The smoker currentTemp is required by the spec (it is not nullable),
 // so unplugged/NaN maps to 0.0 here rather than absent. The probe fields
 // remain nullable.
 func MapV1ToDeviceStatus(v1 V1Status, timestamp time.Time) V2DeviceStatus {
 	return V2DeviceStatus{
-		DeviceID:    v1.SmokerID,
-		Timestamp:   timestamp,
-		AugerOn:     v1.AugerOn,
-		BlowerOn:    v1.BlowerOn,
-		IgniterOn:   v1.IgniterOn,
-		FireHealthy: v1.FireHealthy,
-		Mode:        v1.Mode,
-		SetPoint:    float64(v1.SetPoint),
+		DeviceID:  v1.SmokerID,
+		Timestamp: timestamp,
 		CurrentTemps: V2CurrentTemps{
-			Grill:  grillRequired(v1.Temps.GrillTemp),
+			Smoker: smokerRequired(v1.Temps.SmokerTemp),
 			Probe1: cleanProbe(v1.Temps.Probe1Temp),
 			Probe2: cleanProbe(v1.Temps.Probe2Temp),
 			Probe3: cleanProbe(v1.Temps.Probe3Temp),
@@ -91,7 +85,7 @@ func MapV1ToDeviceStatus(v1 V1Status, timestamp time.Time) V2DeviceStatus {
 }
 
 // OutOfRangeFields names the temperatures in t that are numbers but outside
-// MinTempF..MaxTempF ("grill", "probe1".."probe4"), in that order. The
+// MinTempF..MaxTempF ("smoker", "probe1".."probe4"), in that order. The
 // mapper publishes each of them as "no reading". nil, NaN and Inf are not
 // listed: they are the controller's ordinary "no reading", not a bad value.
 func OutOfRangeFields(t V1Temps) []string {
@@ -100,7 +94,7 @@ func OutOfRangeFields(t V1Temps) []string {
 		name string
 		v    *float64
 	}{
-		{"grill", t.GrillTemp},
+		{"smoker", t.SmokerTemp},
 		{"probe1", t.Probe1Temp},
 		{"probe2", t.Probe2Temp},
 		{"probe3", t.Probe3Temp},
@@ -116,9 +110,9 @@ func OutOfRangeFields(t V1Temps) []string {
 	return out
 }
 
-// cleanGrill collapses NaN/Inf/nil, an out-of-range value, and the V1
-// unplugged-grill sentinel (0.0) into a nil *float64.
-func cleanGrill(v *float64) *float64 {
+// cleanSmoker collapses NaN/Inf/nil, an out-of-range value, and the V1
+// unplugged-smoker sentinel (0.0) into a nil *float64.
+func cleanSmoker(v *float64) *float64 {
 	out := cleanProbe(v)
 	if out != nil && *out == 0.0 {
 		return nil
@@ -137,10 +131,10 @@ func cleanProbe(v *float64) *float64 {
 	return &out
 }
 
-// grillRequired returns a numeric grill value for the V2DeviceStatus
-// shape, which requires `currentTemps.grill`. NaN/Inf/nil and an
+// smokerRequired returns a numeric smoker value for the V2DeviceStatus
+// shape, which requires `currentTemps.smoker`. NaN/Inf/nil and an
 // out-of-range value collapse to 0.0 (the V1 unplugged contract).
-func grillRequired(v *float64) float64 {
+func smokerRequired(v *float64) float64 {
 	if v == nil || !inRange(*v) {
 		return 0.0
 	}

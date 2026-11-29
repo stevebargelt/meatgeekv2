@@ -47,47 +47,26 @@ export const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 export const DEFAULT_DEVICE_CONFIGURATION: Readonly<DeviceConfiguration> = Object.freeze({
   temperatureUnit: 'fahrenheit',
   pollingInterval: 30,
-  alertSettings: Object.freeze({
-    highTempThreshold: 0,
-    lowTempThreshold: 0,
-    enableSounds: false,
-    enablePushNotifications: false,
-  }),
 });
 
-/** A partial configuration as a caller sends it. `alertSettings` may itself be
- *  partial: its fields merge one by one. */
-export type DeviceConfigurationPatch = Omit<Partial<DeviceConfiguration>, 'alertSettings'> & {
-  alertSettings?: Partial<DeviceConfiguration['alertSettings']>;
-};
-
-/** Removes keys whose value is `undefined`, so a merge never blanks a field. */
-function definedOnly<T extends object>(value: T | undefined): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(value ?? {}).filter(([, member]) => member !== undefined)
-  ) as Partial<T>;
-}
+/** A partial configuration as a caller sends it. */
+export type DeviceConfigurationPatch = Partial<DeviceConfiguration>;
 
 /**
  * Merges `patch` field by field over `base`, filling any required field neither
- * supplies from {@link DEFAULT_DEVICE_CONFIGURATION}. `alertSettings` merges one
- * level deeper, so changing one threshold keeps the others.
+ * supplies from {@link DEFAULT_DEVICE_CONFIGURATION}. Only the fields
+ * {@link DeviceConfiguration} declares are kept, so a field an older document
+ * still stores (probe corrections, alert settings) never reaches a caller.
  */
 export function mergeDeviceConfiguration(
   base: Partial<DeviceConfiguration> | undefined,
   patch: DeviceConfigurationPatch | undefined
 ): DeviceConfiguration {
-  const { alertSettings: baseAlerts, ...baseRest } = definedOnly(base);
-  const { alertSettings: patchAlerts, ...patchRest } = definedOnly(patch);
   return {
-    ...DEFAULT_DEVICE_CONFIGURATION,
-    ...baseRest,
-    ...patchRest,
-    alertSettings: {
-      ...DEFAULT_DEVICE_CONFIGURATION.alertSettings,
-      ...definedOnly(baseAlerts),
-      ...definedOnly(patchAlerts),
-    },
+    temperatureUnit:
+      patch?.temperatureUnit ?? base?.temperatureUnit ?? DEFAULT_DEVICE_CONFIGURATION.temperatureUnit,
+    pollingInterval:
+      patch?.pollingInterval ?? base?.pollingInterval ?? DEFAULT_DEVICE_CONFIGURATION.pollingInterval,
   };
 }
 
@@ -118,12 +97,29 @@ type UnmappedDeviceField = Exclude<keyof StoredDevice, (typeof DEVICE_FIELDS)[nu
 const deviceFieldsAreExhaustive: [UnmappedDeviceField] extends [never] ? true : never = true;
 void deviceFieldsAreExhaustive;
 
+/** The {@link DeviceConfiguration} fields {@link toDevice} keeps from a stored document. */
+const CONFIGURATION_FIELDS = [
+  'temperatureUnit',
+  'pollingInterval',
+] as const satisfies readonly (keyof DeviceConfiguration)[];
+
+type UnmappedConfigurationField = Exclude<
+  keyof DeviceConfiguration,
+  (typeof CONFIGURATION_FIELDS)[number]
+>;
+/** Compile-time guard: fails if DeviceConfiguration gains a field not listed above. */
+const configurationFieldsAreExhaustive: [UnmappedConfigurationField] extends [never]
+  ? true
+  : never = true;
+void configurationFieldsAreExhaustive;
+
 /** A devices document as Cosmos returns it: the Device fields but the live
  *  `connection`, plus system properties the static type cannot see. Never
  *  returned without {@link toDevice}. */
 type StoredDevice = Omit<Device, 'connection'>;
 
-/** Projects a stored document onto the Device shape. Absent fields stay absent. */
+/** Projects a stored document onto the Device shape. Absent fields stay absent;
+ *  a stored configuration keeps only its declared fields. */
 export function toDevice(document: StoredDevice): Device {
   const source = document as unknown as Record<string, unknown>;
   const device: Record<string, unknown> = {};
@@ -131,6 +127,18 @@ export function toDevice(document: StoredDevice): Device {
     if (source[field] !== undefined) {
       device[field] = source[field];
     }
+  }
+  // An older document may still store configuration fields the contract no
+  // longer has; keep only the declared ones, and fill in nothing.
+  if (document.configuration !== undefined) {
+    const stored = document.configuration as unknown as Record<string, unknown>;
+    const configuration: Record<string, unknown> = {};
+    for (const field of CONFIGURATION_FIELDS) {
+      if (stored[field] !== undefined) {
+        configuration[field] = stored[field];
+      }
+    }
+    device['configuration'] = configuration;
   }
   return device as unknown as Device;
 }

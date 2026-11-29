@@ -203,8 +203,6 @@ export type WebSocketMessageType =
   | 'temperature_update'
   | 'cook_started'
   | 'cook_stopped' 
-  | 'cook_paused'
-  | 'cook_resumed'
   | 'device_online'
   | 'device_offline'
   | 'alert_triggered'

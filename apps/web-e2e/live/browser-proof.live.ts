@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import {
-  distinctiveGrillF,
-  grillText,
+  distinctiveSmokerF,
+  smokerText,
   heardSince,
   isAncestorCommit,
   LAST_HEARD_SKEW_MS,
@@ -296,7 +296,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       const form = page.getByRole('form', { name: /^Start a cook on / });
       await form.getByLabel('Name', { exact: true }).fill(cookName);
       await form.getByLabel('Meat type').fill('Brisket');
-      await form.getByLabel('Grill target (°F)').fill('225');
+      await form.getByLabel('Smoker target (°F)').fill('225');
       await form.getByRole('button', { name: 'Start', exact: true }).click();
       await expect(page, 'starting the cook did not open its page').toHaveURL(
         new RegExp(`^${escapeRegExp(appOrigin)}/cooks/[^/]+$`)
@@ -311,17 +311,17 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
 
     await test.step('6. a pushed reading reaches the screen', async () => {
       const unit = device?.configuration?.temperatureUnit;
-      const grillF = distinctiveGrillF(Date.now());
-      const expected = grillText(grillF, unit);
-      log(`Sending 10 readings as ${env.deviceId} with grill ${grillF} °F`);
+      const smokerF = distinctiveSmokerF(Date.now());
+      const expected = smokerText(smokerF, unit);
+      log(`Sending 10 readings as ${env.deviceId} with smoker ${smokerF} °F`);
 
       const run = startSimDevice(env.simdeviceBin, env.simdevice, [
         '--count',
         '10',
         '--interval',
         '1s',
-        '--grill',
-        String(grillF),
+        '--smoker',
+        String(smokerF),
       ]);
       sim = run;
       // The browser's own clock when the panel first showed the value.
@@ -329,8 +329,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         .waitForFunction(
           text => {
             const live = document.querySelector('[data-testid="cook-live-panel"]');
-            const grill = live?.querySelector('[data-channel="grill"] dd');
-            return live?.getAttribute('data-state') === 'live' && grill?.textContent === text
+            const smoker = live?.querySelector('[data-channel="smoker"] dd');
+            return live?.getAttribute('data-state') === 'live' && smoker?.textContent === text
               ? Date.now()
               : false;
           },
@@ -345,14 +345,14 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       try {
         shownAt = await Promise.race([shown, failedSend]);
       } catch (error) {
-        const grill = await panel
-          .locator('[data-channel="grill"] dd')
+        const smoker = await panel
+          .locator('[data-channel="smoker"] dd')
           .textContent()
           .catch(() => null);
         const state = await panel.getAttribute('data-state').catch(() => null);
         throw new Error(
-          `The live panel did not show grill ${expected} within ${PUSH_TIMEOUT_MS / 1000} s ` +
-            `(it shows ${grill ?? 'nothing'}, data-state ${state ?? 'none'}): ` +
+          `The live panel did not show smoker ${expected} within ${PUSH_TIMEOUT_MS / 1000} s ` +
+            `(it shows ${smoker ?? 'nothing'}, data-state ${state ?? 'none'}): ` +
             (error instanceof Error ? error.message : String(error))
         );
       }

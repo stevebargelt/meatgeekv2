@@ -107,7 +107,7 @@ export function getTemperatureColor(temp: number | null, targetTemp?: number): s
     }
   }
   
-  // Default color ranges for grill temperatures
+  // Default color ranges for smoker temperatures
   if (temp < 200) {
     return '#3b82f6'; // Blue - low
   } else if (temp < 250) {
@@ -163,11 +163,4 @@ export function calculateAverageTemperature(readings: Array<{ temperature: numbe
   
   const sum = readings.reduce((total, reading) => total + reading.temperature, 0);
   return sum / readings.length;
-}
-
-/**
- * Applies temperature correction/calibration
- */
-export function applyCorrectionOffset(temperature: number, offset: number): number {
-  return temperature + offset;
 }

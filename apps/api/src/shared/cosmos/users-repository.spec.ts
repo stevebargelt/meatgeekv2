@@ -85,13 +85,13 @@ describe('HAR-27 toUser', () => {
       extra: 'x',
     } as unknown as StoredUser;
 
-    expect(toUser(document, ['grill-1'])).toEqual({
+    expect(toUser(document, ['smoker-1'])).toEqual({
       id: 'tid:oid',
       name: 'Pit Master',
       email: 'pit@example.com',
       preferences: DEFAULT_USER_PREFERENCES,
       createdAt: '2026-01-01T00:00:00.000Z',
-      devices: ['grill-1'],
+      devices: ['smoker-1'],
     });
   });
 });

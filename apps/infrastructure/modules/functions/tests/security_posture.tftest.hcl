@@ -708,6 +708,38 @@ run "apns_call_settings_need_a_vault" {
   }
 }
 
+# #252 — the dev-only lock-screen restart interval: absent unless set, dev only.
+run "live_activity_restart_interval_is_absent_by_default" {
+  command = plan
+  assert {
+    condition     = length([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : s.name if s.name == "LIVE_ACTIVITY_RESTART_AFTER_MINUTES"]) == 0
+    error_message = "LIVE_ACTIVITY_RESTART_AFTER_MINUTES must be absent unless set"
+  }
+}
+
+run "live_activity_restart_interval_reaches_a_dev_app" {
+  command = plan
+  variables {
+    environment                         = "dev"
+    live_activity_restart_after_minutes = 10
+  }
+  assert {
+    condition     = [for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : s.value if s.name == "LIVE_ACTIVITY_RESTART_AFTER_MINUTES"] == ["10"]
+    error_message = "A set interval must reach the dev app as LIVE_ACTIVITY_RESTART_AFTER_MINUTES"
+  }
+}
+
+run "live_activity_restart_interval_is_refused_outside_dev" {
+  command = plan
+  variables {
+    environment                         = "prod"
+    live_activity_restart_after_minutes = 10
+  }
+  expect_failures = [
+    var.live_activity_restart_after_minutes,
+  ]
+}
+
 run "apns_host_must_be_apple" {
   command = plan
   variables {

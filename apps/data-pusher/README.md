@@ -318,7 +318,7 @@ dist/simdevice --twin --count 3      # read the twin first; readings carry its c
 | `--timeout D` | With `--twin`, how long to wait for the twin (both GETs and the report). No twin response in time exits `1`. | `30s` |
 | `--start T` | With `--step`: stamp reading _i_ (0-based) `T + i × step` instead of the wall clock. `T` is RFC 3339 (`2026-11-01T06:00:07.250Z`), cut to milliseconds. Pacing is unchanged: `--interval` and `--inflight` still decide when each reading is sent. One of `--start`/`--step` without the other exits `2`. | (wall clock) |
 | `--step D` | With `--start`: the gap between consecutive readings' timestamps, at least `1ms` (`5s`). | (none) |
-| `--grill F` | Send grill temperature `F` (°F) on every reading in place of the synthetic curve, so a reader can tell this run's readings from older ones (the live browser proof, HAR-99). Must be a finite number; otherwise exits `2`. | (synthetic, near 225) |
+| `--smoker F` | Send smoker temperature `F` (°F) on every reading in place of the synthetic curve, so a reader can tell this run's readings from older ones (the live browser proof, HAR-99). Must be a finite number; otherwise exits `2`. | (synthetic, near 225) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` (env) | Export spans, as for the pusher | (no-op) |
 
 `simdevice identity init --device-id <id> [--state-dir <dir>]` is the
@@ -465,20 +465,13 @@ declarations.
   "id": "...",
   "smokerid": "meatgeek3",
   "type": "status",
-  "augerOn": false,
-  "blowerOn": true,
-  "igniterOn": false,
-  "fireHealthy": true,
-  "mode": "smoking",
-  "setPoint": 225,
   "temps": {
-    "grillTemp": 225.0,
+    "smokerTemp": 225.0,
     "probe1Temp": 160.0,
     "probe2Temp": 145.0,
     "probe3Temp": null,
     "probe4Temp": 200.0
   },
-  "modeTime": "...",
   "currentTime": "2026-05-26T10:30:00Z"
 }
 ```
@@ -486,7 +479,7 @@ declarations.
 NaN-valued temps in the V1 wire format mean "probe unplugged" and map to
 nullable `*float64` (i.e. JSON `null`) in V2.
 
-A grill or probe temperature outside −40…800 °F is also published as no reading
+A smoker or probe temperature outside −40…800 °F is also published as no reading
 (`null`), whatever controller sent it (`wire.OutOfRangeFields`, HAR-151). The
 enqueuer logs one `out_of_range` warning per poll that had any, with the field
 names (`fields: ["probe3"]`), that poll's `count` and the running `total`, never
@@ -507,7 +500,7 @@ fails one of the two.
   "deviceId": "meatgeek3",
   "timestamp": "2026-05-26T10:30:15.123Z",
   "cookId": "cook-456",
-  "grillTemp": 225.0,
+  "smokerTemp": 225.0,
   "probe1Temp": 160.0,
   "probe2Temp": 145.0,
   "probe3Temp": null,

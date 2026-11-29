@@ -52,8 +52,8 @@ function expectSentReading(
   );
   api.check(
     response,
-    typeof reading.grillTemp === 'number' && Number.isFinite(reading.grillTemp),
-    `reading.grillTemp is ${JSON.stringify(reading.grillTemp)}, not a number`
+    typeof reading.smokerTemp === 'number' && Number.isFinite(reading.smokerTemp),
+    `reading.smokerTemp is ${JSON.stringify(reading.smokerTemp)}, not a number`
   );
   expectNoSystemProperties(api, response);
 }

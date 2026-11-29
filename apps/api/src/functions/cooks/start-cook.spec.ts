@@ -47,8 +47,12 @@ beforeAll(() => {
   ).DeviceTwinSyncError;
 });
 
-function mockRequest(body: Partial<StartCookRequest>, requestIdHeader?: string): HttpRequest {
-  const headers = new Map<string, string>();
+function mockRequest(
+  body: Partial<StartCookRequest>,
+  requestIdHeader?: string,
+  extraHeaders: Record<string, string> = {}
+): HttpRequest {
+  const headers = new Map<string, string>(Object.entries(extraHeaders));
   if (requestIdHeader !== undefined) {
     headers.set('X-Request-ID', requestIdHeader);
   }
@@ -63,13 +67,16 @@ function mockRequest(body: Partial<StartCookRequest>, requestIdHeader?: string):
 interface Captured {
   ctx: InvocationContext;
   messages: () => SignalROutputMessage[] | undefined;
+  warnings: string[];
 }
 
 function mockContext(): Captured {
   let captured: SignalROutputMessage[] | undefined;
+  const warnings: string[] = [];
   const ctx = {
     invocationId: INVOCATION_ID,
     log: () => undefined,
+    warn: (message: string) => void warnings.push(message),
     error: () => undefined,
     extraOutputs: {
       set: (output: unknown, value: unknown) => {
@@ -79,7 +86,7 @@ function mockContext(): Captured {
       },
     },
   } as unknown as InvocationContext;
-  return { ctx, messages: () => captured };
+  return { ctx, messages: () => captured, warnings };
 }
 
 /**
@@ -252,6 +259,184 @@ describe('startCookHandler', () => {
     expect(envelope.deviceId).toBe(validBody.deviceId);
     expect(envelope.cookId).toBe(envelope.payload.id);
     expect(envelope.payload.id).toBe(persisted.id);
+  });
+
+  describe('#250: the lock-screen broadcast channel', () => {
+    it('a new cook carries the channel its activities subscribe to', async () => {
+      const { ctx } = mockContext();
+      const { deps, writes } = authedDeps();
+
+      const res = await startCookHandler(mockRequest(validBody), ctx, {
+        ...deps,
+        createActivityChannel: async () => 'channel-abc',
+      });
+
+      expect(res.status).toBe(201);
+      expect(writes[0].liveActivityChannelId).toBe('channel-abc');
+      expect((res.jsonBody as Cook).liveActivityChannelId).toBe('channel-abc');
+    });
+
+    it('a channel Apple did not create, or a failure, never fails the start', async () => {
+      for (const createActivityChannel of [
+        async () => undefined,
+        async () => {
+          throw new Error('apns_unreachable');
+        },
+      ]) {
+        const { ctx } = mockContext();
+        const { deps, writes } = authedDeps();
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          createActivityChannel,
+        });
+
+        expect(res.status).toBe(201);
+        expect(writes[0]).not.toHaveProperty('liveActivityChannelId');
+      }
+    });
+
+    it('#329: a refused or unanswered create is one warning, and the cook still starts', async () => {
+      const { ApnsClient } = require('../../shared/apns/apns-client') as typeof import('../../shared/apns/apns-client');
+      const { activityChannelCreator } = require('./start-cook') as typeof import('./start-cook');
+      const answers: Array<() => Promise<{ status: number; body: string }>> = [
+        async () => ({ status: 400, body: JSON.stringify({ reason: 'BroadcastFeatureNotEnabled' }) }),
+        async () => {
+          throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+        },
+      ];
+      const expected = [
+        'status=400 reason=BroadcastFeatureNotEnabled',
+        'status=none reason=ECONNREFUSED',
+      ];
+      for (const [i, answer] of answers.entries()) {
+        const { ctx, warnings } = mockContext();
+        const { deps, writes } = authedDeps();
+        const apns = new ApnsClient({
+          transport: { send: answer },
+          tokens: { get: async () => 'provider-token' },
+          host: 'api.sandbox.push.apple.com',
+          bundleId: 'com.meatgeek.ios',
+        });
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          createActivityChannel: activityChannelCreator(() => apns),
+        });
+
+        expect(res.status).toBe(201);
+        expect(writes[0]).not.toHaveProperty('liveActivityChannelId');
+        expect(warnings).toEqual([
+          `activity channel call failed op=create cookId=${validBody.id} ${expected[i]}`,
+        ]);
+      }
+    });
+  });
+
+  describe('#251: the cook is started on the lock screen of the owner\'s phones', () => {
+    const ORIGIN = 'a'.repeat(64);
+
+    function recordingStarts() {
+      const calls: Array<{ cook: Cook; unit: string; exceptTokenId?: string }> = [];
+      return {
+        calls,
+        startActivities: async (cook: Cook, unit: string, exceptTokenId?: string) => {
+          calls.push({ cook, unit, exceptTokenId });
+          return { attempted: 1, accepted: 1 };
+        },
+      };
+    }
+
+    it('a new cook starts its activity by push, skipping the phone that started it', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+      const starts = recordingStarts();
+
+      const res = await startCookHandler(
+        mockRequest(validBody, undefined, { 'x-push-token-id': ORIGIN }),
+        ctx,
+        { ...deps, createActivityChannel: async () => 'channel-abc', ...starts }
+      );
+
+      expect(res.status).toBe(201);
+      expect(starts.calls).toHaveLength(1);
+      expect(starts.calls[0].cook.id).toBe(COOK_ID);
+      expect(starts.calls[0].cook.liveActivityChannelId).toBe('channel-abc');
+      expect(starts.calls[0].unit).toBe('fahrenheit');
+      expect(starts.calls[0].exceptTokenId).toBe(ORIGIN);
+    });
+
+    it('started from the web (no phone named), every phone gets one', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+      const starts = recordingStarts();
+
+      await startCookHandler(
+        mockRequest(validBody, undefined, { 'x-push-token-id': 'not-a-token-id' }),
+        ctx,
+        { ...deps, ...starts }
+      );
+
+      expect(starts.calls).toHaveLength(1);
+      expect(starts.calls[0].exceptTokenId).toBeUndefined();
+    });
+
+    it('a replayed start sends no second push-to-start', async () => {
+      const { ctx } = mockContext();
+      const repo = fakeRepository();
+      const { deps } = authedDeps(repo);
+      const starts = recordingStarts();
+
+      await startCookHandler(mockRequest(validBody), ctx, { ...deps, ...starts });
+      await startCookHandler(mockRequest(validBody), mockContext().ctx, { ...deps, ...starts });
+
+      expect(starts.calls).toHaveLength(1);
+    });
+
+    it('the twin sync does not wait for the push-to-starts, and the response waits for both', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+      let releasePushes: () => void = () => undefined;
+      const pushesOut = new Promise<void>(resolve => {
+        releasePushes = resolve;
+      });
+      let twinSynced = false;
+      let pushesDone = false;
+
+      const pending = startCookHandler(mockRequest(validBody), ctx, {
+        ...deps,
+        syncDeviceTwin: async (...args) => {
+          const result = await deps.syncDeviceTwin(...args);
+          twinSynced = true;
+          releasePushes();
+          return result;
+        },
+        startActivities: async () => {
+          await pushesOut;
+          pushesDone = true;
+          return { attempted: 1, accepted: 1 };
+        },
+      });
+
+      const res = await pending;
+      expect(twinSynced).toBe(true);
+      expect(pushesDone).toBe(true);
+      expect(res.status).toBe(201);
+    });
+
+    it('a failed push-to-start never fails the start', async () => {
+      const { ctx } = mockContext();
+      const { deps } = authedDeps();
+
+      const res = await startCookHandler(mockRequest(validBody), ctx, {
+        ...deps,
+        startActivities: async () => {
+          throw new Error('apns_unreachable');
+        },
+      });
+
+      expect(res.status).toBe(201);
+    });
   });
 
   it('never persists or returns the retired user-1 tenant', async () => {

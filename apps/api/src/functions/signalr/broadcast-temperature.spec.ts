@@ -188,19 +188,19 @@ describe('broadcastTemperatureHandler', () => {
         deviceId: 'smoker-a',
         iothubEnqueuedTime: T0,
         enqueuedTimeUtc: T0,
-        body: { deviceId: 'someone-else', timestamp: T0, grillTemp: 225, probe1Temp: 140 },
+        body: { deviceId: 'someone-else', timestamp: T0, smokerTemp: 225, probe1Temp: 140 },
       },
       {
         deviceId: 'smoker-b',
         iothubEnqueuedTime: T1,
         enqueuedTimeUtc: T1,
-        body: { deviceId: 'smoker-a', timestamp: T1, grillTemp: 250, cookId: 'cook-1' },
+        body: { deviceId: 'smoker-a', timestamp: T1, smokerTemp: 250, cookId: 'cook-1' },
       },
       {
         deviceId: 'smoker-a',
         iothubEnqueuedTime: T2,
         enqueuedTimeUtc: T2,
-        body: { timestamp: T2, grillTemp: 226 },
+        body: { timestamp: T2, smokerTemp: 226 },
       },
     ];
     const { run, captured } = invoke(events);
@@ -231,7 +231,7 @@ describe('broadcastTemperatureHandler', () => {
       deviceId: i % 10 === 0 ? 'smoker-b' : 'smoker-a',
       iothubEnqueuedTime: T0,
       enqueuedTimeUtc: T0,
-      body: { timestamp: T0, grillTemp: 200 + i },
+      body: { timestamp: T0, smokerTemp: 200 + i },
     }));
     const { run, captured } = invoke(events);
     await run;
@@ -343,7 +343,7 @@ describe('broadcastTemperatureHandler', () => {
           deviceId: 'spoofed',
           timestamp: T0,
           cookId: 'cook-7',
-          grillTemp: 225.5,
+          smokerTemp: 225.5,
           probe1Temp: 140,
           probe2Temp: 'hot',
           extra: 'not modelled',
@@ -354,7 +354,7 @@ describe('broadcastTemperatureHandler', () => {
         deviceId: 'smoker-b',
         iothubEnqueuedTime: T2,
         enqueuedTimeUtc: T2,
-        body: { grillTemp: 200 },
+        body: { smokerTemp: 200 },
       },
     ];
     const { run, captured } = invoke(events);
@@ -369,7 +369,7 @@ describe('broadcastTemperatureHandler', () => {
       deviceId: 'smoker-a',
       timestamp: T0,
       cookId: 'cook-7',
-      grillTemp: 225.5,
+      smokerTemp: 225.5,
       probe1Temp: 140,
       enqueuedTimeUtc: T1,
     });
@@ -391,7 +391,7 @@ describe('broadcastTemperatureHandler', () => {
   });
 
   it('accepts object, string and Buffer bodies alike', async () => {
-    const reading = { timestamp: T0, grillTemp: 230, probe3Temp: 150 };
+    const reading = { timestamp: T0, smokerTemp: 230, probe3Temp: 150 };
     const { run, captured } = invoke([
       { deviceId: 'smoker-a', iothubEnqueuedTime: T0, enqueuedTimeUtc: T0, body: reading },
       {
@@ -426,7 +426,7 @@ describe('broadcastTemperatureHandler', () => {
       deviceId,
       iothubEnqueuedTime: T0,
       enqueuedTimeUtc: T0,
-      body: { timestamp: T0, grillTemp: 225 },
+      body: { timestamp: T0, smokerTemp: 225 },
     });
     const { run, captured } = invoke([
       good('smoker-a'),
@@ -434,7 +434,7 @@ describe('broadcastTemperatureHandler', () => {
       {
         iothubEnqueuedTime: T0,
         enqueuedTimeUtc: T0,
-        body: { deviceId: 'smoker-x', timestamp: T0, grillTemp: 1 },
+        body: { deviceId: 'smoker-x', timestamp: T0, smokerTemp: 1 },
       },
       // Non-JSON body, as a string and as bytes.
       { deviceId: 'smoker-a', iothubEnqueuedTime: T0, enqueuedTimeUtc: T0, body: 'not json {' },
@@ -445,7 +445,7 @@ describe('broadcastTemperatureHandler', () => {
         body: Buffer.from([0xff, 0xfe, 0x00]),
       },
       // No timestamp anywhere: neither Body.timestamp nor iothub-enqueuedtime.
-      { deviceId: 'smoker-a', enqueuedTimeUtc: T0, body: { grillTemp: 225 } },
+      { deviceId: 'smoker-a', enqueuedTimeUtc: T0, body: { smokerTemp: 225 } },
       good('smoker-b'),
     ]);
     await expect(run).resolves.toBeUndefined();
@@ -463,7 +463,7 @@ describe('broadcastTemperatureHandler', () => {
           deviceId: 'secret-device',
           iothubEnqueuedTime: T0,
           enqueuedTimeUtc: T0,
-          body: { timestamp: T0, cookId: 'secret-cook', grillTemp: 225 },
+          body: { timestamp: T0, cookId: 'secret-cook', smokerTemp: 225 },
         },
         { deviceId: 'secret-device', body: 'secret-body' },
       ],
@@ -507,13 +507,13 @@ describe('broadcastTemperatureHandler', () => {
           // Device stamped 10:00:00, hub enqueued 10:00:02, pushed at 10:00:30.
           iothubEnqueuedTime: '2026-11-19T10:00:02.000Z',
           enqueuedTimeUtc: '2026-11-19T10:00:03.000Z',
-          body: { timestamp: T0, grillTemp: 225 },
+          body: { timestamp: T0, smokerTemp: 225 },
         },
         {
           deviceId: 'smoker-b',
           iothubEnqueuedTime: '2026-11-19T10:00:05.250Z',
           enqueuedTimeUtc: '2026-11-19T10:00:06.000Z',
-          body: { timestamp: T1, grillTemp: 226 },
+          body: { timestamp: T1, smokerTemp: 226 },
         },
       ]);
       await run;
@@ -569,7 +569,7 @@ describe('broadcastTemperatureHandler', () => {
         {
           deviceId: 'smoker-a',
           iothubEnqueuedTime: T1,
-          body: { timestamp: T0, cookId: 'cook-1', grillTemp: 225 },
+          body: { timestamp: T0, cookId: 'cook-1', smokerTemp: 225 },
         },
         {
           deviceId: 'smoker-b',

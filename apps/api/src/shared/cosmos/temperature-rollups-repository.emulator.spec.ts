@@ -217,12 +217,12 @@ describe('HAR-86 temperature rollups against the Cosmos emulator', () => {
       [
         changed(deviceId, {
           timestamp: '2026-11-20T10:15:05.000Z',
-          grillTemp: 225,
+          smokerTemp: 225,
           probe1Temp: 150,
         }),
-        changed(deviceId, { timestamp: '2026-11-20T10:15:25.000Z', grillTemp: 231.5 }),
-        changed(deviceId, { timestamp: '2026-11-20T10:59:59.000Z', grillTemp: 228 }),
-        changed(deviceId, { timestamp: '2026-11-20T11:00:00.000Z', grillTemp: 229 }),
+        changed(deviceId, { timestamp: '2026-11-20T10:15:25.000Z', smokerTemp: 231.5 }),
+        changed(deviceId, { timestamp: '2026-11-20T10:59:59.000Z', smokerTemp: 228 }),
+        changed(deviceId, { timestamp: '2026-11-20T11:00:00.000Z', smokerTemp: 229 }),
         changed(deviceId, 'not-json' as unknown as Record<string, unknown>),
       ],
       context(),
@@ -232,7 +232,7 @@ describe('HAR-86 temperature rollups against the Cosmos emulator', () => {
       [
         changed(deviceId, {
           timestamp: '2026-11-20T10:15:45.000Z',
-          grillTemp: 220,
+          smokerTemp: 220,
           probe1Temp: 155,
         }),
       ],
@@ -248,40 +248,40 @@ describe('HAR-86 temperature rollups against the Cosmos emulator', () => {
       hourStart: '2026-11-20T10:00:00.000Z',
       slots: {
         '15': {
-          grill: { n: 3, min: 220, max: 231.5, sum: 676.5 },
+          smoker: { n: 3, min: 220, max: 231.5, sum: 676.5 },
           probe1: { n: 2, min: 150, max: 155, sum: 305 },
         },
-        '59': { grill: { n: 1, min: 228, max: 228, sum: 228 } },
+        '59': { smoker: { n: 1, min: 228, max: 228, sum: 228 } },
       },
     });
     const elevenId = rollupDocumentId(deviceId, Date.parse('2026-11-20T11:00:00.000Z'));
     const { resource: eleven } = await container.item(elevenId, deviceId).read();
-    expect(eleven?.slots).toEqual({ '0': { grill: { n: 1, min: 229, max: 229, sum: 229 } } });
+    expect(eleven?.slots).toEqual({ '0': { smoker: { n: 1, min: 229, max: 229, sum: 229 } } });
   });
 
   it('two writers racing on one hour document both land (real 412/409 and retry)', async () => {
     const deviceId = `emu-race-${randomUUID()}`;
     const deltas = (temp: number) =>
-      foldReadings([{ deviceId, timestamp: '2026-11-20T10:01:00.000Z', grillTemp: temp }]);
+      foldReadings([{ deviceId, timestamp: '2026-11-20T10:01:00.000Z', smokerTemp: temp }]);
 
     await Promise.all([200, 210, 220, 230].map(temp => repository.applyBucket(deltas(temp)[0])));
 
     const id = rollupDocumentId(deviceId, Date.parse('2026-11-20T10:00:00.000Z'));
     const { resource } = await container.item(id, deviceId).read();
-    expect(resource?.slots).toEqual({ '1': { grill: { n: 4, min: 200, max: 230, sum: 860 } } });
+    expect(resource?.slots).toEqual({ '1': { smoker: { n: 4, min: 200, max: 230, sum: 860 } } });
   });
 
   it('the chart query returns the window under the narrowed indexing policy, and the chart builds', async () => {
     const deviceId = `emu-chart-${randomUUID()}`;
     const neighbour = `emu-chart-${randomUUID()}`;
     const readings = [
-      { deviceId, timestamp: '2026-11-20T05:59:00.000Z', grillTemp: 1 }, // hour before the window
-      { deviceId, timestamp: '2026-11-20T06:15:10.000Z', grillTemp: 225 },
-      { deviceId, timestamp: '2026-11-20T06:16:10.000Z', grillTemp: 227 },
-      { deviceId, timestamp: '2026-11-20T07:29:59.000Z', grillTemp: 230 },
-      { deviceId, timestamp: '2026-11-20T07:31:00.000Z', grillTemp: 999 }, // after endTime
-      { deviceId, timestamp: '2026-11-20T09:00:00.000Z', grillTemp: 999 }, // after endTime
-      { deviceId: neighbour, timestamp: '2026-11-20T06:20:00.000Z', grillTemp: 999 },
+      { deviceId, timestamp: '2026-11-20T05:59:00.000Z', smokerTemp: 1 }, // hour before the window
+      { deviceId, timestamp: '2026-11-20T06:15:10.000Z', smokerTemp: 225 },
+      { deviceId, timestamp: '2026-11-20T06:16:10.000Z', smokerTemp: 227 },
+      { deviceId, timestamp: '2026-11-20T07:29:59.000Z', smokerTemp: 230 },
+      { deviceId, timestamp: '2026-11-20T07:31:00.000Z', smokerTemp: 999 }, // after endTime
+      { deviceId, timestamp: '2026-11-20T09:00:00.000Z', smokerTemp: 999 }, // after endTime
+      { deviceId: neighbour, timestamp: '2026-11-20T06:20:00.000Z', smokerTemp: 999 },
     ];
     for (const delta of foldReadings(readings)) {
       await repository.applyBucket(delta);
@@ -327,9 +327,9 @@ describe('HAR-86 temperature rollups against the Cosmos emulator', () => {
       endTime: cook.endTime,
       bucketSeconds: 60,
       points: [
-        { t: '2026-11-20T06:15:00.000Z', grill: { min: 225, max: 225, avg: 225 } },
-        { t: '2026-11-20T06:16:00.000Z', grill: { min: 227, max: 227, avg: 227 } },
-        { t: '2026-11-20T07:29:00.000Z', grill: { min: 230, max: 230, avg: 230 } },
+        { t: '2026-11-20T06:15:00.000Z', smoker: { min: 225, max: 225, avg: 225 } },
+        { t: '2026-11-20T06:16:00.000Z', smoker: { min: 227, max: 227, avg: 227 } },
+        { t: '2026-11-20T07:29:00.000Z', smoker: { min: 230, max: 230, avg: 230 } },
       ],
     });
   });

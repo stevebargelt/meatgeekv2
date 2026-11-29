@@ -411,6 +411,9 @@ module "azure_functions" {
   apns_bundle_id = var.apns_bundle_id
   apns_host      = var.apns_host
 
+  # #252: dev only; 0 publishes nothing.
+  live_activity_restart_after_minutes = var.live_activity_restart_after_minutes
+
   # S2 HTTP posture — explicit per-environment CORS + optional Entra ID auth.
   cors_allowed_origins            = var.functions_cors_allowed_origins
   auth_active_directory_client_id = var.functions_auth_client_id

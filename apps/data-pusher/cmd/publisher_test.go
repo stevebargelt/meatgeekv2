@@ -103,7 +103,7 @@ func enqueueAndPublish(t *testing.T, tracer oteltrace.Tracer, q *queue.Queue, re
 // something to read.
 func mustReading(t *testing.T, cookID string) json.RawMessage {
 	t.Helper()
-	m := map[string]any{"deviceId": "meatgeek3", "grillTemp": 225}
+	m := map[string]any{"deviceId": "meatgeek3", "smokerTemp": 225}
 	if cookID != "" {
 		m["cookId"] = cookID
 	}

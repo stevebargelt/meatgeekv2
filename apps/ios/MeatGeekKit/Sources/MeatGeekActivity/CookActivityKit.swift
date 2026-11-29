@@ -14,8 +14,10 @@ extension Components.Schemas.CookActivityAttributes: ActivityAttributes {
 /// decides what an activity shows; `CookActivityTracker` and
 /// `CookActivityPresenter` (MeatGeekKit) do.
 ///
-/// Local activities only (`pushType: nil`): nothing here uses push, so the
-/// token streams issue nothing until a later issue asks for push tokens.
+/// An activity for a cook with a broadcast channel subscribes to it
+/// (`pushType: .channel`, #250): the server sends its updates and its end
+/// there, once a minute and at once on a reached target or the cook's end.
+/// A cook with no channel gets a local activity (`pushType: nil`).
 @MainActor
 public final class ActivityKitLiveActivities: LiveActivities {
     public init() {}
@@ -28,8 +30,9 @@ public final class ActivityKitLiveActivities: LiveActivities {
 
     /// Throws when Live Activities are off (`ActivityAuthorizationError`) or
     /// the system refuses for any other reason.
-    public func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState) throws -> String {
-        let activity = try Activity.request(attributes: attributes, content: Self.content(state), pushType: nil)
+    public func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState, channel: String?) throws -> String {
+        let pushType: PushType? = channel.map { .channel($0) }
+        let activity = try Activity.request(attributes: attributes, content: Self.content(state), pushType: pushType)
         return activity.id
     }
 
@@ -55,6 +58,11 @@ public final class ActivityKitLiveActivities: LiveActivities {
     public func end(_ id: String, _ state: CookActivityContentState) {
         let policy: ActivityUIDismissalPolicy = CookActivityPresenter.dismissalDate(for: state).map { .after($0) } ?? .default
         enqueue { await Self.activity(id)?.end(Self.content(state), dismissalPolicy: policy) }
+    }
+
+    /// Signed out (#251): off the lock screen at once, showing what it shows.
+    public func dismiss(_ id: String) {
+        enqueue { await Self.activity(id)?.end(nil, dismissalPolicy: .immediate) }
     }
 
     /// The state with its stale date: three minutes after it was sent

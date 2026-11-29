@@ -66,7 +66,7 @@ describe('MG-9 cross-surface unification', () => {
           'tid-test:oid-test'
         );
         expect(cook.targetTemps).toEqual({
-          grill: MEAT_TYPES.PORK_SHOULDER.defaultGrillTemp,
+          grill: MEAT_TYPES.PORK_SHOULDER.defaultSmokerTemp,
           probe1: MEAT_TYPES.PORK_SHOULDER.defaultMeatTemp,
         });
 
@@ -263,12 +263,12 @@ describe('MG-9 temperature-calculator hardening', () => {
 
   describe('detectAnomalies thresholds', () => {
     const readingsForProbe = (temps: number[]): TemperatureReading[] =>
-      temps.map((grillTemp, i) => ({
+      temps.map((smokerTemp, i) => ({
         deviceId: 'device-1',
         timestamp: new Date(
           new Date('2026-01-01T00:00:00.000Z').getTime() + i * 60_000
         ).toISOString(),
-        grillTemp,
+        smokerTemp,
       }));
 
     it('falls back to the documented 15/25/50°F default bands', () => {
@@ -276,22 +276,22 @@ describe('MG-9 temperature-calculator hardening', () => {
 
       // Δ below 15 → not an anomaly.
       expect(
-        calc.detectAnomalies(readingsForProbe([100, 110])).find(a => a.probe === 'grill')
+        calc.detectAnomalies(readingsForProbe([100, 110])).find(a => a.probe === 'smoker')
       ).toBeUndefined();
 
       // Δ=20 (>15, ≤25) → low severity.
       expect(
-        calc.detectAnomalies(readingsForProbe([100, 120])).find(a => a.probe === 'grill')?.severity
+        calc.detectAnomalies(readingsForProbe([100, 120])).find(a => a.probe === 'smoker')?.severity
       ).toBe('low');
 
       // Δ=30 (>25, ≤50) → medium severity.
       expect(
-        calc.detectAnomalies(readingsForProbe([100, 130])).find(a => a.probe === 'grill')?.severity
+        calc.detectAnomalies(readingsForProbe([100, 130])).find(a => a.probe === 'smoker')?.severity
       ).toBe('medium');
 
       // Δ=60 (>50) → high severity.
       expect(
-        calc.detectAnomalies(readingsForProbe([100, 160])).find(a => a.probe === 'grill')?.severity
+        calc.detectAnomalies(readingsForProbe([100, 160])).find(a => a.probe === 'smoker')?.severity
       ).toBe('high');
     });
 
@@ -303,14 +303,14 @@ describe('MG-9 temperature-calculator hardening', () => {
       expect(
         calc
           .detectAnomalies(readings, { high: 20, medium: 10, low: 5 })
-          .find(a => a.probe === 'grill')?.severity
+          .find(a => a.probe === 'smoker')?.severity
       ).toBe('high');
 
       // Loose thresholds suppress it entirely (Δ=30 not > 40).
       expect(
         calc
           .detectAnomalies(readings, { high: 100, medium: 60, low: 40 })
-          .find(a => a.probe === 'grill')
+          .find(a => a.probe === 'smoker')
       ).toBeUndefined();
     });
   });

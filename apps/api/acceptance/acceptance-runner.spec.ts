@@ -360,7 +360,7 @@ interface StubOptions {
    *  first; then `deliver` (default) the sent reading, `never` nothing,
    *  `extra-field` the sent reading with an `iothub_name`, `no-enqueued` the
    *  sent reading without `enqueuedTimeUtc`, `wrong-type` (HAR-77) the sent
-   *  reading with a string `grillTemp`. */
+   *  reading with a string `smokerTemp`. */
   readonly livePush?: 'deliver' | 'never' | 'extra-field' | 'no-enqueued' | 'wrong-type';
   /** HAR-67: also push this target to the peer's connections, as a broken
    *  group or user scoping would. By default the peer gets nothing. */
@@ -544,7 +544,7 @@ interface Stub {
 const simReading = (timestamp: string) => ({
   deviceId: SIM_DEVICE,
   timestamp,
-  grillTemp: 225.4,
+  smokerTemp: 225.4,
   probe1Temp: 151.2,
   probe2Temp: 149.8,
 });
@@ -815,7 +815,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
     const sent: Record<string, unknown> = { ...simReading(simServed), enqueuedTimeUtc };
     if (push === 'extra-field') sent['iothub_name'] = 'stub-hub';
     if (push === 'no-enqueued') delete sent['enqueuedTimeUtc'];
-    if (push === 'wrong-type') sent['grillTemp'] = '225.4';
+    if (push === 'wrong-type') sent['smokerTemp'] = '225.4';
     const messages = [
       invocation({ ...simReading(OLDER_READINGS[0]), enqueuedTimeUtc }),
       invocation({ ...simReading(simServed), deviceId: 'someone-elses-device', enqueuedTimeUtc }),
@@ -1063,7 +1063,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           const payload = {
             deviceId,
             timestamp,
-            grillTemp: 225.4,
+            smokerTemp: 225.4,
             probe1Temp: 150,
             enqueuedTimeUtc: new Date(now).toISOString(),
           };
@@ -1140,7 +1140,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           const reachedAt =
             options.targetsFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP;
           for (const [channel, target] of Object.entries(tagged.targetTemps ?? {})) {
-            const value = reading[channel === 'grill' ? 'grillTemp' : `${channel}Temp`];
+            const value = reading[channel === 'grill' ? 'smokerTemp' : `${channel}Temp`];
             if (typeof value === 'number' && value >= target) {
               tagged.targetsReached = { ...tagged.targetsReached, [channel]: { reachedAt } };
             }
@@ -1700,7 +1700,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
                   { length: Math.floor((lastReading - startMinute) / 60_000) + 1 },
                   (_, k) => ({
                     t: new Date(startMinute + k * 60_000).toISOString(),
-                    grill: { min: 224.9, max: 225.4, avg: 225.1 },
+                    smoker: { min: 224.9, max: 225.4, avg: 225.1 },
                   })
                 )
               : [];
@@ -1730,7 +1730,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
               points: [
                 {
                   t: cook.startTime.slice(0, 16) + ':00.000Z',
-                  grill: { min: 224.9, max: 225.4, avg: 225.1 },
+                  smoker: { min: 224.9, max: 225.4, avg: 225.1 },
                 },
               ],
             },
@@ -2726,7 +2726,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
       'FAIL cooks lifecycle › GET /cooks/{cookId} as the owner returns the started cook'
     );
     expect(result.failures[1]).toContain(
-      'FAIL targets reached › GET /cooks/{cookId} shows the grill and probe 1 reached'
+      'FAIL targets reached › GET /cooks/{cookId} shows the smoker and probe 1 reached'
     );
     result.failures.forEach(failure => expect(failure).toContain('GET /cooks/{cookId} → 503'));
   });
@@ -4016,7 +4016,7 @@ describe('signalr live temperature (HAR-63, against the stub and a fake simdevic
     // HAR-77: a wrong type the proof's own checks pass over; the contract does not.
     [
       'wrong-type',
-      'contract: hub message temperature: the message does not match the schema: /grillTemp must be number',
+      'contract: hub message temperature: the message does not match the schema: /smokerTemp must be number',
     ],
   ] as const)(
     '(c) fails when the pushed reading is %s, and stops the connection',
@@ -4395,7 +4395,7 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     'POST /users/me/push-tokens registers a made-up phone token, and GET lists it by its id',
     'POST /cooks with targets below the simulated readings starts a cook that has reached nothing: 201',
     'simdevice --twin --count 2 applies the cook and sends two readings tagged with it',
-    'GET /cooks/{cookId} shows the grill and probe 1 reached at the second reading, probe 2 not',
+    'GET /cooks/{cookId} shows the smoker and probe 1 reached at the second reading, probe 2 not',
     'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the alert BadDeviceToken',
     'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its reached targets',
     'no cook is left active on the simulated device, and no made-up token is registered',
@@ -4420,11 +4420,11 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
 
   it('targets sit under the simulated readings, so the cook starts with them already met', () => {
     const sim = simReading(TWIN_TIMESTAMP);
-    expect(TARGETS.grill).toBeLessThanOrEqual(sim.grillTemp);
+    expect(TARGETS.grill).toBeLessThanOrEqual(sim.smokerTemp);
     expect(TARGETS.probe1).toBeLessThanOrEqual(sim.probe1Temp);
   });
 
-  it('(a) passes: the cook reports the grill and probe 1 reached at the second reading, and keeps them when stopped', async () => {
+  it('(a) passes: the cook reports the smoker and probe 1 reached at the second reading, and keeps them when stopped', async () => {
     const result = await runTargets();
 
     expect(result.failures).toEqual([]);
@@ -4459,7 +4459,7 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       5,
-      'the grill and probe 1 were not both reached within the 90 s cap; last targetsReached absent'
+      'the smoker and probe 1 were not both reached within the 90 s cap; last targetsReached absent'
     );
     const polls = stub!.requests.filter(
       r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)
@@ -5653,8 +5653,8 @@ describe('OpenAPI contract (HAR-77, against the stub)', () => {
     });
 
     it('fails a message on a target x-signalr does not list', () => {
-      expect(() => expectHubMessage({ contract }, 'cook_paused', started)).toThrow(
-        'contract: hub message cook_paused: the target is not in x-signalr.messages'
+      expect(() => expectHubMessage({ contract }, 'cook_renamed', started)).toThrow(
+        'contract: hub message cook_renamed: the target is not in x-signalr.messages'
       );
     });
   });

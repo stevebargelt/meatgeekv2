@@ -1,7 +1,7 @@
 /**
  * Cook session status
  */
-export type CookStatus = 'planning' | 'active' | 'paused' | 'completed' | 'cancelled';
+export type CookStatus = 'active' | 'completed' | 'cancelled';
 
 /**
  * Target temperatures for different probes
@@ -15,7 +15,7 @@ export interface TargetTemperatures {
 }
 
 /**
- * A channel: the grill, or one of probes 1 to 4.
+ * A channel: the smoker, or one of probes 1 to 4.
  */
 export type TemperatureChannel = keyof TargetTemperatures;
 
@@ -64,12 +64,17 @@ export interface Cook {
   targetTemps?: TargetTemperatures;
   /** Which channels have reached their target, and when. Set by the server. */
   targetsReached?: TargetsReached;
-  actualDuration?: number; // hours
+  /**
+   * The APNs broadcast channel the cook's lock-screen activities subscribe to
+   * (#250). Set by the server when the cook starts, or with its first reading
+   * when that failed; after the cook ends the channel is deleted, and the id
+   * names nothing.
+   */
+  liveActivityChannelId?: string;
   maxTemps?: TargetTemperatures;
   notes?: string;
   photos?: string[];
   rating?: number; // 1-5 stars
-  isPublic?: boolean;
 }
 
 /**
@@ -148,16 +153,9 @@ export interface CookListResponse {
 export interface CookSummary {
   cookId: string;
   totalDuration: number; // minutes
-  averageGrillTemp: number;
-  peakGrillTemp: number;
-  averageProbeTemps: {
-    probe1?: number;
-    probe2?: number;
-    probe3?: number;
-    probe4?: number;
-  };
+  averageSmokerTemp: number;
+  peakSmokerTemp: number;
   temperatureStability: number; // percentage
-  fuelEfficiency?: number;
 }
 
 /**
@@ -192,7 +190,7 @@ export interface CookChartChannel {
 export interface CookChartPoint {
   /** Bucket start, ISO 8601 (UTC). */
   t: string;
-  grill?: CookChartChannel;
+  smoker?: CookChartChannel;
   probe1?: CookChartChannel;
   probe2?: CookChartChannel;
   probe3?: CookChartChannel;

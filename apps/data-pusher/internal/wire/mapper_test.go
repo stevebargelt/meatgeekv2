@@ -11,21 +11,21 @@ import (
 func float64Ptr(v float64) *float64 { return &v }
 func stringPtr(v string) *string    { return &v }
 
-func TestMapV1ToTemperatureReading_NaNGrillMapsToNil(t *testing.T) {
+func TestMapV1ToTemperatureReading_NaNSmokerMapsToNil(t *testing.T) {
 	nan := math.NaN()
 	ts := time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC)
 	v1 := V1Status{
 		SmokerID: "meatgeek3",
 		Temps: V1Temps{
-			GrillTemp:  &nan,
+			SmokerTemp: &nan,
 			Probe1Temp: float64Ptr(225.0),
 		},
 	}
 
 	got := MapV1ToTemperatureReading(v1, ts, nil)
 
-	if got.GrillTemp != nil {
-		t.Fatalf("NaN grill should map to nil, got %v", *got.GrillTemp)
+	if got.SmokerTemp != nil {
+		t.Fatalf("NaN smoker should map to nil, got %v", *got.SmokerTemp)
 	}
 	if got.Probe1Temp == nil || *got.Probe1Temp != 225.0 {
 		t.Fatalf("Probe1 with valid reading should round-trip, got %v", got.Probe1Temp)
@@ -38,22 +38,22 @@ func TestMapV1ToTemperatureReading_NaNGrillMapsToNil(t *testing.T) {
 	}
 }
 
-func TestMapV1ToTemperatureReading_ZeroGrillUnpluggedMapsToNil(t *testing.T) {
+func TestMapV1ToTemperatureReading_ZeroSmokerUnpluggedMapsToNil(t *testing.T) {
 	v1 := V1Status{
 		SmokerID: "meatgeek3",
 		Temps: V1Temps{
-			GrillTemp: float64Ptr(0.0),
+			SmokerTemp: float64Ptr(0.0),
 		},
 	}
 	got := MapV1ToTemperatureReading(v1, fixedTS, nil)
-	if got.GrillTemp != nil {
-		t.Fatalf("0.0 grill (V1 unplugged sentinel) should map to nil, got %v", *got.GrillTemp)
+	if got.SmokerTemp != nil {
+		t.Fatalf("0.0 smoker (V1 unplugged sentinel) should map to nil, got %v", *got.SmokerTemp)
 	}
 }
 
 func TestMapV1ToTemperatureReading_ZeroProbePreserved(t *testing.T) {
 	// 0°F on a probe is a valid reading (cold meat / ice bath); it must
-	// not be collapsed to nil the way grill 0.0 is.
+	// not be collapsed to nil the way smoker 0.0 is.
 	v1 := V1Status{
 		SmokerID: "meatgeek3",
 		Temps: V1Temps{
@@ -75,7 +75,7 @@ func TestMapV1ToTemperatureReading_NilTempsAreNil(t *testing.T) {
 		Temps:    V1Temps{},
 	}
 	got := MapV1ToTemperatureReading(v1, fixedTS, nil)
-	if got.GrillTemp != nil || got.Probe1Temp != nil || got.Probe2Temp != nil ||
+	if got.SmokerTemp != nil || got.Probe1Temp != nil || got.Probe2Temp != nil ||
 		got.Probe3Temp != nil || got.Probe4Temp != nil {
 		t.Fatalf("nil V1 temps should produce nil V2 pointers, got %+v", got)
 	}
@@ -95,35 +95,20 @@ func TestMapV1ToTemperatureReading_ThreadsCookID(t *testing.T) {
 	}
 }
 
-func TestMapV1ToDeviceStatus_AllHardwareFlagsCarryThrough(t *testing.T) {
+func TestMapV1ToDeviceStatus_TempsCarryThrough(t *testing.T) {
 	ts := time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC)
 	v1 := V1Status{
-		SmokerID:    "meatgeek3",
-		AugerOn:     true,
-		BlowerOn:    true,
-		IgniterOn:   false,
-		FireHealthy: true,
-		Mode:        "smoke",
-		SetPoint:    225,
+		SmokerID: "meatgeek3",
 		Temps: V1Temps{
-			GrillTemp:  float64Ptr(220.5),
+			SmokerTemp: float64Ptr(220.5),
 			Probe1Temp: float64Ptr(150.0),
 		},
 	}
 
 	got := MapV1ToDeviceStatus(v1, ts)
 
-	if got.AugerOn != true || got.BlowerOn != true || got.IgniterOn != false || got.FireHealthy != true {
-		t.Fatalf("hardware booleans should match V1, got %+v", got)
-	}
-	if got.Mode != "smoke" {
-		t.Fatalf("Mode mismatch, got %q", got.Mode)
-	}
-	if got.SetPoint != 225.0 {
-		t.Fatalf("SetPoint should widen int->float64, got %v", got.SetPoint)
-	}
-	if got.CurrentTemps.Grill != 220.5 {
-		t.Fatalf("Grill currentTemp should be a numeric (not pointer), got %v", got.CurrentTemps.Grill)
+	if got.CurrentTemps.Smoker != 220.5 {
+		t.Fatalf("Smoker currentTemp should be a numeric (not pointer), got %v", got.CurrentTemps.Smoker)
 	}
 	if got.CurrentTemps.Probe1 == nil || *got.CurrentTemps.Probe1 != 150.0 {
 		t.Fatalf("Probe1 currentTemp should be present, got %v", got.CurrentTemps.Probe1)
@@ -137,26 +122,26 @@ func TestMapV1ToDeviceStatus_AllHardwareFlagsCarryThrough(t *testing.T) {
 	}
 }
 
-func TestMapV1ToDeviceStatus_NaNGrillCollapsesToZero(t *testing.T) {
-	// V2DeviceStatus.currentTemps.grill is REQUIRED by the spec
+func TestMapV1ToDeviceStatus_NaNSmokerCollapsesToZero(t *testing.T) {
+	// V2DeviceStatus.currentTemps.smoker is REQUIRED by the spec
 	// (non-nullable), so unplugged/NaN must collapse to 0.0 here,
 	// unlike the TemperatureReading mapper which uses nil.
 	nan := math.NaN()
 	v1 := V1Status{
 		SmokerID: "meatgeek3",
-		Temps:    V1Temps{GrillTemp: &nan},
+		Temps:    V1Temps{SmokerTemp: &nan},
 	}
 	got := MapV1ToDeviceStatus(v1, fixedTS)
-	if got.CurrentTemps.Grill != 0.0 {
-		t.Fatalf("NaN grill in V2DeviceStatus should collapse to 0.0, got %v", got.CurrentTemps.Grill)
+	if got.CurrentTemps.Smoker != 0.0 {
+		t.Fatalf("NaN smoker in V2DeviceStatus should collapse to 0.0, got %v", got.CurrentTemps.Smoker)
 	}
 }
 
 func TestTemperatureReading_JSON_OmitsCookIDWhenNil(t *testing.T) {
 	r := TemperatureReading{
-		DeviceID:  "meatgeek3",
-		Timestamp: time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC),
-		GrillTemp: float64Ptr(220.5),
+		DeviceID:   "meatgeek3",
+		Timestamp:  time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC),
+		SmokerTemp: float64Ptr(220.5),
 	}
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -189,9 +174,9 @@ func TestTemperatureReading_JSON_IncludesCookIDWhenSet(t *testing.T) {
 
 func TestTemperatureReading_JSON_OmitsNilProbes(t *testing.T) {
 	r := TemperatureReading{
-		DeviceID:  "meatgeek3",
-		Timestamp: time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC),
-		GrillTemp: float64Ptr(220.5),
+		DeviceID:   "meatgeek3",
+		Timestamp:  time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC),
+		SmokerTemp: float64Ptr(220.5),
 	}
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -205,7 +190,7 @@ func TestTemperatureReading_JSON_OmitsNilProbes(t *testing.T) {
 	}
 }
 
-// HAR-151: a grill or probe temperature outside -40..800 °F is "no reading".
+// HAR-151: a smoker or probe temperature outside -40..800 °F is "no reading".
 // 2409.9 is what an unplugged probe read on the owner's Pi.
 func TestMapV1_OutOfRangeIsNoReading(t *testing.T) {
 	tests := []struct {
@@ -226,7 +211,7 @@ func TestMapV1_OutOfRangeIsNoReading(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			v1 := V1Status{SmokerID: "meatgeek3", Temps: V1Temps{
-				GrillTemp:  float64Ptr(tc.v),
+				SmokerTemp: float64Ptr(tc.v),
 				Probe1Temp: float64Ptr(tc.v),
 				Probe2Temp: float64Ptr(tc.v),
 				Probe3Temp: float64Ptr(tc.v),
@@ -236,7 +221,7 @@ func TestMapV1_OutOfRangeIsNoReading(t *testing.T) {
 			s := MapV1ToDeviceStatus(v1, fixedTS)
 			fields := OutOfRangeFields(v1.Temps)
 			all := map[string]*float64{
-				"grill": r.GrillTemp, "probe1": r.Probe1Temp, "probe2": r.Probe2Temp,
+				"smoker": r.SmokerTemp, "probe1": r.Probe1Temp, "probe2": r.Probe2Temp,
 				"probe3": r.Probe3Temp, "probe4": r.Probe4Temp,
 				"status.probe1": s.CurrentTemps.Probe1, "status.probe4": s.CurrentTemps.Probe4,
 			}
@@ -248,14 +233,14 @@ func TestMapV1_OutOfRangeIsNoReading(t *testing.T) {
 					t.Errorf("%s = %v, want absent (no reading)", name, *got)
 				}
 			}
-			wantGrill := tc.v
+			wantSmoker := tc.v
 			wantFields := 0
 			if !tc.inRange {
-				wantGrill = 0
+				wantSmoker = 0
 				wantFields = 5
 			}
-			if s.CurrentTemps.Grill != wantGrill {
-				t.Errorf("status grill = %v, want %v", s.CurrentTemps.Grill, wantGrill)
+			if s.CurrentTemps.Smoker != wantSmoker {
+				t.Errorf("status smoker = %v, want %v", s.CurrentTemps.Smoker, wantSmoker)
 			}
 			if len(fields) != wantFields {
 				t.Errorf("OutOfRangeFields = %v, want %d fields", fields, wantFields)
@@ -267,7 +252,7 @@ func TestMapV1_OutOfRangeIsNoReading(t *testing.T) {
 func TestOutOfRangeFields_NamesOnlyTheOutOfRangeNumbers(t *testing.T) {
 	nan := math.NaN()
 	got := OutOfRangeFields(V1Temps{
-		GrillTemp:  float64Ptr(225),    // in range
+		SmokerTemp: float64Ptr(225),    // in range
 		Probe1Temp: &nan,               // the controller's "no reading": not counted
 		Probe2Temp: nil,                // null: not counted
 		Probe3Temp: float64Ptr(2409.9), // out of range
@@ -276,8 +261,8 @@ func TestOutOfRangeFields_NamesOnlyTheOutOfRangeNumbers(t *testing.T) {
 	if strings.Join(got, ",") != "probe3,probe4" {
 		t.Fatalf("OutOfRangeFields = %v, want [probe3 probe4]", got)
 	}
-	if got := OutOfRangeFields(V1Temps{GrillTemp: float64Ptr(801)}); strings.Join(got, ",") != "grill" {
-		t.Fatalf("OutOfRangeFields = %v, want [grill]", got)
+	if got := OutOfRangeFields(V1Temps{SmokerTemp: float64Ptr(801)}); strings.Join(got, ",") != "smoker" {
+		t.Fatalf("OutOfRangeFields = %v, want [smoker]", got)
 	}
 	if got := OutOfRangeFields(V1Temps{}); got != nil {
 		t.Fatalf("OutOfRangeFields(empty) = %v, want nil", got)

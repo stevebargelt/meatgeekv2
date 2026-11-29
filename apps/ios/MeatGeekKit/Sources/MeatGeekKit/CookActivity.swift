@@ -37,9 +37,9 @@ public struct CookActivityPresentation: Equatable, Sendable {
     /// The elapsed time ticks from here; nil when the start time does not
     /// parse, and once the cook has ended (nothing ticks then).
     public let startedAt: Date?
-    /// "224° / 225°": the grill's reading against its target; "224°" with no
+    /// "224° / 225°": the smoker's reading against its target; "224°" with no
     /// target, "—" with no reading. Never a reached mark.
-    public let grill: String
+    public let smoker: String
     /// Each probe that has a reading, in order: "187° → 203°", "187°" with
     /// no target, or "204° · 203° ✓ 3:42 PM" once reached (until it re-arms).
     public let probes: [Probe]
@@ -71,7 +71,7 @@ public struct CookActivityPresentation: Equatable, Sendable {
     /// (a reached probe: "204° ✓", the mark and no time).
     public struct Island: Equatable, Sendable {
         public let label: String
-        /// For the compact island: "Grill" or "P1".
+        /// For the compact island: "Smoker" or "P1".
         public let shortLabel: String
         public let text: String
 
@@ -90,6 +90,10 @@ public struct CookActivityPresentation: Equatable, Sendable {
         case stale(asOf: String)
         /// The cook has stopped; the temperatures are its last.
         case ended
+        /// Ended by the server to get past iOS's 8-hour limit while the cook
+        /// runs on (#252); a fresh activity replaces it, and when none came,
+        /// opening the app starts one.
+        case replaced
 
         /// The line the views show for it; nil when current.
         public var note: String? {
@@ -97,17 +101,18 @@ public struct CookActivityPresentation: Equatable, Sendable {
             case .current: nil
             case .stale(let asOf): "as of \(asOf)"
             case .ended: "Cook ended"
+            case .replaced: "Open MeatGeek to resume"
             }
         }
     }
 
     public init(
-        cookName: String, startedAt: Date?, grill: String, probes: [Probe],
+        cookName: String, startedAt: Date?, smoker: String, probes: [Probe],
         island: Island, islandTrailing: String, islandMinimal: String, status: Status = .current, url: URL
     ) {
         self.cookName = cookName
         self.startedAt = startedAt
-        self.grill = grill
+        self.smoker = smoker
         self.probes = probes
         self.island = island
         self.islandTrailing = islandTrailing
@@ -141,7 +146,7 @@ public enum CookActivityPresenter {
     /// not running is ended, at its `endTime`.
     public static func content(for cook: Cook, reading: LiveReading?, unit: TemperatureUnit, now: Date) -> CookActivityContentState {
         CookActivityContentState(
-            grillTemp: reading?.grill,
+            smokerTemp: reading?.smoker,
             probe1Temp: reading?.probe1,
             probe2Temp: reading?.probe2,
             probe3Temp: reading?.probe3,
@@ -172,7 +177,7 @@ public enum CookActivityPresenter {
     public static func ending(_ end: CookActivityContentState, shown: CookActivityContentState?) -> CookActivityContentState {
         guard let shown, !hasReading(end) else { return end }
         var state = end
-        state.grillTemp = shown.grillTemp
+        state.smokerTemp = shown.smokerTemp
         state.probe1Temp = shown.probe1Temp
         state.probe2Temp = shown.probe2Temp
         state.probe3Temp = shown.probe3Temp
@@ -182,7 +187,7 @@ public enum CookActivityPresenter {
     }
 
     private static func hasReading(_ state: CookActivityContentState) -> Bool {
-        state.readingTime != nil || state.grillTemp != nil
+        state.readingTime != nil || state.smokerTemp != nil
             || probeChannels.contains { value($0, in: state) != nil }
     }
 
@@ -209,7 +214,7 @@ public enum CookActivityPresenter {
         locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
     ) -> CookActivityPresentation {
         let unit = state.temperatureUnit
-        let grill = row(state.grillTemp, target: state.targetTemps?.grill, unit: unit, separator: " / ")
+        let smoker = row(state.smokerTemp, target: state.targetTemps?.grill, unit: unit, separator: " / ")
         let shown = probeChannels.compactMap { channel -> ShownProbe? in
             guard let value = value(channel, in: state) else { return nil }
             let target = channel.targetKey.value(in: state.targetTemps)
@@ -224,14 +229,16 @@ public enum CookActivityPresenter {
             return .init(label: probe.channel.label, text: text)
         }
         let status: CookActivityPresentation.Status
-        if state.ended == true {
+        if state.replaced == true {
+            status = .replaced
+        } else if state.ended == true {
             status = .ended
         } else if isStale, let updated = date(state.updatedAt) {
             status = .stale(asOf: LiveText.time(updated, locale: locale, timeZone: timeZone))
         } else {
             status = .current
         }
-        let chosen = island(shown, grill: grill, grillReading: degrees(state.grillTemp, unit: unit), unit: unit)
+        let chosen = island(shown, smoker: smoker, smokerReading: degrees(state.smokerTemp, unit: unit), unit: unit)
         let trailing: String
         let minimal: String
         switch status {
@@ -244,11 +251,14 @@ public enum CookActivityPresenter {
         case .ended:
             trailing = "Ended"
             minimal = "Ended"
+        case .replaced:
+            trailing = "Resume"
+            minimal = chosen.reading
         }
         return CookActivityPresentation(
             cookName: attributes.cookName,
-            startedAt: status == .ended ? nil : date(attributes.startTime),
-            grill: grill,
+            startedAt: status == .ended || status == .replaced ? nil : date(attributes.startTime),
+            smoker: smoker,
             probes: probes,
             island: chosen.island,
             islandTrailing: trailing,
@@ -267,10 +277,10 @@ public enum CookActivityPresenter {
 
     /// The probe closest to a target it has not reached; when every shown
     /// probe with a target has reached it, the most recently reached one,
-    /// with the mark and no time; with no probe target, the grill.
+    /// with the mark and no time; with no probe target, the smoker.
     /// The island and its channel's reading alone ("187°"), for the minimal island.
     private static func island(
-        _ probes: [ShownProbe], grill: String, grillReading: String, unit: TemperatureUnit
+        _ probes: [ShownProbe], smoker: String, smokerReading: String, unit: TemperatureUnit
     ) -> (island: CookActivityPresentation.Island, reading: String) {
         let targeted = probes.filter { $0.target != nil }
         let unreached = targeted.filter { $0.reachedAt == nil }
@@ -281,8 +291,8 @@ public enum CookActivityPresenter {
         if let latest = targeted.max(by: { ($0.reachedAt ?? .distantPast) < ($1.reachedAt ?? .distantPast) }) {
             return island(latest, text: degrees(latest.value, unit: unit) + " ✓", unit: unit)
         }
-        let label = LiveChannel.grill.label
-        return (.init(label: label, shortLabel: label, text: grill), grillReading)
+        let label = LiveChannel.smoker.label
+        return (.init(label: label, shortLabel: label, text: smoker), smokerReading)
     }
 
     private static func island(
@@ -324,7 +334,7 @@ public enum CookActivityPresenter {
 
     private static func reachedTime(_ channel: LiveChannel, in reached: Components.Schemas.CookActivityTargetsReached?) -> String? {
         switch channel {
-        case .grill: nil
+        case .smoker: nil
         case .probe1: reached?.probe1
         case .probe2: reached?.probe2
         case .probe3: reached?.probe3
@@ -342,7 +352,7 @@ public enum CookActivityPresenter {
 
     private static func value(_ channel: LiveChannel, in state: CookActivityContentState) -> Double? {
         switch channel {
-        case .grill: state.grillTemp
+        case .smoker: state.smokerTemp
         case .probe1: state.probe1Temp
         case .probe2: state.probe2Temp
         case .probe3: state.probe3Temp
@@ -370,13 +380,19 @@ public protocol LiveActivities: AnyObject {
     /// The activities showing now, including any from an earlier launch.
     func running() -> [RunningCookActivity]
     /// Shows a new activity; returns its id. Throws when the system refuses,
-    /// as it does when Live Activities are off in Settings.
-    func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState) throws -> String
+    /// as it does when Live Activities are off in Settings. With a channel
+    /// (the cook's `liveActivityChannelId`, #250) the activity subscribes to
+    /// that APNs broadcast channel, so the server's updates and end reach it
+    /// with the app closed.
+    func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState, channel: String?) throws -> String
     func update(_ id: String, _ state: CookActivityContentState)
     /// What the activity with this id shows now; nil when none is showing.
     func state(_ id: String) -> CookActivityContentState?
     /// Ends the activity, showing `state`, and takes it off the lock screen.
     func end(_ id: String, _ state: CookActivityContentState)
+    /// Takes the activity off the lock screen at once, with no "Cook ended":
+    /// the pitmaster signed out (#251).
+    func dismiss(_ id: String)
     /// The tokens for starting an activity by push, as the system issues them.
     var pushToStartTokens: AsyncStream<Data> { get }
     /// An activity's tokens for updating it by push.
@@ -395,7 +411,7 @@ public final class StubLiveActivities: LiveActivities {
         activities.map { RunningCookActivity(id: $0.key, cookID: $0.value.attributes.cookId) }
     }
 
-    public func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState) throws -> String {
+    public func start(_ attributes: CookActivityAttributes, _ state: CookActivityContentState, channel: String?) throws -> String {
         next += 1
         let id = "stub-activity-\(next)"
         activities[id] = (attributes, state)
@@ -411,6 +427,10 @@ public final class StubLiveActivities: LiveActivities {
     }
 
     public func end(_ id: String, _ state: CookActivityContentState) {
+        activities[id] = nil
+    }
+
+    public func dismiss(_ id: String) {
         activities[id] = nil
     }
 

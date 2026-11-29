@@ -120,8 +120,10 @@ no-shared-key posture (MG-24 point 5) is preserved. Three DISTINCT principals to
 the deployment blob container, each least-privilege:
 
 - **Function App managed identity** — reads the deployment package at runtime.
-  Terraform grants it `Storage Blob Data Owner` + `Storage Queue Data Contributor`
-  on the functions storage account (same apply that creates the app).
+  Terraform grants it `Storage Blob Data Owner` on the functions storage account
+  (same apply that creates the app). It holds no queue role: Microsoft documents
+  Blob Data Owner as the host's minimum, and queue access only for Blob triggers,
+  Queue bindings and Durable Functions, none of which the app uses (#228).
 - **App-deploy principal** (`var.app_deploy_principal_object_id`) — **writes** the
   package ZIP during Flex OneDeploy. Terraform grants it a **`Storage Blob Data
 Contributor` role on the `deployment-package` container** (in ADDITION to its
@@ -842,7 +844,7 @@ and the live acceptance proof signs in from Playwright as a test user.
 
 | Object | Shape |
 | ------ | ----- |
-| App registration `meatgeek-v2-dev-web` (override: `DEV_WEB_APP_NAME`) | Single tenant (`AzureADMyOrg`). **SPA** platform only, redirect URIs exactly `https://meatgeekv2-web.vercel.app` and `http://localhost:3000` (auth code + PKCE). No `web`/`publicClient` redirect URIs, implicit grant off. **No client secret, no certificate**: a read-back on every run aborts if one has been added. |
+| App registration `meatgeek-v2-dev-web` (override: `DEV_WEB_APP_NAME`) | Single tenant (`AzureADMyOrg`). **SPA** platform only, redirect URIs exactly `https://meatgeekv2-web.vercel.app` and `http://localhost:3000`, plus each with `/silent-renew.html` for MSAL's silent-renew iframe (auth code + PKCE). No `web`/`publicClient` redirect URIs, implicit grant off. **No client secret, no certificate**: a read-back on every run aborts if one has been added. |
 | Its permissions | The dev API's `access_as_user` (pre-authorized on `meatgeek-v2-dev-api`, so no consent) and Microsoft Graph `openid`, `profile`, `offline_access`, admin-consented tenant-wide by an `AllPrincipals` grant. Neither the owner nor the test user sees a consent prompt. |
 | Its service principal | Needed for the consent grant. |
 | User `meatgeek-dev-acceptance@<default domain>` | Member, display name `MeatGeek dev acceptance`, no forced password change. The domain is the tenant's default verified domain, read from Graph. Bootstrap aborts if the user holds **any** Azure role assignment or Entra directory role: its credentials live in GitHub secrets. |
