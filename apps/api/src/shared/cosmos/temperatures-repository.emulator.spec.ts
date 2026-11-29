@@ -228,8 +228,8 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
           timestamp: '2026-08-14T16:00:10.850Z',
           cookId: 'cook-emu',
           smokerTemp: 225.5,
-          probe1Temp: 160.25,
-          probe2Temp: 'n/a',
+          food1Temp: 160.25,
+          food2Temp: 'n/a',
         },
       }),
       // Newer, but its hub identity is another device: skipped.
@@ -281,7 +281,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
       timestamp: '2026-08-14T16:00:10.850Z',
       cookId: 'cook-emu',
       smokerTemp: 225.5,
-      probe1Temp: 160.25,
+      food1Temp: 160.25,
     });
     expect(systemKeys(latest.reading)).toEqual([]);
     for (const key of ['SystemProperties', 'Properties', 'iothub_name', 'id', 'Body']) {

@@ -95,10 +95,10 @@ func (s *APIServer) GetStatus(w http.ResponseWriter, r *http.Request) {
 // Temperature readings
 type Temps struct {
     SmokerTemp  float64 `json:"smokerTemp"`
-    Probe1Temp float64 `json:"probe1Temp"`
-    Probe2Temp float64 `json:"probe2Temp"`
-    Probe3Temp float64 `json:"probe3Temp"`
-    Probe4Temp float64 `json:"probe4Temp"`
+    Probe1Temp float64 `json:"food1Temp"`
+    Probe2Temp float64 `json:"food2Temp"`
+    Probe3Temp float64 `json:"food3Temp"`
+    Probe4Temp float64 `json:"food4Temp"`
 }
 
 // Complete device status
@@ -282,10 +282,10 @@ type EnrichedTemperatureReading struct {
     CookID      *string   `json:"cookId,omitempty"`
     Timestamp   time.Time `json:"timestamp"`
     SmokerTemp   *float64  `json:"smokerTemp"`
-    Probe1Temp  *float64  `json:"probe1Temp"`
-    Probe2Temp  *float64  `json:"probe2Temp"`
-    Probe3Temp  *float64  `json:"probe3Temp"`
-    Probe4Temp  *float64  `json:"probe4Temp"`
+    Probe1Temp  *float64  `json:"food1Temp"`
+    Probe2Temp  *float64  `json:"food2Temp"`
+    Probe3Temp  *float64  `json:"food3Temp"`
+    Probe4Temp  *float64  `json:"food4Temp"`
 }
 
 // Collect and enrich temperature data

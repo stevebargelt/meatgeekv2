@@ -112,13 +112,13 @@ CookActivityTargetsReached:
   properties:
     probe1:
       type: string
-      description: When probe 1 reached its target.
+      description: When Food 1 reached its target.
     probe2:
       type: string
-      description: When probe 2 reached its target.
+      description: When Food 2 reached its target.
     probe3:
       type: string
-      description: When probe 3 reached its target.
+      description: When Food 3 reached its target.
     probe4:
       type: string
-      description: When probe 4 reached its target.
+      description: When Food 4 reached its target.

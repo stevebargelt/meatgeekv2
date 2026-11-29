@@ -3,7 +3,7 @@
 Ticketed 2026-11-27. Order: #237 finishes (#250–#252), then #288 prune, then renames #289 → #290 → #291 → #292, then spec #293 (slices #294–#299). #286 runs in parallel. Parked: #301, #302.
 
 1. [#289] "grill" → Smoker Probe across contract and code: `grillTemp`, `TargetTemperatures.grill`, LCD text, LikeC4 "physical grill". Breaking contract change (web, iOS, device).
-2. [#290] `probe1Temp`–`probe4Temp` / `probe1`–`probe4` → Food Probe naming.
+2. Done in #290. [#290] `probe1Temp`–`probe4Temp` / `probe1`–`probe4` → Food Port naming: `food1Temp`–`food4Temp` in the Reading, `food1`–`food4` in rollups and charts. Target keys stay `probe1`–`probe4` until the Cuts and Milestones slice.
 3. [#291] `CookChartChannel` and "channel" in chart code and docs → Probe Line.
 4. Done in #337. [#288] `CookStatus`: drop `paused`; `planning` → Planned (later feature, not built).
 5. [#286] Retention (decided): per-Reading TTL. Readings with no Cook expire in 24h; Cook Readings expire in 7 days in every environment; chart rollups kept forever (already true). Today: one container default for all Readings, 7 days in dev and 90 in prod. See docs/adr/0001.

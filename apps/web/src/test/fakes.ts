@@ -226,7 +226,7 @@ export function makeTemperature(overrides: Partial<TemperatureMessage> = {}): Te
     timestamp: '2026-11-20T15:00:00.000Z',
     enqueuedTimeUtc: '2026-11-20T15:00:00.500Z',
     smokerTemp: 225,
-    probe1Temp: 150,
+    food1Temp: 150,
     ...overrides,
   };
 }

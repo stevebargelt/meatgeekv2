@@ -86,10 +86,10 @@ export interface DeviceStatus {
   timestamp: string;
   currentTemps: {
     smoker: number;
-    probe1?: number;
-    probe2?: number;
-    probe3?: number;
-    probe4?: number;
+    food1?: number;
+    food2?: number;
+    food3?: number;
+    food4?: number;
   };
   systemHealth: {
     cpuUsage: number;
@@ -133,10 +133,10 @@ export interface DeviceTelemetryBatch {
   readings: Array<{
     timestamp: string;
     smokerTemp?: number;
-    probe1Temp?: number;
-    probe2Temp?: number;
-    probe3Temp?: number;
-    probe4Temp?: number;
+    food1Temp?: number;
+    food2Temp?: number;
+    food3Temp?: number;
+    food4Temp?: number;
   }>;
   metadata: {
     cookId?: string;

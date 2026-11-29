@@ -18,16 +18,16 @@ function makeReading(
     timestamp: '2026-01-01T00:00:00.000Z',
     cookId: undefined,
     smokerTemp: undefined,
-    probe1Temp: undefined,
-    probe2Temp: undefined,
-    probe3Temp: undefined,
-    probe4Temp: undefined,
+    food1Temp: undefined,
+    food2Temp: undefined,
+    food3Temp: undefined,
+    food4Temp: undefined,
     ...overrides,
   };
 }
 
 function readingsForProbe(
-  probe: 'smokerTemp' | 'probe1Temp' | 'probe2Temp' | 'probe3Temp' | 'probe4Temp',
+  probe: 'smokerTemp' | 'food1Temp' | 'food2Temp' | 'food3Temp' | 'food4Temp',
   temps: Array<number | undefined>,
   startMs = new Date('2026-01-01T00:00:00.000Z').getTime(),
   stepMs = 60_000
@@ -166,10 +166,10 @@ describe('TemperatureCalculator', () => {
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
         smokerAdc: 10,
-        probe1Adc: 10,
-        probe2Adc: 10,
-        probe3Adc: 10,
-        probe4Adc: 10,
+        food1Adc: 10,
+        food2Adc: 10,
+        food3Adc: 10,
+        food4Adc: 10,
         cookId: 'cook-1',
       });
 
@@ -177,10 +177,10 @@ describe('TemperatureCalculator', () => {
       expect(result.timestamp).toBe('2026-01-01T00:00:00.000Z');
       expect(result.cookId).toBe('cook-1');
       expect(result.smokerTemp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
-      expect(result.probe1Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
-      expect(result.probe2Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
-      expect(result.probe3Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
-      expect(result.probe4Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
+      expect(result.food1Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
+      expect(result.food2Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
+      expect(result.food3Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
+      expect(result.food4Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
     });
 
     it('leaves probe temps undefined when ADC values are absent', () => {
@@ -190,10 +190,10 @@ describe('TemperatureCalculator', () => {
       });
 
       expect(result.smokerTemp).toBeUndefined();
-      expect(result.probe1Temp).toBeUndefined();
-      expect(result.probe2Temp).toBeUndefined();
-      expect(result.probe3Temp).toBeUndefined();
-      expect(result.probe4Temp).toBeUndefined();
+      expect(result.food1Temp).toBeUndefined();
+      expect(result.food2Temp).toBeUndefined();
+      expect(result.food3Temp).toBeUndefined();
+      expect(result.food4Temp).toBeUndefined();
       expect(result.cookId).toBeUndefined();
     });
 
@@ -205,19 +205,19 @@ describe('TemperatureCalculator', () => {
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
         smokerAdc: 0,
-        probe1Adc: 0,
+        food1Adc: 0,
       });
       const outOfRange = calc.processDeviceReading({
         deviceId: 'd1',
         timestamp: '2026-01-01T00:00:00.000Z',
         smokerAdc: 1023,
-        probe1Adc: 1023,
+        food1Adc: 1023,
       });
 
       expect(zero.smokerTemp).toBeUndefined();
-      expect(zero.probe1Temp).toBeUndefined();
+      expect(zero.food1Temp).toBeUndefined();
       expect(zero.smokerTemp).toBe(outOfRange.smokerTemp);
-      expect(zero.probe1Temp).toBe(outOfRange.probe1Temp);
+      expect(zero.food1Temp).toBe(outOfRange.food1Temp);
     });
 
     it('passes through cookId when omitted (undefined)', () => {
@@ -321,13 +321,13 @@ describe('TemperatureCalculator', () => {
       expect(result.average).toBeCloseTo(150, 1);
     });
 
-    it('honors the probe parameter (probe1Temp vs probe2Temp)', () => {
+    it('honors the probe parameter (food1Temp vs food2Temp)', () => {
       const readings = [
-        makeReading({ probe1Temp: 50, probe2Temp: 250 }),
-        makeReading({ probe1Temp: 60, probe2Temp: 240 }),
+        makeReading({ food1Temp: 50, food2Temp: 250 }),
+        makeReading({ food1Temp: 60, food2Temp: 240 }),
       ];
-      const p1 = calc.calculateStatistics(readings, 'probe1Temp');
-      const p2 = calc.calculateStatistics(readings, 'probe2Temp');
+      const p1 = calc.calculateStatistics(readings, 'food1Temp');
+      const p2 = calc.calculateStatistics(readings, 'food2Temp');
       expect(p1.current).toBe(60);
       expect(p2.current).toBe(240);
     });
@@ -426,34 +426,34 @@ describe('TemperatureCalculator', () => {
       expect(calc.detectAnomalies(readings)).toEqual([]);
     });
 
-    it('iterates every probe key (smoker + probe1..4) and detects independently', () => {
+    it('iterates every probe key (smoker + food1..4) and detects independently', () => {
       const readings = [
         makeReading({
           smokerTemp: 100,
-          probe1Temp: 100,
-          probe2Temp: 100,
-          probe3Temp: 100,
-          probe4Temp: 100,
+          food1Temp: 100,
+          food2Temp: 100,
+          food3Temp: 100,
+          food4Temp: 100,
         }),
         makeReading({
           smokerTemp: 200, // spike high
-          probe1Temp: 130, // spike medium
-          probe2Temp: 120, // spike low
-          probe3Temp: 105, // no anomaly
-          probe4Temp: undefined, // disconnect high
+          food1Temp: 130, // spike medium
+          food2Temp: 120, // spike low
+          food3Temp: 105, // no anomaly
+          food4Temp: undefined, // disconnect high
         }),
       ];
       const result = calc.detectAnomalies(readings);
       const byProbe = Object.fromEntries(result.map((a) => [a.probe, a]));
       expect(byProbe['smoker']?.severity).toBe('high');
       expect(byProbe['smoker']?.anomaly).toBe('spike');
-      expect(byProbe['probe1']?.severity).toBe('medium');
-      expect(byProbe['probe1']?.anomaly).toBe('spike');
-      expect(byProbe['probe2']?.severity).toBe('low');
-      expect(byProbe['probe2']?.anomaly).toBe('spike');
-      expect(byProbe['probe3']).toBeUndefined();
-      expect(byProbe['probe4']?.anomaly).toBe('disconnect');
-      expect(byProbe['probe4']?.severity).toBe('high');
+      expect(byProbe['food1']?.severity).toBe('medium');
+      expect(byProbe['food1']?.anomaly).toBe('spike');
+      expect(byProbe['food2']?.severity).toBe('low');
+      expect(byProbe['food2']?.anomaly).toBe('spike');
+      expect(byProbe['food3']).toBeUndefined();
+      expect(byProbe['food4']?.anomaly).toBe('disconnect');
+      expect(byProbe['food4']?.severity).toBe('high');
     });
 
     it('reports timestamp from the CURRENT reading on each anomaly', () => {
@@ -514,8 +514,8 @@ describe('TemperatureCalculator', () => {
     });
 
     it('returns null/low when there are fewer than 3 valid readings', () => {
-      const readings = readingsForProbe('probe1Temp', [100, 110]);
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const readings = readingsForProbe('food1Temp', [100, 110]);
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result).toEqual({
         estimatedMinutes: null,
         confidence: 'low',
@@ -524,8 +524,8 @@ describe('TemperatureCalculator', () => {
     });
 
     it('returns 0 minutes / high confidence when current temperature already meets target', () => {
-      const readings = readingsForProbe('probe1Temp', [180, 190, 200]);
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const readings = readingsForProbe('food1Temp', [180, 190, 200]);
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result.estimatedMinutes).toBe(0);
       expect(result.confidence).toBe('high');
       expect(result.estimatedCompletionTime).toBe(
@@ -534,16 +534,16 @@ describe('TemperatureCalculator', () => {
     });
 
     it('returns null/low when slope is non-positive (declining temperatures)', () => {
-      const readings = readingsForProbe('probe1Temp', [200, 190, 180, 170, 160]);
-      const result = calc.estimateCompletionTime(readings, 250, 'probe1Temp');
+      const readings = readingsForProbe('food1Temp', [200, 190, 180, 170, 160]);
+      const result = calc.estimateCompletionTime(readings, 250, 'food1Temp');
       expect(result.estimatedMinutes).toBeNull();
       expect(result.confidence).toBe('low');
       expect(result.estimatedCompletionTime).toBeNull();
     });
 
     it('returns null/low when slope is exactly 0 (flat temperatures)', () => {
-      const readings = readingsForProbe('probe1Temp', [100, 100, 100, 100, 100]);
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const readings = readingsForProbe('food1Temp', [100, 100, 100, 100, 100]);
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result.estimatedMinutes).toBeNull();
       expect(result.confidence).toBe('low');
       expect(result.estimatedCompletionTime).toBeNull();
@@ -556,15 +556,15 @@ describe('TemperatureCalculator', () => {
       // RangeError "Invalid time value".
       const ts = '2026-01-01T00:00:00.000Z';
       const readings = [
-        makeReading({ timestamp: ts, probe1Temp: 100 }),
-        makeReading({ timestamp: ts, probe1Temp: 110 }),
-        makeReading({ timestamp: ts, probe1Temp: 120 }),
-        makeReading({ timestamp: ts, probe1Temp: 130 }),
-        makeReading({ timestamp: ts, probe1Temp: 140 }),
+        makeReading({ timestamp: ts, food1Temp: 100 }),
+        makeReading({ timestamp: ts, food1Temp: 110 }),
+        makeReading({ timestamp: ts, food1Temp: 120 }),
+        makeReading({ timestamp: ts, food1Temp: 130 }),
+        makeReading({ timestamp: ts, food1Temp: 140 }),
       ];
       let result!: ReturnType<typeof calc.estimateCompletionTime>;
       expect(() => {
-        result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+        result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       }).not.toThrow();
       expect(result).toEqual({
         estimatedMinutes: null,
@@ -577,10 +577,10 @@ describe('TemperatureCalculator', () => {
       // 8 readings, +10°F/min slope, perfectly linear → r²=1.0
       // remaining=200-170=30, estimatedMinutes=ceil(30/10)=3
       const readings = readingsForProbe(
-        'probe1Temp',
+        'food1Temp',
         [100, 110, 120, 130, 140, 150, 160, 170]
       );
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result.estimatedMinutes).toBe(3);
       expect(result.confidence).toBe('high');
       expect(result.estimatedCompletionTime).toBe(
@@ -593,8 +593,8 @@ describe('TemperatureCalculator', () => {
     it('returns medium confidence when r²>0.6 AND n>=5 but n<8', () => {
       // 5 perfectly linear readings: r²=1.0 > 0.8 BUT n=5 < 8, so falls to
       // the second branch (r²>0.6 && n>=5) → medium.
-      const readings = readingsForProbe('probe1Temp', [100, 110, 120, 130, 140]);
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const readings = readingsForProbe('food1Temp', [100, 110, 120, 130, 140]);
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result.confidence).toBe('medium');
       // remaining=60, slope=10 → ceil(60/10)=6
       expect(result.estimatedMinutes).toBe(6);
@@ -603,8 +603,8 @@ describe('TemperatureCalculator', () => {
     it('returns low confidence when n is between 3 and 4 (below medium threshold)', () => {
       // 3 perfectly linear readings: r²=1 (>0.8) BUT n=3<5 → falls through both
       // confidence branches → low.
-      const readings = readingsForProbe('probe1Temp', [100, 110, 120]);
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const readings = readingsForProbe('food1Temp', [100, 110, 120]);
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result.confidence).toBe('low');
       // remaining=80, slope=10 → 8
       expect(result.estimatedMinutes).toBe(8);
@@ -614,10 +614,10 @@ describe('TemperatureCalculator', () => {
       // Noisy non-linear data; slope is still positive (last>first) so we reach
       // confidence selection, but r² is below 0.6.
       const readings = readingsForProbe(
-        'probe1Temp',
+        'food1Temp',
         [100, 200, 110, 190, 120, 180, 130, 170]
       );
-      const result = calc.estimateCompletionTime(readings, 300, 'probe1Temp');
+      const result = calc.estimateCompletionTime(readings, 300, 'food1Temp');
       // slope > 0 (170 > 100 over the window), so we get a positive estimate
       expect(result.estimatedMinutes as number).toBeGreaterThan(0);
       expect(result.confidence).toBe('low');
@@ -627,37 +627,37 @@ describe('TemperatureCalculator', () => {
       // The clock is frozen at 01:00:00.000Z by this describe's beforeEach.
       // +10°F/min, last=170, target=200 → ceil(30/10)=3 min → 01:03:00.000Z.
       const readings = readingsForProbe(
-        'probe1Temp',
+        'food1Temp',
         [100, 110, 120, 130, 140, 150, 160, 170]
       );
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result.estimatedMinutes).toBe(3);
       expect(result.estimatedCompletionTime).toBe('2026-01-01T01:03:00.000Z');
     });
 
-    it('honors the probe parameter (estimates against probe2Temp readings)', () => {
+    it('honors the probe parameter (estimates against food2Temp readings)', () => {
       // Distinct timestamps are required so the regression has non-zero variance
       // on the time axis; otherwise slope is NaN and Date construction throws.
       const start = new Date('2026-01-01T00:00:00.000Z').getTime();
       const readings = [
         makeReading({
           timestamp: new Date(start).toISOString(),
-          probe1Temp: 999,
-          probe2Temp: 100,
+          food1Temp: 999,
+          food2Temp: 100,
         }),
         makeReading({
           timestamp: new Date(start + 60_000).toISOString(),
-          probe1Temp: 999,
-          probe2Temp: 110,
+          food1Temp: 999,
+          food2Temp: 110,
         }),
         makeReading({
           timestamp: new Date(start + 120_000).toISOString(),
-          probe1Temp: 999,
-          probe2Temp: 120,
+          food1Temp: 999,
+          food2Temp: 120,
         }),
       ];
-      const result = calc.estimateCompletionTime(readings, 200, 'probe2Temp');
-      // Using probe2Temp (slope ~10/min) for target 200, remaining=80 → 8 min
+      const result = calc.estimateCompletionTime(readings, 200, 'food2Temp');
+      // Using food2Temp (slope ~10/min) for target 200, remaining=80 → 8 min
       expect(result.estimatedMinutes).not.toBeNull();
       expect(result.estimatedMinutes as number).toBeGreaterThan(0);
     });
@@ -665,12 +665,12 @@ describe('TemperatureCalculator', () => {
     it('filters out undefined probe readings before evaluating <3 threshold', () => {
       // 4 raw readings but only 2 valid → returns null/low
       const readings = [
-        makeReading({ probe1Temp: 100 }),
-        makeReading({ probe1Temp: undefined }),
-        makeReading({ probe1Temp: 110 }),
-        makeReading({ probe1Temp: undefined }),
+        makeReading({ food1Temp: 100 }),
+        makeReading({ food1Temp: undefined }),
+        makeReading({ food1Temp: 110 }),
+        makeReading({ food1Temp: undefined }),
       ];
-      const result = calc.estimateCompletionTime(readings, 200, 'probe1Temp');
+      const result = calc.estimateCompletionTime(readings, 200, 'food1Temp');
       expect(result.estimatedMinutes).toBeNull();
       expect(result.confidence).toBe('low');
     });
@@ -682,8 +682,8 @@ describe('TemperatureCalculator', () => {
         50, 50, 50, 50, 50, // ignored (replaced by recent window)
         100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
       ];
-      const readings = readingsForProbe('probe1Temp', temps);
-      const result = calc.estimateCompletionTime(readings, 250, 'probe1Temp');
+      const readings = readingsForProbe('food1Temp', temps);
+      const result = calc.estimateCompletionTime(readings, 250, 'food1Temp');
       expect(result.estimatedMinutes).not.toBeNull();
       expect(result.estimatedMinutes as number).toBeGreaterThan(0);
       expect(result.confidence).toBe('high');

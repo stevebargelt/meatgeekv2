@@ -218,7 +218,7 @@ describe('HAR-86 temperature rollups against the Cosmos emulator', () => {
         changed(deviceId, {
           timestamp: '2026-11-20T10:15:05.000Z',
           smokerTemp: 225,
-          probe1Temp: 150,
+          food1Temp: 150,
         }),
         changed(deviceId, { timestamp: '2026-11-20T10:15:25.000Z', smokerTemp: 231.5 }),
         changed(deviceId, { timestamp: '2026-11-20T10:59:59.000Z', smokerTemp: 228 }),
@@ -233,7 +233,7 @@ describe('HAR-86 temperature rollups against the Cosmos emulator', () => {
         changed(deviceId, {
           timestamp: '2026-11-20T10:15:45.000Z',
           smokerTemp: 220,
-          probe1Temp: 155,
+          food1Temp: 155,
         }),
       ],
       context(),
@@ -249,7 +249,7 @@ describe('HAR-86 temperature rollups against the Cosmos emulator', () => {
       slots: {
         '15': {
           smoker: { n: 3, min: 220, max: 231.5, sum: 676.5 },
-          probe1: { n: 2, min: 150, max: 155, sum: 305 },
+          food1: { n: 2, min: 150, max: 155, sum: 305 },
         },
         '59': { smoker: { n: 1, min: 228, max: 228, sum: 228 } },
       },

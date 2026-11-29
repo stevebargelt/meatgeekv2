@@ -50,10 +50,10 @@ export const ACTIVITY_DISMISS_AFTER_MS = 15 * 60 * 1000;
 /** The spec's `CookActivityContentState`. */
 export interface CookActivityContentState {
   smokerTemp?: number;
-  probe1Temp?: number;
-  probe2Temp?: number;
-  probe3Temp?: number;
-  probe4Temp?: number;
+  food1Temp?: number;
+  food2Temp?: number;
+  food3Temp?: number;
+  food4Temp?: number;
   targetTemps?: StoredCookDocument['targetTemps'];
   temperatureUnit: TemperatureUnit;
   readingTime?: string;
@@ -66,7 +66,7 @@ export interface CookActivityContentState {
 }
 
 const PROBES = ['probe1', 'probe2', 'probe3', 'probe4'] as const;
-const TEMPS = ['smokerTemp', 'probe1Temp', 'probe2Temp', 'probe3Temp', 'probe4Temp'] as const;
+const TEMPS = ['smokerTemp', 'food1Temp', 'food2Temp', 'food3Temp', 'food4Temp'] as const;
 
 /** The content state for the cook's latest reading. The smoker is never in `targetsReached`. */
 export function activityContentState(
