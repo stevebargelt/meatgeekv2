@@ -69,14 +69,8 @@ func MapV1ToTemperatureReading(v1 V1Status, timestamp time.Time, cookID *string)
 // remain nullable.
 func MapV1ToDeviceStatus(v1 V1Status, timestamp time.Time) V2DeviceStatus {
 	return V2DeviceStatus{
-		DeviceID:    v1.SmokerID,
-		Timestamp:   timestamp,
-		AugerOn:     v1.AugerOn,
-		BlowerOn:    v1.BlowerOn,
-		IgniterOn:   v1.IgniterOn,
-		FireHealthy: v1.FireHealthy,
-		Mode:        v1.Mode,
-		SetPoint:    float64(v1.SetPoint),
+		DeviceID:  v1.SmokerID,
+		Timestamp: timestamp,
 		CurrentTemps: V2CurrentTemps{
 			Grill:  grillRequired(v1.Temps.GrillTemp),
 			Probe1: cleanProbe(v1.Temps.Probe1Temp),

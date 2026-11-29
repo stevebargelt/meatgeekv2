@@ -139,14 +139,6 @@ describe('TemperatureCalculator', () => {
       expect(result as number).toBeCloseTo(ADC10_DEFAULT_TEMP_F, 1);
     });
 
-    it('adds the correction offset to the computed temperature', () => {
-      const baseline = calc.convertAdcToTemperature(10, 0);
-      const corrected = calc.convertAdcToTemperature(10, 5);
-      expect(baseline).not.toBeNull();
-      expect(corrected).not.toBeNull();
-      expect((corrected as number) - (baseline as number)).toBeCloseTo(5, 1);
-    });
-
     it('returns null when adcToResistance yields a non-finite value (natural path)', () => {
       // referenceResistor=Infinity → current=(rv-voltage)/Infinity=0 → resistance=Infinity
       // → !isFinite(resistance) branch returns null.
@@ -159,12 +151,6 @@ describe('TemperatureCalculator', () => {
       // resistance=NaN → !isFinite returns null.
       const weird = new TemperatureCalculator({ referenceVoltage: Infinity });
       expect(weird.convertAdcToTemperature(10)).toBeNull();
-    });
-
-    it('correction defaults to 0 when not provided', () => {
-      const a = calc.convertAdcToTemperature(10);
-      const b = calc.convertAdcToTemperature(10, 0);
-      expect(a).toBeCloseTo(b as number, 5);
     });
   });
 
@@ -232,33 +218,6 @@ describe('TemperatureCalculator', () => {
       expect(zero.probe1Temp).toBeUndefined();
       expect(zero.grillTemp).toBe(outOfRange.grillTemp);
       expect(zero.probe1Temp).toBe(outOfRange.probe1Temp);
-    });
-
-    it('applies per-probe corrections from the corrections argument', () => {
-      const result = calc.processDeviceReading(
-        {
-          deviceId: 'd1',
-          timestamp: '2026-01-01T00:00:00.000Z',
-          grillAdc: 10,
-          probe1Adc: 10,
-          probe2Adc: 10,
-          probe3Adc: 10,
-          probe4Adc: 10,
-        },
-        {
-          grillProbeCorrection: 1,
-          probe1Correction: 2,
-          probe2Correction: 3,
-          probe3Correction: 4,
-          probe4Correction: 5,
-        }
-      );
-
-      expect(result.grillTemp).toBeCloseTo(ADC10_DEFAULT_TEMP_F + 1, 1);
-      expect(result.probe1Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F + 2, 1);
-      expect(result.probe2Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F + 3, 1);
-      expect(result.probe3Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F + 4, 1);
-      expect(result.probe4Temp).toBeCloseTo(ADC10_DEFAULT_TEMP_F + 5, 1);
     });
 
     it('passes through cookId when omitted (undefined)', () => {

@@ -72,8 +72,7 @@ describe('toRecipe', () => {
       _etag: '"e"',
       _attachments: 'a',
       _ts: 1,
-      isPublic: true,
-      rating: 5,
+      legacyField: true,
     };
     expect(toRecipe(stored as unknown as Recipe)).toEqual(full);
   });

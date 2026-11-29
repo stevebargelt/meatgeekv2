@@ -104,23 +104,11 @@ NotificationPreferences:
   type: object
   required:
     - tempAlerts
-    - cookComplete
-    - deviceOffline
-    - weeklyReports
-    - productUpdates
     - pushNotifications
     - email
     - sms
   properties:
     tempAlerts:
-      type: boolean
-    cookComplete:
-      type: boolean
-    deviceOffline:
-      type: boolean
-    weeklyReports:
-      type: boolean
-    productUpdates:
       type: boolean
     pushNotifications:
       type: object

@@ -481,11 +481,6 @@ describe('POST /recipes', () => {
       { name: 'Ribs', meatType: 'pork', rating: 5 },
       'rating is not a recipe field',
     ],
-    [
-      'isPublic',
-      { name: 'Ribs', meatType: 'pork', isPublic: true },
-      'isPublic is not a recipe field',
-    ],
     ['a body id', { id: RECIPE_ID, name: 'Ribs', meatType: 'pork' }, 'id must not be sent'],
     [
       'a body userId',

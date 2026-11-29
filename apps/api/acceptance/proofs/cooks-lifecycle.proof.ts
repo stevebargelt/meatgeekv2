@@ -46,7 +46,7 @@ import { defineProofs } from '../lib/proof';
  * there is no cook delete route.
  */
 
-const COOK_STATUSES = ['planning', 'active', 'paused', 'completed', 'cancelled'];
+const COOK_STATUSES = ['active', 'completed', 'cancelled'];
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
 

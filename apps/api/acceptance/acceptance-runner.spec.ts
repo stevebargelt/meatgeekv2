@@ -5653,8 +5653,8 @@ describe('OpenAPI contract (HAR-77, against the stub)', () => {
     });
 
     it('fails a message on a target x-signalr does not list', () => {
-      expect(() => expectHubMessage({ contract }, 'cook_paused', started)).toThrow(
-        'contract: hub message cook_paused: the target is not in x-signalr.messages'
+      expect(() => expectHubMessage({ contract }, 'cook_renamed', started)).toThrow(
+        'contract: hub message cook_renamed: the target is not in x-signalr.messages'
       );
     });
   });

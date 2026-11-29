@@ -21,12 +21,11 @@ const buildCook = (overrides: Partial<Cook> = {}): Cook => ({
   userId: 'tid-test:oid-test',
   deviceId: 'device-1',
   name: 'Test Cook',
-  status: COOK_STATUS.PLANNING,
+  status: COOK_STATUS.ACTIVE,
   startTime: FAKE_NOW_ISO,
   meatType: 'BRISKET',
   weight: 12,
   targetTemps: { grill: 225, probe1: 203 },
-  isPublic: false,
   ...overrides,
 });
 
@@ -152,10 +151,9 @@ describe('CookManager', () => {
       expect(cook.targetTemps).toEqual(overrides);
     });
 
-    it('sets status to COOK_STATUS.PLANNING and isPublic to false', () => {
+    it('sets status to COOK_STATUS.ACTIVE', () => {
       const cook = CookManager.createCook(buildStartRequest(), 'tid-test:oid-test');
-      expect(cook.status).toBe(COOK_STATUS.PLANNING);
-      expect(cook.isPublic).toBe(false);
+      expect(cook.status).toBe(COOK_STATUS.ACTIVE);
     });
 
     it('passes notes through unchanged', () => {
@@ -200,7 +198,7 @@ describe('CookManager', () => {
     });
 
     it('transitions status to COOK_STATUS.ACTIVE', () => {
-      const original = buildCook({ status: COOK_STATUS.PLANNING });
+      const original = buildCook({ status: COOK_STATUS.CANCELLED });
       const started = CookManager.startCook(original);
       expect(started.status).toBe(COOK_STATUS.ACTIVE);
     });
@@ -244,11 +242,11 @@ describe('CookManager', () => {
     });
 
     it('updates the status when status is provided', () => {
-      const cook = buildCook({ status: COOK_STATUS.PLANNING });
+      const cook = buildCook({ status: COOK_STATUS.ACTIVE });
       const result = CookManager.updateCook(cook, {
-        status: COOK_STATUS.PAUSED,
+        status: COOK_STATUS.CANCELLED,
       });
-      expect(result.status).toBe(COOK_STATUS.PAUSED);
+      expect(result.status).toBe(COOK_STATUS.CANCELLED);
     });
 
     it('merges targetTemps shallowly over existing targetTemps', () => {
@@ -277,23 +275,12 @@ describe('CookManager', () => {
       expect(result.rating).toBe(5);
     });
 
-    it('when endTime is provided and startTime exists, sets endTime and computes actualDuration in hours', () => {
+    it('sets endTime when provided', () => {
       const cook = buildCook({ startTime: '2026-01-01T00:00:00.000Z' });
       const result = CookManager.updateCook(cook, {
         endTime: '2026-01-01T02:00:00.000Z',
       });
-      // 120 minutes via calculateDuration, then / 60 = 2 hours
       expect(result.endTime).toBe('2026-01-01T02:00:00.000Z');
-      expect(result.actualDuration).toBeCloseTo(2, 1);
-    });
-
-    it('when endTime is provided but startTime is empty, does not set actualDuration', () => {
-      const cook = buildCook({ startTime: '' });
-      const result = CookManager.updateCook(cook, {
-        endTime: '2026-01-01T02:00:00.000Z',
-      });
-      expect(result.endTime).toBe('2026-01-01T02:00:00.000Z');
-      expect(result.actualDuration).toBeUndefined();
     });
 
     it('does not mutate the input cook (returns a new object)', () => {
@@ -306,14 +293,14 @@ describe('CookManager', () => {
     it('does not touch fields whose updates are undefined', () => {
       const cook = buildCook({
         name: 'Keep',
-        status: COOK_STATUS.PLANNING,
+        status: COOK_STATUS.ACTIVE,
         notes: 'keep notes',
         rating: 3,
         targetTemps: { grill: 225 },
       });
       const result = CookManager.updateCook(cook, {});
       expect(result.name).toBe('Keep');
-      expect(result.status).toBe(COOK_STATUS.PLANNING);
+      expect(result.status).toBe(COOK_STATUS.ACTIVE);
       expect(result.notes).toBe('keep notes');
       expect(result.rating).toBe(3);
       expect(result.targetTemps).toEqual({ grill: 225 });
@@ -337,13 +324,6 @@ describe('CookManager', () => {
       expect(result.endTime).toBe('2026-01-01T05:00:00.000Z');
     });
 
-    it('computes actualDuration in hours from startTime to now', () => {
-      const cook = buildCook({ startTime: '2026-01-01T00:00:00.000Z' });
-      // 5 hours = 300 minutes; impl divides by 60 → 5 hours
-      const result = CookManager.completeCook(cook);
-      expect(result.actualDuration).toBeCloseTo(5, 1);
-    });
-
     it('assigns finalTemps onto maxTemps when provided', () => {
       const cook = buildCook({ startTime: '2026-01-01T00:00:00.000Z' });
       const finalTemps = { grill: 240, probe1: 205, probe2: 190 };
@@ -351,10 +331,9 @@ describe('CookManager', () => {
       expect(result.maxTemps).toEqual(finalTemps);
     });
 
-    it('leaves actualDuration undefined when startTime is empty', () => {
+    it('completes a cook whose startTime is empty', () => {
       const cook = buildCook({ startTime: '' });
       const result = CookManager.completeCook(cook);
-      expect(result.actualDuration).toBeUndefined();
       expect(result.endTime).toBe('2026-01-01T05:00:00.000Z');
       expect(result.status).toBe(COOK_STATUS.COMPLETED);
     });
@@ -716,7 +695,6 @@ describe('CookManager', () => {
         totalDuration: 0,
         averageGrillTemp: 0,
         peakGrillTemp: 0,
-        averageProbeTemps: {},
         temperatureStability: 0,
       });
     });
@@ -757,21 +735,17 @@ describe('CookManager', () => {
 
       // Hand-computed against the cook-target subset only (3 readings):
       //   grillTemps = [200, 210, 190]   → avg = 200.0, peak = 210.0
-      //   probe1     = [100, 110, 120]   → avg = 110.0
-      //   probe2     = [70]              → avg = 70.0
       //   variance   = ((0)^2 + (10)^2 + (-10)^2) / 3 = 200/3 ≈ 66.667
       //   stability  = max(0, 100 - sqrt(66.667)) ≈ 100 - 8.165 ≈ 91.8
       //   duration   = floor((20*60*1000) / 60000) = 20 minutes
       expect(result.cookId).toBe('cook-target');
       expect(result.averageGrillTemp).toBeCloseTo(200.0, 1);
       expect(result.peakGrillTemp).toBeCloseTo(210.0, 1);
-      expect(result.averageProbeTemps['probe1']).toBeCloseTo(110.0, 1);
-      expect(result.averageProbeTemps['probe2']).toBeCloseTo(70.0, 1);
       expect(result.temperatureStability).toBeCloseTo(91.8, 1);
       expect(result.totalDuration).toBe(20);
     });
 
-    it('omits probe entries from averageProbeTemps when no readings include them', () => {
+    it('summarises grill-only readings', () => {
       const cook = buildCook({ id: 'cook-target' });
       const readings: TemperatureReading[] = [
         {
@@ -788,7 +762,6 @@ describe('CookManager', () => {
         },
       ];
       const result = CookManager.generateCookSummary(cook, readings);
-      expect(result.averageProbeTemps).toEqual({});
       // Two equal grillTemps → variance 0 → stability 100
       expect(result.temperatureStability).toBeCloseTo(100, 1);
       expect(result.totalDuration).toBe(5);

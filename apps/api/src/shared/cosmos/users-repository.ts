@@ -40,10 +40,6 @@ export const DEFAULT_USER_PREFERENCES: Readonly<UserPreferences> = deepFreeze({
   timeZone: 'UTC',
   notifications: {
     tempAlerts: true,
-    cookComplete: true,
-    deviceOffline: true,
-    weeklyReports: false,
-    productUpdates: false,
     pushNotifications: {
       enabled: true,
       sound: true,

@@ -95,16 +95,10 @@ func TestMapV1ToTemperatureReading_ThreadsCookID(t *testing.T) {
 	}
 }
 
-func TestMapV1ToDeviceStatus_AllHardwareFlagsCarryThrough(t *testing.T) {
+func TestMapV1ToDeviceStatus_TempsCarryThrough(t *testing.T) {
 	ts := time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC)
 	v1 := V1Status{
-		SmokerID:    "meatgeek3",
-		AugerOn:     true,
-		BlowerOn:    true,
-		IgniterOn:   false,
-		FireHealthy: true,
-		Mode:        "smoke",
-		SetPoint:    225,
+		SmokerID: "meatgeek3",
 		Temps: V1Temps{
 			GrillTemp:  float64Ptr(220.5),
 			Probe1Temp: float64Ptr(150.0),
@@ -113,15 +107,6 @@ func TestMapV1ToDeviceStatus_AllHardwareFlagsCarryThrough(t *testing.T) {
 
 	got := MapV1ToDeviceStatus(v1, ts)
 
-	if got.AugerOn != true || got.BlowerOn != true || got.IgniterOn != false || got.FireHealthy != true {
-		t.Fatalf("hardware booleans should match V1, got %+v", got)
-	}
-	if got.Mode != "smoke" {
-		t.Fatalf("Mode mismatch, got %q", got.Mode)
-	}
-	if got.SetPoint != 225.0 {
-		t.Fatalf("SetPoint should widen int->float64, got %v", got.SetPoint)
-	}
 	if got.CurrentTemps.Grill != 220.5 {
 		t.Fatalf("Grill currentTemp should be a numeric (not pointer), got %v", got.CurrentTemps.Grill)
 	}

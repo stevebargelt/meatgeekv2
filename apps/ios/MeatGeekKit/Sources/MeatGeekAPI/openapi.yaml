@@ -1260,7 +1260,7 @@ paths:
       summary: Change a device's name, location, or configuration
       description: |
         Partial update. `configuration` merges field by field over the stored
-        configuration (`alertSettings` one level deeper), so send only the
+        configuration, so send only the
         fields you want to change. The write is conditioned on the version
         read (If-Match); if the device changed in between, the answer is
         409 CONCURRENT_UPDATE and the client should read it again and retry.
@@ -2390,9 +2390,7 @@ components:
         Cook session lifecycle state. Named enum — generators (oapi-codegen, etc.)
         must produce a typed constant set, not map[string]interface{}.
       enum:
-        - planning
         - active
-        - paused
         - completed
         - cancelled
     TargetTemperatures:
@@ -2526,10 +2524,6 @@ components:
             the cook starts, or with its first reading when that failed, and
             replaced when Apple no longer has it. After the cook ends the channel
             is deleted, and the id names nothing.
-        actualDuration:
-          type: number
-          format: double
-          description: Total cook duration in hours.
         maxTemps:
           $ref: '#/components/schemas/TargetTemperatures'
         notes:
@@ -2543,8 +2537,6 @@ components:
           type: integer
           minimum: 1
           maximum: 5
-        isPublic:
-          type: boolean
     StartCookTargetTemperatures:
       type: object
       description: |
@@ -2903,26 +2895,9 @@ components:
     DeviceConfiguration:
       type: object
       description: |
-        Per-device tunable settings, including probe-correction offsets that
-        are added to raw thermistor readings before the API returns them.
+        Per-device tunable settings.
       additionalProperties: false
       properties:
-        grillProbeCorrection:
-          type: number
-          format: double
-          description: Offset °F applied to grill probe.
-        probe1Correction:
-          type: number
-          format: double
-        probe2Correction:
-          type: number
-          format: double
-        probe3Correction:
-          type: number
-          format: double
-        probe4Correction:
-          type: number
-          format: double
         temperatureUnit:
           $ref: '#/components/schemas/TemperatureUnit'
         pollingInterval:
@@ -2930,25 +2905,6 @@ components:
           minimum: 1
           maximum: 3600
           description: Telemetry sample period in seconds.
-        alertSettings:
-          type: object
-          additionalProperties: false
-          required:
-            - highTempThreshold
-            - lowTempThreshold
-            - enableSounds
-            - enablePushNotifications
-          properties:
-            highTempThreshold:
-              type: number
-              format: double
-            lowTempThreshold:
-              type: number
-              format: double
-            enableSounds:
-              type: boolean
-            enablePushNotifications:
-              type: boolean
     DeviceConnection:
       type: object
       description: |
@@ -2995,48 +2951,19 @@ components:
       type: object
       description: |
         A partial DeviceConfiguration, as sent to POST /devices/claim and PATCH
-        /devices/{id}. Every field is optional, `alertSettings` included, and each
+        /devices/{id}. Every field is optional, and each
         one sent replaces only that field. On a claim, required DeviceConfiguration
         fields left out are filled from DEFAULT_DEVICE_CONFIGURATION
-        (fahrenheit, 30 s polling, thresholds 0, sounds and push off). Unknown
+        (fahrenheit, 30 s polling). Unknown
         fields are rejected with 400.
       additionalProperties: false
       properties:
-        grillProbeCorrection:
-          type: number
-          format: double
-        probe1Correction:
-          type: number
-          format: double
-        probe2Correction:
-          type: number
-          format: double
-        probe3Correction:
-          type: number
-          format: double
-        probe4Correction:
-          type: number
-          format: double
         temperatureUnit:
           $ref: '#/components/schemas/TemperatureUnit'
         pollingInterval:
           type: integer
           minimum: 1
           maximum: 3600
-        alertSettings:
-          type: object
-          additionalProperties: false
-          properties:
-            highTempThreshold:
-              type: number
-              format: double
-            lowTempThreshold:
-              type: number
-              format: double
-            enableSounds:
-              type: boolean
-            enablePushNotifications:
-              type: boolean
     ClaimDeviceRequest:
       type: object
       description: |
@@ -3206,23 +3133,11 @@ components:
       type: object
       required:
         - tempAlerts
-        - cookComplete
-        - deviceOffline
-        - weeklyReports
-        - productUpdates
         - pushNotifications
         - email
         - sms
       properties:
         tempAlerts:
-          type: boolean
-        cookComplete:
-          type: boolean
-        deviceOffline:
-          type: boolean
-        weeklyReports:
-          type: boolean
-        productUpdates:
           type: boolean
         pushNotifications:
           type: object

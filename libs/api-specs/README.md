@@ -134,8 +134,8 @@ as it is now. A path or method the spec does not declare fails `tsc`.
 ### Decision: temperature query semantics (strict cookId tag-match)
 
 `GET /temperatures/history?cookId=X` returns only readings whose `cookId` tag
-equals `X`, never every reading inside the cook's time window. A paused cook's
-untagged readings, and an overlapping cook on the same device, would otherwise
+equals `X`, never every reading inside the cook's time window. Untagged readings
+from outside the cook, and an overlapping cook on the same device, would otherwise
 be conflated. The constraint is in the parameter's description in
 `spec/paths/temperatures.yaml`.
 

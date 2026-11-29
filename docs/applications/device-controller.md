@@ -106,12 +106,6 @@ type Status struct {
     ID          string    `json:"id"`
     SmokerID    string    `json:"smokerid"`
     Temps       Temps     `json:"temps"`
-    AugerOn     bool      `json:"augerOn"`
-    BlowerOn    bool      `json:"blowerOn"`
-    IgniterOn   bool      `json:"igniterOn"`
-    FireHealthy bool      `json:"fireHealthy"`
-    Mode        string    `json:"mode"`
-    SetPoint    int       `json:"setPoint"`
     CurrentTime time.Time `json:"currentTime"`
 }
 

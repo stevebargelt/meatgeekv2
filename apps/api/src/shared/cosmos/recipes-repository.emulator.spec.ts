@@ -15,7 +15,8 @@
  * The recipes container is created with the partition key and indexing policy's
  * composite indexes read from the Terraform module
  * (`azurerm_cosmosdb_sql_container.recipes_shared`), so the emulator container
- * cannot drift from the deployed one.
+ * cannot drift from the deployed one. Since #288 that policy has no composite
+ * index, so the filtered, ordered list query runs on the /* range index alone.
  */
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -188,11 +189,16 @@ describe('HAR-36 recipes repository against the Cosmos emulator', () => {
     closeEmulatorTier(client);
   });
 
-  it('creates the container with the Terraform partition key (/userId)', async () => {
+  it('creates the container with the Terraform partition key (/userId) and no composite index', async () => {
     expect(tfRecipes.partitionKeyPath).toBe('/userId');
-    expect(tfRecipes.compositeIndexes.length).toBeGreaterThan(0);
+    // #288 removed the /meatType+/rating and /isPublic+/rating composite
+    // indexes with `rating` and `isPublic`. The list query below needs none: an
+    // equality filter plus a single-property ORDER BY is served by the /* range
+    // index.
+    expect(tfRecipes.compositeIndexes).toEqual([]);
     const { resource } = await container.read();
     expect(resource?.partitionKey?.paths).toEqual(['/userId']);
+    expect(resource?.indexingPolicy?.compositeIndexes ?? []).toEqual([]);
   });
 
   it('create → list (filtered and ordered) → get → patch → delete → get is not found', async () => {

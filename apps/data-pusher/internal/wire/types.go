@@ -24,14 +24,7 @@ type V1Status struct {
 	TTL         int       `json:"ttl"`
 	SmokerID    string    `json:"smokerid"`
 	Type        string    `json:"type"`
-	AugerOn     bool      `json:"augerOn"`
-	BlowerOn    bool      `json:"blowerOn"`
-	IgniterOn   bool      `json:"igniterOn"`
 	Temps       V1Temps   `json:"temps"`
-	FireHealthy bool      `json:"fireHealthy"`
-	Mode        string    `json:"mode"`
-	SetPoint    int       `json:"setPoint"`
-	ModeTime    time.Time `json:"modeTime"`
 	CurrentTime time.Time `json:"currentTime"`
 }
 
@@ -63,16 +56,10 @@ type TemperatureReading struct {
 }
 
 // V2DeviceStatus mirrors device.yaml#/DeviceStatus — the hardware
-// controller status snapshot (auger/blower/ignition + sensor readings).
+// controller status snapshot (sensor readings and system health).
 type V2DeviceStatus struct {
 	DeviceID     string         `json:"deviceId"`
 	Timestamp    time.Time      `json:"timestamp"`
-	AugerOn      bool           `json:"augerOn"`
-	BlowerOn     bool           `json:"blowerOn"`
-	IgniterOn    bool           `json:"igniterOn"`
-	FireHealthy  bool           `json:"fireHealthy"`
-	Mode         string         `json:"mode"`
-	SetPoint     float64        `json:"setPoint"`
 	CurrentTemps V2CurrentTemps `json:"currentTemps"`
 	SystemHealth V2SystemHealth `json:"systemHealth"`
 }

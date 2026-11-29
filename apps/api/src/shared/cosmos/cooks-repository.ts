@@ -39,12 +39,10 @@ const COOK_FIELDS = [
   'targetTemps',
   'targetsReached',
   'liveActivityChannelId',
-  'actualDuration',
   'maxTemps',
   'notes',
   'photos',
   'rating',
-  'isPublic',
 ] as const satisfies readonly (keyof Cook)[];
 
 type UnmappedCookField = Exclude<keyof Cook, (typeof COOK_FIELDS)[number]>;

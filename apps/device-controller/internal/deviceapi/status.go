@@ -28,14 +28,7 @@ type Status struct {
 	TTL         int       `json:"ttl"`
 	SmokerID    string    `json:"smokerid"`
 	Type        string    `json:"type"`
-	AugerOn     bool      `json:"augerOn"`
-	BlowerOn    bool      `json:"blowerOn"`
-	IgniterOn   bool      `json:"igniterOn"`
 	Temps       Temps     `json:"temps"`
-	FireHealthy bool      `json:"fireHealthy"`
-	Mode        string    `json:"mode"`
-	SetPoint    int       `json:"setPoint"`
-	ModeTime    time.Time `json:"modeTime"`
 	CurrentTime time.Time `json:"currentTime"`
 }
 

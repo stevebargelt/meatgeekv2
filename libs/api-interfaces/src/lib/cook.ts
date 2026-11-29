@@ -1,7 +1,7 @@
 /**
  * Cook session status
  */
-export type CookStatus = 'planning' | 'active' | 'paused' | 'completed' | 'cancelled';
+export type CookStatus = 'active' | 'completed' | 'cancelled';
 
 /**
  * Target temperatures for different probes
@@ -71,12 +71,10 @@ export interface Cook {
    * names nothing.
    */
   liveActivityChannelId?: string;
-  actualDuration?: number; // hours
   maxTemps?: TargetTemperatures;
   notes?: string;
   photos?: string[];
   rating?: number; // 1-5 stars
-  isPublic?: boolean;
 }
 
 /**
@@ -157,14 +155,7 @@ export interface CookSummary {
   totalDuration: number; // minutes
   averageGrillTemp: number;
   peakGrillTemp: number;
-  averageProbeTemps: {
-    probe1?: number;
-    probe2?: number;
-    probe3?: number;
-    probe4?: number;
-  };
   temperatureStability: number; // percentage
-  fuelEfficiency?: number;
 }
 
 /**

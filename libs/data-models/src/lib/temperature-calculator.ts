@@ -6,7 +6,6 @@ import { TemperatureReading } from '@meatgeekv2/api-interfaces';
 import { 
   resistanceToTemperature, 
   adcToResistance, 
-  applyCorrectionOffset,
   calculateTrend,
   calculateAverageTemperature
 } from '@meatgeekv2/utils';
@@ -15,14 +14,6 @@ export interface TemperatureCalculationOptions {
   referenceVoltage?: number;
   referenceResistor?: number;
   r0?: number; // RTD reference resistance
-}
-
-export interface ProbeCorrections {
-  grillProbeCorrection?: number;
-  probe1Correction?: number;
-  probe2Correction?: number;
-  probe3Correction?: number;
-  probe4Correction?: number;
 }
 
 export class TemperatureCalculator {
@@ -39,7 +30,7 @@ export class TemperatureCalculator {
   /**
    * Converts ADC reading to temperature with RTD sensor
    */
-  convertAdcToTemperature(adcValue: number, correction: number = 0): number | null {
+  convertAdcToTemperature(adcValue: number): number | null {
     if (adcValue <= 0 || adcValue >= 1023) {
       return null; // Invalid reading
     }
@@ -56,7 +47,7 @@ export class TemperatureCalculator {
       }
 
       const temperature = resistanceToTemperature(resistance, this.options.r0);
-      return applyCorrectionOffset(temperature, correction);
+      return temperature;
     } catch (error) {
       return null;
     }
@@ -74,25 +65,25 @@ export class TemperatureCalculator {
     probe3Adc?: number;
     probe4Adc?: number;
     cookId?: string;
-  }, corrections: ProbeCorrections = {}): TemperatureReading {
+  }): TemperatureReading {
     return {
       deviceId: rawReading.deviceId,
       timestamp: rawReading.timestamp,
       cookId: rawReading.cookId,
       grillTemp: rawReading.grillAdc !== undefined && rawReading.grillAdc !== null
-        ? this.convertAdcToTemperature(rawReading.grillAdc, corrections.grillProbeCorrection ?? 0) ?? undefined
+        ? this.convertAdcToTemperature(rawReading.grillAdc) ?? undefined
         : undefined,
       probe1Temp: rawReading.probe1Adc !== undefined && rawReading.probe1Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe1Adc, corrections.probe1Correction ?? 0) ?? undefined
+        ? this.convertAdcToTemperature(rawReading.probe1Adc) ?? undefined
         : undefined,
       probe2Temp: rawReading.probe2Adc !== undefined && rawReading.probe2Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe2Adc, corrections.probe2Correction ?? 0) ?? undefined
+        ? this.convertAdcToTemperature(rawReading.probe2Adc) ?? undefined
         : undefined,
       probe3Temp: rawReading.probe3Adc !== undefined && rawReading.probe3Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe3Adc, corrections.probe3Correction ?? 0) ?? undefined
+        ? this.convertAdcToTemperature(rawReading.probe3Adc) ?? undefined
         : undefined,
       probe4Temp: rawReading.probe4Adc !== undefined && rawReading.probe4Adc !== null
-        ? this.convertAdcToTemperature(rawReading.probe4Adc, corrections.probe4Correction ?? 0) ?? undefined
+        ? this.convertAdcToTemperature(rawReading.probe4Adc) ?? undefined
         : undefined,
     };
   }

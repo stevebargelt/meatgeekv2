@@ -98,26 +98,9 @@ DeviceConnection:
 DeviceConfiguration:
   type: object
   description: |
-    Per-device tunable settings, including probe-correction offsets that
-    are added to raw thermistor readings before the API returns them.
+    Per-device tunable settings.
   additionalProperties: false
   properties:
-    grillProbeCorrection:
-      type: number
-      format: double
-      description: Offset °F applied to grill probe.
-    probe1Correction:
-      type: number
-      format: double
-    probe2Correction:
-      type: number
-      format: double
-    probe3Correction:
-      type: number
-      format: double
-    probe4Correction:
-      type: number
-      format: double
     temperatureUnit:
       $ref: './common.yaml#/TemperatureUnit'
     pollingInterval:
@@ -125,25 +108,6 @@ DeviceConfiguration:
       minimum: 1
       maximum: 3600
       description: Telemetry sample period in seconds.
-    alertSettings:
-      type: object
-      additionalProperties: false
-      required:
-        - highTempThreshold
-        - lowTempThreshold
-        - enableSounds
-        - enablePushNotifications
-      properties:
-        highTempThreshold:
-          type: number
-          format: double
-        lowTempThreshold:
-          type: number
-          format: double
-        enableSounds:
-          type: boolean
-        enablePushNotifications:
-          type: boolean
 
 DeviceListResponse:
   type: object
@@ -164,48 +128,19 @@ DeviceConfigurationPatch:
   type: object
   description: |
     A partial DeviceConfiguration, as sent to POST /devices/claim and PATCH
-    /devices/{id}. Every field is optional, `alertSettings` included, and each
+    /devices/{id}. Every field is optional, and each
     one sent replaces only that field. On a claim, required DeviceConfiguration
     fields left out are filled from DEFAULT_DEVICE_CONFIGURATION
-    (fahrenheit, 30 s polling, thresholds 0, sounds and push off). Unknown
+    (fahrenheit, 30 s polling). Unknown
     fields are rejected with 400.
   additionalProperties: false
   properties:
-    grillProbeCorrection:
-      type: number
-      format: double
-    probe1Correction:
-      type: number
-      format: double
-    probe2Correction:
-      type: number
-      format: double
-    probe3Correction:
-      type: number
-      format: double
-    probe4Correction:
-      type: number
-      format: double
     temperatureUnit:
       $ref: './common.yaml#/TemperatureUnit'
     pollingInterval:
       type: integer
       minimum: 1
       maximum: 3600
-    alertSettings:
-      type: object
-      additionalProperties: false
-      properties:
-        highTempThreshold:
-          type: number
-          format: double
-        lowTempThreshold:
-          type: number
-          format: double
-        enableSounds:
-          type: boolean
-        enablePushNotifications:
-          type: boolean
 
 ClaimDeviceRequest:
   type: object

@@ -21,12 +21,6 @@ type TemperatureResponse struct {
 	} `json:"temps"`
 	Status struct {
 		SmokerID    string `json:"smokerid"`
-		AugerOn     bool   `json:"augerOn"`
-		BlowerOn    bool   `json:"blowerOn"`
-		IgniterOn   bool   `json:"igniterOn"`
-		FireHealthy bool   `json:"fireHealthy"`
-		Mode        string `json:"mode"`
-		SetPoint    int    `json:"setPoint"`
 		CurrentTime string `json:"currentTime"`
 	} `json:"status"`
 }
@@ -66,12 +60,6 @@ func getStatusHandler(w http.ResponseWriter, r *http.Request) {
 	response.Temps.Probe4Temp = nil // Probe 4 not connected
 	
 	response.Status.SmokerID = "meatgeek3"
-	response.Status.AugerOn = false
-	response.Status.BlowerOn = false
-	response.Status.IgniterOn = false
-	response.Status.FireHealthy = true
-	response.Status.Mode = "test"
-	response.Status.SetPoint = 225
 	response.Status.CurrentTime = time.Now().UTC().Format(time.RFC3339)
 	
 	if err := json.NewEncoder(w).Encode(response); err != nil {

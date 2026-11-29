@@ -42,7 +42,7 @@ export class CookManager {
       userId,
       deviceId: request.deviceId,
       name,
-      status: COOK_STATUS.PLANNING,
+      status: COOK_STATUS.ACTIVE,
       startTime: new Date().toISOString(),
       meatType: request.meatType,
       weight: request.weight,
@@ -51,7 +51,6 @@ export class CookManager {
         probe1: meatTypeConfig?.defaultMeatTemp,
       },
       notes: request.notes,
-      isPublic: false,
     };
   }
 
@@ -80,12 +79,7 @@ export class CookManager {
     if (updates.notes !== undefined) updatedCook.notes = updates.notes;
     if (updates.rating !== undefined) updatedCook.rating = updates.rating;
     
-    if (updates.endTime !== undefined) {
-      updatedCook.endTime = updates.endTime;
-      if (updatedCook.startTime) {
-        updatedCook.actualDuration = calculateDuration(updatedCook.startTime, updates.endTime) / 60; // Convert to hours
-      }
-    }
+    if (updates.endTime !== undefined) updatedCook.endTime = updates.endTime;
 
     return updatedCook;
   }
@@ -101,15 +95,11 @@ export class CookManager {
     probe4?: number;
   }): Cook {
     const endTime = new Date().toISOString();
-    const actualDuration = cook.startTime 
-      ? calculateDuration(cook.startTime, endTime) / 60 // Convert to hours
-      : undefined;
 
     return {
       ...cook,
       status: COOK_STATUS.COMPLETED,
       endTime,
-      actualDuration,
       maxTemps: finalTemps,
     };
   }
@@ -227,7 +217,6 @@ export class CookManager {
         totalDuration: 0,
         averageGrillTemp: 0,
         peakGrillTemp: 0,
-        averageProbeTemps: {},
         temperatureStability: 0,
       };
     }
@@ -239,18 +228,6 @@ export class CookManager {
     
     const averageGrillTemp = grillTemps.reduce((sum, t) => sum + t, 0) / grillTemps.length;
     const peakGrillTemp = Math.max(...grillTemps);
-
-    // Calculate probe averages
-    const averageProbeTemps: Record<string, number> = {};
-    (['probe1', 'probe2', 'probe3', 'probe4'] as const).forEach(probe => {
-      const temps = cookReadings
-        .map(r => r[`${probe}Temp` as keyof TemperatureReading])
-        .filter((t): t is number => t !== null && t !== undefined);
-      
-      if (temps.length > 0) {
-        averageProbeTemps[probe] = temps.reduce((sum, t) => sum + t, 0) / temps.length;
-      }
-    });
 
     // Calculate stability (inverse of temperature variance)
     const grillVariance = grillTemps.reduce((sum, t) => sum + Math.pow(t - averageGrillTemp, 2), 0) / grillTemps.length;
@@ -266,9 +243,6 @@ export class CookManager {
       totalDuration,
       averageGrillTemp: Number(averageGrillTemp.toFixed(1)),
       peakGrillTemp: Number(peakGrillTemp.toFixed(1)),
-      averageProbeTemps: Object.fromEntries(
-        Object.entries(averageProbeTemps).map(([probe, temp]) => [probe, Number(temp.toFixed(1))])
-      ),
       temperatureStability: Number(temperatureStability.toFixed(1)),
     };
   }

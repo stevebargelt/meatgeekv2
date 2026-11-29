@@ -571,13 +571,8 @@ func (s Sender) Send(ctx context.Context, status wire.V1Status, ts time.Time, se
 func SyntheticStatus(deviceID string, i int) wire.V1Status {
 	round := func(v float64) *float64 { r := math.Round(v*10) / 10; return &r }
 	return wire.V1Status{
-		SmokerID:    deviceID,
-		Type:        "status",
-		Mode:        "smoke",
-		SetPoint:    225,
-		FireHealthy: true,
-		AugerOn:     i%2 == 0,
-		BlowerOn:    true,
+		SmokerID: deviceID,
+		Type:     "status",
 		Temps: wire.V1Temps{
 			GrillTemp:  round(225 + 4*math.Sin(float64(i)/3)),
 			Probe1Temp: round(150 + 0.5*float64(i)),

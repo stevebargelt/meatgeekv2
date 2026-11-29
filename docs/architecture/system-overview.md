@@ -52,12 +52,6 @@ The existing Go-based device controller provides a solid foundation:
 {
   "status": {
     "smokerid": "meatgeek3",
-    "augerOn": false,
-    "blowerOn": false,
-    "igniterOn": false,
-    "fireHealthy": true,
-    "mode": "test",
-    "setPoint": 200,
     "currentTime": "2025-01-26T10:30:00Z"
   }
 }

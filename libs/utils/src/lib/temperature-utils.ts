@@ -164,10 +164,3 @@ export function calculateAverageTemperature(readings: Array<{ temperature: numbe
   const sum = readings.reduce((total, reading) => total + reading.temperature, 0);
   return sum / readings.length;
 }
-
-/**
- * Applies temperature correction/calibration
- */
-export function applyCorrectionOffset(temperature: number, offset: number): number {
-  return temperature + offset;
-}

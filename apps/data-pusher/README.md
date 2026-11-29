@@ -465,12 +465,6 @@ declarations.
   "id": "...",
   "smokerid": "meatgeek3",
   "type": "status",
-  "augerOn": false,
-  "blowerOn": true,
-  "igniterOn": false,
-  "fireHealthy": true,
-  "mode": "smoking",
-  "setPoint": 225,
   "temps": {
     "grillTemp": 225.0,
     "probe1Temp": 160.0,
@@ -478,7 +472,6 @@ declarations.
     "probe3Temp": null,
     "probe4Temp": 200.0
   },
-  "modeTime": "...",
   "currentTime": "2026-05-26T10:30:00Z"
 }
 ```
