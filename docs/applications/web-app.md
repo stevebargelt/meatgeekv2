@@ -329,7 +329,7 @@ policy is checked by `src/csp.spec.ts`.
 
 ## Content-Security-Policy
 
-`vercel.json` sends a `Content-Security-Policy` header on every path:
+`vercel.json` sends a `Content-Security-Policy` header on every path but `/silent-renew.html` (below):
 
 | Directive         | Sources                                                                                                                       |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -341,12 +341,27 @@ policy is checked by `src/csp.spec.ts`.
 | `base-uri`        | `'self'`                                                                                                                      |
 | `frame-ancestors` | `'none'`                                                                                                                      |
 
-`frame-src` needs `'self'` as well as the sign-in origin. MSAL's silent renew
-loads `login.microsoftonline.com/authorize` in a hidden iframe, and Entra then
-redirects that iframe back to `redirectUri`, which is this site's own origin
-(`src/auth/msal.ts`). Without `'self'` the browser blocks the redirect, MSAL
-times out with a `BrowserAuthError`, and API calls fail until the user signs
-out.
+`frame-src` needs `'self'` as well as the sign-in origin. Once the SPA's
+24-hour refresh token has expired, MSAL's silent renew loads
+`login.microsoftonline.com/authorize` in a hidden iframe, and Entra then
+redirects that iframe back to `/silent-renew.html` on this site
+(`SILENT_REDIRECT_PATH` in `src/auth/token.ts`). Without `'self'` the browser
+blocks the redirect.
+
+`/silent-renew.html` is the only path any page may frame, and only this site
+may (`frame-ancestors 'self'`). Its own header is `default-src 'none';
+script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'`,
+and the catch-all rule's source, `/((?!silent-renew\.html$).*)`, leaves it
+out so it gets exactly one policy. The page is a separate Vite entry
+(`apps/web/silent-renew.html`) that runs only MSAL's redirect bridge
+(`@azure/msal-browser/redirect-bridge`): MSAL v5 reads an iframe's response
+only through that bridge, so a page with no script would time out. Its
+redirect URI is registered on the SPA by bootstrap (`DEV_WEB_REDIRECT_URIS`).
+
+When the silent path still cannot get a token (the iframe times out, or Entra
+answers `login_required` or `interaction_required`), `createTokenGetter` sends
+the browser to sign in with `acquireTokenRedirect` instead of showing an
+error. Other errors are shown.
 
 There is no `style-src` or `script-src`: the build has no inline script or
 style, so `default-src 'self'` covers both.

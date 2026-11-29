@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Microsoft Authentication</title>
+  </head>
+  <body>
+    <!--
+      Entra sends MSAL's hidden silent-renew iframe here (src/auth/token.ts,
+      SILENT_REDIRECT_PATH). It renders nothing and runs only MSAL's redirect
+      bridge, which hands the response to the app's window. It is the one path
+      vercel.json lets the app frame (frame-ancestors 'self').
+    -->
+    <script type="module" src="/src/silent-renew/main.ts"></script>
+  </body>
+</html>
