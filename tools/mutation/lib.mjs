@@ -1,0 +1,380 @@
+// #411 (part of #409) — the diff planner and findings reporter for mutation
+// testing. Pure functions only: no file system, no clock, no child process.
+// mutation.mjs is the CLI around them.
+//
+//   planFromDiff(diffText)            unified diff (-U0) -> per covered project,
+//                                     the changed line ranges of non-test source
+//   reportFromStryker(plan, reports)  StrykerJS JSON report(s) + plan -> findings,
+//                                     a summary and the pull-request comment body
+
+/**
+ * The Nx projects the mutation check covers, in rollout order (#409). One
+ * list: add a project here when its Stryker config and `mutate` target exist.
+ *
+ * @typedef {{ name: string, root: string }} CoveredProject
+ * @type {CoveredProject[]}
+ */
+export const COVERED_PROJECTS = [{ name: 'data-models', root: 'libs/data-models' }];
+
+/** The first line of every comment: a workflow finds its one comment by it. */
+export const COMMENT_MARKER = '<!-- meatgeek-mutation-report -->';
+
+/** How many findings the comment lists before it only counts the rest. */
+export const DEFAULT_CAP = 20;
+
+const SOURCE_EXT = /\.(ts|tsx|mts|cts)$/;
+
+/**
+ * Paths inside a covered project that are never mutated: tests (the emulator
+ * and integration specs are `*.spec.ts` too), test-only helpers, type
+ * declarations, generated code and Jest's mock and fixture folders.
+ */
+const NOT_SOURCE = [
+  /\.(spec|test)\.(ts|tsx|mts|cts)$/,
+  /\.testing\.(ts|tsx)$/,
+  /\.d\.(ts|mts|cts)$/,
+  /(^|\/)generated\//,
+  /(^|\/)__(mocks|fixtures|tests)__\//,
+  /(^|\/)test\//,
+];
+
+/**
+ * The covered project a repo-relative path belongs to, if it is mutable
+ * source there: under `<root>/src/`, a TypeScript file, and not a test,
+ * helper, declaration or generated file.
+ *
+ * @param {string} file repo-relative path
+ * @param {CoveredProject[]} [projects]
+ * @returns {CoveredProject | null}
+ */
+export function projectForSource(file, projects = COVERED_PROJECTS) {
+  const project = projects.find(p => file.startsWith(p.root + '/src/'));
+  if (!project) return null;
+  if (!SOURCE_EXT.test(file)) return null;
+  if (NOT_SOURCE.some(re => re.test(file))) return null;
+  return project;
+}
+
+/** Strips git's quoting (`"a/sp ace.ts"`) and the a/ or b/ prefix. */
+function diffPath(raw) {
+  let p = raw.trim();
+  if (p === '/dev/null') return null;
+  if (p.startsWith('"') && p.endsWith('"')) {
+    p = JSON.parse(p);
+  }
+  return p.replace(/^[ab]\//, '');
+}
+
+/**
+ * Parses a unified diff into, per file, the line ranges added or changed on
+ * the new side. Pure deletions (`+c,0`) add nothing; a deleted file and a
+ * rename with no content change produce no ranges. Hunk bodies are skipped by
+ * count, so a content line that looks like a header (`+++ x`) is never read
+ * as one.
+ *
+ * @param {string} diffText output of `git diff -U0 base...head`
+ * @returns {Map<string, [number, number][]>} new path -> sorted, merged ranges
+ */
+export function changedRanges(diffText) {
+  /** @type {Map<string, [number, number][]>} */
+  const out = new Map();
+  const lines = diffText.split('\n');
+  let file = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('diff --git ')) {
+      file = null;
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      file = diffPath(line.slice(4));
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!hunk) continue;
+    const oldCount = hunk[1] === undefined ? 1 : Number(hunk[1]);
+    const start = Number(hunk[2]);
+    const newCount = hunk[3] === undefined ? 1 : Number(hunk[3]);
+    // Skip the hunk body: oldCount '-' lines and newCount '+' lines (plus any
+    // context and "\ No newline" lines a diff with context would carry).
+    let left = oldCount + newCount;
+    while (left > 0 && i + 1 < lines.length) {
+      const body = lines[i + 1];
+      if (body.startsWith('\\')) {
+        i++;
+        continue;
+      }
+      if (!/^[-+ ]/.test(body)) break;
+      if (body.startsWith(' ')) left -= 2;
+      else left -= 1;
+      i++;
+    }
+    if (file === null || newCount === 0) continue;
+    if (!out.has(file)) out.set(file, []);
+    out.get(file).push([start, start + newCount - 1]);
+  }
+  for (const [file, ranges] of out) out.set(file, mergeRanges(ranges));
+  return out;
+}
+
+/** Sorts ranges and joins overlapping or adjacent ones. */
+export function mergeRanges(ranges) {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  /** @type {[number, number][]} */
+  const merged = [];
+  for (const [s, e] of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1] + 1) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  return merged;
+}
+
+/**
+ * @typedef {{ path: string, ranges: [number, number][] }} PlannedFile
+ * @typedef {{ project: string, root: string, files: PlannedFile[], mutate: string[] }} PlannedProject
+ * @typedef {{ projects: PlannedProject[] }} Plan
+ */
+
+/**
+ * The plan: per covered project with changed source, the files and line
+ * ranges, and the same ranges in StrykerJS's `--mutate path:start-end` form
+ * with paths relative to the project root (where its Stryker config runs).
+ * Projects come in COVERED_PROJECTS order, files in path order.
+ *
+ * @param {string} diffText
+ * @param {CoveredProject[]} [projects]
+ * @returns {Plan}
+ */
+export function planFromDiff(diffText, projects = COVERED_PROJECTS) {
+  const byProject = new Map();
+  for (const [file, ranges] of changedRanges(diffText)) {
+    const project = projectForSource(file, projects);
+    if (!project) continue;
+    if (!byProject.has(project.name)) byProject.set(project.name, []);
+    byProject.get(project.name).push({ path: file, ranges });
+  }
+  return {
+    projects: projects
+      .filter(p => byProject.has(p.name))
+      .map(p => {
+        const files = byProject.get(p.name).sort((a, b) => (a.path < b.path ? -1 : 1));
+        return {
+          project: p.name,
+          root: p.root,
+          files,
+          mutate: files.flatMap(f =>
+            f.ranges.map(([s, e]) => `${f.path.slice(p.root.length + 1)}:${s}-${e}`)
+          ),
+        };
+      }),
+  };
+}
+
+/**
+ * StrykerJS mutant statuses (mutation-testing-elements schema) and what each
+ * counts as here. Killed and Timeout: a test noticed. Survived: no test that
+ * ran failed. NoCoverage: no test ran the line. CompileError and RuntimeError:
+ * the mutant was invalid and says nothing about the tests. Ignored and Pending
+ * are not counted.
+ */
+const STATUS_KIND = {
+  Killed: 'killed',
+  Timeout: 'timeout',
+  Survived: 'survived',
+  NoCoverage: 'uncovered',
+  CompileError: 'invalid',
+  RuntimeError: 'invalid',
+};
+
+/**
+ * @typedef {{
+ *   project: string, file: string, line: number, status: 'NoCoverage' | 'Survived',
+ *   mutator: string, original: string, mutated: string
+ * }} Finding
+ * @typedef {{
+ *   mutants: number, killed: number, timeout: number, survived: number,
+ *   uncovered: number, invalid: number, score: number | null, runtimeMs: number | null
+ * }} Summary
+ */
+
+/** The text a mutant's location covers in its file's source. */
+function sliceSource(source, loc) {
+  if (typeof source !== 'string' || !loc?.start || !loc?.end) return '';
+  const lines = source.split('\n');
+  const { start, end } = loc;
+  // Lines and columns are 1-based; the end column is exclusive.
+  if (start.line === end.line) {
+    return (lines[start.line - 1] ?? '').slice(start.column - 1, end.column - 1);
+  }
+  const parts = [(lines[start.line - 1] ?? '').slice(start.column - 1)];
+  for (let n = start.line; n < end.line - 1; n++) parts.push(lines[n] ?? '');
+  parts.push((lines[end.line - 1] ?? '').slice(0, end.column - 1));
+  return parts.join('\n');
+}
+
+/** Collapses whitespace runs and caps the length so a cell stays one line. */
+export function oneLine(text, max = 80) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
+}
+
+/** The repo-relative path of a file key in a report run in `root`. */
+function repoPath(key, root) {
+  const k = key.replace(/\\/g, '/').replace(/^\.\//, '');
+  return k.startsWith(root + '/') ? k : `${root}/${k}`;
+}
+
+function inRanges(line, ranges) {
+  return ranges.some(([s, e]) => line >= s && line <= e);
+}
+
+/**
+ * Findings and counts for the mutants on planned (changed) lines. A mutant is
+ * on a changed line when the line it starts on is in a planned range of its
+ * file. Uncovered findings come first, then survivors; each group by file,
+ * line and column.
+ *
+ * @param {Plan} plan
+ * @param {Record<string, any>} reports project name -> parsed StrykerJS JSON report
+ * @returns {{ findings: Finding[], summary: Summary }}
+ */
+export function reportFromStryker(plan, reports) {
+  /** @type {(Finding & { column: number })[]} */
+  const findings = [];
+  const counts = { mutants: 0, killed: 0, timeout: 0, survived: 0, uncovered: 0, invalid: 0 };
+  let runtimeMs = null;
+  for (const planned of plan.projects) {
+    const report = reports[planned.project];
+    if (!report) throw new Error(`no report for planned project ${planned.project}`);
+    if (!report.files || typeof report.files !== 'object') {
+      throw new Error(`the ${planned.project} report has no "files": not a StrykerJS JSON report`);
+    }
+    const perf = report.performance;
+    if (perf && [perf.setup, perf.initialRun, perf.mutation].every(Number.isFinite)) {
+      runtimeMs = (runtimeMs ?? 0) + perf.setup + perf.initialRun + perf.mutation;
+    }
+    const rangesOf = new Map(planned.files.map(f => [f.path, f.ranges]));
+    for (const [key, entry] of Object.entries(report.files)) {
+      const file = repoPath(key, planned.root);
+      const ranges = rangesOf.get(file);
+      if (!ranges) continue;
+      for (const m of entry.mutants ?? []) {
+        const line = m.location?.start?.line;
+        if (!Number.isInteger(line) || !inRanges(line, ranges)) continue;
+        const kind = STATUS_KIND[m.status];
+        if (!kind) continue;
+        counts.mutants++;
+        counts[kind]++;
+        if (kind !== 'uncovered' && kind !== 'survived') continue;
+        findings.push({
+          project: planned.project,
+          file,
+          line,
+          column: m.location.start.column ?? 0,
+          status: m.status,
+          mutator: m.mutatorName ?? '',
+          original: sliceSource(entry.source, m.location),
+          mutated: m.replacement ?? '',
+        });
+      }
+    }
+  }
+  const rank = f => (f.status === 'NoCoverage' ? 0 : 1);
+  findings.sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+      a.line - b.line ||
+      a.column - b.column
+  );
+  const detected = counts.killed + counts.timeout;
+  const valid = detected + counts.survived + counts.uncovered;
+  return {
+    findings: findings.map(({ column, ...f }) => f),
+    summary: {
+      ...counts,
+      score: valid === 0 ? null : Math.round((detected / valid) * 1000) / 10,
+      runtimeMs,
+    },
+  };
+}
+
+/** Escapes text for an HTML <code> inside a Markdown table cell. */
+function cell(text) {
+  return oneLine(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\|/g, '&#124;');
+}
+
+/** `1m 05s`, `42s`, or `unknown`. */
+export function formatRuntime(ms) {
+  if (!Number.isFinite(ms)) return 'unknown';
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+}
+
+const HOW_TO =
+  'Each finding is a change no test noticed: add a test that fails on it, or, for an equivalent ' +
+  'mutant (one that behaves exactly like the original), suppress it with a `// Stryker disable next-line` ' +
+  'comment that gives the reason.';
+
+/**
+ * The pull-request comment body. Starts with COMMENT_MARKER. Three shapes:
+ * nothing to mutate (an empty plan), no findings, and findings (uncovered
+ * first, at most `cap`, the rest counted).
+ *
+ * @param {Plan} plan
+ * @param {{ findings: Finding[], summary: Summary } | null} result null when the plan is empty
+ * @param {{ cap?: number, projects?: CoveredProject[] }} [options]
+ */
+export function renderComment(
+  plan,
+  result,
+  { cap = DEFAULT_CAP, projects = COVERED_PROJECTS } = {}
+) {
+  const out = [COMMENT_MARKER, '## Mutation testing: changed lines', ''];
+  if (plan.projects.length === 0 || !result) {
+    out.push(
+      `Nothing to mutate: this pull request changes no non-test source in a covered project ` +
+        `(${projects.map(p => `\`${p.root}\``).join(', ')}).`
+    );
+    return out.join('\n') + '\n';
+  }
+  const { findings, summary } = result;
+  const s = summary;
+  const scope = plan.projects.map(p => `\`${p.project}\``).join(', ');
+  if (s.mutants === 0) {
+    out.push(`No mutants: the changed lines in ${scope} gave StrykerJS nothing to mutate.`);
+  } else if (findings.length === 0) {
+    out.push(`No findings: every mutant on a changed line in ${scope} was killed.`);
+  } else {
+    out.push(
+      `**${s.uncovered} uncovered, ${s.survived} survived** on changed lines in ${scope}. ` +
+        'Uncovered: no test runs the line. Survived: tests run it, but none failed when it changed.'
+    );
+  }
+  out.push('');
+  out.push(
+    `Mutants: ${s.mutants} (killed ${s.killed}, timed out ${s.timeout}, survived ${s.survived}, ` +
+      `uncovered ${s.uncovered}, invalid ${s.invalid}). ` +
+      `Score: ${s.score === null ? 'n/a' : `${s.score}%`}. Runtime: ${formatRuntime(s.runtimeMs)}.`
+  );
+  if (findings.length > 0) {
+    const shown = findings.slice(0, cap);
+    out.push('', '| Status | File | Line | Original | Mutated |', '|---|---|---|---|---|');
+    for (const f of shown) {
+      out.push(
+        `| ${f.status === 'NoCoverage' ? 'uncovered' : 'survived'} | \`${f.file}\` | ${f.line} | ` +
+          `<code>${cell(f.original)}</code> | <code>${cell(f.mutated)}</code> |`
+      );
+    }
+    const rest = findings.length - shown.length;
+    if (rest > 0)
+      out.push('', `…and ${rest} more not shown. The full list is in the run's artifacts.`);
+    out.push('', HOW_TO);
+  }
+  return out.join('\n') + '\n';
+}

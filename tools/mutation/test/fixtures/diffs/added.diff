@@ -1,0 +1,17 @@
+diff --git a/libs/data-models/src/lib/smoke-alarm.ts b/libs/data-models/src/lib/smoke-alarm.ts
+new file mode 100644
+index 0000000..3b18e51
+--- /dev/null
++++ b/libs/data-models/src/lib/smoke-alarm.ts
+@@ -0,0 +1,4 @@
++export function isTooHot(temp: number, limit: number): boolean {
++  return temp > limit;
++}
++export const DEFAULT_LIMIT = 275;
+diff --git a/libs/data-models/src/lib/cook-manager.ts b/libs/data-models/src/lib/cook-manager.ts
+index 1111111..2222222 100644
+--- a/libs/data-models/src/lib/cook-manager.ts
++++ b/libs/data-models/src/lib/cook-manager.ts
+@@ -40,0 +41,2 @@ export class CookManager {
++  // a comment
++  private count = 0;

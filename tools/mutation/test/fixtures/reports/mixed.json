@@ -1,0 +1,203 @@
+{
+  "schemaVersion": "2",
+  "thresholds": {
+    "high": 80,
+    "low": 60
+  },
+  "projectRoot": "/work/libs/data-models",
+  "files": {
+    "src/lib/validation.ts": {
+      "language": "typescript",
+      "source": "// validation.ts (fixture)\nexport const MIN = 0;\n\nexport function clamp(t: number) {\n  return t < MIN ? MIN : t;\n}\n\n\n\n\nexport function validateTemperature(t: number) {\n  return t > 0;\n}\n\n\n\n\n\n\n  if (!name) return false;\n  if (name.length > 100) return false;\n  return true;\n}",
+      "mutants": [
+        {
+          "id": "1",
+          "status": "Survived",
+          "mutatorName": "ConditionalExpression",
+          "location": {
+            "start": {
+              "line": 5,
+              "column": 10
+            },
+            "end": {
+              "line": 5,
+              "column": 27
+            }
+          },
+          "replacement": "true ? MIN : t"
+        },
+        {
+          "id": "2",
+          "status": "Killed",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 12,
+              "column": 10
+            },
+            "end": {
+              "line": 12,
+              "column": 15
+            }
+          },
+          "replacement": "t >= 0"
+        },
+        {
+          "id": "3",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 12,
+              "column": 10
+            },
+            "end": {
+              "line": 12,
+              "column": 15
+            }
+          },
+          "replacement": "t <= 0"
+        },
+        {
+          "id": "4",
+          "status": "NoCoverage",
+          "mutatorName": "BooleanLiteral",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 33
+            },
+            "end": {
+              "line": 21,
+              "column": 38
+            }
+          },
+          "replacement": "true"
+        },
+        {
+          "id": "5",
+          "status": "Timeout",
+          "mutatorName": "ConditionalExpression",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 7
+            },
+            "end": {
+              "line": 21,
+              "column": 24
+            }
+          },
+          "replacement": "false"
+        },
+        {
+          "id": "6",
+          "status": "CompileError",
+          "mutatorName": "StringLiteral",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 7
+            },
+            "end": {
+              "line": 21,
+              "column": 18
+            }
+          },
+          "replacement": "\"\""
+        },
+        {
+          "id": "7",
+          "status": "RuntimeError",
+          "mutatorName": "ArithmeticOperator",
+          "location": {
+            "start": {
+              "line": 22,
+              "column": 10
+            },
+            "end": {
+              "line": 22,
+              "column": 14
+            }
+          },
+          "replacement": "false"
+        },
+        {
+          "id": "8",
+          "status": "Ignored",
+          "mutatorName": "BooleanLiteral",
+          "location": {
+            "start": {
+              "line": 22,
+              "column": 10
+            },
+            "end": {
+              "line": 22,
+              "column": 14
+            }
+          },
+          "replacement": "false"
+        },
+        {
+          "id": "9",
+          "status": "NoCoverage",
+          "mutatorName": "BlockStatement",
+          "location": {
+            "start": {
+              "line": 20,
+              "column": 3
+            },
+            "end": {
+              "line": 23,
+              "column": 3
+            }
+          },
+          "replacement": "{}"
+        },
+        {
+          "id": "10",
+          "status": "Survived",
+          "mutatorName": "StringLiteral",
+          "location": {
+            "start": {
+              "line": 20,
+              "column": 7
+            },
+            "end": {
+              "line": 20,
+              "column": 12
+            }
+          },
+          "replacement": "\"a|b<c>\""
+        }
+      ]
+    },
+    "src/lib/cook-manager.ts": {
+      "language": "typescript",
+      "source": "export const a = 1;\n",
+      "mutants": [
+        {
+          "id": "11",
+          "status": "Survived",
+          "mutatorName": "NumberLiteral",
+          "location": {
+            "start": {
+              "line": 1,
+              "column": 18
+            },
+            "end": {
+              "line": 1,
+              "column": 19
+            }
+          },
+          "replacement": "0"
+        }
+      ]
+    }
+  },
+  "performance": {
+    "setup": 1000,
+    "initialRun": 2000,
+    "mutation": 62000
+  }
+}

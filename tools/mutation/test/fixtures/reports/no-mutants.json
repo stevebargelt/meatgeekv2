@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "2",
+  "thresholds": {
+    "high": 80,
+    "low": 60
+  },
+  "projectRoot": "/work/libs/data-models",
+  "files": {
+    "src/lib/validation.ts": {
+      "language": "typescript",
+      "source": "// validation.ts (fixture)\nexport const MIN = 0;\n\nexport function clamp(t: number) {\n  return t < MIN ? MIN : t;\n}\n\n\n\n\nexport function validateTemperature(t: number) {\n  return t > 0;\n}\n\n\n\n\n\n\n  if (!name) return false;\n  if (name.length > 100) return false;\n  return true;\n}",
+      "mutants": []
+    }
+  },
+  "performance": {
+    "setup": 400,
+    "initialRun": 1600,
+    "mutation": 0
+  }
+}

@@ -1,0 +1,14 @@
+diff --git a/libs/data-models/src/lib/validation.ts b/libs/data-models/src/lib/validators.ts
+similarity 90%
+rename from libs/data-models/src/lib/validation.ts
+rename to libs/data-models/src/lib/validators.ts
+index 1111111..2222222 100644
+--- a/libs/data-models/src/lib/validation.ts
++++ b/libs/data-models/src/lib/validators.ts
+@@ -7 +7 @@ export function validateTemperature(t: number) {
+-  return t >= 0;
++  return t >= -40;
+diff --git a/libs/data-models/src/lib/per-probe-cook.ts b/libs/data-models/src/lib/probe-cook.ts
+similarity 100%
+rename from libs/data-models/src/lib/per-probe-cook.ts
+rename to libs/data-models/src/lib/probe-cook.ts

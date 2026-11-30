@@ -308,6 +308,15 @@ export const suites = [
     timeoutSec: 600,
   },
 
+  // --- The mutation diff planner and findings reporter (#411) -----------------
+  {
+    id: 'mutation-tool',
+    command: ['node', 'tools/mutation/run-tests.mjs'],
+    paths: ['tools/mutation/**'],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The iOS hand-push sender (#248) ----------------------------------------
   {
     id: 'ios-live-activity-push',
