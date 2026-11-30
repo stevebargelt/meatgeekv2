@@ -34,18 +34,41 @@ export function deleteDevice(
  * (`GET /cooks?deviceId&status=active`, then `POST /cooks/{cookId}/stop` for
  * each, which must answer 2xx), so a release of the device is not refused with
  * 409 COOK_ACTIVE. Returns how many it stopped.
+ *
+ * #345: with `deviceId` undefined it stops the owner's active cooks on every
+ * device but `except` (the chart device's standing cook). It reads every page
+ * of the listing (`continuationToken` while `hasMore`), then stops.
  */
-export async function stopActiveCooks(api: AcceptanceApi, deviceId: string): Promise<number> {
-  const query = new URLSearchParams({ deviceId, status: 'active' });
-  const listed = await api.request<CookListResponse>({
-    method: 'GET',
-    path: `/cooks?${query.toString()}`,
-    route: '/cooks',
-  });
-  api.expectStatus(listed, 200);
-  api.check(listed, Array.isArray(listed.body?.cooks), 'body.cooks is not an array');
-  const active: Cook[] = listed.body.cooks;
-  for (const cook of active) {
+export async function stopActiveCooks(
+  api: AcceptanceApi,
+  deviceId: string | undefined,
+  except?: string
+): Promise<number> {
+  const active: Cook[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const query = new URLSearchParams({
+      ...(deviceId !== undefined ? { deviceId } : {}),
+      status: 'active',
+      ...(continuationToken !== undefined ? { continuationToken } : {}),
+    });
+    const listed = await api.request<CookListResponse>({
+      method: 'GET',
+      path: `/cooks?${query.toString()}`,
+      route: '/cooks',
+    });
+    api.expectStatus(listed, 200);
+    api.check(listed, Array.isArray(listed.body?.cooks), 'body.cooks is not an array');
+    api.check(
+      listed,
+      !listed.body.hasMore || typeof listed.body.continuationToken === 'string',
+      'hasMore is true but there is no continuationToken'
+    );
+    active.push(...listed.body.cooks);
+    continuationToken = listed.body.hasMore ? listed.body.continuationToken : undefined;
+  } while (continuationToken !== undefined);
+  const stop = active.filter(cook => except === undefined || cook.deviceId !== except);
+  for (const cook of stop) {
     const stopped = await api.request({
       method: 'POST',
       path: `/cooks/${encodeURIComponent(cook.id)}/stop`,
@@ -53,5 +76,5 @@ export async function stopActiveCooks(api: AcceptanceApi, deviceId: string): Pro
     });
     api.expectStatus(stopped, '2xx');
   }
-  return active.length;
+  return stop.length;
 }

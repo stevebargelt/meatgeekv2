@@ -418,6 +418,8 @@ interface StubOptions {
   /** HAR-136: device ids (of `devicesAtStart`) with an owner's cook still
    *  active on them, as a run killed mid-cook leaves them. */
   readonly activeCookAtStartOn?: readonly string[];
+  /** #345: GET /cooks answers pages of this many cooks (default: one page). */
+  readonly cooksPageSize?: number;
   /** HAR-85: DELETE /devices/{id} misbehaves: `peer-deletes` lets the peer
    *  delete the owner's device (204); `keeps` answers the owner 204 but keeps
    *  the device. */
@@ -512,6 +514,8 @@ interface Stub {
   }>;
   /** HAR-87: whether the chart device is registered. */
   readonly chartRegistered: () => boolean;
+  /** #345: the device of every cook still active, sorted. */
+  readonly activeCookDevices: () => string[];
   /** HAR-85: the ids of the devices registered now, sorted. */
   readonly deviceIds: () => string[];
   /** HAR-140: each fake device-script run, in order. */
@@ -1677,7 +1681,22 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           .filter(cook => deviceId === null || cook.deviceId === deviceId)
           .filter(cook => status === null || cook.status === status)
           .sort((a, b) => b.startTime.localeCompare(a.startTime));
-        send(200, { cooks: sorted, limit: 100, hasMore: false }, route);
+        // #345: paged like the deployed route when cooksPageSize is set.
+        const size = options.cooksPageSize ?? Math.max(sorted.length, 1);
+        const token = url.searchParams.get('continuationToken');
+        const start = token === null ? 0 : Number(token.replace(/^c-/, ''));
+        const next = start + size;
+        const hasMore = next < sorted.length;
+        send(
+          200,
+          {
+            cooks: sorted.slice(start, next),
+            limit: options.cooksPageSize ?? 100,
+            hasMore,
+            ...(hasMore ? { continuationToken: `c-${next}` } : {}),
+          },
+          route
+        );
       } else if (route === 'GET /cooks/{cookId}') {
         // HAR-75: the caller's own cook only; a lock id is no cook.
         const id = decodeURIComponent(cookMatch![1]);
@@ -1851,6 +1870,11 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           ...(endTime ? { endTime } : {}),
         })),
     chartRegistered: () => devices.has(CHART_DEVICE),
+    activeCookDevices: () =>
+      cooks
+        .filter(c => c.status === 'active')
+        .map(c => c.deviceId)
+        .sort(),
     deviceIds: () => [...devices.keys()].sort(),
     scriptRuns,
     enrolledIds: () =>
@@ -2626,10 +2650,13 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // The targets-reached group starts, lists and stops cooks like the twin group.
     const targets = result.failures.filter(line => line.startsWith('FAIL targets reached ›'));
     expect(targets).toHaveLength(twinFailures(route, true));
+    // #345: the device sweep lists the owner's active cooks to stop leftovers.
+    const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
+    expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      lifecycle.length + 1 + twin.length + targets.length + chart.length
+      sweep.length + lifecycle.length + 1 + twin.length + targets.length + chart.length
     );
-    expect(result.failures[0]).toContain('cooks lifecycle ›');
+    expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
     expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
       'signalr isolation ›'
     );
@@ -3204,6 +3231,57 @@ describe('live acceptance runner (against an in-process stub)', () => {
     expect(stub!.deviceIds()).not.toContain(left);
   });
 
+  it('(a) #345: the sweep stops every cook an earlier run left active, on any device, but not the chart cook', async () => {
+    // A group that failed before its stop leaves its cook active on the
+    // standing device, or on a device that is not the suite's.
+    // The chart cook is active inside its span (#348 stops it only after
+    // 12 h), so the sweep must leave it.
+    const left = [SIM_DEVICE, SIM_DEVICE, 'backyard-smoker'];
+    const result = await runAgainstStub(
+      { devicesAtStart: ['backyard-smoker'], activeCookAtStartOn: left, chartCook: 'fresh' },
+      'ok',
+      [sweepGroup]
+    );
+
+    expect(result.failures).toEqual([]);
+    expect(result.lines).toContain(
+      'PASS device sweep › POST /cooks/{cookId}/stop for every cook an earlier run left active (the standing chart cook excepted)'
+    );
+    expect(
+      stub!.requests.filter(r => r.method === 'POST' && r.path.endsWith('/stop'))
+    ).toHaveLength(3);
+    // Only the chart device's standing cook is still active.
+    expect(stub!.activeCookDevices()).toEqual([CHART_DEVICE]);
+    expect(result.lines).toContain('METRIC acceptance-cooks-stopped 3');
+  });
+
+  it('(a) #345: the sweep reads every page of the active cooks before it stops them', async () => {
+    const left = [SIM_DEVICE, SIM_DEVICE, SIM_DEVICE];
+    // The chart cook is active inside its span, so it is on a page too.
+    const result = await runAgainstStub(
+      { activeCookAtStartOn: left, cooksPageSize: 1, chartCook: 'fresh' },
+      'ok',
+      [sweepGroup]
+    );
+
+    expect(result.failures).toEqual([]);
+    const pages = stub!.requests
+      .filter(r => r.method === 'GET' && r.path.startsWith('/api/cooks?'))
+      .map(r => new URLSearchParams(r.path.split('?')[1]).get('continuationToken'));
+    // Three leftovers and the chart cook, one per page.
+    expect(pages).toEqual([null, 'c-1', 'c-2', 'c-3']);
+    expect(stub!.activeCookDevices()).toEqual([CHART_DEVICE]);
+    expect(result.lines).toContain('METRIC acceptance-cooks-stopped 3');
+  });
+
+  it('(a) #345: with no cook left active, the sweep stops nothing', async () => {
+    const result = await runAgainstStub({}, 'ok', [sweepGroup]);
+
+    expect(result.failures).toEqual([]);
+    expect(stub!.requests.filter(r => r.path.endsWith('/stop'))).toHaveLength(0);
+    expect(result.lines).toContain('METRIC acceptance-cooks-stopped 0');
+  });
+
   it('(b) HAR-136: a release with a cook still active is 409 COOK_ACTIVE, so the lifecycle cleanup stops it first', async () => {
     // The chart step fails, so the lifecycle's own stop is skipped and its
     // cook is still active when the always-run cleanup releases the device.
@@ -3584,10 +3662,13 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // The targets-reached group starts, lists and stops cooks like the twin group.
     const targets = result.failures.filter(line => line.startsWith('FAIL targets reached ›'));
     expect(targets).toHaveLength(twinFailures(route, false));
+    // #345: the device sweep lists the owner's active cooks to stop leftovers.
+    const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
+    expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      lifecycle.length + 1 + twin.length + targets.length + chart.length
+      sweep.length + lifecycle.length + 1 + twin.length + targets.length + chart.length
     );
-    expect(result.failures[0]).toContain('cooks lifecycle ›');
+    expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
     expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
       'signalr isolation ›'
     );

@@ -35,8 +35,21 @@ import { defineProofs, ProofFailure } from '../lib/proof';
  * acceptance-` on each one too. For a device from before HAR-140, which had
  * neither, it prints `already deleted` and exits 0.
  *
+ * #345: a group that fails before its stop step leaves its cook active, on
+ * the standing simulated device or on a run-unique one, and a device that
+ * holds an active cook and is off counts as silent: the
+ * `device-silent-during-cook` alert fires on dev. So the second proof stops
+ * every cook the acceptance owner still has active, on any device, except the
+ * chart device's standing cook, which volume-cook-chart.proof.ts keeps active
+ * on purpose. The owner here is the app-publish service principal, a test
+ * identity, so every cook it holds is this suite's. The browser proof and the
+ * iOS live proof sign in as the TOTP acceptance user instead: their cooks are
+ * in another partition this sweep cannot list, and each of them stops its own
+ * leftover at its clean-slate step.
+ *
  * Metrics: `acceptance-devices-before` (the owner's device count before),
- * `acceptance-devices-swept`, and `acceptance-devices-after`.
+ * `acceptance-devices-swept`, `acceptance-devices-after`, and
+ * `acceptance-cooks-stopped`.
  */
 
 /** The prefix every run-unique device a proof enrols starts with. */
@@ -96,6 +109,13 @@ export default defineProofs('device sweep', () => {
           left.length === 0,
           `acceptance devices are still listed after the sweep: ${left.join(', ')}`
         );
+      },
+    },
+    {
+      name: 'POST /cooks/{cookId}/stop for every cook an earlier run left active (the standing chart cook excepted)',
+      async run(api: AcceptanceApi) {
+        const stopped = await stopActiveCooks(api, undefined, api.chartDeviceId);
+        api.metric('acceptance-cooks-stopped', stopped);
       },
     },
   ];
