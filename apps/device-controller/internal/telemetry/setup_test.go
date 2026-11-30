@@ -45,7 +45,6 @@ func TestSetup_NoOTLPEndpoint_NoopNoPanic(t *testing.T) {
 		t.Fatal("Setup returned a nil shutdown func")
 	}
 
-	// The exporter with no OTLP endpoint configured is the no-op exporter.
 	exp, err := newSpanExporter(context.Background())
 	if err != nil {
 		t.Fatalf("newSpanExporter: unexpected error: %v", err)
@@ -96,7 +95,6 @@ func TestSetup_OTLPEndpointSet_ConstructsWithoutLiveBackend(t *testing.T) {
 		t.Fatal("newTracerProvider returned nil provider")
 	}
 
-	// With the endpoint set, the real OTLP exporter is selected (not the no-op).
 	exp, err := newSpanExporter(context.Background())
 	if err != nil {
 		t.Fatalf("newSpanExporter (endpoint set): unexpected error: %v", err)
@@ -163,7 +161,6 @@ func TestNewResource_CarriesSixStandardDimensions(t *testing.T) {
 		}
 	}
 
-	// component must be exactly "device".
 	if v, _ := set.Value(attribute.Key(attrComponent)); v.AsString() != "device" {
 		t.Errorf("component dimension = %q, want %q", v.AsString(), "device")
 	}

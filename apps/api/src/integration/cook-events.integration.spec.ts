@@ -302,7 +302,7 @@ describe('POST /cooks (startCook) — cook_started producer', () => {
     const env = msg.arguments[0];
     expect(env.type).toBe('cook_started');
     expect(env.deviceId).toBe(VALID_START.deviceId);
-    expect(env.cookId).toBe(env.payload.id); // top-level cookId === payload.id
+    expect(env.cookId).toBe(env.payload.id);
     expect(env.correlation.id).toBe('req-xyz'); // propagated request id
 
     // payload is a full active Cook echoing the request.

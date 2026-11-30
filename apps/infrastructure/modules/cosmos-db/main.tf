@@ -30,7 +30,6 @@ locals {
   readings_default_ttl_seconds = 604800
 }
 
-# V2-owned CosmosDB account
 resource "azurerm_cosmosdb_account" "main" {
   name                = local.cosmos_account_name
   resource_group_name = var.resource_group_name

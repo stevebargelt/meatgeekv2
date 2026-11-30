@@ -15,7 +15,6 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub/iothubtest"
 )
 
-// The twin tests' device: its hub and id.
 const (
 	testHub      = "test-hub.azure-devices.net"
 	testDeviceID = "dev1"
@@ -122,7 +121,6 @@ func awaitReport(t *testing.T, b *iothubtest.Broker, what string, cook, corr any
 	await.Until(t, what, reportIs(b, cook, corr, version), func() any { return lastReport(b) }, b)
 }
 
-// awaitState waits until st holds want.
 func awaitState(t *testing.T, st *memState, what string, want applied) {
 	t.Helper()
 	await.Until(t, what, func() bool { return st.get() == want }, func() any { return st.get() }, st)

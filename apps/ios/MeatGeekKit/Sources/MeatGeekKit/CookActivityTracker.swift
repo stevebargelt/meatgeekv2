@@ -71,7 +71,6 @@ public final class CookActivityTracker {
         self.unit = unit
     }
 
-    /// The ids of the cooks with an activity.
     public var trackedCookIDs: Set<String> { Set(tracked.keys) }
 
     /// Whether the tracker's own live connection is open (or retrying).

@@ -131,7 +131,6 @@ run "destination_temperatures_keeps_the_create_only_deviceid_partition_key" {
 run "destination_containers_reproduce_the_source_definition_shape" {
   command = plan
 
-  # Partition key paths — each destination container matches its source sibling.
   assert {
     condition = alltrue([
       azurerm_cosmosdb_sql_container.devices_shared.partition_key_paths == tolist(["/id"]),
@@ -143,7 +142,6 @@ run "destination_containers_reproduce_the_source_definition_shape" {
     error_message = "Every destination container must reproduce its source sibling's partition key path: devices /id, temperatures /deviceId, cooks /userId, users /id, recipes /userId. Partition key paths are create-only; a drift is an unrepairable mis-partition."
   }
 
-  # Partition key version — each destination container matches its source sibling.
   assert {
     condition = alltrue([
       azurerm_cosmosdb_sql_container.devices_shared.partition_key_version == 1,
@@ -155,8 +153,6 @@ run "destination_containers_reproduce_the_source_definition_shape" {
     error_message = "Every destination container must reproduce the source partition_key_version (1)."
   }
 
-  # Every destination container lives under the shared-throughput database, not
-  # the source database — this is what makes them draw on the database-level offer.
   assert {
     condition = alltrue([
       azurerm_cosmosdb_sql_container.devices_shared.database_name == azurerm_cosmosdb_sql_database.meatgeek_shared.name,
@@ -168,7 +164,6 @@ run "destination_containers_reproduce_the_source_definition_shape" {
     error_message = "Every destination container must be created under azurerm_cosmosdb_sql_database.meatgeek_shared (the shared-throughput database), not the source database. Living under the shared database is what lets a container share the single database-level offer instead of taking its own dedicated offer."
   }
 
-  # Unique key policies reproduced faithfully (the two containers that declare them).
   assert {
     condition     = one(azurerm_cosmosdb_sql_container.devices_shared.unique_key).paths == toset(["/userId", "/name"])
     error_message = "The destination devices container must reproduce the source unique_key policy (paths /userId + /name). Unique key policy is part of the faithful definition and is create-only on Azure."

@@ -64,7 +64,6 @@ public final class StubLive {
         )
     }
 
-    /// How many hubs are connected now.
     public var openConnections: Int { open.count }
 
     // MARK: Routes

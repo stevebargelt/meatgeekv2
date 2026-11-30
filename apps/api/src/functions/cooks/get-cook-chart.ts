@@ -74,7 +74,6 @@ import { COOK_ID_MAX_LENGTH } from './get-cook';
 /** The bucket widths the chart may use, narrowest first. */
 export const BUCKET_SECONDS = [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600] as const;
 
-/** The most points a chart holds. */
 export const MAX_CHART_POINTS = 720;
 
 const MINUTE_MS = 60_000;

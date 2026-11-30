@@ -18,9 +18,9 @@ import (
 // Callendar–Van Dusen coefficients for a Pt1000 (IEC 60751). Only A and B are
 // used: the controller has always converted with the quadratic form.
 const (
-	R0 = 1000.0     // resistance at 0 °C, ohms
-	A  = 3.90830e-3 // coefficient A
-	B  = -5.775e-7  // coefficient B
+	R0 = 1000.0 // resistance at 0 °C, ohms
+	A  = 3.90830e-3
+	B  = -5.775e-7
 )
 
 // The valid temperature range of a smoker probe, in Fahrenheit. A reading

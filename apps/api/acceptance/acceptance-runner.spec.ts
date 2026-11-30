@@ -5907,7 +5907,6 @@ describe('OpenAPI contract (HAR-77, against the stub)', () => {
       `FAIL ${GROUP} › GET /devices/abc — GET /cooks/{cookId} → no response: ` +
         'contract: the path /devices/abc does not fit the route /cooks/{cookId}',
     ]);
-    // Nothing was sent.
     expect(stub!.requests).toEqual([]);
     expect(contractLine(result)).toBe(
       'CONTRACT validated 0 responses, 0 hub messages, 0 mismatches'

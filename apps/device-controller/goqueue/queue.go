@@ -9,7 +9,6 @@ import (
 	"sync"
 )
 
-// Unexported queue node structure
 type node struct {
 	data interface{}
 	next *node
@@ -61,7 +60,6 @@ func (queue *Queue) Push(element interface{}) error {
 	//if the queue has a queue size it will stay that size (or smaller) by getting rid of the
 	//	oldest element (FIFO)
 	if queue.items == queue.size {
-		// move the head forward
 		n := queue.head
 		queue.head = n.next
 		n = nil // free the memory
@@ -87,7 +85,6 @@ func (queue *Queue) Pop() interface{} {
 		return nil
 	}
 
-	// move the head forward
 	data := queue.head.data
 	n := queue.head
 	queue.head = n.next
@@ -136,7 +133,6 @@ func (queue *Queue) pushToEnd(n *node) {
 	queue.tail = n
 }
 
-// increment the items counter on the queue
 func (queue *Queue) increment() {
 	queue.items++
 }

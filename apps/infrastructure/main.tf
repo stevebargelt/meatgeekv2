@@ -21,7 +21,6 @@ terraform {
   backend "azurerm" {}
 }
 
-# Configure the Microsoft Azure Provider
 provider "azurerm" {
   # No hardcoded subscription. The subscription is resolved from the authenticated
   # environment (ARM_SUBSCRIPTION_ID / OIDC federated credential) or, for local
@@ -82,7 +81,6 @@ provider "azapi" {
   # Configuration options
 }
 
-# Local values for resource naming and tagging
 locals {
   # V2 resource naming convention: meatgeek-v2-{environment}-{service}
   # `v2` makes every resource unambiguously the V2 stack so it can never be
@@ -153,11 +151,8 @@ locals {
   appinsights_connection_string = nonsensitive(azurerm_application_insights.main.connection_string)
 }
 
-# Data sources for existing resources (if any)
 data "azurerm_client_config" "current" {}
 
-# Resource Group
-#
 # MG-23 RECOVERY LIMIT — READ BEFORE ASSUMING CI CAN REBUILD DEV.
 # The MG-23 apply identity is Contributor scoped ONLY to this resource group, so
 # from CI Terraform can only ADOPT an ALREADY-EXISTING meatgeek-v2-<env>-rg (a
@@ -175,7 +170,6 @@ resource "azurerm_resource_group" "main" {
   tags     = local.common_tags
 }
 
-# Log Analytics Workspace for centralized logging
 # Daily ingestion cap (daily_quota_gb) is the hard guardrail against runaway Azure Monitor cost.
 resource "azurerm_log_analytics_workspace" "main" {
   name                = "${local.resource_prefix}-logs"
@@ -213,7 +207,6 @@ resource "azurerm_application_insights" "main" {
   })
 }
 
-# IoT Hub Module
 module "iot_hub" {
   source = "./modules/iot-hub"
 
@@ -316,7 +309,6 @@ module "cosmos_db" {
   tags = local.common_tags
 }
 
-# Azure Functions Module
 module "azure_functions" {
   source = "./modules/functions"
 
@@ -667,7 +659,6 @@ module "apns_key_vault" {
   tags = local.common_tags
 }
 
-# SignalR Module
 module "signalr" {
   source = "./modules/signalr"
 
@@ -727,7 +718,6 @@ module "native_otlp" {
   tags = local.common_tags
 }
 
-# Monitoring Module (additional monitoring beyond App Insights)
 module "monitoring" {
   source = "./modules/monitoring"
 

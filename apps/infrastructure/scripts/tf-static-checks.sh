@@ -504,7 +504,6 @@ check "no wildcard CORS (allowed_origins = [\"*\"])" "${cors_hits}"
 FUNC_MAIN="${INFRA_DIR}/modules/functions/main.tf"
 func_posture=""
 if [[ -f "${FUNC_MAIN}" ]]; then
-  # Managed identity present.
   if ! grep -qE 'identity[[:space:]]*\{' "${FUNC_MAIN}" || ! grep -qE 'type[[:space:]]*=[[:space:]]*"SystemAssigned"' "${FUNC_MAIN}"; then
     func_posture+="Function App missing SystemAssigned managed identity"$'\n'
   fi

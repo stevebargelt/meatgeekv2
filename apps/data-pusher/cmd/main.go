@@ -365,7 +365,6 @@ func run(ctx context.Context, config Config, tracer trace.Tracer) error {
 		}
 	}()
 
-	// Collector.
 	tempCollector, err := collector.New(config.DeviceURL, config.PollInterval, tracer)
 	if err != nil {
 		return fmt.Errorf("failed to create temperature collector: %w", err)

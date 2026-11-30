@@ -154,7 +154,6 @@ export function milestonesAlertedOf(cook: StoredCookDocument): Record<string, st
   return alerted;
 }
 
-/** The Cut on `port`, if any. */
 function cutOn(cuts: readonly Cut[], port: FoodPort): Cut | undefined {
   return cuts.find(cut => cut.foodPort === port);
 }

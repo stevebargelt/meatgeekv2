@@ -54,12 +54,10 @@ run "signalr_diag_uses_alllogs_category_group" {
     condition     = one([for l in azurerm_monitor_diagnostic_setting.signalr.enabled_log : l.category_group]) == "allLogs"
     error_message = "SignalR diag enabled_log must use category_group = \"allLogs\""
   }
-  # NEGATIVE — none of the rejected individual categories may be present.
   assert {
     condition     = alltrue([for l in azurerm_monitor_diagnostic_setting.signalr.enabled_log : !contains(["ConnectivityLogs", "MessagingLogs", "HttpRequestLogs"], coalesce(l.category, "none"))])
     error_message = "SignalR diag must NOT set individual log categories (Free_F1 exposes only the allLogs group)"
   }
-  # AllMetrics retained.
   assert {
     condition     = one([for m in azurerm_monitor_diagnostic_setting.signalr.enabled_metric : m.category]) == "AllMetrics"
     error_message = "SignalR diag must keep enabled_metric category = AllMetrics"
@@ -118,7 +116,6 @@ run "cosmos_diag_uses_concrete_metric_categories_not_allmetrics" {
 run "function_failure_alert_targets_app_insights_requests_failed" {
   command = plan
 
-  # Scope is the App Insights resource id, NOT the Function App id.
   assert {
     condition     = contains(azurerm_monitor_metric_alert.function_failure_rate.scopes, var.application_insights_id)
     error_message = "function_failure_rate must scope to the Application Insights resource id"
@@ -127,7 +124,6 @@ run "function_failure_alert_targets_app_insights_requests_failed" {
     condition     = !contains(azurerm_monitor_metric_alert.function_failure_rate.scopes, var.function_app_id)
     error_message = "function_failure_rate must NOT scope to the Function App (Flex has no platform failure metric)"
   }
-  # AI metric namespace + metric name.
   assert {
     condition     = one(azurerm_monitor_metric_alert.function_failure_rate.criteria).metric_namespace == "microsoft.insights/components"
     error_message = "function_failure_rate metric_namespace must be microsoft.insights/components"
@@ -136,7 +132,6 @@ run "function_failure_alert_targets_app_insights_requests_failed" {
     condition     = one(azurerm_monitor_metric_alert.function_failure_rate.criteria).metric_name == "requests/failed"
     error_message = "function_failure_rate metric_name must be requests/failed"
   }
-  # NEGATIVE — the rejected Flex platform metric must be gone.
   assert {
     condition     = one(azurerm_monitor_metric_alert.function_failure_rate.criteria).metric_name != "FunctionExecutionCount"
     error_message = "function_failure_rate must NOT use FunctionExecutionCount (does not exist on Flex)"
@@ -146,7 +141,6 @@ run "function_failure_alert_targets_app_insights_requests_failed" {
     condition     = length(one(azurerm_monitor_metric_alert.function_failure_rate.criteria).dimension) == 0
     error_message = "function_failure_rate must not carry a Status dimension"
   }
-  # Aggregation/operator/threshold and the window/frequency are preserved.
   assert {
     condition     = one(azurerm_monitor_metric_alert.function_failure_rate.criteria).aggregation == "Count" && one(azurerm_monitor_metric_alert.function_failure_rate.criteria).operator == "GreaterThan" && one(azurerm_monitor_metric_alert.function_failure_rate.criteria).threshold == 5
     error_message = "function_failure_rate criteria must be Count / GreaterThan / 5"
@@ -183,7 +177,6 @@ run "cosmos_429_alert_fires_only_on_sustained_throttling" {
     condition     = one(azurerm_monitor_metric_alert.cosmos_429_rate.criteria).threshold == 50
     error_message = "cosmos_429_rate threshold must be 50 (single 429s are expected and retried by the SDK)"
   }
-  # Exactly one dimension: StatusCode Include ["429"].
   assert {
     condition     = length(one(azurerm_monitor_metric_alert.cosmos_429_rate.criteria).dimension) == 1
     error_message = "cosmos_429_rate must carry exactly one dimension"
@@ -299,7 +292,6 @@ run "subscription_budget_is_count_guarded_off_by_default" {
     condition     = length(azurerm_consumption_budget_subscription.credit_budget) == 0
     error_message = "the subscription-scoped budget must NOT be in the default graph (MG-23: a /subscriptions/<id> resource cannot be applied by a resource-group-scoped CI identity)"
   }
-  # The RESOURCE-GROUP budget is unaffected — it remains the primary spend control.
   assert {
     condition     = azurerm_consumption_budget_resource_group.main.amount == var.budget_limit
     error_message = "the resource-group budget must remain in the graph as the primary spend control"
@@ -347,7 +339,6 @@ run "ingestion_cap_reached_log_alert" {
     condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_cap_reached.criteria).query, "_LogOperation") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_cap_reached.criteria).query, "OverQuota")
     error_message = "ingestion_cap_reached query must read _LogOperation and match OverQuota"
   }
-  # NEGATIVE — no Category filter (docs disagree on LogManagement vs Ingestion).
   assert {
     condition     = !strcontains(lower(one(azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_cap_reached.criteria).query), "category")
     error_message = "ingestion_cap_reached query must NOT filter on Category (the docs disagree on its value)"
@@ -403,7 +394,6 @@ run "ingestion_near_cap_log_alert" {
     condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_near_cap.criteria).time_aggregation_method == "Total" && one(azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_near_cap.criteria).metric_measure_column == "BillableMB" && one(azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_near_cap.criteria).operator == "GreaterThan"
     error_message = "ingestion_near_cap criteria must be Total of BillableMB / GreaterThan"
   }
-  # 2 GB cap at the default 80% = 1600 MB.
   assert {
     condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_near_cap.criteria).threshold == 1600
     error_message = "ingestion_near_cap threshold must be 1600 MB for a 2 GB cap at the default 80%"

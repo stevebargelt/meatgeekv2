@@ -386,7 +386,6 @@ func (b *Broker) serve(c *conn) {
 	}
 }
 
-// handle acts on one packet from connection c.
 func (b *Broker) handle(c *conn, pkt packets.ControlPacket) {
 	switch p := pkt.(type) {
 	case *packets.ConnectPacket:

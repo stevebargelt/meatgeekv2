@@ -1,11 +1,5 @@
-/**
- * Cook session status
- */
 export type CookStatus = 'active' | 'completed' | 'cancelled';
 
-/**
- * Target temperatures for different probes
- */
 export interface TargetTemperatures {
   grill?: number;
   probe1?: number;
@@ -80,7 +74,6 @@ export interface Milestone {
 export interface Cut {
   id: string;
   name: string;
-  /** The kind of meat. */
   meatType: string;
   weight?: number;
   /** Unique among the Cook's Cuts. */
@@ -137,9 +130,6 @@ export interface SmokerReadyStored {
   seen?: string;
 }
 
-/**
- * Cook session data
- */
 export interface Cook {
   id: string;
   userId: string;
@@ -164,9 +154,6 @@ export interface Cook {
   rating?: number; // 1-5 stars
 }
 
-/**
- * Request to start a new cook session
- */
 export interface StartCookRequest {
   /**
    * Client-generated cook id (a UUID, e.g. from `crypto.randomUUID()`), and the
@@ -210,9 +197,6 @@ export interface UpdateCookRequest {
   endTime?: string;
 }
 
-/**
- * Request for listing cooks
- */
 export interface ListCooksRequest {
   userId?: string;
   /** Only cooks on this device (opaque, 1–128 characters). ANDs with `status`. */
@@ -248,9 +232,6 @@ export interface CookListResponse {
   continuationToken?: string;
 }
 
-/**
- * Cook summary statistics
- */
 export interface CookSummary {
   cookId: string;
   totalDuration: number; // minutes
@@ -259,20 +240,6 @@ export interface CookSummary {
   temperatureStability: number; // percentage
 }
 
-/**
- * Real-time cook status update
- */
-export interface CookStatusUpdate {
-  cookId: string;
-  status: CookStatus;
-  currentTemps: TargetTemperatures;
-  progress: {
-    elapsedTime: number; // minutes
-    estimatedTimeRemaining?: number; // minutes
-    completionPercentage: number; // 0-100
-  };
-  alerts: string[];
-}
 /**
  * HAR-86 — one Probe Line of one {@link CookChartPoint}: the readings of that
  * Probe Line inside the bucket, reduced to their minimum, maximum and mean.

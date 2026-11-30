@@ -7,7 +7,6 @@ import { initializeTelemetry } from './shared/telemetry/setup';
 
 initializeTelemetry();
 
-// Import function handlers
 import { getCookHandler } from './functions/cooks/get-cook';
 import {
   recordTargetsReachedHandler,
@@ -58,7 +57,6 @@ import {
 } from './functions/health/storage-heartbeat';
 import { DEVICE_SILENCE_SCHEDULE, deviceSilenceHandler } from './functions/devices/device-silence';
 
-// Register HTTP triggers
 app.http('getCooks', {
   methods: ['GET'],
   authLevel: 'anonymous',
