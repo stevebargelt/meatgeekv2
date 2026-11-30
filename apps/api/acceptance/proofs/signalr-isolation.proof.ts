@@ -321,7 +321,6 @@ export default defineProofs('signalr isolation', () => {
             id: randomUUID(),
             name: `Acceptance isolation peer ${api.runId}`,
             deviceId: api.simulatedDeviceId,
-            meatType: 'acceptance',
           };
           const response = await api.request({ method: 'POST', path: '/cooks', body, as: 'peer' });
           api.expectStatus(response, 403);
@@ -395,7 +394,6 @@ export default defineProofs('signalr isolation', () => {
             id: randomUUID(),
             name: `Acceptance isolation ${api.runId}`,
             deviceId: api.simulatedDeviceId,
-            meatType: 'acceptance',
             notes: 'Synthetic cook written by the live acceptance suite (signalr isolation).',
           };
           const startedAt = clock().now();

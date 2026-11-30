@@ -2,9 +2,9 @@
  * #251 — the push-to-start that puts a cook started elsewhere on the lock
  * screen, sent through the real ApnsClient over the fake APNs transport.
  */
-import type { Cook } from '@meatgeekv2/api-interfaces';
 
 import { ApnsClient } from '../../shared/apns/apns-client';
+import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
 import { pushTokenId } from '../../shared/cosmos/push-tokens-repository';
 import { startCookActivities } from './cook-activity-start';
@@ -12,14 +12,13 @@ import { FakeApnsTransport, phoneToken } from './targets-harness.testing';
 
 const NOW = new Date('2026-11-28T18:00:00.000Z');
 
-const cook: Cook = {
+const cook: StoredCookDocument = {
   id: 'cook-1',
   userId: 'owner-a',
   deviceId: 'smoker-a',
   name: 'Brisket',
   status: 'active',
   startTime: '2026-11-28T17:59:59.000Z',
-  meatType: 'brisket',
   targetTemps: { probe1: 203 },
   liveActivityChannelId: 'channel-abc',
 };

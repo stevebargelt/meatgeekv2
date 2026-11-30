@@ -25,6 +25,7 @@ import {
   FakeCooksContainer,
 } from '../../shared/cosmos/fake-cooks-container.testing';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
+import { cutsForTargets } from './cook-milestones';
 import { recordTargetsReachedHandler } from './record-targets-reached';
 import { FakeApnsTransport, noopMeter, phoneToken } from './targets-harness.testing';
 import { updateCookTargetsHandler, type UpdateCookTargetsDeps } from './update-cook-targets';
@@ -117,12 +118,13 @@ class Harness {
     });
   }
 
-  /** Saves `targetTemps` as the cook's targets. */
+  /** Saves `grill` as the Smoker Target and each `probeN` as a Cut on Food
+   *  Port N with one Milestone (id `probeN`), as the bridge of #355 did. */
   put(
-    targetTemps: unknown,
+    targetTemps: Record<string, number>,
     options: Parameters<typeof request>[0] = {}
   ): Promise<HttpResponseInit> {
-    return this.putRaw({ targetTemps }, options);
+    return this.putRaw(bodyFor(targetTemps), options);
   }
 
   putRaw(body: unknown, options: Parameters<typeof request>[0] = {}): Promise<HttpResponseInit> {
@@ -172,6 +174,33 @@ class Harness {
   }
 }
 
+/** The PUT body for per-probe targets: Cuts made as ./cook-milestones.ts `cutsForTargets` does. */
+function bodyFor(targetTemps: Record<string, number>): Record<string, unknown> {
+  const { grill, ...probes } = targetTemps;
+  return {
+    ...(grill !== undefined ? { smokerTarget: grill } : {}),
+    cuts: cutsForTargets(probes, 'brisket'),
+  };
+}
+
+/** The per-probe targets a cook (returned or stored) stands for: its Smoker
+ *  Target as `grill`, each Cut's Milestone as `probeN`. `undefined` when none. */
+function targetsOf(cook: Record<string, unknown> | Cook): Record<string, number> | undefined {
+  const c = cook as {
+    smokerTarget?: number;
+    targetTemps?: Record<string, number>;
+    cuts?: Cook['cuts'];
+  };
+  // A cook stored before Cuts keeps its probe targets in targetTemps.
+  const targets: Record<string, number> = c.cuts === undefined ? { ...c.targetTemps } : {};
+  const grill = c.smokerTarget ?? c.targetTemps?.['grill'];
+  if (grill !== undefined) targets['grill'] = grill;
+  for (const cut of c.cuts ?? []) {
+    for (const m of cut.milestones) targets[`probe${cut.foodPort}`] = m.temperature;
+  }
+  return Object.keys(targets).length > 0 ? targets : undefined;
+}
+
 function bodyOf(response: HttpResponseInit): Record<string, unknown> {
   return response.jsonBody as Record<string, unknown>;
 }
@@ -188,8 +217,8 @@ describe('PUT /cooks/{cookId}/targets', () => {
     const cook = bodyOf(response) as unknown as Cook;
     expect(cook.id).toBe(COOK_ID);
     // smoker target cleared (absent from the body), probe1 changed, probe2 added.
-    expect(cook.targetTemps).toEqual({ probe1: 165, probe2: 160 });
-    expect(h.stored()['targetTemps']).toEqual({ probe1: 165, probe2: 160 });
+    expect(targetsOf(cook)).toEqual({ probe1: 165, probe2: 160 });
+    expect(targetsOf(h.stored())).toEqual({ probe1: 165, probe2: 160 });
     expect(h.stored()['targetsPending']).toBeUndefined();
   });
 
@@ -201,9 +230,10 @@ describe('PUT /cooks/{cookId}/targets', () => {
 
     expect(response.status).toBe(200);
     const cook = bodyOf(response) as unknown as Cook;
-    expect(cook.targetTemps).toBeUndefined();
-    expect(cook.targetsReached).toBeUndefined();
-    expect(h.stored()['targetTemps']).toBeUndefined();
+    expect(targetsOf(cook)).toBeUndefined();
+    expect(h.stored()['targetsReached']).toBeUndefined();
+    expect(cook.cuts).toEqual([]);
+    expect(targetsOf(h.stored())).toBeUndefined();
   });
 
   it('lets the last save win', async () => {
@@ -213,7 +243,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
     await h.put({ probe1: 165 });
     await h.put({ probe1: 203, probe3: 145 });
 
-    expect(h.stored()['targetTemps']).toEqual({ probe1: 203, probe3: 145 });
+    expect(targetsOf(h.stored())).toEqual({ probe1: 203, probe3: 145 });
   });
 
   it('charges the reads and the write it made', async () => {
@@ -256,7 +286,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
       const response = await h.put({ grill: 225, probe1: 203 });
 
       expect(response.status).toBe(200);
-      expect(bodyOf(response)['targetsReached']).toEqual({ probe1: { reachedAt: at(2) } });
+      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(2) } });
       expect(h.container.replaces).toEqual([]);
     });
 
@@ -409,21 +439,24 @@ describe('PUT /cooks/{cookId}/targets', () => {
   });
 
   describe('limits (as POST /cooks)', () => {
+    const CUT = bodyFor({ probe1: 203 })['cuts'] as Array<Record<string, unknown>>;
     it.each([
-      [{ probe1: -1 }, 'targetTemps.probe1 must be a number from 0 to 1000'],
-      [{ grill: 1000.5 }, 'targetTemps.grill must be a number from 0 to 1000'],
-      [{ probe2: '200' }, 'targetTemps.probe2 must be a number from 0 to 1000'],
+      [{ smokerTarget: -1, cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
+      [{ smokerTarget: 1000.5, cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
+      [{ smokerTarget: '200', cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
+      [{ cuts: [{ ...CUT[0], foodPort: 5 }] }, 'cuts: A Cut Food Port must be 1, 2, 3 or 4'],
       [
-        { probe5: 200 },
-        'targetTemps.probe5 is not a target: use grill, probe1, probe2, probe3, probe4',
+        { cuts: [CUT[0], { ...CUT[0], id: 'other', milestones: [] }] },
+        'cuts: Food Port 1 has more than one Cut',
       ],
-      [null, 'targetTemps must be an object'],
-      [[], 'targetTemps must be an object'],
+      [{ cuts: [{ ...CUT[0], extra: 1 }] }, 'cuts: extra is not a Cut field'],
+      [{ cuts: null }, 'cuts must be a list'],
+      [{ cuts: {} }, 'cuts must be a list'],
     ])('refuses %j with 400 VALIDATION_ERROR and makes no Cosmos call', async (body, message) => {
       const h = new Harness();
       h.seed();
 
-      const response = await h.put(body);
+      const response = await h.putRaw(body);
 
       expect(response.status).toBe(400);
       expect(bodyOf(response)).toEqual({
@@ -438,8 +471,9 @@ describe('PUT /cooks/{cookId}/targets', () => {
     it.each([
       ['{not json', 'Request body must be valid JSON'],
       [[], 'Request body must be a JSON object'],
-      [{}, 'targetTemps is required: send {} to clear every target'],
-      [{ targetTemps: {}, name: 'Brisket' }, 'name is not a targets field'],
+      [{}, 'cuts is required: send [] to remove every Cut'],
+      [{ cuts: [], name: 'Brisket' }, 'name is not a targets field'],
+      [{ targetTemps: {} }, 'targetTemps is not a targets field'],
     ])('refuses the body %j with 400', async (body, message) => {
       const h = new Harness();
       h.seed();
@@ -458,7 +492,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
       const response = await h.put({ grill: 1000, probe4: 0 });
 
       expect(response.status).toBe(200);
-      expect(h.stored()['targetTemps']).toEqual({ grill: 1000, probe4: 0 });
+      expect(targetsOf(h.stored())).toEqual({ grill: 1000, probe4: 0 });
     });
   });
 
@@ -472,7 +506,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
       expect(response.status).toBe(409);
       expect(bodyOf(response)['error']).toBe('COOK_NOT_ACTIVE');
       expect(h.container.replaces).toEqual([]);
-      expect(h.stored()['targetTemps']).toEqual({ grill: 225, probe1: 203 });
+      expect(targetsOf(h.stored())).toEqual({ grill: 225, probe1: 203 });
     });
 
     it('refuses a cook stopped between the read and the write with 409', async () => {
@@ -489,7 +523,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
 
       expect(response.status).toBe(409);
       expect(bodyOf(response)['error']).toBe('COOK_NOT_ACTIVE');
-      expect(h.stored()['targetTemps']).toEqual({ grill: 225, probe1: 203 });
+      expect(targetsOf(h.stored())).toEqual({ grill: 225, probe1: 203 });
     });
 
     it('answers 404 for a cook of another user, which lives in another partition', async () => {
@@ -567,7 +601,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
     const response = await h.put({ grill: 225, probe1: 165 });
 
     expect(response.status).toBe(200);
-    expect(h.stored()['targetTemps']).toEqual({ grill: 225, probe1: 165 });
+    expect(targetsOf(h.stored())).toEqual({ grill: 225, probe1: 165 });
     // Re-read after the 412: the smoker keeps its mark, probe1's pending goes.
     expect(h.stored()['targetsReached']).toEqual({ grill: { reachedAt: at(2) } });
     expect(h.stored()['targetsPending']).toBeUndefined();

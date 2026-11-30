@@ -62,7 +62,7 @@ struct LiveHubProtocolTests {
         "messageId":"6c0f8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11","deviceId":"meatgeek3","userId":"tid:oid",\
         "correlation":{"id":"req-1"},"payload":{"id":"cook-1","userId":"tid:oid","deviceId":"meatgeek3",\
         "name":"Brisket","status":"completed","startTime":"2026-11-20T15:00:00.000Z",\
-        "endTime":"2026-11-20T23:15:00.000Z","meatType":"beef"}}
+        "endTime":"2026-11-20T23:15:00.000Z"}}
         """
         let frame = Self.frame(target: LiveHubProtocol.cookStoppedTarget, argument: argument)
         let message = try Self.argument(CookStoppedMessage.self, from: frame, protocol: LiveHubProtocol.make())

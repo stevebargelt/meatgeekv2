@@ -227,11 +227,9 @@ export class FakeApi {
       userId: this.options.device.userId,
       deviceId: body.deviceId,
       name: body.name.trim(),
-      meatType: body.meatType.trim(),
       status: 'active',
       startTime: start.toISOString(),
-      ...(body.weight === undefined ? {} : { weight: body.weight }),
-      ...(body.targetTemps === undefined ? {} : { targetTemps: body.targetTemps }),
+      ...(body.smokerTarget === undefined ? {} : { smokerTarget: body.smokerTarget }),
     };
     this.cooks.set(cook.id, cook);
     return cook;

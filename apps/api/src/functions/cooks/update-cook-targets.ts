@@ -1,5 +1,4 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
-import type { TargetTemperatures } from '@meatgeekv2/api-interfaces';
 
 import {
   principalFromRequest,
@@ -21,14 +20,10 @@ import {
   readJsonBody,
   validationError,
 } from '../devices/devices-http';
-import { validateCookTargets } from './cook-requests';
+import { validateCookTargets, type ValidCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
-import {
-  editProbeTargets,
-  milestoneFields,
-  milestonesAlertedOf,
-  milestoneStateOf,
-} from './cook-milestones';
+import { milestoneFields, milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
+import { editCuts } from './milestone-rule';
 import {
   nonEmpty,
   retargetSmoker,
@@ -37,21 +32,18 @@ import {
 } from './smoker-reach-rule';
 
 /**
- * #240 — PUT /cooks/{cookId}/targets: set, change and clear the targets of one
- * of the caller's RUNNING cooks.
+ * #240, #294 — PUT /cooks/{cookId}/targets: set, change and remove the Cuts,
+ * Milestones and Smoker Target of one of the caller's RUNNING cooks.
  *
- * The body's `targetTemps` is the cook's whole set of targets after the save,
- * with the limits POST /cooks applies (smoker and probes 1 to 4, each 0 to
- * 1000 °F). A channel left out is cleared. Saves are not merged, so the last
- * save wins.
+ * The body's `cuts` is the cook's whole set of Cuts after the save, and
+ * `smokerTarget` its Smoker Target (left out: cleared), with the rules POST
+ * /cooks applies. Saves are not merged, so the last save wins.
  *
- * A channel whose target changes, is added or is cleared re-arms: its reached
- * mark and any reading pending under the old target go (the smoker's in
- * ./smoker-reach-rule.ts `retargetSmoker`; a probe's target is its Cut's
- * Milestone, ./cook-milestones.ts, and ./milestone-rule.ts `editCuts` makes
- * an edited Milestone pending again). A target already met is then reached under the
- * ordinary rule, on the next two readings. Saving the value a channel already
- * has changes nothing for it; saving every target unchanged writes nothing.
+ * ./milestone-rule.ts `editCuts` makes an edited Milestone (temperature, or
+ * its Cut's Food Port) pending again; a new Smoker Target re-arms the smoker's
+ * reach (./smoker-reach-rule.ts `retargetSmoker`). A Milestone already met is
+ * reached under the ordinary rule, on the next two readings. A save that
+ * changes nothing writes nothing.
  *
  * Order of checks, as stop-cook: 400 on the body before any Cosmos call; the
  * cook is point-read in the caller's partition (404 when absent, including
@@ -86,21 +78,19 @@ const defaultDeps: UpdateCookTargetsDeps = {
 /** The fields to write for `targets`, or `undefined` when nothing changes. */
 function targetChange(
   cook: StoredCookDocument,
-  targets: TargetTemperatures
+  targets: ValidCookTargets
 ): Partial<StoredCookDocument> | undefined {
   const smokerBefore = smokerTargetStateOf(cook);
-  const smokerAfter = retargetSmoker(smokerBefore, cook.targetTemps?.grill, targets.grill);
+  const smokerAfter = retargetSmoker(smokerBefore, cook.targetTemps?.grill, targets.smokerTarget);
   const milestonesBefore = milestoneStateOf(cook);
-  const milestonesAfter = editProbeTargets(milestonesBefore, targets, cook.meatType);
-  const sameTargets =
-    JSON.stringify(Object.entries(cook.targetTemps ?? {}).sort()) ===
-    JSON.stringify(Object.entries(targets).sort());
-  if (sameTargets && smokerAfter === smokerBefore && milestonesAfter === milestonesBefore) {
+  const milestonesAfter = editCuts(milestonesBefore, targets.cuts);
+  const sameSmoker = cook.targetTemps?.grill === targets.smokerTarget;
+  if (sameSmoker && smokerAfter === smokerBefore && milestonesAfter === milestonesBefore) {
     return undefined;
   }
   const smoker = withSmokerTarget({}, smokerAfter);
   return {
-    targetTemps: nonEmpty(targets),
+    targetTemps: targets.smokerTarget === undefined ? undefined : { grill: targets.smokerTarget },
     ...milestoneFields(milestonesAfter, smoker.targetsReached),
     ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
     targetsPending: nonEmpty(smoker.targetsPending),

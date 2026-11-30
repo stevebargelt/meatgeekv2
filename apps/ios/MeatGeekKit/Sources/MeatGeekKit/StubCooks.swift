@@ -60,9 +60,15 @@ public actor StubCooks {
                 status: .completed,
                 startTime: start,
                 endTime: start.addingTimeInterval(6 * 3600),
-                meatType: n.isMultiple(of: 3) ? "pork" : "brisket",
-                weight: 10,
-                targetTemps: .init(grill: 225, probe1: 203)
+                smokerTarget: 225,
+                cuts: [.init(
+                    id: "seeded-cut-\(n)",
+                    name: n.isMultiple(of: 3) ? "Pork shoulder" : "Brisket",
+                    meatType: n.isMultiple(of: 3) ? "pork" : "brisket",
+                    weight: 10,
+                    foodPort: ._1,
+                    milestones: [.init(id: "seeded-milestone-\(n)", temperature: 203, action: "pull", state: .pending)]
+                )]
             )
         }
     }
@@ -119,11 +125,8 @@ public actor StubCooks {
             name: request.name,
             status: .active,
             startTime: now(),
-            meatType: request.meatType,
-            weight: request.weight,
-            targetTemps: request.targetTemps.map {
-                .init(grill: $0.grill, probe1: $0.probe1, probe2: $0.probe2, probe3: $0.probe3, probe4: $0.probe4)
-            },
+            smokerTarget: request.smokerTarget,
+            cuts: request.cuts.map { Self.cuts($0, keeping: []) },
             notes: request.notes
         )
         cooks.insert(cook, at: 0)
@@ -151,8 +154,9 @@ public actor StubCooks {
         return .ok(.init(body: .json(cooks[index])))
     }
 
-    /// `PUT /cooks/{cookId}/targets`: the body's targets replace the cook's,
-    /// and a channel whose target changed loses its reached mark, as the API
+    /// `PUT /cooks/{cookId}/targets`: the body's Smoker Target and Cuts
+    /// replace the cook's. A Milestone saved with its id and temperature
+    /// unchanged keeps its state; any other starts pending, as the API
     /// does. A cook that is not running is 409 COOK_NOT_ACTIVE.
     public func updateTargets(_ input: Operations.UpdateCookTargets.Input) -> Operations.UpdateCookTargets.Output {
         guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }
@@ -162,35 +166,35 @@ public actor StubCooks {
         guard cooks[index].status == .active else {
             return .conflict(.init(body: .json(error(.cookNotActive, "Targets can be changed only on a running cook"))))
         }
-        let new = request.targetTemps
-        let targets = Components.Schemas.TargetTemperatures(
-            grill: new.grill, probe1: new.probe1, probe2: new.probe2, probe3: new.probe3, probe4: new.probe4
-        )
-        let old = cooks[index].targetTemps
-        if var reached = cooks[index].targetsReached {
-            for key in TargetKey.allCases where key.value(in: old) != key.value(in: targets) {
-                switch key {
-                case .grill: reached.grill = nil
-                case .probe1: reached.probe1 = nil
-                case .probe2: reached.probe2 = nil
-                case .probe3: reached.probe3 = nil
-                case .probe4: reached.probe4 = nil
-                }
-            }
-            let none = TargetKey.allCases.allSatisfy { key in
-                switch key {
-                case .grill: reached.grill == nil
-                case .probe1: reached.probe1 == nil
-                case .probe2: reached.probe2 == nil
-                case .probe3: reached.probe3 == nil
-                case .probe4: reached.probe4 == nil
-                }
-            }
-            cooks[index].targetsReached = none ? nil : reached
-        }
-        let any = TargetKey.allCases.contains { $0.value(in: targets) != nil }
-        cooks[index].targetTemps = any ? targets : nil
+        cooks[index].smokerTarget = request.smokerTarget
+        cooks[index].cuts = Self.cuts(request.cuts, keeping: cooks[index].cuts ?? [])
         return .ok(.init(body: .json(cooks[index])))
+    }
+
+    /// `inputs` as stored Cuts, each Milestone keeping the state of the one
+    /// in `old` with the same id and temperature.
+    private static func cuts(_ inputs: [Components.Schemas.CutInput], keeping old: [Components.Schemas.Cut]) -> [Components.Schemas.Cut] {
+        let previous = Dictionary(old.flatMap(\.milestones).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return inputs.map { cut in
+            Components.Schemas.Cut(
+                id: cut.id,
+                name: cut.name,
+                meatType: cut.meatType,
+                weight: cut.weight,
+                foodPort: cut.foodPort,
+                milestones: cut.milestones.map { input in
+                    if var kept = previous[input.id], kept.temperature == input.temperature {
+                        kept.action = input.action
+                        kept.smokerTarget = input.smokerTarget
+                        return kept
+                    }
+                    return .init(
+                        id: input.id, temperature: input.temperature, action: input.action,
+                        smokerTarget: input.smokerTarget, state: .pending
+                    )
+                }
+            )
+        }
     }
 
     /// `GET /cooks/{cookId}/chart`.

@@ -633,91 +633,52 @@ struct LivePanelModelTests {
         p.model.disappear()
     }
 
-    /// en_US in UTC, so a reached time reads the same on every machine.
-    static let enUS = Locale(identifier: "en_US")
-    static let utc = TimeZone(identifier: "UTC")!
-
-    func cook(
-        targets: Components.Schemas.TargetTemperatures?, reached: Components.Schemas.TargetsReached? = nil
-    ) -> Cook {
+    func cook(smokerTarget: Double?) -> Cook {
         var cook = CookFixtures.cook("cook-1", device: "box", status: .active)
-        cook.targetTemps = targets
-        cook.targetsReached = reached
+        cook.smokerTarget = smokerTarget
+        cook.cuts = [CookFixtures.cut(._1)]
         return cook
     }
 
-    @Test("a channel with a target and a reading shows the target, in the device's unit, converted as readings are")
+    @Test("the smoker shows the Smoker Target beside a reading, in the device's unit; the probes show none")
     func targets() async {
-        let p = PanelHarness(
-            cook: cook(targets: .init(grill: 225, probe1: 203, probe2: 180)),
-            configuration: .init(temperatureUnit: .celsius)
-        )
+        let p = PanelHarness(cook: cook(smokerTarget: 225), configuration: .init(temperatureUnit: .celsius))
         await p.open()
         // No reading yet: every channel looks as it does without a target.
-        #expect(p.display.channels.allSatisfy { $0.target == nil && $0.reached == nil })
+        #expect(p.display.channels.allSatisfy { $0.target == nil })
 
         p.hub.emit(LiveFixtures.temperature(smoker: 212, food1: 150, food2: nil, food3: 98.6))
         let channels = p.display.channels
         #expect(channels.map(\.text) == ["100 °C", "65.6 °C", "—", "37 °C", "—"])
-        #expect(channels.map(\.target) == ["Target 107.2 °C", "Target 95 °C", nil, nil, nil])
-        #expect(channels.allSatisfy { $0.reached == nil })
+        #expect(channels.map(\.target) == ["Target 107.2 °C", nil, nil, nil, nil])
         p.model.disappear()
     }
 
-    @Test("targets in °F on a fahrenheit device, or one not read yet")
+    @Test("the Smoker Target in °F on a fahrenheit device, or one not read yet")
     func targetsFahrenheit() async {
-        let p = PanelHarness(cook: cook(targets: .init(probe1: 203.5)))
+        let p = PanelHarness(cook: cook(smokerTarget: 225.5))
         await p.open()
         p.hub.emit(LiveFixtures.temperature(smoker: 225, food1: 150))
-        #expect(p.display.channels.map(\.target) == [nil, "Target 203.5 °F", nil, nil, nil])
+        #expect(p.display.channels.map(\.target) == ["Target 225.5 °F", nil, nil, nil, nil])
         p.model.disappear()
     }
 
-    @Test("a reached probe shows the mark and the local time it was reached; the smoker never shows a mark")
-    func reached() async {
-        let at = Components.Schemas.TargetReached(reachedAt: fixedNow.addingTimeInterval(60))
-        let p = PanelHarness(cook: cook(
-            targets: .init(grill: 225, probe1: 203, probe2: 180, probe3: 160),
-            // food3 has no reading: no mark. food4 has no target: the
-            // server's state alone does not make a mark.
-            reached: .init(grill: at, probe1: at, probe3: at, probe4: at)
-        ))
-        await p.open()
-        p.hub.emit(LiveFixtures.temperature(smoker: 230, food1: 204, food2: 170, food4: 120))
-        let channels = p.model.display(at: fixedNow, locale: Self.enUS, timeZone: Self.utc).channels
-        #expect(channels.map(\.reached) == [nil, "✓ Reached 6:01\u{202F}PM", nil, nil, nil])
-        #expect(channels.map(\.target) == ["Target 225 °F", "Target 203 °F", "Target 180 °F", nil, nil])
-        #expect(channels.map(\.text) == ["230 °F", "204 °F", "170 °F", "—", "120 °F"])
-
-        let tokyo = p.model.display(at: fixedNow, locale: Self.enUS, timeZone: TimeZone(identifier: "Asia/Tokyo")!)
-        #expect(tokyo.channels[1].reached == "✓ Reached 3:01\u{202F}AM")
-        p.model.disappear()
-    }
-
-    @Test("the cook as re-read replaces the targets and reached state: a mark appears, then goes when the probe re-arms")
+    @Test("the cook as re-read replaces the Smoker Target; another cook's does not")
     func cookChanged() async {
-        let p = PanelHarness(cook: cook(targets: .init(probe1: 203)))
+        let p = PanelHarness(cook: cook(smokerTarget: nil))
         await p.open()
         p.hub.emit(LiveFixtures.temperature(smoker: 225, food1: 204))
-        func food1() -> LivePanelDisplay.Channel {
-            p.model.display(at: fixedNow, locale: Self.enUS, timeZone: Self.utc).channels[1]
-        }
-        #expect(food1().reached == nil)
+        func smoker() -> LivePanelDisplay.Channel { p.display.channels[0] }
+        #expect(smoker().target == nil)
 
-        let at = Components.Schemas.TargetReached(reachedAt: fixedNow)
-        p.model.cookChanged(cook(targets: .init(probe1: 203), reached: .init(probe1: at)))
-        #expect(food1().reached == "✓ Reached 6:00\u{202F}PM")
+        p.model.cookChanged(cook(smokerTarget: 250))
+        #expect(smoker().target == "Target 250 °F")
+        #expect(p.model.smokerTarget == 250)
 
-        p.model.cookChanged(cook(targets: .init(probe1: 203)))
-        #expect(food1().reached == nil)
-        #expect(food1().target == "Target 203 °F")
-
-        // Another cook's state is not this panel's.
-        var other = cook(targets: .init(probe1: 250), reached: .init(probe1: at))
+        var other = cook(smokerTarget: 300)
         other.id = "cook-2"
         p.model.cookChanged(other)
-        #expect(food1().target == "Target 203 °F")
-        #expect(food1().reached == nil)
+        #expect(smoker().target == "Target 250 °F")
         p.model.disappear()
     }
 
@@ -976,16 +937,12 @@ struct CookDetailLiveTests {
         #expect(cooks.devices.activeCook(for: try #require(cooks.devices.device(id: "box"))) == nil)
     }
 
-    @Test("each pushed reading re-reads the cook: a reached mark appears and clears with no refresh")
-    func reachedFollowsTheServer() async throws {
+    @Test("each pushed reading re-reads the cook: a Smoker Target changed on the server shows with no refresh")
+    func targetFollowsTheServer() async throws {
         var active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
-        active.targetTemps = .init(grill: 225, probe1: 203)
-        var reached = active
-        // The server says the smoker and probe 1 are reached; the app shows
-        // what it says and runs no rule of its own.
-        reached.targetsReached = .init(
-            grill: .init(reachedAt: fixedNow), probe1: .init(reachedAt: fixedNow.addingTimeInterval(5))
-        )
+        active.smokerTarget = 225
+        var changed = active
+        changed.smokerTarget = 275
         let served = Box(active)
         let reads = Box(0)
         let (_, detail, hubs) = await Self.models(active: active) { _ in
@@ -997,50 +954,37 @@ struct CookDetailLiveTests {
         let live = try #require(detail.live)
         await until("connected") { live.status == .connected }
         #expect(reads.value == 1)
-        func marks() -> [String?] {
-            live.display(at: fixedNow, locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!)
-                .channels.map(\.reached)
-        }
+        func smoker() -> String? { live.display().channels[0].target }
 
-        // A reading 210 °F against 203 °F: the app does not decide on its own.
-        served.value = reached
+        served.value = changed
         let hub = try #require(hubs.latest)
         hub.emit(LiveFixtures.temperature(at: 5, smoker: 230, food1: 210))
-        #expect(marks() == [nil, nil, nil, nil, nil])
-        await until("the reached mark") { detail.cook == reached }
+        #expect(smoker() == "Target 225 °F")
+        await until("the changed target") { detail.cook == changed }
         #expect(reads.value == 2)
-        #expect(marks() == [nil, "✓ Reached 6:00\u{202F}PM", nil, nil, nil])
-        #expect(live.display().channels.map(\.target).prefix(2) == ["Target 225 °F", "Target 203 °F"])
-
-        // The probe re-armed on the server: the mark goes on the next reading.
-        var rearmed = active
-        rearmed.targetsReached = .init(grill: .init(reachedAt: fixedNow))
-        served.value = rearmed
-        hub.emit(LiveFixtures.temperature(at: 10, smoker: 230, food1: 180))
-        await until("the mark cleared") { detail.cook == rearmed }
-        #expect(reads.value == 3)
-        #expect(marks() == [nil, nil, nil, nil, nil])
+        #expect(smoker() == "Target 275 °F")
         #expect(detail.isActive)
         detail.disappear()
     }
 
-    @Test("a target saved on one phone shows on its live panel at once, and on a second phone's with its next reading")
+    @Test("a Smoker Target saved on one phone shows on its live panel at once, and on a second phone's with its next reading")
     func targetChangedOnAnotherPhone() async throws {
         var active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
-        active.targetTemps = .init(probe1: 165)
-        active.targetsReached = .init(probe1: .init(reachedAt: fixedNow))
+        active.smokerTarget = 225
+        active.cuts = [CookFixtures.cut(._1)]
         // One server for both phones: the cook as it is stored.
         let served = Box(active)
         let reads = Box(0)
+        let sentCuts = Recorder<[Components.Schemas.CutInput]>()
         let getCook: @Sendable (Operations.GetCook.Input) async -> Operations.GetCook.Output = { _ in
             reads.value += 1
             return .ok(.init(body: .json(served.value)))
         }
         let updateTargets: @Sendable (Operations.UpdateCookTargets.Input) async -> Operations.UpdateCookTargets.Output = { input in
             guard case .json(let body) = input.body else { return .undocumented(statusCode: 415, .init()) }
+            sentCuts.record(body.cuts)
             var saved = served.value
-            saved.targetTemps = .init(probe1: body.targetTemps.probe1)
-            saved.targetsReached = nil
+            saved.smokerTarget = body.smokerTarget
             served.value = saved
             return .ok(.init(body: .json(saved)))
         }
@@ -1055,28 +999,25 @@ struct CookDetailLiveTests {
         await until("both connected") { liveA.status == .connected && liveB.status == .connected }
         try #require(hubsA.latest).emit(LiveFixtures.temperature(at: 5, smoker: 230, food1: 170))
         try #require(hubsB.latest).emit(LiveFixtures.temperature(at: 5, smoker: 230, food1: 170))
-        func food1(_ live: LivePanelModel) -> LivePanelDisplay.Channel { live.display().channels[1] }
+        func smoker(_ live: LivePanelModel) -> LivePanelDisplay.Channel { live.display().channels[0] }
         // Each reading re-reads its phone's cook; the edit starts once both have answered.
         await until("both re-read") { !phoneA.isReReading && !phoneB.isReReading }
         // Two reads to open the screens, one re-read per reading.
         #expect(reads.value == 4)
-        #expect(food1(liveA).target == "Target 165 °F")
-        #expect(food1(liveB).reached != nil)
+        #expect(smoker(liveA).target == "Target 225 °F")
 
-        // Wrap done: phone A sets the finish target.
         let edit = try #require(phoneA.editTargets())
-        edit[target: .probe1] = "203"
+        edit.smokerTarget = "250"
         _ = try #require(await edit.save())
-        #expect(food1(liveA).target == "Target 203 °F")
-        #expect(food1(liveA).reached == nil)
+        #expect(sentCuts.all == [CookValidation.cutInputs(active.cuts)])
+        #expect(smoker(liveA).target == "Target 250 °F")
         // Phone B has not read the cook since: it still shows the old target.
-        #expect(food1(liveB).target == "Target 165 °F")
+        #expect(smoker(liveB).target == "Target 225 °F")
 
         // Its next reading re-reads the cook, with no refresh.
         try #require(hubsB.latest).emit(LiveFixtures.temperature(at: 10, smoker: 230, food1: 171))
-        await until("phone B re-read") { phoneB.cook?.targetTemps?.probe1 == 203 }
-        #expect(food1(liveB).target == "Target 203 °F")
-        #expect(food1(liveB).reached == nil)
+        await until("phone B re-read") { phoneB.cook?.smokerTarget == 250 }
+        #expect(smoker(liveB).target == "Target 250 °F")
         phoneA.disappear()
         phoneB.disappear()
     }
@@ -1144,11 +1085,11 @@ struct CookDetailLiveTests {
     @Test("a re-read answered after a reload of the still-active cook is dropped: the newer cook stays")
     func reReadOlderThanReloadIsDropped() async throws {
         var active = CookFixtures.cook("c1", device: "box", status: .active)
-        active.targetTemps = .init(probe1: 203)
+        active.smokerTarget = 225
         var older = active
-        older.targetsReached = .init(probe1: .init(reachedAt: fixedNow))
+        older.smokerTarget = 200
         var newer = active
-        newer.targetTemps = .init(probe1: 210)
+        newer.smokerTarget = 250
         let served = (active: active, older: older, newer: newer)
         let reads = Box(0)
         let gate = Gate()
@@ -1178,8 +1119,7 @@ struct CookDetailLiveTests {
         #expect(reads.value == 3)
         #expect(detail.cook == newer)
         #expect(detail.live === live)
-        #expect(live.targets == newer.targetTemps)
-        #expect(live.reached == nil)
+        #expect(live.smokerTarget == newer.smokerTarget)
         detail.disappear()
     }
 
@@ -1235,7 +1175,7 @@ struct StubLiveTests {
         let cooks = CooksModel(devices: devices, now: { clock.now }, live: live.services)
         let device = try #require(devices.device(id: StubDevices.connectedID))
         let form = StartCookModel(device: device, cooks: cooks)
-        form.input = StartCookInput(name: "Live Brisket", meatType: "beef")
+        form.input = StartCookInput(name: "Live Brisket")
         let cook = try #require(await form.submit())
 
         let detail = CookDetailModel(cookID: cook.id, cooks: cooks)

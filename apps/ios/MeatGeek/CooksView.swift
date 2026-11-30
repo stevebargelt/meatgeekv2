@@ -272,7 +272,6 @@ struct CookDetailView: View {
                     Text(CookText.status(cook.status))
                         .accessibilityIdentifier(AccessibilityID.cookDetailStatus)
                 }
-                LabeledContent("Meat type", value: cook.meatType ?? "—")
                 LabeledContent("Device", value: model.deviceName(for: cook))
                 LabeledContent("Started", value: CookText.dateTime(cook.startTime))
                 if let end = cook.endTime {
@@ -285,15 +284,7 @@ struct CookDetailView: View {
                         LabeledContent("Elapsed", value: model.elapsedText(for: cook))
                     }
                 }
-                LabeledContent("Weight", value: cook.weight.map(CookText.weight) ?? "—")
-                let targets = model.targets(of: cook)
-                if targets.isEmpty {
-                    LabeledContent("Targets", value: "—")
-                } else {
-                    ForEach(targets, id: \.key) { target in
-                        LabeledContent(target.key.label, value: target.text)
-                    }
-                }
+                LabeledContent("Smoker target", value: model.smokerTarget(of: cook) ?? "—")
                 LabeledContent("Notes", value: cook.notes ?? "—")
             }
 
@@ -355,8 +346,8 @@ struct AlertsOffSection: View {
     }
 }
 
-/// A running cook's targets, as on the start form. A sheet; Save closes it
-/// once the cook screen shows the saved targets.
+/// A running cook's Smoker Target, as on the start form. A sheet; Save
+/// closes it once the cook screen shows the saved target.
 struct EditTargetsView: View {
     @State var model: EditTargetsModel
     @Environment(\.dismiss) private var dismiss
@@ -365,19 +356,14 @@ struct EditTargetsView: View {
         NavigationStack {
             Form {
                 Section {
-                    ForEach(TargetKey.allCases, id: \.self) { key in
-                        TextField(key.label, text: Binding(
-                            get: { model[target: key] },
-                            set: { model[target: key] = $0 }
-                        ))
+                    TextField("Smoker target", text: $model.smokerTarget)
                         .keyboardType(.decimalPad)
-                        .accessibilityIdentifier(AccessibilityID.editTarget(key.rawValue))
-                        FieldError(message: model.fieldErrors[key])
-                    }
+                        .accessibilityIdentifier(AccessibilityID.editTarget("grill"))
+                    FieldError(message: model.fieldError)
                 } header: {
-                    Text("Targets (°F, optional)")
+                    Text("Smoker target (°F, optional)")
                 } footer: {
-                    Text("Leave a target blank to clear it. A changed target can alert again.")
+                    Text("Leave it blank to clear it.")
                 }
                 if let problem = model.problem {
                     Section {
@@ -421,26 +407,14 @@ struct StartCookView: View {
                     TextField("Name", text: $model.input.name)
                         .accessibilityIdentifier(AccessibilityID.startName)
                     FieldError(message: model.fieldErrors.name)
-                    TextField("Meat type", text: $model.input.meatType)
-                        .accessibilityIdentifier(AccessibilityID.startMeatType)
-                    FieldError(message: model.fieldErrors.meatType)
-                    TextField("Weight (lb, optional)", text: $model.input.weight)
-                        .keyboardType(.decimalPad)
-                        .accessibilityIdentifier(AccessibilityID.startWeight)
-                    FieldError(message: model.fieldErrors.weight)
                 } header: {
                     Text("On \(model.deviceName)")
                 }
-                Section("Targets (°F, optional)") {
-                    ForEach(TargetKey.allCases, id: \.self) { key in
-                        TextField(key.label, text: Binding(
-                            get: { model.input[target: key] },
-                            set: { model.input[target: key] = $0 }
-                        ))
+                Section("Smoker target (°F, optional)") {
+                    TextField("Smoker target", text: $model.input.smokerTarget)
                         .keyboardType(.decimalPad)
-                        .accessibilityIdentifier(AccessibilityID.startTarget(key.rawValue))
-                        FieldError(message: model.fieldErrors.targets[key])
-                    }
+                        .accessibilityIdentifier(AccessibilityID.startTarget("grill"))
+                    FieldError(message: model.fieldErrors.smokerTarget)
                 }
                 if let outcome = model.outcome {
                     outcomeSection(outcome)

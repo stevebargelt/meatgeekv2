@@ -205,7 +205,6 @@ export default defineProofs('device twin', () => {
           id: randomUUID(),
           name: `Acceptance twin ${api.runId}`,
           deviceId: api.simulatedDeviceId,
-          meatType: 'acceptance',
           notes: 'Synthetic cook written by the live acceptance suite (device twin).',
         };
         const response = await api.request<Partial<Cook> & { error?: unknown; reason?: unknown }>({

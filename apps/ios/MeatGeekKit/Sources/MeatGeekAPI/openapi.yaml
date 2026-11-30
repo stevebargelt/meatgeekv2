@@ -648,19 +648,20 @@ paths:
       operationId: updateCookTargets
       summary: Set, change and clear a running cook's targets
       description: |
-        Replaces the targets of the caller's running cook `{cookId}` with the
-        body's `targetTemps` (#240) and returns the cook directly (NOT wrapped
-        in ApiResponse). Mirrors apps/api/src/functions/cooks/update-cook-targets.ts:
-          - The limits are those of POST /cooks: the smoker and probes 1 to 4
-            only, each from 0 to 1000 degrees F. A channel left out of
-            `targetTemps` is cleared; `{}` clears every target. The last save
-            wins.
-          - A channel whose target changes to a different value, is added or is
-            cleared re-arms: it leaves `targetsReached`, and a reading counted
-            towards the old target no longer counts. A new target that is
-            already met is reached under the ordinary rule, on the next two
-            readings. A channel saved with the target it has keeps its state;
-            a save that changes no target writes nothing.
+        Replaces the Cuts, Milestones and Smoker Target of the caller's
+        running cook `{cookId}` with the body's `cuts` and `smokerTarget` (#240,
+        #294) and returns the cook directly (NOT wrapped in ApiResponse).
+        Mirrors apps/api/src/functions/cooks/update-cook-targets.ts:
+          - The rules are those of POST /cooks. A Cut or Milestone left out of
+            `cuts` is removed, `[]` removes every Cut, and a `smokerTarget` left
+            out is cleared. The last save wins.
+          - Editing a Milestone's temperature, or moving its Cut to another
+            Food Port, makes it pending again, and a Reading counted before the
+            edit no longer counts. A Milestone the Cut has already passed is
+            reached on the next two Readings. Editing only the action label or
+            a Milestone's Smoker Target keeps its state; a save that changes
+            nothing writes nothing. A new Smoker Target re-arms the smoker's
+            reach.
           - The cook is point-read in the caller's partition: absent there
             (never started, or another user's) is 404 NOT_FOUND. A cook that is
             not `active` is 409 COOK_NOT_ACTIVE. Its device must be registered
@@ -687,7 +688,7 @@ paths:
               $ref: '#/components/schemas/UpdateCookTargetsRequest'
       responses:
         '200':
-          description: The cook with its new targets and reached state.
+          description: The cook with its new Cuts, Milestones and Smoker Target.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -699,9 +700,9 @@ paths:
                 $ref: '#/components/schemas/Cook'
         '400':
           description: |
-            VALIDATION_ERROR: the body is not a JSON object, lacks
-            `targetTemps`, has another field, or a target breaks its rule;
-            `message` names the field. Or `{cookId}` is blank. No Cosmos call is
+            VALIDATION_ERROR: the body is not a JSON object, lacks `cuts`, has
+            another field, or a Cut, Milestone or the Smoker Target breaks its
+            rule; `message` names it. Or `{cookId}` is blank. No Cosmos call is
             made, so there is no x-meatgeek-request-charge.
           headers:
             X-Request-ID:
@@ -727,7 +728,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: NOT_FOUND. No cook with this id in the caller's partition.
+          description: NOT_FOUND. No cook with this id in the caller's partition, or no such Milestone on it.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -739,8 +740,123 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: |
-            COOK_NOT_ACTIVE. The cook is not running (it has ended, or was
-            stopped while the save was made). Nothing was written.
+            COOK_NOT_ACTIVE. The cook is not running (it has ended, or was stopped
+            while the request was made). Nothing was written.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            x-meatgeek-request-charge:
+              $ref: '#/components/headers/RequestCharge'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: |
+            INTERNAL_SERVER_ERROR with fixed text: missing configuration or a Cosmos
+            failure. Carries x-meatgeek-request-charge when the Cosmos calls made
+            before the failure, or the failing call, reported a charge. Carries
+            X-Request-ID (the caller's, else the invocation id) since HAR-75; the
+            body's `requestId` is the invocation id.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            x-meatgeek-request-charge:
+              $ref: '#/components/headers/RequestCharge'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /cooks/{cookId}/milestones/{milestoneId}/acknowledge:
+    post:
+      operationId: acknowledgeMilestone
+      summary: Acknowledge a reached Milestone
+      description: |
+        The Owner acknowledges Milestone `{milestoneId}` of their running cook
+        `{cookId}` (#294) and gets the cook back directly (NOT wrapped in
+        ApiResponse). Mirrors apps/api/src/functions/cooks/acknowledge-milestone.ts:
+          - A reached Milestone becomes `acknowledged` with `acknowledgedAt`
+            (server clock). When it carries a `smokerTarget`, that becomes the
+            cook's `smokerTarget`.
+          - Acknowledging a Milestone that is already acknowledged, or still
+            pending, changes nothing and returns the cook (200), so a retried
+            notification action is safe.
+          - The request has no body. The cook is point-read in the caller's
+            partition: absent there is 404 NOT_FOUND, and so is a Milestone
+            the cook does not have. A cook that is not `active` is 409
+            COOK_NOT_ACTIVE. Its device must be registered to the caller, else
+            403 DEVICE_NOT_OWNED. None of these write.
+          - The write is conditional on the version read, so it never undoes a
+            concurrent stop (409) or the reached rule's own write.
+      tags:
+        - cooks
+      parameters:
+        - name: cookId
+          in: path
+          required: true
+          description: Id of the cook. An id that is only whitespace is 400.
+          schema:
+            type: string
+        - name: milestoneId
+          in: path
+          required: true
+          description: Id of the Milestone. An id that is only whitespace is 400.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The cook, with the Milestone acknowledged.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            x-meatgeek-request-charge:
+              $ref: '#/components/headers/RequestCharge'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cook'
+        '400':
+          description: |
+            VALIDATION_ERROR: `{cookId}` or `{milestoneId}` is blank. No Cosmos
+            call is made.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: |
+            DEVICE_NOT_OWNED. The device is not registered to the caller (it
+            belongs to someone else, or nobody registered it; the body is the same
+            either way). Nothing was written and nothing was emitted.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            x-meatgeek-request-charge:
+              $ref: '#/components/headers/RequestCharge'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: NOT_FOUND. No cook with this id in the caller's partition, or no such Milestone on it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            x-meatgeek-request-charge:
+              $ref: '#/components/headers/RequestCharge'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            COOK_NOT_ACTIVE. The cook is not running (it has ended, or was stopped
+            while the request was made). Nothing was written.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -2396,9 +2512,9 @@ components:
     TargetTemperatures:
       type: object
       description: |
-        Per-channel targets: the temperature the pitmaster wants to be told
-        about, for the smoker and each probe. All members optional — a cook may
-        target the smoker only, or any subset of probes.
+        Per-channel targets of a Recipe (and the lock screen's per-probe
+        targets): the smoker and each probe. All members optional. A Cook no
+        longer carries them; it has a `smokerTarget` and `cuts` (#294).
       additionalProperties: false
       properties:
         grill:
@@ -2427,49 +2543,163 @@ components:
           format: double
           minimum: -50
           maximum: 1000
-    TargetReached:
+    FoodPort:
+      type: integer
+      description: A Food Port on the Device, numbered 1 to 4 (GLOSSARY.md).
+      enum:
+        - 1
+        - 2
+        - 3
+        - 4
+    MilestoneState:
+      type: string
+      description: |
+        Where a Milestone is (#294): pending until its Cut's Food Port reads at
+        or above it on two Readings in a row, then reached, then acknowledged by
+        the Owner.
+      enum:
+        - pending
+        - reached
+        - acknowledged
+    Milestone:
       type: object
       description: |
-        A channel that has reached its target: it read at or above the target on
-        two readings in a row. Set by the server from the reading stream.
+        A Food Probe temperature for one Cut that calls for an action, such as
+        wrapping it or pulling it (GLOSSARY.md). The server sets `state`,
+        `reachedAt` and `acknowledgedAt`.
       required:
-        - reachedAt
+        - id
+        - temperature
+        - action
+        - state
       additionalProperties: false
       properties:
+        id:
+          type: string
+        temperature:
+          type: number
+          format: double
+          description: Degrees F.
+        action:
+          type: string
+          description: Free text, such as "wrap" or "pull".
+        smokerTarget:
+          type: number
+          format: double
+          description: Degrees F. Becomes the Cook's `smokerTarget` when the Milestone is acknowledged.
+        state:
+          $ref: '#/components/schemas/MilestoneState'
         reachedAt:
           type: string
           format: date-time
-          description: |
-            Timestamp of the second of those readings, by the device's clock. A
-            reading that arrives late still records when the target was reached.
-    TargetsReached:
+          description: Timestamp of the second Reading at or above the Milestone (device clock).
+        acknowledgedAt:
+          type: string
+          format: date-time
+    Cut:
       type: object
       description: |
-        The channels of a running cook that have reached their current target,
-        keyed by channel. A channel that is absent has not. A reached probe that
-        reads 15 degrees F or more below its target is removed and can be reached
-        again; the smoker stays reached once reached.
+        One piece of meat in a Cook, on its own Food Probe (GLOSSARY.md). Its
+        `foodPort` is unique among the Cook's Cuts.
+      required:
+        - id
+        - name
+        - meatType
+        - foodPort
+        - milestones
       additionalProperties: false
       properties:
-        grill:
-          $ref: '#/components/schemas/TargetReached'
-        probe1:
-          $ref: '#/components/schemas/TargetReached'
-        probe2:
-          $ref: '#/components/schemas/TargetReached'
-        probe3:
-          $ref: '#/components/schemas/TargetReached'
-        probe4:
-          $ref: '#/components/schemas/TargetReached'
+        id:
+          type: string
+        name:
+          type: string
+        meatType:
+          type: string
+          description: The kind of meat (brisket, pork, chicken, ...), free text.
+        weight:
+          type: number
+          format: double
+          description: Pre-cook weight in pounds.
+        foodPort:
+          $ref: '#/components/schemas/FoodPort'
+        milestones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Milestone'
+    MilestoneInput:
+      type: object
+      description: |
+        A Milestone as the Owner writes it. `id` is the client's, unique among
+        the Cook's Milestones; the server sets the state.
+      required:
+        - id
+        - temperature
+        - action
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        temperature:
+          type: number
+          format: double
+          description: Degrees F, a finite number.
+        action:
+          type: string
+          minLength: 1
+          pattern: \S
+        smokerTarget:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1000
+          description: Degrees F, applied as the Cook's Smoker Target on acknowledge.
+    CutInput:
+      type: object
+      description: |
+        A Cut as the Owner writes it, on POST /cooks and PUT
+        /cooks/{cookId}/targets. Ids are the client's and unique; `foodPort` is
+        1 to 4 and unique among the Cuts. Any break is 400 VALIDATION_ERROR.
+      required:
+        - id
+        - name
+        - meatType
+        - foodPort
+        - milestones
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        name:
+          type: string
+          minLength: 1
+          pattern: \S
+        meatType:
+          type: string
+          minLength: 1
+          pattern: \S
+        weight:
+          type: number
+          format: double
+          exclusiveMinimum: true
+          minimum: 0
+          description: Pre-cook weight in pounds, greater than 0.
+        foodPort:
+          $ref: '#/components/schemas/FoodPort'
+        milestones:
+          type: array
+          items:
+            $ref: '#/components/schemas/MilestoneInput'
     Cook:
       type: object
       description: |
         Cook session, as GET /cooks (array items), GET /cooks/{cookId}, POST /cooks,
-        POST /cooks/{cookId}/stop and PUT /cooks/{cookId}/targets return it and as the cook_started and
-        cook_stopped SignalR messages carry it. The repository projects every
-        stored cook onto exactly these fields (toCook in
-        apps/api/src/shared/cosmos/cooks-repository.ts). Cooks started through
-        POST /cooks always carry `meatType`; older cooks may not.
+        POST /cooks/{cookId}/stop, PUT /cooks/{cookId}/targets and POST
+        /cooks/{cookId}/milestones/{milestoneId}/acknowledge return it and as the
+        cook_started and cook_stopped SignalR messages carry it. The repository
+        projects every stored cook onto exactly these fields (toCook in
+        apps/api/src/shared/cosmos/cooks-repository.ts).
       required:
         - id
         - userId
@@ -2500,20 +2730,17 @@ components:
         endTime:
           type: string
           format: date-time
-        meatType:
-          type: string
-          description: |
-            Type of meat (brisket, pork, chicken, ...), free text. Required on
-            POST /cooks; absent on cooks stored before it was.
-        weight:
+        smokerTarget:
           type: number
           format: double
-          minimum: 0
-          description: Pre-cook weight in pounds.
-        targetTemps:
-          $ref: '#/components/schemas/TargetTemperatures'
-        targetsReached:
-          $ref: '#/components/schemas/TargetsReached'
+          description: The Smoker Target, degrees F. Absent when none is set.
+        cuts:
+          type: array
+          description: |
+            The Cook's Cuts with their Milestones and states (#294). Absent on
+            cooks stored before Cuts.
+          items:
+            $ref: '#/components/schemas/Cut'
         liveActivityChannelId:
           type: string
           readOnly: true
@@ -2524,8 +2751,6 @@ components:
             the cook starts, or with its first reading when that failed, and
             replaced when Apple no longer has it. After the cook ends the channel
             is deleted, and the id names nothing.
-        maxTemps:
-          $ref: '#/components/schemas/TargetTemperatures'
         notes:
           type: string
         photos:
@@ -2537,41 +2762,6 @@ components:
           type: integer
           minimum: 1
           maximum: 5
-    StartCookTargetTemperatures:
-      type: object
-      description: |
-        The `targetTemps` POST /cooks (HAR-75) and PUT /cooks/{cookId}/targets
-        (#240) accept: any subset of the smoker and the four probes, each a finite
-        number from 0 to 1000 degrees F. Any other key, or a value out of range,
-        is 400 VALIDATION_ERROR naming it.
-      additionalProperties: false
-      properties:
-        grill:
-          type: number
-          format: double
-          minimum: 0
-          maximum: 1000
-          description: Smoker target, degrees F.
-        probe1:
-          type: number
-          format: double
-          minimum: 0
-          maximum: 1000
-        probe2:
-          type: number
-          format: double
-          minimum: 0
-          maximum: 1000
-        probe3:
-          type: number
-          format: double
-          minimum: 0
-          maximum: 1000
-        probe4:
-          type: number
-          format: double
-          minimum: 0
-          maximum: 1000
     StartCookRequest:
       type: object
       description: |
@@ -2579,13 +2769,12 @@ components:
         apps/api/src/functions/cooks/cook-requests.ts); a body that is not a JSON
         object (invalid JSON, `null`, an array), has a field not listed here, or
         breaks a field rule is 400 VALIDATION_ERROR with a message naming the
-        field. `name` and `meatType` are stored trimmed; `weight`, `targetTemps`
-        and `notes` are stored as sent when present.
+        field. `name` is stored trimmed; `smokerTarget`, `cuts` and `notes` are
+        stored as sent when present.
       required:
         - id
         - name
         - deviceId
-        - meatType
       additionalProperties: false
       properties:
         id:
@@ -2610,35 +2799,41 @@ components:
           description: |
             A device the caller owns (claimed with POST /devices/claim). Any other value is
             403 DEVICE_NOT_OWNED.
-        meatType:
-          type: string
-          minLength: 1
-          pattern: \S
-          description: 1-100 characters after trimming. Stored trimmed.
-        weight:
+        smokerTarget:
           type: number
           format: double
-          exclusiveMinimum: true
           minimum: 0
           maximum: 1000
-          description: Pre-cook weight in pounds, greater than 0 and at most 1000.
-        targetTemps:
-          $ref: '#/components/schemas/StartCookTargetTemperatures'
+          description: The Smoker Target, degrees F.
+        cuts:
+          type: array
+          description: The Cook's Cuts and their Milestones (#294).
+          items:
+            $ref: '#/components/schemas/CutInput'
         notes:
           type: string
           maxLength: 2000
     UpdateCookTargetsRequest:
       type: object
       description: |
-        Body for PUT /cooks/{cookId}/targets (#240). `targetTemps` is the cook's
-        whole set of targets after the save: a channel left out is cleared, and
-        `{}` clears every target. Saves are not merged; the last one wins.
+        Body for PUT /cooks/{cookId}/targets (#240, #294). `cuts` is the Cook's
+        whole set of Cuts and Milestones after the save, and `smokerTarget` its
+        Smoker Target (left out: cleared). Saves are not merged; the last one
+        wins.
       required:
-        - targetTemps
+        - cuts
       additionalProperties: false
       properties:
-        targetTemps:
-          $ref: '#/components/schemas/StartCookTargetTemperatures'
+        smokerTarget:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1000
+          description: Degrees F.
+        cuts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CutInput'
     CookListResponse:
       type: object
       description: |

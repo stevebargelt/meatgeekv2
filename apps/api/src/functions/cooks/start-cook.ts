@@ -13,7 +13,11 @@ import {
   unauthenticatedResponse,
 } from '../../shared/auth/principal';
 import type { ActivityChannels } from '../../shared/apns/apns-client';
-import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import {
+  toCook,
+  type CooksRepository,
+  type StoredCookDocument,
+} from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
@@ -24,6 +28,7 @@ import {
 } from './cook-activity-start';
 import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
+import { editCuts } from './milestone-rule';
 import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
@@ -221,14 +226,22 @@ function canonicalJson(value: unknown): string {
   );
 }
 
-/** The request-derived fields of a cook: what a retry must repeat exactly. */
+/** The request-derived fields of a cook: what a retry must repeat exactly. A
+ *  Milestone's state is the server's, so only what the Owner wrote compares. */
 function startFields(cook: Cook): unknown {
   return {
     deviceId: cook.deviceId,
     name: cook.name,
-    meatType: cook.meatType,
-    weight: cook.weight,
-    targetTemps: cook.targetTemps,
+    smokerTarget: cook.smokerTarget ?? (cook as StoredCookDocument).targetTemps?.grill,
+    cuts: cook.cuts?.map(cut => ({
+      ...cut,
+      milestones: cut.milestones.map(m => ({
+        id: m.id,
+        temperature: m.temperature,
+        action: m.action,
+        smokerTarget: m.smokerTarget,
+      })),
+    })),
     notes: cook.notes,
   };
 }
@@ -305,19 +318,23 @@ export async function startCookHandler(
     // The new cook. Its `userId` is the authenticated principal — this is BOTH
     // the ownership identity and the Cosmos partition value, so the document
     // lands in the caller's partition and nowhere else.
-    const newCook: Cook = {
+    // #362: the Smoker Target is stored as `targetTemps.grill`, the smoker
+    // reach rule's key (toCook returns it as `smokerTarget`); the Cuts start
+    // with every Milestone pending.
+    const newCook: StoredCookDocument = {
       id: body.id,
       userId,
       deviceId: body.deviceId,
       name: body.name,
       status: 'active',
       startTime: new Date().toISOString(),
-      meatType: body.meatType,
-      targetTemps: body.targetTemps,
       notes: body.notes,
     };
-    if (body.weight !== undefined) {
-      newCook.weight = body.weight;
+    if (body.smokerTarget !== undefined) {
+      newCook.targetTemps = { grill: body.smokerTarget };
+    }
+    if (body.cuts !== undefined) {
+      newCook.cuts = [...editCuts({ cuts: [], pending: {}, seen: {} }, body.cuts).cuts];
     }
     if (deps.createActivityChannel) {
       let channelId: string | undefined;
@@ -363,7 +380,7 @@ export async function startCookHandler(
     // body is a client bug, not a retry, so it is refused rather than answered
     // with a cook the client did not ask for.
     if (result.outcome === 'replayed') {
-      if (canonicalJson(startFields(result.cook)) !== canonicalJson(startFields(newCook))) {
+      if (canonicalJson(startFields(result.cook)) !== canonicalJson(startFields(toCook(newCook)))) {
         return jsonResponse(
           422,
           {

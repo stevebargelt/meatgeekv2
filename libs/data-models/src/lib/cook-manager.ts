@@ -2,14 +2,8 @@
  * Cook session management business logic
  */
 
-import { 
-  Cook, 
-  StartCookRequest, 
-  UpdateCookRequest,
-  CookStatus,
-  TemperatureReading,
-  CookSummary
-} from '@meatgeekv2/api-interfaces';
+import { CookStatus, TemperatureReading, CookSummary } from '@meatgeekv2/api-interfaces';
+import { Cook, StartCookRequest, UpdateCookRequest } from './per-probe-cook';
 import { randomUUID } from 'node:crypto';
 import {
   MEAT_TYPES,

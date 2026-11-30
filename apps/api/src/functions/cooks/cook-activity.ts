@@ -91,8 +91,11 @@ export function activityContentState(
     }
   }
   const { cuts } = milestoneStateOf(cook);
+  // A stored cook keeps its Smoker Target in `targetTemps.grill`; a cook as
+  // returned (start-cook's) carries it as `smokerTarget` (#362).
+  const smokerTarget = cook.targetTemps?.grill ?? cook.smokerTarget;
   const targets: NonNullable<CookActivityContentState['targetTemps']> = {
-    ...(typeof cook.targetTemps?.grill === 'number' ? { grill: cook.targetTemps.grill } : {}),
+    ...(typeof smokerTarget === 'number' ? { grill: smokerTarget } : {}),
     ...nextPendingTargets(cuts),
   };
   if (Object.keys(targets).length > 0) {

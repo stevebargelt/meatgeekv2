@@ -15,10 +15,8 @@ import { formatDateTime } from './time';
 const COOK = makeCook({
   id: 'cook-1',
   name: 'Saturday brisket',
-  meatType: 'brisket',
   startTime: '2026-11-20T14:00:00.000Z',
-  weight: 12.5,
-  targetTemps: { grill: 225, probe1: 203 },
+  smokerTarget: 225,
   notes: 'Post oak, wrapped at 165',
 });
 const STOPPED_AT = '2026-11-20T23:15:00.000Z';
@@ -80,7 +78,7 @@ function stops(requests: RecordedRequest[]) {
 describe('cook detail', () => {
   afterEach(() => jest.useRealTimers());
 
-  it('renders the cook: name, meat type, device, times, weight, targets, notes', async () => {
+  it('renders the cook: name, device, times, smoker target, notes', async () => {
     fakeApi(COOK);
     renderPages('/cooks/cook-1');
 
@@ -88,11 +86,9 @@ describe('cook detail', () => {
     expect(await screen.findByRole('heading', { name: 'Saturday brisket' })).toBeTruthy();
     await waitFor(() => expect(field('Device')).toBe('Brisket Box'));
     expect(field('Status')).toBe('active');
-    expect(field('Meat type')).toBe('brisket');
     expect(field('Started')).toBe(formatDateTime(COOK.startTime));
     expect(field('Elapsed')).toMatch(/^\d+:\d\d:\d\d$/);
-    expect(field('Weight')).toBe('12.5 lb');
-    expect(field('Targets')).toBe('Smoker target: 225 °FFood 1 target: 203 °F');
+    expect(field('Smoker target')).toBe('225 °F');
     expect(field('Notes')).toBe('Post oak, wrapped at 165');
     expect(screen.queryByText('Ended', { selector: 'dt' })).toBeNull();
   });
@@ -116,10 +112,10 @@ describe('cook detail', () => {
   });
 
   it('shows dashes for fields an older cook does not have', async () => {
-    fakeApi(makeCook({ id: 'cook-1', meatType: undefined, status: 'completed' }));
+    fakeApi(makeCook({ id: 'cook-1', status: 'completed' }));
     renderPages('/cooks/cook-1');
     await screen.findByRole('heading', { name: 'Saturday brisket' });
-    for (const label of ['Meat type', 'Weight', 'Targets', 'Notes']) {
+    for (const label of ['Smoker target', 'Notes']) {
       expect(field(label)).toBe('—');
     }
   });

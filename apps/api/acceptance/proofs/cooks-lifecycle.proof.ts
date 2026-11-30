@@ -214,7 +214,6 @@ export default defineProofs('cooks lifecycle', () => {
           id: randomUUID(),
           name: `Acceptance ${api.runId}`,
           deviceId: registeredDevice().deviceId,
-          meatType: 'acceptance',
           notes: 'Synthetic cook written by the live acceptance suite.',
         };
         const response = await api.request({ method: 'POST', path: '/cooks', body: started });
@@ -404,7 +403,6 @@ export default defineProofs('cooks lifecycle', () => {
           id: randomUUID(),
           name: `Acceptance unowned ${api.runId}`,
           deviceId: `acceptance-unowned-${api.runId}`,
-          meatType: 'acceptance',
         };
         const response = await api.request<{ error?: string }>({
           method: 'POST',

@@ -77,7 +77,6 @@ function storedCook(overrides: Partial<Cook> = {}): Cook {
     name: 'Weekend Brisket',
     status: 'active',
     startTime: '2026-08-24T10:00:00.000Z',
-    meatType: 'brisket',
     ...overrides,
   };
 }
@@ -269,7 +268,6 @@ describe('stopCookHandler', () => {
     expect(body.endTime).toBe(repo.calls[0].endTime);
     expect(body.name).toBe('Weekend Brisket');
     expect(body.startTime).toBe('2026-08-24T10:00:00.000Z');
-    expect(body.meatType).toBe('brisket');
     expect(body.userId).toBe(AUTH_USER_ID);
 
     // COOK_STOPPED emitted AFTER the write, delivered to the OWNER: the

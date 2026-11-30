@@ -295,7 +295,6 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       await row.getByRole('button', { name: 'Start cook' }).click();
       const form = page.getByRole('form', { name: /^Start a cook on / });
       await form.getByLabel('Name', { exact: true }).fill(cookName);
-      await form.getByLabel('Meat type').fill('Brisket');
       await form.getByLabel('Smoker target (°F)').fill('225');
       await form.getByRole('button', { name: 'Start', exact: true }).click();
       await expect(page, 'starting the cook did not open its page').toHaveURL(

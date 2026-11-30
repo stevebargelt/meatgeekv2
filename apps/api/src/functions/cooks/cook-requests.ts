@@ -1,11 +1,11 @@
-import type { TargetTemperatures } from '@meatgeekv2/api-interfaces';
+import { invalidCuts, type CutInput } from './milestone-rule';
 
 /**
  * HAR-75 — validation of the POST /cooks body. Returns the cleaned request or
  * one message naming the field, for a 400 VALIDATION_ERROR.
  *
- * Before HAR-75 the handler checked only that `name`, `deviceId`, `meatType`
- * and `id` were present, stored `weight`, `targetTemps` and `notes` as sent,
+ * Before HAR-75 the handler checked only that `name`, `deviceId` and `id`
+ * were present, stored the rest as sent,
  * and answered 500 to a body that was not valid JSON or was `null`. Now every
  * field has a rule and unknown keys are rejected rather than ignored (as
  * device-requests.ts does), so a body can never carry `userId`, `status` or
@@ -28,40 +28,27 @@ export const TARGET_TEMP_MAX = 1000;
  */
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const START_COOK_KEYS = [
-  'id',
-  'name',
-  'deviceId',
-  'meatType',
-  'weight',
-  'targetTemps',
-  'notes',
-] as const;
-
-/** Every TargetTemperatures key. A Record so the compiler fails if the
- *  contract gains or loses a probe and this list is not updated with it. */
-const TARGET_TEMP_KEYS: Record<keyof TargetTemperatures, true> = {
-  grill: true,
-  probe1: true,
-  probe2: true,
-  probe3: true,
-  probe4: true,
-};
+const START_COOK_KEYS = ['id', 'name', 'deviceId', 'smokerTarget', 'cuts', 'notes'] as const;
 
 export type Validated<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly message: string };
 
-/** A start request after validation: `name` and `meatType` trimmed, optional
- *  fields present only when sent. */
+/** A start request after validation: `name` trimmed, optional fields present
+ *  only when sent. */
 export interface ValidStartCook {
   readonly id: string;
   readonly name: string;
   readonly deviceId: string;
-  readonly meatType: string;
-  readonly weight?: number;
-  readonly targetTemps?: TargetTemperatures;
+  readonly smokerTarget?: number;
+  readonly cuts?: readonly CutInput[];
   readonly notes?: string;
+}
+
+/** #294: the PUT /cooks/{cookId}/targets body after validation. */
+export interface ValidCookTargets {
+  readonly smokerTarget?: number;
+  readonly cuts: readonly CutInput[];
 }
 
 function fail<T>(message: string): Validated<T> {
@@ -88,44 +75,76 @@ function text(value: unknown, field: string, maxLength: number): Validated<strin
   return { ok: true, value: trimmed };
 }
 
-function targetTemps(value: unknown): Validated<TargetTemperatures> {
-  if (!isPlainObject(value)) {
-    return fail('targetTemps must be an object');
+function smokerTarget(value: unknown): Validated<number> {
+  if (!isFiniteNumber(value) || value < TARGET_TEMP_MIN || value > TARGET_TEMP_MAX) {
+    return fail(`smokerTarget must be a number from ${TARGET_TEMP_MIN} to ${TARGET_TEMP_MAX}`);
   }
-  const temps: Record<string, number> = {};
-  for (const [key, temp] of Object.entries(value)) {
-    if (!Object.prototype.hasOwnProperty.call(TARGET_TEMP_KEYS, key)) {
-      return fail(
-        `targetTemps.${key} is not a target: use ${Object.keys(TARGET_TEMP_KEYS).join(', ')}`
-      );
-    }
-    if (!isFiniteNumber(temp) || temp < TARGET_TEMP_MIN || temp > TARGET_TEMP_MAX) {
-      return fail(
-        `targetTemps.${key} must be a number from ${TARGET_TEMP_MIN} to ${TARGET_TEMP_MAX}`
-      );
-    }
-    temps[key] = temp;
+  return { ok: true, value };
+}
+
+const CUT_KEYS = ['id', 'name', 'meatType', 'weight', 'foodPort', 'milestones'];
+const MILESTONE_KEYS = ['id', 'temperature', 'action', 'smokerTarget'];
+
+/** `cuts` as sent, checked by ./milestone-rule.ts `invalidCuts`, names and kinds trimmed. */
+function cuts(value: unknown): Validated<CutInput[]> {
+  if (!Array.isArray(value)) {
+    return fail('cuts must be a list');
   }
-  return { ok: true, value: temps as TargetTemperatures };
+  for (const cut of value) {
+    if (!isPlainObject(cut)) return fail('cuts: each Cut must be an object');
+    const extra = Object.keys(cut).find(key => !CUT_KEYS.includes(key));
+    if (extra !== undefined) return fail(`cuts: ${extra} is not a Cut field`);
+    if (!Array.isArray(cut['milestones'])) return fail('cuts: each Cut needs a list of Milestones');
+    for (const m of cut['milestones'] as unknown[]) {
+      if (!isPlainObject(m)) return fail('cuts: each Milestone must be an object');
+      const extraM = Object.keys(m).find(key => !MILESTONE_KEYS.includes(key));
+      if (extraM !== undefined) return fail(`cuts: ${extraM} is not a Milestone field`);
+    }
+  }
+  const input = value as CutInput[];
+  const invalid = invalidCuts(input);
+  if (invalid !== undefined) return fail(`cuts: ${invalid}`);
+  for (const cut of input) {
+    if (cut.name.trim().length > COOK_NAME_MAX_LENGTH) {
+      return fail(`cuts: a Cut name must be at most ${COOK_NAME_MAX_LENGTH} characters`);
+    }
+    if (cut.meatType.trim().length > COOK_MEAT_TYPE_MAX_LENGTH) {
+      return fail(`cuts: a kind of meat must be at most ${COOK_MEAT_TYPE_MAX_LENGTH} characters`);
+    }
+    if (cut.weight !== undefined && cut.weight > COOK_WEIGHT_MAX) {
+      return fail(`cuts: a Cut weight must be at most ${COOK_WEIGHT_MAX}`);
+    }
+  }
+  return {
+    ok: true,
+    value: input.map(cut => ({ ...cut, name: cut.name.trim(), meatType: cut.meatType.trim() })),
+  };
 }
 
 /**
- * #240: the PUT /cooks/{cookId}/targets body, `{ targetTemps }`. The targets
- * are the cook's whole set after the save: a channel left out is cleared, and
- * `{}` clears them all. Each target has the limits of POST /cooks.
+ * #240, #294: the PUT /cooks/{cookId}/targets body, `{ cuts, smokerTarget? }`:
+ * the cook's whole set of Cuts after the save, and its Smoker Target (left out:
+ * cleared). The rules are those of POST /cooks.
  */
-export function validateCookTargets(body: unknown): Validated<TargetTemperatures> {
+export function validateCookTargets(body: unknown): Validated<ValidCookTargets> {
   if (!isPlainObject(body)) {
     return fail('Request body must be a JSON object');
   }
-  const extra = Object.keys(body).find(key => key !== 'targetTemps');
+  const extra = Object.keys(body).find(key => key !== 'cuts' && key !== 'smokerTarget');
   if (extra !== undefined) {
     return fail(`${extra} is not a targets field`);
   }
-  if (body['targetTemps'] === undefined) {
-    return fail('targetTemps is required: send {} to clear every target');
+  if (body['cuts'] === undefined) {
+    return fail('cuts is required: send [] to remove every Cut');
   }
-  return targetTemps(body['targetTemps']);
+  const checkedCuts = cuts(body['cuts']);
+  if (!checkedCuts.ok) return checkedCuts;
+  if (body['smokerTarget'] === undefined) {
+    return { ok: true, value: { cuts: checkedCuts.value } };
+  }
+  const checkedSmoker = smokerTarget(body['smokerTarget']);
+  if (!checkedSmoker.ok) return checkedSmoker;
+  return { ok: true, value: { cuts: checkedCuts.value, smokerTarget: checkedSmoker.value } };
 }
 
 /** POST /cooks body → a start request, or a 400 message naming the field. */
@@ -148,9 +167,6 @@ export function validateStartCook(body: unknown): Validated<ValidStartCook> {
     return fail('deviceId must be a non-empty string');
   }
 
-  const meatType = text(body['meatType'], 'meatType', COOK_MEAT_TYPE_MAX_LENGTH);
-  if (!meatType.ok) return meatType;
-
   // MG-84: the client-supplied id is the idempotency key. No server-minted
   // fallback: a request without one could not be retried safely.
   const id = body['id'];
@@ -160,20 +176,18 @@ export function validateStartCook(body: unknown): Validated<ValidStartCook> {
 
   const value: {
     -readonly [K in keyof ValidStartCook]: ValidStartCook[K];
-  } = { id, name: name.value, deviceId, meatType: meatType.value };
+  } = { id, name: name.value, deviceId };
 
-  if (body['weight'] !== undefined) {
-    const weight = body['weight'];
-    if (!isFiniteNumber(weight) || weight <= 0 || weight > COOK_WEIGHT_MAX) {
-      return fail(`weight must be a number greater than 0 and at most ${COOK_WEIGHT_MAX}`);
-    }
-    value.weight = weight;
+  if (body['smokerTarget'] !== undefined) {
+    const checked = smokerTarget(body['smokerTarget']);
+    if (!checked.ok) return checked;
+    value.smokerTarget = checked.value;
   }
 
-  if (body['targetTemps'] !== undefined) {
-    const checked = targetTemps(body['targetTemps']);
+  if (body['cuts'] !== undefined) {
+    const checked = cuts(body['cuts']);
     if (!checked.ok) return checked;
-    value.targetTemps = checked.value;
+    value.cuts = checked.value;
   }
 
   if (body['notes'] !== undefined) {

@@ -151,16 +151,17 @@ struct CookActivityPresenterTests {
         #expect(CookActivityPresenter.degrees(31.5, unit: .celsius) == "0°")
     }
 
-    @Test("a cook's attributes and content hold its id, name, start, targets, reading and unit")
+    @Test("a cook's attributes and content hold its id, name, start, Smoker Target, next pending Milestone per port, reading and unit")
     func fromCook() throws {
         var cook = CookFixtures.cook("cook-1", status: .active, name: "Brisket", started: fixedNow)
-        cook.targetTemps = .init(grill: 225, probe2: 203)
+        cook.smokerTarget = 225
+        cook.cuts = [CookFixtures.cut(._2, milestones: [(203, .pending, nil), (165, .pending, nil)])]
         let attributes = CookActivityPresenter.attributes(for: cook)
         #expect(attributes == .init(cookId: "cook-1", cookName: "Brisket", startTime: "2026-11-22T18:00:00.000Z"))
 
         let empty = CookActivityPresenter.content(for: cook, reading: nil, unit: .celsius, now: fixedNow)
         #expect(empty == .init(
-            targetTemps: .init(grill: 225, probe2: 203), temperatureUnit: .celsius, updatedAt: "2026-11-22T18:00:00.000Z"
+            targetTemps: .init(grill: 225, probe2: 165), temperatureUnit: .celsius, updatedAt: "2026-11-22T18:00:00.000Z"
         ))
 
         let reading = LiveReading(LiveFixtures.temperature(at: 5, smoker: 224, food1: 150, food2: 180))
@@ -173,18 +174,24 @@ struct CookActivityPresenterTests {
         #expect(state.ended == nil)
     }
 
-    @Test("a cook's reached probes go into the content with their times; the smoker's does not; a stopped cook is ended")
+    @Test("a Cut's newest reached Milestone goes into the content with its time, as its target when none is pending; an acknowledged one does not; a stopped cook is ended")
     func reachedAndEndedFromCook() {
         var cook = CookFixtures.cook("cook-1", status: .active, name: "Brisket", started: fixedNow)
-        cook.targetTemps = .init(grill: 225, probe1: 203, probe3: 165)
-        cook.targetsReached = .init(
-            grill: .init(reachedAt: fixedNow), probe1: .init(reachedAt: fixedNow.addingTimeInterval(60))
-        )
+        cook.smokerTarget = 225
+        cook.cuts = [
+            CookFixtures.cut(._1, milestones: [
+                (160, .reached, fixedNow), (203, .reached, fixedNow.addingTimeInterval(60)),
+            ]),
+            CookFixtures.cut(._3, id: "cut-3", milestones: [(165, .pending, nil)]),
+        ]
         let state = CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow)
         #expect(state.targetsReached == .init(probe1: "2026-11-22T18:01:00.000Z"))
+        #expect(state.targetTemps == .init(grill: 225, probe1: 203, probe3: 165))
 
-        cook.targetsReached = .init(grill: .init(reachedAt: fixedNow))
-        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).targetsReached == nil)
+        cook.cuts = [CookFixtures.cut(._1, milestones: [(203, .acknowledged, fixedNow)])]
+        let acknowledged = CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow)
+        #expect(acknowledged.targetsReached == nil)
+        #expect(acknowledged.targetTemps == .init(grill: 225))
 
         cook.status = .completed
         #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).ended == true)
@@ -493,7 +500,8 @@ final class ActivityHarness {
 struct CookActivityTrackerTests {
     static func active(_ id: String = "cook-1", device: String = DeviceFixtures.box.id) -> Cook {
         var cook = CookFixtures.cook(id, device: device, status: .active, name: "Brisket", started: fixedNow)
-        cook.targetTemps = .init(grill: 225, probe1: 203)
+        cook.smokerTarget = 225
+        cook.cuts = [CookFixtures.cut(._1)]
         return cook
     }
 
@@ -621,7 +629,8 @@ struct CookActivityTrackerTests {
         await h.open()
         var cook = Self.active()
         h.cooks.apply(cook)
-        cook.targetTemps = .init(grill: 250)
+        cook.smokerTarget = 250
+        cook.cuts = nil
         h.cooks.apply(cook)
 
         #expect(h.port.calls == [.start(cookID: "cook-1"), .update(id: "activity-1")])
@@ -657,7 +666,7 @@ struct CookActivityTrackerTests {
         h.tracker.cookRead(cook)
         #expect(h.port.calls == [.start(cookID: "cook-1")])
 
-        cook.targetsReached = .init(probe1: .init(reachedAt: fixedNow.addingTimeInterval(60)))
+        cook.cuts = [CookFixtures.cut(._1, milestones: [(203, .reached, fixedNow.addingTimeInterval(60))])]
         h.tracker.cookRead(cook)
         #expect(h.port.calls.last == .update(id: "activity-1"))
         #expect(h.port.states["activity-1"]?.targetsReached == .init(probe1: "2026-11-22T18:01:00.000Z"))

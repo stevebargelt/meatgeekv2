@@ -67,7 +67,6 @@ function sampleCook(overrides: Partial<Cook> = {}): Cook {
     status: 'completed',
     startTime: '2026-08-24T06:00:00Z',
     endTime: '2026-08-24T20:00:00Z',
-    meatType: 'brisket',
     ...overrides,
   };
 }
