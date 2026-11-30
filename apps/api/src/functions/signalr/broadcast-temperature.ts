@@ -248,6 +248,15 @@ function defaultTracer(): Tracer {
 /** The span each reading gets in its device's trace. Source-fixed name. */
 export const READING_SPAN = 'broadcastTemperature reading';
 
+/**
+ * The attribute the Azure Monitor exporter reads a CONSUMER span's request
+ * `name` and `operation_Name` from (#419). It names a SERVER span's row after
+ * the span, but a CONSUMER span's only after this attribute, so without it the
+ * reading's row lands with both empty. The exporter does not copy it into
+ * `customDimensions`. Same text as the exporter's `AI_OPERATION_NAME`.
+ */
+const AI_OPERATION_NAME = 'ai.operation.name';
+
 /** One CONSUMER span per reading, a child of its message's traceparent. Never
  *  throws: a failing tracer costs the span, not the push. */
 function traceReadings(
@@ -267,7 +276,10 @@ function traceReadings(
       // No device parent: the span joins the invocation's own trace.
       const span = tracer.startSpan(
         READING_SPAN,
-        { kind: SpanKind.CONSUMER, attributes: { ...attributes } },
+        {
+          kind: SpanKind.CONSUMER,
+          attributes: { ...attributes, [AI_OPERATION_NAME]: READING_SPAN },
+        },
         parent ?? otelContext.active()
       );
       span.end();
