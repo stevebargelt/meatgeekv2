@@ -36,11 +36,51 @@ function needsSignIn(err: unknown): boolean {
   return SIGN_IN_AGAIN_CODES.has(err.errorCode) || SIGN_IN_AGAIN_CODES.has(err.subError);
 }
 
+/** MSAL's answer when another redirect (or its handling) is already under way. */
+function isInteractionInProgress(err: unknown): boolean {
+  return err instanceof AuthError && err.errorCode === 'interaction_in_progress';
+}
+
+/**
+ * What is in flight for one MSAL instance: a silent call per account and
+ * scope, and the one full-page redirect. Shared by every getter on the
+ * instance, so the several calls a cook page makes at once renew once and
+ * redirect once (a second `acquireTokenRedirect` would only throw
+ * `interaction_in_progress`).
+ */
+interface InFlight {
+  silent: Map<string, Promise<string>>;
+  redirect?: Promise<void>;
+}
+
+const inFlightByInstance = new WeakMap<IPublicClientApplication, InFlight>();
+
+function inFlightFor(instance: IPublicClientApplication): InFlight {
+  let inFlight = inFlightByInstance.get(instance);
+  if (!inFlight) {
+    inFlight = { silent: new Map() };
+    inFlightByInstance.set(instance, inFlight);
+  }
+  return inFlight;
+}
+
+/** Runs `start` unless a call under `key` is already running; either way, its promise. */
+function shared<T>(map: Map<string, Promise<T>>, key: string, start: () => Promise<T>) {
+  let promise = map.get(key);
+  if (!promise) {
+    promise = start().finally(() => map.delete(key));
+    map.set(key, promise);
+  }
+  return promise;
+}
+
 /**
  * Returns a function that yields an access token for the API scope. Every
  * API call goes through it: `acquireTokenSilent` (cache, refresh token, then
  * a hidden iframe to SILENT_REDIRECT_PATH), and when that cannot work without
- * the user a full-page `acquireTokenRedirect`.
+ * the user a full-page `acquireTokenRedirect`. Concurrent callers share one
+ * silent call and one redirect; each caller that ends in the redirect, or
+ * finds one already under way, rejects with InteractionRedirectError.
  */
 export function createTokenGetter(
   instance: IPublicClientApplication,
@@ -52,18 +92,28 @@ export function createTokenGetter(
       throw new Error('You are not signed in.');
     }
     const request = { scopes: [apiScope], account };
+    const inFlight = inFlightFor(instance);
     try {
-      const result = await instance.acquireTokenSilent({
-        ...request,
-        redirectUri: new URL(SILENT_REDIRECT_PATH, window.location.origin).href,
+      return await shared(inFlight.silent, `${account.homeAccountId} ${apiScope}`, async () => {
+        const result = await instance.acquireTokenSilent({
+          ...request,
+          redirectUri: new URL(SILENT_REDIRECT_PATH, window.location.origin).href,
+        });
+        return result.accessToken;
       });
-      return result.accessToken;
     } catch (err) {
-      if (needsSignIn(err)) {
-        await instance.acquireTokenRedirect(request);
-        throw new InteractionRedirectError();
-      }
-      throw err;
+      if (!needsSignIn(err)) throw err;
     }
+    if (!inFlight.redirect) {
+      inFlight.redirect = instance.acquireTokenRedirect(request).finally(() => {
+        inFlight.redirect = undefined;
+      });
+    }
+    try {
+      await inFlight.redirect;
+    } catch (err) {
+      if (!isInteractionInProgress(err)) throw err;
+    }
+    throw new InteractionRedirectError();
   };
 }

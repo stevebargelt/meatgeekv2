@@ -67,6 +67,102 @@ describe('createTokenGetter', () => {
     expect(msal.acquireTokenRedirect).toHaveBeenCalledWith(REDIRECT_REQUEST);
   });
 
+  // A cook page asks for a token several times at once (cook, chart, live
+  // panel). One silent renewal and at most one redirect serve them all.
+  describe('concurrent callers', () => {
+    it('share one in-flight silent call and its token', async () => {
+      const { msal, getToken } = getter();
+      let answer!: (value: { accessToken: string }) => void;
+      msal.acquireTokenSilent.mockReturnValue(new Promise(resolve => (answer = resolve)));
+
+      const both = Promise.all([getToken(), getToken()]);
+      answer({ accessToken: 'shared' });
+
+      await expect(both).resolves.toEqual(['shared', 'shared']);
+      expect(msal.acquireTokenSilent).toHaveBeenCalledTimes(1);
+    });
+
+    it('ask again once the shared silent call has settled', async () => {
+      const { msal, getToken } = getter();
+      await getToken();
+      await getToken();
+      expect(msal.acquireTokenSilent).toHaveBeenCalledTimes(2);
+    });
+
+    it('start exactly one redirect when the silent call fails with login_required', async () => {
+      const { msal, getToken } = getter();
+      msal.acquireTokenSilent.mockRejectedValue(
+        new InteractionRequiredAuthError('login_required', '', 'AADSTS50058')
+      );
+      let navigate!: () => void;
+      let redirectStarted!: () => void;
+      const started = new Promise<void>(resolve => (redirectStarted = resolve));
+      msal.acquireTokenRedirect.mockImplementation(() => {
+        redirectStarted();
+        return new Promise<void>(resolve => (navigate = resolve));
+      });
+
+      const first = getToken();
+      const second = getToken();
+      // A caller that arrives after the redirect has started (and the shared
+      // silent call has settled) joins the redirect, and starts no second one.
+      await started;
+      const third = getToken();
+      // Let the third caller's own silent call fail and reach the redirect
+      // (microtasks only; no timer) before the page navigates.
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+      expect(msal.acquireTokenSilent).toHaveBeenCalledTimes(2);
+      navigate();
+
+      await expect(first).rejects.toBeInstanceOf(InteractionRedirectError);
+      await expect(second).rejects.toBeInstanceOf(InteractionRedirectError);
+      await expect(third).rejects.toBeInstanceOf(InteractionRedirectError);
+      expect(msal.acquireTokenRedirect).toHaveBeenCalledTimes(1);
+    });
+
+    it('two getters on one MSAL instance share the redirect', async () => {
+      const msal = createFakeMsal();
+      const a = getter(msal).getToken;
+      const b = getter(msal).getToken;
+      msal.acquireTokenSilent.mockRejectedValue(
+        new InteractionRequiredAuthError('login_required', '', 'AADSTS50058')
+      );
+
+      const results = await Promise.allSettled([a(), b()]);
+
+      expect(results.map(r => r.status === 'rejected' && r.reason)).toEqual([
+        expect.any(InteractionRedirectError),
+        expect.any(InteractionRedirectError),
+      ]);
+      expect(msal.acquireTokenRedirect).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('treats interaction_in_progress from the redirect as a redirect already under way', async () => {
+    const { msal, getToken } = getter();
+    msal.acquireTokenSilent.mockRejectedValue(
+      new InteractionRequiredAuthError('login_required', '', 'AADSTS50058')
+    );
+    msal.acquireTokenRedirect.mockRejectedValue(
+      new BrowserAuthError('interaction_in_progress', '')
+    );
+
+    await expect(getToken()).rejects.toBeInstanceOf(InteractionRedirectError);
+  });
+
+  it('throws a redirect that fails to start, and tries again on the next call', async () => {
+    const { msal, getToken } = getter();
+    msal.acquireTokenSilent.mockRejectedValue(
+      new InteractionRequiredAuthError('login_required', '', 'AADSTS50058')
+    );
+    const error = new BrowserAuthError('empty_navigate_uri', '');
+    msal.acquireTokenRedirect.mockRejectedValueOnce(error);
+
+    await expect(getToken()).rejects.toBe(error);
+    await expect(getToken()).rejects.toBeInstanceOf(InteractionRedirectError);
+    expect(msal.acquireTokenRedirect).toHaveBeenCalledTimes(2);
+  });
+
   it('throws any other error without redirecting', async () => {
     const { msal, getToken } = getter();
     const error = new BrowserAuthError('no_network_connectivity', '');

@@ -104,6 +104,25 @@ describe('signed out', () => {
 });
 
 describe('signed in', () => {
+  // Back from a renewal redirect the cached account is already there, but the
+  // new tokens are not until handleRedirectPromise finishes. A page that asked
+  // for a token now would find no refresh token, and its redirect would meet
+  // MSAL's interaction_in_progress.
+  it.each([InteractionStatus.Startup, InteractionStatus.HandleRedirect])(
+    'calls no API while MSAL is in %s',
+    status => {
+      signIn();
+      mockMsal.inProgress = status;
+      const { fetchMock } = fakeApi([]);
+      renderApp();
+
+      expect(screen.getByText('Signing in…')).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: 'Devices' })).toBeNull();
+      expect(mockMsal.instance.acquireTokenSilent).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
   it("shows the user's name and signs out with logoutRedirect", async () => {
     const instance = signIn();
     fakeApi([]);
@@ -211,7 +230,10 @@ describe('signed in', () => {
       })
     );
     expect(fetchMock).not.toHaveBeenCalled();
-    expect((await screen.findByRole('alert')).textContent).toContain('Redirecting');
+    // The page says it is signing in again, as a status and not an error.
+    expect((await screen.findByRole('status')).textContent).toBe('Signing you in again…');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(instance.acquireTokenRedirect).toHaveBeenCalledTimes(1);
   });
 });
 
