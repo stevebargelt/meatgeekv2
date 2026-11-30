@@ -22,14 +22,14 @@ import {
 } from '../devices/devices-http';
 import { validateCookTargets, type ValidCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
-import { milestoneFields, milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
-import { editCuts } from './milestone-rule';
 import {
+  milestoneFields,
+  milestonesAlertedOf,
+  milestoneStateOf,
   nonEmpty,
-  retargetSmoker,
-  smokerTargetStateOf,
-  withSmokerTarget,
-} from './smoker-reach-rule';
+} from './cook-milestones';
+import { smokerFields, smokerStateOf, smokerTargetChange } from './cook-smoker';
+import { editCuts } from './milestone-rule';
 
 /**
  * #240, #294 — PUT /cooks/{cookId}/targets: set, change and remove the Cuts,
@@ -40,8 +40,10 @@ import {
  * /cooks applies. Saves are not merged, so the last save wins.
  *
  * ./milestone-rule.ts `editCuts` makes an edited Milestone (temperature, or
- * its Cut's Food Port) pending again; a new Smoker Target re-arms the smoker's
- * reach (./smoker-reach-rule.ts `retargetSmoker`). A Milestone already met is
+ * its Cut's Food Port) pending again. A new Smoker Target joins the Smoker
+ * Target history at the server's clock and makes Smoker Ready pending again
+ * (#368, ./cook-smoker.ts); a save without one clears the current Smoker
+ * Target and keeps the history. A Milestone already met is
  * reached under the ordinary rule, on the next two readings. A save that
  * changes nothing writes nothing.
  *
@@ -67,6 +69,8 @@ export interface UpdateCookTargetsDeps {
   resolvePrincipal: (request: HeaderReader) => PrincipalResult;
   getRepository: () => UpdateCookTargetsRepository;
   getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
+  /** When a Smoker Target is set (#368). Defaults to the server clock. */
+  now?: () => Date;
 }
 
 const defaultDeps: UpdateCookTargetsDeps = {
@@ -78,23 +82,28 @@ const defaultDeps: UpdateCookTargetsDeps = {
 /** The fields to write for `targets`, or `undefined` when nothing changes. */
 function targetChange(
   cook: StoredCookDocument,
-  targets: ValidCookTargets
+  targets: ValidCookTargets,
+  at: string
 ): Partial<StoredCookDocument> | undefined {
-  const smokerBefore = smokerTargetStateOf(cook);
-  const smokerAfter = retargetSmoker(smokerBefore, cook.targetTemps?.grill, targets.smokerTarget);
   const milestonesBefore = milestoneStateOf(cook);
   const milestonesAfter = editCuts(milestonesBefore, targets.cuts);
   const sameSmoker = cook.targetTemps?.grill === targets.smokerTarget;
-  if (sameSmoker && smokerAfter === smokerBefore && milestonesAfter === milestonesBefore) {
+  if (sameSmoker && milestonesAfter === milestonesBefore) {
     return undefined;
   }
-  const smoker = withSmokerTarget({}, smokerAfter);
+  // Cleared: the history, Smoker Range and Smoker Ready are kept as they are.
+  const smoker =
+    targets.smokerTarget === undefined
+      ? smokerFields(smokerStateOf(cook))
+      : smokerTargetChange(cook, targets.smokerTarget, at);
   return {
+    ...smoker,
     targetTemps: targets.smokerTarget === undefined ? undefined : { grill: targets.smokerTarget },
-    ...milestoneFields(milestonesAfter, smoker.targetsReached),
+    ...milestoneFields(milestonesAfter),
     ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
-    targetsPending: nonEmpty(smoker.targetsPending),
-    targetsSeen: nonEmpty(smoker.targetsSeen),
+    // #237's smoker reach is gone (#368); the probes' moved to the Milestones.
+    targetsPending: undefined,
+    targetsSeen: undefined,
   };
 }
 
@@ -156,8 +165,9 @@ export async function updateCookTargetsHandler(
       return jsonResponse(403, deviceNotOwnedBody(context.invocationId), correlationId, spent);
     }
 
+    const at = (deps.now ?? (() => new Date()))().toISOString();
     const result = await repository.updateActiveCook(userId, cookId, cook =>
-      targetChange(cook, targets)
+      targetChange(cook, targets, at)
     );
     spent += result.requestCharge;
     context.log(`updateCookTargets outcome=${result.outcome} requestCharge=${spent}`);

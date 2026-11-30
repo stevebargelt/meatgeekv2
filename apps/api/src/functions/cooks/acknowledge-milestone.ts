@@ -14,15 +14,15 @@ import {
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import { milestoneFields, milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
+import {
+  milestoneFields,
+  milestonesAlertedOf,
+  milestoneStateOf,
+  nonEmpty,
+} from './cook-milestones';
+import { smokerTargetChange } from './cook-smoker';
 import { deviceNotOwnedBody } from './device-ownership';
 import { acknowledgeMilestone } from './milestone-rule';
-import {
-  nonEmpty,
-  retargetSmoker,
-  smokerTargetStateOf,
-  withSmokerTarget,
-} from './smoker-reach-rule';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
 /**
@@ -31,9 +31,9 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  *
  * The Milestone becomes `acknowledged` at the server's clock
  * (./milestone-rule.ts `acknowledgeMilestone`). One that carries a Smoker
- * Target applies it: it becomes the cook's Smoker Target (stored as
- * `targetTemps.grill`), and a change re-arms the smoker's reach as PUT
- * /cooks/{cookId}/targets does. A Milestone that is pending or already
+ * Target applies it at the same time: it joins the Smoker Target history and
+ * becomes the cook's Smoker Target (#368, ./cook-smoker.ts), and Smoker Ready
+ * is pending again when it changed. A Milestone that is pending or already
  * acknowledged changes nothing and answers 200, so a retried notification
  * action is safe; one the cook does not have is 404.
  *
@@ -69,15 +69,17 @@ function acknowledgement(
 ): Partial<StoredCookDocument> | undefined {
   const acknowledged = acknowledgeMilestone(milestoneStateOf(cook), milestoneId, at);
   if (acknowledged === undefined) return undefined;
-  const before = cook.targetTemps?.grill;
-  const after = acknowledged.smokerTarget ?? before;
-  const smoker = withSmokerTarget({}, retargetSmoker(smokerTargetStateOf(cook), before, after));
+  const smoker =
+    acknowledged.smokerTarget === undefined
+      ? undefined
+      : smokerTargetChange(cook, acknowledged.smokerTarget, at);
   return {
-    ...(after !== undefined ? { targetTemps: { ...cook.targetTemps, grill: after } } : {}),
-    ...milestoneFields(acknowledged.state, smoker.targetsReached),
+    ...smoker,
+    ...milestoneFields(acknowledged.state),
     ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
-    targetsPending: nonEmpty(smoker.targetsPending),
-    targetsSeen: nonEmpty(smoker.targetsSeen),
+    // #237's smoker reach is gone (#368); the probes' moved to the Milestones.
+    targetsPending: undefined,
+    targetsSeen: undefined,
   };
 }
 

@@ -28,7 +28,9 @@ import {
 } from './cook-activity-start';
 import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
+import { smokerFields } from './cook-smoker';
 import { editCuts } from './milestone-rule';
+import { invalidSmokerRange, startSmoker } from './smoker-rule';
 import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
@@ -115,6 +117,10 @@ export interface StartCookDeps {
     cookId: string,
     warn: (message: string) => void
   ) => Promise<string | undefined>;
+  /** #368: the Owner's default Smoker Range (`preferences.defaultSmokerRange`),
+   *  or `undefined` when they set none. Absent, throwing, or answering a value
+   *  that is not a Smoker Range: the Cook starts with ±25 °F. */
+  ownerDefaultSmokerRange?: (userId: string) => Promise<number | undefined>;
   /** #251: starts the new cook's lock-screen activity by push on the owner's
    *  phones, except `exceptTokenId` (the calling phone). Never throws. */
   startActivities?: (
@@ -189,6 +195,30 @@ function resolveCooksRepository(): Pick<CooksRepository, 'startCook'> {
   ).getCooksRepository();
 }
 
+/** #368: one point read of the caller's profile. */
+async function ownerDefaultSmokerRange(userId: string): Promise<number | undefined> {
+  const { getUsersRepository } =
+    require('../../shared/cosmos/users-repository') as typeof import('../../shared/cosmos/users-repository');
+  const result = await getUsersRepository().getUser(userId);
+  return result.outcome === 'found' ? result.user.preferences?.defaultSmokerRange : undefined;
+}
+
+/** The Owner's default Smoker Range, or `undefined` on any failure or bad value. */
+async function readOwnerDefaultRange(
+  deps: StartCookDeps,
+  userId: string,
+  context: InvocationContext
+): Promise<number | undefined> {
+  if (!deps.ownerDefaultSmokerRange) return undefined;
+  try {
+    const range = await deps.ownerDefaultSmokerRange(userId);
+    return range === undefined || invalidSmokerRange(range) !== undefined ? undefined : range;
+  } catch {
+    context.warn('startCook: the Owner\'s default Smoker Range could not be read; using ±25 °F');
+    return undefined;
+  }
+}
+
 const defaultDeps: StartCookDeps = {
   resolvePrincipal: principalFromRequest,
   getRepository: resolveCooksRepository,
@@ -196,6 +226,7 @@ const defaultDeps: StartCookDeps = {
   syncDeviceTwin,
   createActivityChannel,
   startActivities,
+  ownerDefaultSmokerRange,
 };
 
 /**
@@ -318,17 +349,26 @@ export async function startCookHandler(
     // The new cook. Its `userId` is the authenticated principal — this is BOTH
     // the ownership identity and the Cosmos partition value, so the document
     // lands in the caller's partition and nowhere else.
-    // #362: the Smoker Target is stored as `targetTemps.grill`, the smoker
-    // reach rule's key (toCook returns it as `smokerTarget`); the Cuts start
-    // with every Milestone pending.
+    // #362: the Smoker Target is stored as `targetTemps.grill` (toCook
+    // returns it as `smokerTarget`); the Cuts start with every Milestone
+    // pending. #368: the Smoker Target history starts with it, the Smoker
+    // Range is the Owner's default (else ±25 °F) and Smoker Ready is pending.
+    const startTime = new Date().toISOString();
     const newCook: StoredCookDocument = {
       id: body.id,
       userId,
       deviceId: body.deviceId,
       name: body.name,
       status: 'active',
-      startTime: new Date().toISOString(),
+      startTime,
       notes: body.notes,
+      ...smokerFields(
+        startSmoker({
+          smokerTarget: body.smokerTarget,
+          ownerDefaultRange: await readOwnerDefaultRange(deps, userId, context),
+          at: startTime,
+        })
+      ),
     };
     if (body.smokerTarget !== undefined) {
       newCook.targetTemps = { grill: body.smokerTarget };
