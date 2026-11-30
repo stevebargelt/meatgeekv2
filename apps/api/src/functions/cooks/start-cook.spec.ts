@@ -502,7 +502,7 @@ describe('startCookHandler', () => {
         expect(apns.calls).toEqual(['create channel-1', 'delete channel-1']);
       });
 
-      it('a write that throws deletes the channel it made, and is still a 500', async () => {
+      it('a write that throws keeps the channel (it may have committed), and is still a 500', async () => {
         const { deps } = authedDeps();
         const apns = fakeApns();
 
@@ -517,7 +517,7 @@ describe('startCookHandler', () => {
         });
 
         expect(res.status).toBe(500);
-        expect(apns.calls).toEqual(['create channel-1', 'delete channel-1']);
+        expect(apns.calls).toEqual(['create channel-1']);
       });
 
       it('no channel made, nothing deleted', async () => {
@@ -559,15 +559,18 @@ describe('startCookHandler', () => {
         const repo = fakeRepository();
         repo.seedActive({ ...validBody, id: OTHER_COOK_ID, userId: PRINCIPAL_USER_ID } as Cook);
         const { deps } = authedDeps(repo);
+        const deleted: string[] = [];
 
         const res = await startCookHandler(mockRequest(validBody), ctx, {
           ...deps,
           createActivityChannel: async () => 'channel-abc',
-          deleteActivityChannel: async () => {
+          deleteActivityChannel: async channelId => {
+            deleted.push(channelId);
             throw new Error('apns_unreachable');
           },
         });
 
+        expect(deleted).toEqual(['channel-abc']);
         expect(res.status).toBe(409);
       });
     });

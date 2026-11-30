@@ -16,7 +16,6 @@ import type { ActivityChannels } from '../../shared/apns/apns-client';
 import {
   toCook,
   type CooksRepository,
-  type StartCookResult,
   type StoredCookDocument,
 } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
@@ -119,7 +118,7 @@ export interface StartCookDeps {
     warn: (message: string) => void
   ) => Promise<string | undefined>;
   /** #334: deletes a channel `createActivityChannel` made for a start that
-   *  stored no cook (409, a replay, 422 or a failed write), so it does not
+   *  stored no cook (409, a replay or 422), so it does not
    *  count against Apple's per-app channel limit. A refused or unanswered
    *  call is warned through `warn`; a throw is ignored. */
   deleteActivityChannel?: (
@@ -425,29 +424,21 @@ export async function startCookHandler(
     // lock are written in one transactional batch (see CooksRepository.startCook).
     //
     // #334: the channel made above belongs to this cook only if this call
-    // created it. On 409, a replay (whose stored cook keeps its own channel),
-    // 422 or a failed write it is deleted, or it would leak against Apple's
-    // per-app channel limit. A write that threw may still have committed; its
-    // stored channel then answers as dead: the first reading clears it and the
-    // next one makes a new channel (cook-activity.ts).
-    const discardChannel = async (): Promise<void> => {
-      const channelId = newCook.liveActivityChannelId;
-      if (channelId === undefined || !deps.deleteActivityChannel) return;
+    // created it. On 409, a replay (whose stored cook keeps its own channel)
+    // or 422 it is deleted, or it would leak against Apple's per-app channel
+    // limit. A write that throws keeps it: the batch may still have committed,
+    // and a retry's replay would then hand the client a deleted channel. A
+    // throw that did not commit leaks that one channel.
+    const result = await deps.getRepository().startCook(newCook);
+    const madeChannel = newCook.liveActivityChannelId;
+    if (result.outcome !== 'created' && madeChannel !== undefined && deps.deleteActivityChannel) {
       try {
-        await deps.deleteActivityChannel(channelId, newCook.id, message => context.warn(message));
+        await deps.deleteActivityChannel(madeChannel, newCook.id, message =>
+          context.warn(message)
+        );
       } catch {
-        // Logging and cleanup never change the answer.
+        // Cleanup never changes the answer.
       }
-    };
-    let result: StartCookResult;
-    try {
-      result = await deps.getRepository().startCook(newCook);
-    } catch (error) {
-      await discardChannel();
-      throw error;
-    }
-    if (result.outcome !== 'created') {
-      await discardChannel();
     }
     let requestCharge = spent + result.requestCharge;
 
