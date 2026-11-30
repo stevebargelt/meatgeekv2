@@ -443,6 +443,11 @@ struct LiveConnectionTests {
         #expect(c.temperatures.isEmpty)
         #expect(c.clock.pending.isEmpty)
         #expect(c.statuses == [.connecting, .connected])
+        // #434: a stop is in the log, once, so a log that ends never hides one.
+        c.connection.stop()
+        #expect(c.events.last == .stopped)
+        #expect(c.events.filter { $0 == .stopped }.count == 1)
+        #expect(LiveConnectionEvent.stopped.description == "stopped")
 
         let d = ConnectionHarness([.failed(status: 503)])
         d.connection.start()
@@ -714,6 +719,14 @@ final class PanelHarness {
     /// Signs in, makes the model, shows the screen, and waits until its first
     /// hub has started and the first backfill has answered.
     func open() async {
+        await signIn()
+        model.appear()
+        await until("connected and backfilled") { model.status == .connected && model.backfillsAnswered >= 1 }
+        #expect(model.backfillsAnswered == 1)
+    }
+
+    /// Signs in and makes the model; the screen is not shown yet.
+    func signIn() async {
         session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: api())
         await session.restore()
         let now = self.now
@@ -725,9 +738,6 @@ final class PanelHarness {
             now: { now.value },
             onCookStopped: { [unowned self] in self.stoppedCooks.append($0) }
         )
-        model.appear()
-        await until("connected and backfilled") { model.status == .connected && model.backfillsAnswered >= 1 }
-        #expect(model.backfillsAnswered == 1)
     }
 
     var hub: FakeHub { hubs.latest! }
@@ -994,14 +1004,14 @@ struct LivePanelModelTests {
         let first = p.hub
         p.hub.emit(LiveFixtures.temperature(smoker: 225))
 
-        p.model.setAppActive(false)
+        p.model.setScenePhase(.background)
         #expect(first.stops == 1)
         #expect(!p.model.isConnected)
         first.emit(LiveFixtures.temperature(at: 1, smoker: 999))
         #expect(p.channel(.smoker) == "225 °F")
 
         p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(2), smokerTemp: 230)
-        p.model.setAppActive(true)
+        p.model.setScenePhase(.active)
         #expect(p.model.status == .connecting)
         await until("the new connection, backfilled") { p.model.status == .connected && p.model.backfillsAnswered >= 2 }
         #expect(p.model.backfillsAnswered == 2)
@@ -1012,7 +1022,7 @@ struct LivePanelModelTests {
         #expect(p.hub.info.accessToken == "tok-2")
 
         // A second activation while connected opens nothing more.
-        p.model.setAppActive(true)
+        p.model.setScenePhase(.active)
         #expect(p.model.connectionsOpened == 2)
         p.model.disappear()
         #expect(p.hub.stops == 1)
@@ -1024,12 +1034,54 @@ struct LivePanelModelTests {
         await p.open()
         p.model.disappear()
         #expect(p.hub.stops == 1)
-        p.model.setAppActive(false)
-        p.model.setAppActive(true)
+        p.model.setScenePhase(.background)
+        p.model.setScenePhase(.active)
         #expect(p.model.connectionsOpened == 1)
         p.model.appear()
         #expect(p.model.connectionsOpened == 2)
         p.model.disappear()
+    }
+
+    @Test("#434: a system alert over the app (inactive) keeps the connection; a hung start is still given up and retried")
+    func inactiveKeepsTheConnection() async throws {
+        let p = PanelHarness()
+        p.log = LiveConnectionLog(now: { fixedNow })
+        p.hubs.hangNextStart = true
+        await p.signIn()
+        p.model.appear()
+        await until("the start in flight") { p.hubs.latest?.starts == 1 }
+        await until("the start deadline") { p.clock.pending == [LiveConnection.startTimeout] }
+        let first = p.hub
+
+        // The notification permission prompt comes up: the scene goes inactive.
+        p.model.setScenePhase(.inactive)
+        #expect(first.stops == 0)
+        #expect(p.model.isConnected)
+        #expect(p.model.connectionsOpened == 1)
+
+        p.clock.advance(by: LiveConnection.startTimeout)
+        await until("given up") { p.model.status == .reconnecting }
+        #expect(first.stops == 1)
+        await until("the retry wait") { p.clock.pending == [.seconds(2)] }
+        p.clock.advance(by: .seconds(2))
+        await until("connected") { p.model.status == .connected }
+        #expect(p.hubs.hubs.count == 2)
+        #expect(p.model.connectionsOpened == 1)
+        #expect(p.model.connectionLog?.lines == [
+            "+0.0 s cook screen: negotiate", "+0.0 s cook screen: negotiate answered", "+0.0 s cook screen: hub start",
+            "+0.0 s cook screen: no connection 20 s after negotiate began: stopped it",
+            "+0.0 s cook screen: negotiate again in 2 s",
+            "+0.0 s cook screen: negotiate", "+0.0 s cook screen: negotiate answered", "+0.0 s cook screen: hub start",
+            "+0.0 s cook screen: hub started",
+        ])
+
+        // Back to active: the same connection carries on.
+        p.model.setScenePhase(.active)
+        #expect(p.model.connectionsOpened == 1)
+        // The background stops it, and says so in the log.
+        p.model.setScenePhase(.background)
+        #expect(p.hub.stops == 1)
+        #expect(p.model.connectionLog?.lines.last == "+0.0 s cook screen: stopped")
     }
 }
 
@@ -1295,13 +1347,13 @@ struct CookDetailLiveTests {
     func backgroundBeforeLoad() async throws {
         let active = CookFixtures.cook("c1", device: "box", status: .active)
         let (_, detail, hubs) = await Self.models(active: active)
-        detail.setAppActive(false)
+        detail.setScenePhase(.background)
         detail.appear()
         await detail.start()
         let live = try #require(detail.live)
         #expect(!live.isConnected)
         #expect(hubs.hubs.isEmpty)
-        detail.setAppActive(true)
+        detail.setScenePhase(.active)
         await until("connected") { live.status == .connected }
         detail.disappear()
         #expect(try #require(hubs.latest).stops == 1)

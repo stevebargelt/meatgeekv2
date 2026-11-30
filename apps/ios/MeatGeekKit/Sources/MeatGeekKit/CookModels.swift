@@ -266,10 +266,10 @@ public final class CookDetailModel {
 
     @ObservationIgnored private let cooks: CooksModel
     @ObservationIgnored private var started = false
-    /// The screen is showing, and the app is active: passed on to the live
+    /// Whether the screen is showing, and the scene phase: passed on to the live
     /// panel, including one made after the cook loads.
     @ObservationIgnored private var visible = false
-    @ObservationIgnored private var appActive = true
+    @ObservationIgnored private var scenePhase = AppScenePhase.active
     /// A re-read after a pushed reading is under way.
     @ObservationIgnored public private(set) var isReReading = false
     /// A reading arrived during the re-read: read once more after it.
@@ -418,10 +418,10 @@ public final class CookDetailModel {
     }
 
     /// The scene phase: the live panel disconnects in the background and
-    /// connects again in the foreground.
-    public func setAppActive(_ active: Bool) {
-        appActive = active
-        live?.setAppActive(active)
+    /// connects again in the foreground (#434: inactive is foreground).
+    public func setScenePhase(_ phase: AppScenePhase) {
+        scenePhase = phase
+        live?.setScenePhase(phase)
     }
 
     /// Shows `cook`, and keeps the live panel in step: one for an active
@@ -465,7 +465,7 @@ public final class CookDetailModel {
                     self?.reReadAfterReading()
                 }
             )
-            live?.setAppActive(appActive)
+            live?.setScenePhase(scenePhase)
             if visible { live?.appear() }
         } else if let live {
             live.end(with: cook)
