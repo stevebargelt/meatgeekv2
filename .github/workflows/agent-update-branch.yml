@@ -23,7 +23,8 @@ permissions:
   pull-requests: write
   issues: write
   id-token: write
-  actions: read
+  # write: a push run dispatches one run per conflicting pull request (see find).
+  actions: write
 
 jobs:
   find:
@@ -36,6 +37,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       ONE: ${{ github.event.inputs.pr }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - id: find
         run: |
@@ -52,7 +54,13 @@ jobs:
           done
           prs=$(jq -c '[.[] | select(.mergeable == "CONFLICTING") | .number]' <<<"$list")
           echo "Conflicting agent pull requests: $prs" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+          # claude-code-action refuses a push event ("Unsupported event type: push"), so a
+          # push only finds the pull requests and starts one dispatched run for each.
+          for n in $(jq -r '.[]' <<<"$prs"); do
+            gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$n"
+            echo "Dispatched a run for #$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo "prs=[]" >> "$GITHUB_OUTPUT"
 
   resolve:
     needs: find
