@@ -95,6 +95,8 @@ node tools/test-repeat/test-repeat.mjs run utils --runs 20
 
 ## Conventions
 
+Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STANDARDS.md](CODING_STANDARDS.md).
+
 - Commit subject: `type(scope): <what changed>`, e.g. `fix(ios): sign-in always uses the system browser`. Types in
   use: `feat`, `fix`, `docs`, `chore`, `ci`, `refactor`. The squash merge appends `(#<pr>)`. A pull request that
   finishes a GitHub issue says `Closes #<n>` in its body. One that does only part of an issue says `Part of #<n>`,
