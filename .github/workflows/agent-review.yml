@@ -103,6 +103,11 @@ jobs:
       - name: Resolve Swift packages
         run: xcodebuild -resolvePackageDependencies -project apps/ios/MeatGeek.xcodeproj -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -skipPackagePluginValidation
 
+      # One build before the agent starts, so its test runs reuse it (test-without-building).
+      - name: Build the iOS app for testing
+        continue-on-error: true
+        run: xcodebuild build-for-testing -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet
+
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -126,24 +131,20 @@ jobs:
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
           # Same model and effort as the owner's interactive sessions; the action defaults to Sonnet.
-          settings: '{"effortLevel": "medium"}'
+          settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run. Run every sub-agent, task and command in the foreground and wait for it: the session ends the moment you stop, and anything left in the background is killed. Your GitHub access (gh, git push) expires about 60 minutes after the run starts, so push your work by minute 50 and say in your reply what is left. Swift packages are already resolved. Pass -clonedSourcePackagesDirPath \"${{ runner.temp }}/SourcePackages\" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; do not re-resolve packages or change git config."
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after this run starts; push by minute 50 and say in your reply what is left. Swift packages are resolved and the app is built for testing in ${{ runner.temp }}/DerivedData. Pass -clonedSourcePackagesDirPath \"${{ runner.temp }}/SourcePackages\" -derivedDataPath \"${{ runner.temp }}/DerivedData\" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; use test-without-building when no Swift file changed, and -only-testing: to run one target. Leave git config and package resolution as they are. This runner is macOS: there is no timeout command, and sed is BSD sed. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched."
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
             written by another agent for issue #${{ steps.hold.outputs.issue }}. You did not write it: review it
-            as a stranger would. Read AGENTS.md first. No one is watching.
-            Run every sub-agent, task and command in the foreground and wait for it: this session ends the
-            moment you stop, and anything still running in the background is killed with it.
-            Your GitHub access (gh, git push) expires about 60 minutes after this run starts. Push your work and
-            update the pull request by minute 50 at the latest; anything still unfinished then goes in the body's "🙋 Owner" section.
+            as a stranger would. Anything still unfinished at minute 50 goes in the body's "🙋 Owner" section.
 
             1. Review it with the code-review skill: the diff against `origin/${{ github.event.pull_request.base.ref }}`,
-               with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`). Check claims in the
-               pull request body against the code, not just the code against the issue.
+               with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`) and every rule in
+               CODING_STANDARDS.md applied to the diff.
             2. Post the findings as one review with inline comments: write the review as JSON
                (`{"event": "COMMENT", "body": "...", "comments": [{"path": "...", "line": N, "body": "..."}]}`)
                to a file and run `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews --method POST --input <file>`.

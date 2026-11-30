@@ -139,6 +139,12 @@ jobs:
       - name: Resolve Swift packages
         run: xcodebuild -resolvePackageDependencies -project apps/ios/MeatGeek.xcodeproj -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -skipPackagePluginValidation
 
+      # One build before the agent starts, so its test runs reuse it (test-without-building)
+      # instead of each paying a 10-minute cold build. A broken build is the agent's to see.
+      - name: Build the iOS app for testing
+        continue-on-error: true
+        run: xcodebuild build-for-testing -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet
+
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -150,6 +156,10 @@ jobs:
         with:
           go-version-file: apps/data-pusher/go.mod
           cache: false
+
+      # The agent's GitHub token is minted when the action starts; the prompt tells it this time.
+      - id: start
+        run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 
       # Every Bash command is allowed: Bash(node:*) alone already runs arbitrary code,
       # and the runner is thrown away after the run. A narrow list only made runs fail.
@@ -164,28 +174,28 @@ jobs:
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
           # Same model and effort as the owner's interactive sessions; the action defaults to Sonnet.
-          settings: '{"effortLevel": "medium"}'
+          # Bash timeouts: `nx test api` outlasts the 2-minute default and `xcodebuild test` the 10-minute cap.
+          settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
           claude_args: |
             --model claude-opus-5-5
             --permission-mode acceptEdits
-            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run. Run every sub-agent, task and command in the foreground and wait for it: the session ends the moment you stop, and anything left in the background is killed. Your GitHub access (gh, git push) expires about 60 minutes after the run starts, so push your work by minute 50 and say in your reply what is left. Swift packages are already resolved. Pass -clonedSourcePackagesDirPath \"${{ runner.temp }}/SourcePackages\" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; do not re-resolve packages or change git config."
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,WebSearch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Swift packages are resolved and the app is built for testing in ${{ runner.temp }}/DerivedData. Pass -clonedSourcePackagesDirPath \"${{ runner.temp }}/SourcePackages\" -derivedDataPath \"${{ runner.temp }}/DerivedData\" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; use test-without-building when no Swift file changed, and -only-testing: to run one target. Leave git config and package resolution as they are. This runner is macOS: there is no timeout command, and sed is BSD sed. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched."
           prompt: |
             You are working on issue #${{ needs.gate.outputs.issue }} in ${{ github.repository }}, with no one watching.
-            Nothing blocks it: every issue it was blocked by is closed as completed. Read AGENTS.md first and follow it.
-            Run every sub-agent, task and command in the foreground and wait for it: this session ends the
-            moment you stop, and anything still running in the background is killed with it.
-            Your GitHub access (gh, git push) expires about 60 minutes after this run starts. Push your work and
-            update the pull request by minute 50 at the latest; anything still unfinished then goes in the body's "🙋 Owner" section.
+            Nothing blocks it: every issue it was blocked by is closed as completed.
 
             1. Read the issue with `gh issue view ${{ needs.gate.outputs.issue }} --comments`.
             2. Implement what it asks ("What done looks like", when it has one), test-first where it has
-               behaviour to test. The checks AGENTS.md lists for CI must pass. Never run `az`, `terraform apply`
+               behaviour to test. The checks AGENTS.md lists for CI must pass. Before every push, review your own
+               diff against CODING_STANDARDS.md. Never run `az`, `terraform apply`
                or `supabase`, and never deploy: a step that needs the owner's account or device is left undone
                and listed in the pull request.
             3. Commit on your branch following AGENTS.md's commit conventions, referencing `#${{ needs.gate.outputs.issue }}`.
             4. Push, then `gh pr create --draft --base ${{ github.event.repository.default_branch }} --fill-first` with a
-               body laid out like this (a separate review agent reviews the draft next):
+               body laid out like this. A separate review agent reviews the draft next, so an open draft with its
+               unfinished work listed is a good place to end. After each push, wait for `gh pr checks <n> --watch`
+               (run_in_background, then Monitor) before you decide anything:
 
                Closes #${{ needs.gate.outputs.issue }}
 
@@ -204,8 +214,9 @@ jobs:
                the exact steps and what to look for, or links the doc section that has them; never just the
                check's name. "Nothing" if none.
 
-            If you cannot get the checks green, do not open a pull request. Instead comment
-            on the issue with what you tried and where it stuck, and run
+            Once the draft exists, it stays open: if the checks are not green by minute 50, list what is left
+            under "🙋 Owner" and comment on the issue. With no pull request at all (you stopped before any work
+            worth pushing), comment on the issue with what you tried and where it stuck, and run
             `gh issue edit ${{ needs.gate.outputs.issue }} --remove-label ready-for-agent --add-label ready-for-human`.
 
       # The prompt tells the agent to open a pull request or park the issue. This makes
