@@ -1,6 +1,7 @@
 import type { UserPreferences } from '@meatgeekv2/api-interfaces';
 
 import { isPlainObject, type UserProfileInput } from '../../shared/cosmos/users-repository';
+import { invalidSmokerRange } from '../cooks/smoker-rule';
 
 /**
  * HAR-27 (MG-81) — validation of the PUT /users/me body. Returns the cleaned
@@ -59,6 +60,14 @@ export function validatePutUserProfile(body: unknown): Validated<UserProfileInpu
 
   if (preferences !== undefined && !isPlainObject(preferences)) {
     return fail('preferences must be an object');
+  }
+  // #369: the Owner's default Smoker Range, ±°F, as a Cook's Smoker Range.
+  const defaultSmokerRange = isPlainObject(preferences)
+    ? preferences['defaultSmokerRange']
+    : undefined;
+  if (defaultSmokerRange !== undefined) {
+    const invalid = invalidSmokerRange(defaultSmokerRange);
+    if (invalid !== undefined) return fail(`preferences.defaultSmokerRange: ${invalid}`);
   }
 
   return {

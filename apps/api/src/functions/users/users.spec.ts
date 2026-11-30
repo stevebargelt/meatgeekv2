@@ -560,6 +560,18 @@ describe('PUT /users/me', () => {
       ['preferences as a string', { body: { ...VALID_PUT, preferences: 'dark' } }],
       ['preferences as an array', { body: { ...VALID_PUT, preferences: [] } }],
       ['preferences as null', { body: { ...VALID_PUT, preferences: null } }],
+      [
+        'a defaultSmokerRange of 0',
+        { body: { ...VALID_PUT, preferences: { defaultSmokerRange: 0 } } },
+      ],
+      [
+        'a defaultSmokerRange above 200',
+        { body: { ...VALID_PUT, preferences: { defaultSmokerRange: 201 } } },
+      ],
+      [
+        'a defaultSmokerRange that is not a number',
+        { body: { ...VALID_PUT, preferences: { defaultSmokerRange: '25' } } },
+      ],
     ];
 
     it.each(cases)('rejects %s', async (_label, options) => {
@@ -573,6 +585,27 @@ describe('PUT /users/me', () => {
       expect(getRepository).not.toHaveBeenCalled();
       expect(users.calls).toEqual([]);
       expect(header(response, REQUEST_CHARGE_HEADER)).toBeUndefined();
+    });
+
+    it('#369: stores and returns a defaultSmokerRange from above 0 to 200', async () => {
+      const { users, deps } = setup();
+      const { ctx } = context();
+
+      const response = await putUserProfileHandler(
+        request({ body: { ...VALID_PUT, preferences: { defaultSmokerRange: 15 } } }),
+        ctx,
+        deps
+      );
+
+      expect(response.status).toBe(201);
+      expect(
+        (response.jsonBody as { preferences: { defaultSmokerRange?: number } }).preferences
+          .defaultSmokerRange
+      ).toBe(15);
+      expect(
+        (users.stored(USER_ID)!['preferences'] as { defaultSmokerRange?: number })
+          .defaultSmokerRange
+      ).toBe(15);
     });
 
     it('names the identity field it refused', async () => {

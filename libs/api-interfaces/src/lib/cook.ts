@@ -148,8 +148,22 @@ export interface Cook {
   status: CookStatus;
   startTime: string;
   endTime?: string;
-  /** The Smoker Target, °F (#294). */
+  /**
+   * The current Smoker Target, °F (#294): the last of `smokerTargets`, absent
+   * when the Cook has none (never set, or cleared with PUT
+   * /cooks/{cookId}/targets).
+   */
   smokerTarget?: number;
+  /**
+   * Every Smoker Target the Owner set during the Cook, oldest first, with when
+   * (#295). Clearing the Smoker Target keeps the history. The server always
+   * returns it (empty when none was ever set).
+   */
+  smokerTargets?: SmokerTargetChange[];
+  /** ±°F around the Smoker Target (#295). The server always returns it. */
+  smokerRange?: number;
+  /** Smoker Ready for the current Smoker Target (#295). The server always returns it. */
+  smokerReady?: SmokerReady;
   /** The Cook's Cuts, with their Milestones and states (#294). */
   cuts?: Cut[];
   /**
@@ -197,6 +211,16 @@ export interface CutRequest extends Omit<Cut, 'milestones'> {
 export interface UpdateCookTargetsRequest {
   smokerTarget?: number;
   cuts: CutRequest[];
+}
+
+/** Body of PUT /cooks/{cookId}/smoker-target (#369): the new Smoker Target, °F. */
+export interface UpdateSmokerTargetRequest {
+  smokerTarget: number;
+}
+
+/** Body of PUT /cooks/{cookId}/smoker-range (#369): the new Smoker Range, ±°F. */
+export interface UpdateSmokerRangeRequest {
+  smokerRange: number;
 }
 
 /**

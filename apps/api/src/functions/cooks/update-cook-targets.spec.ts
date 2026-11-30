@@ -627,12 +627,13 @@ describe('PUT /cooks/{cookId}/targets: Smoker Target history and Smoker Ready (#
       { temperature: 275, setAt: at(20) },
     ]);
     expect(h.stored()['targetTemps']).toEqual({ grill: 275 });
-    // Stored only: the contract is unchanged.
+    // #369: the history, range and Smoker Ready are returned on the Cook.
     const returned = bodyOf(await h.put({ grill: 275, probe1: 203 }));
     expect(returned['smokerTarget']).toBe(275);
-    expect(returned).not.toHaveProperty('smokerTargets');
-    expect(returned).not.toHaveProperty('smokerReady');
-    expect(returned).not.toHaveProperty('smokerRange');
+    expect(returned['smokerTargets']).toEqual(h.stored()['smokerTargets']);
+    expect(returned['smokerReady']).toEqual({ state: 'pending' });
+    expect(returned['smokerRange']).toBe(25);
+    expect(returned).not.toHaveProperty('smokerReadyStored');
   });
 
   it('is Ready once per Smoker Target, and pending again after a change', async () => {

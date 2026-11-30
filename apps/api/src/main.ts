@@ -21,6 +21,10 @@ import { ACTIVITY_RESTART_SCHEDULE } from './functions/cooks/cook-activity-resta
 import { restartCookActivitiesHandler } from './functions/cooks/restart-cook-activities';
 import { updateCookTargetsHandler } from './functions/cooks/update-cook-targets';
 import { acknowledgeMilestoneHandler } from './functions/cooks/acknowledge-milestone';
+import {
+  updateSmokerRangeHandler,
+  updateSmokerTargetHandler,
+} from './functions/cooks/update-cook-smoker';
 import { negotiateHandler } from './functions/signalr/negotiate';
 import { signalROutput } from './functions/signalr/envelope';
 import {
@@ -118,6 +122,23 @@ app.http('acknowledgeMilestone', {
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/milestones/{milestoneId}/acknowledge',
   handler: acknowledgeMilestoneHandler,
+});
+
+// #369: the Owner changes the Smoker Target (it joins the history and makes
+// Smoker Ready pending again) or the Smoker Range of a running cook. No
+// SignalR output, as for updateCookTargets.
+app.http('updateSmokerTarget', {
+  methods: ['PUT'],
+  authLevel: 'anonymous',
+  route: 'cooks/{cookId}/smoker-target',
+  handler: updateSmokerTargetHandler,
+});
+
+app.http('updateSmokerRange', {
+  methods: ['PUT'],
+  authLevel: 'anonymous',
+  route: 'cooks/{cookId}/smoker-range',
+  handler: updateSmokerRangeHandler,
 });
 
 // SignalR client negotiate endpoint.

@@ -550,6 +550,39 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     );
   });
 
+  it('#369: a cook carries its Smoker Target history, Smoker Range and Smoker Ready', () => {
+    const cookSchema = compile(schemaAt('Cook'));
+    const smoker = cook({
+      smokerTarget: 275,
+      smokerTargets: [
+        { temperature: 225, setAt: '2026-11-20T12:00:00.000Z' },
+        { temperature: 275, setAt: '2026-11-20T15:00:00.000Z' },
+      ],
+      smokerRange: 25,
+      smokerReady: { state: 'ready', readyAt: '2026-11-20T15:20:00.000Z', temperature: 270 },
+    });
+    expectValid(cookSchema, smoker);
+    expectValid(
+      compile(signalR().messages[COOK_STARTED]),
+      buildCookEnvelope(COOK_STARTED, smoker, 'c')
+    );
+    expectValid(cookSchema, { ...smoker, smokerReady: { state: 'pending' } });
+    expect(cookSchema({ ...smoker, smokerReady: { state: 'reached' } })).toBe(false);
+    expect(cookSchema({ ...smoker, smokerTargets: [{ temperature: 225 }] })).toBe(false);
+    // Stored-only state is not part of the Cook.
+    expect(cookSchema({ ...smoker, smokerReadyStored: { seen: 'x' } })).toBe(false);
+    expect(cookSchema({ ...smoker, maxTemps: { grill: 300 } })).toBe(false);
+
+    const target = compile(schemaAt('UpdateSmokerTargetRequest'));
+    expectValid(target, { smokerTarget: 250 });
+    expect(target({ smokerTarget: -1 })).toBe(false);
+    expect(target({})).toBe(false);
+    const range = compile(schemaAt('UpdateSmokerRangeRequest'));
+    expectValid(range, { smokerRange: 15 });
+    expect(range({ smokerRange: 201 })).toBe(false);
+    expect(range({ smokerRange: 15, smokerTarget: 250 })).toBe(false);
+  });
+
   it('the smoker target is described as a target, not a setpoint', () => {
     for (const name of ['TargetTemperatures', 'StartCookRequest', 'Milestone']) {
       expect(JSON.stringify(schemaAt(name))).not.toMatch(/setpoint/i);

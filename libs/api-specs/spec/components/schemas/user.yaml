@@ -78,6 +78,15 @@ UserPreferences:
             type: number
           meat:
             type: number
+    defaultSmokerRange:
+      type: number
+      format: double
+      minimum: 0
+      maximum: 200
+      description: |
+        The Owner's default Smoker Range, ± degrees F, above 0 and at most
+        200 (#295). A Cook starts with it; absent means 25. PUT /users/me
+        refuses any other value with 400 VALIDATION_ERROR.
     privacy:
       type: object
       required: [shareData, publicProfile, allowAnalytics]

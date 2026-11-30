@@ -53,7 +53,7 @@ security:
 
 tags:
   - name: cooks
-    description: Start, stop, read and list the caller's cooks, and change a running cook's targets.
+    description: Start, stop, read and list the caller's cooks, and change a running cook's targets, Smoker Target and Smoker Range.
   - name: temperatures
     description: The latest and historical readings of the caller's devices.
   - name: devices
@@ -78,6 +78,10 @@ paths:
     $ref: './paths/cooks.yaml#/cook-stop'
   /cooks/{cookId}/targets:
     $ref: './paths/cooks.yaml#/cook-targets'
+  /cooks/{cookId}/smoker-target:
+    $ref: './paths/cooks.yaml#/cook-smoker-target'
+  /cooks/{cookId}/smoker-range:
+    $ref: './paths/cooks.yaml#/cook-smoker-range'
   /cooks/{cookId}/milestones/{milestoneId}/acknowledge:
     $ref: './paths/cooks.yaml#/milestone-acknowledge'
   /negotiate:
@@ -200,12 +204,20 @@ components:
       $ref: './components/schemas/cook.yaml#/MilestoneInput'
     CutInput:
       $ref: './components/schemas/cook.yaml#/CutInput'
+    SmokerTargetChange:
+      $ref: './components/schemas/cook.yaml#/SmokerTargetChange'
+    SmokerReady:
+      $ref: './components/schemas/cook.yaml#/SmokerReady'
     Cook:
       $ref: './components/schemas/cook.yaml#/Cook'
     StartCookRequest:
       $ref: './components/schemas/cook.yaml#/StartCookRequest'
     UpdateCookTargetsRequest:
       $ref: './components/schemas/cook.yaml#/UpdateCookTargetsRequest'
+    UpdateSmokerTargetRequest:
+      $ref: './components/schemas/cook.yaml#/UpdateSmokerTargetRequest'
+    UpdateSmokerRangeRequest:
+      $ref: './components/schemas/cook.yaml#/UpdateSmokerRangeRequest'
     CookListResponse:
       $ref: './components/schemas/cook.yaml#/CookListResponse'
     CookChartProbeLine:
