@@ -517,8 +517,14 @@ final class MeatGeekUITests: XCTestCase {
         let stoppedChart = app.descendants(matching: .any)[ID.chart]
         scrollDownUntilExists(app, stoppedChart, "the chart")
         // All of it, below the navigation bar, for the screenshot.
+        var swipes = 0
         while stoppedChart.frame.minY < app.navigationBars.firstMatch.frame.maxY {
+            guard swipes < Self.maxSwipes else {
+                XCTFail("the chart still under the navigation bar after \(Self.maxSwipes) swipes")
+                return
+            }
             app.swipeDown()
+            swipes += 1
         }
         waitUntilChart(
             app, "value == 'Smoker, Food 1; 2 points; latest Smoker 227.5 °F, Food 1 152.5 °F'", "the reloaded chart"
