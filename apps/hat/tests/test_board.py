@@ -222,7 +222,7 @@ class BoardTest(unittest.TestCase):
     def test_a_keepout_with_a_vent_sits_over_the_soc(self):
         keepouts = [z for z in children(self.board.tree, "zone") if child(z, "keepout")]
         self.assertTrue(keepouts, "no rule area")
-        k = keepouts[0]
+        k = next(z for z in keepouts if not (value(z, "name") or "").startswith("Standoff"))
         rules = {r[0]: r[1] for r in child(k, "keepout")[1:]}
         self.assertEqual(rules.get("footprints"), "not_allowed")
         self.assertEqual(rules.get("tracks"), "not_allowed")
@@ -262,6 +262,264 @@ class BoardTest(unittest.TestCase):
 
 def _glob(pattern, name):
     return fnmatch.fnmatchcase(name, pattern)
+
+
+# The Port table in the README: jack, divider, series, filter cap, TVS.
+PORT_PARTS = {
+    "J2": ("R1", "R2", "C5", "D1"),
+    "J3": ("R3", "R4", "C6", "D2"),
+    "J4": ("R5", "R6", "C7", "D3"),
+    "J5": ("R7", "R8", "C8", "D4"),
+    "J6": ("R9", "R10", "C9", "D5"),
+}
+HOLE_RADIUS = 2.7 / 2
+STANDOFF_CLEARANCE = 3.0  # copper and parts kept this far from each M2.5 hole's edge (#388)
+SOC_KEEPOUT = (17.0, 23.0, 35.0, 41.0)
+# Fixed by #387, not by placement: the header mates with the Pi, the jacks sit on the edge.
+MECHANICAL = {"J1", "J2", "J3", "J4", "J5", "J6"}
+
+
+def _overlap(a, b):
+    return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+
+
+def _gap(a, b):
+    """The distance between two boxes, 0 when they touch or overlap."""
+    dx = max(b[0] - a[2], a[0] - b[2], 0.0)
+    dy = max(b[1] - a[3], a[1] - b[3], 0.0)
+    return math.hypot(dx, dy)
+
+
+def _box_to_point(box, x, y):
+    dx = max(box[0] - x, 0.0, x - box[2])
+    dy = max(box[1] - y, 0.0, y - box[3])
+    return math.hypot(dx, dy)
+
+
+class PlacementTest(unittest.TestCase):
+    """The placement rules of #388: every part is on the board where the spec puts it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.board = Board(BOARD)
+        cls.boxes = BoardTest()
+        cls.boxes.board = cls.board
+        cls.fps = {ref: fp for ref, fp in cls.board.footprints.items() if not ref.startswith("H")}
+
+    def box(self, ref):
+        return self.boxes.courtyard(self.board.footprints[ref])
+
+    def test_every_surface_mount_part_is_on_the_top_side(self):
+        for ref, fp in self.fps.items():
+            pads = children(fp, "pad")
+            if pads and all(p[2] == "smd" for p in pads):
+                with self.subTest(ref=ref):
+                    self.assertEqual(value(fp, "layer"), "F.Cu", "JLCPCB assembles the top only")
+
+    def test_every_part_sits_inside_the_outline(self):
+        for ref in self.fps.keys() - MECHANICAL:
+            x0, y0, x1, y1 = self.box(ref)
+            with self.subTest(ref=ref):
+                self.assertTrue(-0.3 <= x0 and x1 <= W + 0.3 and -0.3 <= y0 and y1 <= H + 0.3,
+                                f"courtyard {x0:.1f},{y0:.1f} .. {x1:.1f},{y1:.1f}")
+
+    def test_no_part_sits_in_the_vent(self):
+        for ref in self.fps:
+            with self.subTest(ref=ref):
+                self.assertFalse(_overlap(self.box(ref), SOC_KEEPOUT))
+
+    def test_no_two_parts_overlap(self):
+        refs = sorted(self.fps.keys() - {"J1"})  # J1's courtyard is on the underside
+        for i, a in enumerate(refs):
+            for b in refs[i + 1:]:
+                with self.subTest(a=a, b=b):
+                    self.assertFalse(_overlap(self.box(a), self.box(b)))
+
+    def test_parts_tracks_and_vias_keep_3mm_from_each_mounting_hole(self):
+        keep = HOLE_RADIUS + STANDOFF_CLEARANCE
+        for hx, hy in PI_HOLES:
+            for ref in self.fps.keys() - MECHANICAL:
+                with self.subTest(hole=(hx, hy), ref=ref):
+                    self.assertGreaterEqual(_box_to_point(self.box(ref), hx, hy), keep)
+            # J1's end pins, fixed by the Pi, sit 5 mm from H1 and H2: a track may leave them
+            j1 = self.board.pads(self.board.footprints["J1"])
+            ends = [j1[p][:2] for p in ("1", "2", "39", "40")]
+            for seg in children(self.board.tree, "segment"):
+                (sx, sy), (ex, ey) = _floats(seg, "start"), _floats(seg, "end")
+                sx, sy, ex, ey = sx - self.board.ox, sy - self.board.oy, ex - self.board.ox, ey - self.board.oy
+                if any(math.hypot(px - qx, py - qy) < 0.9 for px, py in ends for qx, qy in ((sx, sy), (ex, ey))):
+                    continue
+                half = float(value(seg, "width")) / 2
+                d = _segment_to_point(sx, sy, ex, ey, hx, hy)
+                self.assertGreaterEqual(d - half, keep, f"a track near the hole at {hx}, {hy}")
+            for via in children(self.board.tree, "via"):
+                vx, vy = _floats(via, "at")[:2]
+                r = float(value(via, "size")) / 2
+                d = math.hypot(vx - self.board.ox - hx, vy - self.board.oy - hy)
+                self.assertGreaterEqual(d - r, keep, f"a via near the hole at {hx}, {hy}")
+
+    def test_each_ports_parts_sit_behind_its_own_jack_between_it_and_u1(self):
+        u1_y = self.board.at(self.board.footprints["U1"])[1]
+        jacks_top = min(self.box(j)[1] for j in PORT_PARTS)
+        for jack, parts in PORT_PARTS.items():
+            tip_x = self.board.pads(self.board.footprints[jack])["T"][0]
+            # FOOD 1 and FOOD 2 sit behind the vent, so their parts go just beside it
+            for ref in parts:
+                x, y, _ = self.board.at(self.board.footprints[ref])
+                with self.subTest(jack=jack, ref=ref):
+                    self.assertTrue(u1_y < y < jacks_top, f"{ref} at y {y:.1f}")
+                    self.assertLess(abs(x - tip_x), 8.0, f"{ref} is {abs(x - tip_x):.1f} mm from its jack")
+
+    def test_u1_is_clear_of_the_vent_with_its_supply_parts_beside_it(self):
+        u1 = self.box("U1")
+        for ref in ("C1", "C2", "C3", "C4", "FB1"):
+            with self.subTest(ref=ref):
+                self.assertLessEqual(_gap(u1, self.box(ref)), 3.0)
+
+    def test_r13_sits_next_to_the_status_led(self):
+        self.assertLessEqual(_gap(self.box("R13"), self.box("D6")), 3.0)
+
+    def test_display_and_spare_headers_sit_by_a_board_edge(self):
+        for ref in ("J7", "J8", "J9", "JP1"):
+            x0, y0, x1, y1 = self.box(ref)
+            with self.subTest(ref=ref):
+                self.assertLessEqual(min(x0, y0, W - x1, H - y1), 3.0)
+
+    def test_display_parts_sit_away_from_the_port_parts(self):
+        ports = [r for parts in PORT_PARTS.values() for r in parts]
+        for ref in ("Q1", "Q2", "R11", "R12", "J8", "JP1"):
+            for port in ports:
+                with self.subTest(ref=ref, port=port):
+                    self.assertGreaterEqual(_gap(self.box(ref), self.box(port)), 5.0)
+
+    def test_the_eeprom_parts_sit_near_id_sd_and_id_sc(self):
+        pads = self.board.pads(self.board.footprints["J1"])
+        x = (pads["27"][0] + pads["28"][0]) / 2
+        y = (pads["27"][1] + pads["28"][1]) / 2
+        for ref in ("U2", "R14", "R15", "R16", "C10"):
+            with self.subTest(ref=ref):
+                self.assertLessEqual(_box_to_point(self.box(ref), x, y), 15.0)
+
+    def test_jp1_sits_on_the_left_edge_with_its_5v_pin_by_j1s_5v_pins(self):
+        jp1 = self.board.pads(self.board.footprints["JP1"])
+        j1 = self.board.pads(self.board.footprints["J1"])
+        self.assertLessEqual(self.box("JP1")[0], 3.0, "on the left edge")
+        d = min(math.hypot(jp1["1"][0] - j1[p][0], jp1["1"][1] - j1[p][1]) for p in ("2", "4"))
+        self.assertLessEqual(d, 8.0, "+5V runs a short way from J1 pin 2 or 4 to JP1 pin 1")
+
+    def test_gnd_stitching_vias_join_the_pours_along_each_edge_and_across_the_board(self):
+        vias = [(x - self.board.ox, y - self.board.oy) for v in children(self.board.tree, "via")
+                if value(v, "net") == "GND"
+                for x, y in [_floats(v, "at")[:2]]]
+        # the jacks' pads fill the bottom edge, so its row may sit up to 4.5 mm in
+        for name, near in (("top", lambda x, y: y < 2), ("bottom", lambda x, y: y > H - 4.5),
+                           ("left", lambda x, y: x < 2), ("right", lambda x, y: x > W - 2)):
+            with self.subTest(edge=name):
+                self.assertGreaterEqual(sum(near(x, y) for x, y in vias), 3, f"GND vias along the {name} edge")
+        inner = [(x, y) for x, y in vias if 2 <= x <= W - 2 and 2 <= y <= H - 2]
+        self.assertGreaterEqual(len(inner), 10, "GND vias across the board")
+        for x, y in vias:
+            with self.subTest(via=(round(x, 1), round(y, 1))):
+                self.assertFalse(_overlap((x, y, x, y), SOC_KEEPOUT), "a via in the vent")
+
+    def test_routed_with_ground_poured_on_both_sides(self):
+        self.assertTrue(children(self.board.tree, "segment"), "no tracks")
+        layers = set()
+        for z in children(self.board.tree, "zone"):
+            if value(z, "net_name") == "GND" or value(z, "net") == "GND":
+                layer = child(z, "layer") or child(z, "layers")
+                layers.update(layer[1:])
+                self.assertTrue(children(z, "filled_polygon"), "a GND zone is not filled")
+        self.assertTrue({"F.Cu", "B.Cu"} <= layers, f"GND zones on {sorted(layers)}")
+
+
+def _segment_to_point(ax, ay, bx, by, px, py):
+    dx, dy = bx - ax, by - ay
+    t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(ax + t * dx - px, ay + t * dy - py)
+
+
+def _text_box(text, x, y, node):
+    """A box at least as large as KiCad's stroke-font text: about one text height per character."""
+    font = child(child(node, "effects") or [], "font") or []
+    h, w = (_floats(font, "size") or [1.0, 1.0])[:2]
+    width = len(text) * w + (_floats(font, "thickness") or [0.15])[0]
+    justify = child(child(node, "effects") or [], "justify") or []
+    x0 = x if "left" in justify else x - width if "right" in justify else x - width / 2
+    angle = (_floats(node, "at")[2:] or [0.0])[0]
+    if round(angle) % 180 == 90:  # turned on its side: reads up or down the board
+        return (x - 0.6 * h, y - width / 2, x + 0.6 * h, y + width / 2)
+    return (x0, y - 0.6 * h, x0 + width, y + 0.6 * h)
+
+
+# Every header's pins named on the silkscreen (#388): JP1's ends by the supply they pick.
+PIN_LEGENDS = {
+    "J8": {"1": "GND", "2": "VCC", "3": "SDA", "4": "SCL"},
+    "J9": {"1": "VCC", "2": "GND", "3": "DIN", "4": "CLK", "5": "CS", "6": "DC", "7": "RST", "8": "BUSY"},
+    "J7": {"1": "CH5", "2": "CH6", "3": "CH7", "4": "3V3", "5": "GND"},
+    "JP1": {"1": "5V", "3": "3V3"},
+}
+
+
+class SilkscreenTest(unittest.TestCase):
+    """The labels a person needs to build and set up the HAT are readable and on the board (#388)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.board = Board(BOARD)
+        cls.texts = []  # (text, box) of every board text and printed reference on F.SilkS
+        for t in children(cls.board.tree, "gr_text"):
+            if value(t, "layer") == "F.SilkS":
+                x, y = _floats(t, "at")[:2]
+                cls.texts.append((t[1], _text_box(t[1], x - cls.board.ox, y - cls.board.oy, t)))
+        for ref, fp in cls.board.footprints.items():
+            for prop in children(fp, "property"):
+                if prop[1] != "Reference" or value(prop, "layer") != "F.SilkS" or value(prop, "hide") == "yes":
+                    continue
+                fx, fy, rot = cls.board.at(fp)
+                a = math.radians(rot)
+                px, py = _floats(prop, "at")[:2]
+                x, y = fx + px * math.cos(a) + py * math.sin(a), fy - px * math.sin(a) + py * math.cos(a)
+                cls.texts.append((ref, _text_box(ref, x, y, prop)))
+        cls.pads = []  # boxes of every pad on the top side: SMD on F.Cu and every through-hole pad
+        for fp in cls.board.footprints.values():
+            for (num, (x, y, _)), pad in zip(cls.board.pads(fp).items(), children(fp, "pad")):
+                if pad[2] == "smd" and value(fp, "layer") != "F.Cu":
+                    continue
+                r = max(_floats(pad, "size")[:2]) / 2
+                cls.pads.append((x - r, y - r, x + r, y + r))
+
+    def test_each_port_label_overlaps_no_other_text_or_pad(self):
+        for label in PORTS:
+            boxes = [b for t, b in self.texts if t == label]
+            self.assertEqual(len(boxes), 1, label)
+            with self.subTest(label=label):
+                others = [(t, b) for t, b in self.texts if t != label]
+                hits = [t for t, b in others if _overlap(boxes[0], b)]
+                self.assertEqual(hits, [], f"{label} overlaps these texts")
+                self.assertFalse(any(_overlap(boxes[0], p) for p in self.pads), f"{label} overlaps a pad")
+
+    def test_every_header_pin_is_named_beside_it(self):
+        for ref, names in PIN_LEGENDS.items():
+            pads = self.board.pads(self.board.footprints[ref])
+            for pin, name in names.items():
+                x, y, _ = pads[pin]
+                with self.subTest(ref=ref, pin=pin):
+                    near = [b for t, b in self.texts if t == name and _box_to_point(b, x, y) < 3.0]
+                    self.assertTrue(near, f"no {name!r} beside {ref} pin {pin}")
+                    # nearer its own pin than any other pin of the header
+                    d = _box_to_point(near[0], x, y)
+                    for other, (ox, oy, _) in pads.items():
+                        if other != pin:
+                            self.assertLess(d, _box_to_point(near[0], ox, oy))
+
+    def test_every_silkscreen_text_sits_on_the_board(self):
+        for text, (x0, y0, x1, y1) in self.texts:
+            if text.startswith("H"):  # the mounting holes' references, inside their holes' rings
+                continue
+            with self.subTest(text=text):
+                self.assertTrue(0 <= x0 and x1 <= W and 0 <= y0 and y1 <= H,
+                                f"{x0:.1f},{y0:.1f} .. {x1:.1f},{y1:.1f}")
 
 
 @unittest.skipUnless(NETLIST.exists(), f"{NETLIST} not exported; run ./check.sh")

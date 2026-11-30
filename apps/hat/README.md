@@ -5,11 +5,12 @@ A printed board that plugs onto a Raspberry Pi 4's 40-pin header and replaces th
 
 The schematic is complete (#385, #386): the Pi 4 header, the MCP3008 and its analog 3.3V rail, the five
 **Ports**, the spare ADC header, the I2C and e-ink display headers, the button, the status LED and the
-unpopulated HAT ID EEPROM, from schematic code to a checked netlist and a JLCPCB BOM. The board (#387) is
-a starting point: the outline, holes, Pi header, jacks, button, LED, vent and design rules are done
-and pass KiCad's design rule check, every
-other part waits beside the board, and placing and routing them is a hand task in the KiCad GUI
-([Route it](#route-it)). `fab.sh` turns the finished board into JLCPCB's order files.
+unpopulated HAT ID EEPROM, from schematic code to a checked netlist and a JLCPCB BOM. The board (#387)
+fixes the outline, holes, Pi header, jacks, button, LED, vent and design rules; `place.py` places every
+other part and Freerouting routes it (#388, [Route it](#route-it)). `fab.sh` turns the routed board into
+JLCPCB's order files.
+
+![The board from above](images/board-top.png)
 
 Like `apps/ios`, this is not an Nx project, and CI does not run it yet.
 
@@ -23,10 +24,13 @@ Like `apps/ios`, this is not an Nx project, and CI does not run it yet.
 | `generate.py` | Writes `kicad/` from `hat/circuit.py` |
 | `layout.py` | Wrote the starting board, `kicad/meatgeek-hat.kicad_pcb`, and the board rules in `kicad/meatgeek-hat.kicad_pro`. Run once; it refuses to overwrite the board without `--force` |
 | `hat/cpl.py` | Converts KiCad's placement CSV into JLCPCB's CPL columns and narrows the BOM to the parts it places |
+| `place.py` | Places every part `layout.py` left beside the board, and rings each M2.5 hole with a no-copper rule area |
+| `route.py`, `route.sh` | Place and route: `place.py`, Freerouting, then GND pours and the design rule check ([Route it](#route-it)) |
+| `render.sh` | Draws `images/`: top and bottom 3D renders and a plot of both copper layers |
 | `fab.sh` | The fab command (below) |
 | `kicad/` | The generated KiCad project. Opens in KiCad 9 or later. Do not edit the schematic by hand |
 | `tests/test_netlist.py` | Parses the netlist KiCad exports and asserts every connection in the spec |
-| `tests/test_board.py` | Asserts the board's outline, holes, header, jacks and labels, vent and keep-out, rules and net classes, and that every schematic part is on it with its nets. Still holds after placing and routing |
+| `tests/test_board.py` | Asserts the board's outline, holes, header, jacks and labels, vent and keep-out, rules and net classes, that every schematic part is on it with its nets, and #388's placement rules (top side, Port blocks, 3 mm around the holes, headers by an edge) and the GND pours |
 | `tests/test_cpl.py` | Asserts the CPL columns and the narrowed BOM |
 | `bom/meatgeek-hat-bom.csv` | The JLCPCB BOM, exported from the schematic by `kicad-cli` |
 | `check.sh` | The one command (below) |
@@ -48,8 +52,8 @@ change to `hat/circuit.py`. To run only the tests against an existing netlist:
 
 ## The board
 
-`kicad/meatgeek-hat.kicad_pcb` is edited by hand from here on; nothing regenerates it. `layout.py` wrote it
-from the exported netlist with KiCad's Python (`pcbnew`):
+`layout.py` wrote the starting board, `kicad/meatgeek-hat.kicad_pcb`, from the exported netlist with
+KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it)):
 
 - Outline 65 × 56.5 mm; board origin for fab files at its bottom-left corner.
 - H1–H4: M2.5 holes at 3.5 mm from each corner (the Pi 4's 58 × 49 mm pattern), board-only parts.
@@ -71,33 +75,54 @@ from the exported netlist with KiCad's Python (`pcbnew`):
   0.3 mm holes, 0.3 mm copper to edge. Net classes: **Power** (`GND`, `+3V3`, `+5V`, `DISP_VCC`; 0.5 mm
   tracks) and **Analog** (`+3V3A`, each Port's `*_NODE` and `*_ADC`, `ADC_CH5`–`ADC_CH7`; 0.3 mm tracks,
   0.3 mm clearance). Everything else is **Default** (0.25 mm).
-- Every other part from the schematic is beside the board, right of it, sorted by reference, with its
-  connections shown as unrouted lines (the ratsnest). The DNP EEPROM parts are there too; they get no
-  placement line in the CPL and no BOM line.
-
-KiCad's design rule check on the board as committed reports no errors besides the unrouted
-connections, so `ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the order files now.
+- `place.py` places every other part (#388), all surface-mount parts on the top side:
+  - Each **Port**'s TVS diode, divider, series resistor and filter cap in a 2 × 2 block just behind its
+    jack, above the jack's label and below U1. The block's own references are not printed, so the label
+    (SMOKER, FOOD 1–4) overlaps no text or pad. FOOD 1 and FOOD 2's jacks sit right behind the vent, so
+    their blocks sit beside it: FOOD 1's left of it next to SMOKER's, FOOD 2's right of it.
+  - U1 right of the vent, turned so CH0–CH7 face the Port blocks and the SPI pins face J1; C3 and C4 on
+    its VDD and VREF pins, FB1, C1 and C2 (the `+3V3A` filter) beside it.
+  - The display parts by J1's I2C pins in the top-left corner: Q1, Q2, R11, R12. JP1 (the display's
+    supply) on the left edge just below J1's 5V pins (2, 4), its pin 1 (`+5V`) nearest them. J8 (I2C) on
+    the left edge below the LED. J9 (e-ink) and J7 (spare ADC) on the right-hand edge.
+  - Silkscreen legends name every header pin: J8 **GND VCC SDA SCL**, J9 **VCC GND DIN CLK CS DC RST
+    BUSY**, J7 **CH5 CH6 CH7 3V3 GND**, and JP1's ends **5V** (pin 1) and **3V3** (pin 3). Every legend
+    and reference sits on the board, and KiCad's silkscreen checks report none of them.
+  - R13 beside D6; the DNP EEPROM parts (U2, R14–R16, C10) by J1's ID pins (27, 28).
+  - A rule area around each M2.5 hole: no tracks, vias or pour within 3 mm of the hole's edge. J1's end
+    pins (1, 2 by H1; 39, 40 by H2) sit inside that ring, where the Pi puts them, so the ring stops short of
+    them.
+- Freerouting routes every net. `route.py` then adds GND stitching vias (a row along each edge and a
+  grid across the board every 6 mm, no two closer than 5 mm, wherever one clears other copper, the
+  assembled parts and the rule areas), pours GND over the whole board on both `F.Cu` and `B.Cu`, and joins any copper still left
+  apart (a connection Freerouting left, or GND cut off between J1's pins) with tracks it finds on a
+  0.1 mm grid. The design rule check reports 0 errors and 0 unconnected items.
 
 ### Route it
 
-For someone new to KiCad. Open `apps/hat/kicad/meatgeek-hat.kicad_pro` in KiCad 9 or later, then the
-PCB Editor.
+The board is placed and routed by script, not by hand; KiCad's editor is needed only when parts are
+added or removed. To redo it, for example after a change to `hat/circuit.py`:
 
-Already done: the board shape, the holes, the Pi header, the jacks, the button and LED, the vent, the
-design rules, the net classes, and every part loaded with its connections.
+1. `apps/hat/check.sh`: regenerates the schematic and exports the netlist.
+2. Only if parts were added or removed: bring the board up to date with the schematic in KiCad
+   (PCB Editor, Tools > Update PCB from Schematic), save, and give each new part a line in `place.py`'s
+   `PLACEMENT`. `place.py` stops and names any part left without one.
+3. `apps/hat/route.sh`. It runs `place.py`, which removes every track and GND zone and places the parts;
+   exports the board to Specctra DSN; routes it with Freerouting 2.1.0 (headless, pinned with its
+   SHA-256, downloaded to `build/` on first use; it runs its full 999 passes, about 10 minutes); imports
+   the session with `pcbnew`; adds the stitching vias; pours and fills GND on both copper layers; joins
+   what is left apart; and runs the design rule check, failing on any error or unrouted connection.
+   Needs Java 21 or later and KiCad's Python, of the KiCad version that last saved the board (10 today).
+4. `apps/hat/render.sh` redraws `images/`. Look at them, then run `apps/hat/check.sh` and
+   `apps/hat/fab.sh`, and commit the board and the images.
 
-Left to do:
+Freerouting routes on several threads, so two runs may route the same board differently. If the check
+still finds an unrouted connection (`route.py` prints `left unjoined`), run it again, or move the parts
+near it in `place.py`.
 
-1. Place the parts waiting right of the board: select one and press `M` to move it, `R` to rotate it.
-   Keep each **Port**'s parts (Rn, Rn+1, Cn, Dn, see the Port table) near its jack and the MCP3008,
-   C1–C4 and FB1 near U1. Nothing may go inside the vent's rule area (the hatched rectangle). The thin
-   lines from pad to pad show what connects to what.
-2. Route: press `X` and click from pad to pad. Use the front (`F.Cu`) for most tracks and switch to the
-   back (`B.Cu`) with `V`, which drops a via. Track widths come from the net classes on their own.
-3. Pour ground: draw a zone (`Ctrl+Shift+Z`) over the whole board on `B.Cu` on net `GND`, then press `B`
-   to fill it. Keep it clear of the analog tracks where you can.
-4. Inspect > Design Rules Checker > Run DRC. Done when it reports no errors and 0 unconnected items.
-5. Run `apps/hat/fab.sh` and upload its files to JLCPCB (below).
+![Top](images/board-top.png) ![Bottom](images/board-bottom.png)
+
+![Copper: front red, back blue](images/board-copper.png)
 
 ## Fab files
 
@@ -125,9 +150,10 @@ Python 3.10 or later (standard library only) and KiCad 9 or later, which provide
 - macOS: `brew install --cask kicad` (puts `kicad-cli` on the PATH). The tracer was checked with
   KiCad 10.0.8, the version Homebrew ships; the generated files use KiCad 9's format.
 - Ubuntu: `sudo add-apt-repository ppa:kicad/kicad-9.0-releases && sudo apt install kicad`.
-- `layout.py` needs KiCad's Python and its `pcbnew` module: on macOS
+- `layout.py`, `place.py` and `route.py` need KiCad's Python and its `pcbnew` module: on macOS
   `/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3`, on
-  Ubuntu the system `python3`. Nothing else here does.
+  Ubuntu the system `python3`. Nothing else here does. `route.sh` also needs Java 21 or later
+  (`brew install --cask temurin`) for Freerouting.
 - Elsewhere, point `KICAD_CLI` at the binary: `KICAD_CLI=/path/to/kicad-cli apps/hat/check.sh`.
 
 The ERC needs no KiCad libraries: every symbol is defined in `hat/circuit.py`. Footprints name the
