@@ -407,8 +407,8 @@ final class MeatGeekUITests: XCTestCase {
         screenshot(app, "6-live-panel-stale")
 
         // Below the live panel and the chart: the cook's fields.
-        let target = app.staticTexts["Food 1 target, 203 °F"]
-        scrollUntilExists(app, target, "the probe 1 target")
+        let target = app.staticTexts["Smoker target, 230 °F"]
+        scrollUntilExists(app, target, "the Smoker Target in the cook's fields")
         screenshot(app, "3-active-cook-detail")
 
         // Back on the device list, the device is cooking it.
