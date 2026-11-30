@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "meatgeek_hat")(type "KiCad")(uri "${KIPRJMOD}/meatgeek_hat.kicad_sym")(options "")(descr "MeatGeek HAT symbols, generated"))
+)
