@@ -441,7 +441,7 @@ requests
 | take 5
 ```
 
-Each row carries `device.id`, `correlation.id`, `cook.id` (when the reading has one) and `processing.path=realtime` in `customDimensions`. When the message had a `traceparent`, `operation_Id` is its TraceId. About half the readings appear (50% sampling by TraceId).
+Each row carries `device.id`, `correlation.id`, `cook.id` (`none` when the reading has no cook) and `processing.path=realtime` in `customDimensions`. When the message had a `traceparent`, `operation_Id` is its TraceId. About half the readings appear (50% sampling by TraceId).
 
 ### **End-to-End Trace Analysis**
 

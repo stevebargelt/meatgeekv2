@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import type { InvocationContext } from '@azure/functions';
 import {
   AI_OPERATION_NAME,
@@ -721,6 +722,16 @@ describe('broadcastTemperatureHandler', () => {
       await run;
 
       expect(trace.getSpanContext(captured.spans[0].parent!)?.traceId).toBe(TRACE_ID);
+    });
+
+    it('tests the exporter the Azure Monitor distro ships, not a stale root copy (#419)', () => {
+      // The next test imports the root devDependency. If the distro ever
+      // resolves a different (nested) exporter, that test would pin a mapping
+      // production no longer uses: align the root pin with the distro's.
+      const distroDir = path.dirname(require.resolve('@azure/monitor-opentelemetry'));
+      expect(require.resolve('@azure/monitor-opentelemetry-exporter', { paths: [distroDir] })).toBe(
+        require.resolve('@azure/monitor-opentelemetry-exporter')
+      );
     });
 
     it("names the span's App Insights request row, as the real exporter maps it (#419)", async () => {
