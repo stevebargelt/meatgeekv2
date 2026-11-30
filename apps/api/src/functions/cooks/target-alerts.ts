@@ -1,23 +1,22 @@
-import type {
-  DeviceConfiguration,
-  TargetsAlerted,
-  TemperatureChannel,
-} from '@meatgeekv2/api-interfaces';
+import type { DeviceConfiguration, TargetsAlerted } from '@meatgeekv2/api-interfaces';
 import { ValueType, type Meter } from '@opentelemetry/api';
 
 import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
+import { milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
 
 /**
  * #244 — the alert a reached target sends to each of the cook owner's phones
  * (spec #237, "The alert").
  *
- * WHEN. A channel is due when the cook says it is reached (`targetsReached`)
- * and its `reachedAt` is not the one recorded in `targetsAlerted`. Each reach
- * is its own alert: a probe that re-arms and is reached again has a new
- * `reachedAt` and is due again; the smoker never re-arms by falling, so it
- * alerts once per target.
+ * WHEN. Two kinds of alert are due (#355). The smoker, when the cook says it
+ * has reached its target (`targetsReached.grill`) and that `reachedAt` is not
+ * the one in `targetsAlerted.grill`: it never re-arms by falling, so it alerts
+ * once per target. A Milestone, keyed by its id, when it is reached and its
+ * `reachedAt` is not the one in `milestonesAlerted`: each reach is its own
+ * alert, so a Milestone made pending by an edit and reached again is due
+ * again. An acknowledged Milestone is never due.
  *
  * RECORDED ONLY ON AN ANSWER. A channel is recorded as alerted only when
  * every phone's push got a final answer from Apple: accepted (200), the token
@@ -31,9 +30,10 @@ import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository
  * A user with no phones has nothing to send, and the channel is recorded so a
  * phone registered later is not sent an old alert.
  *
- * TEXT. Title "Food 1 reached 203 °F" or "Smoker reached 225 °F", in the
- * device's unit, converted from °F as the app's live panel converts it. Body:
- * the cook's name. When the push is sent more than
+ * TEXT. Title "Brisket reached 165 °F" (the Cut) or "Smoker reached 225 °F",
+ * in the device's unit, converted from °F as the app's live panel converts
+ * it. Body: the cook's name, and for a Milestone its action label:
+ * "Sunday brisket: Wrap". When the push is sent more than
  * {@link LATE_READING_MS} after the reach (a late reading, buffered while the
  * device was offline), the title ends with how long ago: "… 40 minutes ago".
  * A duration, never a clock time: the server has no trustworthy time zone.
@@ -59,22 +59,6 @@ export const LATE_READING_MS = 2 * 60 * 1000;
 
 /** The time from a reach to Apple accepting its alert. Source-fixed name. */
 export const ALERT_ACCEPT_LAG_METRIC = 'meatgeek.alert.accept_lag_ms';
-
-const CHANNEL_NAMES: Readonly<Record<TemperatureChannel, string>> = {
-  grill: 'Smoker',
-  probe1: 'Food 1',
-  probe2: 'Food 2',
-  probe3: 'Food 3',
-  probe4: 'Food 4',
-};
-
-const CHANNEL_ORDER: readonly TemperatureChannel[] = [
-  'grill',
-  'probe1',
-  'probe2',
-  'probe3',
-  'probe4',
-];
 
 /**
  * A °F value in the device's unit, as the live panel shows it
@@ -114,7 +98,7 @@ export interface AlertText {
 }
 
 export function alertText(input: {
-  readonly channel: TemperatureChannel;
+  readonly alert: DueAlert;
   readonly targetF: number;
   readonly unit: TemperatureUnit;
   readonly cookName: string;
@@ -125,8 +109,9 @@ export function alertText(input: {
   const age = input.now.getTime() - Date.parse(input.reachedAt);
   const late = age > LATE_READING_MS ? ` ${agoText(age)}` : '';
   return {
-    title: `${CHANNEL_NAMES[input.channel]} reached ${temperature}${late}`,
-    body: input.cookName,
+    title: `${input.alert.kind === 'smoker' ? 'Smoker' : input.alert.cutName} reached ${temperature}${late}`,
+    body:
+      input.alert.kind === 'smoker' ? input.cookName : `${input.cookName}: ${input.alert.action}`,
   };
 }
 
@@ -143,47 +128,83 @@ export function alertPayload(cookId: string, text: AlertText): Record<string, un
   };
 }
 
-/** A due channel: reached, with a `reachedAt` not yet alerted. */
-export interface DueAlert {
-  readonly channel: TemperatureChannel;
-  readonly reachedAt: string;
-  readonly targetF: number;
-}
+/** A due alert: the smoker's reach, or a Milestone's, not yet alerted. */
+export type DueAlert =
+  | {
+      readonly kind: 'smoker';
+      readonly reachedAt: string;
+      readonly targetF: number;
+    }
+  | {
+      readonly kind: 'milestone';
+      readonly milestoneId: string;
+      readonly cutName: string;
+      readonly action: string;
+      readonly reachedAt: string;
+      readonly targetF: number;
+    };
 
-/** The cook's channels that are reached and not yet alerted for that reach. */
+/** The cook's reaches not yet alerted: the smoker first, then the Milestones in Cut order. */
 export function dueAlerts(cook: StoredCookDocument): DueAlert[] {
   const due: DueAlert[] = [];
-  for (const channel of CHANNEL_ORDER) {
-    const reachedAt = cook.targetsReached?.[channel]?.reachedAt;
-    const targetF = cook.targetTemps?.[channel];
-    if (reachedAt === undefined || typeof targetF !== 'number') {
-      continue;
+  const smokerAt = cook.targetsReached?.grill?.reachedAt;
+  const smokerF = cook.targetTemps?.grill;
+  if (smokerAt !== undefined && typeof smokerF === 'number') {
+    if (cook.targetsAlerted?.grill !== smokerAt) {
+      due.push({ kind: 'smoker', reachedAt: smokerAt, targetF: smokerF });
     }
-    if (cook.targetsAlerted?.[channel] !== reachedAt) {
-      due.push({ channel, reachedAt, targetF });
+  }
+  const alerted = milestonesAlertedOf(cook);
+  for (const cut of milestoneStateOf(cook).cuts) {
+    for (const m of cut.milestones) {
+      if (m.state !== 'reached' || m.reachedAt === undefined) continue;
+      if (alerted[m.id] === m.reachedAt) continue;
+      due.push({
+        kind: 'milestone',
+        milestoneId: m.id,
+        cutName: cut.name,
+        action: m.action,
+        reachedAt: m.reachedAt,
+        targetF: m.temperature,
+      });
     }
   }
   return due;
 }
 
-/** `alerted` with `done` recorded, keeping only channels still reached at that time. */
+/**
+ * The alerted records with `done` recorded, keeping only reaches still
+ * current on `cook` (the smoker still reached, a Milestone reached or since
+ * acknowledged at that same time).
+ */
 export function recordAlerted(
   cook: StoredCookDocument,
   done: readonly DueAlert[]
-): TargetsAlerted | undefined {
-  const next: TargetsAlerted = {};
-  for (const channel of CHANNEL_ORDER) {
-    const reachedAt = cook.targetsReached?.[channel]?.reachedAt;
-    if (reachedAt === undefined) {
-      continue;
-    }
-    if (done.some(d => d.channel === channel && d.reachedAt === reachedAt)) {
-      next[channel] = reachedAt;
-    } else if (cook.targetsAlerted?.[channel] === reachedAt) {
-      next[channel] = reachedAt;
+): { targetsAlerted?: TargetsAlerted; milestonesAlerted?: Record<string, string> } {
+  const targetsAlerted: TargetsAlerted = {};
+  const smokerAt = cook.targetsReached?.grill?.reachedAt;
+  if (
+    smokerAt !== undefined &&
+    (done.some(d => d.kind === 'smoker' && d.reachedAt === smokerAt) ||
+      cook.targetsAlerted?.grill === smokerAt)
+  ) {
+    targetsAlerted.grill = smokerAt;
+  }
+  const before = milestonesAlertedOf(cook);
+  const milestonesAlerted: Record<string, string> = {};
+  for (const cut of milestoneStateOf(cook).cuts) {
+    for (const m of cut.milestones) {
+      if (m.reachedAt === undefined) continue;
+      const sent = done.some(
+        d => d.kind === 'milestone' && d.milestoneId === m.id && d.reachedAt === m.reachedAt
+      );
+      if (sent || before[m.id] === m.reachedAt) milestonesAlerted[m.id] = m.reachedAt;
     }
   }
-  return Object.keys(next).length > 0 ? next : undefined;
+  return {
+    targetsAlerted: Object.keys(targetsAlerted).length > 0 ? targetsAlerted : undefined,
+    milestonesAlerted: Object.keys(milestonesAlerted).length > 0 ? milestonesAlerted : undefined,
+  };
 }
 
 /** A token Apple will never deliver to again. */
@@ -227,7 +248,7 @@ export async function sendAlerts(
 
   for (const alert of due) {
     const text = alertText({
-      channel: alert.channel,
+      alert,
       targetF: alert.targetF,
       unit,
       cookName: cook.name,

@@ -1,5 +1,5 @@
 import type { InvocationContext } from '@azure/functions';
-import type { Cook, TargetTemperatures } from '@meatgeekv2/api-interfaces';
+import type { Cook, Cut, TargetTemperatures } from '@meatgeekv2/api-interfaces';
 import type { Meter } from '@opentelemetry/api';
 
 import { ApnsClient } from '../../shared/apns/apns-client';
@@ -207,6 +207,20 @@ export class Harness {
       startTime: at(0),
       targetTemps: { ...targetTemps },
     });
+  }
+
+  /** #355: a running cook whose Cuts are stored on it (no probe targets). */
+  startCookWithCuts(cuts: Cut[], targetTemps: TargetTemperatures = {}): void {
+    this.container.seed({
+      id: COOK,
+      userId: OWNER,
+      deviceId: DEVICE,
+      name: 'Brisket',
+      status: 'active',
+      startTime: at(0),
+      targetTemps: { ...targetTemps },
+      cuts,
+    } as never);
   }
 
   async registerPhone(token: string, userId = OWNER): Promise<void> {

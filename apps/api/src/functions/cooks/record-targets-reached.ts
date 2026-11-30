@@ -14,11 +14,7 @@ import {
   getPushTokensRepository,
   type PushTokensRepository,
 } from '../../shared/cosmos/push-tokens-repository';
-import {
-  readingsOfBatch,
-  resolveOwners,
-  type LiveReading,
-} from '../signalr/broadcast-temperature';
+import { readingsOfBatch, resolveOwners, type LiveReading } from '../signalr/broadcast-temperature';
 import {
   dueAlerts,
   recordAlerted,
@@ -27,11 +23,20 @@ import {
   type TemperatureUnit,
 } from './target-alerts';
 import { updateCookActivity } from './cook-activity';
-import { applyReadings, nonEmpty, type TargetState } from './target-rule';
+import { milestoneFields, milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
+import { applyMilestoneReadings } from './milestone-rule';
+import {
+  applySmokerTargetReadings,
+  nonEmpty,
+  smokerTargetStateOf,
+  withSmokerTarget,
+} from './smoker-reach-rule';
 
 /**
- * The target rule on the reading stream: records on each running cook which
- * channels have reached their target, and when (see ./target-rule.ts).
+ * The reached rules on the reading stream: records on each running cook
+ * whether the smoker has reached its target (./smoker-reach-rule.ts) and
+ * which of its Milestones have been reached (./milestone-rule.ts, on the Cuts
+ * of ./cook-milestones.ts), and when.
  *
  * WHERE IT RUNS. Its own Event Hub trigger on the temperature-data event hub,
  * on its own consumer group (`TARGETS_CONSUMER_GROUP`, "api-targets"), beside
@@ -46,8 +51,8 @@ import { applyReadings, nonEmpty, type TargetState } from './target-rule';
  * reading's device and running: a reading that arrives after its cook was
  * stopped changes nothing. An untagged reading is not attributed to any cook.
  *
- * ALERTS (#244). After the rule, each channel the cook says is reached and
- * whose reach has not been alerted is sent to every phone the cook's owner
+ * ALERTS (#244). After the rules, the smoker's reach and each reached
+ * Milestone whose reach has not been alerted is sent to every phone the cook's owner
  * registered (./target-alerts.ts), and recorded on the cook as alerted once
  * every phone's push has a final answer. Due alerts are worked out from the
  * stored cook, not from what this batch changed, so a reach whose alert did
@@ -257,9 +262,10 @@ async function alertCook(
     try {
       await repository.updateActiveCook(group.userId, group.cookId, current => {
         const next = recordAlerted(current, outcome.done);
-        return JSON.stringify(next) === JSON.stringify(current.targetsAlerted)
+        return JSON.stringify(next.targetsAlerted) === JSON.stringify(current.targetsAlerted) &&
+          JSON.stringify(next.milestonesAlerted) === JSON.stringify(current.milestonesAlerted)
           ? undefined
-          : { targetsAlerted: next };
+          : next;
       });
     } catch {
       // The alerts went out but are not recorded: the retry sends them again.
@@ -318,21 +324,30 @@ export async function recordTargetsReachedHandler(
           if (cook.deviceId !== group.deviceId) {
             return undefined;
           }
-          const before: TargetState = {
-            targetsReached: cook.targetsReached ?? {},
-            targetsPending: cook.targetsPending ?? {},
-            targetsSeen: cook.targetsSeen,
-          };
-          const after = applyReadings(before, cook.targetTemps, group.readings);
-          if (after === before) {
+          const smokerBefore = smokerTargetStateOf(cook);
+          const smokerAfter = applySmokerTargetReadings(
+            smokerBefore,
+            cook.targetTemps?.grill,
+            group.readings
+          );
+          const milestonesBefore = milestoneStateOf(cook);
+          const milestonesAfter = applyMilestoneReadings(milestonesBefore, group.readings);
+          // A cook stored before #355 has no Cuts yet: they are written with
+          // its first change.
+          if (smokerAfter === smokerBefore && milestonesAfter === milestonesBefore) {
             return undefined;
           }
-          // An empty map is stored as absent: a cook with nothing reached
-          // carries no `targetsReached` at all.
+          // The smoker's state is under `grill`; the probes' moved to the
+          // Milestones. An empty map is stored as absent.
+          const smoker = withSmokerTarget({}, smokerAfter);
+          const fields = milestoneFields(milestonesAfter, smoker.targetsReached);
           return {
-            targetsReached: nonEmpty(after.targetsReached),
-            targetsPending: nonEmpty(after.targetsPending),
-            targetsSeen: nonEmpty(after.targetsSeen),
+            ...fields,
+            ...(cook.cuts === undefined
+              ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) }
+              : {}),
+            targetsPending: nonEmpty(smoker.targetsPending),
+            targetsSeen: nonEmpty(smoker.targetsSeen),
           };
         });
         // A cook on another device, or not running, sends nothing.
@@ -352,7 +367,8 @@ export async function recordTargetsReachedHandler(
   );
 
   const count = (outcome: string) => outcomes.filter(o => o.outcome === outcome).length;
-  const sum = (field: keyof CookAlerts) => outcomes.reduce((total, o) => total + o.alerts[field], 0);
+  const sum = (field: keyof CookAlerts) =>
+    outcomes.reduce((total, o) => total + o.alerts[field], 0);
   const failedCooks = count('failed');
   const unanswered = sum('unanswered');
   context.log(

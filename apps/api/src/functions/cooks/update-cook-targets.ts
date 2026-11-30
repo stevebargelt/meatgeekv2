@@ -23,7 +23,19 @@ import {
 } from '../devices/devices-http';
 import { validateCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
-import { nonEmpty, retarget } from './target-rule';
+import {
+  cutsForTargets,
+  milestoneFields,
+  milestonesAlertedOf,
+  milestoneStateOf,
+} from './cook-milestones';
+import { editCuts } from './milestone-rule';
+import {
+  nonEmpty,
+  retargetSmoker,
+  smokerTargetStateOf,
+  withSmokerTarget,
+} from './smoker-reach-rule';
 
 /**
  * #240 — PUT /cooks/{cookId}/targets: set, change and clear the targets of one
@@ -35,8 +47,10 @@ import { nonEmpty, retarget } from './target-rule';
  * save wins.
  *
  * A channel whose target changes, is added or is cleared re-arms: its reached
- * mark and any reading pending under the old target go (see
- * ./target-rule.ts `retarget`). A target already met is then reached under the
+ * mark and any reading pending under the old target go (the smoker's in
+ * ./smoker-reach-rule.ts `retargetSmoker`; a probe's target is its Cut's
+ * Milestone, ./cook-milestones.ts, and ./milestone-rule.ts `editCuts` makes
+ * an edited Milestone pending again). A target already met is then reached under the
  * ordinary rule, on the next two readings. Saving the value a channel already
  * has changes nothing for it; saving every target unchanged writes nothing.
  *
@@ -75,23 +89,23 @@ function targetChange(
   cook: StoredCookDocument,
   targets: TargetTemperatures
 ): Partial<StoredCookDocument> | undefined {
-  const before = {
-    targetsReached: cook.targetsReached ?? {},
-    targetsPending: cook.targetsPending ?? {},
-    targetsSeen: cook.targetsSeen,
-  };
-  const after = retarget(before, cook.targetTemps, targets);
+  const smokerBefore = smokerTargetStateOf(cook);
+  const smokerAfter = retargetSmoker(smokerBefore, cook.targetTemps?.grill, targets.grill);
+  const milestonesBefore = milestoneStateOf(cook);
+  const milestonesAfter = editCuts(milestonesBefore, cutsForTargets(targets, cook.meatType));
   const sameTargets =
     JSON.stringify(Object.entries(cook.targetTemps ?? {}).sort()) ===
     JSON.stringify(Object.entries(targets).sort());
-  if (sameTargets && after === before) {
+  if (sameTargets && smokerAfter === smokerBefore && milestonesAfter === milestonesBefore) {
     return undefined;
   }
+  const smoker = withSmokerTarget({}, smokerAfter);
   return {
     targetTemps: nonEmpty(targets),
-    targetsReached: nonEmpty(after.targetsReached),
-    targetsPending: nonEmpty(after.targetsPending),
-    targetsSeen: nonEmpty(after.targetsSeen),
+    ...milestoneFields(milestonesAfter, smoker.targetsReached),
+    ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
+    targetsPending: nonEmpty(smoker.targetsPending),
+    targetsSeen: nonEmpty(smoker.targetsSeen),
   };
 }
 
@@ -136,7 +150,12 @@ export async function updateCookTargetsHandler(
     const existing = await repository.getCook(userId, cookId);
     spent += existing.requestCharge;
     if (!existing.cook) {
-      return jsonResponse(404, errorBody('NOT_FOUND', 'Cook not found', context), correlationId, spent);
+      return jsonResponse(
+        404,
+        errorBody('NOT_FOUND', 'Cook not found', context),
+        correlationId,
+        spent
+      );
     }
     if (existing.cook.status !== 'active') {
       return notActive(spent);
