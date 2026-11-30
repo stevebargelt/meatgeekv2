@@ -73,11 +73,21 @@ export function App({ config }: { config: AppConfig }) {
           </span>
         </header>
         <main className="app-main">
-          <AppRoutes />
+          {handlingRedirect(inProgress) ? <p className="muted">Signing in…</p> : <AppRoutes />}
         </main>
       </div>
     </ApiProvider>
   );
+}
+
+/**
+ * True until MSAL has finished `handleRedirectPromise`. Back from a renewal
+ * redirect the cached account is there before the new tokens are, so a page
+ * that called the API now would find no refresh token and meet MSAL's
+ * `interaction_in_progress` (#422).
+ */
+function handlingRedirect(inProgress: InteractionStatus): boolean {
+  return inProgress === InteractionStatus.Startup || inProgress === InteractionStatus.HandleRedirect;
 }
 
 /** The signed-in pages. */
