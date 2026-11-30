@@ -96,7 +96,11 @@ node tools/test-repeat/test-repeat.mjs run utils --runs 20
 
 - Commit subject: `type(scope): <what changed>`, e.g. `fix(ios): sign-in always uses the system browser`. Types in
   use: `feat`, `fix`, `docs`, `chore`, `ci`, `refactor`. The squash merge appends `(#<pr>)`. A pull request that
-  finishes a GitHub issue says `Closes #<n>` in its body. Older subjects carry `HAR-<n>` or `MG-<n>`: ids from
+  finishes a GitHub issue says `Closes #<n>` in its body. One that does only part of an issue says `Part of #<n>`,
+  and nowhere in its title, body or commits puts `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`,
+  `resolves` or `resolved` before a reference to the issue (`#<n>`, `owner/repo#<n>` or its URL, a colon between
+  them included). GitHub closes the issue on merge even when the phrase is negated, quoted, in backticks or retells an
+  earlier mistake ("does not close #<n>"). Older subjects carry `HAR-<n>` or `MG-<n>`: ids from
   trackers this repository no longer uses.
 - Where tests live: `*.spec.ts` next to the source; `*.emulator.spec.ts` only for the emulator tier (excluded from
   `nx test api`); the live API suite in `apps/api/acceptance/`; the live browser proof in `apps/web-e2e/live/`; Go
