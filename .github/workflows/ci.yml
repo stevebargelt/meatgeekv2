@@ -819,3 +819,10 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+
+      - name: test-repeat's suites match the code
+        # The harness self-tests, including the registry check that every
+        # variable a suite reads is passed, set or dropped in suites.mjs. Plain
+        # Node, no install. Without this a spec change broke only the nightly
+        # test-repeat run (#439 and STRYKER_MUTATOR_WORKER).
+        run: node tools/test-repeat/run-tests.mjs
