@@ -37,8 +37,9 @@ public enum LiveConnectionEvent: Equatable, Sendable, CustomStringConvertible {
     case reconnected
     /// The next negotiate waits this long.
     case retrying(after: Duration)
-    /// #434: `stop()`: the connection's owner closed it (the screen went
-    /// away, the app went to the background, the cook ended). Nothing
+    /// #434: `stop()`: the connection's owner closed it (the cook screen went
+    /// away, the app went to the background, the cook ended, the last
+    /// lock-screen activity ended, or the account signed out). Nothing
     /// follows.
     case stopped
 

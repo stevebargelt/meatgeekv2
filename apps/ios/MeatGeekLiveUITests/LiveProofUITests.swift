@@ -77,7 +77,7 @@ final class LiveProofUITests: XCTestCase {
         // in the run's log, not dismissed silently.
         addUIInterruptionMonitor(withDescription: "a system alert") { alert in
             MainActor.assumeIsolated {
-                proof.log("A system alert is over the app: \"\(alert.label)\"")
+                proof.logAlert(alert)
                 return proof.answer(alert)
             }
         }
@@ -355,17 +355,28 @@ final class Proof {
     /// SpringBoard's or the app's own alert, and answers Allow, naming it in
     /// the log. Then taps the cook's status, which does nothing on its own:
     /// an alert neither query found blocks that tap, and the interruption
-    /// monitor answers and names it.
+    /// monitor answers and names it. The tap is at the label's coordinate, so
+    /// it happens even when that alert makes the label not hittable.
     private func answerNotificationPrompt() {
-        let alerts = [XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch, app.alerts.firstMatch]
-        let shown = LivePoll.find(by: Date().addingTimeInterval(LiveBound.alert)) { alerts.first { $0.exists } }
+        let shown = LivePoll.find(by: Date().addingTimeInterval(LiveBound.alert)) { systemAlert }
         if let alert = shown {
-            log("A system alert is over the app: \"\(alert.label)\"")
+            logAlert(alert)
             if !answer(alert) { log("It has no Allow button: left it up") }
         } else {
             log("No system alert came up within \(Int(LiveBound.alert)) s of the cook screen")
         }
-        if status.exists && status.isHittable { status.tap() }
+        if status.exists { status.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    }
+
+    /// A system alert over the app, as SpringBoard's or the app's own, if any.
+    private var systemAlert: XCUIElement? {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        return [springboard.alerts.firstMatch, app.alerts.firstMatch].first { $0.exists }
+    }
+
+    /// Names a system alert over the app in the run's log.
+    func logAlert(_ alert: XCUIElement) {
+        log("A system alert is over the app: \"\(alert.label)\"")
     }
 
     /// Taps Allow on a system alert that offers it (the notification
@@ -384,9 +395,7 @@ final class Proof {
     /// the notification permission prompt. `scrollBack` swipes the cook
     /// screen back down as far as it swiped up, for the steps after it.
     private func logConnection(scrollBack: Bool = false) {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let alert = [springboard.alerts.firstMatch, app.alerts.firstMatch].first { $0.exists }
-        log(alert.map { "A system alert is over the app: \"\($0.label)\"" } ?? "No system alert is over the app")
+        if let alert = systemAlert { logAlert(alert) } else { log("No system alert is over the app") }
         let connectionLog = app.staticTexts[ID.liveConnectionLog]
         var swipes = 0
         while !connectionLog.exists && swipes < 3 {
