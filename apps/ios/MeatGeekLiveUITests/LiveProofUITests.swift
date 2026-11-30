@@ -46,6 +46,7 @@ final class LiveProofUITests: XCTestCase {
         static func startTarget(_ key: String) -> String { "startCook.target.\(key)" }
         static let startSubmit = "startCook.submit"
         static let startProblem = "startCook.problem"
+        static let startOpenSaved = "startCook.openSaved"
         static let cookStatus = "cookDetail.status"
         static let cookStop = "cookDetail.stop"
         static let cookStopProblem = "cookDetail.stopProblem"
@@ -68,12 +69,22 @@ final class LiveProofUITests: XCTestCase {
         }
         let app = XCUIApplication()
         let proof = Proof(app: app, inputs: inputs, steps: steps)
-        do {
-            try proof.run()
-        } catch {
-            proof.failureScreenshot()
-            throw error
-        }
+        // #365: whatever step fails, a cook this run started is stopped
+        // before the run ends (after the failure screenshot, which shows
+        // where it stopped).
+        try LiveCleanup.run(
+            {
+                do {
+                    try proof.run()
+                } catch {
+                    proof.failureScreenshot()
+                    throw error
+                }
+            },
+            cookActive: { proof.cookActive },
+            stop: { try proof.stopLeftCook() },
+            note: proof.log
+        )
     }
 }
 
@@ -91,6 +102,9 @@ final class Proof {
     /// show what was pasted.
     private var sheetOpen = false
     private var onClaimForm = false
+    /// From the tap on Start until the cook screen shows it Completed: a
+    /// cook this run started may be active (#365).
+    private(set) var cookActive = false
 
     init(app: XCUIApplication, inputs: LiveInputs, steps: LiveSteps) {
         self.app = app
@@ -262,12 +276,17 @@ final class Proof {
         smokerTarget.typeText("225")
         let startedAt = Date()
         app.buttons[ID.startSubmit].tap()
+        cookActive = true
         let problem = app.staticTexts[ID.startProblem]
         let outcome = try Live.firstOf("start", bound: LiveBound.app, [
             ("the cook screen", { self.status.exists }),
             ("refused", { problem.exists }),
         ])
         if outcome == "refused" {
+            // A twin update that failed still saved the cook (503
+            // DEVICE_TWIN_UPDATE_FAILED, whose form offers Open the cook):
+            // the cleanup stops it. Any other refusal saved nothing.
+            cookActive = app.buttons[ID.startOpenSaved].exists
             throw LiveFailure("starting the cook was refused: \(problem.label)")
         }
         try Live.waitLabel(status, "Status, Active", "the new cook's status")
@@ -335,7 +354,41 @@ final class Proof {
         if outcome == "refused" {
             throw LiveFailure("stopping the cook failed: \(problem.label)")
         }
+        cookActive = false
         log("Stopped the cook")
+    }
+
+    /// #365's cleanup, after a failed step: stops the cook this run started,
+    /// from its screen if that is still open, else from the device's screen.
+    func stopLeftCook() throws {
+        let saved = app.buttons[ID.startOpenSaved]
+        if !status.exists && saved.exists {
+            // The start form of a cook saved without its twin update.
+            saved.tap()
+            try Live.waitFor(status, "the cook screen, from the start form's Open the cook")
+        }
+        if !status.exists {
+            let open = app.buttons[ID.detailOpenCook]
+            if !open.exists {
+                // Not on the device's screen yet: one screen back.
+                let back = app.navigationBars.buttons.element(boundBy: 0)
+                if back.exists { back.tap() }
+            }
+            try Live.waitFor(open, "Open cook on the device screen, to stop the cook this run left active")
+            open.tap()
+        }
+        // A stop that landed after its step gave up shows Completed: nothing
+        // is left to stop.
+        let found = try Live.firstOf("the left cook's status", bound: LiveBound.app, [
+            ("active", { self.status.exists && self.status.label == "Status, Active" }),
+            ("completed", { self.status.exists && self.status.label == "Status, Completed" }),
+        ])
+        if found == "completed" {
+            cookActive = false
+            log("The cook this run started is already stopped")
+            return
+        }
+        try stopCook()
     }
 
     /// Release, from the device's screen, confirmed: back on the list, the

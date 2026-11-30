@@ -218,3 +218,45 @@ final class LiveOfflineTests: XCTestCase {
         "MEATGEEK_LIVE_RUN_ID": "42",
     ]
 }
+
+/// #365: a run that fails after it started its cook stops that cook before it
+/// fails; one that never started a cook, or stopped it, leaves the device be.
+@MainActor
+final class LiveCleanupOfflineTests: XCTestCase {
+    struct Boom: Error, CustomStringConvertible { let description: String }
+
+    func testAFailureAfterStartStopsTheCookAndStillFailsWithTheStepsError() {
+        var stops = 0
+        var notes: [String] = []
+        XCTAssertThrowsError(
+            try LiveCleanup.run({ throw Boom(description: "no pushed reading") }, cookActive: { true },
+                                stop: { stops += 1 }, note: { notes.append($0) })
+        ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
+        XCTAssertEqual(stops, 1)
+        XCTAssertEqual(notes, ["PASS cleanup. stop the cook this run left active"])
+    }
+
+    func testAFailedCleanupIsReportedAndTheStepsErrorIsKept() {
+        var notes: [String] = []
+        XCTAssertThrowsError(
+            try LiveCleanup.run({ throw Boom(description: "no pushed reading") }, cookActive: { true },
+                                stop: { throw Boom(description: "no Stop cook") }, note: { notes.append($0) })
+        ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
+        XCTAssertEqual(notes, ["FAIL cleanup. stop the cook this run left active: no Stop cook"])
+    }
+
+    func testAFailureBeforeStartStopsNothing() {
+        var stops = 0
+        XCTAssertThrowsError(
+            try LiveCleanup.run({ throw Boom(description: "sign-in") }, cookActive: { false },
+                                stop: { stops += 1 }, note: { _ in })
+        )
+        XCTAssertEqual(stops, 0)
+    }
+
+    func testAPassingRunStopsNothingMore() throws {
+        var stops = 0
+        try LiveCleanup.run({}, cookActive: { true }, stop: { stops += 1 }, note: { _ in })
+        XCTAssertEqual(stops, 0)
+    }
+}
