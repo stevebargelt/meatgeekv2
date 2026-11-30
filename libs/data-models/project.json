@@ -16,6 +16,13 @@
     "lint": {
       "executor": "@nx/eslint:lint"
     },
+    "mutate": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "npx stryker run libs/data-models/stryker.config.json"
+      }
+    },
     "test": {
       "executor": "@nx/jest:jest",
       "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
