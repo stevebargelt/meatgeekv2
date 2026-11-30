@@ -159,7 +159,7 @@ final class MeatGeekUITests: XCTestCase {
     }
 
     /// Waits for the chart's accessibility value (`ChartSeries.summary`:
-    /// channels, point count, latest values) to match `predicate`, bounded
+    /// Probe Lines, point count, latest values) to match `predicate`, bounded
     /// like `waitUntilExists`.
     @MainActor
     func waitUntilChart(_ app: XCUIApplication, _ predicate: String, _ what: String) {
@@ -446,7 +446,7 @@ final class MeatGeekUITests: XCTestCase {
             app, "value BEGINSWITH 'Smoker, Food 1, Food 2; 360 points; latest Smoker '", "the seeded cook's buckets"
         )
         // Touch and hold it where probe 2 has a gap (2:00 to 2:45 of 6 h): a
-        // rule and each channel's value there, which stay after the finger lifts.
+        // rule and each Probe Line's value there, which stay after the finger lifts.
         app.descendants(matching: .any)[ID.chart]
             .coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5)).press(forDuration: 1)
         screenshot(app, "8-chart-ended-cook-selection")

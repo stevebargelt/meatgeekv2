@@ -173,10 +173,10 @@ export interface CookStatusUpdate {
   alerts: string[];
 }
 /**
- * HAR-86 — one channel of one {@link CookChartPoint}: the readings of that
- * channel inside the bucket, reduced to their minimum, maximum and mean.
+ * HAR-86 — one Probe Line of one {@link CookChartPoint}: the readings of that
+ * Probe Line inside the bucket, reduced to their minimum, maximum and mean.
  */
-export interface CookChartChannel {
+export interface CookChartProbeLine {
   min: number;
   max: number;
   /** Σsum / Σn over the minute slots merged into the bucket. */
@@ -184,17 +184,17 @@ export interface CookChartChannel {
 }
 
 /**
- * HAR-86 — one bucket of a {@link CookChart}. A channel with no reading in the
+ * HAR-86 — one bucket of a {@link CookChart}. A Probe Line with no reading in the
  * bucket is absent; a bucket with no reading at all is not in `points`.
  */
 export interface CookChartPoint {
   /** Bucket start, ISO 8601 (UTC). */
   t: string;
-  smoker?: CookChartChannel;
-  food1?: CookChartChannel;
-  food2?: CookChartChannel;
-  food3?: CookChartChannel;
-  food4?: CookChartChannel;
+  smoker?: CookChartProbeLine;
+  food1?: CookChartProbeLine;
+  food2?: CookChartProbeLine;
+  food3?: CookChartProbeLine;
+  food4?: CookChartProbeLine;
 }
 
 /**

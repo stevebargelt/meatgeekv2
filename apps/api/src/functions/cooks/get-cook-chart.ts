@@ -1,5 +1,5 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
-import type { Cook, CookChart, CookChartChannel, CookChartPoint } from '@meatgeekv2/api-interfaces';
+import type { Cook, CookChart, CookChartProbeLine, CookChartPoint } from '@meatgeekv2/api-interfaces';
 
 import {
   principalFromRequest,
@@ -15,8 +15,8 @@ import {
 import {
   getTemperatureRollupsRepository,
   hourStartOf,
-  ROLLUP_CHANNELS,
-  type ChannelStats,
+  PROBE_LINES,
+  type ProbeLineStats,
   type HourSlots,
   type TemperatureRollupsRepository,
 } from '../../shared/cosmos/temperature-rollups-repository';
@@ -62,9 +62,9 @@ import { COOK_ID_MAX_LENGTH } from './get-cook';
  *    now and the end of the last minute with data. Buckets start at that first
  *    minute, so a point's `t` is `startMinute + k × bucketSeconds`. (Past 180
  *    days even 6 h buckets overflow; then only the newest 720 are returned.)
- * 5. Each bucket merges its minute slots per channel: `min` of mins, `max` of
- *    maxes, `avg` = Σsum / Σn. Channels with no reading and buckets with no
- *    channel are left out.
+ * 5. Each bucket merges its minute slots per Probe Line: `min` of mins, `max` of
+ *    maxes, `avg` = Σsum / Σn. Probe Lines with no reading and buckets with no
+ *    Probe Line are left out.
  *
  * Every response carries `X-Request-ID`; every response that reached Cosmos
  * carries `x-meatgeek-request-charge`, the SUM of the point reads and every
@@ -152,11 +152,11 @@ export function bucketSecondsFor(spanMs: number): number {
 
 interface Slot {
   readonly startMs: number;
-  readonly channels: HourSlots[string];
+  readonly lines: HourSlots[string];
 }
 
-function isStats(value: unknown): value is ChannelStats {
-  const stats = value as Partial<ChannelStats> | null | undefined;
+function isStats(value: unknown): value is ProbeLineStats {
+  const stats = value as Partial<ProbeLineStats> | null | undefined;
   return (
     stats !== null &&
     typeof stats === 'object' &&
@@ -178,7 +178,7 @@ function slotsInWindow(
     if (!Number.isFinite(hourMs)) {
       continue;
     }
-    for (const [minute, channels] of Object.entries(hour.slots)) {
+    for (const [minute, lines] of Object.entries(hour.slots)) {
       const index = Number(minute);
       if (!Number.isInteger(index) || index < 0 || index > 59) {
         continue;
@@ -186,7 +186,7 @@ function slotsInWindow(
       const startMs = hourMs + index * MINUTE_MS;
       if (startMs < window.startMinuteMs) continue;
       if (window.endMs !== undefined && startMs >= window.endMs) continue;
-      slots.push({ startMs, channels });
+      slots.push({ startMs, lines });
     }
   }
   return slots;
@@ -217,22 +217,22 @@ export function buildCookChart(
   const bucketSeconds = bucketSecondsFor(spanEndMs - window.startMinuteMs);
   const bucketMs = bucketSeconds * 1000;
 
-  const buckets = new Map<number, Map<string, ChannelStats>>();
+  const buckets = new Map<number, Map<string, ProbeLineStats>>();
   for (const slot of slots) {
     const bucketStart =
       window.startMinuteMs +
       Math.floor((slot.startMs - window.startMinuteMs) / bucketMs) * bucketMs;
-    let channels = buckets.get(bucketStart);
-    for (const channel of ROLLUP_CHANNELS) {
-      const stats = slot.channels?.[channel];
+    let lines = buckets.get(bucketStart);
+    for (const line of PROBE_LINES) {
+      const stats = slot.lines?.[line];
       if (!isStats(stats)) continue;
-      if (!channels) {
-        channels = new Map();
-        buckets.set(bucketStart, channels);
+      if (!lines) {
+        lines = new Map();
+        buckets.set(bucketStart, lines);
       }
-      const merged = channels.get(channel);
-      channels.set(
-        channel,
+      const merged = lines.get(line);
+      lines.set(
+        line,
         merged
           ? {
               n: merged.n + stats.n,
@@ -250,17 +250,17 @@ export function buildCookChart(
   const points: CookChartPoint[] = [...buckets.entries()]
     .sort(([a], [b]) => a - b)
     .slice(-MAX_CHART_POINTS)
-    .map(([bucketStart, channels]) => {
+    .map(([bucketStart, lines]) => {
       const point: CookChartPoint = { t: new Date(bucketStart).toISOString() };
-      for (const channel of ROLLUP_CHANNELS) {
-        const stats = channels.get(channel);
+      for (const line of PROBE_LINES) {
+        const stats = lines.get(line);
         if (stats) {
-          const value: CookChartChannel = {
+          const value: CookChartProbeLine = {
             min: stats.min,
             max: stats.max,
             avg: stats.sum / stats.n,
           };
-          point[channel] = value;
+          point[line] = value;
         }
       }
       return point;

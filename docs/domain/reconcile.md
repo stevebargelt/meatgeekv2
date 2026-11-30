@@ -4,7 +4,7 @@ Ticketed 2026-11-27. Order: #237 finishes (#250–#252), then #288 prune, then r
 
 1. [#289] "grill" → Smoker Probe across contract and code: `grillTemp`, `TargetTemperatures.grill`, LCD text, LikeC4 "physical grill". Breaking contract change (web, iOS, device).
 2. Done in #290. [#290] `probe1Temp`–`probe4Temp` / `probe1`–`probe4` → Food Port naming: `food1Temp`–`food4Temp` in the Reading, `food1`–`food4` in rollups and charts. Target keys stay `probe1`–`probe4` until the Cuts and Milestones slice.
-3. [#291] `CookChartChannel` and "channel" in chart code and docs → Probe Line.
+3. Done in #346. [#291] `CookChartChannel` and "channel" in chart code and docs → Probe Line.
 4. Done in #337. [#288] `CookStatus`: drop `paused`; `planning` → Planned (later feature, not built).
 5. [#286] Retention (decided, done in #286): every Reading expires 7 days after it is written, in every environment, in a Cook or not; chart rollups kept forever. One container default (`default_ttl` 604800 on `temperatures`); the earlier 24h rule for Readings outside a Cook was dropped. See docs/adr/0001.
 6. [#292] People terms: User and Owner (glossary). Replace Pitmaster in LikeC4 and docs.
