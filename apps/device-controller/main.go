@@ -113,7 +113,7 @@ func main() {
     fmt.Fprint(lcd, "Line 4")
 
     RTDs := []*RTD{}
-    for i := 0; i<5 ;i++ {
+    for i := 0; i < rtd.Ports; i++ {
         probe := new(RTD)
         probe.title = "Food" + strconv.Itoa(i)
         probe.channel = i
