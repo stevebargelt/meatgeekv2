@@ -152,10 +152,11 @@ final class MeatGeekUITests: XCTestCase {
         hook.tap()
     }
 
-    /// The most swipes `scrollUntilExists` and `scrollDownUntilExists` make
-    /// before failing: more than the longest screen needs, so a stale
-    /// accessibility id fails in seconds instead of swiping until the test
-    /// plan's execution time allowance reports "may have hung".
+    /// The most swipes `scrollUntilExists`, `scrollDownUntilExists` and the
+    /// chart loop in `testStartCookListOpenStop` make before failing: more
+    /// than the longest screen needs, so a stale accessibility id fails well
+    /// inside a minute instead of swiping until the test plan's execution
+    /// time allowance reports "may have hung".
     static let maxSwipes = 15
 
     /// Scrolls to the text field `id`, taps it and types `text`.
