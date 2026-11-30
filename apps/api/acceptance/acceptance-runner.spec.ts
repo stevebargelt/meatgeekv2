@@ -666,7 +666,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
   // The acceptance identity's profile persists between runs, as it does in dev.
   let profile: Record<string, unknown> | undefined;
   const requests: Stub['requests'] = [];
-  // HAR-87: the chart device and its standing cook, as an earlier run left them.
+  // HAR-87: the chart device and its chart cook, as an earlier run left them.
   const chartCook = options.chartCook ?? 'completed';
   /** The `--start` of the chart readings that are rolled up, as epoch ms. */
   let chartCoveredFrom: number | undefined;
@@ -3576,7 +3576,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // twin group's cleanup to stop.
     const twin = result.failures.filter(line => line.startsWith('FAIL device twin ›'));
     expect(twin).toHaveLength(twinFailures(route, false));
-    // HAR-87: the cook-chart group lists the chart device's active cooks.
+    // HAR-87: the cook-chart group lists the chart device's cooks (#348).
     const chart = result.failures.filter(line => line.startsWith('FAIL cook chart ›'));
     expect(chart).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     const lifecycle = result.failures.filter(line => line.startsWith('FAIL cooks lifecycle ›'));

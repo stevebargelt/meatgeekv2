@@ -148,7 +148,7 @@ Every proof below also checks each response against the OpenAPI contract,
 | `volume-cook-chart.proof.ts`        | checks the chart device is configured (`ACCEPTANCE_CHART_DEVICE_ID`, `ACCEPTANCE_CHART_STATE_DIR`)                                                                                                                                               | both set, else it fails naming both                                                                                                                                                                                                                                                                                                                                                                    |
 |                                     | `POST /devices/claim` for the chart device with its own claim code (HAR-140); never released                                                                                                                                                     | `201` when the owner did not hold it, `200` when it did                                                                                                                                                                                                                                                                                                                                                |
 |                                     | `GET /cooks?deviceId=<chart device>`: the active cook, else the newest `completed` one with `endTime − startTime ≥ 12 h`; `POST /cooks` (`acceptance standing chart cook`, `brisket`, fresh UUID) only when there is neither (#348)              | `200`; `201` and an `active` cook                                                                                                                                                                                                                                                                                                                                                                      |
-|                                     | `GET /cooks/{cookId}/chart` for the standing cook                                                                                                                                                                                                | `200`, the cook's chart; checks whether it covers the cook's 12 h (see below)                                                                                                                                                                                                                                                                                                                          |
+|                                     | `GET /cooks/{cookId}/chart` for the chart cook                                                                                                                                                                                                   | `200`, the cook's chart; checks whether it covers the cook's 12 h (see below)                                                                                                                                                                                                                                                                                                                          |
 |                                     | `simdevice --count 8640 --start <cook startTime> --step 5s --inflight 32 --interval 50ms` as the chart device, only when not covered                                                                                                             | exit `0`, 8,640 JSON lines stamped `startTime + i × 5 s`; prints `METRIC chart-topup-sent` (`0` when none was needed)                                                                                                                                                                                                                                                                                  |
 |                                     | after a top-up only: `GET /cooks/{cookId}/chart`, every 10 s for at most 15 min                                                                                                                                                                  | covered, else it fails naming the cap                                                                                                                                                                                                                                                                                                                                                                  |
 |                                     | `GET /cooks/{cookId}/chart` once more: the measurement                                                                                                                                                                                           | covered, and `x-meatgeek-request-charge` ≤ 40 (`CHART_RU_BUDGET`); prints `METRIC chart-ru-12h`, `chart-points`, `chart-bucket-seconds`                                                                                                                                                                                                                                                                |
@@ -987,10 +987,12 @@ step fails with a message naming both variables.
 
 A second standing IoT Hub device, `<simulated device id>-chart`
 (`meatgeek-dev-simulated-smoker-chart` in dev), is for the cook-chart RU proof
-of goal HAR-71. That proof keeps one active cook running on its device across
-runs, with 12 hours of readings in it. It cannot use the first device:
-`device-twin.proof.ts` starts and stops a cook there on every run, and a
-standing active cook would make that proof's `POST /cooks` fail with `409`.
+of goal HAR-71. That proof keeps one cook on its device across runs, with 12
+hours of readings in it; it stops the cook once those 12 h have passed (#348),
+and later runs measure the completed cook. It cannot use the first device:
+`device-twin.proof.ts` starts and stops a cook there on every run, and the
+chart cook, active for its first 12 h, would make that proof's `POST /cooks`
+fail with `409`.
 The CI job's "Enrol the simulated devices through DPS" step gives the chart
 device its identity the same way as the first ([In CI](#in-ci-har-139)), and
 the suite runs it in DPS mode with `ACCEPTANCE_CHART_STATE_DIR`; its id is
@@ -1550,13 +1552,16 @@ apps/api/acceptance/
   with `503 DEVICE_TWIN_UPDATE_FAILED`; each fails the proof and still leaves
   no cook active. Its poll pacing is `TWIN_POLL` in the proof file.
   For the cook-chart proof every whole-suite run sets the chart variables, and
-  the stub starts with the chart device registered and a standing cook whose
-  chart is covered (the steady state live), or, per test, with no cook (a first
-  run) or an uncovered one. The fake reports a chart top-up
-  (`--start … --step 5s`) to the stub, which covers that cook's chart after a
-  few reads, or never. The self-test proves a first run starts a cook and tops
-  it up once, a covered chart sends nothing, 41 RU fails naming the budget (40
-  passes), and a missing variable fails clearly. `CHART` in the proof file
+  the stub starts with the chart device registered and a completed 12 h cook
+  whose chart is covered (the steady state live since #348), or, per test, with
+  no cook (a first run), an active cook past its 12 h or still inside them, a
+  completed cook too short to measure, or an uncovered one. The fake reports a
+  chart top-up (`--start … --step 5s`) to the stub, which covers that cook's
+  chart after a few reads, or never. The self-test proves a first run starts a
+  cook and tops it up once, a covered chart sends nothing, 41 RU fails naming
+  the budget (40 passes), an active cook past its 12 h is stopped after the
+  measurement (even when an earlier step failed) and one inside them is not, a
+  refused stop fails, and a missing variable fails clearly. `CHART` in the proof file
   holds the reading count and poll pacing; the self-test shrinks the count.
   Every stub response conforms to openapi.yaml (HAR-77): it sends
   `X-Request-ID`, the error envelope `{error, message, requestId}`, and Easy
