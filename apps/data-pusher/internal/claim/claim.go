@@ -3,7 +3,7 @@
 // the twin's reported properties. A person who holds the device reads the code
 // locally (`claim-code`) and submits it to POST /devices/claim, which compares
 // its hash with the reported one. See
-// learnings/decisions/har-130-device-provisioning-and-claim.md.
+// docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md.
 //
 // The hash rules must match apps/api/src/shared/devices/claim-code.ts exactly;
 // both sides test against libs/api-interfaces/test-vectors/claim-code.json.

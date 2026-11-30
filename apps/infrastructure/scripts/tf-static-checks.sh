@@ -622,7 +622,7 @@ check "Function App: managed identity + default-deny auth + no secret settings" 
 # --- CHECK 9b. ONE writer for the Function App site and its settings (HAR-15) ------
 # The pinned azurerm provider writes a scalar AzureWebJobsStorage connection
 # string (empty AccountKey) into the site's settings on every create and update,
-# whatever storage_authentication_type says (MG-58 ADR). HAR-15 removed the cause
+# whatever storage_authentication_type says (ADR 0004). HAR-15 removed the cause
 # by making azapi the SOLE owner of the site: azapi_resource.function_app PUTs the
 # COMPLETE settings collection, and azapi_resource.function_app_auth owns
 # config/authsettingsV2. That is only safe while NOTHING ELSE writes

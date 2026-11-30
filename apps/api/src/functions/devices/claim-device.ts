@@ -35,7 +35,7 @@ import {
 /**
  * HAR-130 — POST /devices/claim: a signed-in user claims a device, proving they
  * hold it with the claim code the device itself published
- * (learnings/decisions/har-130-device-provisioning-and-claim.md).
+ * (docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md).
  *
  * The device keeps the code and reports only its hash in its twin's REPORTED
  * properties, which nothing but the device's own credential can write. So a

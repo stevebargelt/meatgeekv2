@@ -137,7 +137,7 @@ A user claims a device (`POST /devices/claim`) only with a code the device
 itself gives out. In DPS mode the device mints the code, keeps it on disk, and
 reports only its hash in the twin; the API compares the hash of what the user
 types with the reported one. The design is in
-`learnings/decisions/har-130-device-provisioning-and-claim.md`.
+`docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md`.
 
 - **The code:** 12 Crockford base32 symbols (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`)
   from `crypto/rand`, shown `XXXX-XXXX-XXXX`. Valid for 24 hours from minting.

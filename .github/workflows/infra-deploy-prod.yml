@@ -29,7 +29,7 @@ name: Deploy Prod Infrastructure
 # key it looks for was injected by the azurerm provider (MG-58); azapi has owned
 # the site since HAR-15, so the gate is a regression fence, not a fix. Its
 # remediation needs management-plane write on the prod app.
-# See learnings/decisions/mg-58-host-storage-managed-identity.md and
+# See docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md and
 # docs/infrastructure/mg58-host-storage-verification.md.
 on:
   workflow_dispatch:

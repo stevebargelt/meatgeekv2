@@ -2582,7 +2582,7 @@ module "functions" {
   # identity and reaches Cosmos / IoT-telemetry Event Hub via RBAC over
   # NON-SECRET endpoints. The former `connection_string` / key outputs on these
   # modules were removed — no connection string or primary key is ever passed.
-  # See learnings/decisions/mg-24-appinsights-key-in-terraform-state.md.
+  # See docs/adr/0005-data-service-keys-in-state-are-inert.md.
   cosmos_account_endpoint = module.cosmos_db.endpoint
   eventhub_namespace_fqdn = module.iot_hub.eventhub_namespace_fqdn
   tags              = local.common_tags
@@ -3098,7 +3098,7 @@ export async function processTemperatureData(
 > `IOTHUB_EVENTS__fullyQualifiedNamespace`, and the host resolves the
 > `__fullyQualifiedNamespace` suffix against the app identity. No connection
 > string is provisioned. See
-> `learnings/decisions/mg-24-appinsights-key-in-terraform-state.md`.
+> `docs/adr/0005-data-service-keys-in-state-are-inert.md`.
 
 **Architecture Pattern Summary:**
 
