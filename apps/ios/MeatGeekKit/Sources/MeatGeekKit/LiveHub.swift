@@ -52,11 +52,20 @@ public struct LiveServices: Sendable {
     /// UI test mode's controls (drop the connection, reconnect, send
     /// `cook_stopped`, move the clock). Nil in the real app.
     public let testControls: StubLive?
+    /// #401: where each connection's steps are written, when the launch
+    /// asked for it (`LiveConnectionLog.environmentKey`). Nil otherwise.
+    public let log: LiveConnectionLog?
 
-    public init(createHub: @escaping LiveHubFactory, sleep: @escaping LiveSleep = LiveServices.realSleep, testControls: StubLive? = nil) {
+    public init(
+        createHub: @escaping LiveHubFactory,
+        sleep: @escaping LiveSleep = LiveServices.realSleep,
+        testControls: StubLive? = nil,
+        log: LiveConnectionLog? = nil
+    ) {
         self.createHub = createHub
         self.sleep = sleep
         self.testControls = testControls
+        self.log = log
     }
 
     /// `Task.sleep`: the app's retry wait.

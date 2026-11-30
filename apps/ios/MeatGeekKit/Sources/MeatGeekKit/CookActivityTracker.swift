@@ -77,6 +77,9 @@ public final class CookActivityTracker {
     /// Whether the tracker's own live connection is open (or retrying).
     public var isConnected: Bool { connection != nil }
 
+    /// The tracker's connection's name in the connection log (#401).
+    public nonisolated static let logSource = "lock screen"
+
     /// Whether the check of the shown activities is still out (after
     /// `stop()`, until its dropped read has come back).
     public var isReconciling: Bool { reconciling != nil }
@@ -353,7 +356,8 @@ public final class CookActivityTracker {
                     guard let self, self.tracked[message.payload.id] != nil else { return }
                     self.cookChanged(message.payload)
                     self.onCookStopped(message.payload)
-                }
+                },
+                onEvent: { [log = live.log] event in log?.append(Self.logSource, event) }
             )
         )
         self.connection = connection
