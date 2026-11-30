@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'crypto';
 
-import type { Cook, CookListResponse, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import type {
+  Cook as ContractCook,
+  CookListResponse,
+  StartCookRequest as ContractStartCookRequest,
+  TargetsReached,
+  TargetTemperatures,
+} from '@meatgeekv2/api-interfaces';
 
 import { clock } from '../lib/clock';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
@@ -12,6 +18,16 @@ import {
   registerSimulatedDevice,
   sameInstant,
 } from '../lib/telemetry';
+
+// #362: the contract's Cook has Cuts and a Smoker Target now, and POST /cooks
+// no longer takes `meatType` or `targetTemps`. This proof still speaks the
+// per-probe wire it was written for, until #294's Cut and Milestone version
+// replaces it, so it fails against an API with #362.
+type Cook = Omit<ContractCook, 'cuts'> & { targetsReached?: TargetsReached };
+type StartCookRequest = Omit<ContractStartCookRequest, 'cuts'> & {
+  meatType: string;
+  targetTemps?: TargetTemperatures;
+};
 
 /**
  * The target rule on dev: a running cook records which channels have reached

@@ -1798,7 +1798,6 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           name: body.name,
           status: 'active',
           startTime: new Date(fakeClock.now()).toISOString(),
-          meatType: body.meatType,
           notes: body.notes,
           ...(body.targetTemps === undefined ? {} : { targetTemps: body.targetTemps }),
         };
