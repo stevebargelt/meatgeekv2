@@ -296,6 +296,40 @@ struct AcknowledgeTests {
         #expect(ids.all == ["c1/cut-1-m1"])
         #expect(notifications.lastAcknowledgement == .acknowledged(Self.acknowledged(Self.reached)))
         #expect(cooks.cooks.first { $0.id == "c1" } == Self.acknowledged(Self.reached))
+        #expect(port.acknowledgeFailures.isEmpty)
+    }
+
+    @Test("an alert's Acknowledge on a background launch, before any screen restored the session, restores it first")
+    func fromAlertBeforeRestore() async {
+        let ids = Recorder<String>()
+        let port = FakeNotifications(.granted)
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: Self.api(acknowledged: ids))
+        let notifications = NotificationsModel(port: port, session: session, defaults: nil)
+
+        await port.chooseAcknowledge(MilestoneAlert(cookID: "c1", milestoneID: "cut-1-m1"))
+
+        #expect(ids.all == ["c1/cut-1-m1"])
+        #expect(notifications.lastAcknowledgement == .acknowledged(Self.acknowledged(Self.reached)))
+    }
+
+    @Test("an alert's Acknowledge that is refused, or has no session, tells the User why")
+    func fromAlertRefused() async {
+        let port = FakeNotifications(.granted)
+        let (_, _, refused) = await NotificationFixtures.model(
+            Self.api(answer: { .conflict(.init(body: .json(F.error(.cookNotActive, "ended", "req-409")))) }),
+            port: port
+        )
+        let alert = MilestoneAlert(cookID: "c1", milestoneID: "cut-1-m1")
+        await port.chooseAcknowledge(alert)
+        #expect(port.acknowledgeFailures.map(\.alert) == [alert])
+        #expect(port.acknowledgeFailures.map(\.message) == [MilestoneAcknowledgement.notActiveMessage])
+        #expect(refused.lastAcknowledgement != nil)
+
+        let signedOut = FakeNotifications(.granted)
+        let (_, _, noSession) = await NotificationFixtures.model(Self.api(), port: signedOut, signedIn: false)
+        await signedOut.chooseAcknowledge(alert)
+        #expect(noSession.lastAcknowledgement == .sessionEnded)
+        #expect(signedOut.acknowledgeFailures.map(\.message) == [NotificationsModel.acknowledgeSignedOutMessage])
     }
 }
 

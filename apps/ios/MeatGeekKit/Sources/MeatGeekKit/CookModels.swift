@@ -575,7 +575,7 @@ public enum MilestoneAcknowledgement {
             output = try await session.perform { api in
                 try await api.acknowledgeMilestone(path: .init(cookId: cookID, milestoneId: milestoneID))
             }
-        } catch SessionError.sessionEnded {
+        } catch SessionError.sessionEnded, SessionError.notSignedIn {
             return .sessionEnded
         } catch {
             return .failed(APIProblem(error: error))

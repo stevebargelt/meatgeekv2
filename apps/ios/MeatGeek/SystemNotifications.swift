@@ -18,7 +18,9 @@ final class SystemNotifications: NSObject, NotificationsPort {
     private var tapHandler: (@MainActor (String) -> Void)?
     private var pendingTap: String?
     private var acknowledgeHandler: (@MainActor (MilestoneAlert) async -> Void)?
-    private var pendingAcknowledges: [MilestoneAlert] = []
+    /// Actions chosen before the handler was set, each with the delegate
+    /// call waiting for it to be handled.
+    private var pendingAcknowledges: [(MilestoneAlert, CheckedContinuation<Void, Never>)] = []
 
     /// Becomes the notification center's delegate. Called from
     /// `application(_:didFinishLaunchingWithOptions:)`, as Apple requires
@@ -73,17 +75,36 @@ final class SystemNotifications: NSObject, NotificationsPort {
         acknowledgeHandler = handler
         let pending = pendingAcknowledges
         pendingAcknowledges = []
-        for alert in pending {
-            Task { await handler(alert) }
+        for (alert, handled) in pending {
+            Task {
+                await handler(alert)
+                handled.resume()
+            }
         }
     }
 
+    /// Returns once the action is handled, so iOS keeps the app running
+    /// until then, also when it came before the handler was set.
     private func acknowledgeChosen(_ alert: MilestoneAlert) async {
         if let acknowledgeHandler {
             await acknowledgeHandler(alert)
         } else {
-            pendingAcknowledges.append(alert)
+            await withCheckedContinuation { handled in
+                pendingAcknowledges.append((alert, handled))
+            }
         }
+    }
+
+    /// A local notification saying why, in the alert's thread; tapping it
+    /// opens the cook.
+    func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = AlertPayload.acknowledgeFailedTitle
+        content.body = message
+        content.threadIdentifier = alert.cookID
+        content.userInfo = [AlertPayload.cookIDKey: alert.cookID]
+        let request = UNNotificationRequest(identifier: "acknowledge-failed-\(alert.milestoneID)", content: content, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     /// From `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.

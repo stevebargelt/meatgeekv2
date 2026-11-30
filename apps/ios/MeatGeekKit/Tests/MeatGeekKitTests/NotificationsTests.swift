@@ -48,6 +48,13 @@ final class FakeNotifications: NotificationsPort {
     /// The User chooses Acknowledge on a Milestone's alert.
     func chooseAcknowledge(_ alert: MilestoneAlert) async { await acknowledgeHandler?(alert) }
 
+    /// What `acknowledgeFailed` was asked to show, in order.
+    private(set) var acknowledgeFailures: [(alert: MilestoneAlert, message: String)] = []
+
+    func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async {
+        acknowledgeFailures.append((alert, message))
+    }
+
     /// iOS hands the app a device token.
     func deliver(token: Data) { tokenHandler?(token) }
 

@@ -489,7 +489,12 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   Acknowledge as a notification action: the server sends Milestone alerts
   with category `MILESTONE_REACHED` and their `milestoneId`, and
   `SystemNotifications` registers that category's action and hands it to
-  `NotificationsModel.acknowledge(_:)`. "This cook was not found" on a 404. **Stop
+  `NotificationsModel.acknowledge(_:)`. The action does not open the app, so
+  iOS may launch it in the background, with no screen to restore the
+  session: `acknowledge(_:)` restores it first
+  (`SessionModel.restoreIfNotStarted()`), and iOS is told the action is
+  handled only once the API has answered. A refusal, or no session, posts a
+  "Not acknowledged" notification saying why; tapping it opens the cook. "This cook was not found" on a 404. **Stop
   cook** asks first (`confirmationDialog`, "Yes, stop cook"), then
   `POST /cooks/{id}/stop`; the stopped cook replaces the shown one. A 503
   says the device was not told and offers Retry. An active cook shows its

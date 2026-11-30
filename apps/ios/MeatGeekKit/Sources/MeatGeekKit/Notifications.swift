@@ -45,11 +45,15 @@ public protocol NotificationsPort: AnyObject {
     /// (#357). The handler's work finishes before iOS is told the action is
     /// handled. An action from before the handler was set is delivered when it is.
     func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void)
+    /// Tells the User an alert's Acknowledge did not happen, and why. Tapping
+    /// what it shows opens the alert's cook.
+    func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async
 }
 
 extension NotificationsPort {
     /// A port with no Acknowledge action never calls the handler.
     public func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) {}
+    public func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async {}
 }
 
 /// A Milestone's alert: its cook and the Milestone to acknowledge.
@@ -77,6 +81,8 @@ public enum AlertPayload {
     /// The Acknowledge action's identifier, and its button's title.
     public static let acknowledgeAction = "ACKNOWLEDGE_MILESTONE"
     public static let acknowledgeTitle = "Acknowledge"
+    /// The title of what the app shows when an alert's Acknowledge fails.
+    public static let acknowledgeFailedTitle = "Not acknowledged"
 
     /// The cook a tapped alert is about; nil for any other notification.
     public static func cookID(in userInfo: [AnyHashable: Any]) -> String? {
@@ -228,17 +234,30 @@ public final class NotificationsModel {
 
     /// The Acknowledge action of a Milestone's alert (#357): acknowledges it
     /// at the API, after the steps already asked for, and hands the answered
-    /// cook to `onAcknowledged`.
+    /// cook to `onAcknowledged`. The action can launch the app in the
+    /// background, before any screen restored the session, so this restores
+    /// it first. A refusal is shown to the User through the port.
     public func acknowledge(_ alert: MilestoneAlert) async {
         enqueue { [self] in
+            await session.restoreIfNotStarted()
             let outcome = await MilestoneAcknowledgement.send(
                 session: session, cookID: alert.cookID, milestoneID: alert.milestoneID
             )
             lastAcknowledgement = outcome
-            if case .acknowledged(let cook) = outcome { onAcknowledged?(cook) }
+            switch outcome {
+            case .acknowledged(let cook):
+                onAcknowledged?(cook)
+            case .notActive(let problem), .failed(let problem):
+                await port.acknowledgeFailed(alert, message: problem.message)
+            case .sessionEnded:
+                await port.acknowledgeFailed(alert, message: Self.acknowledgeSignedOutMessage)
+            }
         }
         await settled()
     }
+
+    /// Why an alert's Acknowledge failed when the session is not signed in.
+    public nonisolated static let acknowledgeSignedOutMessage = "Sign in to MeatGeek, then acknowledge the Milestone on the cook's screen."
 
     /// The screens opened the tapped alert's cook.
     public func cookOpened() {
@@ -356,19 +375,15 @@ public final class NotificationsModel {
 /// Registering hands over `StubNotifications.token` at once.
 /// `MEATGEEK_UI_TEST_TAPPED_ALERT=<cook id>` delivers a tap on that cook's
 /// alert, as if it had launched the app.
-/// `MEATGEEK_UI_TEST_ACKNOWLEDGE=<cook id>/<milestone id>` delivers that
-/// Milestone alert's Acknowledge action the same way.
 @MainActor
 public final class StubNotifications: NotificationsPort {
     public static let permissionKey = "MEATGEEK_UI_TEST_NOTIFICATIONS"
     public static let tappedAlertKey = "MEATGEEK_UI_TEST_TAPPED_ALERT"
-    public static let acknowledgeKey = "MEATGEEK_UI_TEST_ACKNOWLEDGE"
     /// The device token UI test mode registers: 32 bytes.
     public static let token = Data((0..<32).map { UInt8($0) })
 
     public private(set) var current: NotificationPermission
     private var tapped: String?
-    private var acknowledged: MilestoneAlert?
     private var tokenHandler: (@MainActor (Data) -> Void)?
 
     public init(environment: [String: String]) {
@@ -378,9 +393,6 @@ public final class StubNotifications: NotificationsPort {
         default: current = .notDetermined
         }
         tapped = environment[Self.tappedAlertKey].flatMap { $0.isEmpty ? nil : $0 }
-        if let parts = environment[Self.acknowledgeKey]?.split(separator: "/"), parts.count == 2 {
-            acknowledged = MilestoneAlert(cookID: String(parts[0]), milestoneID: String(parts[1]))
-        }
     }
 
     public func permission() async -> NotificationPermission { current }
@@ -404,13 +416,6 @@ public final class StubNotifications: NotificationsPort {
         if let tapped {
             self.tapped = nil
             handler(tapped)
-        }
-    }
-
-    public func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) {
-        if let acknowledged {
-            self.acknowledged = nil
-            Task { await handler(acknowledged) }
         }
     }
 }
