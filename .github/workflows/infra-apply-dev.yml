@@ -1112,7 +1112,7 @@ jobs:
             # sub-resource is replace-the-whole-collection, so the CLI GETs the
             # collection, drops the key client-side and PUTs the whole thing
             # back, with no ETag and no If-Match. That is the SAME read-modify-
-            # write hazard used to reject a second azapi writer in the ADR. This
+            # write hazard ADR 0004 cites to reject a second azapi writer. This
             # mechanism NARROWS the window — it does not eliminate it — and the
             # narrower window is acceptable only because this step runs inside
             # the apply job, which is the sole writer to dev infrastructure, and
