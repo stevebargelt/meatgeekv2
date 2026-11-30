@@ -58,7 +58,7 @@ func (queue *Queue) Push(element interface{}) error {
 	queue.mutex.Lock()
 	defer queue.mutex.Unlock()
 
-	//if the queue has a queue size it will stay that size (or smaller) by getting rid of the 
+	//if the queue has a queue size it will stay that size (or smaller) by getting rid of the
 	//	oldest element (FIFO)
 	if queue.items == queue.size {
 		// move the head forward
@@ -173,44 +173,44 @@ func (queue *Queue) Average() float64 {
 		count++
 	}
 	if count > 0 {
-		return sum/count
+		return sum / count
 	} else {
 		return 0
 	}
 }
 
 func getFloat(unk interface{}) (float64, error) {
-    switch i := unk.(type) {
-    case float64:
-        return i, nil
-    case float32:
-        return float64(i), nil
-    case int64:
-        return float64(i), nil
-    case int32:
-        return float64(i), nil
-    case int:
-        return float64(i), nil
-    case uint64:
-        return float64(i), nil
-    case uint32:
-        return float64(i), nil
-    case uint:
-        return float64(i), nil
-    case string:
-        return strconv.ParseFloat(i, 64)
-    default:
-        v := reflect.ValueOf(unk)
-        v = reflect.Indirect(v)
-        if v.Type().ConvertibleTo(floatType) {
-            fv := v.Convert(floatType)
-            return fv.Float(), nil
-        } else if v.Type().ConvertibleTo(stringType) {
-            sv := v.Convert(stringType)
-            s := sv.String()
-            return strconv.ParseFloat(s, 64)
-        } else {
-            return math.NaN(), fmt.Errorf("can't convert %v to float64", v.Type())
-        }
-    }
+	switch i := unk.(type) {
+	case float64:
+		return i, nil
+	case float32:
+		return float64(i), nil
+	case int64:
+		return float64(i), nil
+	case int32:
+		return float64(i), nil
+	case int:
+		return float64(i), nil
+	case uint64:
+		return float64(i), nil
+	case uint32:
+		return float64(i), nil
+	case uint:
+		return float64(i), nil
+	case string:
+		return strconv.ParseFloat(i, 64)
+	default:
+		v := reflect.ValueOf(unk)
+		v = reflect.Indirect(v)
+		if v.Type().ConvertibleTo(floatType) {
+			fv := v.Convert(floatType)
+			return fv.Float(), nil
+		} else if v.Type().ConvertibleTo(stringType) {
+			sv := v.Convert(stringType)
+			s := sv.String()
+			return strconv.ParseFloat(s, 64)
+		} else {
+			return math.NaN(), fmt.Errorf("can't convert %v to float64", v.Type())
+		}
+	}
 }

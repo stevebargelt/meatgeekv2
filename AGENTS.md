@@ -30,6 +30,9 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 
 Run from the repository root. Install: `corepack npm ci`.
 
+Before every push: `bash tools/agent-precheck.sh` (lint, test, typecheck and build for each Nx project the branch
+changes, and the no-real-time guard). Go, Terraform and iOS checks are below.
+
 TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`, `data-models`, `utils`). CI's
 `lint-and-test` job runs these two per project; the third line runs them for all seven:
 

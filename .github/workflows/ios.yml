@@ -5,8 +5,9 @@ name: iOS
 # an iPhone simulator. It runs only when something the app is built from
 # changes: the app itself, or the OpenAPI spec its client is generated from.
 #
-# On a pull request it runs every test target except the stub UI tests
-# (MeatGeekUITests); on a push to main it runs those too. Not a required check.
+# It runs every test target. The stub UI tests (MeatGeekUITests) run on a push
+# to main, and on a pull request only when it changes apps/ios/MeatGeek/ or
+# apps/ios/MeatGeekUITests/. Not a required check.
 on:
   push:
     branches: [main]
@@ -66,13 +67,34 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      pull-requests: read
     env:
       XCODE_APP: /Applications/Xcode_26.6.app
       IOS_SIMULATOR: iPhone 17
-      RUN_UI_TESTS: ${{ github.event_name == 'push' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The stub UI tests (MeatGeekUITests) run on every push to main, and on a pull
+      # request that changes the app's screens or the UI tests themselves: #373 broke
+      # main through a UI test its pull request never ran, and #377 changed only UI
+      # tests. A pull request touching only MeatGeekKit or the spec skips them.
+      - name: Decide whether the UI tests run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT" = push ]; then
+            run=true
+          elif gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' \
+              | grep -qE '^apps/ios/(MeatGeek|MeatGeekUITests)/'; then
+            run=true
+          fi
+          echo "RUN_UI_TESTS=$run" >> "$GITHUB_ENV"
+          echo "UI tests: $run"
 
       - name: Select Xcode
         run: |
@@ -145,9 +167,8 @@ jobs:
 
       - name: Test (MeatGeek scheme)
         id: test
-        # The stub UI tests (MeatGeekUITests) run on main only, after a merge
-        # that touches iOS: about 5.5 of this job's minutes, and the unit tests
-        # cover the same models.
+        # The stub UI tests (MeatGeekUITests) cost about 5.5 of this job's minutes;
+        # "Decide whether the UI tests run" sets RUN_UI_TESTS.
         run: |
           skip=()
           if [ "$RUN_UI_TESTS" != "true" ]; then skip=(-skip-testing:MeatGeekUITests); fi

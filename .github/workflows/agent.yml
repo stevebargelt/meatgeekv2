@@ -187,8 +187,8 @@ jobs:
 
             1. Read the issue with `gh issue view ${{ needs.gate.outputs.issue }} --comments`.
             2. Implement what it asks ("What done looks like", when it has one), test-first where it has
-               behaviour to test. The checks AGENTS.md lists for CI must pass. Before every push, review your own
-               diff against CODING_STANDARDS.md. Never run `az`, `terraform apply`
+               behaviour to test. The checks AGENTS.md lists for CI must pass. Before every push, run
+               `bash tools/agent-precheck.sh` and review your own diff against CODING_STANDARDS.md. Never run `az`, `terraform apply`
                or `supabase`, and never deploy: a step that needs the owner's account or device is left undone
                and listed in the pull request.
             3. Commit on your branch following AGENTS.md's commit conventions, referencing `#${{ needs.gate.outputs.issue }}`.

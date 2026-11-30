@@ -354,6 +354,14 @@ jobs:
       - name: Install Make
         run: sudo apt-get update && sudo apt-get install -y make
 
+      # gofmt and go vet: the Go code had no lint at all (retro 2026-11-30).
+      - name: gofmt and go vet ${{ matrix.app }}
+        run: |
+          cd apps/${{ matrix.app }}
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "::error::gofmt -l lists files to format: run gofmt -w on them"; echo "$unformatted"; exit 1; fi
+          go vet ./...
+
       - name: Build ${{ matrix.app }}
         run: |
           cd apps/${{ matrix.app }}
