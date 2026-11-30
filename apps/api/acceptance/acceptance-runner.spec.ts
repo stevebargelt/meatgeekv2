@@ -15,9 +15,10 @@
  * HAR-75: history pages by continuation token, and `offset` is a 400.
  *
  * HAR-87: the chart device (HAR-84) is configured in every whole-suite run. By
- * default the stub starts with it registered and a standing active cook on it
- * whose chart is covered, the steady state live; `chartCook` starts it with no
- * cook (a first run) or an uncovered one. A fake chart top-up (`--start …
+ * default the stub starts with it registered and a completed 12 h cook on it
+ * whose chart is covered, the steady state live since #348; `chartCook` starts
+ * it with no cook (a first run), an active one (due to stop or not yet), a
+ * completed one too short to measure, or an uncovered one. A fake chart top-up (`--start …
  * --step 5s`) is reported to the stub, which covers that cook's chart after a
  * few chart reads.
  *
@@ -242,6 +243,8 @@ const chartEnv = (): Record<string, string> => ({
 /** HAR-87: the standing chart cook an earlier run started. */
 const STANDING_CHART_COOK_ID = '6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b';
 const STANDING_CHART_START = '2026-11-01T06:00:07.250Z';
+/** #348: when the default chart cook was stopped: 12 h and 2 min after it started. */
+const STANDING_CHART_END = '2026-11-01T18:02:07.250Z';
 
 type FakeMode = 'ok' | 'exit1' | 'topup-exit1' | 'hang';
 
@@ -393,11 +396,15 @@ interface StubOptions {
   /** HAR-77: answer this many of the SignalR client's `POST /client/negotiate`
    *  calls with 429, as the Free_F1 service did live (`Infinity`: all). */
   readonly signalRThrottle?: number;
-  /** HAR-87: the chart device's state when the run starts. `covered` (default):
-   *  registered, with a standing active cook whose chart covers its readings.
-   *  `uncovered`: registered, with a standing cook and no readings. `none`:
-   *  not registered and no cook, as before the first run. */
-  readonly chartCook?: 'covered' | 'uncovered' | 'none';
+  /** HAR-87: the chart device's state when the run starts. `completed`
+   *  (default, #348): registered, with a cook stopped 12 h 2 min after it
+   *  started whose chart covers its readings. `covered`: the same cook still
+   *  active, long past its 12 h. `fresh`: an active, covered cook started 5 min
+   *  before the run, inside its (self-test) 10 min span. `short`: one completed
+   *  cook that ran only 1 min. `uncovered`: an active cook long past its 12 h,
+   *  with no readings. `none`: not registered and no cook, as before the first
+   *  run. */
+  readonly chartCook?: 'completed' | 'covered' | 'fresh' | 'short' | 'uncovered' | 'none';
   /** HAR-87: the RU the chart device's chart reports (default the route's). */
   readonly chartCharge?: string;
   /** HAR-87: after a chart top-up, the chart is covered from this chart read
@@ -497,7 +504,12 @@ interface Stub {
   /** HAR-87: the arguments of each chart top-up the fake simdevice reported. */
   readonly chartTopups: string[][];
   /** HAR-87: the chart device's cooks. */
-  readonly chartCooks: () => Array<{ id: string; status: string; startTime: string }>;
+  readonly chartCooks: () => Array<{
+    id: string;
+    status: string;
+    startTime: string;
+    endTime?: string;
+  }>;
   /** HAR-87: whether the chart device is registered. */
   readonly chartRegistered: () => boolean;
   /** HAR-85: the ids of the devices registered now, sorted. */
@@ -655,7 +667,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
   let profile: Record<string, unknown> | undefined;
   const requests: Stub['requests'] = [];
   // HAR-87: the chart device and its standing cook, as an earlier run left them.
-  const chartCook = options.chartCook ?? 'covered';
+  const chartCook = options.chartCook ?? 'completed';
   /** The `--start` of the chart readings that are rolled up, as epoch ms. */
   let chartCoveredFrom: number | undefined;
   /** Chart reads left before a pending top-up is rolled up. */
@@ -671,17 +683,26 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       location: 'CI',
       isActive: true,
     });
+    const startTime =
+      chartCook === 'fresh'
+        ? new Date(FakeClock.EPOCH - 5 * 60_000).toISOString()
+        : STANDING_CHART_START;
+    const completed = chartCook === 'completed' || chartCook === 'short';
     cooks.push({
       id: STANDING_CHART_COOK_ID,
       userId: 'stub-tenant:stub-user',
       deviceId: CHART_DEVICE,
       name: 'acceptance standing chart cook',
-      status: 'active',
-      startTime: STANDING_CHART_START,
+      status: completed ? 'completed' : 'active',
+      startTime,
+      ...(chartCook === 'completed' ? { endTime: STANDING_CHART_END } : {}),
+      ...(chartCook === 'short'
+        ? { endTime: new Date(Date.parse(STANDING_CHART_START) + 60_000).toISOString() }
+        : {}),
       meatType: 'brisket',
     });
-    if (chartCook === 'covered') {
-      chartCoveredFrom = Date.parse(STANDING_CHART_START);
+    if (chartCook !== 'uncovered') {
+      chartCoveredFrom = Date.parse(startTime);
     }
   }
   if (options.simActiveCook) {
@@ -1140,7 +1161,10 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           const reachedAt =
             options.targetsFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP;
           for (const [channel, target] of Object.entries(tagged.targetTemps ?? {})) {
-            const value = reading[channel === 'grill' ? 'smokerTemp' : `${channel.replace('probe', 'food')}Temp`];
+            const value =
+              reading[
+                channel === 'grill' ? 'smokerTemp' : `${channel.replace('probe', 'food')}Temp`
+              ];
             if (typeof value === 'number' && value >= target) {
               tagged.targetsReached = { ...tagged.targetsReached, [channel]: { reachedAt } };
             }
@@ -1820,7 +1844,12 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
     chartCooks: () =>
       cooks
         .filter(c => c.deviceId === CHART_DEVICE)
-        .map(({ id, status, startTime }) => ({ id, status, startTime })),
+        .map(({ id, status, startTime, endTime }) => ({
+          id,
+          status,
+          startTime,
+          ...(endTime ? { endTime } : {}),
+        })),
     chartRegistered: () => devices.has(CHART_DEVICE),
     deviceIds: () => [...devices.keys()].sort(),
     scriptRuns,
@@ -2588,8 +2617,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // HAR-67 and HAR-68: the isolation and twin groups use every cooks route too.
     const twin = result.failures.filter(line => line.startsWith('FAIL device twin ›'));
     expect(twin).toHaveLength(twinFailures(route, true));
-    // HAR-87: the cook-chart group lists the chart device's active cooks; it
-    // starts or stops none while its standing cook is there.
+    // HAR-87: the cook-chart group lists the chart device's cooks; it starts or
+    // stops none while its completed 12 h cook is there (#348).
     const chart = result.failures.filter(line => line.startsWith('FAIL cook chart ›'));
     expect(chart).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     const lifecycle = result.failures.filter(line => line.startsWith('FAIL cooks lifecycle ›'));
@@ -2601,9 +2630,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
       lifecycle.length + 1 + twin.length + targets.length + chart.length
     );
     expect(result.failures[0]).toContain('cooks lifecycle ›');
-    expect(
-      result.failures[result.failures.length - 1 - targets.length - chart.length]
-    ).toContain('signalr isolation ›');
+    expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
+      'signalr isolation ›'
+    );
     for (const failure of result.failures) {
       expect(failure).toMatch(new RegExp(`${escape(route)}( \\(peer\\))? → 503`));
     }
@@ -3559,9 +3588,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
       lifecycle.length + 1 + twin.length + targets.length + chart.length
     );
     expect(result.failures[0]).toContain('cooks lifecycle ›');
-    expect(
-      result.failures[result.failures.length - 1 - targets.length - chart.length]
-    ).toContain('signalr isolation ›');
+    expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
+      'signalr isolation ›'
+    );
     for (const failure of result.failures) {
       expect(failure).toContain(route);
       expect(failure).toContain(`missing ${REQUEST_CHARGE_HEADER} header`);
@@ -4433,11 +4462,13 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     expect(result.lines.filter(line => line.startsWith('METRIC targets-reached-ms '))).toHaveLength(
       1
     );
-    expect(result.lines.filter(line => line.startsWith('METRIC alert-token-gone-ms '))).toHaveLength(
-      1
-    );
+    expect(
+      result.lines.filter(line => line.startsWith('METRIC alert-token-gone-ms '))
+    ).toHaveLength(1);
     // #244: the token went in a POST body only; GET and DELETE name its id.
-    const phoneRequests = stub!.requests.filter(r => r.path.startsWith('/api/users/me/push-tokens'));
+    const phoneRequests = stub!.requests.filter(r =>
+      r.path.startsWith('/api/users/me/push-tokens')
+    );
     expect(phoneRequests.map(r => `${r.method} ${r.path}`)).toEqual([
       'POST /api/users/me/push-tokens',
       'GET /api/users/me/push-tokens',
@@ -4465,9 +4496,7 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
       r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)
     );
     expect(polls).toHaveLength(1 + 90 / 2);
-    expect(fakeClock.slept).toEqual(
-      Array.from({ length: 90 / 2 }, () => TARGETS_POLL.intervalMs)
-    );
+    expect(fakeClock.slept).toEqual(Array.from({ length: 90 / 2 }, () => TARGETS_POLL.intervalMs));
   });
 
   it('(b) fails when a channel is recorded at the first reading, not the second', async () => {
@@ -4496,8 +4525,9 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
       'the made-up token was still registered 60 s after the targets were reached'
     );
     expect(fakeClock.slept).toEqual(
-      Array.from({ length: TOKEN_GONE_POLL.capMs / TOKEN_GONE_POLL.intervalMs }, () =>
-        TOKEN_GONE_POLL.intervalMs
+      Array.from(
+        { length: TOKEN_GONE_POLL.capMs / TOKEN_GONE_POLL.intervalMs },
+        () => TOKEN_GONE_POLL.intervalMs
       )
     );
   });
@@ -5079,11 +5109,12 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
   const STEPS = [
     'the chart device is configured (ACCEPTANCE_CHART_DEVICE_ID, ACCEPTANCE_CHART_STATE_DIR)',
     'POST /devices/claim claims the chart device for the caller with its own claim code',
-    'GET /cooks?deviceId=<chart>&status=active finds the standing cook (POST /cooks starts one when there is none)',
-    "GET /cooks/{cookId}/chart: is the standing cook's 12 h covered",
+    'GET /cooks?deviceId=<chart> finds the chart cook: the active one, else the newest completed one that ran 12 h (POST /cooks starts one when there is neither)',
+    "GET /cooks/{cookId}/chart: is the chart cook's 12 h covered",
     'simdevice tops the chart device up to 12 h of readings from the cook start when it is not',
     'GET /cooks/{cookId}/chart covers 12 h once the top-up is rolled up',
     `GET /cooks/{cookId}/chart of a 12 h cook costs at most ${CHART_RU_BUDGET} RU`,
+    'POST /cooks/{cookId}/stop stops the chart cook once its 12 h have passed',
   ];
   const metric = (result: Run, name: string) =>
     result.lines.filter(line => line.startsWith(`METRIC ${name} `));
@@ -5113,9 +5144,10 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(chartRequests('POST', /^\/api\/cooks$/)).toHaveLength(1);
     const cooks = stub!.chartCooks();
     expect(cooks).toHaveLength(1);
-    // It is never stopped.
+    // #348: it is not stopped before its 12 h have passed.
     expect(cooks[0].status).toBe('active');
     expect(chartRequests('POST', /\/stop$/)).toHaveLength(0);
+    expect(metric(result, 'chart-cook-stopped')).toEqual(['METRIC chart-cook-stopped 0']);
     // One top-up, as the chart device, stamped from the cook's start.
     expect(stub!.chartTopups).toEqual([
       [
@@ -5150,7 +5182,7 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(chartRequests('GET', /\/chart$/)).toHaveLength(1 + 2 + 1);
   });
 
-  it('(a) with an uncovered standing cook: tops that cook up, starting nothing', async () => {
+  it('(a) with an uncovered active cook past its 12 h: tops that cook up, starting nothing, then stops it', async () => {
     const result = await runChart({ chartCook: 'uncovered', chartCoveredFromRead: 3 });
 
     expect(result.failures).toEqual([]);
@@ -5159,19 +5191,40 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(stub!.chartTopups).toHaveLength(1);
     expect(stub!.chartTopups[0].slice(2, 4)).toEqual(['--start', STANDING_CHART_START]);
     expect(stub!.chartCooks()).toEqual([
-      { id: STANDING_CHART_COOK_ID, status: 'active', startTime: STANDING_CHART_START },
+      {
+        id: STANDING_CHART_COOK_ID,
+        status: 'completed',
+        startTime: STANDING_CHART_START,
+        // Stopped at the fake clock's time after the top-up's polls.
+        endTime: new Date(fakeClock.now()).toISOString(),
+      },
     ]);
+    expect(metric(result, 'chart-cook-stopped')).toEqual(['METRIC chart-cook-stopped 1']);
     expect(metric(result, 'chart-topup-sent')).toEqual([
       `METRIC chart-topup-sent ${CHART.readings}`,
     ]);
     expect(chartRequests('GET', /\/chart$/)).toHaveLength(1 + 3 + 1);
   });
 
-  it('(b) covered: sends nothing and measures one more load', async () => {
+  it('(b) a completed 12 h cook, covered: sends nothing, measures one more load and stops nothing', async () => {
     const result = await runChart();
 
     expect(result.failures).toEqual([]);
+    STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
     expect(stub!.chartTopups).toEqual([]);
+    expect(chartRequests('GET', /^\/api\/cooks\?/).map(r => r.path)).toEqual([
+      `/api/cooks?deviceId=${CHART_DEVICE}`,
+    ]);
+    expect(chartRequests('POST', /\/stop$/)).toHaveLength(0);
+    expect(metric(result, 'chart-cook-stopped')).toEqual(['METRIC chart-cook-stopped 0']);
+    expect(stub!.chartCooks()).toEqual([
+      {
+        id: STANDING_CHART_COOK_ID,
+        status: 'completed',
+        startTime: STANDING_CHART_START,
+        endTime: STANDING_CHART_END,
+      },
+    ]);
     // No send: the chart device only synced its twin and showed its claim code
     // for the claim (HAR-140).
     expect(result.lines.filter(line => /EXEC\s+simdevice/.test(line))).toEqual([
@@ -5189,6 +5242,82 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(
       chartRequests('GET', new RegExp(`/cooks/${STANDING_CHART_COOK_ID}/chart$`))
     ).toHaveLength(2);
+  });
+
+  it('(b) #348: an active, covered cook past its 12 h is measured, then stopped', async () => {
+    const result = await runChart({ chartCook: 'covered' });
+
+    expect(result.failures).toEqual([]);
+    STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
+    expect(stub!.chartTopups).toEqual([]);
+    expect(chartRequests('POST', /^\/api\/cooks$/)).toHaveLength(0);
+    expect(chartRequests('POST', /\/stop$/).map(r => r.path)).toEqual([
+      `/api/cooks/${STANDING_CHART_COOK_ID}/stop`,
+    ]);
+    // Stopped after the measurement: the last chart read comes before the stop.
+    const chartIndex = stub!.requests
+      .map(r => r.path)
+      .lastIndexOf(`/api/cooks/${STANDING_CHART_COOK_ID}/chart`);
+    const stopIndex = stub!.requests
+      .map(r => r.path)
+      .indexOf(`/api/cooks/${STANDING_CHART_COOK_ID}/stop`);
+    expect(stopIndex).toBeGreaterThan(chartIndex);
+    expect(metric(result, 'chart-cook-stopped')).toEqual(['METRIC chart-cook-stopped 1']);
+    const [stopped] = stub!.chartCooks();
+    expect(stopped.status).toBe('completed');
+    expect(
+      Date.parse(stopped.endTime as string) - Date.parse(stopped.startTime)
+    ).toBeGreaterThanOrEqual(CHART.readings * CHART.stepSeconds * 1000);
+  });
+
+  it('(b) #348: an active cook still inside its 12 h is measured and left active', async () => {
+    const result = await runChart({ chartCook: 'fresh' });
+
+    expect(result.failures).toEqual([]);
+    expect(chartRequests('POST', /^\/api\/cooks$/)).toHaveLength(0);
+    expect(chartRequests('POST', /\/stop$/)).toHaveLength(0);
+    expect(metric(result, 'chart-cook-stopped')).toEqual(['METRIC chart-cook-stopped 0']);
+    expect(stub!.chartCooks().map(c => c.status)).toEqual(['active']);
+  });
+
+  it('(b) #348: a completed cook that ran less than 12 h is not measured: a new cook is started and topped up', async () => {
+    const result = await runChart({ chartCook: 'short' });
+
+    expect(result.failures).toEqual([]);
+    expect(chartRequests('POST', /^\/api\/cooks$/)).toHaveLength(1);
+    const cooks = stub!.chartCooks();
+    expect(cooks).toHaveLength(2);
+    const started = cooks.find(c => c.id !== STANDING_CHART_COOK_ID)!;
+    expect(started.status).toBe('active');
+    expect(stub!.chartTopups).toHaveLength(1);
+    expect(stub!.chartTopups[0].slice(2, 4)).toEqual([
+      '--start',
+      new Date(Date.parse(started.startTime)).toISOString(),
+    ]);
+    expect(chartRequests('POST', /\/stop$/)).toHaveLength(0);
+  });
+
+  it('(c) #348: the cook past its 12 h is stopped even when the measurement fails', async () => {
+    const result = await runChart({ chartCook: 'covered', chartCharge: '41' });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${STEPS[6]}`);
+    expect(result.lines).toContain(`PASS ${GROUP} ${STEPS[7]}`);
+    expect(stub!.chartCooks().map(c => c.status)).toEqual(['completed']);
+  });
+
+  it('(c) #348: fails naming the stop when it is refused', async () => {
+    const result = await runChart({
+      chartCook: 'covered',
+      failRoute: { route: 'POST /cooks/{cookId}/stop', status: 503 },
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.failures).toEqual([
+      expect.stringContaining(`FAIL ${GROUP} ${STEPS[7]} — POST /cooks/{cookId}/stop → 503`),
+    ]);
+    expect(stub!.chartCooks().map(c => c.status)).toEqual(['active']);
   });
 
   it('(b) the whole suite passes on a first run (no standing cook yet)', async () => {
@@ -5235,6 +5364,9 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
       `SKIP ${GROUP} ${STEPS[6]} (an earlier proof in this group failed)`
     );
     expect(metric(result, 'chart-ru-12h')).toEqual([]);
+    // #348: the last step runs anyway, and stops the cook past its 12 h.
+    expect(result.lines).toContain(`PASS ${GROUP} ${STEPS[7]}`);
+    expect(stub!.chartCooks().map(c => c.status)).toEqual(['completed']);
   });
 
   it('(d) fails clearly when neither chart variable is set, sending nothing', async () => {
@@ -5254,11 +5386,13 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
       `FAIL ${GROUP} ${STEPS[0]} — before any request: ACCEPTANCE_CHART_DEVICE_ID and ` +
         'ACCEPTANCE_CHART_STATE_DIR are not set; the cook-chart proof needs the chart device',
     ]);
-    STEPS.slice(1).forEach(step =>
+    STEPS.slice(1, 7).forEach(step =>
       expect(result.lines).toContain(
         `SKIP ${GROUP} ${step} (an earlier proof in this group failed)`
       )
     );
+    // #348: the always-run stop finds no cook and sends nothing.
+    expect(result.lines).toContain(`PASS ${GROUP} ${STEPS[7]}`);
     expect(stub.requests).toHaveLength(0);
   });
 
