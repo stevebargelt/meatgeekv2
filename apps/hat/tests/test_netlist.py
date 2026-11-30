@@ -176,6 +176,21 @@ class NetlistTest(unittest.TestCase):
         self.assertSameNet(("J1", "1"), ("J1", "17"))
         self.assertNotSameNet(("J1", "1"), ("J1", PI_GND[0]))
 
+    def test_pin_map_3v3_feeds_exactly_the_bead_gates_jumper_eink_and_eeprom(self):
+        # The spec's 3.3V row: the analog rail's ferrite bead, the level shifters' gates, the display
+        # jumper's 3.3V side, the e-ink VCC and the (not populated) EEPROM with its pull-ups and cap.
+        v = self.pi_3v3
+        bead = self.one_two_pin_between(v, self.analog, "FB", "ferrite bead")
+        gates = {(q, Q_G) for q, _ in self.members("J1", PI_SDA) | self.members("J1", PI_SCL) if q != "J1"}
+        u2 = self.by_footprint("SOIC-8", "U")
+        eeprom_parts = {(r, p) for r, p in self.nl.members[v]
+                        if r in self.eeprom_group()[1] and r != u2}
+        self.assertEqual(len(eeprom_parts), 4, "three pull-ups and the decoupling capacitor")
+        expected = ({("J1", "1"), ("J1", "17"), (self.jumper, "3"), (self.eink, "1"), (u2, EE_VCC)}
+                    | {n for n in self.nl.members[v] if n[0] == bead} | gates | eeprom_parts)
+        self.assertEqual(len(gates), 2, gates)
+        self.assertEqual(self.nl.members[v], expected)
+
     def test_pi_5v_goes_to_the_display_jumper_only(self):
         self.assertSameNet(("J1", "2"), ("J1", "4"))
         self.assertEqual(self.members("J1", "2"), {("J1", "2"), ("J1", "4"), (self.jumper, "1")})
@@ -245,8 +260,13 @@ class NetlistTest(unittest.TestCase):
 
     def test_pin_map_id_eeprom(self):
         u2 = self.by_footprint("SOIC-8", "U")
-        self.assertIn(("J1", PI_ID_SD), self.members(u2, EE_SDA))  # GPIO0
-        self.assertIn(("J1", PI_ID_SC), self.members(u2, EE_SCL))  # GPIO1
+        for pi_pin, ee_pin in ((PI_ID_SD, EE_SDA), (PI_ID_SC, EE_SCL)):  # GPIO0, GPIO1
+            with self.subTest(pi_pin=pi_pin):
+                net = self.nl.net("J1", pi_pin)
+                pull = self.one_two_pin_between(net, self.pi_3v3, "R", f"pull-up on J1 pin {pi_pin}")
+                self.assertEqual(self.nl.parts[pull]["value"], "3.9k")
+                self.assertEqual(self.members("J1", pi_pin), {("J1", pi_pin), (u2, ee_pin)} |
+                                 {n for n in self.nl.members[net] if n[0] == pull})
         self.assertNotSameNet(("J1", PI_ID_SD), ("J1", PI_SDA))
         self.assertNotSameNet(("J1", PI_ID_SC), ("J1", PI_SCL))
 
@@ -347,9 +367,11 @@ class NetlistTest(unittest.TestCase):
     def test_display_vcc_comes_only_from_the_jumper(self):
         d, jp = self.display, self.jumper
         vcc = self.nl.net(d, "2")
-        # Besides the header and the jumper's middle pin, only the display-side pull-ups touch it.
-        others = {(r, p) for r, p in self.nl.members[vcc] if (r, p) not in {(d, "2"), (jp, "2")}}
-        self.assertTrue(all(r.startswith("R") for r, _ in others), others)
+        # Besides the header and the jumper's middle pin, only the two display-side pull-ups touch it.
+        pulls = {self.one_two_pin_between(self.nl.net(d, pin), vcc, "R", f"pull-up on J8 pin {pin}")
+                 for pin in ("3", "4")}
+        self.assertEqual(len(pulls), 2, pulls)
+        self.assertEqual({r for r, _ in self.nl.members[vcc]}, {d, jp} | pulls)
         self.assertIn((jp, "2"), self.nl.members[vcc])
         self.assertEqual(self.nl.net(jp, "1"), self.pi("2"), "jumper pin 1 is 5V")
         self.assertEqual(self.nl.net(jp, "3"), self.pi_3v3, "jumper pin 3 is the Pi's 3.3V")
@@ -410,9 +432,8 @@ class NetlistTest(unittest.TestCase):
         group = {u2}
         for pin in (EE_SDA, EE_SCL, EE_WP):
             group |= {r for r, _ in self.members(u2, pin)}
-        group |= {r for r in self.nl.parts if r.startswith("C") and
-                  {self.nl.net(r, "1"), self.nl.net(r, "2")} == {self.nl.net(u2, EE_VCC), self.gnd} and
-                  self.nl.dnp(r)}
+        # Its decoupling capacitor, found by connection alone: the DNP test then checks it is DNP.
+        group.add(self.one_two_pin_between(self.nl.net(u2, EE_VCC), self.gnd, "C", "U2 decoupling capacitor"))
         return u2, group - {"J1"}
 
     def test_eeprom_is_a_soic8_24c32_wired_as_the_hat_id_eeprom(self):

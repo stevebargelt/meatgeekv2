@@ -122,13 +122,22 @@ JACK_SJ1 = lcsc("C20182914", "Extended", "CUI SJ1-3523N")
 FP_JACK = "Connector_Audio:Jack_3.5mm_CUI_SJ1-3523N_Horizontal"
 FP_HDR = "Connector_PinHeader_2.54mm:PinHeader_1x{:02d}_P2.54mm_Vertical"
 
+BSS138 = lcsc("C78284", "Extended", "BSS138")
+R3K9 = lcsc("C23018", "Basic", "0603WAF3901T5E")
+
 GND_PINS = (6, 9, 14, 20, 25, 30, 34, 39)
+
+
+def port_net(label: str, role: str) -> str:
+    """A Port's net name: its silkscreen label without spaces, then the role (NODE or ADC)."""
+    return f"{label.replace(' ', '')}_{role}"
+
 
 def port(n: int, label: str, x: float):
     """One Port: 1k 0.1% from the analog rail to the tip node, TVS from the tip to ground, and a
     1k / 100nF low-pass from the tip into ADC channel n. The Probe (Pt1000) sits from tip to ground.
     Port n uses jack J(2+n), D(1+n), R(2n+1) on top, R(2n+2) in series and C(5+n) at the ADC pin."""
-    node, adc = f"{label.replace(' ', '')}_NODE", f"{label.replace(' ', '')}_ADC"
+    node, adc = port_net(label, "NODE"), port_net(label, "ADC")
     return [
         Part(f"R{2 * n + 1}", R, "1k 0.1%", FP_R0603, (x + 25.4, 139.7), {"1": V3V3A, "2": node}, R1K_01),
         Part(f"J{2 + n}", JACK, label, FP_JACK, (x, 165.1), {"T": node, "R": GND, "S": GND}, JACK_SJ1),
@@ -140,7 +149,7 @@ def port(n: int, label: str, x: float):
 
 
 PORT_LABELS = ["SMOKER", "FOOD 1", "FOOD 2", "FOOD 3", "FOOD 4"]  # CH0..CH4, silkscreen labels
-PORT_ADC = {n: f"{label.replace(' ', '')}_ADC" for n, label in enumerate(PORT_LABELS)}
+PORT_ADC = {n: port_net(label, "ADC") for n, label in enumerate(PORT_LABELS)}
 
 PARTS = [
     Part("J1", PI_HEADER, "Pi4_GPIO_2x20", "Connector_PinSocket_2.54mm:PinSocket_2x20_P2.54mm_Vertical",
@@ -180,9 +189,9 @@ PARTS = [
     # BSS138 level shifters: gate on the Pi's 3.3V, source on the Pi side (the Pi 4's own 1.8k
     # pull-ups), drain on the display side with 10k to the selected display VCC.
     Part("Q1", NMOS, "BSS138", "Package_TO_SOT_SMD:SOT-23", (330.2, 76.2),
-         {"1": V3V3, "2": PI_SDA, "3": DISP_SDA}, lcsc("C78284", "Extended", "BSS138")),
+         {"1": V3V3, "2": PI_SDA, "3": DISP_SDA}, BSS138),
     Part("Q2", NMOS, "BSS138", "Package_TO_SOT_SMD:SOT-23", (330.2, 96.52),
-         {"1": V3V3, "2": PI_SCL, "3": DISP_SCL}, lcsc("C78284", "Extended", "BSS138")),
+         {"1": V3V3, "2": PI_SCL, "3": DISP_SCL}, BSS138),
     Part("R11", R, "10k", FP_R0603, (350.52, 50.8), {"1": DISP_VCC, "2": DISP_SDA}, R10K),
     Part("R12", R, "10k", FP_R0603, (350.52, 60.96), {"1": DISP_VCC, "2": DISP_SCL}, R10K),
     # E-ink header, Waveshare's order: VCC, GND, DIN, CLK, CS, DC, RST, BUSY.
@@ -203,9 +212,9 @@ PARTS = [
          {"1": GND, "2": GND, "3": GND, "4": GND, "8": V3V3, "7": EE_WP, "6": ID_SC, "5": ID_SD},
          lcsc("C60583", "Extended", "AT24C32D-SSHM-T"), dnp=True),
     Part("R14", R, "3.9k", FP_R0603, (241.3, 215.9), {"1": V3V3, "2": ID_SD},
-         lcsc("C23018", "Basic", "0603WAF3901T5E"), dnp=True),
+         R3K9, dnp=True),
     Part("R15", R, "3.9k", FP_R0603, (241.3, 226.06), {"1": V3V3, "2": ID_SC},
-         lcsc("C23018", "Basic", "0603WAF3901T5E"), dnp=True),
+         R3K9, dnp=True),
     Part("R16", R, "10k", FP_R0603, (241.3, 236.22), {"1": V3V3, "2": EE_WP}, R10K, dnp=True),
     Part("C10", C, "100nF", FP_C0603, (241.3, 246.38), {"1": V3V3, "2": GND}, C100N, dnp=True),
 ]
