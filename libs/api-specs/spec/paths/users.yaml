@@ -126,7 +126,7 @@ user-me:
       '500':
         $ref: '../components/responses.yaml#/ServerError'
 
-# #244: the caller's phones, by their APNs device token, for Milestone notifications.
+# #244: the caller's phones, by their APNs device token, for target notifications.
 # Implemented in apps/api/src/functions/users/push-tokens.ts. The token is in
 # the POST body only; every other place knows a phone by its id, the token's
 # SHA-256, so no token is in a URL, a response or a log.

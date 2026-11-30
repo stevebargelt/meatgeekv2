@@ -7,7 +7,7 @@ device's connection, claim with the code the device shows, rename, release)
 and cooks (list with filters and paging, start from a device, open, stop). An
 active cook's screen shows its readings live over SignalR, and every cook's
 screen draws the whole cook as one chart. With the User's permission it
-registers the phone for Milestone notifications and presents them; tapping one opens
+registers the phone for target notifications and presents them; tapping one opens
 the cook. It is the iOS counterpart of the
 [web app](web-app.md), which is the reference for how each screen behaves; the
 two share only the OpenAPI contract in `libs/api-specs/spec`.

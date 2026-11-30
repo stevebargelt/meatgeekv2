@@ -272,7 +272,7 @@ model {
         users = component 'users' {
           description '''
             GET and PUT /users/me. #244: GET and POST /users/me/push-tokens and DELETE
-            /users/me/push-tokens/{tokenId}, the phones Milestone notifications go to. A phone is its APNs
+            /users/me/push-tokens/{tokenId}, the phones target notifications go to. A phone is its APNs
             device token, sent in the POST body only; it is never returned, never in a URL and
             never logged, and is known everywhere else by its id, the token's SHA-256.
           '''
@@ -325,7 +325,7 @@ model {
             If-Match replace only when a channel's state changes. A failed write throws and the
             host retries the batch; readings already counted are ignored.
 
-            Milestone notifications (#244): each reach not yet notified is sent to every phone the cook's owner
+            Target notifications (#244): each reach not yet notified is sent to every phone the cook's owner
             registered, as a Time Sensitive notification ("Food 1 reached 203 °F", body the cook's
             name, in the device's unit; a late reading adds "40 minutes ago"), one thread per cook.
             The reach is recorded as notified on the cook (`targetsAlerted`, never returned) only
@@ -684,7 +684,7 @@ model {
       technology 'consumer group api-targets, identity-based'
     }
     cloud.api.targets -> cloud.api.repos "device owner; the tagged cook: read, If-Match replace; the owner's phones"
-    cloud.api.targets -> apns "a Milestone notification per reach, to each of the owner's phones" {
+    cloud.api.targets -> apns "a target notification per reach, to each of the owner's phones" {
       technology 'HTTP/2, apns-push-type alert, interruption-level time-sensitive'
       description 'Through the same client and provider-token cache as GET /health/apns (#244). A 410 or BadDeviceToken answer deletes the token.'
     }
@@ -699,12 +699,12 @@ model {
     cloud.api.activityRestart -> cloud.api.repos "running cooks due a restart; the new channel, If-Match replace; the owner's phones"
     cloud.api.activityRestart -> apns 'past 7.5 hours: new channel, push-to-start on it, end the old one' {
       technology 'HTTP/2, apns-push-type liveactivity'
-      description 'The banner "Still cooking: <name>" makes no sound (#252). Milestone notifications do not go this way, so a failed restart costs none.'
+      description 'The banner "Still cooking: <name>" makes no sound (#252). Target notifications do not go this way, so a failed restart costs none.'
     }
     apns -> mobile.lockScreen 'start, update, end of the lock-screen activity' {
       description 'Arrives with the app closed. Delivery is proven on the owner\'s iPhone by the steps in apps/ios/README.md.'
     }
-    apns -> mobile.notifications 'Time Sensitive Milestone notification' {
+    apns -> mobile.notifications 'Time Sensitive target notification' {
       description "The app registers its token with POST /users/me/push-tokens (#245). Proven on dev without a phone: a made-up token is deleted when Apple answers its notification BadDeviceToken. Delivery to a phone is not proven yet: the owner's iPhone check (the steps in apps/ios/README.md) proves it."
     }
     cloud.realtime -> web.livePanel 'temperature, cook_stopped' {
