@@ -529,6 +529,14 @@ jobs:
         # operator's shell while still reaching a PASS is fail-open.
         run: bash apps/infrastructure/scripts/fixtures/run-destroy-guard-fixtures.sh
 
+      - name: Dev apply-lag detector fixtures (#224)
+        # scripts/dev-apply-lag-check.sh is what infra-dev-apply-watch.yml runs on
+        # a schedule to catch a green main SHA left unapplied to dev (MG-38). The
+        # harness drives it through a FAKE `gh`, so it reaches no network and
+        # needs no credential, and pins both states: a red main tip with the
+        # newest green SHA applied must not alert, a green SHA ahead of dev must.
+        run: bash apps/infrastructure/scripts/fixtures/run-dev-apply-lag-fixtures.sh
+
       - name: Cross-module replacement-propagation fixtures (MG-48)
         # Checks 18 and 19 are lexical Terraform guards, so their regression
         # coverage mutates isolated INFRA_DIR copies and needs neither Azure

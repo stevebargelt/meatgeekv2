@@ -307,8 +307,9 @@ jobs:
     # qualifier is load-bearing and is NOT a formality: a run only ever fires off
     # a CI run that concluded `success`, so if the newest commit's CI is RED
     # there is no surviving run at all, and the queue-dropped SHAs stay
-    # unreconciled with nothing red anywhere in the repo. That is the MG-38
-    # residual — same gap as the superseded-skip case in step 1 below; see
+    # unreconciled with nothing red in this workflow. That is the MG-38
+    # residual — same gap as the superseded-skip case in step 1 below, and
+    # infra-dev-apply-watch.yml is what goes red for it; see
     # docs/infrastructure/mg23-live-acceptance.md §10.
     # PER-COMMIT AUDITABILITY DOES NOT HOLD either way — you cannot conclude
     # "an apply ran for commit X" from the fact that X reached main. Check the
@@ -412,9 +413,15 @@ jobs:
       #        apply happens for EITHER commit — the superseded one skipped, the
       #        superseding one never triggered — and nothing in this repo goes
       #        red to say so. Reconciliation resumes only once some later main
-      #        SHA goes green. MG-38 adds the missed-reconciliation detector;
-      #        until it lands, that gap is unmonitored. See the accepted-residual
-      #        entry in docs/infrastructure/mg23-live-acceptance.md §10.
+      #        SHA goes green. The gap is DETECTED, not closed:
+      #        infra-dev-apply-watch.yml runs scripts/dev-apply-lag-check.sh every
+      #        6 hours and goes red when a green main SHA is ahead of the last
+      #        SHA applied to dev for over 2 hours (a red main tip whose newest
+      #        green SHA IS applied stays green). It does not apply; the owner
+      #        runs this workflow's recovery path. Two things it relies on here:
+      #        the step name "Terraform apply ..." (its success marks a run as
+      #        having applied), and that a run that applied has the head SHA it
+      #        applied. See docs/infrastructure/mg23-live-acceptance.md §10.
       #      workflow_dispatch (recovery) -> a superseded run FAILS. The operator
       #        chose a specific moment and reviewed a specific plan, possibly with
       #        a destroy authorization attached to it. Silently skipping would
@@ -499,7 +506,7 @@ jobs:
             echo "main advanced past the CI'd commit — this run is SUPERSEDED."
             echo "Skipping cleanly. The next reconcile off a GREEN-required-CI main SHA converges."
             echo "MG-38 residual: if the superseding commit's CI is RED, NEITHER commit is applied"
-            echo "and nothing goes red to say so. Reconciliation resumes at the next green main SHA."
+            echo "and nothing here goes red; infra-dev-apply-watch.yml alerts if dev stays behind a green main SHA."
           fi
 
       # 2. THE EXACT CI'd COMMIT — never a floating ref. `main` can advance while
@@ -762,7 +769,7 @@ jobs:
             echo "main advanced while this run was planning — SUPERSEDED, nothing applied."
             echo "Skipping cleanly. The next reconcile off a GREEN-required-CI main SHA converges."
             echo "MG-38 residual: if the superseding commit's CI is RED, NEITHER commit is applied"
-            echo "and nothing goes red to say so. Reconciliation resumes at the next green main SHA."
+            echo "and nothing here goes red; infra-dev-apply-watch.yml alerts if dev stays behind a green main SHA."
           fi
 
       # 9. APPLY THAT EXACT SAVED PLAN. `tfplan.bin` — never a bare
