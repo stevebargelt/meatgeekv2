@@ -907,11 +907,12 @@ model {
       }
       chart = component 'volume-cook-chart.proof.ts' {
         description '''
-          Keeps one standing active cook on `<sim>-chart` and never stops it. If its chart does
-          not cover 12 h, a one-time top-up of 8,640 readings by `simdevice --start <startTime>
-          --step 5s`; rollups have no TTL, so later runs send nothing. Then one more
-          `GET /cooks/{cookId}/chart` is the measurement: `METRIC chart-ru-12h` must be at most 40
-          (measured 6.19).
+          Keeps one chart cook on `<sim>-chart`: the active one, else the newest completed one that
+          ran at least 12 h, else a new one. If its chart does not cover 12 h, a one-time top-up of
+          8,640 readings by `simdevice --start <startTime> --step 5s`; rollups have no TTL, so later
+          runs send nothing. Then one more `GET /cooks/{cookId}/chart` is the measurement:
+          `METRIC chart-ru-12h` must be at most 40 (measured 6.19). Last, run always: it stops the
+          cook once its 12 h have passed (#348), so the chart device holds no active cook.
         '''
       }
     }

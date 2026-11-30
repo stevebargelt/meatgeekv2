@@ -21,18 +21,27 @@ import { topupTimeLimitMs, VOLUME } from './telemetry-volume.proof';
  * `GET /cooks/{cookId}/chart` (HAR-86) reads the cook's device's hourly rollup
  * documents. The server sets a cook's `startTime` when it starts it, and
  * device-twin.proof.ts starts and stops cooks on the standing simulated device
- * every run, so this proof keeps ONE STANDING ACTIVE COOK on the second
- * standing device, the chart device (ACCEPTANCE_CHART_DEVICE_ID, HAR-84), and
- * NEVER stops it. An active cook's chart covers every reading from `startTime`
- * on with no upper bound, so the readings are stamped from `startTime` forward
- * (`simdevice --start <startTime> --step 5s`), whenever they are sent.
+ * every run, so this proof keeps ONE CHART COOK on the second standing device,
+ * the chart device (ACCEPTANCE_CHART_DEVICE_ID, HAR-84). An active cook's
+ * chart covers every reading from `startTime` on with no upper bound, so the
+ * readings are stamped from `startTime` forward (`simdevice --start
+ * <startTime> --step 5s`), whenever they are sent; they end at `startTime +
+ * 12 h − 5 s`.
+ *
+ * #348: the cook is stopped once `startTime + 12 h` has passed. A stopped
+ * cook's chart covers `[startTime, endTime)` (get-cook-chart.ts), and its
+ * `endTime` is then at least `startTime + 12 h`, so it still holds every
+ * reading. Later runs measure that completed cook, and the chart device has no
+ * active cook for the device-silent-during-cook alert to count (it never
+ * connects outside a run).
  *
  *   1. the chart device is configured (both variables are set);
  *   2. (HAR-140) the chart device is claimed for the caller with its own claim
  *      code (`POST /devices/claim`, 201 or 200; `claimStandingDevice` in
  *      ../lib/enrolment), and never released;
- *   3. the standing cook is found with `GET /cooks?deviceId=<chart>&status=
- *      active`; with none, `POST /cooks` starts one;
+ *   3. the chart cook is found with `GET /cooks?deviceId=<chart>`: the
+ *      active one, else the newest completed one that ran at least 12 h
+ *      ({@link chartCookOf}); with neither, `POST /cooks` starts one;
  *   4. the chart is loaded and checked for coverage ({@link chartCoverage});
  *   5. if it is not covered, `simdevice` sends {@link CHART.readings} readings
  *      as the chart device, stamped `startTime + i × 5 s`, paced as the volume
@@ -40,13 +49,16 @@ import { topupTimeLimitMs, VOLUME } from './telemetry-volume.proof';
  *      chart-topup-sent` is the number sent (0 when none);
  *   6. one more `GET /cooks/{cookId}/chart` is the measurement: `METRIC
  *      chart-ru-12h`, `chart-points`, `chart-bucket-seconds`. It must cost at
- *      most {@link CHART_RU_BUDGET}.
+ *      most {@link CHART_RU_BUDGET};
+ *   7. (#348, always run) when the cook is active and `startTime + 12 h` (and
+ *      a minute's margin, {@link CHART.stopMarginMs}) has passed, `POST /cooks/{cookId}/stop` stops it. `METRIC
+ *      chart-cook-stopped` is 1 when it did, else 0.
  *
  * The first run tops up once: 8,640 messages, ~86k RU of routed writes plus
  * the rollup writes. Rollups have no TTL, so later runs find the chart covered
  * and send nothing; the raw readings expire after 7 days (ADR 0001), but
- * the chart never reads them. If the cook is stopped by hand, the next run
- * starts a new one and tops that up. The file name sorts after
+ * the chart never reads them. If the cook is stopped by hand before its 12 h,
+ * the next run starts a new one and tops that up. The file name sorts after
  * cooks-lifecycle.proof.ts and telemetry-volume.proof.ts, so it runs after
  * both (file-name order).
  */
@@ -62,7 +74,7 @@ import { topupTimeLimitMs, VOLUME } from './telemetry-volume.proof';
 export const CHART_RU_BUDGET = 40;
 
 /**
- * The standing cook's readings and the coverage polling. The self-test shrinks
+ * The chart cook's readings and the coverage polling. The self-test shrinks
  * `readings`; nothing else should, and there is deliberately no environment
  * variable for them. The polling runs on the injected clock (../lib/clock), so
  * the self-test keeps its live values. Pacing (interval, in flight) is the volume
@@ -73,11 +85,41 @@ export const CHART = {
   readings: 8_640,
   /** The gap between consecutive readings' timestamps (`--step`). */
   stepSeconds: 5,
+  /** #348: the last step stops the cook this long after `startTime + 12 h`,
+   *  so a few seconds of skew between this runner's clock and the API's
+   *  cannot leave it an `endTime` short of its 12 h. */
+  stopMarginMs: 60_000,
   /** Step 5: how often the chart is re-read after a top-up... */
   pollIntervalMs: 10_000,
   /** ...and for how long after the send ends. */
   pollCapMs: 15 * 60_000,
 };
+
+/** The span the chart cook's readings fill: `readings × step` (12 h live). */
+export function chartSpanMs(): number {
+  return CHART.readings * CHART.stepSeconds * 1000;
+}
+
+/**
+ * #348: which of the chart device's cooks the proof measures: the active one,
+ * else the newest completed one that ran at least {@link chartSpanMs}
+ * (`endTime − startTime`), else none (a new one is started).
+ */
+export function chartCookOf(cooks: readonly Cook[], deviceId: string): Cook | undefined {
+  const mine = cooks.filter(c => c.deviceId === deviceId);
+  const active = mine.find(c => c.status === 'active');
+  if (active) {
+    return active;
+  }
+  return mine
+    .filter(
+      c =>
+        c.status === 'completed' &&
+        c.endTime !== undefined &&
+        Date.parse(c.endTime) - Date.parse(c.startTime) >= chartSpanMs()
+    )
+    .sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime))[0];
+}
 
 /** What {@link chartCoverage} found. */
 export interface Coverage {
@@ -87,7 +129,7 @@ export interface Coverage {
 }
 
 /**
- * Whether `chart` covers the standing cook's readings: its points run from
+ * Whether `chart` covers the chart cook's readings: its points run from
  * within one bucket of `startTime` to the bucket holding the last reading,
  * `startTime + (readings − 1) × step` (12 h − 5 s live).
  *
@@ -151,7 +193,7 @@ export default defineProofs('cook chart', () => {
   };
   const standingCook = (): Cook => {
     if (!cook) {
-      throw new Error('no standing cook was found or started by an earlier proof');
+      throw new Error('no chart cook was found or started by an earlier proof');
     }
     return cook;
   };
@@ -163,7 +205,7 @@ export default defineProofs('cook chart', () => {
       route: '/cooks/{cookId}/chart',
     });
 
-  /** Load the standing cook's chart: 200, the cook's, with a request charge. */
+  /** Load the chart cook's chart: 200, the cook's, with a request charge. */
   const loadChart = async (
     api: AcceptanceApi
   ): Promise<{ response: AcceptanceResponse<CookChart>; coverage: Coverage }> => {
@@ -173,7 +215,7 @@ export default defineProofs('cook chart', () => {
     api.check(
       response,
       response.body.cookId === standing.id && response.body.deviceId === standing.deviceId,
-      `the chart is of cook ${response.body.cookId} on ${response.body.deviceId}, not the standing cook`
+      `the chart is of cook ${response.body.cookId} on ${response.body.deviceId}, not the chart cook`
     );
     return { response, coverage: chartCoverage(response.body) };
   };
@@ -198,7 +240,7 @@ export default defineProofs('cook chart', () => {
         chartDevice();
         // HAR-140: claimed once per run (200 when the caller already holds it,
         // which keeps its claimedAt and so the cook's rollups in view), never
-        // released: its standing cook would make a release 409 COOK_ACTIVE.
+        // released: a release would put its rollups out of view (HAR-136).
         await claimStandingDevice(api, 'chart', {
           name: 'Acceptance chart device',
           model: 'simdevice',
@@ -208,22 +250,23 @@ export default defineProofs('cook chart', () => {
       },
     },
     {
-      name: 'GET /cooks?deviceId=<chart>&status=active finds the standing cook (POST /cooks starts one when there is none)',
+      name: 'GET /cooks?deviceId=<chart> finds the chart cook: the active one, else the newest completed one that ran 12 h (POST /cooks starts one when there is neither)',
       async run(api: AcceptanceApi) {
         const id = chartDevice();
         if (!deviceReady) {
           throw new Error('the chart device was not claimed by an earlier proof');
         }
-        const query = new URLSearchParams({ deviceId: id, status: 'active' });
+        const query = new URLSearchParams({ deviceId: id });
         const listed = await api.request<CookListResponse>({
           method: 'GET',
           path: `/cooks?${query.toString()}`,
           route: '/cooks',
         });
         api.expectStatus(listed, 200);
-        const active = listed.body.cooks.filter(c => c.deviceId === id && c.status === 'active');
-        if (active.length > 0) {
-          cook = active[0];
+        api.check(listed, Array.isArray(listed.body?.cooks), 'body.cooks is not an array');
+        const found = chartCookOf(listed.body.cooks, id);
+        if (found) {
+          cook = found;
           return;
         }
         const started: StartCookRequest = {
@@ -231,7 +274,8 @@ export default defineProofs('cook chart', () => {
           name: 'acceptance standing chart cook',
           deviceId: id,
           meatType: 'brisket',
-          notes: 'Standing cook kept active by the live acceptance suite (HAR-87). Do not stop.',
+          notes:
+            'Chart cook of the live acceptance suite (HAR-87); it stops it once its 12 h have passed (#348).',
         };
         const response = await api.request<Cook>({ method: 'POST', path: '/cooks', body: started });
         api.expectStatus(response, 201);
@@ -244,7 +288,7 @@ export default defineProofs('cook chart', () => {
       },
     },
     {
-      name: "GET /cooks/{cookId}/chart: is the standing cook's 12 h covered",
+      name: "GET /cooks/{cookId}/chart: is the chart cook's 12 h covered",
       async run(api: AcceptanceApi) {
         ({ coverage } = await loadChart(api));
         covered = coverage.covered;
@@ -357,6 +401,41 @@ export default defineProofs('cook chart', () => {
           `the chart of a 12 h cook cost ${charge} RU, over the ${CHART_RU_BUDGET} RU budget ` +
             '(CHART_RU_BUDGET)'
         );
+      },
+    },
+    {
+      name: 'POST /cooks/{cookId}/stop stops the chart cook once its 12 h have passed',
+      // #348: run even when an earlier step failed. A stopped cook's chart
+      // still covers its readings, so a later run can top it up and measure it.
+      always: true,
+      async run(api: AcceptanceApi) {
+        if (!cook || cook.status !== 'active') {
+          api.metric('chart-cook-stopped', 0);
+          return;
+        }
+        if (clock().now() < Date.parse(cook.startTime) + chartSpanMs() + CHART.stopMarginMs) {
+          api.metric('chart-cook-stopped', 0);
+          return;
+        }
+        const stopped = await api.request<Cook>({
+          method: 'POST',
+          path: `/cooks/${encodeURIComponent(cook.id)}/stop`,
+          route: '/cooks/{cookId}/stop',
+        });
+        api.expectStatus(stopped, 200);
+        api.check(
+          stopped,
+          stopped.body?.status === 'completed' && stopped.body.endTime !== undefined,
+          `the stopped cook is ${stopped.body?.status} with endTime ${stopped.body?.endTime}, ` +
+            'expected completed with an endTime'
+        );
+        api.check(
+          stopped,
+          Date.parse(stopped.body.endTime as string) - Date.parse(cook.startTime) >= chartSpanMs(),
+          `the cook ran ${stopped.body.startTime} … ${stopped.body.endTime}, less than its ` +
+            `${chartSpanMs() / 1000} s of readings`
+        );
+        api.metric('chart-cook-stopped', 1);
       },
     },
   ];
