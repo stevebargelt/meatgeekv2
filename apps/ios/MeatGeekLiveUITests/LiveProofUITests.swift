@@ -323,7 +323,7 @@ final class Proof {
             return Int(Date().timeIntervalSince(startedAt) * 1000)
         }
         guard let ms = pushed else {
-            logWhyNotLive()
+            logConnection()
             let state = badge.exists ? "\(badge.label) (\(badge.value as? String ?? "?"))" : "no live panel"
             let seen = smoker.exists ? smoker.label : "no smoker"
             throw LiveFailure(
@@ -334,13 +334,17 @@ final class Proof {
         }
         log("METRIC ios-push-ms \(ms)")
         Live.screenshot(app, "2-cook-pushed-reading")
+        // #401: after a pass too, so a run that gave up an attempt and then
+        // recovered within the bound still shows which call hung.
+        logConnection(scrollBack: true)
     }
 
     /// #401: into the run's log, the app's connection log (one line per
     /// negotiate and hub start of the cook screen's and the lock screen's
     /// connections, with times) and any system alert over the app, such as
-    /// the notification permission prompt.
-    private func logWhyNotLive() {
+    /// the notification permission prompt. `scrollBack` swipes the cook
+    /// screen back down as far as it swiped up, for the steps after it.
+    private func logConnection(scrollBack: Bool = false) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let alert = springboard.alerts.firstMatch
         log(alert.exists ? "A system alert is over the app: \"\(alert.label)\"" : "No system alert is over the app")
@@ -349,6 +353,9 @@ final class Proof {
         while !connectionLog.exists && swipes < 3 {
             app.swipeUp()
             swipes += 1
+        }
+        defer {
+            if scrollBack { for _ in 0..<swipes { app.swipeDown() } }
         }
         guard connectionLog.exists else {
             log("No connection log on the cook screen")

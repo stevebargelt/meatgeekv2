@@ -1346,9 +1346,11 @@ id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
       `MEATGEEK_LIVE_LOG=1`, so the cook screen shows its connection log
       (`LiveConnectionLog`): one timed line per negotiate, hub start, close
       and retry of the cook screen's connection and of the lock screen's
-      (`CookActivityTracker`) (#401). When the step fails, the proof prints
-      that log and any system alert over the app (the notification prompt)
-      into the raw log;
+      (`CookActivityTracker`) (#401). Whether the step passes or fails, the
+      proof prints that log and any system alert over the app (the
+      notification prompt) into the raw log. A run that gave up an attempt
+      and then recovered within 90 s still shows it. A start error is
+      logged as its domain and code only, never with its URL;
    6. **stop** the cook, confirmed: `Status, Completed`;
    7. **release** the device from its screen, confirmed: it leaves the list.
 

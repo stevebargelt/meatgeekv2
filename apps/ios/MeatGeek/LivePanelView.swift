@@ -51,7 +51,7 @@ struct LivePanelView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier(AccessibilityID.liveReadingTime)
                 // #401: only when the live proof launched the app with
-                // MEATGEEK_LIVE_LOG=1; it reads this when a step fails.
+                // MEATGEEK_LIVE_LOG=1; it prints this after step 5.
                 if let log = model.connectionLog {
                     Text(log.text.isEmpty ? "No connection log yet" : log.text)
                         .font(.caption2.monospaced())

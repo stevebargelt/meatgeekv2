@@ -53,6 +53,19 @@ public enum LiveConnectionEvent: Equatable, Sendable, CustomStringConvertible {
         case .retrying(let after): "negotiate again in \(after.components.seconds) s"
         }
     }
+
+    /// A start error for the log, which the live proof prints into a public
+    /// run log. An error that carries `userInfo` (a `URLError`, any
+    /// Foundation `NSError`) is only its domain and code: its description
+    /// would include the failing URL. A Swift error (SignalR's own) is its
+    /// description.
+    public nonisolated static func reason(_ error: any Error) -> String {
+        let bridged = error as NSError
+        if !bridged.userInfo.isEmpty || bridged.domain == NSURLErrorDomain {
+            return "\(bridged.domain) \(bridged.code)"
+        }
+        return String(describing: error)
+    }
 }
 
 /// What `POST /negotiate` answered.
@@ -235,7 +248,7 @@ public final class LiveConnection {
         do {
             try await current.start()
         } catch {
-            dropAndRetry(.startFailed(String(describing: error)))
+            dropAndRetry(.startFailed(LiveConnectionEvent.reason(error)))
             return
         }
         guard isCurrent() else { return }

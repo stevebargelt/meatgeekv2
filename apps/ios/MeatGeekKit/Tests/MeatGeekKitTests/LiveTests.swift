@@ -567,6 +567,17 @@ struct LiveConnectionTests {
         c.connection.stop()
     }
 
+    @Test("#401: a start error is logged without the URL a URLError carries")
+    func startErrorReason() {
+        let url = URL(string: "https://example.service.signalr.net/client/?hub=cooks&id=secret-connection-id")!
+        let error = URLError(.timedOut, userInfo: [NSURLErrorFailingURLErrorKey: url, NSURLErrorFailingURLStringErrorKey: url.absoluteString])
+        let reason = LiveConnectionEvent.reason(error)
+        #expect(reason == "\(NSURLErrorDomain) \(URLError.Code.timedOut.rawValue)")
+        #expect(!reason.contains("signalr.net"))
+        #expect(!reason.contains("secret-connection-id"))
+        #expect(LiveConnectionEvent.reason(FakeHub.StartFailed()) == "StartFailed()")
+    }
+
     @Test("the retry delays are RETRY_DELAYS_MS")
     func delays() {
         #expect(LiveConnection.retryDelays == [.seconds(2), .seconds(5), .seconds(10), .seconds(30)])

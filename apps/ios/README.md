@@ -544,7 +544,8 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   the deadline the badge could stay at "Connecting…" for minutes. With
   `MEATGEEK_LIVE_LOG=1` in the launch environment (the live proof sets it),
   every connection writes its steps to a `LiveConnectionLog` that the cook
-  screen shows.
+  screen shows. A Foundation start error (a `URLError`) is logged as its domain
+  and code only, so the log carries no URL (`LiveConnectionEvent.reason`).
 - **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Smoker and
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
