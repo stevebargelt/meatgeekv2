@@ -82,8 +82,9 @@ C2–C5 (C14663), FB1 (C1002), R2 (C21190). Extended parts, and why:
 |---|---|---|---|
 | U1 | Microchip MCP3008-I/SL, SOIC-16 | C1520159 | The ADC the spec and the controller use; JLCPCB lists it as Extended |
 | R1 | Fenghua TD03G1001BT, 1kΩ 0.1% 25ppm thin film, 0603 | C666921 | Basic resistors are 1%; the divider needs 0.1% so the **Ports** read alike |
-| D1 | onsemi ESD5Z3.3T1G, SOD-523 | C61148 | A common 3.3V unidirectional ESD diode with large stock; a Basic alternative was not searched for and can replace it |
+| D1 | onsemi ESD5Z3.3T1G, SOD-523 | C61148 | JLCPCB's Basic library has no 3.3V ESD or TVS diode (searched for TVS, ESD, PESD and SMF on 2026-11-30). This is a common 3.3V unidirectional one with large stock |
 | J2 | CUI SJ1-3523N, 3.5mm stereo right-angle through-hole | C20182914 | Jacks are never Basic. Through-hole, so the builder may solder it instead |
 | J1 | BOOMELE 2.54-2*20P female socket, through-hole | C5124634 | Headers are never Basic. Its 8.5mm height suits a stacking spacer; the layout task confirms the 11mm standoff fit |
 
-D1's 105pF matters little here: it sits on the tip node, behind which the 100nF filter is far larger.
+The spec asks for a low-capacitance diode, and D1's 105pF is not low. It matters little here: D1 sits on the
+tip node, and the 100nF filter behind that node is far larger.

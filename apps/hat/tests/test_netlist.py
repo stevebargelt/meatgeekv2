@@ -62,7 +62,8 @@ class NetlistTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not NETLIST.exists():
-            raise unittest.SkipTest(f"{NETLIST} missing: run ./check.sh")
+            # Fail, never skip: a skipped suite exits 0 and reads as a pass that checked nothing.
+            raise FileNotFoundError(f"{NETLIST} missing: run apps/hat/check.sh, which exports it first")
         cls.nl = Netlist(NETLIST)
 
     # --- helpers ---------------------------------------------------------------------------
