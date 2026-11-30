@@ -576,7 +576,7 @@ traces
 | where timestamp > ago(1d)
 | where message startswith "activity channel call failed"
 | parse message with "activity channel call failed op=" op " cookId=" cookId " status=" status " reason=" reason
-| summarize calls = count(), cooks = dcount(cookId), last = max(timestamp) by op, status, reason
+| summarize calls = count(), cooks = dcount(cookId), lastSeen = max(timestamp) by op, status, reason
 | order by calls desc
 ```
 
