@@ -1,0 +1,316 @@
+"""Writes the starting point of the HAT board, kicad/meatgeek-hat.kicad_pcb, from the netlist.
+
+Run it once with KiCad's Python (it needs the `pcbnew` module), after ./check.sh has exported the
+netlist. It never overwrites a board a person has worked on unless given --force.
+
+  macOS:  /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3 layout.py
+  Ubuntu: python3 layout.py
+
+What it places (issue #387): the 65 x 56.5 mm outline, the four M2.5 Pi 4 holes, the 2x20 socket on
+the underside where it mates with the Pi, the five jacks on the far long edge with silkscreen labels,
+the button and status LED on the right-hand edge, and a keep-out with vent slots over the Pi 4's SoC.
+Every other part waits beside the board, grouped, with its connections unrouted. It also writes
+JLCPCB's 2-layer design rules and the Power and Analog net classes into kicad/meatgeek-hat.kicad_pro.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pcbnew
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hat.sexpr import child, children, parse, value  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+BOARD = HERE / "kicad" / "meatgeek-hat.kicad_pcb"
+PROJECT = HERE / "kicad" / "meatgeek-hat.kicad_pro"
+NETLIST = HERE / "build" / "meatgeek-hat.net"
+
+# Board origin on the drawing sheet; every other coordinate is from the outline's top-left corner.
+OX, OY = 100.0, 60.0
+W, H = 65.0, 56.5
+HOLES = [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)]
+PIN1 = (32.5 - 9.5 * 2.54, 3.5 + 1.27)  # J1 pin 1: inner row, left; pin 2 is by the edge
+PIN2 = (32.5 - 9.5 * 2.54, 3.5 - 1.27)
+PORTS = ["SMOKER", "FOOD 1", "FOOD 2", "FOOD 3", "FOOD 4"]
+# The SJ1-3523N footprint carries its own Edge.Cuts line 4.5 mm in front of its origin, spanning
+# +/- 6.5 mm with a notch for the nose. At a 13 mm pitch the five lines tile the 65 mm edge exactly.
+# That also means the end jacks overlap the corner holes: see the README's "Open problem".
+JACK_PITCH = 13.0
+JACK_EDGE = 4.5
+JACK_HALF = 6.5
+# The Pi 4's SoC: an estimate from the Pi 4 board (centre about 26, 32 from the header-side
+# corner); the keep-out is larger than the 15 mm lid to allow for that.
+SOC_KEEPOUT = (17.0, 23.0, 35.0, 41.0)
+VENT_SLOTS = [(x, 26.0, x + 1.5, 38.0) for x in (20.0, 24.0, 28.0, 32.0)]
+
+# JLCPCB 2-layer, 1.6 mm, 1 oz: their published minimums, rounded up a little.
+RULES = {
+    "min_clearance": 0.127,
+    "min_track_width": 0.127,
+    "min_via_annular_width": 0.13,
+    "min_via_diameter": 0.5,
+    "min_through_hole_diameter": 0.3,
+    "min_hole_to_hole": 0.5,
+    "min_hole_clearance": 0.25,
+    "min_copper_edge_clearance": 0.3,
+    "min_silk_clearance": 0.0,
+    "min_text_height": 0.8,
+    "min_text_thickness": 0.15,
+    "min_microvia_diameter": 0.2,
+    "min_microvia_drill": 0.1,
+}
+NETCLASS_BASE = {"bus_width": 12, "diff_pair_gap": 0.25, "diff_pair_via_gap": 0.25,
+                 "diff_pair_width": 0.2, "line_style": 0, "microvia_diameter": 0.3,
+                 "microvia_drill": 0.1, "pcb_color": "rgba(0, 0, 0, 0.000)", "priority": 0,
+                 "schematic_color": "rgba(0, 0, 0, 0.000)", "wire_width": 6}
+NETCLASSES = [
+    {"name": "Default", "clearance": 0.2, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3,
+     "priority": 2147483647},
+    {"name": "Power", "clearance": 0.2, "track_width": 0.5, "via_diameter": 0.8, "via_drill": 0.4,
+     "priority": 0},
+    {"name": "Analog", "clearance": 0.3, "track_width": 0.3, "via_diameter": 0.6, "via_drill": 0.3,
+     "priority": 1},
+]
+PATTERNS = [("Power", n) for n in ("GND", "+3V3", "+5V", "DISP_VCC")] + \
+    [("Analog", n) for n in ("+3V3A", "*_NODE", "*_ADC", "ADC_CH*")]
+
+
+def mm(x, y):
+    return pcbnew.VECTOR2I(pcbnew.FromMM(OX + x), pcbnew.FromMM(OY + y))
+
+
+def footprint_dirs():
+    env = os.environ.get("KICAD10_FOOTPRINT_DIR") or os.environ.get("KICAD9_FOOTPRINT_DIR")
+    candidates = [env] if env else []
+    candidates += ["/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints",
+                   "/usr/share/kicad/footprints", "/usr/local/share/kicad/footprints"]
+    for c in candidates:
+        if c and Path(c).is_dir():
+            return Path(c)
+    sys.exit("KiCad footprint libraries not found; set KICAD10_FOOTPRINT_DIR")
+
+
+def read_netlist():
+    tree = parse(NETLIST.read_text())
+    parts = []
+    for comp in children(child(tree, "components"), "comp"):
+        props = {value(p, "name"): value(p, "value") for p in children(comp, "property")}
+        fields = {}
+        for f in children(child(comp, "fields") or [], "field"):
+            fields[value(f, "name")] = f[2] if len(f) > 2 else ""
+        parts.append({"ref": value(comp, "ref"), "value": value(comp, "value"),
+                      "footprint": value(comp, "footprint"), "fields": fields,
+                      "dnp": "dnp" in props})
+    pins = {}
+    for net in children(child(tree, "nets"), "net"):
+        for node in children(net, "node"):
+            pins[(value(node, "ref"), value(node, "pin"))] = value(net, "name").lstrip("/")
+    return parts, pins
+
+
+def load(libs: Path, lib_id: str):
+    lib, name = lib_id.split(":")
+    fp = pcbnew.FootprintLoad(str(libs / f"{lib}.pretty"), name)
+    if fp is None:
+        sys.exit(f"footprint {lib_id} not found in {libs}")
+    fp.SetFPID(pcbnew.LIB_ID(lib, name))
+    return fp
+
+
+def pad_at(fp, number):
+    p = next(p for p in fp.Pads() if p.GetNumber() == number).GetPosition()
+    return pcbnew.ToMM(p.x) - OX, pcbnew.ToMM(p.y) - OY
+
+
+def place_header(fp):
+    """Flips the socket to the underside and turns it until pins 1 and 2 land on the Pi's."""
+    fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM)
+    for deg in (0, 90, 180, 270):
+        fp.SetOrientationDegrees(deg)
+        fp.SetPosition(mm(0, 0))
+        x1, y1 = pad_at(fp, "1")
+        fp.SetPosition(mm(PIN1[0] - x1, PIN1[1] - y1))
+        x2, y2 = pad_at(fp, "2")
+        if abs(x2 - PIN2[0]) < 1e-3 and abs(y2 - PIN2[1]) < 1e-3:
+            return
+    sys.exit("could not orient J1 onto the Pi header")
+
+
+def add_line(board, a, b, layer=pcbnew.Edge_Cuts):
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_SEGMENT)
+    s.SetStart(mm(*a))
+    s.SetEnd(mm(*b))
+    s.SetLayer(layer)
+    s.SetWidth(pcbnew.FromMM(0.05))
+    board.Add(s)
+
+
+def add_rect(board, x0, y0, x1, y1):
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_RECT)
+    s.SetStart(mm(x0, y0))
+    s.SetEnd(mm(x1, y1))
+    s.SetLayer(pcbnew.Edge_Cuts)
+    s.SetWidth(pcbnew.FromMM(0.05))
+    board.Add(s)
+
+
+def add_text(board, text, x, y, size=1.0):
+    t = pcbnew.PCB_TEXT(board)
+    t.SetText(text)
+    t.SetPosition(mm(x, y))
+    t.SetLayer(pcbnew.F_SilkS)
+    t.SetTextSize(pcbnew.VECTOR2I(pcbnew.FromMM(size), pcbnew.FromMM(size)))
+    t.SetTextThickness(pcbnew.FromMM(0.15))
+    board.Add(t)
+
+
+def add_keepout(board):
+    x0, y0, x1, y1 = SOC_KEEPOUT
+    z = pcbnew.ZONE(board)
+    z.SetIsRuleArea(True)
+    z.SetDoNotAllowFootprints(True)
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowVias(True)
+    z.SetDoNotAllowPads(True)
+    z.SetDoNotAllowZoneFills(True)
+    z.SetLayerSet(pcbnew.LSET.AllCuMask())
+    z.SetZoneName("SoC vent: no parts, no copper")
+    outline = z.Outline()
+    outline.NewOutline()
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        outline.Append(mm(x, y))
+    board.Add(z)
+
+
+def main():
+    if BOARD.exists() and "--force" not in sys.argv:
+        sys.exit(f"{BOARD.name} exists and may hold placement or routing; pass --force to replace it")
+    if not NETLIST.exists():
+        sys.exit(f"{NETLIST} missing; run ./check.sh first")
+    libs = footprint_dirs()
+    parts, pins = read_netlist()
+    board = pcbnew.BOARD()
+    board.GetDesignSettings().SetBoardThickness(pcbnew.FromMM(1.6))
+    board.SetCopperLayerCount(2)
+    # fab.sh plots Gerbers, drill and placement from here: the board's bottom-left corner
+    board.GetDesignSettings().SetAuxOrigin(mm(0, H))
+
+    nets = {}
+    for name in sorted(set(pins.values())):
+        if name.startswith("unconnected-"):
+            continue
+        n = pcbnew.NETINFO_ITEM(board, name)
+        board.Add(n)
+        nets[name] = n
+
+    jacks = {}
+    staged = []
+    for part in parts:
+        fp = load(libs, part["footprint"])
+        fp.SetReference(part["ref"])
+        fp.SetValue(part["value"])
+        for k, v in part["fields"].items():
+            if k not in ("Footprint", "Datasheet", "Description") and v:
+                fp.SetField(k, v)
+        fp.SetDNP(part["dnp"])
+        fp.SetExcludedFromBOM(part["dnp"])
+        fp.SetExcludedFromPosFiles(part["dnp"])
+        board.Add(fp)
+        for pad in fp.Pads():
+            net = pins.get((part["ref"], pad.GetNumber()))
+            if net in nets:
+                pad.SetNet(nets[net])
+        if part["ref"] == "J1":
+            place_header(fp)
+        elif part["value"] in PORTS:
+            jacks[part["value"]] = fp
+        elif part["ref"] == "SW1":
+            # side-push: the plunger (+y in the footprint) faces the right-hand edge, 1 mm back
+            fp.SetOrientationDegrees(90)
+            fp.SetPosition(mm(W - 2.345 - 1.0, 28.0))
+        elif part["ref"] == "D6":
+            fp.SetOrientationDegrees(90)
+            fp.SetPosition(mm(W - 2.5, 35.0))
+        else:
+            staged.append(fp)
+
+    # The five jacks, nose out over the far long edge; their footprints carry that stretch of
+    # the outline, and the lines below join them up.
+    xs = [W / 2 + (i - 2) * JACK_PITCH for i in range(5)]
+    for x, label in zip(xs, PORTS):
+        jacks[label].SetPosition(mm(x, H - JACK_EDGE))
+        add_text(board, label, x, H - 14.5)  # above the jack's courtyard and its reference
+    add_text(board, "BTN", W - 3.0, 23.5, 0.8)
+    add_text(board, "LED", W - 2.5, 38.5, 0.8)
+
+    # The jacks' own outline lines tile the whole far edge, so only three sides are drawn here.
+    assert abs(xs[0] - JACK_HALF) < 1e-6 and abs(xs[-1] + JACK_HALF - W) < 1e-6
+    for a, b in (((0, H), (0, 0)), ((0, 0), (W, 0)), ((W, 0), (W, H))):
+        add_line(board, a, b)
+    for slot in VENT_SLOTS:
+        add_rect(board, *slot)
+    add_keepout(board)
+
+    for i, (x, y) in enumerate(HOLES):
+        fp = load(libs, "MountingHole:MountingHole_2.7mm_M2.5")
+        fp.SetReference(f"H{i + 1}")
+        fp.SetValue("M2.5")
+        fp.SetBoardOnly(True)
+        fp.SetExcludedFromBOM(True)
+        fp.SetExcludedFromPosFiles(True)
+        fp.SetPosition(mm(x, y))
+        board.Add(fp)
+
+    stage(staged)
+    board.BuildConnectivity()
+    pcbnew.SaveBoard(str(BOARD), board)
+    write_project()
+    print(f"wrote {BOARD.relative_to(HERE)}")
+
+
+def stage(fps):
+    """Lays the unplaced parts out to the right of the board, in reference order, 1 mm apart."""
+    def key(fp):
+        ref = fp.GetReference()
+        prefix = ref.rstrip("0123456789")
+        return prefix, int(ref[len(prefix):] or 0)
+
+    x0, x, y, row = W + 10.0, W + 10.0, 0.0, 0.0
+    prefix = None
+    for fp in sorted(fps, key=key):
+        p = key(fp)[0]
+        bb = fp.GetCourtyard(pcbnew.F_Cu).BBox()
+        if bb.GetWidth() == 0:
+            bb = fp.GetBoundingBox(False)
+        w, h = pcbnew.ToMM(bb.GetWidth()), pcbnew.ToMM(bb.GetHeight())
+        if (prefix is not None and p != prefix) or x + w > x0 + 45:
+            x, y, row = x0, y + row + 1.0, 0.0
+        prefix = p
+        fp.SetPosition(mm(0, 0))
+        bb = fp.GetCourtyard(pcbnew.F_Cu).BBox() if fp.GetCourtyard(pcbnew.F_Cu).BBox().GetWidth() \
+            else fp.GetBoundingBox(False)
+        fp.SetPosition(mm(x - (pcbnew.ToMM(bb.GetX()) - OX), y - (pcbnew.ToMM(bb.GetY()) - OY)))
+        x += w + 1.0
+        row = max(row, h)
+
+
+def write_project():
+    pro = json.loads(PROJECT.read_text()) if PROJECT.exists() else {}
+    ds = pro.setdefault("board", {}).setdefault("design_settings", {})
+    ds.setdefault("rules", {}).update(RULES)
+    ns = pro.setdefault("net_settings", {})
+    ns["classes"] = [{**NETCLASS_BASE, **c} for c in NETCLASSES]
+    ns["netclass_patterns"] = [{"netclass": c, "pattern": p} for c, p in PATTERNS]
+    ns.setdefault("meta", {"version": 4})
+    PROJECT.write_text(json.dumps(pro, indent=2, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    main()
