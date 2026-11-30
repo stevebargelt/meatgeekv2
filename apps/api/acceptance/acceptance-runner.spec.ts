@@ -81,12 +81,14 @@ import devicesGroup, { CLOCK_SKEW_MS } from './proofs/devices.proof';
 import releaseGroup, { RELEASE_WAIT } from './proofs/device-release.proof';
 import revokeGroup, { REVOKED_SEND_KILL_MS } from './proofs/device-revoke.proof';
 import twinGroup, { TWIN_POLL } from './proofs/device-twin.proof';
-import targetsGroup, {
+import milestoneGroup, {
+  CUT_FOOD_PORT,
   MADE_UP_PHONE_TOKEN_ID,
-  TARGETS,
-  TARGETS_POLL,
+  MILESTONE_POLL,
+  MILESTONE_SMOKER_TARGET,
+  MILESTONE_TEMPERATURE,
   TOKEN_GONE_POLL,
-} from './proofs/targets-reached.proof';
+} from './proofs/milestone-reached.proof';
 import isolationGroup, { ISOLATION_WAIT } from './proofs/signalr-isolation.proof';
 import liveGroup, { LIVE_WAIT } from './proofs/signalr-live-temperature.proof';
 import roundtripGroup, { ROUNDTRIP_POLL } from './proofs/telemetry-roundtrip.proof';
@@ -378,14 +380,19 @@ interface StubOptions {
    *  desired activeCookId that is not the active cook; `reported-version`, a
    *  reported appliedDesiredVersion one behind desired.$version. */
   readonly twinFault?: 'desired-cook' | 'reported-version' | 'no-apply-lag' | 'negative-apply-lag';
-  /** The target rule: after `simdevice --twin --count 2`, the cook's targets
-   *  under the simulated readings are reached at the second reading. `never`:
-   *  nothing is recorded; `first-reading`: recorded at the first reading. */
-  readonly targetsFault?: 'never' | 'first-reading';
+  /** The Milestone rule (#294): after `simdevice --twin --count 2`, each
+   *  pending Milestone of the cook's Cuts under the simulated readings is
+   *  reached at the second reading. `never`: nothing is recorded;
+   *  `first-reading`: recorded at the first reading. */
+  readonly milestoneFault?: 'never' | 'first-reading';
   /** #244: the alert of a reach. Default: Apple answers the made-up phone
    *  token BadDeviceToken and the API deletes it. `kept`: the token is never
    *  deleted (the alert never reached Apple). */
   readonly alertFault?: 'kept';
+  /** #362: POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge.
+   *  `no-smoker-target`: the Milestone is acknowledged but its Smoker Target
+   *  is not applied; `still-reached`: 200 with the Milestone left reached. */
+  readonly acknowledgeFault?: 'no-smoker-target' | 'still-reached';
   /** HAR-77: answer this route without the X-Request-ID header. */
   readonly omitRequestIdOn?: StubRoute;
   /** HAR-77: rewrite the body of this route's 2xx answer. */
@@ -456,10 +463,27 @@ interface StubCook {
   status: string;
   startTime: string;
   endTime?: string;
-  meatType?: string;
   notes?: string;
-  targetTemps?: Record<string, number>;
-  targetsReached?: Record<string, { reachedAt: string }>;
+  smokerTarget?: number;
+  cuts?: StubCut[];
+}
+
+/** #362: a Cut as the Cook schema returns it. */
+interface StubCut {
+  id: string;
+  name: string;
+  meatType: string;
+  weight?: number;
+  foodPort: number;
+  milestones: Array<{
+    id: string;
+    temperature: number;
+    action: string;
+    smokerTarget?: number;
+    state: 'pending' | 'reached' | 'acknowledged';
+    reachedAt?: string;
+    acknowledgedAt?: string;
+  }>;
 }
 
 /** HAR-142: the userIds the stub stores for the owner and the peer. */
@@ -635,7 +659,6 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       name: `Left active by an earlier run on ${deviceId}`,
       status: 'active',
       startTime: '2026-11-18T09:00:00.000Z',
-      meatType: 'acceptance',
     });
   }
   // HAR-140: the fresh devices' fake DPS enrollments and hub identities, and
@@ -703,7 +726,6 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       ...(chartCook === 'short'
         ? { endTime: new Date(Date.parse(STANDING_CHART_START) + 60_000).toISOString() }
         : {}),
-      meatType: 'brisket',
     });
     if (chartCook !== 'uncovered') {
       chartCoveredFrom = Date.parse(startTime);
@@ -717,7 +739,6 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       name: 'Acceptance isolation (an earlier run)',
       status: 'active',
       startTime: '2026-11-18T10:00:00.000Z',
-      meatType: 'acceptance',
     });
   }
   /** HAR-68: the simulated device's twin. Start and stop sync desired to its
@@ -1158,24 +1179,30 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         if (args.join(' ').includes('--count 1') && !options.twinReadingNeverRouted) {
           twinReading = { timestamp: TWIN_TIMESTAMP, cookId: reported.activeCookId };
         }
-        // The target rule on two readings tagged with the applied cook.
+        // The Milestone rule on two readings tagged with the applied cook.
         const tagged = cooks.find(c => c.id === reported.activeCookId && c.status === 'active');
-        if (args.join(' ').includes('--count 2') && tagged && options.targetsFault !== 'never') {
+        if (args.join(' ').includes('--count 2') && tagged && options.milestoneFault !== 'never') {
           const reading = simReading(TWIN_SECOND_TIMESTAMP) as Record<string, unknown>;
           const reachedAt =
-            options.targetsFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP;
-          for (const [channel, target] of Object.entries(tagged.targetTemps ?? {})) {
-            const value =
-              reading[
-                channel === 'grill' ? 'smokerTemp' : `${channel.replace('probe', 'food')}Temp`
-              ];
-            if (typeof value === 'number' && value >= target) {
-              tagged.targetsReached = { ...tagged.targetsReached, [channel]: { reachedAt } };
+            options.milestoneFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP;
+          let anyReached = false;
+          for (const cut of tagged.cuts ?? []) {
+            const value = reading[`food${cut.foodPort}Temp`];
+            for (const milestone of cut.milestones) {
+              if (
+                milestone.state === 'pending' &&
+                typeof value === 'number' &&
+                value >= milestone.temperature
+              ) {
+                milestone.state = 'reached';
+                milestone.reachedAt = reachedAt;
+                anyReached = true;
+              }
             }
           }
           // #244: the reach's alert goes to Apple, which answers the made-up
           // token BadDeviceToken, and the API deletes it.
-          if (tagged.targetsReached && options.alertFault !== 'kept') {
+          if (anyReached && options.alertFault !== 'kept') {
             phones.delete(MADE_UP_PHONE_TOKEN_ID);
           }
         }
@@ -1296,7 +1323,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       else if (request.method === 'DELETE' && recipeMatch) route = 'DELETE /recipes/{id}';
       else if (request.method === 'POST' && url.pathname === '/api/negotiate')
         route = 'POST /negotiate';
-      // #244: the owner's phones. Not StubRoutes: only the targets-reached
+      // #244: the owner's phones. Not StubRoutes: only the milestone-reached
       // group sends them. Each answers with a request charge, as the API does.
       const phoneMatch = /^\/api\/users\/me\/push-tokens\/([^/]+)$/.exec(url.pathname);
       if (url.pathname === '/api/users/me/push-tokens' || phoneMatch) {
@@ -1323,6 +1350,53 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         } else {
           send(404, errorBody('NOT_FOUND'));
         }
+        return;
+      }
+      // #362: the Owner acknowledges a reached Milestone of a running cook.
+      // Not a StubRoute: only the milestone-reached group sends it. It
+      // answers with a request charge, as the API does.
+      const acknowledgeMatch = /^\/api\/cooks\/([^/]+)\/milestones\/([^/]+)\/acknowledge$/.exec(
+        url.pathname
+      );
+      if (request.method === 'POST' && acknowledgeMatch) {
+        const reply = (status: number, body: unknown) => {
+          response.writeHead(status, {
+            'Content-Type': 'application/json',
+            'X-Request-ID': responseRequestId,
+            [REQUEST_CHARGE_HEADER]: '12.2',
+          });
+          response.end(JSON.stringify(body));
+        };
+        const cookId = decodeURIComponent(acknowledgeMatch[1]);
+        const milestoneId = decodeURIComponent(acknowledgeMatch[2]);
+        const cook = cooks.find(c => c.id === cookId && c.userId === STUB_OWNER_USER);
+        if (caller !== 'owner' || !cook) {
+          reply(404, errorBody('NOT_FOUND'));
+          return;
+        }
+        if (cook.status !== 'active') {
+          reply(409, errorBody('COOK_NOT_ACTIVE'));
+          return;
+        }
+        const milestone = (cook.cuts ?? [])
+          .flatMap(cut => cut.milestones)
+          .find(m => m.id === milestoneId);
+        if (!milestone) {
+          reply(404, errorBody('NOT_FOUND'));
+          return;
+        }
+        // A pending or already acknowledged Milestone changes nothing.
+        if (milestone.state === 'reached' && options.acknowledgeFault !== 'still-reached') {
+          milestone.state = 'acknowledged';
+          milestone.acknowledgedAt = new Date(fakeClock.now()).toISOString();
+          if (
+            milestone.smokerTarget !== undefined &&
+            options.acknowledgeFault !== 'no-smoker-target'
+          ) {
+            cook.smokerTarget = milestone.smokerTarget;
+          }
+        }
+        reply(200, cook);
         return;
       }
       // #243: GET /health/apns answers healthy, with no request charge (it
@@ -1799,7 +1873,16 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           status: 'active',
           startTime: new Date(fakeClock.now()).toISOString(),
           notes: body.notes,
-          ...(body.targetTemps === undefined ? {} : { targetTemps: body.targetTemps }),
+          ...(body.smokerTarget === undefined ? {} : { smokerTarget: body.smokerTarget }),
+          // #362: the server sets each Milestone's state.
+          ...(body.cuts === undefined
+            ? {}
+            : {
+                cuts: body.cuts.map(cut => ({
+                  ...cut,
+                  milestones: cut.milestones.map(m => ({ ...m, state: 'pending' as const })),
+                })),
+              }),
         };
         cooks.push(cook);
         pushCookEvent('cook_started', cook);
@@ -2598,7 +2681,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // HAR-26: one start on the registered device, one refused on the unowned one.
     // HAR-67: the isolation group starts one more as the owner and is refused
     // one as the peer. HAR-68: the twin group starts one more as the owner, and
-    // so does the targets-reached group.
+    // so does the milestone-reached group.
     const posts = stub!.requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
     expect(posts.filter(r => r.authorization === `Bearer ${TOKEN}`)).toHaveLength(5);
     expect(posts.filter(r => r.authorization === `Bearer ${PEER_TOKEN}`)).toHaveLength(1);
@@ -2646,19 +2729,26 @@ describe('live acceptance runner (against an in-process stub)', () => {
     expect(chart).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     const lifecycle = result.failures.filter(line => line.startsWith('FAIL cooks lifecycle ›'));
     expect(lifecycle).toHaveLength(lifecycleFailures(route, true));
-    // The targets-reached group starts, lists and stops cooks like the twin group.
-    const targets = result.failures.filter(line => line.startsWith('FAIL targets reached ›'));
-    expect(targets).toHaveLength(twinFailures(route, true));
+    // The milestone-reached group starts, lists and stops cooks like the twin group.
+    const milestone = result.failures.filter(line => line.startsWith('FAIL milestone reached ›'));
+    expect(milestone).toHaveLength(twinFailures(route, true));
     // #345: the device sweep lists the owner's active cooks to stop leftovers.
     const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
     expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      sweep.length + lifecycle.length + 1 + twin.length + targets.length + chart.length
+      sweep.length + lifecycle.length + 1 + twin.length + milestone.length + chart.length
     );
     expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
-    expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
+    // In file-name order: the milestone-reached group, then signalr isolation, then the chart.
+    expect(result.failures[result.failures.length - 1 - chart.length]).toContain(
       'signalr isolation ›'
     );
+    expect(
+      result.failures.slice(
+        result.failures.length - 1 - chart.length - milestone.length,
+        result.failures.length - 1 - chart.length
+      )
+    ).toEqual(milestone);
     for (const failure of result.failures) {
       expect(failure).toMatch(new RegExp(`${escape(route)}( \\(peer\\))? → 503`));
     }
@@ -2682,7 +2772,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
       { id: expect.stringMatching(/^active-device:acceptance-cook-/), as: 'owner' },
       { id: cookId, as: 'owner' },
-      // The targets-reached group reads its own cook until both targets are reached.
+      // The milestone-reached group reads its own cook until its Milestone is reached.
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
     ]);
     expect(reads[2].id).not.toBe(cookId);
@@ -2775,13 +2865,13 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ failRoute: { route: COOK_ITEM_ROUTE, status: 503 } });
 
     expect(result.exitCode).not.toBe(0);
-    // The targets-reached group reads its cook by id too.
+    // The milestone-reached group reads its cook by id too.
     expect(result.failures).toHaveLength(2);
     expect(result.failures[0]).toContain(
       'FAIL cooks lifecycle › GET /cooks/{cookId} as the owner returns the started cook'
     );
     expect(result.failures[1]).toContain(
-      'FAIL targets reached › GET /cooks/{cookId} shows the smoker and Food 1 reached'
+      "FAIL milestone reached › GET /cooks/{cookId} shows the Cut's Milestone reached"
     );
     result.failures.forEach(failure => expect(failure).toContain('GET /cooks/{cookId} → 503'));
   });
@@ -2790,7 +2880,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ omitChargeOn: COOK_ITEM_ROUTE });
 
     expect(result.exitCode).not.toBe(0);
-    // The cooks lifecycle and targets-reached groups.
+    // The cooks lifecycle and milestone-reached groups.
     expect(result.failures).toHaveLength(2);
     for (const failure of result.failures) {
       expect(failure).toContain('GET /cooks/{cookId}');
@@ -2839,7 +2929,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
               'device twin ›',
               'signalr isolation ›',
               'signalr live temperature ›',
-              'targets reached ›',
+              'milestone reached ›',
               'telemetry round-trip ›',
               'cook chart ›',
             ]
@@ -3545,7 +3635,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
             ![
               'signalr isolation ›',
               'signalr live temperature ›',
-              'targets reached ›',
+              'milestone reached ›',
               'telemetry round-trip ›',
             ].includes(group)
         )
@@ -3658,19 +3748,26 @@ describe('live acceptance runner (against an in-process stub)', () => {
     expect(chart).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     const lifecycle = result.failures.filter(line => line.startsWith('FAIL cooks lifecycle ›'));
     expect(lifecycle).toHaveLength(lifecycleFailures(route, false));
-    // The targets-reached group starts, lists and stops cooks like the twin group.
-    const targets = result.failures.filter(line => line.startsWith('FAIL targets reached ›'));
-    expect(targets).toHaveLength(twinFailures(route, false));
+    // The milestone-reached group starts, lists and stops cooks like the twin group.
+    const milestone = result.failures.filter(line => line.startsWith('FAIL milestone reached ›'));
+    expect(milestone).toHaveLength(twinFailures(route, false));
     // #345: the device sweep lists the owner's active cooks to stop leftovers.
     const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
     expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      sweep.length + lifecycle.length + 1 + twin.length + targets.length + chart.length
+      sweep.length + lifecycle.length + 1 + twin.length + milestone.length + chart.length
     );
     expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
-    expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
+    // In file-name order: the milestone-reached group, then signalr isolation, then the chart.
+    expect(result.failures[result.failures.length - 1 - chart.length]).toContain(
       'signalr isolation ›'
     );
+    expect(
+      result.failures.slice(
+        result.failures.length - 1 - chart.length - milestone.length,
+        result.failures.length - 1 - chart.length
+      )
+    ).toEqual(milestone);
     for (const failure of result.failures) {
       expect(failure).toContain(route);
       expect(failure).toContain(`missing ${REQUEST_CHARGE_HEADER} header`);
@@ -3766,7 +3863,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // In file order: the three fresh devices are new (201: cooks lifecycle,
     // devices, temperatures); the owner already held the simulated device
     // (200, device twin), and its later groups claim it again with the same
-    // code (200: isolation, live temperature, targets reached, round trip); the
+    // code (200: isolation, live temperature, milestone reached, round trip); the
     // chart device was held too (200). HAR-142: between them, the owner's claims in the
     // claim group (three refusals, the claim, its retry), the release group
     // (both devices, then the old code after the release) and the revoke
@@ -4496,22 +4593,23 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
   });
 });
 
-describe('targets reached (against the stub and a fake simdevice)', () => {
-  const GROUP = 'targets reached ›';
+describe('milestone reached (against the stub and a fake simdevice)', () => {
+  const GROUP = 'milestone reached ›';
   const STEPS = [
     'POST /devices/claim claims the simulated device for the owner',
     'any cook already active on the simulated device is stopped',
     'POST /users/me/push-tokens registers a made-up phone token, and GET lists it by its id',
-    'POST /cooks with targets below the simulated readings starts a cook that has reached nothing: 201',
+    'POST /cooks with a Cut whose Milestone is below the simulated Food 1 starts a cook with it pending: 201',
     'simdevice --twin --count 2 applies the cook and sends two readings tagged with it',
-    'GET /cooks/{cookId} shows the smoker and Food 1 reached at the second reading, Food 2 not',
+    "GET /cooks/{cookId} shows the Cut's Milestone reached at the second reading",
     'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the alert BadDeviceToken',
-    'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its reached targets',
+    'POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledges it and applies its Smoker Target: 200',
+    'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its acknowledged Milestone and Smoker Target',
     'no cook is left active on the simulated device, and no made-up token is registered',
   ];
   const CLEANUP = STEPS[STEPS.length - 1];
-  const runTargets = (options: StubOptions = {}, mode: FakeMode = 'ok') =>
-    runAgainstStub(options, mode, [targetsGroup]);
+  const runMilestone = (options: StubOptions = {}, mode: FakeMode = 'ok') =>
+    runAgainstStub(options, mode, [milestoneGroup]);
   const expectFailedAt = (result: Run, step: number, message: string) => {
     expect(result.exitCode).not.toBe(0);
     expect(result.failures).toHaveLength(1);
@@ -4526,22 +4624,27 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     expect(stub!.simCooks().every(c => c.status === 'completed')).toBe(true);
     expect(stub!.phoneIds()).toEqual([]);
   };
+  const acknowledges = () =>
+    stub!.requests.filter(
+      r =>
+        r.method === 'POST' && /^\/api\/cooks\/[^/]+\/milestones\/[^/]+\/acknowledge$/.test(r.path)
+    );
 
-  it('targets sit under the simulated readings, so the cook starts with them already met', () => {
+  it('the Milestone sits under the simulated Food 1, so the cook starts with it already met', () => {
     const sim = simReading(TWIN_TIMESTAMP);
-    expect(TARGETS.grill).toBeLessThanOrEqual(sim.smokerTemp);
-    expect(TARGETS.probe1).toBeLessThanOrEqual(sim.food1Temp);
+    expect(CUT_FOOD_PORT).toBe(1);
+    expect(MILESTONE_TEMPERATURE).toBeLessThanOrEqual(sim.food1Temp);
   });
 
-  it('(a) passes: the cook reports the smoker and Food 1 reached at the second reading, and keeps them when stopped', async () => {
-    const result = await runTargets();
+  it('(a) passes: the Milestone is reached at the second reading, acknowledged with its Smoker Target applied, and kept when stopped', async () => {
+    const result = await runMilestone();
 
     expect(result.failures).toEqual([]);
     expect(result.exitCode).toBe(0);
     STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
-    expect(result.lines.filter(line => line.startsWith('METRIC targets-reached-ms '))).toHaveLength(
-      1
-    );
+    expect(
+      result.lines.filter(line => line.startsWith('METRIC milestone-reached-ms '))
+    ).toHaveLength(1);
     expect(
       result.lines.filter(line => line.startsWith('METRIC alert-token-gone-ms '))
     ).toHaveLength(1);
@@ -4562,53 +4665,77 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     const starts = stub!.requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
     expect(starts).toHaveLength(1);
     expect(stub!.simCooks()).toEqual([expect.objectContaining({ status: 'completed' })]);
+    // #362: one acknowledge, of the started cook's Milestone, before the stop.
+    const [acknowledge, ...more] = acknowledges();
+    expect(more).toEqual([]);
+    const stops = stub!.requests.filter(
+      r => r.method === 'POST' && /^\/api\/cooks\/[^/]+\/stop$/.test(r.path)
+    );
+    expect(stub!.requests.indexOf(acknowledge)).toBeLessThan(
+      stub!.requests.indexOf(stops[stops.length - 1])
+    );
   });
 
   it('(b) fails naming the 90 s cap when the reach is never recorded, and still stops the cook', async () => {
-    const result = await runTargets({ targetsFault: 'never' });
+    const result = await runMilestone({ milestoneFault: 'never' });
 
-    expectFailedAt(
-      result,
-      5,
-      'the smoker and Food 1 were not both reached within the 90 s cap; last targetsReached absent'
-    );
+    expectFailedAt(result, 5, 'the Milestone was not reached within the 90 s cap; last cuts');
     const polls = stub!.requests.filter(
       r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)
     );
     expect(polls).toHaveLength(1 + 90 / 2);
-    expect(fakeClock.slept).toEqual(Array.from({ length: 90 / 2 }, () => TARGETS_POLL.intervalMs));
+    expect(fakeClock.slept).toEqual(
+      Array.from({ length: 90 / 2 }, () => MILESTONE_POLL.intervalMs)
+    );
+    expect(acknowledges()).toEqual([]);
   });
 
-  it('(b) fails when a channel is recorded at the first reading, not the second', async () => {
-    const result = await runTargets({ targetsFault: 'first-reading' });
+  it('(b) fails when the Milestone is recorded at the first reading, not the second', async () => {
+    const result = await runMilestone({ milestoneFault: 'first-reading' });
 
     expectFailedAt(
       result,
       5,
-      `grill was reached at "${TWIN_TIMESTAMP}", not at the second reading's timestamp ` +
+      `the Milestone was reached at "${TWIN_TIMESTAMP}", not at the second reading's timestamp ` +
         TWIN_SECOND_TIMESTAMP
     );
   });
 
   it('(c) fails with the exit code when simdevice exits 1, and still stops the cook', async () => {
-    const result = await runTargets({}, 'exit1');
+    const result = await runMilestone({}, 'exit1');
 
     expectFailedAt(result, 4, 'simdevice exited 1, expected 0');
   });
 
   it('(b) #244: fails naming the 60 s cap when the made-up token is never deleted, and still removes it', async () => {
-    const result = await runTargets({ alertFault: 'kept' });
+    const result = await runMilestone({ alertFault: 'kept' });
 
     expectFailedAt(
       result,
       6,
-      'the made-up token was still registered 60 s after the targets were reached'
+      'the made-up token was still registered 60 s after the Milestone was reached'
     );
     expect(fakeClock.slept).toEqual(
       Array.from(
         { length: TOKEN_GONE_POLL.capMs / TOKEN_GONE_POLL.intervalMs },
         () => TOKEN_GONE_POLL.intervalMs
       )
+    );
+  });
+
+  it('(b) #362: fails when the acknowledge leaves the Milestone reached, and still stops the cook', async () => {
+    const result = await runMilestone({ acknowledgeFault: 'still-reached' });
+
+    expectFailedAt(result, 7, 'the Milestone is "reached" with acknowledgedAt absent');
+  });
+
+  it("(b) #362: fails when the acknowledge does not apply the Milestone's Smoker Target", async () => {
+    const result = await runMilestone({ acknowledgeFault: 'no-smoker-target' });
+
+    expectFailedAt(
+      result,
+      7,
+      `the cook's smokerTarget is absent, not the Milestone's ${MILESTONE_SMOKER_TARGET}`
     );
   });
 });
@@ -4808,7 +4935,7 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
     // No simdevice top-up: the only sends are the isolation proof's (HAR-67),
     // the live push's (HAR-63) and the round trip's, one reading each, besides
-    // the twin group's two reconnects (HAR-68), the targets-reached group's one
+    // the twin group's two reconnects (HAR-68), the milestone-reached group's one
     // and the run's one claim of the device (HAR-140: a twin sync, then its
     // claim code).
     expect(stub!.topups).toEqual([]);
@@ -5835,7 +5962,7 @@ describe('OpenAPI contract (HAR-77, against the stub)', () => {
         name: 'Brisket',
         status: 'active',
         startTime: '2026-11-20T12:00:00.000Z',
-        meatType: 'brisket',
+        smokerTarget: 225,
       },
     };
 
