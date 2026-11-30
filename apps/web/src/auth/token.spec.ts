@@ -95,13 +95,23 @@ describe('createTokenGetter', () => {
         new InteractionRequiredAuthError('login_required', '', 'AADSTS50058')
       );
       let navigate!: () => void;
-      msal.acquireTokenRedirect.mockReturnValue(new Promise<void>(resolve => (navigate = resolve)));
+      let redirectStarted!: () => void;
+      const started = new Promise<void>(resolve => (redirectStarted = resolve));
+      msal.acquireTokenRedirect.mockImplementation(() => {
+        redirectStarted();
+        return new Promise<void>(resolve => (navigate = resolve));
+      });
 
       const first = getToken();
       const second = getToken();
-      // A caller that arrives while the redirect is still starting joins it.
-      await Promise.resolve();
+      // A caller that arrives after the redirect has started (and the shared
+      // silent call has settled) joins the redirect, and starts no second one.
+      await started;
       const third = getToken();
+      // Let the third caller's own silent call fail and reach the redirect
+      // (microtasks only; no timer) before the page navigates.
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+      expect(msal.acquireTokenSilent).toHaveBeenCalledTimes(2);
       navigate();
 
       await expect(first).rejects.toBeInstanceOf(InteractionRedirectError);
