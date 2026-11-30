@@ -85,7 +85,8 @@ xcodebuild test -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek \
 ```
 
 Add `-only-testing:MeatGeekKitTests` for one target. CI also fails if a test target it ran ran zero tests. On a pull
-request it skips `MeatGeekUITests` (`-skip-testing:MeatGeekUITests`); a push to `main` runs them.
+request it runs `MeatGeekUITests` only when the pull request changes `apps/ios/MeatGeek/` or `apps/ios/MeatGeekUITests/`;
+a push to `main` always runs them.
 
 Other CI checks (`test-repeat.yml` runs, nightly on `main`, each suite changed since its last run 50 times; the last line
 is that, locally):

@@ -18,6 +18,15 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Sizing an issue for an agent
+
+An agent run has about 50 minutes, including its test runs. An issue it can finish:
+
+- **One layer.** One of: internals behind an unchanged contract; the contract and its routes, with the clients changed only to keep compiling; one client's screens; one acceptance proof. A vertical slice across all of them is a parent issue split into those, chained with blocked-by.
+- **A contract change keeps every client compiling** in the same pull request, so `main` stays green between the parts.
+- **A shared file is a sign of a collision.** Two issues that will both edit one large file (a test harness, a shared doc) run one after the other, through blocked-by, not side by side.
+- **The parent closes by hand** once every part is closed. A partial pull request says `Part of #<parent>`.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
