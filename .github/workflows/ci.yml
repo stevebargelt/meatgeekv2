@@ -65,10 +65,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # HAR-107: data-models, utils, api-specs and web-e2e (its Jest tier,
-        # apps/web-e2e/live/*.test.ts) ran in no workflow before; every Jest
-        # project in the repo is now linted and tested here.
-        project: ['api', 'web', 'api-interfaces', 'data-models', 'utils', 'api-specs', 'web-e2e']
+        # Every Jest project in the repo is linted and tested here, web-e2e's
+        # Jest tier (apps/web-e2e/live/*.test.ts) included.
+        project: ['api', 'web', 'api-interfaces', 'api-specs', 'web-e2e']
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

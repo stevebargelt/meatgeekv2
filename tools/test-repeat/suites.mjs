@@ -193,22 +193,6 @@ export const suites = [
     needs: ['npm'],
     timeoutSec: 600,
   },
-  {
-    id: 'data-models',
-    ...JEST_LOAD,
-    command: jest('libs/data-models/jest.config.ts'),
-    paths: ['libs/data-models/**', 'libs/api-interfaces/**', 'libs/utils/**', ...JS_ROOT],
-    needs: ['npm'],
-    timeoutSec: 600,
-  },
-  {
-    id: 'utils',
-    ...JEST_LOAD,
-    command: jest('libs/utils/jest.config.ts'),
-    paths: ['libs/utils/**', ...JS_ROOT],
-    needs: ['npm'],
-    timeoutSec: 600,
-  },
 
   // --- Shell --------------------------------------------------------------
   // Exactly as ci.yml's validate-infrastructure runs them: through

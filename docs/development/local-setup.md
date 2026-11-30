@@ -180,7 +180,6 @@ meatgeekv2/
 ├── libs/                      # Shared libraries
 │   ├── api-interfaces/       # TypeScript types
 │   ├── ui-components/        # React components
-│   ├── data-models/          # Business logic
 │   └── ...
 └── tools/                    # Build and deployment scripts
 ```
@@ -226,7 +225,6 @@ meatgeekv2/
 # Run all tests
 nx test api
 nx test ui-components
-nx test data-models
 
 # Run tests in watch mode
 nx test api --watch

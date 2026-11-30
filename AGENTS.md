@@ -22,7 +22,6 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `apps/infrastructure` | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures | Terraform ~1.9, bash, Node |
 | `libs/api-specs` | OpenAPI 3.0 contract: the only thing API, web and iOS share | YAML, TypeScript |
 | `libs/api-interfaces` | Shared TypeScript types (`@meatgeekv2/api-interfaces`) | TypeScript |
-| `libs/data-models`, `libs/utils` | Cook and temperature domain logic; date utilities | TypeScript |
 | `docs/architecture/likec4` | Architecture model; its own npm package, outside the workspaces | LikeC4 |
 | `tools/no-real-time`, `tools/test-repeat` | Guard against real time in tests; runner that repeats suites | Node |
 
@@ -33,13 +32,13 @@ Run from the repository root. Install: `corepack npm ci`.
 Before every push: `bash tools/agent-precheck.sh` (lint, test, typecheck and build for each Nx project the branch
 changes, and the no-real-time guard). Go, Terraform and iOS checks are below.
 
-TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`, `data-models`, `utils`). CI's
-`lint-and-test` job runs these two per project; the third line runs them for all seven:
+TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`). CI's
+`lint-and-test` job runs these two per project; the third line runs them for all five:
 
 ```sh
 npx nx lint <project>
 npx nx test <project> --coverage
-npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs data-models utils
+npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
 ```
 
 - Build: `npx nx build api` and `npx nx build web` (CI's `build-typescript` job builds these two).
