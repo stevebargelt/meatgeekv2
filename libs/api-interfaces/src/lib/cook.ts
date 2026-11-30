@@ -102,6 +102,42 @@ export type MilestonesPending = Record<string, string>;
 export type MilestonesSeen = Record<string, string>;
 
 /**
+ * One value in a Cook's Smoker Target history (#295): the temperature the
+ * Owner set the Smoker to, and when (server clock). The last one is current.
+ */
+export interface SmokerTargetChange {
+  /** °F. */
+  temperature: number;
+  setAt: string;
+}
+
+/**
+ * Smoker Ready (GLOSSARY.md), for the current Smoker Target: pending until the
+ * Smoker Probe reads inside Smoker Target ± Smoker Range on two Readings in a
+ * row, then ready. Changing the Smoker Target makes it pending again. Smoker
+ * out of Range (#296) is checked only once it is ready.
+ */
+export interface SmokerReady {
+  state: 'pending' | 'ready';
+  /** Timestamp of the second Reading inside the Smoker Range (device clock). */
+  readyAt?: string;
+  /** °F: the Smoker Probe on that Reading. */
+  temperature?: number;
+}
+
+/**
+ * Stored on a Cook and never returned (#295): the timestamp of a first
+ * Reading inside the Smoker Range, waiting for a second one, and the newest
+ * Reading time the Smoker Ready rule has looked at, inside the range or not.
+ * A Reading no newer than `seen` is skipped, so a redelivered or late Reading
+ * never counts, for the current Smoker Target or a new one.
+ */
+export interface SmokerReadyStored {
+  pending?: string;
+  seen?: string;
+}
+
+/**
  * Cook session data
  */
 export interface Cook {

@@ -316,6 +316,20 @@ describe('milestone rule (#294)', () => {
       expect(invalidCuts([{ ...ribs, name: '' }])).toBeDefined();
     });
 
+    it('refuses a Milestone Smoker Target the Smoker rule would refuse (#295)', () => {
+      const withTarget = (smokerTarget: number) => [
+        { ...ribs, milestones: [{ id: 'm', temperature: 190, action: 'raise', smokerTarget }] },
+      ];
+      expect(invalidCuts(withTarget(275))).toBeUndefined();
+      expect(invalidCuts(withTarget(-5))).toBe(
+        'A Milestone Smoker Target must be above 0 and at most 1000 °F'
+      );
+      expect(invalidCuts(withTarget(5000))).toBeDefined();
+      expect(invalidCuts(withTarget(Number.NaN))).toBe(
+        'A Milestone Smoker Target must be a number'
+      );
+    });
+
     it('refuses a Food Port that is a string or not a whole number from 1 to 4', () => {
       expect(invalidCuts([{ ...ribs, foodPort: 'toString' as never }])).toBeDefined();
       expect(invalidCuts([{ ...ribs, foodPort: '1' as never }])).toBeDefined();

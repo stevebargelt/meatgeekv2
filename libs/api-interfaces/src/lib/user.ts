@@ -24,6 +24,11 @@ export interface UserPreferences {
   timeZone: string;
   notifications: NotificationPreferences;
   defaultTargetTemps: Record<string, TargetTemps>;
+  /**
+   * ±°F: the Smoker Range a new Cook starts with (#295). Absent means the
+   * default default, ±25 °F.
+   */
+  defaultSmokerRange?: number;
   privacy: {
     shareData: boolean;
     publicProfile: boolean;
