@@ -52,7 +52,7 @@ export interface DeviceSilenceCounts {
   readonly reporting: number;
   /** Distinct devices whose twin could not be read. */
   readonly unknown: number;
-  /** #345: the ids of the silent devices, sorted. */
+  /** #345: the ids of the silent devices ({@link formatDeviceSilence} sorts them). */
   readonly silentDevices: readonly string[];
 }
 
@@ -100,7 +100,6 @@ export async function checkDeviceSilence(deps: DeviceSilenceDeps): Promise<Devic
       reporting += 1;
     }
   }
-  silentDevices.sort();
   return {
     activeCooks: cookDevices.length,
     silent: silentDevices.length,
