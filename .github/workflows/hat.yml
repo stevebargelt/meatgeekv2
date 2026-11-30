@@ -25,7 +25,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # KiCad 9, as apps/hat/README.md asks; the image carries kicad-cli and python3.
-    container: kicad/kicad:9.0
+    # It runs as the non-root user kicad, which cannot write the runner's file
+    # commands (actions/checkout failed with EACCES), so the job runs as root.
+    container:
+      image: kicad/kicad:9.0
+      options: --user root
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
