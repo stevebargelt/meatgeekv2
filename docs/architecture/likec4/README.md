@@ -77,7 +77,7 @@ Element tags (defined in `spec.c4`, styled in `views.c4`):
 | `#live`     | It is on `main` and runs in the deployed environment today.                            |
 | `#scaffold` | Code exists on `main` but is a stub or is not wired up, so it does not do the job yet. |
 | `#notBuilt` | Nothing on `main`, and no decision to build it yet. Drawn faded.                       |
-| `#decided`  | The owner has decided to build it, but it is not on `main` yet.                        |
+| `#decided`  | The repository owner has decided to build it, but it is not on `main` yet.                        |
 | `#retiring` | It is on `main` today and has been decided for removal.                                |
 
 Relationship kinds (`a -[kind]-> b`; a plain `->` means "live today"):
@@ -91,7 +91,7 @@ Relationship kinds (`a -[kind]-> b`; a plain `->` means "live today"):
 
 **The rule:** a view that shows current state never draws a decided or not-built
 path as if it were live. Decided designs go in their own views, whose id ends in
-`Target` (for example `probeAlertTarget` in "Add a flow" below). A current-state view
+`Target` (for example `smokerAlarmTarget` in "Add a flow" below). A current-state view
 may still include a `#decided` or `#notBuilt` element, because the view styles
 render those dashed or faded, but its flows describe only what runs today.
 
@@ -121,10 +121,10 @@ model {
       api = app 'Functions API' {
         // ... existing components ...
 
-        alerts = component 'alerts' {
+        alarms = component 'alarms' {
           #notBuilt
           technology 'TypeScript'
-          description 'Sends a push notification when a probe reaches its target temperature.'
+          description 'Sends an Alarm when the Smoker leaves its Smoker Range during an Active Cook.'
         }
       }
     }
@@ -132,15 +132,15 @@ model {
 }
 ```
 
-In the real file you add only the `alerts = component ...` block inside the
+In the real file you add only the `alarms = component ...` block inside the
 existing `api` element; the outer blocks are shown for context. Its full id is
-`meatgeek.cloud.api.alerts`.
+`meatgeek.cloud.api.alarms`.
 
 Then connect it, inside the `model` block, with the relationship kind that
 matches its state:
 
 ```likec4
-meatgeek.cloud.api.alerts -[planned]-> meatgeek.mobile 'push notification' {
+meatgeek.cloud.api.alarms -[planned]-> meatgeek.mobile 'push notification' {
   #notBuilt
 }
 ```
@@ -155,9 +155,9 @@ that element's children and their direct neighbours; add anything else by id.
 
 ```likec4
 views {
-  view alerts of meatgeek.cloud.api {
-    title 'API: alerts'
-    description 'How probe alerts leave the API. Not built.'
+  view alarms of meatgeek.cloud.api {
+    title 'API: alarms'
+    description 'How Alarms leave the API. Not built.'
     include *
     include meatgeek.mobile, meatgeek.cloud.data.temperatures
   }
@@ -178,16 +178,16 @@ show it. Add `variant sequence` to draw the flow as a sequence diagram.
 
 ```likec4
 views {
-  dynamic view probeAlertTarget {
+  dynamic view smokerAlarmTarget {
     variant sequence
-    title 'Flow: a probe alert reaches the phone (decided design)'
+    title 'Flow: a Smoker Alarm reaches the phone (decided design)'
     description 'Not built. The live reading path up to Event Hub is unchanged.'
 
     meatgeek.cloud.ingest.eventhub -> meatgeek.cloud.api.broadcast 'reading'
-    meatgeek.cloud.api.broadcast -> meatgeek.cloud.api.alerts 'probe at target?' {
+    meatgeek.cloud.api.broadcast -> meatgeek.cloud.api.alarms 'Smoker out of its Smoker Range?' {
       notes 'Only readings for an active cook are checked.'
     }
-    meatgeek.cloud.api.alerts -> meatgeek.mobile 'push notification'
+    meatgeek.cloud.api.alarms -> meatgeek.mobile 'push notification'
   }
 }
 ```
@@ -197,7 +197,7 @@ detail on a step, and `navigateTo <viewId>` to link a step to another view
 (for example from a current-state flow to its `Target` counterpart). A flow that
 contains any decided or not-built step is a `Target` flow; the current-state flow
 next to it stops where today's code stops and says so in its description
-(for example, `telemetry` in `views.c4` ends at the apps' live panels; a probe alert
-would be added only in `probeAlertTarget`).
+(for example, `telemetry` in `views.c4` ends at the apps' live panels; a Smoker Alarm
+would be added only in `smokerAlarmTarget`).
 
 After any change, run `npm run check` and look at the result in the preview.

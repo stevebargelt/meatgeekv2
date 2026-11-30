@@ -31,7 +31,7 @@ const OID = 'oid-aaaa-1111';
 const OTHER_OID = 'oid-zzzz-9999';
 const USER_ID = `${TID}:${OID}`;
 const OTHER_USER_ID = `${TID}:${OTHER_OID}`;
-const EMAIL = 'pitmaster@example.com';
+const EMAIL = 'pat@example.com';
 const CREATED_AT = '2026-01-02T03:04:05.000Z';
 /** The repository's injected clock: what a newly created profile's createdAt is. */
 const NOW = '2026-03-04T05:06:07.890Z';
@@ -550,7 +550,7 @@ describe('PUT /users/me', () => {
       ['a blank name', { body: { ...VALID_PUT, name: '   ' } }],
       ['a 101-character name', { body: { ...VALID_PUT, name: 'x'.repeat(101) } }],
       ['a missing email', { body: { name: 'Pit Master' } }],
-      ['an email without @', { body: { ...VALID_PUT, email: 'pitmaster.example.com' } }],
+      ['an email without @', { body: { ...VALID_PUT, email: 'pat.example.com' } }],
       ['an email without a dot', { body: { ...VALID_PUT, email: 'pit@master' } }],
       ['an email with a space', { body: { ...VALID_PUT, email: 'pit master@example.com' } }],
       [

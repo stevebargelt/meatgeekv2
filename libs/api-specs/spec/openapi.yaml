@@ -59,7 +59,7 @@ tags:
   - name: devices
     description: Claim, register and manage the caller's devices.
   - name: users
-    description: The authenticated caller's own profile, and the phones its alerts go to.
+    description: The authenticated caller's own profile, and the phones its notifications go to.
   - name: recipes
     description: The authenticated caller's private recipes.
   - name: signalr

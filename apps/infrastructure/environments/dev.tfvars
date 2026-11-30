@@ -174,13 +174,13 @@ functions_auth_allowed_audiences = ["api://348570b2-44e5-41a6-ad15-2a7032366130"
 #    ZERO Azure roles; this entry is its only access to anything.
 # 4. The dev web SPA (`meatgeek-v2-dev-web`, the `development` environment's
 #    DEV_WEB_CLIENT_ID, HAR-82): the browser app at
-#    https://meatgeekv2-web.vercel.app signs the pitmaster in and calls the API
+#    https://meatgeekv2-web.vercel.app signs the User in and calls the API
 #    with a DELEGATED user token for "<App ID URI>/access_as_user". It is a
 #    PUBLIC SPA client (auth code + PKCE, no client secret). The bootstrap
 #    pre-authorizes it for access_as_user on the dev API registration
 #    (preAuthorizedApplications), which is why sign-in shows no consent prompt.
 # 5. The dev iOS app (`meatgeek-v2-dev-ios`, the `development` environment's
-#    DEV_IOS_CLIENT_ID, HAR-159): the native iOS app signs the pitmaster in
+#    DEV_IOS_CLIENT_ID, HAR-159): the native iOS app signs the User in
 #    with MSAL in the system browser and calls the API with a DELEGATED user
 #    token for "<App ID URI>/access_as_user". It is a PUBLIC native client
 #    (auth code + PKCE, redirect msauth.com.meatgeek.ios://auth, no client

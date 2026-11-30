@@ -126,20 +126,20 @@ user-me:
       '500':
         $ref: '../components/responses.yaml#/ServerError'
 
-# #244: the caller's phones, by their APNs device token, for target alerts.
+# #244: the caller's phones, by their APNs device token, for Milestone notifications.
 # Implemented in apps/api/src/functions/users/push-tokens.ts. The token is in
 # the POST body only; every other place knows a phone by its id, the token's
 # SHA-256, so no token is in a URL, a response or a log.
 
 user-push-tokens:
   description: |
-    The phones the caller's alerts go to. When a channel of one of the
-    caller's running cooks reaches its target, an alert is sent through
+    The phones the caller's notifications go to. When a channel of one of the
+    caller's running cooks reaches its target, a notification is sent through
     Apple's push service to every phone registered here. A phone Apple says
     is gone (410, or 400 BadDeviceToken) is removed by the API. A phone
     belongs to one account: the one that registered its token last. When the
     iOS app signs out it deletes its token here (best effort) and unregisters
-    from Apple's push service, so an alert to that token is answered 410
+    from Apple's push service, so a notification to that token is answered 410
     Unregistered and the API removes it even if the delete never arrived.
   get:
     operationId: listPushTokens
@@ -164,14 +164,14 @@ user-push-tokens:
         $ref: '../components/responses.yaml#/ServerError'
   post:
     operationId: registerPushToken
-    summary: Register a phone for the caller's alerts
+    summary: Register a phone for the caller's notifications
     description: |
       Registers the APNs device token for the signed-in user. Registering a
       token again is 200 and moves its `registeredAt` to now. A caller keeps
       at most 10 phones; registering an eleventh drops the least recently
       registered. A token another user holds moves to the caller (201): it
       leaves that user's phones, so only the newest account on the phone gets
-      alerts on it.
+      notifications on it.
     tags: [users]
     requestBody:
       required: true
@@ -230,7 +230,7 @@ user-push-token-item:
         pattern: '^[0-9a-f]{64}$'
   delete:
     operationId: deletePushToken
-    summary: Remove a phone from the caller's alerts
+    summary: Remove a phone from the caller's notifications
     description: |
       Removes the phone with this id. A phone that is not registered is also
       204, so signing out can always call it.

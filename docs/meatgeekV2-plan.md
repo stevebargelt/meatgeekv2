@@ -520,7 +520,7 @@ type DeviceStatus struct {
 {
   "id": "user123",
   "email": "bbq@example.com",
-  "name": "John Pitmaster",
+  "name": "John Owner",
   "preferences": {
     "temperatureUnit": "fahrenheit",
     "notifications": {

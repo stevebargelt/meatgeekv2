@@ -14,7 +14,7 @@ CookStatus:
 TargetTemperatures:
   type: object
   description: |
-    Per-channel targets: the temperature the pitmaster wants to be told
+    Per-channel targets: the temperature the Owner wants to be told
     about, for the smoker and each probe. All members optional — a cook may
     target the smoker only, or any subset of probes.
   additionalProperties: false

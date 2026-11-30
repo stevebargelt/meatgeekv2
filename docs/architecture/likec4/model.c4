@@ -1,11 +1,11 @@
 model {
 
-  pitmaster = actor 'Pitmaster' {
-    description 'Runs a cook on a pellet smoker and watches it from a phone or browser.'
+  owner = actor 'Owner' {
+    description 'The User who claimed a Device. Runs a Cook on the Smoker it connects to and watches it from a phone or browser.'
   }
 
   team = actor 'Developers' {
-    description 'The owner and the coding agents working for them. They open, review and merge pull requests.'
+    description 'The repository owner and the coding agents working for them. They open, review and merge pull requests.'
   }
 
   operator = actor 'Operator' {
@@ -272,7 +272,7 @@ model {
         users = component 'users' {
           description '''
             GET and PUT /users/me. #244: GET and POST /users/me/push-tokens and DELETE
-            /users/me/push-tokens/{tokenId}, the phones target alerts go to. A phone is its APNs
+            /users/me/push-tokens/{tokenId}, the phones Milestone notifications go to. A phone is its APNs
             device token, sent in the POST body only; it is never returned, never in a URL and
             never logged, and is known everywhere else by its id, the token's SHA-256.
           '''
@@ -325,15 +325,15 @@ model {
             If-Match replace only when a channel's state changes. A failed write throws and the
             host retries the batch; readings already counted are ignored.
 
-            Alerts (#244): each reach not yet alerted is sent to every phone the cook's owner
+            Milestone notifications (#244): each reach not yet notified is sent to every phone the cook's owner
             registered, as a Time Sensitive notification ("Food 1 reached 203 °F", body the cook's
             name, in the device's unit; a late reading adds "40 minutes ago"), one thread per cook.
-            The reach is recorded as alerted on the cook (`targetsAlerted`, never returned) only
+            The reach is recorded as notified on the cook (`targetsAlerted`, never returned) only
             once every phone answered: accepted, a dead token (410, BadDeviceToken), which is
             deleted, or another refusal, which keeps the token. No answer from Apple throws, so
             the host retries; missing APNs settings do not, and the reach stays due. A stopped
             cook sends nothing. Histogram
-            meatgeek.alert.accept_lag_ms: from the reach to Apple accepting the alert (aim: under
+            meatgeek.alert.accept_lag_ms: from the reach to Apple accepting the notification (aim: under
             30 s).
           '''
         }
@@ -410,7 +410,7 @@ model {
         }
         users = collection 'users' {
           technology 'partition /id'
-          description 'One profile per user, id = the caller. #244: one more document per user, id `push-tokens:<userId>`, holding the phones its alerts go to (at most 10).'
+          description 'One profile per user, id = the caller. #244: one more document per user, id `push-tokens:<userId>`, holding the phones its notifications go to (at most 10).'
         }
         recipes = collection 'recipes' {
           technology 'partition /userId'
@@ -571,14 +571,14 @@ model {
         description '`CookChartModel` and `ChartSeries`: GET /cooks/{cookId}/chart, one average line per Probe Line with a min/max band, from the server-side rollups. Readings pushed to the live panel are appended to it (at most 2,000).'
       }
 
-      alerts = component 'alerts' {
+      notifications = component 'notifications' {
         technology 'UserNotifications (SystemNotifications), Push Notifications and Time Sensitive Notifications capabilities'
         description '''
           `NotificationsModel` over the notifications port (#245): asks for permission the first
           time a running cook's screen shows, never at launch; once granted, registers the phone's
           APNs token (POST /users/me/push-tokens), again when it changes, and removes it at
           sign-out (DELETE /users/me/push-tokens/{tokenId}). Declined: a running cook's screen says
-          alerts are off and links to Settings. Alerts show with banner and sound while the app is
+          notifications are off and links to Settings. Notifications show with banner and sound while the app is
           open; a tap opens the cook's screen.
         '''
       }
@@ -597,7 +597,7 @@ model {
 
       livePanel -> chart 'pushed readings'
       cooks -> livePanel 'the cook device'
-      cooks -> alerts 'a running cook shown: ask once'
+      cooks -> notifications 'a running cook shown: ask once'
       cooks -> chart 'the cook'
       cooks -> lockScreen 'a running cook with no activity here: start one'
     }
@@ -684,7 +684,7 @@ model {
       technology 'consumer group api-targets, identity-based'
     }
     cloud.api.targets -> cloud.api.repos "device owner; the tagged cook: read, If-Match replace; the owner's phones"
-    cloud.api.targets -> apns "an alert per reach, to each of the owner's phones" {
+    cloud.api.targets -> apns "a Milestone notification per reach, to each of the owner's phones" {
       technology 'HTTP/2, apns-push-type alert, interruption-level time-sensitive'
       description 'Through the same client and provider-token cache as GET /health/apns (#244). A 410 or BadDeviceToken answer deletes the token.'
     }
@@ -699,13 +699,13 @@ model {
     cloud.api.activityRestart -> cloud.api.repos "running cooks due a restart; the new channel, If-Match replace; the owner's phones"
     cloud.api.activityRestart -> apns 'past 7.5 hours: new channel, push-to-start on it, end the old one' {
       technology 'HTTP/2, apns-push-type liveactivity'
-      description 'The banner "Still cooking: <name>" makes no sound (#252). Alerts do not go this way, so a failed restart costs none.'
+      description 'The banner "Still cooking: <name>" makes no sound (#252). Milestone notifications do not go this way, so a failed restart costs none.'
     }
     apns -> mobile.lockScreen 'start, update, end of the lock-screen activity' {
       description 'Arrives with the app closed. Delivery is proven on the owner\'s iPhone by the steps in apps/ios/README.md.'
     }
-    apns -> mobile.alerts 'Time Sensitive target alert' {
-      description "The app registers its token with POST /users/me/push-tokens (#245). Proven on dev without a phone: a made-up token is deleted when Apple answers its alert BadDeviceToken. Delivery to a phone is not proven yet: the owner's iPhone check (the steps in apps/ios/README.md) proves it."
+    apns -> mobile.notifications 'Time Sensitive Milestone notification' {
+      description "The app registers its token with POST /users/me/push-tokens (#245). Proven on dev without a phone: a made-up token is deleted when Apple answers its notification BadDeviceToken. Delivery to a phone is not proven yet: the owner's iPhone check (the steps in apps/ios/README.md) proves it."
     }
     cloud.realtime -> web.livePanel 'temperature, cook_stopped' {
       technology 'WebSockets, @microsoft/signalr'
@@ -828,7 +828,7 @@ model {
     }
     mobile.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)'
     mobile.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart'
-    mobile.alerts -> cloud.api.users 'POST /users/me/push-tokens; DELETE /users/me/push-tokens/{tokenId}'
+    mobile.notifications -> cloud.api.users 'POST /users/me/push-tokens; DELETE /users/me/push-tokens/{tokenId}'
   }
 
   delivery = system 'Delivery pipeline' {
@@ -1055,14 +1055,14 @@ model {
   }
 
   // Landscape.
-  pitmaster -> smoker 'cooks on'
-  pitmaster -> meatgeek.web 'watches a cook live, reviews cooks'
-  pitmaster -> meatgeek.web 'claims a device with its claim code, releases it' {
+  owner -> smoker 'cooks on'
+  owner -> meatgeek.web 'watches a cook live, reviews cooks'
+  owner -> meatgeek.web 'claims a device with its claim code, releases it' {
     #live
   }
-  // One edge, not two as for the web app: a second parallel pitmaster -> mobile edge makes
+  // One edge, not two as for the web app: a second parallel owner -> mobile edge makes
   // Graphviz fail to lay out the `system` view (likec4 1.61.0: "triangulation failed").
-  pitmaster -> meatgeek.mobile 'watches a cook live, reviews cooks' {
+  owner -> meatgeek.mobile 'watches a cook live, reviews cooks' {
     description 'Also claims a device with its claim code, and releases it, as in the web app.'
   }
   smoker -> meatgeek.edge.controller 'RTD sensor readings'
