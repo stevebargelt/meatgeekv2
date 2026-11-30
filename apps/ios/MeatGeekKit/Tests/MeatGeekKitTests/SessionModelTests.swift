@@ -11,7 +11,7 @@ import Testing
 @Suite("SessionModel")
 @MainActor
 struct SessionModelTests {
-    static let pat = SignedInAccount(displayName: "Pat Pitmaster")
+    static let pat = SignedInAccount(displayName: "Pat Owner")
     static let ended = SessionModel.State.signedOut(message: "Your session ended. Sign in again.")
 
     @Test("starts signing in, before restore runs")
@@ -194,7 +194,7 @@ struct ProfileModelTests {
 
         await profile.load()
 
-        #expect(profile.state == .loaded(displayName: "Pat Pitmaster"))
+        #expect(profile.state == .loaded(displayName: "Pat Owner"))
         #expect(session.state == .signedIn(Self.account))
     }
 

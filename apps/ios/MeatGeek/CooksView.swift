@@ -363,7 +363,7 @@ struct EditTargetsView: View {
                 } header: {
                     Text("Smoker target (°F, optional)")
                 } footer: {
-                    Text("Leave it blank to clear it.")
+                    Text("Leave it blank to clear it. A changed target can notify again.")
                 }
                 if let problem = model.problem {
                     Section {

@@ -89,7 +89,7 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         [.banner, .list, .sound]
     }
 
-    /// The pitmaster tapped an alert: open its cook.
+    /// The User tapped a target notification: open its cook.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse

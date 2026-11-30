@@ -45,7 +45,7 @@ final class FakeNotifications: NotificationsPort {
     /// iOS hands the app a device token.
     func deliver(token: Data) { tokenHandler?(token) }
 
-    /// The pitmaster taps an alert for `cookID`.
+    /// The User taps a notification for `cookID`.
     func tap(cookID: String) { tapHandler?(cookID) }
 }
 
@@ -171,7 +171,7 @@ struct NotificationPermissionTests {
         #expect(port.requestCount == 1)
         #expect(notifications.permission == .denied)
         #expect(detail.alertsOff)
-        #expect(NotificationsModel.alertsOffMessage.hasPrefix("Alerts are off."))
+        #expect(NotificationsModel.alertsOffMessage.hasPrefix("Notifications are off."))
         #expect(port.registerCount == 0)
         #expect(registered.all.isEmpty)
     }

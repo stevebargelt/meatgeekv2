@@ -17,14 +17,14 @@ import {
  * The Milestone rule on dev (#294, #356): a running Cook marks a Milestone of
  * one of its Cuts reached when the Cut's Food Port reads at or above it on two
  * Readings in a row (recordTargetsReached in apps/api, on its own consumer
- * group of the temperature-data event hub), sends an alert for it to every
+ * group of the temperature-data event hub), sends a Notification for it to every
  * phone the Owner registered (#244), and the Owner acknowledges it, which
  * applies the Smoker Target it carries.
  *
  * simdevice's synthetic readings start Food 1 at 150 °F. The Milestone is
  * under that, so it is already met when the Cook starts, which the rule treats
  * like any other Reading. The Cook starts with no Smoker Target, so the only
- * alert it can send is the Milestone's, and the acknowledge is the only thing
+ * Notification it can send is the Milestone's, and the acknowledge is the only thing
  * that can give it one.
  *
  *   1. the simulated device is registered to the Owner;
@@ -40,9 +40,9 @@ import {
  *      second reading's timestamp. `METRIC milestone-reached-ms`: simdevice's
  *      exit to the reach being readable;
  *   7. #244: `GET /users/me/push-tokens` is polled until the made-up token is
- *      gone. The API sent the Milestone's alert to it through Apple's sandbox,
+ *      gone. The API sent the Milestone's Notification to it through Apple's sandbox,
  *      and only Apple answering "bad device token" deletes a token, so its
- *      going shows the alert path works end to end: the Key Vault signing, the
+ *      going shows the Notification path works end to end: the Key Vault signing, the
  *      provider token, and the push to Apple. `METRIC alert-token-gone-ms`:
  *      the reach being readable to the token being gone;
  *   8. `POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge` is 200: the
@@ -345,7 +345,7 @@ export default defineProofs('milestone reached', () => {
       },
     },
     {
-      name: 'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the alert BadDeviceToken',
+      name: 'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the Notification BadDeviceToken',
       async run(api: AcceptanceApi) {
         if (!phoneRegistered || reachedReadableAt === undefined) {
           throw new Error('no phone was registered, or the Milestone was not reached, in an earlier proof');
@@ -360,7 +360,7 @@ export default defineProofs('milestone reached', () => {
           if (clock().now() + TOKEN_GONE_POLL.intervalMs > deadline) {
             throw new ProofFailure(
               `the made-up token was still registered ${TOKEN_GONE_POLL.capMs / 1000} s after the ` +
-                'Milestone was reached: the alert did not reach Apple, or Apple did not answer ' +
+                'Milestone was reached: the Notification did not reach Apple, or Apple did not answer ' +
                 'BadDeviceToken',
               response
             );

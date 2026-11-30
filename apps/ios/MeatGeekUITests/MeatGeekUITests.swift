@@ -75,7 +75,7 @@ final class MeatGeekUITests: XCTestCase {
     }
 
     /// `StubAPI.uiTestUserName`: the name `GET /users/me` returns in UI test mode.
-    static let stubUserName = "Pat Pitmaster"
+    static let stubUserName = "Pat Owner"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -580,7 +580,7 @@ final class MeatGeekUITests: XCTestCase {
 
         let off = app.staticTexts[ID.cookDetailAlertsOff]
         scrollUntilExists(app, off, "the alerts-off notice")
-        XCTAssertTrue(off.label.hasPrefix("Alerts are off."), off.label)
+        XCTAssertTrue(off.label.hasPrefix("Notifications are off."), off.label)
         XCTAssertTrue(app.buttons[ID.cookDetailOpenSettings].exists, "no link to Settings")
         screenshot(app, "alerts-off")
     }

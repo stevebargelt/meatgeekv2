@@ -35,7 +35,7 @@ apps/ios/
 │   ├── Release.xcconfig
 │   ├── Dev.xcconfig          # Sign-in and API settings, see Sign-in below
 │   ├── MeatGeek-Info.plist   # Info.plist keys build settings cannot generate
-│   ├── MeatGeek.entitlements # Push Notifications and Time Sensitive Notifications, see Alerts
+│   ├── MeatGeek.entitlements # Push Notifications and Time Sensitive Notifications, see Notifications
 │   └── Signing.local.xcconfig.example
 ├── MeatGeek/                 # App target: a thin SwiftUI shell
 ├── MeatGeekWidgets/          # Widget extension: holds the lock-screen activity
@@ -64,7 +64,7 @@ apps/ios/
   (the account menu's name), the devices models (see [Devices](#devices)),
   the cooks models (see [Cooks](#cooks)), `LivePanelModel` (see
   [Live temperatures](#live-temperatures)), `CookChartModel` (see
-  [Cook chart](#cook-chart)) and `NotificationsModel` (see [Alerts](#alerts)).
+  [Cook chart](#cook-chart)) and `NotificationsModel` (see [Notifications](#notifications)).
   `CookActivityTracker`, which the cooks model owns, keeps the lock-screen
   activities (see [Lock-screen activity](#lock-screen-activity)).
 - **Adding a file needs no project edit.** `MeatGeek/`, `MeatGeekUITests/`,
@@ -348,7 +348,7 @@ needs a keychain-sharing entitlement. The app sets MSAL's
 application-identifier group (`<team id>.com.meatgeek.ios`) without any
 entitlement, so **a device build needs no keychain entitlement**: only signing
 with your team (below). Its only entitlements are the two push capabilities
-(see [Alerts](#alerts)). Add the Keychain Sharing capability only if another
+(see [Notifications](#notifications)). Add the Keychain Sharing capability only if another
 app should share the sign-in.
 
 The simulator needs no team either: Xcode signs every simulator build "to
@@ -363,7 +363,7 @@ Launched with the environment variable `MEATGEEK_UI_TEST=1`, the app uses
 implementation of the generated `APIProtocol`, instead of MSAL and the real
 client, whatever the client id in the config (`AppComposition` checks UI test
 mode before it reads the config). Sign-in always succeeds, and
-`GET /users/me` returns "Pat Pitmaster".
+`GET /users/me` returns "Pat Owner".
 `MEATGEEK_UI_TEST_NOT_CONFIGURED=1` starts on the not-configured screen.
 
 The device routes are served by `StubDevices`, an actor holding one launch's
@@ -406,11 +406,11 @@ The cook routes are served by `StubCooks`, an actor over the same devices:
   the instant of its last reading).
 
 The push-token routes are served by `StubPushTokens`, one launch's phones in
-memory. Notifications run on `StubNotifications` (see [Alerts](#alerts)):
+memory. Notifications run on `StubNotifications` (see [Notifications](#notifications)):
 `MEATGEEK_UI_TEST_NOTIFICATIONS=granted` or `denied` sets the permission
 (otherwise it is not asked yet, and the prompt is answered Allow), and
 `MEATGEEK_UI_TEST_TAPPED_ALERT=<cook id>` launches as if from a tap on that
-cook's alert.
+cook's notification.
 
 `StubAPI` has one handler per operation, `<operationId>Handler`; an unset one
 throws `StubAPI.NotStubbed`. To give a new screen data in UI test mode, set
@@ -706,18 +706,18 @@ start, with the last temperatures; its banner, "Still cooking: <name>",
 makes no sound. The steps and the reasons are in
 [data flow, §7](../../docs/architecture/data-flow.md#7-lock-screen-kept-current-250).
 
-What the pitmaster sees when a restart fails: a phone the fresh activity did
+What the Owner sees when a restart fails: a phone the fresh activity did
 not reach (a dropped push, no push-to-start token yet, Live Activities off)
 keeps the ended one, with the last temperatures and **Open MeatGeek to
 resume**. Opening the app starts a new one: `CookActivityTracker` starts an
 activity for each running cook that has none running here, and an ended one
 does not count. On a phone that did restart, the replaced activity also stays
-below the fresh one until iOS clears it (up to 4 hours). Alerts never go
+below the fresh one until iOS clears it (up to 4 hours). Notifications never go
 through the activity, so a failed restart costs none.
 
 ### Checking the lock screen on a real iPhone
 
-Needs everything [Checking alerts on a real iPhone](#checking-alerts-on-a-real-iphone)
+Needs everything [Checking notifications on a real iPhone](#checking-notifications-on-a-real-iphone)
 needs, its steps 1 to 3 done (the app built from Xcode, signed in,
 notifications allowed), and Live Activities on (Settings → MeatGeek → Live
 Activities). Open the app once after signing in, so it registers its
@@ -738,7 +738,7 @@ apply publishes `LIVE_ACTIVITY_RESTART_AFTER_MINUTES` on the Function App).
    "as of".
 3. **A target being reached.** On the web, set the probe's target at or below
    its reading. Within about 30 seconds the probe shows `✓` and the time, and
-   the Time Sensitive alert arrives with it.
+   the Time Sensitive Milestone notification arrives with it.
 4. **One restart** (with the interval shortened above). 10 minutes after the
    cook started, a banner "Still cooking: <name>" shows with no sound, and a
    fresh activity for the same cook appears, its elapsed time still counted
@@ -783,25 +783,25 @@ never prints) with a generated key and a recording sender. The `ios` CI job
 does not run it yet; `test-repeat` runs it on a pull request that changes
 the script or its tests (suite `ios-live-activity-push`).
 
-## Alerts
+## Notifications
 
 When a channel of a running cook reaches its target, the API sends a Time
-Sensitive alert to every phone the cook's owner has registered (#244, see
+Sensitive notification to every phone the cook's owner has registered (#244, see
 [the path to Apple](../../docs/infrastructure/apns-key-vault.md#the-path-to-apple)).
-The app asks for permission, registers the phone and presents the alerts
+The app asks for permission, registers the phone and presents the notifications
 (#245).
 
 - **Capabilities**: `Config/MeatGeek.entitlements` (the `MeatGeek` target's
   `CODE_SIGN_ENTITLEMENTS`) has `aps-environment` = `development` (Push
   Notifications, the APNs sandbox the dev API sends to) and
   `com.apple.developer.usernotifications.time-sensitive` (Time Sensitive
-  Notifications, so an alert breaks through Focus). A simulator build is
+  Notifications, so a notification breaks through Focus). A simulator build is
   signed to run locally with these, with no team, as before. A device build
   needs a team in the paid Apple Developer Program; automatic signing adds
   both capabilities to the `com.meatgeek.ios` App ID.
 - **Port** (`NotificationsPort`, MeatGeekKit): the permission as it is, the
   permission request, asking APNs for the device token and the tokens iOS
-  hands back, and the cook id of a tapped alert. The app's is
+  hands back, and the cook id of a tapped notification. The app's is
   `SystemNotifications` (`MeatGeek/SystemNotifications.swift`), a thin
   adapter over `UNUserNotificationCenter` and `UIApplication`, with the
   `AppDelegate` that receives the token. UI test mode's is
@@ -825,9 +825,8 @@ The app asks for permission, registers the phone and presents the alerts
   tried again on the next foreground or cook screen. The app knows a phone at
   the API by its id, the SHA-256 of the token's hex
   (`NotificationsModel.tokenID`), as the API does. No token is logged.
-- **Declined**: a running cook's screen says "Alerts are off. Turn on
-  notifications for MeatGeek in Settings to be alerted when a target is
-  reached." with **Open Settings**, which opens the app's page in Settings.
+- **Declined**: a running cook's screen says "Notifications are off. Turn them on
+  for MeatGeek in Settings to be told when a target is reached." with **Open Settings**, which opens the app's page in Settings.
   The live panel works as before.
 - **Sign-out**: `SessionModel.signOut()` first runs `beforeSignOut`, where the
   model deletes this phone's tokens (the current one and the last one it
@@ -839,12 +838,12 @@ The app asks for permission, registers the phone and presents the alerts
   Instead, after the deletes (whatever they answered), the model calls
   `unregisterForRemoteNotifications()` through the port, as Apple advises at
   log-out: Apple then answers the old token `410 Unregistered`, and the API
-  deletes it at the next alert. The signed-out phone gets none of that
-  account's alerts. The next sign-in asks APNs for a token and registers
+  deletes it at the next notification. The signed-out phone gets none of that
+  account's notifications. The next sign-in asks APNs for a token and registers
   again. If another account signs in on the phone and registers the same
   token, the API moves the token to that account (#278).
 - **Presenting**: `SystemNotifications` is the notification center's
-  delegate from launch, so an alert that arrives while the app is open shows
+  delegate from launch, so a notification that arrives while the app is open shows
   its banner and plays its sound on any screen, the cook's own included
   (`[.banner, .list, .sound]`).
 - **Tapping**: the payload's top-level `cookId` (`AlertPayload`) opens that
@@ -856,7 +855,7 @@ The app asks for permission, registers the phone and presents the alerts
 
 **Tests.** `NotificationsTests.swift` (MeatGeekKitTests) drives the model on
 `FakeNotifications` and `StubAPI`: not asking at sign-in, asking once on a
-running cook's screen and not on an ended one, declined and the alerts-off
+running cook's screen and not on an ended one, declined and the notifications-off
 state, permission turned on in Settings, registering, the same token not
 registered twice, a changed token, a failed registration retried, a 401,
 a token from before sign-in, the token id, sign-out (with and without a
@@ -867,7 +866,7 @@ sign-in), a token sent on every launch, a tap, the payload, and UI test mode's s
 shows delivery or the real adapter: the simulator on a GitHub-hosted runner
 never gets a device token. That is checked on a real iPhone, below.
 
-### Checking alerts on a real iPhone
+### Checking notifications on a real iPhone
 
 Needs: an iPhone on iOS 18 or later with a cable or on the same network as
 the Mac; the Mac with Xcode 26; the Apple Developer Program team; the owner's
@@ -898,22 +897,22 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
 6. **Repeat with a Focus on.** Stop that cook on the web. Turn on a Focus
    (Do Not Disturb) that does not allow MeatGeek but keeps Time Sensitive
    notifications allowed (the Focus default), lock the phone, and start
-   another cook on the web with a target at or below the reading. The alert
+   another cook on the web with a target at or below the reading. The notification
    still shows and sounds, marked Time Sensitive.
-7. **Tap the alert.** With the app closed, tap the alert from step 6 on the
+7. **Tap the notification.** With the app closed, tap the notification from step 6 on the
    lock screen: after Face ID the app opens on that cook's live screen. Do it
    once more from the background: open the app, go to the home screen, stop
    the cook and start another on the web with a target at or below the
-   reading, and tap its alert: the app opens on the new cook.
+   reading, and tap its notification: the app opens on the new cook.
 8. **Open app.** On a running cook's screen, Edit targets: change a probe's
    target to another value at or below its reading, Save, and go straight
    back to the Cooks list. Within about 10 seconds the banner shows and the
-   sound plays. Do it again and stay on the cook's screen: the alert shows
+   sound plays. Do it again and stay on the cook's screen: the notification shows
    there too.
 9. **Sign out** from the account menu, lock the phone, and start a cook on the
-   web with a target at or below the reading: no alert arrives on this phone.
+   web with a target at or below the reading: no notification arrives on this phone.
 
-If no alert arrives: check Settings → MeatGeek → Notifications is on, that
+If no notification arrives: check Settings → MeatGeek → Notifications is on, that
 the cook's target is at or below the reading on two readings in a row, the
 cook's reached marks in the app (the server records them whether or not
 Apple accepted the push), and the Function App's logs for the APNs answer.

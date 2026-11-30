@@ -4602,7 +4602,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     'POST /cooks with a Cut whose Milestone is below the simulated Food 1 starts a cook with it pending: 201',
     'simdevice --twin --count 2 applies the cook and sends two readings tagged with it',
     "GET /cooks/{cookId} shows the Cut's Milestone reached at the second reading",
-    'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the alert BadDeviceToken',
+    'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the Notification BadDeviceToken',
     'POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledges it and applies its Smoker Target: 200',
     'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its acknowledged Milestone and Smoker Target',
     'no cook is left active on the simulated device, and no made-up token is registered',

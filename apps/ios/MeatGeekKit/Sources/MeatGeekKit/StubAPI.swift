@@ -186,7 +186,7 @@ extension StubAPI {
 
 extension StubAPI {
     /// The user UI test mode's `GET /users/me` returns.
-    public static let uiTestUserName = "Pat Pitmaster"
+    public static let uiTestUserName = "Pat Owner"
 
     /// The stub the app runs on in UI test mode: `GET /users/me` answers
     /// `uiTestUserName`; the device routes are served by a `StubDevices` and

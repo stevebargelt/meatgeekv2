@@ -12,7 +12,7 @@ import type { TemperatureUnit } from './target-alerts';
  * iOS ends a Live Activity 8 hours after it starts. Before that, the server
  * ends the cook's activity and starts a fresh one on each of the owner's
  * phones by push, so a 14-hour brisket stays on the lock screen without the
- * pitmaster touching the phone. A timer (`restartCookActivities`, every
+ * Owner touching the phone. A timer (`restartCookActivities`, every
  * minute) runs it, so the restart happens on time when no readings arrive.
  *
  * ORDER. 1. A new broadcast channel is made: the old activities are

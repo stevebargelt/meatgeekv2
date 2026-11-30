@@ -6,7 +6,7 @@ import Observation
 /// Whether the app may show alerts, as iOS answers it. Provisional and
 /// ephemeral authorization count as granted: iOS delivers to them.
 public enum NotificationPermission: Sendable, Equatable {
-    /// The pitmaster has not been asked yet.
+    /// The User has not been asked yet.
     case notDetermined
     case granted
     case denied
@@ -38,7 +38,7 @@ public protocol NotificationsPort: AnyObject {
     func unregisterForRemoteNotifications()
     /// Each device token iOS hands the app, as raw bytes.
     func onDeviceToken(_ handler: @escaping @MainActor (Data) -> Void)
-    /// The cook id of an alert the pitmaster tapped. A tap from before the
+    /// The cook id of a notification the User tapped. A tap from before the
     /// handler was set (the tap that launched the app) is delivered when it is.
     func onAlertTapped(_ handler: @escaping @MainActor (String) -> Void)
 }
@@ -60,7 +60,7 @@ public enum AlertPayload {
 /// cook's screen shows (starting a cook opens its screen), registers the
 /// phone's APNs token with the API (`POST /users/me/push-tokens`) once
 /// permission is granted and whenever the token changes, removes it
-/// (`DELETE /users/me/push-tokens/{tokenId}`) when the pitmaster signs out,
+/// (`DELETE /users/me/push-tokens/{tokenId}`) when the User signs out,
 /// then unregisters the phone from APNs, and passes a tapped alert's cook on to the screens.
 ///
 /// A registration counts for the sign-in that made it: after any sign-in,
@@ -84,7 +84,7 @@ public enum AlertPayload {
 public final class NotificationsModel {
     /// What a running cook's screen says while permission is declined.
     public nonisolated static let alertsOffMessage =
-        "Alerts are off. Turn on notifications for MeatGeek in Settings to be alerted when a target is reached."
+        "Notifications are off. Turn them on for MeatGeek in Settings to be told when a target is reached."
 
     /// The permission as last read; nil until it has been.
     public private(set) var permission: NotificationPermission?
@@ -159,7 +159,7 @@ public final class NotificationsModel {
 
     /// Signed in, or back in the foreground: reads the permission again (it
     /// can change in Settings) and, when granted, asks APNs for the token,
-    /// which is then registered. Never asks the pitmaster.
+    /// which is then registered. Never asks the User.
     public func refresh() {
         enqueue { [self] in
             permission = await port.permission()
@@ -168,7 +168,7 @@ public final class NotificationsModel {
     }
 
     /// A running cook's screen showed: the moment to ask, once. Does
-    /// nothing when the pitmaster has already answered.
+    /// nothing when the User has already answered.
     public func runningCookShown() {
         guard !asking, permission == nil || permission == .notDetermined else { return }
         asking = true
