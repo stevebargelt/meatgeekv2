@@ -47,8 +47,8 @@ public struct ChartSeries: Equatable, Sendable {
     public static let maxPushedRows = 2000
 
     public let rows: [ChartRow]
-    /// Probe Lines with a value in at least one row, in `ProbeLine` order
-    /// (`PROBE_LINES`: Smoker, Food 1–4).
+    /// Probe Lines with a value in at least one row, in `ProbeLine.allCases`
+    /// order (the web's `PROBE_LINES` in chart-series.ts: Smoker, Food 1–4).
     public let lines: [ProbeLine]
 
     public init(rows: [ChartRow], lines: [ProbeLine]) {

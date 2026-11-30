@@ -30,7 +30,7 @@ const LEGEND_ORDER: string[] = PROBE_LINES.map(({ label }) => label);
 
 const CHART_HEIGHT_PX = 320;
 
-const LABELS = Object.fromEntries(PROBE_LINES.map(c => [c.line, c.label])) as Record<
+const LABELS = Object.fromEntries(PROBE_LINES.map(({ line, label }) => [line, label])) as Record<
   ProbeLine,
   string
 >;
@@ -71,9 +71,7 @@ export default function CookChartView({
           fontSize={12}
           width={56}
         />
-        <Tooltip
-          content={props => <ChartTooltip {...props} lines={lines} symbol={symbol} />}
-        />
+        <Tooltip content={props => <ChartTooltip {...props} lines={lines} symbol={symbol} />} />
         {/* In PROBE_LINES order; recharts would otherwise sort the labels alphabetically. */}
         <Legend itemSorter={item => LEGEND_ORDER.indexOf(String(item.value))} />
         {lines.map(line => (
