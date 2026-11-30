@@ -537,7 +537,14 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   negotiate stops it ("Sign in again") and, as for any API call, ends the
   session. Callbacks from a replaced or stopped connection are ignored. Each
   retry wait is a `Task` on an injected sleeper (`LiveSleep`); stopping
-  cancels it.
+  cancels it. An attempt whose negotiate and hub start have not both finished
+  20 s after negotiate began (`LiveConnection.startTimeout`) is stopped and
+  retried like a failed start (#401): SignalR-Client-Swift retries a failed
+  first start by itself (0, 2, 10, 30 s) before it reports anything, so without
+  the deadline the badge could stay at "Connecting…" for minutes. With
+  `MEATGEEK_LIVE_LOG=1` in the launch environment (the live proof sets it),
+  every connection writes its steps to a `LiveConnectionLog` that the cook
+  screen shows.
 - **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Smoker and
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it

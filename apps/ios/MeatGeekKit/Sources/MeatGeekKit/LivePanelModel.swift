@@ -240,6 +240,12 @@ public final class LivePanelModel {
     /// Whether a connection is open (or retrying).
     public var isConnected: Bool { connection != nil }
 
+    /// The panel's connection's name in the connection log.
+    public nonisolated static let logSource = "cook screen"
+
+    /// #401: the app's connection log, when the launch turned it on.
+    public var connectionLog: LiveConnectionLog? { services.log }
+
     private func update() {
         let wanted = visible && appActive && stoppedCook == nil
         if wanted, connection == nil {
@@ -274,7 +280,8 @@ public final class LivePanelModel {
                     self.stoppedCook = message.payload
                     self.update()
                     self.onCookStopped(message.payload)
-                }
+                },
+                onEvent: { [log = services.log] event in log?.append(Self.logSource, event) }
             )
         )
         self.connection = connection

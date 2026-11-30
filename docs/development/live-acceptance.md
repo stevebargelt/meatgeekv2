@@ -1342,7 +1342,13 @@ id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
       first it showed. The panel reads `GET /temperatures/current` once, when
       it connects, so a newer reading on the open screen is one SignalR
       pushed. The time from the tap on Start to that reading is
-      `METRIC ios-push-ms <n>`;
+      `METRIC ios-push-ms <n>`. The proof launches the app with
+      `MEATGEEK_LIVE_LOG=1`, so the cook screen shows its connection log
+      (`LiveConnectionLog`): one timed line per negotiate, hub start, close
+      and retry of the cook screen's connection and of the lock screen's
+      (`CookActivityTracker`) (#401). When the step fails, the proof prints
+      that log and any system alert over the app (the notification prompt)
+      into the raw log;
    6. **stop** the cook, confirmed: `Status, Completed`;
    7. **release** the device from its screen, confirmed: it leaves the list.
 

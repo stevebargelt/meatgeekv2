@@ -50,6 +50,14 @@ struct LivePanelView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier(AccessibilityID.liveReadingTime)
+                // #401: only when the live proof launched the app with
+                // MEATGEEK_LIVE_LOG=1; it reads this when a step fails.
+                if let log = model.connectionLog {
+                    Text(log.text.isEmpty ? "No connection log yet" : log.text)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier(AccessibilityID.liveConnectionLog)
+                }
             } header: {
                 HStack {
                     Text("Live readings")
