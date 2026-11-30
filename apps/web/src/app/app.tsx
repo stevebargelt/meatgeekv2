@@ -87,7 +87,9 @@ export function App({ config }: { config: AppConfig }) {
  * `interaction_in_progress` (#422).
  */
 function handlingRedirect(inProgress: InteractionStatus): boolean {
-  return inProgress === InteractionStatus.Startup || inProgress === InteractionStatus.HandleRedirect;
+  return (
+    inProgress === InteractionStatus.Startup || inProgress === InteractionStatus.HandleRedirect
+  );
 }
 
 /** The signed-in pages. */

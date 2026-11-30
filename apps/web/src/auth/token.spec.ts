@@ -133,7 +133,9 @@ describe('createTokenGetter', () => {
     msal.acquireTokenSilent.mockRejectedValue(
       new InteractionRequiredAuthError('login_required', '', 'AADSTS50058')
     );
-    msal.acquireTokenRedirect.mockRejectedValue(new BrowserAuthError('interaction_in_progress', ''));
+    msal.acquireTokenRedirect.mockRejectedValue(
+      new BrowserAuthError('interaction_in_progress', '')
+    );
 
     await expect(getToken()).rejects.toBeInstanceOf(InteractionRedirectError);
   });
