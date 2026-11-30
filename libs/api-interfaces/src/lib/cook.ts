@@ -95,6 +95,13 @@ export interface Cut {
 export type MilestonesPending = Record<string, string>;
 
 /**
+ * Stored on a Cook and never returned, keyed by Milestone id: for a Milestone
+ * made pending again by an edit, the newest Reading time counted before the
+ * edit. A Reading no newer than it does not count again.
+ */
+export type MilestonesSeen = Record<string, string>;
+
+/**
  * Cook session data
  */
 export interface Cook {

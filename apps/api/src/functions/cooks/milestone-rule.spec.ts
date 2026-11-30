@@ -129,6 +129,23 @@ describe('milestone rule (#294)', () => {
       expect(milestone(state, 'm-wrap')).toMatchObject({ state: 'reached', reachedAt: at(5) });
     });
 
+    it('returns the same state when every Cut is saved unchanged, and a new one for any change', () => {
+      const before = reachedWrap();
+      expect(editCuts(before, [brisket, ribs])).toBe(before);
+      expect(editCuts(before, [{ ...brisket, name: 'Packer brisket' }, ribs])).not.toBe(before);
+      expect(editCuts(before, [ribs, brisket])).not.toBe(before);
+      expect(editCuts(before, [brisket])).not.toBe(before);
+      expect(
+        editCuts(before, [
+          {
+            ...brisket,
+            milestones: [{ ...brisket.milestones[0], action: 'wrap tight' }, brisket.milestones[1]],
+          },
+          ribs,
+        ])
+      ).not.toBe(before);
+    });
+
     it('makes a Milestone pending again when its temperature is edited', () => {
       const edited = editCuts(reachedWrap(), [
         {
@@ -297,6 +314,19 @@ describe('milestone rule (#294)', () => {
         invalidCuts([{ ...ribs, milestones: [{ id: 'm', temperature: 190, action: '  ' }] }])
       ).toBeDefined();
       expect(invalidCuts([{ ...ribs, name: '' }])).toBeDefined();
+    });
+
+    it('refuses a Food Port that is a string or not a whole number from 1 to 4', () => {
+      expect(invalidCuts([{ ...ribs, foodPort: 'toString' as never }])).toBeDefined();
+      expect(invalidCuts([{ ...ribs, foodPort: '1' as never }])).toBeDefined();
+      expect(invalidCuts([{ ...ribs, foodPort: 1.5 as never }])).toBeDefined();
+      expect(invalidCuts([{ ...ribs, foodPort: 0 as never }])).toBeDefined();
+    });
+
+    it('refuses Cuts or Milestones that are not lists instead of throwing', () => {
+      expect(invalidCuts({} as never)).toBeDefined();
+      expect(invalidCuts([{ ...ribs, milestones: undefined as never }])).toBeDefined();
+      expect(invalidCuts([{ ...ribs, milestones: [] }])).toBeUndefined();
     });
   });
 });

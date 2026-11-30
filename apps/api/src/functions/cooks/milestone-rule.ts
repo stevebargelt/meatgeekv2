@@ -3,6 +3,7 @@ import type {
   FoodPort,
   Milestone,
   MilestonesPending,
+  MilestonesSeen,
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
@@ -31,8 +32,9 @@ import type {
  * all (a late Reading after stop, a Reading from another Device) is decided by
  * the caller, exactly as for #237's rule.
  *
- * Every function returns the same object when nothing changed, so the caller
- * can skip the write, and none mutates its arguments.
+ * `editCuts` and `applyMilestoneReadings` return the same object when nothing
+ * changed, so the caller can skip the write; `acknowledgeMilestone` returns
+ * `undefined` then. None mutates its arguments.
  */
 
 export interface MilestoneRuleState {
@@ -40,7 +42,7 @@ export interface MilestoneRuleState {
   /** Stored only: per Milestone id, a first Reading at or above it. */
   readonly pending: MilestonesPending;
   /** Stored only: per Milestone id made pending by an edit, the newest Reading time counted before it. */
-  readonly seen: MilestonesPending;
+  readonly seen: MilestonesSeen;
 }
 
 /** A Milestone as the Owner writes it: its state is the rule's to set. */
@@ -55,6 +57,10 @@ const FOOD_PORT_FIELD: Record<FoodPort, keyof TemperatureReading> = {
   3: 'food3Temp',
   4: 'food4Temp',
 };
+
+function isFoodPort(value: unknown): value is FoodPort {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 4;
+}
 
 function isNewer(timestamp: string, than: string | undefined): boolean {
   return than === undefined || Date.parse(timestamp) > Date.parse(than);
@@ -72,6 +78,9 @@ function latest(a: string | undefined, b: string | undefined): string | undefine
  * every Milestone a finite temperature and an action label. Ids are unique.
  */
 export function invalidCuts(cuts: readonly CutInput[]): string | undefined {
+  if (!Array.isArray(cuts)) {
+    return 'Cuts must be a list';
+  }
   const ports = new Set<number>();
   const cutIds = new Set<string>();
   const milestoneIds = new Set<string>();
@@ -89,13 +98,16 @@ export function invalidCuts(cuts: readonly CutInput[]): string | undefined {
     if (cut.weight !== undefined && !(Number.isFinite(cut.weight) && cut.weight > 0)) {
       return 'A Cut weight must be a positive number';
     }
-    if (!(cut.foodPort in FOOD_PORT_FIELD)) {
+    if (!isFoodPort(cut.foodPort)) {
       return 'A Cut Food Port must be 1, 2, 3 or 4';
     }
     if (ports.has(cut.foodPort)) {
       return `Food Port ${cut.foodPort} has more than one Cut`;
     }
     ports.add(cut.foodPort);
+    if (!Array.isArray(cut.milestones)) {
+      return 'Each Cut needs a list of Milestones';
+    }
     for (const m of cut.milestones) {
       if (typeof m.id !== 'string' || m.id.trim() === '' || milestoneIds.has(m.id)) {
         return 'Each Milestone needs a unique id';
@@ -128,7 +140,8 @@ export function editCuts(state: MilestoneRuleState, next: readonly CutInput[]): 
     }
   }
   const pending: MilestonesPending = {};
-  const seen: MilestonesPending = {};
+  const seen: MilestonesSeen = {};
+  let changed = next.length !== state.cuts.length;
 
   const cuts: Cut[] = next.map(cut => ({
     id: cut.id,
@@ -145,12 +158,19 @@ export function editCuts(state: MilestoneRuleState, next: readonly CutInput[]): 
       };
       const old = before.get(input.id);
       if (old === undefined) {
+        changed = true;
         return { ...fields, state: 'pending' };
       }
       const kept = old.milestone.temperature === input.temperature && old.foodPort === cut.foodPort;
       const oldPending = state.pending[input.id];
       const oldSeen = state.seen[input.id];
       if (kept) {
+        if (
+          old.milestone.action !== input.action ||
+          old.milestone.smokerTarget !== input.smokerTarget
+        ) {
+          changed = true;
+        }
         if (oldPending !== undefined) pending[input.id] = oldPending;
         if (oldSeen !== undefined) seen[input.id] = oldSeen;
         const { state: milestoneState, reachedAt, acknowledgedAt } = old.milestone;
@@ -161,13 +181,28 @@ export function editCuts(state: MilestoneRuleState, next: readonly CutInput[]): 
           ...(acknowledgedAt !== undefined ? { acknowledgedAt } : {}),
         };
       }
+      changed = true;
       const watermark = latest(oldSeen, latest(old.milestone.reachedAt, oldPending));
       if (watermark !== undefined) seen[input.id] = watermark;
       return { ...fields, state: 'pending' };
     }),
   }));
 
-  return { cuts, pending, seen };
+  if (!changed) {
+    changed = cuts.some((cut, i) => {
+      const old = state.cuts[i];
+      return (
+        cut.id !== old.id ||
+        cut.name !== old.name ||
+        cut.meatType !== old.meatType ||
+        cut.weight !== old.weight ||
+        cut.foodPort !== old.foodPort ||
+        cut.milestones.length !== old.milestones.length ||
+        cut.milestones.some((m, j) => m.id !== old.milestones[j].id)
+      );
+    });
+  }
+  return changed ? { cuts, pending, seen } : state;
 }
 
 /** The state after `readings` (see the rule above). */
@@ -176,7 +211,7 @@ export function applyMilestoneReadings(
   readings: readonly TemperatureReading[]
 ): MilestoneRuleState {
   const pending: MilestonesPending = { ...state.pending };
-  const seen: MilestonesPending = { ...state.seen };
+  const seen: MilestonesSeen = { ...state.seen };
   const cuts: Cut[] = state.cuts.map(cut => ({ ...cut, milestones: [...cut.milestones] }));
   let changed = false;
 
