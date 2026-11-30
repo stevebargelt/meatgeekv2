@@ -2,7 +2,7 @@ import { ApnsConfigError } from '../../shared/apns/apns-config';
 import { broadcastTemperatureHandler } from '../signalr/broadcast-temperature';
 import { pushTokenId } from '../../shared/cosmos/push-tokens-repository';
 import { recordTargetsReachedHandler, TargetsNotRecordedError } from './record-targets-reached';
-import { ALERT_ACCEPT_LAG_METRIC } from './target-alerts';
+import { ALERT_ACCEPT_LAG_METRIC, MILESTONE_ALERT_CATEGORY, alertPayload } from './target-alerts';
 import {
   at,
   batchOf,
@@ -62,9 +62,30 @@ describe('target alerts', () => {
         sound: 'default',
         'interruption-level': 'time-sensitive',
         'thread-id': COOK,
+        category: 'MILESTONE_REACHED',
       },
       cookId: COOK,
+      milestoneId: expect.any(String),
     });
+  });
+
+  it('a Milestone alert carries the Acknowledge category and its milestone id; the smoker alert neither (#357)', () => {
+    const text = { title: 't', body: 'b' };
+    expect(MILESTONE_ALERT_CATEGORY).toBe('MILESTONE_REACHED');
+    expect(alertPayload(COOK, text, 'm-1')).toEqual({
+      aps: {
+        alert: { title: 't', body: 'b' },
+        sound: 'default',
+        'interruption-level': 'time-sensitive',
+        'thread-id': COOK,
+        category: 'MILESTONE_REACHED',
+      },
+      cookId: COOK,
+      milestoneId: 'm-1',
+    });
+    const smoker = alertPayload(COOK, text);
+    expect(smoker).not.toHaveProperty('milestoneId');
+    expect(smoker.aps).not.toHaveProperty('category');
   });
 
   it('sends nothing for one reading at the target', async () => {

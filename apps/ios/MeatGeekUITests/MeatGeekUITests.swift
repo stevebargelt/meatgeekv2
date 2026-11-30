@@ -55,6 +55,12 @@ final class MeatGeekUITests: XCTestCase {
         static let startName = "startCook.name"
         static func startTarget(_ key: String) -> String { "startCook.target.\(key)" }
         static let startSubmit = "startCook.submit"
+        static func addCut(_ form: String) -> String { "\(form).addCut" }
+        static func cutField(_ form: String, _ cut: Int, _ field: String) -> String { "\(form).cut.\(cut).\(field)" }
+        static func milestoneField(_ form: String, _ cut: Int, _ milestone: Int, _ field: String) -> String {
+            "\(form).cut.\(cut).milestone.\(milestone).\(field)"
+        }
+        static func cookDetailCut(_ port: Int) -> String { "cookDetail.cut.\(port)" }
     }
 
     /// The devices `StubDevices` (MeatGeekKit) serves in UI test mode.
@@ -144,6 +150,15 @@ final class MeatGeekUITests: XCTestCase {
         let hook = app.buttons[id]
         waitUntilExists(hook, "the \(id) hook")
         hook.tap()
+    }
+
+    /// Scrolls to the text field `id`, taps it and types `text`.
+    @MainActor
+    func typeInto(_ app: XCUIApplication, _ id: String, _ text: String) {
+        let field = app.textFields[id]
+        scrollUntilExists(app, field, id)
+        field.tap()
+        field.typeText(text)
     }
 
     /// Scrolls the screen up until `element` exists: a list builds its rows as
@@ -349,6 +364,16 @@ final class MeatGeekUITests: XCTestCase {
         let smokerTarget = app.textFields[ID.startTarget("grill")]
         smokerTarget.tap()
         smokerTarget.typeText("230")
+        // One Cut on Food Port 1 with a 150 °F Milestone that sets the Smoker
+        // Target to 240 °F when acknowledged (#357).
+        let addCut = app.buttons[ID.addCut("startCook")]
+        scrollUntilExists(app, addCut, "Add cut")
+        addCut.tap()
+        typeInto(app, ID.cutField("startCook", 0, "name"), "Brisket")
+        typeInto(app, ID.cutField("startCook", 0, "meat"), "beef")
+        typeInto(app, ID.milestoneField("startCook", 0, 0, "temperature"), "150")
+        typeInto(app, ID.milestoneField("startCook", 0, 0, "action"), "Wrap")
+        typeInto(app, ID.milestoneField("startCook", 0, 0, "smoker"), "240")
         screenshot(app, "2-start-cook-form")
         app.buttons[ID.startSubmit].tap()
 
@@ -406,10 +431,25 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(stale, "the stale badge")
         screenshot(app, "6-live-panel-stale")
 
-        // Below the live panel and the chart: the cook's fields.
-        let target = app.staticTexts["Smoker target, 230 °F"]
-        scrollUntilExists(app, target, "the Smoker Target in the cook's fields")
+        // Below the live panel and the chart: the cook's fields and its Cut.
+        // Food 1 read 150 and 151 °F, so the 150 °F Milestone is reached.
+        let cut = app.staticTexts[ID.cookDetailCut(1)]
+        scrollUntilExists(app, cut, "the Cut on Food Port 1")
+        XCTAssertEqual(cut.label, "Food Port 1: Brisket · beef")
+        let milestoneState = app.staticTexts.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'cookDetail.milestone.' AND identifier ENDSWITH '.state'")
+        ).firstMatch
+        waitUntilLabel(milestoneState, "Reached", "the reached Milestone")
         screenshot(app, "3-active-cook-detail")
+        // Acknowledge it: acknowledged, and its Smoker Target applied.
+        let acknowledge = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'cookDetail.acknowledge.'")
+        ).firstMatch
+        XCTAssertTrue(acknowledge.exists, "Acknowledge is not offered on the reached Milestone")
+        acknowledge.tap()
+        waitUntilLabel(milestoneState, "Acknowledged", "the acknowledged Milestone")
+        XCTAssertFalse(acknowledge.exists, "Acknowledge is still offered")
+        XCTAssertTrue(app.staticTexts["Smoker target, 240 °F"].exists, "the Milestone's Smoker Target was not applied")
 
         // Back on the device list, the device is cooking it.
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -462,8 +502,10 @@ final class MeatGeekUITests: XCTestCase {
         app.buttons[ID.cookDetailEditTargets].tap()
         let editSmoker = app.textFields[ID.editTarget("grill")]
         waitUntilExists(editSmoker, "the edit targets form")
-        XCTAssertEqual(editSmoker.value as? String, "230")
-        // The cursor at the end of "230", then the new value over it.
+        XCTAssertEqual(editSmoker.value as? String, "240")
+        // The form holds the cook's Cut to edit.
+        XCTAssertEqual(app.textFields[ID.cutField("editTargets", 0, "name")].value as? String, "Brisket")
+        // The cursor at the end of "240", then the new value over it.
         editSmoker.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         editSmoker.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "250")
         screenshot(app, "10-edit-targets")

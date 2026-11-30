@@ -128,6 +128,18 @@ enum AccessibilityID {
     static let startCancel = "startCook.cancel"
     static let startProblem = "startCook.problem"
     static let startOpenActive = "startCook.openActive"
+    // Cuts and Milestones (#357). `form` is "startCook" or "editTargets";
+    // a Cut and a Milestone are numbered from 0 in the form's order.
+    static func addCut(_ form: String) -> String { "\(form).addCut" }
+    static func cutField(_ form: String, _ cut: Int, _ field: String) -> String { "\(form).cut.\(cut).\(field)" }
+    static func milestoneField(_ form: String, _ cut: Int, _ milestone: Int, _ field: String) -> String {
+        "\(form).cut.\(cut).milestone.\(milestone).\(field)"
+    }
+    static func cookDetailCut(_ port: Int) -> String { "cookDetail.cut.\(port)" }
+    static func cookDetailMilestone(_ id: String) -> String { "cookDetail.milestone.\(id)" }
+    static func cookDetailMilestoneState(_ id: String) -> String { "cookDetail.milestone.\(id).state" }
+    static func cookDetailAcknowledge(_ id: String) -> String { "cookDetail.acknowledge.\(id)" }
+    static let cookDetailAcknowledgeProblem = "cookDetail.acknowledgeProblem"
 }
 
 /// The app name and version, at the top of the signed-out screens.

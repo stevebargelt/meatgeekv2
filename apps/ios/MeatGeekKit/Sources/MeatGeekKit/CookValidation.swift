@@ -20,25 +20,30 @@ public enum TargetKey: String, CaseIterable, Sendable, Hashable {
 }
 
 /// What the start form holds: every field as typed. A cook starts with a
-/// name and, optionally, a Smoker Target; its Cuts are added later (#357).
+/// name, optionally a Smoker Target, and its Cuts with their Milestones (#357).
 public struct StartCookInput: Equatable, Sendable {
     public var name: String
     public var smokerTarget: String
+    public var cuts: [CutDraft]
 
-    public init(name: String = "", smokerTarget: String = "") {
+    public init(name: String = "", smokerTarget: String = "", cuts: [CutDraft] = []) {
         self.name = name
         self.smokerTarget = smokerTarget
+        self.cuts = cuts
     }
 }
 
-/// The start form's per-field messages; nil where the field is fine.
+/// The start form's per-field messages; nil where the field is fine. Each
+/// Cut's are under its id.
 public struct StartCookFieldErrors: Equatable, Sendable {
     public var name: String?
     public var smokerTarget: String?
+    public var cuts: [String: CutFieldErrors]
 
-    public init(name: String? = nil, smokerTarget: String? = nil) {
+    public init(name: String? = nil, smokerTarget: String? = nil, cuts: [String: CutFieldErrors] = [:]) {
         self.name = name
         self.smokerTarget = smokerTarget
+        self.cuts = cuts
     }
 
     public var isEmpty: Bool { self == StartCookFieldErrors() }
@@ -68,7 +73,8 @@ public enum CookValidation {
     public static func validate(_ input: StartCookInput) -> StartCookFieldErrors {
         StartCookFieldErrors(
             name: DeviceValidation.label("Name", input.name),
-            smokerTarget: validateSmokerTarget(input.smokerTarget)
+            smokerTarget: validateSmokerTarget(input.smokerTarget),
+            cuts: CutValidation.validate(input.cuts)
         )
     }
 
@@ -90,14 +96,15 @@ public enum CookValidation {
     }
 
     /// The `POST /cooks` body for a valid input. `id` is the start intent's
-    /// idempotency key; a blank Smoker Target is left out, and no Cuts are
-    /// sent.
+    /// idempotency key; a blank Smoker Target is left out, and the Cuts are
+    /// sent with their Milestones (none: left out).
     public static func request(id: String, deviceID: String, input: StartCookInput) -> Components.Schemas.StartCookRequest {
         Components.Schemas.StartCookRequest(
             id: id,
             name: DeviceValidation.trimmed(input.name),
             deviceId: deviceID,
-            smokerTarget: smokerTarget(input.smokerTarget)
+            smokerTarget: smokerTarget(input.smokerTarget),
+            cuts: input.cuts.isEmpty ? nil : CutValidation.inputs(input.cuts)
         )
     }
 

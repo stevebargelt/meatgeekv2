@@ -44,6 +44,10 @@ public actor StubCooks {
     private var requests: [String: Components.Schemas.StartCookRequest] = [:]
     /// The readings pushed for each device, for a stopped cook's chart.
     private var readings: [String: [(at: Date, message: TemperatureMessage)]] = [:]
+    /// For each Milestone made pending by a start or an edit, the index in
+    /// its device's `readings` of the first reading that counts for it: as
+    /// the API's rule, only readings after the start or the edit reach it.
+    private var countsFrom: [String: Int] = [:]
     private var chartFailed = false
 
     public init(now: @escaping @Sendable () -> Date, devices: StubDevices) {
@@ -131,6 +135,7 @@ public actor StubCooks {
         )
         cooks.insert(cook, at: 0)
         requests[request.id] = request
+        madePending(cook.cuts ?? [], replacing: [], on: cook.deviceId)
         return .created(.init(body: .json(cook)))
     }
 
@@ -167,14 +172,17 @@ public actor StubCooks {
             return .conflict(.init(body: .json(error(.cookNotActive, "Targets can be changed only on a running cook"))))
         }
         cooks[index].smokerTarget = request.smokerTarget
-        cooks[index].cuts = Self.cuts(request.cuts, keeping: cooks[index].cuts ?? [])
+        let old = cooks[index].cuts ?? []
+        cooks[index].cuts = Self.cuts(request.cuts, keeping: old)
+        madePending(cooks[index].cuts ?? [], replacing: old, on: cooks[index].deviceId)
         return .ok(.init(body: .json(cooks[index])))
     }
 
     /// `inputs` as stored Cuts, each Milestone keeping the state of the one
-    /// in `old` with the same id and temperature.
+    /// in `old` with the same id and temperature on the same Food Port (the
+    /// API's `editCuts`).
     private static func cuts(_ inputs: [Components.Schemas.CutInput], keeping old: [Components.Schemas.Cut]) -> [Components.Schemas.Cut] {
-        let previous = Dictionary(old.flatMap(\.milestones).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let previous = keptMilestones(old)
         return inputs.map { cut in
             Components.Schemas.Cut(
                 id: cut.id,
@@ -183,7 +191,8 @@ public actor StubCooks {
                 weight: cut.weight,
                 foodPort: cut.foodPort,
                 milestones: cut.milestones.map { input in
-                    if var kept = previous[input.id], kept.temperature == input.temperature {
+                    if let found = previous[input.id], found.port == cut.foodPort, found.milestone.temperature == input.temperature {
+                        var kept = found.milestone
                         kept.action = input.action
                         kept.smokerTarget = input.smokerTarget
                         return kept
@@ -194,6 +203,31 @@ public actor StubCooks {
                     )
                 }
             )
+        }
+    }
+
+    private static func keptMilestones(
+        _ cuts: [Components.Schemas.Cut]
+    ) -> [String: (port: Components.Schemas.FoodPort, milestone: Components.Schemas.Milestone)] {
+        Dictionary(
+            cuts.flatMap { cut in cut.milestones.map { ($0.id, (port: cut.foodPort, milestone: $0)) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    /// Each Milestone of `cuts` that `cuts(_:keeping:)` did not keep from
+    /// `old` counts readings from the next one on.
+    private func madePending(_ cuts: [Components.Schemas.Cut], replacing old: [Components.Schemas.Cut], on deviceID: String) {
+        let previous = Self.keptMilestones(old)
+        let next = readings[deviceID]?.count ?? 0
+        for cut in cuts {
+            for milestone in cut.milestones {
+                if let kept = previous[milestone.id], kept.port == cut.foodPort,
+                   kept.milestone.temperature == milestone.temperature {
+                    continue
+                }
+                countsFrom[milestone.id] = next
+            }
         }
     }
 
@@ -225,9 +259,68 @@ public actor StubCooks {
         ))))
     }
 
-    /// A reading `StubLive` pushed.
+    /// A reading `StubLive` pushed. It also reaches, on the device's running
+    /// cook, each pending Milestone whose Cut's Food Port reads at or above it
+    /// on this reading and the one before, both since the start or the edit
+    /// that made it pending, as the API's rule does.
     public func record(_ message: TemperatureMessage, at: Date) {
+        let previousIndex = (readings[message.deviceId]?.count ?? 0) - 1
+        let previous = readings[message.deviceId]?.last?.message
         readings[message.deviceId, default: []].append((at, message))
+        guard let previous,
+              let index = cooks.firstIndex(where: { $0.deviceId == message.deviceId && $0.status == .active })
+        else { return }
+        cooks[index].cuts = cooks[index].cuts?.map { cut in
+            var cut = cut
+            let now = Self.port(cut.foodPort, in: message)
+            let before = Self.port(cut.foodPort, in: previous)
+            cut.milestones = cut.milestones.map { milestone in
+                var milestone = milestone
+                if milestone.state == .pending, let now, let before,
+                   previousIndex >= countsFrom[milestone.id, default: 0],
+                   now >= milestone.temperature, before >= milestone.temperature {
+                    milestone.state = .reached
+                    milestone.reachedAt = at
+                }
+                return milestone
+            }
+            return cut
+        }
+    }
+
+    private static func port(_ port: Components.Schemas.FoodPort, in message: TemperatureMessage) -> Double? {
+        switch port {
+        case ._1: message.food1Temp
+        case ._2: message.food2Temp
+        case ._3: message.food3Temp
+        case ._4: message.food4Temp
+        }
+    }
+
+    /// `POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge`: a reached
+    /// Milestone becomes acknowledged, and its Smoker Target the cook's; a
+    /// pending or acknowledged one is returned unchanged. Not running: 409.
+    public func acknowledge(_ input: Operations.AcknowledgeMilestone.Input) -> Operations.AcknowledgeMilestone.Output {
+        guard let index = cooks.firstIndex(where: { $0.id == input.path.cookId }) else {
+            return .notFound(.init(body: .json(error(.notFound, "Cook not found"))))
+        }
+        let id = input.path.milestoneId
+        guard let cutIndex = cooks[index].cuts?.firstIndex(where: { $0.milestones.contains { $0.id == id } }),
+              let milestoneIndex = cooks[index].cuts?[cutIndex].milestones.firstIndex(where: { $0.id == id })
+        else {
+            return .notFound(.init(body: .json(error(.notFound, "Milestone not found"))))
+        }
+        guard cooks[index].status == .active else {
+            return .conflict(.init(body: .json(error(.cookNotActive, "The cook is not running"))))
+        }
+        var milestone = cooks[index].cuts![cutIndex].milestones[milestoneIndex]
+        if milestone.state == .reached {
+            milestone.state = .acknowledged
+            milestone.acknowledgedAt = now()
+            if let target = milestone.smokerTarget { cooks[index].smokerTarget = target }
+            cooks[index].cuts![cutIndex].milestones[milestoneIndex] = milestone
+        }
+        return .ok(.init(body: .json(cooks[index])))
     }
 
     /// A seeded cook's 360 one-minute buckets: smoker around 225 °F, Food Port 1
