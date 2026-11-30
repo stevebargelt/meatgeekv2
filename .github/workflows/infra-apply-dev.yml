@@ -968,109 +968,24 @@ jobs:
               ;;
           esac
 
-      # 12. LIVE HOST-STORAGE GATE (MG-58, guard 4). THE ONLY ASSERTION IN THIS
-      #     WORKFLOW MADE AGAINST THE DEPLOYED SITE RATHER THAN AGAINST
-      #     CONFIGURATION TEXT — and the reason it exists is that every other gate
-      #     in this repo was green while the defect was live.
+      # 12. LIVE HOST-STORAGE GATE. Asserts the deployed Function App carries no
+      #     scalar `AzureWebJobsStorage` setting. The Functions host reads that form
+      #     before the identity form (`AzureWebJobsStorage__accountName`), and with
+      #     shared-key access off host storage then dies. The azurerm provider used
+      #     to inject the key on every update without showing it in plan or state
+      #     (MG-58); since azapi became the only writer of the site (HAR-15) nothing
+      #     writes it, so this is a regression fence on the one surface where the
+      #     key would be visible: the live settings.
       #
-      #     WHAT SHIPPED PAST ELEVEN GREEN CHECKS. PR #42 added the identity-based
-      #     host-storage setting `AzureWebJobsStorage__accountName` and it was
-      #     CORRECT. The dev Function App nevertheless carried, at the same time, a
-      #     scalar `AzureWebJobsStorage` CONNECTION STRING whose AccountKey was
-      #     empty, against an account with allowSharedKeyAccess=false. The Functions
-      #     host resolves the connection-string form FIRST and never reaches the
-      #     identity form, so host storage was dead: no host lock lease, no timer
-      #     schedule status, `Process reporting unhealthy` every ~30s. The setting
-      #     that shipped was not wrong; it was SHADOWED.
-      #
-      #     WHY NO EXISTING GATE COULD EVER HAVE SEEN IT. The scalar key appears in
-      #     ZERO .tf files — grep and confirm. hashicorp/azurerm v4.81.0 (pinned in
-      #     apps/infrastructure/.terraform.lock.hcl) COMPOSES AND WRITES that key
-      #     itself, on the Function App create AND on every Update, and on READ
-      #     routes it out of `app_settings` into the `storage_access_key` attribute.
-      #     So it is structurally absent from HCL, from the saved plan document and
-      #     from post-apply state, no diff on it is representable, and the provider
-      #     can never prune it either. It is NOT drift and NOT a human edit, and it
-      #     is not fixable in HCL: declaring the key would suppress the injection on
-      #     the wire at the cost of a PERPETUAL provider diff that reddens the final
-      #     drift plan on every run (the MG-24 App Insights shape), and a second
-      #     writer on the app-settings sub-resource replaces the WHOLE collection
-      #     and would silently delete the provider's other injected settings. Both
-      #     routes are eliminated on evidence in the ADR.
-      #
-      #     SO AUTHORITY SPLITS, DELIBERATELY: the desired state stays authoritative
-      #     for the identity form's PRESENCE (modules/functions/main.tf and its
-      #     terraform tests), and THIS step becomes authoritative for the scalar
-      #     form's ABSENCE. Guards 1-3 remain regression fences against a human
-      #     reintroducing the key in HCL; only this one can observe the defect that
-      #     actually shipped.
-      #
-      #     PLACED AFTER THE FINAL DRIFT PLAN AND BEFORE THE SHRED, on purpose. The
-      #     drift plan is the convergence proof and it must be measured against live
-      #     state this step has not yet perturbed; running the remediation first
-      #     would let a Terraform-visible change land between the apply and the
-      #     proof. Nothing here writes to Terraform state, so the convergence
-      #     conclusion drawn above it stays true.
-      #
-      #     FAIL-LOUD, NOT SILENT SELF-HEAL — a deliberate policy choice with a
-      #     stated cost. When the key is found this step deletes it, re-reads, and
-      #     re-asserts, and then FAILS THE RUN ANYWAY. A remediation that left the
-      #     run green would reproduce the EXACT property that let a non-fix ship
-      #     past every check: an invisible defect behind a green pipeline. It would
-      #     also mask the moment a provider upgrade changes this behaviour, in
-      #     either direction. The cost is honest and is accepted in the ADR: main
-      #     goes red after any change that updates the Function App, until the
-      #     provider is fixed upstream. Remediation is CONDITIONAL ON PRESENCE, so
-      #     the steady state on the many pushes that touch no infrastructure is zero
-      #     deletions and zero red runs.
-      #
-      #     BOUNDED BLAST RADIUS. The delete names exactly ONE setting key on
-      #     exactly ONE app, both resolved from `terraform output` rather than from
-      #     any literal, and it is reached only after the gate reported that key
-      #     present (its exit code 3). The app-settings sub-resource is
-      #     replace-the-whole-collection, so a broader delete would strip
-      #     provider-injected settings the module never declares — health-check
-      #     ping-failure, the App Insights connection string, deployment storage —
-      #     and the loss would be invisible in HCL for precisely the reason the
-      #     current defect is.
-      #
-      #     AND THAT HAZARD IS NARROWED, NOT ELIMINATED — say so rather than imply
-      #     otherwise. Because the sub-resource IS replace-the-whole-collection,
-      #     there is no server-side per-key delete: `az ... appsettings delete`
-      #     GETs the collection, drops the key CLIENT-SIDE and PUTs it all back,
-      #     with no ETag and no If-Match. It inherits the same read-modify-write
-      #     hazard the ADR uses to reject a second azapi writer. What makes the
-      #     narrower window acceptable is that this runs inside the apply job —
-      #     the only writer to dev infrastructure — and only when the key is
-      #     actually present, so the window is one CLI call wide and the steady
-      #     state is zero cycles. What makes it SAFE ENOUGH is that the residual
-      #     is DETECTED: the setting NAME set is captured before and after the
-      #     delete and must differ by exactly the one removed key, or the run goes
-      #     red naming the cause. See the ADR's Consequences section.
-      #
-      #     SECRET HYGIENE. `az functionapp config appsettings list` returns
-      #     VALUES, connection strings among them, and this job's log is retained
-      #     and broadly readable. The document is therefore piped STRAIGHT into the
-      #     gate's stdin: no file, no `tee`, no artifact, no echo. `az ...
-      #     appsettings delete` echoes the app's full settings list on success, so
-      #     its stdout is discarded too. Only STDERR is ever captured and printed,
-      #     and only on a failure path — it carries the CLI's diagnostic text, not
-      #     the settings document. The gate itself prints setting NAMES and fixed
-      #     reasons, never values, so its own output is safe to read.
-      #
-      #     NO NEW AUTHORITY IS TAKEN. This runs inside the existing apply job,
-      #     under its existing `id-token: write`, its existing
-      #     `development-infra-apply` environment and the `azure/login` already
-      #     performed above. No new job, no new permission, no second login, and no
-      #     RBAC change of any kind — the infra-apply identity already holds
-      #     Contributor on the dev resource group, which is what both the read and
-      #     the one-key delete need.
-      #
-      #     PROD IS NOT COVERED AND THAT IS RECORDED, NOT FORGOTTEN. The same
-      #     provider and the same module build the prod Function App, so prod will
-      #     inherit the identical injection at its FIRST apply, invisibly to a
-      #     plan-only pipeline. infra-deploy-prod.yml carries that as a named MG-25
-      #     activation precondition.
+      #     Runs after the final drift plan, which must measure state this step has
+      #     not touched, and before the shred. If the gate reports the key (exit 3)
+      #     the step deletes exactly that key on exactly this app (both from
+      #     `terraform output`), re-asserts, and fails the run anyway: a silent
+      #     self-heal would hide the defect behind a green run. `appsettings delete`
+      #     is a whole-collection read-modify-write, so the setting NAMES before
+      #     and after must differ by exactly that key. The settings document goes
+      #     only to the gate's stdin; only names and stderr are ever printed. It
+      #     uses the apply job's existing login and role; prod has no such step.
       - name: Live host-storage gate (fail-closed, on the DEPLOYED site)
         # UNCONDITIONALLY always(), and specifically NOT gated on the
         # `steps.freshness*` outputs. A `timeout-minutes` kill can land before
