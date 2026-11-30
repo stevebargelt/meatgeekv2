@@ -1,5 +1,11 @@
 import type { InvocationContext } from '@azure/functions';
 import {
+  AI_OPERATION_NAME,
+  AzureMonitorTraceExporter,
+} from '@azure/monitor-opentelemetry-exporter';
+import { ExportResultCode } from '@opentelemetry/core';
+import { BasicTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import {
   SpanKind,
   trace,
   type Attributes,
@@ -17,6 +23,7 @@ import {
   decodeBody,
   HUB_LAG_METRIC,
   PUSH_LAG_METRIC,
+  READING_SPAN,
   type BroadcastTemperatureDeps,
 } from './broadcast-temperature';
 import { signalROutput, SignalRTemperatureMessage, TEMPERATURE } from './envelope';
@@ -714,6 +721,72 @@ describe('broadcastTemperatureHandler', () => {
       await run;
 
       expect(trace.getSpanContext(captured.spans[0].parent!)?.traceId).toBe(TRACE_ID);
+    });
+
+    it("names the span's App Insights request row, as the real exporter maps it (#419)", async () => {
+      // The Azure Monitor exporter names a SERVER span's request row after the
+      // span, but a CONSUMER span's only after its `ai.operation.name`
+      // attribute; without it the row's `name` and `operation_Name` are empty.
+      // Only the sender (the network) is replaced.
+      const envelopes: Array<{
+        name?: string;
+        data?: { baseData?: Record<string, unknown> };
+        tags?: Record<string, string>;
+      }> = [];
+      // Statsbeat would otherwise call the network from the constructor.
+      const NO_STATSBEAT = 'APPLICATION_INSIGHTS_NO_STATSBEAT';
+      const previous = process.env[NO_STATSBEAT];
+      process.env[NO_STATSBEAT] = 'true';
+      let exporter: AzureMonitorTraceExporter;
+      try {
+        exporter = new AzureMonitorTraceExporter({
+          connectionString: 'InstrumentationKey=00000000-0000-0000-0000-000000000000',
+          disableOfflineStorage: true,
+        });
+      } finally {
+        if (previous === undefined) {
+          delete process.env[NO_STATSBEAT];
+        } else {
+          process.env[NO_STATSBEAT] = previous;
+        }
+      }
+      (exporter as unknown as { sender: unknown }).sender = {
+        exportEnvelopes: async (sent: typeof envelopes) => {
+          envelopes.push(...sent);
+          return { code: ExportResultCode.SUCCESS };
+        },
+        shutdown: async () => undefined,
+      };
+      const provider = new BasicTracerProvider({
+        spanProcessors: [new SimpleSpanProcessor(exporter)],
+      });
+      const { run } = invoke(
+        [
+          {
+            deviceId: 'smoker-a',
+            iothubEnqueuedTime: T0,
+            body: { timestamp: T0, cookId: 'cook-1' },
+            properties: { traceparent: TRACEPARENT, 'correlation.id': 'corr-1' },
+          },
+        ],
+        async id => defaultOwner(id),
+        undefined,
+        provider.getTracer('meatgeek-api')
+      );
+      await run;
+      await provider.forceFlush();
+      await provider.shutdown();
+
+      const requests = envelopes.filter(e => e.name === 'Microsoft.ApplicationInsights.Request');
+      expect(requests).toHaveLength(1);
+      const [request] = requests;
+      expect(request.data?.baseData?.['name']).toBe(READING_SPAN);
+      expect(request.tags?.[AI_OPERATION_NAME]).toBe(READING_SPAN);
+      expect(request.tags?.['ai.operation.id']).toBe(TRACE_ID);
+      expect(request.data?.baseData?.['properties']).toEqual(
+        expect.objectContaining({ 'device.id': 'smoker-a', 'correlation.id': 'corr-1' })
+      );
+      expect(request.data?.baseData?.['properties']).not.toHaveProperty(AI_OPERATION_NAME);
     });
 
     it('starts no span for a skipped event', async () => {

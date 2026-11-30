@@ -429,6 +429,20 @@ export class MeatGeekMetrics {
 
 ## KQL Queries for Analysis
 
+### **Reading spans from `broadcastTemperature` (runnable today)**
+
+Each sampled reading lands as one `requests` row named `broadcastTemperature reading`. A CONSUMER span's row takes its `name` and `operation_Name` from the span's `ai.operation.name` attribute (the Azure Monitor exporter names only SERVER spans after the span itself), so the receiver sets that attribute; before #419 these rows had both empty.
+
+```kql
+requests
+| where timestamp > ago(1h)
+| where name == "broadcastTemperature reading"
+| project timestamp, operation_Id, operation_ParentId, customDimensions
+| take 5
+```
+
+Each row carries `device.id`, `correlation.id`, `cook.id` (when the reading has one) and `processing.path=realtime` in `customDimensions`. When the message had a `traceparent`, `operation_Id` is its TraceId. About half the readings appear (50% sampling by TraceId).
+
 ### **End-to-End Trace Analysis**
 
 > **⚠️ Backend half is not yet live (Bucket C / MG-24-gated).** This query assumes every hop's spans carry a shared `correlation.id` in App Insights. Today only the receiver's `broadcastTemperature reading` spans carry it in App Insights (#222). The device-side spans (`device-controller`, `data-pusher`) are not exported until the collector is live (Bucket C), and the `iot-hub`/downstream rows this query expects do not exist. Treat this KQL as authored-against-target, not runnable end-to-end yet.
