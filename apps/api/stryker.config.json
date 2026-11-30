@@ -15,6 +15,7 @@
   "checkers": ["typescript"],
   "tsconfigFile": "apps/api/tsconfig.app.json",
   "coverageAnalysis": "perTest",
+  "dryRunTimeoutMinutes": 30,
   "ignoreStatic": true,
   "incremental": true,
   "incrementalFile": "reports/stryker/api/incremental.json",
