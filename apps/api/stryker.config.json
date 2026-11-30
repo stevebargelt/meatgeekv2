@@ -3,7 +3,10 @@
   "testRunner": "jest",
   "jest": {
     "projectType": "custom",
-    "configFile": "apps/api/jest.config.ts"
+    "configFile": "apps/api/jest.config.ts",
+    "config": {
+      "testPathIgnorePatterns": ["/node_modules/", "\\.emulator\\.spec\\.ts$", "/acceptance/"]
+    }
   },
   "mutate": [
     "apps/api/src/**/*.ts",

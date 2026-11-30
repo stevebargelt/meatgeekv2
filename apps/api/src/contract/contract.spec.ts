@@ -61,6 +61,12 @@ import {
 const SPEC_PATH = path.resolve(__dirname, '../../../../libs/api-specs/spec/openapi.yaml');
 const API_SOURCE = path.resolve(__dirname, '..');
 
+// #416: under `nx run api:mutate` Stryker instruments the handlers in its
+// sandbox (`error: stryMutAct_9fa48("12") ? "" : '…'`), so the error-code scan
+// would find nothing. Stryker's core sets STRYKER_MUTATOR_WORKER in each worker;
+// `nx test api` still runs the scan, and the rest of this file runs under both.
+const itOnSourceText = process.env['STRYKER_MUTATOR_WORKER'] ? it.skip : it;
+
 const mockHttpRegistrations = new Map<string, HttpRegistrationLike>();
 
 jest.mock('@azure/functions', () => {
@@ -347,7 +353,7 @@ describe('ErrorCode lists every code the API emits', () => {
     expect([...codes].sort()).toEqual([...ERROR_CODES].sort());
   });
 
-  it('includes every error code a handler writes', () => {
+  itOnSourceText('includes every error code a handler writes', () => {
     const emitted = new Set<string>([DEVICE_NOT_OWNED]);
     const patterns = [/\berror:\s*'([A-Z][A-Z_]+)'/g, /\berrorBody\(\s*'([A-Z][A-Z_]+)'/g];
     const visit = (directory: string) => {
