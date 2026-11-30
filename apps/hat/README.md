@@ -57,10 +57,12 @@ from the exported netlist with KiCad's Python (`pcbnew`):
   Pi's header, as the standoffs set the gap.
 - J2–J6, CUI SJ1-3533NG jacks (9.3 mm wide), on the far long edge, SMOKER, FOOD 1–4 from left to right
   at a 10 mm pitch (centres 12.5–52.5 mm), with the label on the silkscreen above each. The body's
-  front face sits on the edge and the barrel stands out past it. The end jacks' courtyards clear the
-  corner holes' by 2.25 mm.
+  front face sits on the edge and the barrel stands out past it. The courtyards clear those of the corner
+  holes by 2.25 mm at SMOKER (H3) and 0.65 mm at FOOD 4 (H4): the jack's body sits off-centre from its barrel.
 - SW1 (a C&K PTS645 right-angle tactile switch) and D6 on the left-hand short edge, the Pi 4's microSD
-  end: the right-hand edge faces the Pi's USB and Ethernet ports, which stand at the HAT's height.
+  end, not the jack edge: the jacks' courtyards span 8.7–57.9 mm of it and the corner holes take the
+  rest. Not the right-hand edge either: it faces the Pi's USB and Ethernet ports, which stand at the
+  HAT's height.
   SW1's plunger faces the edge, its tip 0.85 mm back from it, so it is recessed.
 - A rule area over the Pi 4's SoC (17–35 mm across, 23–41 mm down: no parts, tracks, vias or copper) with
   four 1.5 × 12 mm vent slots. The SoC position is an estimate from the Pi 4 board, so the area is

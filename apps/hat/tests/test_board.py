@@ -147,13 +147,17 @@ class BoardTest(unittest.TestCase):
 
     def courtyard(self, fp):
         """The board-coordinate box around a footprint's courtyard lines and rectangles."""
+        return self.extent(fp, "CrtYd")
+
+    def extent(self, fp, layer):
+        """The board-coordinate box around a footprint's shapes on F.<layer> or B.<layer>."""
         fx, fy, rot = self.board.at(fp)
         a = math.radians(rot)
         xs, ys = [], []
         shapes = children(fp, "fp_line") + children(fp, "fp_rect") + children(fp, "fp_poly") \
             + children(fp, "fp_circle")
         for g in shapes:
-            if not (value(g, "layer") or "").endswith("CrtYd"):
+            if not (value(g, "layer") or "").endswith(layer):
                 continue
             if g[0] == "fp_circle":
                 (cx, cy), (ex, ey) = _floats(g, "center"), _floats(g, "end")
@@ -176,6 +180,18 @@ class BoardTest(unittest.TestCase):
                 with self.subTest(jack=label, hole=self.board.at(hole)[:2]):
                     self.assertTrue(jx1 <= hx0 or hx1 <= jx0 or jy1 <= hy0 or hy1 <= jy0,
                                     "courtyards overlap")
+
+    def test_button_and_led_sit_on_the_microsd_edge_with_the_plunger_recessed(self):
+        # #387: the right-hand edge faces the Pi 4's USB and Ethernet ports, so SW1 and D6 sit on
+        # the left (microSD) short edge. SW1's plunger (drawn on its Fab layer) faces that edge
+        # and stops just inside it, so the case can recess it.
+        for ref in ("SW1", "D6"):
+            with self.subTest(ref=ref):
+                _, _, x1, _ = self.extent(self.board.footprints[ref], "Fab")
+                self.assertLess(x1, 10.0, f"{ref} is by the left-hand edge")
+        tip = self.extent(self.board.footprints["SW1"], "Fab")[0]
+        self.assertGreaterEqual(tip, 0.0, "the plunger stays inside the outline")
+        self.assertLessEqual(tip, 1.5, "the plunger reaches the edge")
 
     def test_only_references_print_on_the_silkscreen(self):
         for ref, fp in self.board.footprints.items():

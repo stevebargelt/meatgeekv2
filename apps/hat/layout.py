@@ -44,8 +44,6 @@ PORTS = ["SMOKER", "FOOD 1", "FOOD 2", "FOOD 3", "FOOD 4"]
 JACK_PITCH = 10.0
 JACK_BARREL_X = 0.9
 JACK_FACE = 1.32
-# Hand-soldered parts (#387): JLCPCB does not place them, so they stay out of the CPL and its BOM.
-HAND_SOLDERED = {"J2", "J3", "J4", "J5", "J6", "SW1"}
 # SW1, the PTS645 right-angle switch: its plunger points to -y, tip at y = -3.15, centred at
 # x = 2.25. Turned 90 degrees it points at the left (microSD) edge, away from the Pi 4's USB and
 # Ethernet ports, which stand beside the right-hand edge at the HAT's height.
@@ -112,7 +110,10 @@ def read_netlist():
             fields[value(f, "name")] = f[2] if len(f) > 2 else ""
         parts.append({"ref": value(comp, "ref"), "value": value(comp, "value"),
                       "footprint": value(comp, "footprint"), "fields": fields,
-                      "dnp": "dnp" in props})
+                      "dnp": "dnp" in props,
+                      # in_bom=False in hat/circuit.py: a hand-soldered part (#387) that JLCPCB
+                      # neither supplies nor places, so it stays out of the CPL and its BOM
+                      "hand_soldered": "exclude_from_bom" in props})
     pins = {}
     for net in children(child(tree, "nets"), "net"):
         for node in children(net, "node"):
@@ -228,8 +229,8 @@ def main():
                 fp.SetField(k, v)
                 fp.GetField(k).SetVisible(False)  # data for the BOM, not silkscreen
         fp.SetDNP(part["dnp"])
-        fp.SetExcludedFromBOM(part["dnp"] or part["ref"] in HAND_SOLDERED)
-        fp.SetExcludedFromPosFiles(part["dnp"] or part["ref"] in HAND_SOLDERED)
+        fp.SetExcludedFromBOM(part["dnp"] or part["hand_soldered"])
+        fp.SetExcludedFromPosFiles(part["dnp"] or part["hand_soldered"])
         board.Add(fp)
         for pad in fp.Pads():
             net = pins.get((part["ref"], pad.GetNumber()))
