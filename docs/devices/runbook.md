@@ -34,6 +34,53 @@ Its settings are in `/etc/meatgeek-pusher/env` (mode `0640`, `root:meatgeek`):
 the DPS ID scope, the device id, the state directory and the controller's URL.
 That file holds no secret, and no connection string.
 
+### The hand-wired Device: divider probe-high
+
+The controller has to know which side of its divider each **Probe** is on
+(`--divider`, see the [controller README](../../apps/device-controller/README.md#configuration)).
+The default, `probe-low`, is the HAT: a **Device** built on the board needs
+nothing here. The one hand-wired **Device** has its **Probes** on the 3.3V side,
+so it needs `--divider=probe-high`. That flag also applies its hand-tuned
+per-**Port** corrections. Without it, that **Device** reads wildly wrong
+temperatures or none at all.
+
+Set it with a systemd drop-in. Onboarding replaces only
+`/etc/systemd/system/meatgeek-controller.service`, never the drop-in directory,
+so the setting survives running onboarding again.
+
+**Add the drop-in before you deploy a controller build that has `--divider`
+(onboarding from a `main` at or after #384) to that Device.** A build from before
+it does not parse flags, so it ignores the argument and keeps reading as it
+does today: adding the drop-in first is safe. The new build then starts with
+the right divider. Deployed the other way round, the new build runs as
+`probe-low` until the drop-in is added.
+
+On the hand-wired Pi:
+
+```sh
+sudo mkdir -p /etc/systemd/system/meatgeek-controller.service.d
+sudo tee /etc/systemd/system/meatgeek-controller.service.d/divider.conf >/dev/null <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/meatgeek-controller --divider=probe-high
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart meatgeek-controller
+```
+
+The empty `ExecStart=` clears the unit's own line; without it systemd refuses
+a second `ExecStart` for a `Type=simple` service. Check it took:
+
+```sh
+systemctl cat meatgeek-controller            # shows divider.conf after the unit
+journalctl -u meatgeek-controller -n 50 --no-pager | grep divider
+# Starting MeatGeek controller: divider probe-high
+```
+
+The second line appears once the new build runs. Then the probes read what
+they did before. To undo it, delete `divider.conf`, then run `daemon-reload`
+and restart again.
+
 ## Prerequisites (laptop, once)
 
 On macOS:

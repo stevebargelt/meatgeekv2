@@ -209,9 +209,9 @@ clean:
 	rm -rf dist/
 	go clean
 
-# Development server with mock sensors
+# Development server: the mock controller API (no hardware)
 dev:
-	go run main.go --mock-sensors=true --debug=true
+	go run -tags testserver test-main.go
 ```
 
 **Similar Makefile for Data Pusher** (`apps/data-pusher/Makefile`):

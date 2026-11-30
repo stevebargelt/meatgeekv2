@@ -83,14 +83,13 @@ make build-windows
 ### Development Server
 
 ```bash
-# Start with mock sensors for development
+# The mock controller API, no hardware needed
 make dev
 ```
 
-This starts the server with:
-- Mock sensor data enabled
-- Debug logging enabled
-- API available at http://localhost:3000
+This runs `test-main.go` (build tag `testserver`): a mock of get_status and
+get_temps on http://localhost:3000 with made-up temperatures. It does not run
+`main.go`, which needs the ADC and the LCD.
 
 ### Testing
 
@@ -141,10 +140,27 @@ make dev
 
 ## Configuration
 
-The application supports the following runtime flags:
-- `--mock-sensors=true` - Use mock sensor data instead of hardware
-- `--debug=true` - Enable debug logging
-- `--port=3000` - Specify API port (default: 3000)
+The controller parses one command-line flag:
+
+- `--divider=probe-low|probe-high`: which side of the MCP3008 divider the
+  **Probe** is on. Default `probe-low`.
+  - `probe-low` is the HAT (ADR 0002): 3.3V → 1kΩ → node → **Probe** → ground,
+    so `R = 1000·c / (1023 − c)` for an ADC count `c`. Every **Port** has a
+    correction of 0.
+  - `probe-high` is the hand-wired **Device**: 3.3V → **Probe** → node → 1kΩ →
+    ground, so `R = 1000·(1023 − c) / c`, the conversion the controller always
+    used. It also applies that **Device**'s hand-tuned per-**Port** corrections
+    (Smoker −6, Food 1 −8, Food 2 +2, Food 3 −1, Food 4 −5 °F).
+
+  An unknown value stops startup with a message naming the valid values. The
+  startup log line states the divider in use (`journalctl -u meatgeek-controller
+  | grep divider`). Onboarding runs the controller with no flags; the hand-wired
+  **Device** sets `probe-high` with a systemd drop-in, see the
+  [device runbook](../../docs/devices/runbook.md#the-hand-wired-device-divider-probe-high).
+  The conversion and corrections live in `internal/rtd` (`Divider`).
+
+Telemetry is configured from the environment (`OTEL_EXPORTER_OTLP_ENDPOINT`),
+not from flags.
 
 ## Integration with MeatGeek V2
 
@@ -161,13 +177,14 @@ reading is `null`; `0` is a real 0 °F reading.
 
 ### When a probe has a reading
 
-Every 10 ms the loop samples each probe's resistance (an ADC result `<= 0`
-records `0`); every 5 s `internal/rtd.Evaluate` turns the probe's window of
+Every 10 ms the loop samples each probe's resistance, converted from the ADC
+count for the configured `--divider` (a count of 0 or 1023, a rail rather than
+a probe, records `0`); every 5 s `internal/rtd.Evaluate` turns the probe's window of
 samples into a temperature. The window gives a temperature only when **every**
 sample is non-zero and within the resistance range of a Pt1000 between
 −40 °F and 800 °F (about 842.7 Ω to 2,562.4 Ω, computed from the same
 Callendar–Van Dusen coefficients the conversion uses). The average is then
-converted and the probe's `tempCorrection` added; a corrected value outside
+converted and the probe's correction added (`probe-high` only); a corrected value outside
 −40…800 °F is also no reading.
 
 Otherwise the probe has **no reading** for that window: NaN internally, `null`
@@ -209,14 +226,11 @@ Run `make info` to see current build configuration:
 
 1. **Permission Errors on Pi**: The service runs as `meatgeek`, which needs group `meatgeek` on the SPI and I2C nodes; see the [device runbook](../../docs/devices/runbook.md)
 2. **Port Already in Use**: Check if another instance is running
-3. **Sensor Read Errors**: Verify hardware connections and try mock sensors
+3. **Sensor Read Errors**: Verify hardware connections, and that `--divider` matches the board (every probe reading wildly wrong usually means the wrong side)
 
 ### Debugging
 
 ```bash
-# Start with debug logging
-make dev
-
 # On the Pi: service status and live logs
 systemctl status meatgeek-controller
 journalctl -u meatgeek-controller -f

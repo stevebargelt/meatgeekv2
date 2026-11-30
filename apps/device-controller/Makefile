@@ -56,14 +56,10 @@ clean:
 	go clean
 	@echo "✅ Clean complete"
 
-# Development server with mock sensors
+# Development server: the mock API in test-main.go (no hardware needed)
 dev:
-	@echo "Starting development server with mock sensors..."
-	@echo "🚀 Starting MeatGeek Device Controller in development mode"
-	@echo "   - Mock sensors enabled"
-	@echo "   - Debug logging enabled"
-	@echo "   - API available at http://localhost:3000"
-	go run main.go --mock-sensors=true --debug=true
+	@echo "🚀 Starting the mock controller API (test-main.go) on http://localhost:3000"
+	go run -tags testserver test-main.go
 
 # Status and logs
 status:
@@ -112,7 +108,7 @@ help:
 	@echo "  lint          - Run linters"
 	@echo "  format        - Format code"
 	@echo "  clean         - Clean build artifacts"
-	@echo "  dev           - Start development server with mock sensors"
+	@echo "  dev           - Start the mock controller API (no hardware)"
 	@echo "  status        - Show systemd service status (needs a checkout on the Pi)"
 	@echo "  logs          - Show live logs (needs a checkout on the Pi)"
 	@echo "  info          - Show build information"

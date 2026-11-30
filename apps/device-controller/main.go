@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"math"
@@ -44,6 +45,17 @@ var smoker = deviceapi.NewStore(deviceapi.Status{
 })
 
 func main() {
+    // --divider says which side of the MCP3008 divider the Probe is on:
+    // probe-low (the HAT, the default) or probe-high (the hand-wired Device).
+    // internal/rtd owns the conversion and the per-Port corrections.
+    dividerFlag := flag.String("divider", rtd.DefaultDivider.String(),
+        "side of the divider the Probe is on: probe-low (the HAT) or probe-high (the hand-wired Device)")
+    flag.Parse()
+    divider, err := rtd.ParseDivider(*dividerFlag)
+    if err != nil {
+        log.Fatalf("--divider: %v", err)
+    }
+    log.Printf("Starting MeatGeek controller: divider %s", divider)
 
     // Re-add observability (MG-6). Telemetry is configured from the environment
     // (OTEL_EXPORTER_OTLP_ENDPOINT); an empty value runs a no-op exporter so
@@ -107,18 +119,10 @@ func main() {
         probe.channel = i
         probe.resistanceQueue = *queue.New(100)
         probe.temp = math.NaN()
+        probe.tempCorrection = divider.Correction(i)
         RTDs = append(RTDs, probe)
     }
     RTDs[0].title = "Smoker"
-    
-    // Ahh yes magic numbers. Every RTD circuit can report resistances differently
-    // these are the corrected values that I've observed for MY system and circuits. 
-    // TODO: Allow these to be env vars and/or CLI flags. 
-    RTDs[0].tempCorrection = -6.0
-    RTDs[1].tempCorrection = -8.0
-    RTDs[2].tempCorrection = 2.0
-    RTDs[3].tempCorrection = -1.0
-    RTDs[4].tempCorrection = -5.0
 
     work := func() {
         gobot.Every(10*time.Millisecond, func() {
@@ -128,13 +132,9 @@ func main() {
             if err != nil {
                 fmt.Println("ERROR: ", err.Error())
             }
-            if result <=0 {
-                // Not connected (or floating low): a zero sample makes the
-                // whole window "no reading" (see rtd.Evaluate).
-                probe.resistanceQueue.Push(0.0)
-            } else {
-                probe.resistanceQueue.Push(GetResistance(result))
-            }
+            // A rail count (0 or 1023) converts to 0, which makes the
+            // whole window "no reading" (see rtd.Divider.Resistance).
+            probe.resistanceQueue.Push(divider.Resistance(result))
         }
 
         })
@@ -188,12 +188,6 @@ func main() {
     }
 }
 
-
-func GetResistance(adcValue int) (float64) {
-    var rtdV float64 = (float64(adcValue) / 1023) * 3.3
-    R := ((3.3 * 1000) - (rtdV * 1000)) / rtdV
-    return R
-}
 
 ///RTD is a Resisteance Temperature Detector
 type RTD struct {  
