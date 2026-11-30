@@ -1310,7 +1310,8 @@ plan ever runs it).
    reading reads differently on screen.
 5. **The test** (`xcodebuild test-without-building -testPlan Live`). The
    plan's offline tests run first (`LiveOfflineTests`: the TOTP port against
-   RFC 6238's vectors, the input check), then the proof, which prints one
+   RFC 6238's vectors, the input check; `LiveCleanupOfflineTests`: the
+   cleanup after a failed step), then the proof, which prints one
    `PASS`, `FAIL` or `SKIP` line per step: 0. **inputs**: every missing one is named, and the test fails (it never
    skips);
    1. **sign in** with **Sign in with Microsoft**: the system "wants to use
@@ -1344,7 +1345,8 @@ run that fails part way can leave the device claimed; the next run's steps 2
 and 4 take it from there. It does not leave a cook running (#365): once
 **Start** is tapped, a failed step is followed by the proof's cleanup
 (`LiveCleanup` in `LiveDriver.swift`), which stops the cook from its screen,
-or from the device's screen, and prints `PASS cleanup. stop the cook this run
+from the start form when the cook was saved but its twin update failed, or
+from the device's screen, and prints `PASS cleanup. stop the cook this run
 left active` (or `FAIL cleanup. …`, with the step's own failure kept). An
 active cook on the iOS device counts as a silent device for the dev
 `device-silent-during-cook` alert, and Deploy Dev App's acceptance sweep

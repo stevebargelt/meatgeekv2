@@ -131,6 +131,7 @@ enum AccessibilityID {
     static let startCancel = "startCook.cancel"
     static let startProblem = "startCook.problem"
     static let startOpenActive = "startCook.openActive"
+    static let startOpenSaved = "startCook.openSaved"
 }
 
 /// The app name and version, at the top of the signed-out screens.

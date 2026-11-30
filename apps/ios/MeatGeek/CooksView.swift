@@ -491,6 +491,7 @@ struct StartCookView: View {
                 }
                 .disabled(model.sending)
                 Button("Open the cook") { onOpen(cookID) }
+                    .accessibilityIdentifier(AccessibilityID.startOpenSaved)
             }
         }
     }
