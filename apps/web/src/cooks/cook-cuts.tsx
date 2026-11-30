@@ -1,13 +1,14 @@
 import type { Cut, Milestone } from '../api/client';
+import { formatTemperature, type TemperatureUnit } from '../live/format';
 import { formatDateTime } from './time';
 
 /**
  * The Cook's Cuts, by Food Port, and each Cut's Milestones, by temperature,
  * with their state (#358). Read-only: editing Cuts and acknowledging a
- * Milestone come later. Milestone temperatures are °F, as the contract has
- * them.
+ * Milestone come later. The contract's temperatures are °F; they show in the
+ * device's unit, like the rest of the Cook page.
  */
-export function CookCuts({ cuts }: { cuts: Cut[] | undefined }) {
+export function CookCuts({ cuts, unit }: { cuts: Cut[] | undefined; unit: TemperatureUnit }) {
   const sorted = [...(cuts ?? [])].sort((a, b) => a.foodPort - b.foodPort);
   return (
     <section className="cook-cuts" aria-labelledby="cook-cuts-heading">
@@ -17,7 +18,7 @@ export function CookCuts({ cuts }: { cuts: Cut[] | undefined }) {
       ) : (
         <ul className="plain cut-list">
           {sorted.map(cut => (
-            <CutItem key={cut.id} cut={cut} />
+            <CutItem key={cut.id} cut={cut} unit={unit} />
           ))}
         </ul>
       )}
@@ -25,7 +26,7 @@ export function CookCuts({ cuts }: { cuts: Cut[] | undefined }) {
   );
 }
 
-function CutItem({ cut }: { cut: Cut }) {
+function CutItem({ cut, unit }: { cut: Cut; unit: TemperatureUnit }) {
   const port = `Food ${cut.foodPort}`;
   const milestones = [...cut.milestones].sort((a, b) => a.temperature - b.temperature);
   return (
@@ -41,7 +42,7 @@ function CutItem({ cut }: { cut: Cut }) {
       ) : (
         <ul className="plain milestone-list">
           {milestones.map(milestone => (
-            <MilestoneItem key={milestone.id} milestone={milestone} />
+            <MilestoneItem key={milestone.id} milestone={milestone} unit={unit} />
           ))}
         </ul>
       )}
@@ -49,9 +50,11 @@ function CutItem({ cut }: { cut: Cut }) {
   );
 }
 
-function MilestoneItem({ milestone }: { milestone: Milestone }) {
-  const what = [`${milestone.temperature} °F`, milestone.action];
-  if (milestone.smokerTarget !== undefined) what.push(`smoker to ${milestone.smokerTarget} °F`);
+function MilestoneItem({ milestone, unit }: { milestone: Milestone; unit: TemperatureUnit }) {
+  const what = [formatTemperature(milestone.temperature, unit), milestone.action];
+  if (milestone.smokerTarget !== undefined) {
+    what.push(`smoker to ${formatTemperature(milestone.smokerTarget, unit)}`);
+  }
   return (
     <li className="milestone" data-state={milestone.state}>
       <span>{what.join(' · ')}</span>

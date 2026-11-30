@@ -243,6 +243,7 @@ export class FakeApi {
       body.cuts?.map(cut => ({
         ...cut,
         name: cut.name.trim(),
+        meatType: cut.meatType.trim(),
         milestones: cut.milestones.map(milestone => ({ ...milestone, state: 'pending' })),
       }));
     if (cuts !== undefined) cook.cuts = structuredClone(cuts);

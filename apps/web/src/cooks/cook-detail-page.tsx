@@ -6,6 +6,7 @@ import { problemFromError, problemFromResponse, type ApiProblem } from '../api/p
 import { ProblemMessage, ProblemText } from '../api/problem-message';
 import type { TemperatureMessage } from '../live/hub';
 import { LivePanel } from '../live/live-panel';
+import { formatTemperature } from '../live/format';
 import { MAX_PUSHED_ROWS } from './chart-series';
 import { CookChart } from './cook-chart';
 import { CookCuts } from './cook-cuts';
@@ -135,14 +136,14 @@ function CookDetail({
           )
         )}
         <Field label="Smoker target">
-          {cook.smokerTarget !== undefined ? `${cook.smokerTarget} °F` : undefined}
+          {cook.smokerTarget !== undefined ? formatTemperature(cook.smokerTarget, unit) : undefined}
         </Field>
         <Field label="Notes">{cook.notes}</Field>
       </dl>
 
       {active && <StopCook cook={cook} onStopped={onStopped} />}
 
-      <CookCuts cuts={cook.cuts} />
+      <CookCuts cuts={cook.cuts} unit={unit} />
 
       {active && (
         <LivePanel

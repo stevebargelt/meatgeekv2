@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Cook } from '../api/client';
+import type { Cook, Device } from '../api/client';
 import {
   BRISKET_BOX,
   apiPath,
@@ -25,11 +25,12 @@ const STOPPED_AT = '2026-11-20T23:15:00.000Z';
 function fakeApi(
   cook: Cook | null,
   stop: (req: RecordedRequest) => Response = () =>
-    jsonResponse(200, { ...COOK, status: 'completed', endTime: STOPPED_AT })
+    jsonResponse(200, { ...COOK, status: 'completed', endTime: STOPPED_AT }),
+  device: Device = BRISKET_BOX
 ) {
   return installFetch(req => {
     const path = apiPath(req);
-    if (path === '/devices') return jsonResponse(200, { devices: [BRISKET_BOX] });
+    if (path === '/devices') return jsonResponse(200, { devices: [device] });
     if (req.method === 'GET' && path === '/cooks/cook-1') {
       return cook
         ? jsonResponse(200, cook)
@@ -310,5 +311,32 @@ describe('cook detail: Cuts and Milestones', () => {
     await screen.findByRole('heading', { name: 'Saturday brisket' });
     const [butt] = cutItems();
     expect(within(butt).getByText('No milestones.')).toBeTruthy();
+  });
+
+  it("shows Milestone and Smoker Target temperatures in the device's unit", async () => {
+    fakeApi(
+      makeCook({
+        id: 'cook-1',
+        smokerTarget: 257,
+        cuts: [
+          {
+            id: 'c',
+            name: 'Butt',
+            meatType: 'pork',
+            foodPort: 2,
+            milestones: [
+              { id: 'm', temperature: 203, action: 'pull', smokerTarget: 275, state: 'pending' },
+            ],
+          },
+        ],
+      }),
+      undefined,
+      { ...BRISKET_BOX, configuration: { temperatureUnit: 'celsius' } }
+    );
+    renderPages('/cooks/cook-1');
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    await waitFor(() => expect(field('Smoker target')).toBe('125 °C'));
+    const [butt] = cutItems();
+    expect(within(butt).getByText('95 °C · pull · smoker to 135 °C')).toBeTruthy();
   });
 });
