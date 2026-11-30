@@ -20,12 +20,12 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 ## Sizing an issue for an agent
 
-An agent run has about 50 minutes, including its test runs. An issue it can finish:
+An `agent.yml` run has about 50 minutes, including its test runs: it must push by minute 50. An issue it can finish:
 
-- **One layer.** One of: internals behind an unchanged contract; the contract and its routes, with the clients changed only to keep compiling; one client's screens; one acceptance proof. A vertical slice across all of them is a parent issue split into those, chained with blocked-by.
+- **One layer.** One of: internals behind an unchanged contract; the contract and its routes, with the clients changed only to keep compiling; one client's screens; one acceptance proof. A vertical slice across all of them is a parent issue split into those as sub-issues, each part blocked by the one before it (see **Blocking** under Conventions).
 - **A contract change keeps every client compiling** in the same pull request, so `main` stays green between the parts.
-- **A shared file is a sign of a collision.** Two issues that will both edit one large file (a test harness, a shared doc) run one after the other, through blocked-by, not side by side.
-- **The parent closes by hand** once every part is closed. A partial pull request says `Part of #<parent>`.
+- **A shared file is a sign of a collision.** Two issues that will both edit one large file (a test harness, a shared doc) run one after the other, the second blocked by the first, not side by side.
+- **The parent closes by hand** once every part is closed. A part's pull request says `Closes #<part>` and `Part of #<parent>`, and puts no closing word before `#<parent>` (see Conventions in `AGENTS.md`).
 
 ## Pull requests as a triage surface
 
