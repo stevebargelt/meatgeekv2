@@ -377,7 +377,7 @@ struct EditTargetsView: View {
                 } header: {
                     Text("Targets (°F, optional)")
                 } footer: {
-                    Text("Leave a target blank to clear it. A changed target can alert again.")
+                    Text("Leave a target blank to clear it. A changed target can notify again.")
                 }
                 if let problem = model.problem {
                     Section {

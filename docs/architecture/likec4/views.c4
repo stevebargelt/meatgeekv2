@@ -33,7 +33,7 @@ views {
     description 'Everything that runs. Both apps are live: the web app on Vercel, the iOS app from Xcode against dev (not distributed). The API signs for the Apple push service through the dev Key Vault. Grey dotted is not built, with no decision.'
     include *
     include edge.*, cloud.*, cloud.ingest.*, cloud.observability.*
-    include pitmaster, smoker, entra, vercel, apns
+    include owner, smoker, entra, vercel, apns
     include delivery.simdevice
   }
 
@@ -50,7 +50,7 @@ views {
     include ingest.*, observability.*
     include api.cooks, api.negotiate, api.broadcast, api.targets, api.activityRestart, api.rollup, data.temperatureRollups
     include meatgeek.edge, meatgeek.edge.pusher.twin, meatgeek.mobile, meatgeek.web, entra
-    include meatgeek.web.livePanel, meatgeek.web.chart, meatgeek.mobile.livePanel, meatgeek.mobile.chart, meatgeek.mobile.alerts, meatgeek.mobile.lockScreen
+    include meatgeek.web.livePanel, meatgeek.web.chart, meatgeek.mobile.livePanel, meatgeek.mobile.chart, meatgeek.mobile.notifications, meatgeek.mobile.lockScreen
     include delivery.simdevice, operator
   }
 
@@ -228,7 +228,7 @@ views {
       the tap on Start to the pushed reading on screen, so it includes the cook start.
     '''
 
-    pitmaster -> meatgeek.web.cooks 'open /cooks/:id'
+    owner -> meatgeek.web.cooks 'open /cooks/:id'
     meatgeek.web.shell -> entra 'token (silent)' {
       notes '`acquireTokenSilent` for `access_as_user` (cache, then refresh token); every API call carries it as a bearer token.'
     }
@@ -525,7 +525,7 @@ views {
       before the claim (`claimedAt`) are never returned to the new owner.
     '''
 
-    pitmaster -> meatgeek.web.devices 'claim screen: /devices/claim?deviceId=, types the code'
+    owner -> meatgeek.web.devices 'claim screen: /devices/claim?deviceId=, types the code'
     meatgeek.web.devices -> meatgeek.cloud.api.devices 'POST /devices/claim' {
       notes 'Through Easy Auth and the principal. A bad body is 400 before any twin or Cosmos call.'
     }
@@ -547,7 +547,7 @@ views {
     meatgeek.cloud.ingest.iothub -> meatgeek.edge.pusher.twin 'desired patch: consumed hash is its code' {
       notes 'The device applies the claim rule: its code is consumed, so it reports itself claimed and `claim-code` says so.'
     }
-    pitmaster -> meatgeek.web.devices 'Release'
+    owner -> meatgeek.web.devices 'Release'
     meatgeek.web.devices -> meatgeek.cloud.api.devices 'DELETE /devices/{id}' {
       notes '409 `COOK_ACTIVE` while the caller has an active cook on the device; nothing changes. 403 `DEVICE_NOT_OWNED` for a device the caller does not own.'
     }

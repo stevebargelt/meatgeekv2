@@ -391,7 +391,7 @@ public protocol LiveActivities: AnyObject {
     /// Ends the activity, showing `state`, and takes it off the lock screen.
     func end(_ id: String, _ state: CookActivityContentState)
     /// Takes the activity off the lock screen at once, with no "Cook ended":
-    /// the pitmaster signed out (#251).
+    /// the User signed out (#251).
     func dismiss(_ id: String)
     /// The tokens for starting an activity by push, as the system issues them.
     var pushToStartTokens: AsyncStream<Data> { get }

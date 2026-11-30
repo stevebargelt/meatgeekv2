@@ -186,7 +186,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 - [ ] **Live Temperature Dashboard**
   - Real-time temperature displays from the SignalR push described alongside the OpenAPI contract
   - Temperature charts (Swift Charts)
-  - Push notifications for temperature alerts
+  - Push notifications when a target is reached
   - Background app refresh for continuous monitoring
 
 ### Week 13-15: Cook Management
@@ -200,7 +200,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 
 - [ ] **Advanced Features**
   - Cook templates and recipes integration
-  - Temperature target management with custom alerts
+  - Temperature target management
   - Timer integration for multi-stage cooking
   - Photo capture for cook documentation
 

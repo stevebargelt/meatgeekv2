@@ -109,7 +109,7 @@ describe('signed in', () => {
     fakeApi([]);
     renderApp();
 
-    expect(screen.getByText('Pat Pitmaster')).toBeTruthy();
+    expect(screen.getByText('Pat Owner')).toBeTruthy();
     await screen.findByText(/You have no devices yet/);
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(instance.logoutRedirect).toHaveBeenCalledWith({ account: TEST_ACCOUNT });

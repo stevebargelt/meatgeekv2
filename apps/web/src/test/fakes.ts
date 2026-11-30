@@ -20,9 +20,9 @@ export const TEST_ACCOUNT = {
   homeAccountId: 'oid.tid',
   environment: 'login.microsoftonline.com',
   tenantId: TEST_CONFIG.tenantId,
-  username: 'pitmaster@example.com',
+  username: 'pat@example.com',
   localAccountId: 'oid',
-  name: 'Pat Pitmaster',
+  name: 'Pat Owner',
 } as AccountInfo;
 
 /** The slice of PublicClientApplication the app calls, as jest mocks. */

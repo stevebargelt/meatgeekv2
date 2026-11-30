@@ -206,7 +206,7 @@ RegisterPushTokenRequest:
 PushToken:
   type: object
   description: |
-    A phone registered for the caller's alerts, by its id: the SHA-256 of
+    A phone registered for the caller's notifications, by its id: the SHA-256 of
     its APNs device token, in lowercase hex. The app can compute the id
     from its own token; the id says nothing about the token.
   required:
