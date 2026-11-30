@@ -118,8 +118,16 @@ R1K_01 = lcsc("C666921", "Extended", "TD03G1001BT")
 R1K = lcsc("C21190", "Basic", "0603WAF1001T5E")
 R10K = lcsc("C25804", "Basic", "0603WAF1002T5E")
 TVS_3V3 = lcsc("C61148", "Extended", "ESD5Z3.3T1G")
-JACK_SJ1 = lcsc("C20182914", "Extended", "CUI SJ1-3523N")
-FP_JACK = "Connector_Audio:Jack_3.5mm_CUI_SJ1-3523N_Horizontal"
+
+
+def hand(mpn: str, maker: str):
+    """A part JLCPCB neither supplies nor places: the builder buys it and solders it (#387)."""
+    return {"MPN": mpn, "Manufacturer": maker, "Source": "DigiKey or Mouser"}
+
+
+# 9.3 mm wide, so five fit the long edge at a 10 mm pitch clear of the corner holes.
+JACK_SJ1 = hand("SJ1-3533NG", "CUI Devices")
+FP_JACK = "Connector_Audio:Jack_3.5mm_CUI_SJ1-3533NG_Horizontal"
 FP_HDR = "Connector_PinHeader_2.54mm:PinHeader_1x{:02d}_P2.54mm_Vertical"
 
 BSS138 = lcsc("C78284", "Extended", "BSS138")
@@ -140,7 +148,8 @@ def port(n: int, label: str, x: float):
     node, adc = port_net(label, "NODE"), port_net(label, "ADC")
     return [
         Part(f"R{2 * n + 1}", R, "1k 0.1%", FP_R0603, (x + 25.4, 139.7), {"1": V3V3A, "2": node}, R1K_01),
-        Part(f"J{2 + n}", JACK, label, FP_JACK, (x, 165.1), {"T": node, "R": GND, "S": GND}, JACK_SJ1),
+        Part(f"J{2 + n}", JACK, label, FP_JACK, (x, 165.1), {"T": node, "R": GND, "S": GND}, JACK_SJ1,
+             in_bom=False),
         Part(f"D{1 + n}", TVS, "ESD 3.3V", "Diode_SMD:D_SOD-523", (x + 25.4, 165.1), {"1": node, "2": GND},
              TVS_3V3),
         Part(f"R{2 * n + 2}", R, "1k", FP_R0603, (x + 50.8, 152.4), {"1": node, "2": adc}, R1K),
@@ -198,9 +207,11 @@ PARTS = [
     Part("J9", HDR8, "E-INK", FP_HDR.format(8), (40.64, 228.6),
          {"1": V3V3, "2": GND, "3": MOSI, "4": SCLK, "5": CE1, "6": EINK_DC, "7": EINK_RST, "8": EINK_BUSY},
          lcsc("C32713274", "Extended", "HX PZ2.54-1x8P ZZ")),
-    # Button: side-push switch from GPIO5 to ground. The Pi's internal pull-up; none here.
-    Part("SW1", SWITCH, "BUTTON", "Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010",
-         (101.6, 215.9), {"1": BUTTON, "2": GND}, lcsc("C110293", "Extended", "SKRTLAE010")),
+    # Button: right-angle (side-push) through-hole tactile switch from GPIO5 to ground. The Pi's
+    # internal pull-up; none here. Its pegs are plated pads with no net, so no copper sits near a
+    # bare hole (JLCPCB's 0.2 mm rule). Soldered by hand.
+    Part("SW1", SWITCH, "BUTTON", "Button_Switch_THT:SW_Tactile_SPST_Angled_PTS645Vx31-2LFS",
+         (101.6, 215.9), {"1": BUTTON, "2": GND}, hand("PTS645VL31-2 LFS", "C&K"), in_bom=False),
     # Status LED: active high on GPIO6, through a series resistor, cathode to ground.
     Part("R13", R, "470R", FP_R0603, (101.6, 236.22), {"1": LED, "2": LED_A},
          lcsc("C23179", "Basic", "0603WAF4700T5E")),
