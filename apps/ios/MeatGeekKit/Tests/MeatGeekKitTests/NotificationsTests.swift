@@ -20,6 +20,7 @@ final class FakeNotifications: NotificationsPort {
     private(set) var unregisterCount = 0
     private var tokenHandler: (@MainActor (Data) -> Void)?
     private var tapHandler: (@MainActor (String) -> Void)?
+    private var acknowledgeHandler: (@MainActor (MilestoneAlert) async -> Void)?
 
     init(_ current: NotificationPermission = .notDetermined, answer: NotificationPermission = .granted) {
         self.current = current
@@ -41,6 +42,11 @@ final class FakeNotifications: NotificationsPort {
     func onDeviceToken(_ handler: @escaping @MainActor (Data) -> Void) { tokenHandler = handler }
 
     func onAlertTapped(_ handler: @escaping @MainActor (String) -> Void) { tapHandler = handler }
+
+    func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) { acknowledgeHandler = handler }
+
+    /// The User chooses Acknowledge on a Milestone's alert.
+    func chooseAcknowledge(_ alert: MilestoneAlert) async { await acknowledgeHandler?(alert) }
 
     /// iOS hands the app a device token.
     func deliver(token: Data) { tokenHandler?(token) }

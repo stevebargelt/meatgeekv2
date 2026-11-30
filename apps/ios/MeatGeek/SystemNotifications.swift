@@ -17,12 +17,25 @@ final class SystemNotifications: NSObject, NotificationsPort {
     private var tokenHandler: (@MainActor (Data) -> Void)?
     private var tapHandler: (@MainActor (String) -> Void)?
     private var pendingTap: String?
+    private var acknowledgeHandler: (@MainActor (MilestoneAlert) async -> Void)?
+    private var pendingAcknowledges: [MilestoneAlert] = []
 
     /// Becomes the notification center's delegate. Called from
     /// `application(_:didFinishLaunchingWithOptions:)`, as Apple requires
     /// for the launching tap to be delivered.
     func install() {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        // A Milestone's alert (#357) offers Acknowledge, which runs without
+        // opening the app.
+        let acknowledge = UNNotificationAction(
+            identifier: AlertPayload.acknowledgeAction,
+            title: AlertPayload.acknowledgeTitle,
+            options: [.authenticationRequired]
+        )
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: AlertPayload.milestoneCategory, actions: [acknowledge], intentIdentifiers: [])
+        ])
     }
 
     func permission() async -> NotificationPermission {
@@ -53,6 +66,23 @@ final class SystemNotifications: NSObject, NotificationsPort {
         if let pendingTap {
             self.pendingTap = nil
             handler(pendingTap)
+        }
+    }
+
+    func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) {
+        acknowledgeHandler = handler
+        let pending = pendingAcknowledges
+        pendingAcknowledges = []
+        for alert in pending {
+            Task { await handler(alert) }
+        }
+    }
+
+    private func acknowledgeChosen(_ alert: MilestoneAlert) async {
+        if let acknowledgeHandler {
+            await acknowledgeHandler(alert)
+        } else {
+            pendingAcknowledges.append(alert)
         }
     }
 
@@ -89,15 +119,24 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         [.banner, .list, .sound]
     }
 
-    /// The User tapped a target notification: open its cook.
+    /// The User tapped a target notification: open its cook. Or chose a
+    /// Milestone alert's Acknowledge: acknowledge it, before iOS is told the
+    /// response is handled.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let cookID = AlertPayload.cookID(in: response.notification.request.content.userInfo)
-        else { return }
-        await MainActor.run { self.tapped(cookID: cookID) }
+        let userInfo = response.notification.request.content.userInfo
+        switch response.actionIdentifier {
+        case UNNotificationDefaultActionIdentifier:
+            guard let cookID = AlertPayload.cookID(in: userInfo) else { return }
+            await MainActor.run { self.tapped(cookID: cookID) }
+        case AlertPayload.acknowledgeAction:
+            guard let alert = AlertPayload.milestone(in: userInfo) else { return }
+            await self.acknowledgeChosen(alert)
+        default:
+            return
+        }
     }
 }
 

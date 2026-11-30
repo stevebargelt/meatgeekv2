@@ -83,6 +83,12 @@ public final class CooksModel {
             }
         }
         self.activities?.onCookStopped = { [weak self] cook in self?.apply(cook) }
+        // An alert's Acknowledge action (#357): the lists and the lock screen
+        // show the answered cook.
+        notifications?.onAcknowledged = { [weak self] cook in
+            self?.apply(cook)
+            self?.activities?.cookRead(cook)
+        }
     }
 
     /// The first time the tab shows: page one. Later calls do nothing.
