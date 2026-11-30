@@ -13,7 +13,8 @@ JLCPCB's order files.
 ![The board from above](images/board-top.png)
 
 Like `apps/ios`, this is not an Nx project. The `HAT` workflow (`.github/workflows/hat.yml`) runs
-`check.sh` in the `kicad/kicad:10.0` image on every pull request that touches `apps/hat`.
+`check.sh` in the `kicad/kicad:10.0.8` image on every pull request that touches `apps/hat`. The tag is
+pinned because `roundtrip.py` compares files byte for byte, and another 10.0.x may write them differently.
 
 ## Layout
 
@@ -152,10 +153,10 @@ Python 3.10 or later (standard library only) and KiCad 10, which provides `kicad
 `fab.sh` also needs `zip` (preinstalled on macOS and most Linux systems).
 
 - macOS: `brew install --cask kicad` (puts `kicad-cli` on the PATH). Checked with KiCad 10.0.8, the
-  version Homebrew ships and the one in CI's `kicad/kicad:10.0` image.
+  version Homebrew ships and the one in CI's `kicad/kicad:10.0.8` image.
 - Ubuntu: `sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt install kicad`.
 - Docker, in the image CI uses, from the repo root:
-  `docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/w" -w /w kicad/kicad:10.0 bash apps/hat/check.sh`.
+  `docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/w" -w /w kicad/kicad:10.0.8 bash apps/hat/check.sh`.
 - `layout.py`, `place.py`, `route.py` and `roundtrip.py` (which `check.sh` runs) need KiCad's Python and
   its `pcbnew` module: on macOS
   `/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3`, on

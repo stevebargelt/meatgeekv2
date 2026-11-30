@@ -1,6 +1,6 @@
 build/
 __pycache__/
-# What KiCad writes beside the project when it is opened; roundtrip.py checks the same list.
+# What KiCad writes beside the project when it is opened; roundtrip.py reads these patterns.
 *.kicad_prl
 *-backups/
 fp-info-cache

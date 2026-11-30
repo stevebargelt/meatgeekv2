@@ -20,8 +20,22 @@ import pcbnew
 HERE = Path(__file__).resolve().parent
 KICAD_DIR = HERE / "kicad"
 NAME = "meatgeek-hat"
-# What KiCad writes beside a project that apps/hat/.gitignore ignores.
-IGNORED = ["*.kicad_prl", "*.lck", ".history", "fp-info-cache", "*-backups"]
+
+
+def gitignored_in_kicad_dir() -> list[str]:
+    """The patterns of apps/hat/.gitignore that match a name directly inside kicad/."""
+    patterns = []
+    for line in (HERE / ".gitignore").read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        pattern = line.rstrip("/").removeprefix("kicad/")
+        if "/" not in pattern:
+            patterns.append(pattern)
+    return patterns
+
+
+IGNORED = gitignored_in_kicad_dir()
 
 
 def main() -> int:
