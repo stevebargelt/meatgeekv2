@@ -273,7 +273,6 @@ export default defineProofs('cook chart', () => {
           id: randomUUID(),
           name: 'acceptance standing chart cook',
           deviceId: id,
-          meatType: 'brisket',
           notes:
             'Chart cook of the live acceptance suite (HAR-87); it stops it once its 12 h have passed (#348).',
         };

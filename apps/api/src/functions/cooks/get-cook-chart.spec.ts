@@ -91,7 +91,6 @@ function cook(overrides: Partial<Cook> = {}): Cook {
     name: 'Weekend Brisket',
     status: 'active',
     startTime: '2026-11-20T06:15:30.000Z',
-    meatType: 'brisket',
     ...overrides,
   };
 }

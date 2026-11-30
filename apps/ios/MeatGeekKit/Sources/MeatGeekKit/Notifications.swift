@@ -6,7 +6,7 @@ import Observation
 /// Whether the app may show alerts, as iOS answers it. Provisional and
 /// ephemeral authorization count as granted: iOS delivers to them.
 public enum NotificationPermission: Sendable, Equatable {
-    /// The pitmaster has not been asked yet.
+    /// The User has not been asked yet.
     case notDetermined
     case granted
     case denied
@@ -38,9 +38,33 @@ public protocol NotificationsPort: AnyObject {
     func unregisterForRemoteNotifications()
     /// Each device token iOS hands the app, as raw bytes.
     func onDeviceToken(_ handler: @escaping @MainActor (Data) -> Void)
-    /// The cook id of an alert the pitmaster tapped. A tap from before the
+    /// The cook id of a notification the User tapped. A tap from before the
     /// handler was set (the tap that launched the app) is delivered when it is.
     func onAlertTapped(_ handler: @escaping @MainActor (String) -> Void)
+    /// The Milestone of an alert whose Acknowledge action the User chose
+    /// (#357). The handler's work finishes before iOS is told the action is
+    /// handled. An action from before the handler was set is delivered when it is.
+    func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void)
+    /// Tells the User an alert's Acknowledge did not happen, and why. Tapping
+    /// what it shows opens the alert's cook.
+    func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async
+}
+
+extension NotificationsPort {
+    /// A port with no Acknowledge action never calls the handler.
+    public func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) {}
+    public func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async {}
+}
+
+/// A Milestone's alert: its cook and the Milestone to acknowledge.
+public struct MilestoneAlert: Equatable, Sendable {
+    public let cookID: String
+    public let milestoneID: String
+
+    public init(cookID: String, milestoneID: String) {
+        self.cookID = cookID
+        self.milestoneID = milestoneID
+    }
 }
 
 /// What an alert's push payload carries for the app (see `alertPayload` in
@@ -49,10 +73,29 @@ public enum AlertPayload {
     /// The payload key of the alert's cook id, at the top level.
     public static let cookIDKey = "cookId"
 
+    /// The payload key of a Milestone alert's milestone id, at the top level.
+    public static let milestoneIDKey = "milestoneId"
+    /// A Milestone alert's category (`MILESTONE_ALERT_CATEGORY` in
+    /// target-alerts.ts): the app registers it with the Acknowledge action.
+    public static let milestoneCategory = "MILESTONE_REACHED"
+    /// The Acknowledge action's identifier, and its button's title.
+    public static let acknowledgeAction = "ACKNOWLEDGE_MILESTONE"
+    public static let acknowledgeTitle = "Acknowledge"
+    /// The title of what the app shows when an alert's Acknowledge fails.
+    public static let acknowledgeFailedTitle = "Not acknowledged"
+
     /// The cook a tapped alert is about; nil for any other notification.
     public static func cookID(in userInfo: [AnyHashable: Any]) -> String? {
         guard let id = userInfo[cookIDKey] as? String, !id.isEmpty else { return nil }
         return id
+    }
+
+    /// The cook and Milestone of a Milestone alert; nil for any other.
+    public static func milestone(in userInfo: [AnyHashable: Any]) -> MilestoneAlert? {
+        guard let cookID = cookID(in: userInfo),
+              let milestoneID = userInfo[milestoneIDKey] as? String, !milestoneID.isEmpty
+        else { return nil }
+        return MilestoneAlert(cookID: cookID, milestoneID: milestoneID)
     }
 }
 
@@ -60,7 +103,7 @@ public enum AlertPayload {
 /// cook's screen shows (starting a cook opens its screen), registers the
 /// phone's APNs token with the API (`POST /users/me/push-tokens`) once
 /// permission is granted and whenever the token changes, removes it
-/// (`DELETE /users/me/push-tokens/{tokenId}`) when the pitmaster signs out,
+/// (`DELETE /users/me/push-tokens/{tokenId}`) when the User signs out,
 /// then unregisters the phone from APNs, and passes a tapped alert's cook on to the screens.
 ///
 /// A registration counts for the sign-in that made it: after any sign-in,
@@ -84,12 +127,17 @@ public enum AlertPayload {
 public final class NotificationsModel {
     /// What a running cook's screen says while permission is declined.
     public nonisolated static let alertsOffMessage =
-        "Alerts are off. Turn on notifications for MeatGeek in Settings to be alerted when a target is reached."
+        "Notifications are off. Turn them on for MeatGeek in Settings to be told when a target is reached."
 
     /// The permission as last read; nil until it has been.
     public private(set) var permission: NotificationPermission?
     /// A tapped alert's cook, for the screens to open. `cookOpened()` clears it.
     public private(set) var openCookID: String?
+    /// How the last Acknowledge action from an alert went; nil before one.
+    public private(set) var lastAcknowledgement: MilestoneAcknowledgement.Outcome?
+    /// Takes the cook an alert's Acknowledge answered with: the cooks model
+    /// shows it in its lists and on the lock screen.
+    @ObservationIgnored public var onAcknowledged: (@MainActor (Cook) -> Void)?
 
     @ObservationIgnored private let port: any NotificationsPort
     @ObservationIgnored private let session: SessionModel
@@ -128,6 +176,7 @@ public final class NotificationsModel {
         self.defaults = defaults
         port.onDeviceToken { [weak self] data in self?.tokenReceived(data) }
         port.onAlertTapped { [weak self] cookID in self?.openCookID = cookID }
+        port.onAcknowledgeChosen { [weak self] alert in await self?.acknowledge(alert) }
         session.beforeSignOut = { [weak self] in await self?.signingOut() }
     }
 
@@ -159,7 +208,7 @@ public final class NotificationsModel {
 
     /// Signed in, or back in the foreground: reads the permission again (it
     /// can change in Settings) and, when granted, asks APNs for the token,
-    /// which is then registered. Never asks the pitmaster.
+    /// which is then registered. Never asks the User.
     public func refresh() {
         enqueue { [self] in
             permission = await port.permission()
@@ -168,7 +217,7 @@ public final class NotificationsModel {
     }
 
     /// A running cook's screen showed: the moment to ask, once. Does
-    /// nothing when the pitmaster has already answered.
+    /// nothing when the User has already answered.
     public func runningCookShown() {
         guard !asking, permission == nil || permission == .notDetermined else { return }
         asking = true
@@ -182,6 +231,33 @@ public final class NotificationsModel {
             await registerIfGranted()
         }
     }
+
+    /// The Acknowledge action of a Milestone's alert (#357): acknowledges it
+    /// at the API, after the steps already asked for, and hands the answered
+    /// cook to `onAcknowledged`. The action can launch the app in the
+    /// background, before any screen restored the session, so this restores
+    /// it first. A refusal is shown to the User through the port.
+    public func acknowledge(_ alert: MilestoneAlert) async {
+        enqueue { [self] in
+            await session.restoreIfNotStarted()
+            let outcome = await MilestoneAcknowledgement.send(
+                session: session, cookID: alert.cookID, milestoneID: alert.milestoneID
+            )
+            lastAcknowledgement = outcome
+            switch outcome {
+            case .acknowledged(let cook):
+                onAcknowledged?(cook)
+            case .notActive(let problem), .failed(let problem):
+                await port.acknowledgeFailed(alert, message: problem.message)
+            case .sessionEnded:
+                await port.acknowledgeFailed(alert, message: Self.acknowledgeSignedOutMessage)
+            }
+        }
+        await settled()
+    }
+
+    /// Why an alert's Acknowledge failed when the session is not signed in.
+    public nonisolated static let acknowledgeSignedOutMessage = "Sign in to MeatGeek, then acknowledge the Milestone on the cook's screen."
 
     /// The screens opened the tapped alert's cook.
     public func cookOpened() {

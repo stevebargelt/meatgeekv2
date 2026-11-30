@@ -383,8 +383,8 @@ describe('recordTargetsReachedHandler', () => {
       // The retry, once Cosmos is back, records the failed cook from the same batch.
       h.container.beforeReplace = () => undefined;
       await recordTargetsReachedHandler(events, context, deps);
-      const { cook } = await h.repository.getCook('owner-b', 'cook-2');
-      expect(cook?.targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
+      const cook = h.container.peek('owner-b', 'cook-2') as { targetsReached?: unknown };
+      expect(cook.targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
       expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
     });
 

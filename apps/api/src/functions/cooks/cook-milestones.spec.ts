@@ -54,12 +54,13 @@ describe('Cuts and Milestones on the reading stream (#355)', () => {
     ]);
     expect(stored(h).milestonesAlerted).toEqual({ wrap: at(2) });
     expect(stored(h).milestonesPending).toBeUndefined();
-    // The contract is unchanged: no Cuts are returned, and the reach shows
-    // per probe as before.
-    const cook = await h.cook();
-    expect(cook).not.toHaveProperty('cuts');
+    // #362: the Cuts are returned with their states; the rule's own fields
+    // and the per-probe reach are stored only.
+    const { cook } = await h.repository.getCook(stored(h).userId, stored(h).id);
+    expect(cook?.cuts?.[0].milestones[0]).toMatchObject({ state: 'reached', reachedAt: at(2) });
     expect(cook).not.toHaveProperty('milestonesAlerted');
-    expect(cook.targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
+    expect(cook).not.toHaveProperty('targetsReached');
+    expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
 
   it('keeps a reached Milestone reached while the Cut cools, and alerts it once', async () => {

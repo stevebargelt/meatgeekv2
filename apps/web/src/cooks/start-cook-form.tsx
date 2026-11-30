@@ -6,8 +6,6 @@ import { problemFromError, problemFromResponse, type ApiProblem } from '../api/p
 import { ProblemMessage, ProblemText } from '../api/problem-message';
 import {
   EMPTY_START_COOK,
-  TARGET_KEYS,
-  TARGET_LABELS,
   toStartCookRequest,
   validateStartCook,
   type StartCookErrors,
@@ -21,12 +19,10 @@ type Outcome =
 
 const FIELDS: { key: keyof StartCookInput; label: string; optional?: boolean }[] = [
   { key: 'name', label: 'Name' },
-  { key: 'meatType', label: 'Meat type' },
-  { key: 'weight', label: 'Weight (lb)', optional: true },
-  ...TARGET_KEYS.map(key => ({ key, label: `${TARGET_LABELS[key]} (°F)`, optional: true })),
+  { key: 'smokerTarget', label: 'Smoker target (°F)', optional: true },
 ];
 
-const NUMERIC = new Set<keyof StartCookInput>(['weight', ...TARGET_KEYS]);
+const NUMERIC = new Set<keyof StartCookInput>(['smokerTarget']);
 
 /**
  * Starts a cook on one device. The cook id is generated once, when the form

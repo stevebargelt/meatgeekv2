@@ -30,6 +30,8 @@ public struct StubAPI: APIProtocol {
         = { _ in throw NotStubbed(operationID: "stopCook") }
     public var updateCookTargetsHandler: @Sendable (Operations.UpdateCookTargets.Input) async throws -> Operations.UpdateCookTargets.Output
         = { _ in throw NotStubbed(operationID: "updateCookTargets") }
+    public var acknowledgeMilestoneHandler: @Sendable (Operations.AcknowledgeMilestone.Input) async throws -> Operations.AcknowledgeMilestone.Output
+        = { _ in throw NotStubbed(operationID: "acknowledgeMilestone") }
     public var negotiateHandler: @Sendable (Operations.Negotiate.Input) async throws -> Operations.Negotiate.Output
         = { _ in throw NotStubbed(operationID: "negotiate") }
     public var getCurrentTemperaturesHandler: @Sendable (Operations.GetCurrentTemperatures.Input) async throws -> Operations.GetCurrentTemperatures.Output
@@ -95,6 +97,10 @@ extension StubAPI {
 
     public func updateCookTargets(_ input: Operations.UpdateCookTargets.Input) async throws -> Operations.UpdateCookTargets.Output {
         try await updateCookTargetsHandler(input)
+    }
+
+    public func acknowledgeMilestone(_ input: Operations.AcknowledgeMilestone.Input) async throws -> Operations.AcknowledgeMilestone.Output {
+        try await acknowledgeMilestoneHandler(input)
     }
 
     public func negotiate(_ input: Operations.Negotiate.Input) async throws -> Operations.Negotiate.Output {
@@ -180,7 +186,7 @@ extension StubAPI {
 
 extension StubAPI {
     /// The user UI test mode's `GET /users/me` returns.
-    public static let uiTestUserName = "Pat Pitmaster"
+    public static let uiTestUserName = "Pat Owner"
 
     /// The stub the app runs on in UI test mode: `GET /users/me` answers
     /// `uiTestUserName`; the device routes are served by a `StubDevices` and
@@ -221,6 +227,7 @@ extension StubAPI {
         api.getCookHandler = { input in await cooks.get(input) }
         api.stopCookHandler = { input in await cooks.stop(input) }
         api.updateCookTargetsHandler = { input in await cooks.updateTargets(input) }
+        api.acknowledgeMilestoneHandler = { input in await cooks.acknowledge(input) }
         api.getCookChartHandler = { input in await cooks.chart(input) }
         let pushTokens = StubPushTokens(now: now)
         api.listPushTokensHandler = { _ in await pushTokens.list() }

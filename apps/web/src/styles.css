@@ -225,6 +225,31 @@ select {
   margin: 0;
 }
 
+.cook-cuts .cut {
+  margin: 0.5rem 0;
+}
+
+.cook-cuts .cut h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.milestone {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.25rem 0;
+}
+
+.milestone-reached {
+  font-weight: 600;
+}
+
+.milestone-pending,
+.milestone-acknowledged {
+  color: var(--muted);
+}
+
 ul.plain {
   list-style: none;
   margin: 0;

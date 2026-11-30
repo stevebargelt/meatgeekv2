@@ -32,6 +32,8 @@ public final class SessionModel {
     /// How many times the session has become signed in. Tells one sign-in
     /// from the next, even for the same account.
     @ObservationIgnored public private(set) var signIns = 0
+    /// Whether `restore()` has been called.
+    @ObservationIgnored private var restoreStarted = false
 
     @ObservationIgnored private let tokenProvider: (any TokenProvider)?
     @ObservationIgnored private let api: (any APIProtocol)?
@@ -70,6 +72,7 @@ public final class SessionModel {
     /// token can be had silently, signed out otherwise.
     public func restore() async {
         guard let tokenProvider else { return }
+        restoreStarted = true
         state = .signingIn
         guard let account = await tokenProvider.currentAccount else {
             state = .signedOut(message: nil)
@@ -85,6 +88,15 @@ public final class SessionModel {
                 state = .failed(Self.describe(error))
             }
         }
+    }
+
+    /// For work that runs with no screen, such as an alert's action on a
+    /// background launch (#357): restores the cached account first when
+    /// nothing has yet (the screens' `restore()` needs a scene, which a
+    /// background launch does not have). Otherwise does nothing.
+    public func restoreIfNotStarted() async {
+        guard !restoreStarted else { return }
+        await restore()
     }
 
     /// Interactive sign-in in the system browser.

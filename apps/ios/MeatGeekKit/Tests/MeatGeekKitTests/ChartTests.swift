@@ -571,7 +571,7 @@ struct StubChartTests {
         let cooks = CooksModel(devices: devices, now: { clock.now }, live: live.services)
         let device = try #require(devices.device(id: StubDevices.connectedID))
         let form = StartCookModel(device: device, cooks: cooks)
-        form.input = StartCookInput(name: "Chart Brisket", meatType: "beef")
+        form.input = StartCookInput(name: "Chart Brisket")
         let cook = try #require(await form.submit())
 
         let detail = CookDetailModel(cookID: cook.id, cooks: cooks)

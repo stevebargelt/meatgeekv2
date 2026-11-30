@@ -88,10 +88,7 @@ describe('start a cook from a device', () => {
     const form = await openStartForm();
     await fill(form, {
       Name: '  Saturday brisket ',
-      'Meat type': 'brisket',
-      Weight: '12.5',
       'Smoker target': '225',
-      'Food 1 target': '203',
     });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
@@ -102,9 +99,7 @@ describe('start a cook from a device', () => {
       id: expect.stringMatching(UUID),
       deviceId: 'meatgeek3',
       name: 'Saturday brisket',
-      meatType: 'brisket',
-      weight: 12.5,
-      targetTemps: { grill: 225, probe1: 203 },
+      smokerTarget: 225,
     });
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).toBe(`/cooks/${body.id}`)
@@ -117,14 +112,13 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     const form = await openStartForm();
-    await fill(form, { Name: 'Ribs', 'Meat type': 'pork' });
+    await fill(form, { Name: 'Ribs' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
     await waitFor(() => expect(posts(requests)).toHaveLength(1));
     expect(Object.keys(posts(requests)[0].body as object).sort()).toEqual([
       'deviceId',
       'id',
-      'meatType',
       'name',
     ]);
   });
@@ -134,7 +128,7 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     const form = await openStartForm();
-    await fill(form, { Name: 'Ribs', 'Meat type': 'pork' });
+    await fill(form, { Name: 'Ribs' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
     await waitFor(() => expect(posts(requests)).toHaveLength(1));
@@ -150,7 +144,7 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     const form = await openStartForm();
-    await fill(form, { Name: 'Ribs', 'Meat type': 'pork', Weight: '4' });
+    await fill(form, { Name: 'Ribs', 'Smoker target': '250' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
     const alert = await within(form).findByRole('alert');
@@ -173,7 +167,7 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     let form = await openStartForm();
-    await fill(form, { Name: 'Ribs', 'Meat type': 'pork' });
+    await fill(form, { Name: 'Ribs' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
     await within(form).findByRole('alert');
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
@@ -183,7 +177,7 @@ describe('start a cook from a device', () => {
     expect(screen.queryByRole('form', { name: 'Start a cook on Brisket Box' })).toBeNull();
 
     form = await openStartForm();
-    await fill(form, { Name: 'Ribs', 'Meat type': 'pork' });
+    await fill(form, { Name: 'Ribs' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
     await waitFor(() => expect(posts(requests)).toHaveLength(3));
 
@@ -206,7 +200,7 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     const form = await openStartForm();
-    await fill(form, { Name: 'Ribs', 'Meat type': 'pork' });
+    await fill(form, { Name: 'Ribs' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
     const alert = await within(form).findByRole('alert');
@@ -229,7 +223,7 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     const form = await openStartForm();
-    await fill(form, { Name: 'Ribs', 'Meat type': 'pork' });
+    await fill(form, { Name: 'Ribs' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
     const alert = await within(form).findByRole('alert');
@@ -238,19 +232,16 @@ describe('start a cook from a device', () => {
     expect(within(form).queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
-  it('blocks an empty name and a weight of 0 before posting', async () => {
+  it('blocks an empty name and an out-of-range smoker target before posting', async () => {
     const { requests } = fakeApi();
     renderPages('/');
 
     const form = await openStartForm();
-    await fill(form, { Name: '   ', 'Meat type': 'pork', Weight: '0', 'Food 2 target': '1001' });
+    await fill(form, { Name: '   ', 'Smoker target': '1001' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
     expect(within(form).getByText('Name is required.')).toBeTruthy();
-    expect(
-      within(form).getByText('Weight must be a number greater than 0 and at most 1000.')
-    ).toBeTruthy();
-    expect(within(form).getByText('Food 2 target must be a number from 0 to 1000.')).toBeTruthy();
+    expect(within(form).getByText('Smoker target must be a number from 0 to 1000.')).toBeTruthy();
     expect(posts(requests)).toHaveLength(0);
   });
 });

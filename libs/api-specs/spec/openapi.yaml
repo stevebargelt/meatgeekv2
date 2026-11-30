@@ -59,7 +59,7 @@ tags:
   - name: devices
     description: Claim, register and manage the caller's devices.
   - name: users
-    description: The authenticated caller's own profile, and the phones its alerts go to.
+    description: The authenticated caller's own profile, and the phones its notifications go to.
   - name: recipes
     description: The authenticated caller's private recipes.
   - name: signalr
@@ -78,6 +78,8 @@ paths:
     $ref: './paths/cooks.yaml#/cook-stop'
   /cooks/{cookId}/targets:
     $ref: './paths/cooks.yaml#/cook-targets'
+  /cooks/{cookId}/milestones/{milestoneId}/acknowledge:
+    $ref: './paths/cooks.yaml#/milestone-acknowledge'
   /negotiate:
     $ref: './paths/negotiate.yaml#/negotiate'
   /temperatures/current/{deviceId}:
@@ -186,14 +188,20 @@ components:
       $ref: './components/schemas/cook.yaml#/CookStatus'
     TargetTemperatures:
       $ref: './components/schemas/cook.yaml#/TargetTemperatures'
-    TargetReached:
-      $ref: './components/schemas/cook.yaml#/TargetReached'
-    TargetsReached:
-      $ref: './components/schemas/cook.yaml#/TargetsReached'
+    FoodPort:
+      $ref: './components/schemas/cook.yaml#/FoodPort'
+    MilestoneState:
+      $ref: './components/schemas/cook.yaml#/MilestoneState'
+    Milestone:
+      $ref: './components/schemas/cook.yaml#/Milestone'
+    Cut:
+      $ref: './components/schemas/cook.yaml#/Cut'
+    MilestoneInput:
+      $ref: './components/schemas/cook.yaml#/MilestoneInput'
+    CutInput:
+      $ref: './components/schemas/cook.yaml#/CutInput'
     Cook:
       $ref: './components/schemas/cook.yaml#/Cook'
-    StartCookTargetTemperatures:
-      $ref: './components/schemas/cook.yaml#/StartCookTargetTemperatures'
     StartCookRequest:
       $ref: './components/schemas/cook.yaml#/StartCookRequest'
     UpdateCookTargetsRequest:

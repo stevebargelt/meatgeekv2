@@ -15,8 +15,11 @@ import type {
   MilestonesSeen,
   TargetsAlerted,
   TargetsPending,
+  TargetsReached,
+  TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
 
+import { milestoneStateOf } from '../../functions/cooks/cook-milestones';
 import { getCosmosAdapter } from './cosmos-adapter';
 
 /**
@@ -42,12 +45,9 @@ const COOK_FIELDS = [
   'status',
   'startTime',
   'endTime',
-  'meatType',
-  'weight',
-  'targetTemps',
-  'targetsReached',
+  'smokerTarget',
+  'cuts',
   'liveActivityChannelId',
-  'maxTemps',
   'notes',
   'photos',
   'rating',
@@ -71,6 +71,16 @@ type StoredCook = Cook;
  *  alert Apple accepted, for the smoker and per Milestone (#244, see
  *  apps/api/src/functions/cooks/target-alerts.ts). */
 export interface StoredCookDocument extends Cook {
+  /** The Smoker Target lives in `targetTemps.grill` (#362: {@link toCook} returns
+   *  it as `smokerTarget`). Probe keys are only on cooks stored before Cuts
+   *  (#355's bridge, ./cook-milestones.ts `milestoneStateOf`). */
+  targetTemps?: TargetTemperatures;
+  /** The smoker's reach in `grill`; probe keys mirror reached Milestones. Never returned. */
+  targetsReached?: TargetsReached;
+  /** On cooks stored before Cuts: the kind of meat, now on each Cut. */
+  meatType?: string;
+  /** On cooks stored before Cuts: the weight, now on each Cut. */
+  weight?: number;
   targetsPending?: TargetsPending;
   targetsSeen?: TargetsPending;
   targetsAlerted?: TargetsAlerted;
@@ -125,6 +135,19 @@ export function toCook(document: StoredCook): Cook {
     if (source[field] !== undefined) {
       cook[field] = source[field];
     }
+  }
+  // #362: the Smoker Target is stored as `targetTemps.grill` (the smoker reach
+  // rule's key) and returned as `smokerTarget`.
+  const grill = (source['targetTemps'] as TargetTemperatures | undefined)?.grill;
+  if (cook['smokerTarget'] === undefined && typeof grill === 'number') {
+    cook['smokerTarget'] = grill;
+  }
+  // A cook stored before Cuts has probe targets instead: return the Cuts the
+  // Milestone rule runs on for it (./cook-milestones.ts `milestoneStateOf`, the
+  // #355 bridge), so its Milestones can be seen and acknowledged.
+  if (cook['cuts'] === undefined) {
+    const bridged = milestoneStateOf(document as StoredCookDocument).cuts;
+    if (bridged.length > 0) cook['cuts'] = bridged;
   }
   return cook as unknown as Cook;
 }
@@ -458,7 +481,7 @@ export class CooksRepository {
    *     next batch creates it. Bounded by {@link START_COOK_MAX_ATTEMPTS}.
    *   - both commit → `created`.
    */
-  async startCook(cook: Cook): Promise<StartCookResult> {
+  async startCook(cook: StoredCookDocument): Promise<StartCookResult> {
     const { userId, deviceId } = cook;
     const lockId = activeDeviceLockId(deviceId);
     const lock: ActiveDeviceLock = {

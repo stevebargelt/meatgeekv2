@@ -7,6 +7,7 @@ import { corsHeaders, fulfillPreflight } from './http';
 type Schemas = components['schemas'];
 export type Device = Schemas['Device'];
 export type Cook = Schemas['Cook'];
+export type Cut = Schemas['Cut'];
 export type CookChart = Schemas['CookChart'];
 export type StartCookRequest = Schemas['StartCookRequest'];
 export type ClaimDeviceRequest = Schemas['ClaimDeviceRequest'];
@@ -58,6 +59,12 @@ export interface FakeApiOptions {
    * device shows it, `XXXX-XXXX-XXXX`). Unset: it is the user's already.
    */
   claimCode?: string;
+  /**
+   * The Cuts a started cook carries, as the API would have stored them with
+   * their Milestones' states (#358). Unset: the Cuts POST /cooks sent, every
+   * Milestone pending. The web's start form sends no Cuts yet.
+   */
+  cuts?: Cut[];
 }
 
 /**
@@ -227,12 +234,19 @@ export class FakeApi {
       userId: this.options.device.userId,
       deviceId: body.deviceId,
       name: body.name.trim(),
-      meatType: body.meatType.trim(),
       status: 'active',
       startTime: start.toISOString(),
-      ...(body.weight === undefined ? {} : { weight: body.weight }),
-      ...(body.targetTemps === undefined ? {} : { targetTemps: body.targetTemps }),
+      ...(body.smokerTarget === undefined ? {} : { smokerTarget: body.smokerTarget }),
     };
+    const cuts: Cut[] | undefined =
+      this.options.cuts ??
+      body.cuts?.map(cut => ({
+        ...cut,
+        name: cut.name.trim(),
+        meatType: cut.meatType.trim(),
+        milestones: cut.milestones.map(milestone => ({ ...milestone, state: 'pending' })),
+      }));
+    if (cuts !== undefined) cook.cuts = structuredClone(cuts);
     this.cooks.set(cook.id, cook);
     return cook;
   }

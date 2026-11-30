@@ -31,7 +31,7 @@ const OID = 'oid-aaaa-1111';
 const OTHER_OID = 'oid-zzzz-9999';
 const USER_ID = `${TID}:${OID}`;
 const OTHER_USER_ID = `${TID}:${OTHER_OID}`;
-const EMAIL = 'pitmaster@example.com';
+const EMAIL = 'pat@example.com';
 const CREATED_AT = '2026-01-02T03:04:05.000Z';
 /** The repository's injected clock: what a newly created profile's createdAt is. */
 const NOW = '2026-03-04T05:06:07.890Z';
@@ -102,7 +102,7 @@ function setup() {
 function storedUser(overrides: Record<string, unknown> = {}) {
   return {
     id: USER_ID,
-    name: 'Pit Master',
+    name: 'Pat Smith',
     email: EMAIL,
     preferences: JSON.parse(JSON.stringify(DEFAULT_USER_PREFERENCES)),
     createdAt: CREATED_AT,
@@ -121,7 +121,7 @@ function device(overrides: Partial<Device> = {}): Device {
   };
 }
 
-const VALID_PUT = { name: 'Pit Master', email: EMAIL };
+const VALID_PUT = { name: 'Pat Smith', email: EMAIL };
 
 /** Every key, at any depth, that starts with `_`. */
 function underscoreKeys(value: unknown, at = ''): string[] {
@@ -277,7 +277,7 @@ describe('GET /users/me', () => {
     expect(response.status).toBe(200);
     expect(response.jsonBody).toEqual({
       id: USER_ID,
-      name: 'Pit Master',
+      name: 'Pat Smith',
       email: EMAIL,
       preferences: DEFAULT_USER_PREFERENCES,
       createdAt: CREATED_AT,
@@ -314,7 +314,7 @@ describe('GET /users/me', () => {
 
     expect(response.status).toBe(200);
     expect((response.jsonBody as User).id).toBe(USER_ID);
-    expect((response.jsonBody as User).name).toBe('Pit Master');
+    expect((response.jsonBody as User).name).toBe('Pat Smith');
     expect(users.calls).toEqual([{ operation: 'read', id: USER_ID, partitionKey: USER_ID }]);
     expect(logs.join('\n')).not.toContain(OID);
   });
@@ -346,7 +346,7 @@ describe('PUT /users/me', () => {
     const response = await putUserProfileHandler(
       request({
         body: {
-          name: '  Pit Master ',
+          name: '  Pat Smith ',
           email: ` ${EMAIL} `,
           preferences: { temperatureUnit: 'celsius', display: { theme: 'dark' } },
         },
@@ -359,7 +359,7 @@ describe('PUT /users/me', () => {
     const user = response.jsonBody as User;
     expect(user).toEqual({
       id: USER_ID,
-      name: 'Pit Master',
+      name: 'Pat Smith',
       email: EMAIL,
       preferences: {
         ...DEFAULT_USER_PREFERENCES,
@@ -473,7 +473,7 @@ describe('PUT /users/me', () => {
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
       String(READ_CHARGE + QUERY_CHARGE + WRITE_CHARGE)
     );
-    expect(users.stored(USER_ID)!['name']).toBe('Pit Master');
+    expect(users.stored(USER_ID)!['name']).toBe('Pat Smith');
   });
 
   it('retries a create that hits 409 (a concurrent PUT) once as the update path', async () => {
@@ -539,7 +539,7 @@ describe('PUT /users/me', () => {
   describe('validation (400 VALIDATION_ERROR, no Cosmos call)', () => {
     const cases: Array<[string, RequestOptions]> = [
       ['malformed JSON', { rawBody: '{"name":' }],
-      ['a non-object body', { body: ['Pit Master'] }],
+      ['a non-object body', { body: ['Pat Smith'] }],
       ['body id (another user)', { body: { ...VALID_PUT, id: OTHER_USER_ID } }],
       ['body userId (another user)', { body: { ...VALID_PUT, userId: OTHER_USER_ID } }],
       ['body id equal to the caller', { body: { ...VALID_PUT, id: USER_ID } }],
@@ -549,10 +549,10 @@ describe('PUT /users/me', () => {
       ['a non-string name', { body: { ...VALID_PUT, name: 42 } }],
       ['a blank name', { body: { ...VALID_PUT, name: '   ' } }],
       ['a 101-character name', { body: { ...VALID_PUT, name: 'x'.repeat(101) } }],
-      ['a missing email', { body: { name: 'Pit Master' } }],
-      ['an email without @', { body: { ...VALID_PUT, email: 'pitmaster.example.com' } }],
-      ['an email without a dot', { body: { ...VALID_PUT, email: 'pit@master' } }],
-      ['an email with a space', { body: { ...VALID_PUT, email: 'pit master@example.com' } }],
+      ['a missing email', { body: { name: 'Pat Smith' } }],
+      ['an email without @', { body: { ...VALID_PUT, email: 'pat.example.com' } }],
+      ['an email without a dot', { body: { ...VALID_PUT, email: 'pat@example' } }],
+      ['an email with a space', { body: { ...VALID_PUT, email: 'pat smith@example.com' } }],
       [
         'a 255-character email',
         { body: { ...VALID_PUT, email: `${'a'.repeat(243)}@example.com` } },

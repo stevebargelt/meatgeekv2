@@ -14,7 +14,7 @@ export type TestConfig = typeof TEST_CONFIG;
 
 /** The signed-in user the fake Entra issues tokens for. */
 export const TEST_USER = {
-  name: 'Pat Pitmaster',
+  name: 'Pat Owner',
   username: 'pat@e2e.test',
   oid: '22222222-2222-4222-8222-2222222222e2',
 } as const;

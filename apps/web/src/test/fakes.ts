@@ -20,9 +20,9 @@ export const TEST_ACCOUNT = {
   homeAccountId: 'oid.tid',
   environment: 'login.microsoftonline.com',
   tenantId: TEST_CONFIG.tenantId,
-  username: 'pitmaster@example.com',
+  username: 'pat@example.com',
   localAccountId: 'oid',
-  name: 'Pat Pitmaster',
+  name: 'Pat Owner',
 } as AccountInfo;
 
 /** The slice of PublicClientApplication the app calls, as jest mocks. */
@@ -113,7 +113,6 @@ export function makeCook(overrides: Partial<Cook> = {}): Cook {
     userId: 'tid:oid',
     deviceId: BRISKET_BOX.id,
     name: 'Saturday brisket',
-    meatType: 'brisket',
     status: 'active',
     startTime: '2026-11-20T14:00:00.000Z',
     ...overrides,

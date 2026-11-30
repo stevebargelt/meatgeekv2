@@ -15,76 +15,58 @@ struct CookValidationTests {
 
     @Test("a minimal valid input passes")
     func minimal() {
-        #expect(CookValidation.validate(StartCookInput(name: "Ribs", meatType: "pork")).isEmpty)
+        #expect(CookValidation.validate(StartCookInput(name: "Ribs")).isEmpty)
     }
 
-    @Test("every message: required, too long, weight and each target's range, non-numeric")
+    @Test("every message: name required and too long, the Smoker Target's range")
     func messages() {
-        let errors = CookValidation.validate(StartCookInput(
-            name: " ",
-            meatType: String(repeating: "x", count: 101),
-            weight: "1000.5",
-            targets: [.grill: "-1", .probe1: "hot", .probe2: "1000", .probe3: "0", .probe4: "1000.01"]
-        ))
-        #expect(errors == StartCookFieldErrors(
+        #expect(CookValidation.validate(StartCookInput(name: " ", smokerTarget: "-1")) == StartCookFieldErrors(
             name: "Name is required.",
-            meatType: "Meat type must be at most 100 characters.",
-            weight: "Weight must be a number greater than 0 and at most 1000.",
-            targets: [
-                .grill: "Smoker target must be a number from 0 to 1000.",
-                .probe1: "Food 1 target must be a number from 0 to 1000.",
-                .probe4: "Food 4 target must be a number from 0 to 1000.",
-            ]
+            smokerTarget: "Smoker target must be a number from 0 to 1000."
         ))
-        #expect(CookValidation.validate(StartCookInput()) == StartCookFieldErrors(
-            name: "Name is required.", meatType: "Meat type is required."
-        ))
+        #expect(CookValidation.validate(StartCookInput(name: String(repeating: "x", count: 101))).name
+            == "Name must be at most 100 characters.")
     }
 
-    @Test("weight: greater than 0 and at most 1000, and a number", arguments: [
-        ("0", false), ("-1", false), ("0.01", true), ("1000", true), ("1000.001", false),
-        ("abc", false), ("12lb", false), ("inf", false), ("nan", false), (" 4.25 ", true), ("", true),
+    @Test("Smoker Target: 0 to 1000; anything but a finite number is rejected", arguments: [
+        ("0", true), ("1000", true), ("225.5", true), ("-0.1", false), ("1001", false),
+        ("hot", false), ("1,000", false), ("inf", false), ("nan", false), ("  ", true),
     ])
-    func weight(value: String, valid: Bool) {
-        let errors = CookValidation.validate(StartCookInput(name: "a", meatType: "b", weight: value))
-        #expect(errors.weight == (valid ? nil : CookValidation.weightMessage))
+    func smokerTarget(value: String, valid: Bool) {
+        let errors = CookValidation.validate(StartCookInput(name: "a", smokerTarget: value))
+        #expect(errors.smokerTarget == (valid ? nil : CookValidation.smokerTargetMessage))
     }
 
-    @Test("targets: 0 to 1000; anything but a finite number is rejected", arguments: TargetKey.allCases)
-    func target(key: TargetKey) {
-        for (value, valid) in [("0", true), ("1000", true), ("225.5", true), ("-0.1", false), ("1001", false),
-                               ("hot", false), ("1,000", false), ("  ", true)] {
-            let errors = CookValidation.validate(StartCookInput(name: "a", meatType: "b", targets: [key: value]))
-            #expect(errors.targets[key] == (valid ? nil : CookValidation.targetMessage(key)), "\(key) \(value)")
-        }
-    }
-
-    @Test("the labels are TARGET_LABELS")
-    func labels() {
-        #expect(TargetKey.allCases.map(\.label)
-            == ["Smoker target", "Food 1 target", "Food 2 target", "Food 3 target", "Food 4 target"])
-        #expect(TargetKey.allCases.map(\.rawValue) == ["grill", "probe1", "probe2", "probe3", "probe4"])
-    }
-
-    @Test("the body: trimmed text, parsed numbers, blank fields left out")
+    @Test("the body: trimmed name, parsed Smoker Target, no Cuts")
     func request() {
         let body = CookValidation.request(id: Self.id, deviceID: "meatgeek3", input: StartCookInput(
-            name: " Ribs ", meatType: " pork", weight: " 4.25 ", targets: [.probe3: "195", .grill: " "]
+            name: " Ribs ", smokerTarget: " 225 "
         ))
         #expect(body == Components.Schemas.StartCookRequest(
-            id: Self.id, name: "Ribs", deviceId: "meatgeek3", meatType: "pork", weight: 4.25,
-            targetTemps: .init(probe3: 195)
+            id: Self.id, name: "Ribs", deviceId: "meatgeek3", smokerTarget: 225
         ))
     }
 
-    @Test("no targets at all: no targetTemps; no weight: no weight")
+    @Test("a blank Smoker Target is left out")
     func blanks() {
-        let body = CookValidation.request(id: Self.id, deviceID: "d", input: StartCookInput(
-            name: "a", meatType: "b", targets: [.grill: "", .probe1: "  "]
-        ))
-        #expect(body.targetTemps == nil)
-        #expect(body.weight == nil)
+        let body = CookValidation.request(id: Self.id, deviceID: "d", input: StartCookInput(name: "a", smokerTarget: " "))
+        #expect(body.smokerTarget == nil)
+        #expect(body.cuts == nil)
         #expect(body.notes == nil)
+    }
+
+    @Test("a cook's Cuts convert back to CutInputs, Milestones' state left out")
+    func cutInputs() {
+        var cut = CookFixtures.cut(._2, milestones: [(160, .reached, fixedNow), (203, .pending, nil)])
+        cut.milestones[1].smokerTarget = 275
+        #expect(CookValidation.cutInputs([cut]) == [.init(
+            id: "cut-1", name: "Brisket", meatType: "beef", weight: 12, foodPort: ._2,
+            milestones: [
+                .init(id: "cut-1-m1", temperature: 160, action: "pull"),
+                .init(id: "cut-1-m2", temperature: 203, action: "pull", smokerTarget: 275),
+            ]
+        )])
+        #expect(CookValidation.cutInputs(nil) == [])
     }
 }
 
@@ -97,14 +79,12 @@ struct CookTextTests {
         #expect(CookText.elapsed(seconds) == text)
     }
 
-    @Test("status, temperature and weight")
+    @Test("status and temperature")
     func words() {
         #expect(CookText.status(.active) == "Active")
         #expect(CookText.status(.completed) == "Completed")
         #expect(CookText.temperature(225) == "225 °F")
         #expect(CookText.temperature(202.5) == "202.5 °F")
-        #expect(CookText.weight(4.25) == "4.25 lb")
-        #expect(CookText.weight(10) == "10 lb")
     }
 
     @Test("a date and time in the given locale and time zone")
@@ -152,7 +132,20 @@ enum CookFixtures {
     ) -> Cook {
         Cook(
             id: id, userId: "tid:oid", deviceId: device, name: name ?? "Cook \(id)", status: status,
-            startTime: started, endTime: status == .active ? nil : started.addingTimeInterval(3600), meatType: "pork"
+            startTime: started, endTime: status == .active ? nil : started.addingTimeInterval(3600)
+        )
+    }
+
+    /// A Cut on `port` with one Milestone per `(temperature, state, reachedAt)`.
+    static func cut(
+        _ port: Components.Schemas.FoodPort = ._1, id: String = "cut-1",
+        milestones: [(Double, Components.Schemas.MilestoneState, Date?)] = [(203, .pending, nil)]
+    ) -> Components.Schemas.Cut {
+        .init(
+            id: id, name: "Brisket", meatType: "beef", weight: 12, foodPort: port,
+            milestones: milestones.enumerated().map { index, m in
+                .init(id: "\(id)-m\(index + 1)", temperature: m.0, action: "pull", state: m.1, reachedAt: m.2)
+            }
         )
     }
 
@@ -486,7 +479,7 @@ struct StartCookModelTests {
     nonisolated static func created(_ body: Components.Schemas.StartCookRequest) -> Cook {
         Cook(
             id: body.id, userId: "tid:oid", deviceId: body.deviceId, name: body.name, status: .active,
-            startTime: fixedNow, meatType: body.meatType
+            startTime: fixedNow, smokerTarget: body.smokerTarget
         )
     }
 
@@ -500,27 +493,25 @@ struct StartCookModelTests {
     func validation() async {
         let bodies = Recorder<Components.Schemas.StartCookRequest>()
         let (_, _, _, form) = await Self.form(Self.api(bodies: bodies) { .created(.init(body: .json(Self.created($0)))) })
-        form.input = StartCookInput(name: " ", meatType: "pork", weight: "0")
+        form.input = StartCookInput(name: " ", smokerTarget: "1001")
         #expect(await form.submit() == nil)
         #expect(form.fieldErrors == StartCookFieldErrors(
-            name: "Name is required.", weight: "Weight must be a number greater than 0 and at most 1000."
+            name: "Name is required.", smokerTarget: "Smoker target must be a number from 0 to 1000."
         ))
         #expect(bodies.all.isEmpty)
     }
 
-    @Test("201: posts the form with the intent's id, blank targets left out; the lists have the cook", arguments: [201, 200])
+    @Test("201: posts the form with the intent's id and no Cuts; the lists have the cook", arguments: [201, 200])
     func starts(status: Int) async throws {
         let bodies = Recorder<Components.Schemas.StartCookRequest>()
         let (_, devices, cooks, form) = await Self.form(Self.api(bodies: bodies) { body in
             status == 201 ? .created(.init(body: .json(Self.created(body)))) : .ok(.init(body: .json(Self.created(body))))
         })
-        form.input = StartCookInput(name: " Brisket ", meatType: "beef", targets: [.probe1: "203", .grill: ""])
+        form.input = StartCookInput(name: " Brisket ", smokerTarget: "225")
 
         let cook = try #require(await form.submit())
 
-        #expect(bodies.all == [.init(
-            id: Self.id, name: "Brisket", deviceId: "box", meatType: "beef", targetTemps: .init(probe1: 203)
-        )])
+        #expect(bodies.all == [.init(id: Self.id, name: "Brisket", deviceId: "box", smokerTarget: 225)])
         #expect(cook.id == Self.id)
         #expect(form.outcome == nil)
         #expect(cooks.cooks.map(\.id) == [Self.id, "old"])
@@ -538,7 +529,7 @@ struct StartCookModelTests {
             ids.record("made")
             return "id-\(ids.all.count)"
         }
-        form.input = StartCookInput(name: "a", meatType: "b")
+        form.input = StartCookInput(name: "a")
         _ = await form.submit()
         _ = await form.submit()
         let again = StartCookModel(device: DeviceFixtures.box, cooks: cooks) { "id-new" }
@@ -556,7 +547,7 @@ struct StartCookModelTests {
                 activeCookId: "active-1"
             ))))
         })
-        form.input = StartCookInput(name: "a", meatType: "b")
+        form.input = StartCookInput(name: "a")
         #expect(await form.submit() == nil)
         #expect(form.outcome == .alreadyActive(activeCookID: "active-1", problem: APIProblem(
             status: 409, code: "COOK_ALREADY_ACTIVE", message: "Device already has an active cook", requestID: "req-409"
@@ -576,7 +567,7 @@ struct StartCookModelTests {
                 ))))
                 : .ok(.init(body: .json(Self.created(body))))
         })
-        form.input = StartCookInput(name: "a", meatType: "b", weight: "3")
+        form.input = StartCookInput(name: "a", smokerTarget: "225")
         #expect(await form.submit() == nil)
         #expect(form.outcome == .twinFailed(cookID: Self.id, problem: APIProblem(
             status: 503, code: "DEVICE_TWIN_UPDATE_FAILED", message: "Twin update failed", requestID: "req-503"
@@ -600,7 +591,7 @@ struct StartCookModelTests {
         let (_, _, _, form) = await Self.form(Self.api(bodies: bodies) { _ in
             .forbidden(.init(body: .json(F.error(.deviceNotOwned, "Device not owned"))))
         })
-        form.input = StartCookInput(name: "a", meatType: "b")
+        form.input = StartCookInput(name: "a")
         #expect(await form.retry() == nil)
         _ = await form.submit()
         #expect(await form.retry() == nil)
@@ -615,7 +606,7 @@ struct StartCookModelTests {
     ])
     func refused(status: Int, answer: Operations.StartCook.Output) async throws {
         let (_, _, _, form) = await Self.form(Self.api(bodies: Recorder()) { _ in answer })
-        form.input = StartCookInput(name: "a", meatType: "b")
+        form.input = StartCookInput(name: "a")
         #expect(await form.submit() == nil)
         guard case .problem(let problem) = try #require(form.outcome) else {
             Issue.record("expected a problem, got \(String(describing: form.outcome))")
@@ -631,7 +622,7 @@ struct StartCookModelTests {
         var api = Self.api(bodies: Recorder()) { _ in .undocumented(statusCode: 418, .init()) }
         api.startCookHandler = { _ in throw URLError(.notConnectedToInternet) }
         let (_, _, _, form) = await Self.form(api)
-        form.input = StartCookInput(name: "a", meatType: "b")
+        form.input = StartCookInput(name: "a")
         #expect(await form.submit() == nil)
         guard case .problem(let problem) = form.outcome else {
             Issue.record("expected a problem")
@@ -645,7 +636,7 @@ struct StartCookModelTests {
         let (session, _, _, form) = await Self.form(Self.api(bodies: Recorder()) { _ in
             .unauthorized(DeviceFixtures.unauthorized)
         })
-        form.input = StartCookInput(name: "a", meatType: "b")
+        form.input = StartCookInput(name: "a")
         #expect(await form.submit() == nil)
         #expect(session.state == DeviceFixtures.ended)
         #expect(form.outcome == nil)
@@ -661,7 +652,7 @@ struct CookDetailModelTests {
 
     nonisolated static let active = Cook(
         id: "c1", userId: "tid:oid", deviceId: "box", name: "Brisket", status: .active,
-        startTime: before(3_723), meatType: "beef", weight: 12.5, targetTemps: .init(grill: 225, probe2: 203)
+        startTime: before(3_723), smokerTarget: 225, cuts: [F.cut(._2)]
     )
 
     static func api(
@@ -687,15 +678,15 @@ struct CookDetailModelTests {
         return (session, devices, cooks, model)
     }
 
-    @Test("shows the cook: device name, targets present in order, elapsed on the clock")
+    @Test("shows the cook: device name, Smoker Target, elapsed on the clock")
     func fields() async throws {
         let (_, _, _, model) = await Self.detail(Self.api())
         let cook = try #require(model.cook)
         #expect(model.state == .loaded(Self.active))
         #expect(model.isActive)
         #expect(model.deviceName(for: cook) == "Brisket Box")
-        #expect(model.targets(of: cook).map(\.key) == [.grill, .probe2])
-        #expect(model.targets(of: cook).map(\.text) == ["225 °F", "203 °F"])
+        #expect(model.smokerTarget(of: cook) == "225 °F")
+        #expect(model.smokerTarget(of: F.cook("old")) == nil)
         #expect(model.elapsedText(for: cook) == "1:02:03")
     }
 
@@ -817,8 +808,7 @@ struct EditTargetsModelTests {
         get: @escaping @Sendable (String) -> Operations.GetCook.Output = { _ in .ok(.init(body: .json(active))) },
         update: @escaping @Sendable (String, Body) -> Operations.UpdateCookTargets.Output = { _, body in
             var saved = active
-            let t = body.targetTemps
-            saved.targetTemps = .init(grill: t.grill, probe1: t.probe1, probe2: t.probe2, probe3: t.probe3, probe4: t.probe4)
+            saved.smokerTarget = body.smokerTarget
             return .ok(.init(body: .json(saved)))
         }
     ) -> StubAPI {
@@ -831,12 +821,12 @@ struct EditTargetsModelTests {
         return api
     }
 
-    @Test("a running cook offers editing, filled with its targets; an ended cook offers none")
+    @Test("a running cook offers editing, filled with its Smoker Target; an ended cook offers none")
     func offered() async throws {
         let (_, _, _, model) = await CookDetailModelTests.detail(Self.api())
         let edit = try #require(model.editTargets())
         #expect(edit.cookID == "c1")
-        #expect(TargetKey.allCases.map { edit[target: $0] } == ["225", "", "203", "", ""])
+        #expect(edit.smokerTarget == "225")
 
         let ended = { var cook = Self.active; cook.status = .completed; return cook }()
         let (_, _, _, endedModel) = await CookDetailModelTests.detail(Self.api(get: { _ in .ok(.init(body: .json(ended))) }))
@@ -844,58 +834,52 @@ struct EditTargetsModelTests {
         #expect(endedModel.editTargets() == nil)
     }
 
-    @Test("the start form's messages; nothing is sent while a field is wrong")
+    @Test("the start form's message; nothing is sent while the field is wrong")
     func validation() async throws {
         let bodies = Recorder<Body>()
         let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(bodies: bodies))
         let edit = try #require(model.editTargets())
-        edit[target: .grill] = "-1"
-        edit[target: .probe1] = "hot"
-        edit[target: .probe4] = "1000.01"
+        edit.smokerTarget = "hot"
 
         #expect(await edit.save() == nil)
 
-        #expect(edit.fieldErrors == [
-            .grill: "Smoker target must be a number from 0 to 1000.",
-            .probe1: "Food 1 target must be a number from 0 to 1000.",
-            .probe4: "Food 4 target must be a number from 0 to 1000.",
-        ])
-        #expect(edit.fieldErrors == CookValidation.validate(StartCookInput(name: "a", meatType: "b", targets: edit.input)).targets)
+        #expect(edit.fieldError == "Smoker target must be a number from 0 to 1000.")
+        #expect(edit.fieldError == CookValidation.validate(StartCookInput(name: "a", smokerTarget: "hot")).smokerTarget)
         #expect(bodies.all.isEmpty)
     }
 
-    @Test("save sends the whole set, a blank field clearing its target; the cook screen and the lists show the saved cook")
+    @Test("save sends the Smoker Target and the cook's Cuts as they are; the cook screen and the lists show the saved cook")
     func save() async throws {
         let bodies = Recorder<Body>()
         let (_, _, cooks, model) = await CookDetailModelTests.detail(Self.api(bodies: bodies))
         let edit = try #require(model.editTargets())
-        edit[target: .grill] = " "
-        edit[target: .probe2] = "165"
-        edit[target: .probe3] = " 150.5 "
+        edit.smokerTarget = " 250.5 "
 
         let saved = try #require(await edit.save())
 
-        #expect(bodies.all == [Body(targetTemps: .init(probe2: 165, probe3: 150.5))])
-        #expect(saved.targetTemps == .init(probe2: 165, probe3: 150.5))
+        #expect(bodies.all == [Body(smokerTarget: 250.5, cuts: CookValidation.cutInputs(Self.active.cuts))])
+        #expect(bodies.all.first?.cuts.map(\.id) == ["cut-1"])
+        #expect(saved.smokerTarget == 250.5)
         #expect(model.cook == saved)
-        #expect(model.targets(of: saved).map(\.text) == ["165 °F", "150.5 °F"])
+        #expect(model.smokerTarget(of: saved) == "250.5 °F")
         #expect(cooks.cooks.first { $0.id == "c1" } == saved)
-        #expect(edit.fieldErrors.isEmpty)
+        #expect(edit.fieldError == nil)
         #expect(edit.problem == nil)
         #expect(!edit.saving)
     }
 
-    @Test("every field blank clears every target")
-    func clearAll() async throws {
+    @Test("a blank field clears the Smoker Target; a cook with no Cuts sends none")
+    func clear() async throws {
         let bodies = Recorder<Body>()
-        let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(bodies: bodies))
+        let bare = { var cook = Self.active; cook.cuts = nil; return cook }()
+        let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(bodies: bodies, get: { _ in .ok(.init(body: .json(bare))) }))
         let edit = try #require(model.editTargets())
-        edit.input = [:]
+        edit.smokerTarget = " "
 
         _ = try #require(await edit.save())
 
-        #expect(bodies.all == [Body(targetTemps: .init())])
-        #expect(model.cook?.targetTemps == .init())
+        #expect(bodies.all == [Body(cuts: [])])
+        #expect(model.cook?.smokerTarget == nil)
     }
 
     @Test("409 COOK_NOT_ACTIVE: says the cook has ended, and the screen reads the cook again")
@@ -913,7 +897,7 @@ struct EditTargetsModelTests {
         ))
         let edit = try #require(model.editTargets())
         ended.value = true
-        edit[target: .probe1] = "165"
+        edit.smokerTarget = "250"
 
         #expect(await edit.save() == nil)
 
@@ -937,7 +921,7 @@ struct EditTargetsModelTests {
             }
         }))
         let edit = try #require(model.editTargets())
-        edit[target: .probe1] = "165"
+        edit.smokerTarget = "250"
 
         #expect(await edit.save() == nil)
 
@@ -1008,11 +992,12 @@ struct StubCooksTests {
         #expect(devices.activeCook(for: device) == nil)
 
         let form = StartCookModel(device: device, cooks: cooks)
-        form.input = StartCookInput(name: "UI Brisket", meatType: "beef", targets: [.probe1: "203"])
+        form.input = StartCookInput(name: "UI Brisket", smokerTarget: "225")
         let cook = try #require(await form.submit())
         #expect(cook.status == .active)
         #expect(cook.startTime == UITestMode.fixedNow)
-        #expect(cook.targetTemps?.probe1 == 203)
+        #expect(cook.smokerTarget == 225)
+        #expect(cook.cuts == nil)
         #expect(cooks.cooks.first?.id == cook.id)
 
         // A fresh read of the devices' active cooks finds it too.
@@ -1023,7 +1008,7 @@ struct StubCooksTests {
         #expect(await form.submit()?.id == cook.id)
 
         let second = StartCookModel(device: device, cooks: cooks)
-        second.input = StartCookInput(name: "Another", meatType: "pork")
+        second.input = StartCookInput(name: "Another")
         #expect(await second.submit() == nil)
         guard case .alreadyActive(let activeID, _) = second.outcome else {
             Issue.record("expected 409, got \(String(describing: second.outcome))")
@@ -1045,27 +1030,36 @@ struct StubCooksTests {
         #expect(missing.state == .notFound)
     }
 
-    @Test("targets on a running cook are saved and read back; an ended cook is 409")
+    @Test("a Smoker Target on a running cook is saved and read back, its Cuts kept; an ended cook is 409")
     func targets() async throws {
         let (_, devices, cooks) = await Self.signedIn()
         let device = try #require(devices.device(id: StubDevices.connectedID))
         let form = StartCookModel(device: device, cooks: cooks)
-        form.input = StartCookInput(name: "UI Brisket", meatType: "beef", targets: [.grill: "225", .probe1: "165"])
+        form.input = StartCookInput(name: "UI Brisket", smokerTarget: "225")
         let cook = try #require(await form.submit())
+        let cut = Components.Schemas.CutInput(
+            id: "cut-1", name: "Flat", meatType: "brisket", foodPort: ._1,
+            milestones: [.init(id: "m-1", temperature: 203, action: "pull")]
+        )
+        _ = try await cooks.session.perform { api in
+            try await api.updateCookTargets(path: .init(cookId: cook.id), body: .json(.init(smokerTarget: 225, cuts: [cut])))
+        }
         let detail = CookDetailModel(cookID: cook.id, cooks: cooks)
         await detail.start()
 
         let edit = try #require(detail.editTargets())
-        #expect(edit[target: .probe1] == "165")
-        edit[target: .probe1] = "203"
+        #expect(edit.smokerTarget == "225")
+        edit.smokerTarget = "250"
         let saved = try #require(await edit.save())
-        #expect(saved.targetTemps == .init(grill: 225, probe1: 203))
+        #expect(saved.smokerTarget == 250)
+        #expect(CookValidation.cutInputs(saved.cuts) == [cut])
+        #expect(saved.cuts?.first?.milestones.first?.state == .pending)
         await detail.reload()
-        #expect(detail.cook?.targetTemps == .init(grill: 225, probe1: 203))
+        #expect(detail.cook?.smokerTarget == 250)
 
         await detail.stop()
         guard case .conflict = try await cooks.session.perform({ api in
-            try await api.updateCookTargets(path: .init(cookId: cook.id), body: .json(.init(targetTemps: .init(probe1: 1))))
+            try await api.updateCookTargets(path: .init(cookId: cook.id), body: .json(.init(cuts: [])))
         }) else {
             Issue.record("expected 409 on an ended cook")
             return
@@ -1077,7 +1071,7 @@ struct StubCooksTests {
         let (_, _, cooks) = await Self.signedIn()
         let stranger = Device(id: "someone-elses", userId: "x", name: "Not mine", model: "M", isActive: true)
         let form = StartCookModel(device: stranger, cooks: cooks)
-        form.input = StartCookInput(name: "a", meatType: "b")
+        form.input = StartCookInput(name: "a")
         #expect(await form.submit() == nil)
         guard case .problem(let problem) = form.outcome else {
             Issue.record("expected a problem")

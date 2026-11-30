@@ -21,7 +21,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { CookManager } from './cook-manager';
 import { TemperatureCalculator } from './temperature-calculator';
-import type { StartCookRequest, TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type { StartCookRequest } from './per-probe-cook';
 
 type ProbeAdcKey = 'smokerAdc' | 'food1Adc' | 'food2Adc' | 'food3Adc' | 'food4Adc';
 type ProbeTempKey = 'smokerTemp' | 'food1Temp' | 'food2Temp' | 'food3Temp' | 'food4Temp';

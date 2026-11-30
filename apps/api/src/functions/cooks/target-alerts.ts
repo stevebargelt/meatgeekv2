@@ -40,7 +40,9 @@ import { milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
  *
  * PAYLOAD. `interruption-level: time-sensitive`; `thread-id` is the cook id,
  * so one cook's alerts group together; `cookId` at the top level for the app
- * to open that cook. No token, no user id.
+ * to open that cook. A Milestone's alert adds `category` MILESTONE_REACHED and
+ * its `milestoneId`, for the app's Acknowledge action (#357). No token, no
+ * user id.
  *
  * METRIC. `meatgeek.alert.accept_lag_ms`: from the reach (`reachedAt`, the
  * device's clock) to Apple accepting the push. Aim: under 30 s in normal
@@ -115,17 +117,32 @@ export function alertText(input: {
   };
 }
 
-/** The APNs payload of one alert. */
-export function alertPayload(cookId: string, text: AlertText): Record<string, unknown> {
-  return {
-    aps: {
-      alert: { title: text.title, body: text.body },
-      sound: 'default',
-      'interruption-level': 'time-sensitive',
-      'thread-id': cookId,
-    },
-    cookId,
+/**
+ * The notification category of a Milestone's alert: the iPhone app registers
+ * it with an Acknowledge action (#357), which acknowledges `milestoneId`.
+ */
+export const MILESTONE_ALERT_CATEGORY = 'MILESTONE_REACHED';
+
+/**
+ * The APNs payload of one alert. A Milestone's (`milestoneId` given) also
+ * carries {@link MILESTONE_ALERT_CATEGORY} and, at the top level, its
+ * `milestoneId`, so the app's Acknowledge action knows what to acknowledge.
+ */
+export function alertPayload(
+  cookId: string,
+  text: AlertText,
+  milestoneId?: string
+): { aps: Record<string, unknown>; [key: string]: unknown } {
+  const aps: Record<string, unknown> = {
+    alert: { title: text.title, body: text.body },
+    sound: 'default',
+    'interruption-level': 'time-sensitive',
+    'thread-id': cookId,
   };
+  if (milestoneId === undefined) {
+    return { aps, cookId };
+  }
+  return { aps: { ...aps, category: MILESTONE_ALERT_CATEGORY }, cookId, milestoneId };
 }
 
 /** A due alert: the smoker's reach, or a Milestone's, not yet alerted. */
@@ -255,7 +272,7 @@ export async function sendAlerts(
       reachedAt: alert.reachedAt,
       now: deps.now(),
     });
-    const payload = alertPayload(cook.id, text);
+    const payload = alertPayload(cook.id, text, alert.kind === 'milestone' ? alert.milestoneId : undefined);
     let final = true;
     for (const token of tokens) {
       if (dead.has(token.id)) {

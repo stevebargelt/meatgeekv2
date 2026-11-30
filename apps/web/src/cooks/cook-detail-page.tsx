@@ -6,11 +6,12 @@ import { problemFromError, problemFromResponse, type ApiProblem } from '../api/p
 import { ProblemMessage, ProblemText } from '../api/problem-message';
 import type { TemperatureMessage } from '../live/hub';
 import { LivePanel } from '../live/live-panel';
+import { formatTemperature } from '../live/format';
 import { MAX_PUSHED_ROWS } from './chart-series';
 import { CookChart } from './cook-chart';
+import { CookCuts } from './cook-cuts';
 import { formatDateTime, formatElapsed, useNow } from './time';
 import { deviceLabel, useDevices } from './use-devices';
-import { TARGET_KEYS, TARGET_LABELS } from './validation';
 
 type DetailState =
   | { status: 'loading' }
@@ -105,7 +106,6 @@ function CookDetail({
   const devices = useDevices();
   const active = cook.status === 'active';
   const now = useNow(active);
-  const targets = TARGET_KEYS.filter(key => cook.targetTemps?.[key] !== undefined);
   const unit =
     devices?.find(device => device.id === cook.deviceId)?.configuration?.temperatureUnit ??
     'fahrenheit';
@@ -126,7 +126,6 @@ function CookDetail({
       <h1>{cook.name}</h1>
       <dl className="cook-fields">
         <Field label="Status">{cook.status}</Field>
-        <Field label="Meat type">{cook.meatType}</Field>
         <Field label="Device">{deviceLabel(cook.deviceId, devices)}</Field>
         <Field label="Started">{formatDateTime(cook.startTime)}</Field>
         {cook.endTime ? (
@@ -136,22 +135,15 @@ function CookDetail({
             <Field label="Elapsed">{formatElapsed(now - new Date(cook.startTime).getTime())}</Field>
           )
         )}
-        <Field label="Weight">{cook.weight !== undefined ? `${cook.weight} lb` : undefined}</Field>
-        <Field label="Targets">
-          {targets.length > 0 ? (
-            <ul className="plain">
-              {targets.map(key => (
-                <li key={key}>
-                  {TARGET_LABELS[key]}: {cook.targetTemps?.[key]} °F
-                </li>
-              ))}
-            </ul>
-          ) : undefined}
+        <Field label="Smoker target">
+          {cook.smokerTarget !== undefined ? formatTemperature(cook.smokerTarget, unit) : undefined}
         </Field>
         <Field label="Notes">{cook.notes}</Field>
       </dl>
 
       {active && <StopCook cook={cook} onStopped={onStopped} />}
+
+      <CookCuts cuts={cook.cuts} unit={unit} />
 
       {active && (
         <LivePanel

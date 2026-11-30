@@ -35,7 +35,7 @@ apps/ios/
 │   ├── Release.xcconfig
 │   ├── Dev.xcconfig          # Sign-in and API settings, see Sign-in below
 │   ├── MeatGeek-Info.plist   # Info.plist keys build settings cannot generate
-│   ├── MeatGeek.entitlements # Push Notifications and Time Sensitive Notifications, see Alerts
+│   ├── MeatGeek.entitlements # Push Notifications and Time Sensitive Notifications, see Notifications
 │   └── Signing.local.xcconfig.example
 ├── MeatGeek/                 # App target: a thin SwiftUI shell
 ├── MeatGeekWidgets/          # Widget extension: holds the lock-screen activity
@@ -64,7 +64,7 @@ apps/ios/
   (the account menu's name), the devices models (see [Devices](#devices)),
   the cooks models (see [Cooks](#cooks)), `LivePanelModel` (see
   [Live temperatures](#live-temperatures)), `CookChartModel` (see
-  [Cook chart](#cook-chart)) and `NotificationsModel` (see [Alerts](#alerts)).
+  [Cook chart](#cook-chart)) and `NotificationsModel` (see [Notifications](#notifications)).
   `CookActivityTracker`, which the cooks model owns, keeps the lock-screen
   activities (see [Lock-screen activity](#lock-screen-activity)).
 - **Adding a file needs no project edit.** `MeatGeek/`, `MeatGeekUITests/`,
@@ -348,7 +348,7 @@ needs a keychain-sharing entitlement. The app sets MSAL's
 application-identifier group (`<team id>.com.meatgeek.ios`) without any
 entitlement, so **a device build needs no keychain entitlement**: only signing
 with your team (below). Its only entitlements are the two push capabilities
-(see [Alerts](#alerts)). Add the Keychain Sharing capability only if another
+(see [Notifications](#notifications)). Add the Keychain Sharing capability only if another
 app should share the sign-in.
 
 The simulator needs no team either: Xcode signs every simulator build "to
@@ -363,7 +363,7 @@ Launched with the environment variable `MEATGEEK_UI_TEST=1`, the app uses
 implementation of the generated `APIProtocol`, instead of MSAL and the real
 client, whatever the client id in the config (`AppComposition` checks UI test
 mode before it reads the config). Sign-in always succeeds, and
-`GET /users/me` returns "Pat Pitmaster".
+`GET /users/me` returns "Pat Owner".
 `MEATGEEK_UI_TEST_NOT_CONFIGURED=1` starts on the not-configured screen.
 
 The device routes are served by `StubDevices`, an actor holding one launch's
@@ -406,11 +406,11 @@ The cook routes are served by `StubCooks`, an actor over the same devices:
   the instant of its last reading).
 
 The push-token routes are served by `StubPushTokens`, one launch's phones in
-memory. Notifications run on `StubNotifications` (see [Alerts](#alerts)):
+memory. Notifications run on `StubNotifications` (see [Notifications](#notifications)):
 `MEATGEEK_UI_TEST_NOTIFICATIONS=granted` or `denied` sets the permission
 (otherwise it is not asked yet, and the prompt is answered Allow), and
 `MEATGEEK_UI_TEST_TAPPED_ALERT=<cook id>` launches as if from a tap on that
-cook's alert.
+cook's notification.
 
 `StubAPI` has one handler per operation, `<operationId>Handler`; an unset one
 throws `StubAPI.NotStubbed`. To give a new screen data in UI test mode, set
@@ -467,8 +467,11 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   filters."
 - **Start** (`StartCookModel`): from a device's detail screen ("Start cook"),
   its row's leading swipe or its context menu, hidden while the device has an
-  active cook. A sheet with name, meat type, weight and the five targets,
-  checked as the web checks them (`CookValidation`: `validateStartCook` and
+  active cook. A sheet with name, an optional Smoker target and the Cuts
+  (#357: "Add cut" puts one on the first free Food Port; each has a name,
+  meat, optional weight, its Food Port and Milestones: temperature, action
+  and an optional Smoker Target applied on acknowledge; `CutDraft`,
+  `CutValidation`), checked as the web checks them (`CookValidation`: `validateStartCook` and
   `toStartCookRequest`, blank fields left out). The cook id is made once per
   form and sent on every submit and retry: the API's idempotency key. On 201
   or 200 the sheet closes and the cook's detail opens. A 409
@@ -476,9 +479,22 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   button that opens it; a 503 `DEVICE_TWIN_UPDATE_FAILED` says the cook was
   saved but the device was not told, with Retry (same id and body) and Open
   the cook. Other refusals keep the API's message.
-- **Detail** (`CookDetailModel`): status, meat type, device, start, end (or the
-  elapsed time while active, `H:MM:SS` on the injected clock), weight, the
-  targets the cook has, notes; "This cook was not found" on a 404. **Stop
+- **Detail** (`CookDetailModel`): status, device, start, end (or the
+  elapsed time while active, `H:MM:SS` on the injected clock), the Smoker
+  Target, notes, then the Cuts in Food Port order with each Milestone's state
+  (#357). A reached Milestone on a running cook has **Acknowledge**:
+  `POST /cooks/{id}/milestones/{milestoneId}/acknowledge`
+  (`MilestoneAcknowledgement`), and the answered cook (its Smoker Target
+  applied) replaces the shown one. The Milestone's alert offers the same
+  Acknowledge as a notification action: the server sends Milestone alerts
+  with category `MILESTONE_REACHED` and their `milestoneId`, and
+  `SystemNotifications` registers that category's action and hands it to
+  `NotificationsModel.acknowledge(_:)`. The action does not open the app, so
+  iOS may launch it in the background, with no screen to restore the
+  session: `acknowledge(_:)` restores it first
+  (`SessionModel.restoreIfNotStarted()`), and iOS is told the action is
+  handled only once the API has answered. A refusal, or no session, posts a
+  "Not acknowledged" notification saying why; tapping it opens the cook. "This cook was not found" on a 404. **Stop
   cook** asks first (`confirmationDialog`, "Yes, stop cook"), then
   `POST /cooks/{id}/stop`; the stopped cook replaces the shown one. A 503
   says the device was not told and offers Retry. An active cook shows its
@@ -532,28 +548,25 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   the panel every second (`TimelineView`), so the age advances without a new
   message. `cook_stopped` for this cook stops the connection and shows the cook
   as ended, here and in the lists.
-- **Targets and reached marks** (#239): a channel with a target and a reading
-  shows "Target 203 °F" under its reading, in the device's unit, converted
-  and rounded as readings are. A probe the server reports in the cook's
-  `targetsReached` shows "✓ Reached 3:42 PM", the local time it was reached;
-  the smoker never shows a mark. A channel with no target or no reading shows
-  only its reading. The app runs no target rule: after each pushed reading
+- **Smoker Target** (#239, #362): with a reading, the smoker shows "Target
+  225 °F" under it, in the device's unit, converted and rounded as readings
+  are. The probes show no target and no reached mark on the live panel: a
+  Cook's Food Port targets are its Cuts' Milestones, listed below it (#357). The app runs no target rule: after each pushed reading
   `CookDetailModel` reads `GET /cooks/{cookId}` again and hands the cook to
-  the panel (`cookChanged(_:)`), so a mark appears and clears with no
-  refresh. The server records the rule from the same readings on its own
-  consumer, so a mark can show one reading late. One re-read is in flight at a
-  time; readings during it cost one more. A failed re-read changes nothing,
-  and one answered after the cook was shown again (stopped, reloaded) is
-  dropped.
-- **Changing targets** (#240): a running cook's screen has "Edit targets",
-  a sheet with the smoker and the four probes filled from the cook, checked
-  with the start form's messages (`EditTargetsModel`,
-  `CookValidation.validateTargets`). Save sends the whole set to
-  `PUT /cooks/{cookId}/targets`; a blank field clears its target. The saved
-  cook replaces the shown one at once, live panel included. A second phone
-  with the cook open sees the change on its next re-read, which the next
-  pushed reading starts. 409 `COOK_NOT_ACTIVE` says the cook has ended and
-  reads it again. An ended cook offers no editing.
+  the panel (`cookChanged(_:)`), so a changed Smoker Target shows with no
+  refresh. One re-read is in flight at a time; readings during it cost one
+  more. A failed re-read changes nothing, and one answered after the cook
+  was shown again (stopped, reloaded) is dropped.
+- **Changing targets** (#240, #357): a running cook's screen has "Edit targets",
+  a sheet with the Smoker target and the Cuts filled from the cook, checked
+  as the start form checks them (`EditTargetsModel`). Cuts and Milestones can
+  be added, edited and removed, and a Cut moved to another Food Port; the
+  server makes a Milestone pending again when its temperature or its Cut's
+  port changes. Save sends it all to `PUT /cooks/{cookId}/targets`; a blank
+  Smoker target clears it. The saved cook replaces the shown one at once, live panel
+  included. A second phone with the cook open sees the change on its next
+  re-read, which the next pushed reading starts. 409 `COOK_NOT_ACTIVE` says
+  the cook has ended and reads it again. An ended cook offers no editing.
 - **Foreground and background**: the panel is connected only while the cook
   screen shows and the scene is active. Leaving `.active` stops the
   connection; coming back negotiates again, starts a new one and backfills.
@@ -574,13 +587,11 @@ use: Drop connection (every hub closes; the retry wait then lasts until)
 Reconnect now, Advance clock 3 min (the reading goes stale), and Send
 cook_stopped (stops the cook as another client would).
 `testStartCookListOpenStop` drives push → drop → "Reconnecting…" → reconnect →
-a new reading → stale, and sees the probe 1 target set on the start form
-beside its reading, then changes it to 165 °F with Edit targets and sees the
-new target on the live panel; `testCookStoppedEndsTheLiveCook` drives
+a new reading → stale, and sees the Smoker target set on the start form
+(230 °F) beside the smoker's reading, then changes it to 250 °F with Edit
+targets and sees the new target on the live panel; `testCookStoppedEndsTheLiveCook` drives
 `cook_stopped`. `StubCooks` serves `PUT /cooks/{cookId}/targets` as the API
-does (409 on an ended cook, a changed target loses its reached mark).
-The stub runs no target rule, so no reached mark shows in UI test mode; the
-marks are unit tested.
+does (409 on an ended cook). The stub runs no target rule.
 
 ## Lock-screen activity
 
@@ -706,18 +717,18 @@ start, with the last temperatures; its banner, "Still cooking: <name>",
 makes no sound. The steps and the reasons are in
 [data flow, §7](../../docs/architecture/data-flow.md#7-lock-screen-kept-current-250).
 
-What the pitmaster sees when a restart fails: a phone the fresh activity did
+What the Owner sees when a restart fails: a phone the fresh activity did
 not reach (a dropped push, no push-to-start token yet, Live Activities off)
 keeps the ended one, with the last temperatures and **Open MeatGeek to
 resume**. Opening the app starts a new one: `CookActivityTracker` starts an
 activity for each running cook that has none running here, and an ended one
 does not count. On a phone that did restart, the replaced activity also stays
-below the fresh one until iOS clears it (up to 4 hours). Alerts never go
+below the fresh one until iOS clears it (up to 4 hours). Notifications never go
 through the activity, so a failed restart costs none.
 
 ### Checking the lock screen on a real iPhone
 
-Needs everything [Checking alerts on a real iPhone](#checking-alerts-on-a-real-iphone)
+Needs everything [Checking notifications on a real iPhone](#checking-notifications-on-a-real-iphone)
 needs, its steps 1 to 3 done (the app built from Xcode, signed in,
 notifications allowed), and Live Activities on (Settings → MeatGeek → Live
 Activities). Open the app once after signing in, so it registers its
@@ -738,7 +749,7 @@ apply publishes `LIVE_ACTIVITY_RESTART_AFTER_MINUTES` on the Function App).
    "as of".
 3. **A target being reached.** On the web, set the probe's target at or below
    its reading. Within about 30 seconds the probe shows `✓` and the time, and
-   the Time Sensitive alert arrives with it.
+   the Time Sensitive Milestone notification arrives with it.
 4. **One restart** (with the interval shortened above). 10 minutes after the
    cook started, a banner "Still cooking: <name>" shows with no sound, and a
    fresh activity for the same cook appears, its elapsed time still counted
@@ -783,25 +794,25 @@ never prints) with a generated key and a recording sender. The `ios` CI job
 does not run it yet; `test-repeat` runs it on a pull request that changes
 the script or its tests (suite `ios-live-activity-push`).
 
-## Alerts
+## Notifications
 
 When a channel of a running cook reaches its target, the API sends a Time
-Sensitive alert to every phone the cook's owner has registered (#244, see
+Sensitive notification to every phone the cook's owner has registered (#244, see
 [the path to Apple](../../docs/infrastructure/apns-key-vault.md#the-path-to-apple)).
-The app asks for permission, registers the phone and presents the alerts
+The app asks for permission, registers the phone and presents the notifications
 (#245).
 
 - **Capabilities**: `Config/MeatGeek.entitlements` (the `MeatGeek` target's
   `CODE_SIGN_ENTITLEMENTS`) has `aps-environment` = `development` (Push
   Notifications, the APNs sandbox the dev API sends to) and
   `com.apple.developer.usernotifications.time-sensitive` (Time Sensitive
-  Notifications, so an alert breaks through Focus). A simulator build is
+  Notifications, so a notification breaks through Focus). A simulator build is
   signed to run locally with these, with no team, as before. A device build
   needs a team in the paid Apple Developer Program; automatic signing adds
   both capabilities to the `com.meatgeek.ios` App ID.
 - **Port** (`NotificationsPort`, MeatGeekKit): the permission as it is, the
   permission request, asking APNs for the device token and the tokens iOS
-  hands back, and the cook id of a tapped alert. The app's is
+  hands back, and the cook id of a tapped notification. The app's is
   `SystemNotifications` (`MeatGeek/SystemNotifications.swift`), a thin
   adapter over `UNUserNotificationCenter` and `UIApplication`, with the
   `AppDelegate` that receives the token. UI test mode's is
@@ -825,9 +836,8 @@ The app asks for permission, registers the phone and presents the alerts
   tried again on the next foreground or cook screen. The app knows a phone at
   the API by its id, the SHA-256 of the token's hex
   (`NotificationsModel.tokenID`), as the API does. No token is logged.
-- **Declined**: a running cook's screen says "Alerts are off. Turn on
-  notifications for MeatGeek in Settings to be alerted when a target is
-  reached." with **Open Settings**, which opens the app's page in Settings.
+- **Declined**: a running cook's screen says "Notifications are off. Turn them on
+  for MeatGeek in Settings to be told when a target is reached." with **Open Settings**, which opens the app's page in Settings.
   The live panel works as before.
 - **Sign-out**: `SessionModel.signOut()` first runs `beforeSignOut`, where the
   model deletes this phone's tokens (the current one and the last one it
@@ -839,12 +849,12 @@ The app asks for permission, registers the phone and presents the alerts
   Instead, after the deletes (whatever they answered), the model calls
   `unregisterForRemoteNotifications()` through the port, as Apple advises at
   log-out: Apple then answers the old token `410 Unregistered`, and the API
-  deletes it at the next alert. The signed-out phone gets none of that
-  account's alerts. The next sign-in asks APNs for a token and registers
+  deletes it at the next notification. The signed-out phone gets none of that
+  account's notifications. The next sign-in asks APNs for a token and registers
   again. If another account signs in on the phone and registers the same
   token, the API moves the token to that account (#278).
 - **Presenting**: `SystemNotifications` is the notification center's
-  delegate from launch, so an alert that arrives while the app is open shows
+  delegate from launch, so a notification that arrives while the app is open shows
   its banner and plays its sound on any screen, the cook's own included
   (`[.banner, .list, .sound]`).
 - **Tapping**: the payload's top-level `cookId` (`AlertPayload`) opens that
@@ -856,7 +866,7 @@ The app asks for permission, registers the phone and presents the alerts
 
 **Tests.** `NotificationsTests.swift` (MeatGeekKitTests) drives the model on
 `FakeNotifications` and `StubAPI`: not asking at sign-in, asking once on a
-running cook's screen and not on an ended one, declined and the alerts-off
+running cook's screen and not on an ended one, declined and the notifications-off
 state, permission turned on in Settings, registering, the same token not
 registered twice, a changed token, a failed registration retried, a 401,
 a token from before sign-in, the token id, sign-out (with and without a
@@ -867,7 +877,7 @@ sign-in), a token sent on every launch, a tap, the payload, and UI test mode's s
 shows delivery or the real adapter: the simulator on a GitHub-hosted runner
 never gets a device token. That is checked on a real iPhone, below.
 
-### Checking alerts on a real iPhone
+### Checking notifications on a real iPhone
 
 Needs: an iPhone on iOS 18 or later with a cable or on the same network as
 the Mac; the Mac with Xcode 26; the Apple Developer Program team; the owner's
@@ -891,29 +901,29 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
    now shows **Time Sensitive Notifications**; leave it on.
 4. **Close the app**: swipe it away in the app switcher, and lock the phone.
 5. **Start a cook on the web** (<https://meatgeekv2-web.vercel.app>) on the
-   same device, with a probe target (or the smoker's) at or below that
-   channel's current reading. Within about 30 seconds (two readings, 5 s
-   apart, then Apple) the lock screen shows "Food 1 reached 203 °F" (or
-   "Smoker reached 225 °F"), with the cook's name, and the phone sounds.
+   same device, with a Smoker target at or below the smoker's current
+   reading (the web sets no Food Port target until #358). Within about 30
+   seconds (two readings, 5 s apart, then Apple) the lock screen shows
+   "Smoker reached 225 °F", with the cook's name, and the phone sounds.
 6. **Repeat with a Focus on.** Stop that cook on the web. Turn on a Focus
    (Do Not Disturb) that does not allow MeatGeek but keeps Time Sensitive
    notifications allowed (the Focus default), lock the phone, and start
-   another cook on the web with a target at or below the reading. The alert
+   another cook on the web with a target at or below the reading. The notification
    still shows and sounds, marked Time Sensitive.
-7. **Tap the alert.** With the app closed, tap the alert from step 6 on the
+7. **Tap the notification.** With the app closed, tap the notification from step 6 on the
    lock screen: after Face ID the app opens on that cook's live screen. Do it
    once more from the background: open the app, go to the home screen, stop
    the cook and start another on the web with a target at or below the
-   reading, and tap its alert: the app opens on the new cook.
-8. **Open app.** On a running cook's screen, Edit targets: change a probe's
-   target to another value at or below its reading, Save, and go straight
+   reading, and tap its notification: the app opens on the new cook.
+8. **Open app.** On a running cook's screen, Edit targets: change the
+   Smoker target to another value at or below the smoker's reading, Save, and go straight
    back to the Cooks list. Within about 10 seconds the banner shows and the
-   sound plays. Do it again and stay on the cook's screen: the alert shows
+   sound plays. Do it again and stay on the cook's screen: the notification shows
    there too.
 9. **Sign out** from the account menu, lock the phone, and start a cook on the
-   web with a target at or below the reading: no alert arrives on this phone.
+   web with a target at or below the reading: no notification arrives on this phone.
 
-If no alert arrives: check Settings → MeatGeek → Notifications is on, that
+If no notification arrives: check Settings → MeatGeek → Notifications is on, that
 the cook's target is at or below the reading on two readings in a row, the
 cook's reached marks in the app (the server records them whether or not
 Apple accepted the push), and the Function App's logs for the APNs answer.

@@ -182,7 +182,6 @@ function CookList({
       <thead>
         <tr>
           <th scope="col">Name</th>
-          <th scope="col">Meat type</th>
           <th scope="col">Device</th>
           <th scope="col">Started</th>
           <th scope="col">Ended</th>
@@ -195,7 +194,6 @@ function CookList({
             <td>
               <Link to={`/cooks/${encodeURIComponent(cook.id)}`}>{cook.name}</Link>
             </td>
-            <td>{cook.meatType ?? <span className="muted">—</span>}</td>
             <td>{deviceLabel(cook.deviceId, devices)}</td>
             <td>{formatDateTime(cook.startTime)}</td>
             <td>
