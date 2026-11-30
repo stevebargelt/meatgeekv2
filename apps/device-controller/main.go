@@ -156,14 +156,14 @@ func main() {
                 s.CurrentTime = time.Now()
             })
 
-            left := formatTemp(RTDs[1].title, RTDs[1].temp)
-            right := formatTemp(RTDs[2].title, RTDs[2].temp)
+            left := formatCell(RTDs[1].title, RTDs[1].temp)
+            right := formatCell(RTDs[2].title, RTDs[2].temp)
             line := justifyWithSpaces(left, right, 20)
             fmt.Println(line)
             SetPosition(*lcd, 1, 0)
             fmt.Fprint(lcd, line)
-            left = formatTemp(RTDs[3].title, RTDs[3].temp)
-            right = formatTemp(RTDs[4].title, RTDs[4].temp)
+            left = formatCell(RTDs[3].title, RTDs[3].temp)
+            right = formatCell(RTDs[4].title, RTDs[4].temp)
             line = justifyWithSpaces(left, right, 20)
             fmt.Println(line)
             SetPosition(*lcd, 2, 0)
@@ -252,4 +252,9 @@ func justifyWithSpaces(string1, string2 string, maxChars int) (string) {
 // temperature otherwise, including one at or below 0 °F.
 func formatTemp(title string, temp float64) (string) {
     return rtd.Format(title, temp)
+}
+
+// formatCell is one Food Port cell of a shared LCD row ("Food1 225", "Food3 ---").
+func formatCell(title string, temp float64) (string) {
+    return rtd.FormatCell(title, temp)
 }

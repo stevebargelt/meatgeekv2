@@ -113,3 +113,14 @@ func Format(title string, tempF float64) string {
 	}
 	return fmt.Sprintf("%s %.0f F", title, math.Round(tempF))
 }
+
+// FormatCell is the shorter text for one of the two Food Port cells sharing
+// a 20-character LCD row: "Food1 225", or "Food1 ---" with no reading. It
+// drops the unit (the Smoker row carries " F") so the widest cell, "Food1 800"
+// or "Food1 -40", is 9 characters and two cells always keep a gap between them.
+func FormatCell(title string, tempF float64) string {
+	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {
+		return fmt.Sprintf("%s ---", title)
+	}
+	return fmt.Sprintf("%s %.0f", title, math.Round(tempF))
+}
