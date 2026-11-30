@@ -1,20 +1,10 @@
 import Foundation
 public import MeatGeekAPI
 
-/// The target temperatures a cook can start with: the smoker and four probes.
-/// Mirrors `TARGET_KEYS` and `TARGET_LABELS` in apps/web/src/cooks/validation.ts.
+/// The keys of a lock-screen activity's targets (`TargetTemperatures`): the
+/// smoker and four probes.
 public enum TargetKey: String, CaseIterable, Sendable, Hashable {
     case grill, probe1, probe2, probe3, probe4
-
-    public var label: String {
-        switch self {
-        case .grill: "Smoker target"
-        case .probe1: "Food 1 target"
-        case .probe2: "Food 2 target"
-        case .probe3: "Food 3 target"
-        case .probe4: "Food 4 target"
-        }
-    }
 
     /// This key's value in a cook's targets.
     public func value(in temps: Components.Schemas.TargetTemperatures?) -> Double? {
@@ -29,38 +19,26 @@ public enum TargetKey: String, CaseIterable, Sendable, Hashable {
     }
 }
 
-/// What the start form holds: every field as typed.
+/// What the start form holds: every field as typed. A cook starts with a
+/// name and, optionally, a Smoker Target; its Cuts are added later (#357).
 public struct StartCookInput: Equatable, Sendable {
     public var name: String
-    public var meatType: String
-    public var weight: String
-    public var targets: [TargetKey: String]
+    public var smokerTarget: String
 
-    public init(name: String = "", meatType: String = "", weight: String = "", targets: [TargetKey: String] = [:]) {
+    public init(name: String = "", smokerTarget: String = "") {
         self.name = name
-        self.meatType = meatType
-        self.weight = weight
-        self.targets = targets
-    }
-
-    public subscript(target key: TargetKey) -> String {
-        get { targets[key] ?? "" }
-        set { targets[key] = newValue }
+        self.smokerTarget = smokerTarget
     }
 }
 
 /// The start form's per-field messages; nil where the field is fine.
 public struct StartCookFieldErrors: Equatable, Sendable {
     public var name: String?
-    public var meatType: String?
-    public var weight: String?
-    public var targets: [TargetKey: String]
+    public var smokerTarget: String?
 
-    public init(name: String? = nil, meatType: String? = nil, weight: String? = nil, targets: [TargetKey: String] = [:]) {
+    public init(name: String? = nil, smokerTarget: String? = nil) {
         self.name = name
-        self.meatType = meatType
-        self.weight = weight
-        self.targets = targets
+        self.smokerTarget = smokerTarget
     }
 
     public var isEmpty: Bool { self == StartCookFieldErrors() }
@@ -68,15 +46,9 @@ public struct StartCookFieldErrors: Equatable, Sendable {
 
 /// Client-side checks that mirror the API's `StartCookRequest`
 /// (libs/api-specs/spec/components/schemas/cook.yaml). The server stays
-/// authoritative; these only save a round trip. Mirrors `validateStartCook`
-/// and `toStartCookRequest` in apps/web/src/cooks/validation.ts, messages
-/// included.
+/// authoritative; these only save a round trip.
 public enum CookValidation {
-    public static let weightMessage = "Weight must be a number greater than 0 and at most 1000."
-
-    public static func targetMessage(_ key: TargetKey) -> String {
-        "\(key.label) must be a number from 0 to 1000."
-    }
+    public static let smokerTargetMessage = "Smoker target must be a number from 0 to 1000."
 
     /// A field's number: nil when blank, `.invalid` when it is not a finite
     /// number (JavaScript's `Number(trimmed)` and `isFinite`).
@@ -94,63 +66,60 @@ public enum CookValidation {
     }
 
     public static func validate(_ input: StartCookInput) -> StartCookFieldErrors {
-        var errors = StartCookFieldErrors(
+        StartCookFieldErrors(
             name: DeviceValidation.label("Name", input.name),
-            meatType: DeviceValidation.label("Meat type", input.meatType)
+            smokerTarget: validateSmokerTarget(input.smokerTarget)
         )
-        switch parse(input.weight) {
-        case .blank: break
-        case .invalid: errors.weight = weightMessage
-        case .number(let weight): if weight <= 0 || weight > 1000 { errors.weight = weightMessage }
-        }
-        errors.targets = validateTargets(input.targets)
-        return errors
     }
 
-    /// Each target's message, keyed by the targets that break the rule: a
-    /// blank one is no target, anything else must be a number from 0 to
-    /// 1000. The start form and a running cook's target editing share it.
-    public static func validateTargets(_ targets: [TargetKey: String]) -> [TargetKey: String] {
-        var errors: [TargetKey: String] = [:]
-        for key in TargetKey.allCases {
-            switch parse(targets[key] ?? "") {
-            case .blank: break
-            case .invalid: errors[key] = targetMessage(key)
-            case .number(let target): if target < 0 || target > 1000 { errors[key] = targetMessage(key) }
-            }
+    /// The Smoker Target's message, nil when it is fine: blank is no
+    /// target, anything else must be a number from 0 to 1000. The start
+    /// form and a running cook's target editing share it.
+    public static func validateSmokerTarget(_ value: String) -> String? {
+        switch parse(value) {
+        case .blank: nil
+        case .invalid: smokerTargetMessage
+        case .number(let target): target < 0 || target > 1000 ? smokerTargetMessage : nil
         }
-        return errors
     }
 
-    /// The targets typed, blank ones left out; empty when every one is blank.
-    public static func targetTemps(_ targets: [TargetKey: String]) -> Components.Schemas.StartCookTargetTemperatures {
-        var temps = Components.Schemas.StartCookTargetTemperatures()
-        for key in TargetKey.allCases {
-            guard case .number(let target) = parse(targets[key] ?? "") else { continue }
-            switch key {
-            case .grill: temps.grill = target
-            case .probe1: temps.probe1 = target
-            case .probe2: temps.probe2 = target
-            case .probe3: temps.probe3 = target
-            case .probe4: temps.probe4 = target
-            }
-        }
-        return temps
+    /// The Smoker Target typed; nil when blank.
+    public static func smokerTarget(_ value: String) -> Double? {
+        if case .number(let target) = parse(value) { return target }
+        return nil
     }
 
     /// The `POST /cooks` body for a valid input. `id` is the start intent's
-    /// idempotency key; blank optional fields are left out.
+    /// idempotency key; a blank Smoker Target is left out, and no Cuts are
+    /// sent.
     public static func request(id: String, deviceID: String, input: StartCookInput) -> Components.Schemas.StartCookRequest {
-        var body = Components.Schemas.StartCookRequest(
+        Components.Schemas.StartCookRequest(
             id: id,
             name: DeviceValidation.trimmed(input.name),
             deviceId: deviceID,
-            meatType: DeviceValidation.trimmed(input.meatType)
+            smokerTarget: smokerTarget(input.smokerTarget)
         )
-        if case .number(let weight) = parse(input.weight) { body.weight = weight }
-        let temps = targetTemps(input.targets)
-        if temps != Components.Schemas.StartCookTargetTemperatures() { body.targetTemps = temps }
-        return body
+    }
+
+    /// A cook's Cuts as `CutInput`s, for a save that keeps them as they are.
+    public static func cutInputs(_ cuts: [Components.Schemas.Cut]?) -> [Components.Schemas.CutInput] {
+        (cuts ?? []).map { cut in
+            Components.Schemas.CutInput(
+                id: cut.id,
+                name: cut.name,
+                meatType: cut.meatType,
+                weight: cut.weight,
+                foodPort: cut.foodPort,
+                milestones: cut.milestones.map { milestone in
+                    Components.Schemas.MilestoneInput(
+                        id: milestone.id,
+                        temperature: milestone.temperature,
+                        action: milestone.action,
+                        smokerTarget: milestone.smokerTarget
+                    )
+                }
+            )
+        }
     }
 }
 
@@ -179,11 +148,6 @@ public enum CookText {
     /// "<n> °F", without a trailing ".0".
     public static func temperature(_ value: Double) -> String {
         "\(number(value)) °F"
-    }
-
-    /// "<n> lb", without a trailing ".0".
-    public static func weight(_ value: Double) -> String {
-        "\(number(value)) lb"
     }
 
     /// A number as JavaScript prints it: 225, 4.25.

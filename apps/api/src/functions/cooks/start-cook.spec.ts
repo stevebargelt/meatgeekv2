@@ -5,10 +5,10 @@ import { HttpRequest, InvocationContext } from '@azure/functions';
 // modules are pulled in via require() AFTER valid env is arranged, because the
 // cooks repository → shared adapter runs a fail-loud config guard at module
 // load that throws without env (exactly as the adapter/repository specs do).
-import type { Cook, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import type { Cook, CutRequest, StartCookRequest } from '@meatgeekv2/api-interfaces';
 import type { StartCookDeps } from './start-cook';
 import type { SignalROutputMessage } from '../signalr/envelope';
-import type { StartCookResult } from '../../shared/cosmos/cooks-repository';
+import { toCook, type StartCookResult } from '../../shared/cosmos/cooks-repository';
 import type { PrincipalResult } from '../../shared/auth/principal';
 import type { DeviceOwnership } from '../../shared/cosmos/devices-repository';
 
@@ -48,7 +48,7 @@ beforeAll(() => {
 });
 
 function mockRequest(
-  body: Partial<StartCookRequest>,
+  body: Partial<StartCookRequest> | Record<string, unknown>,
   requestIdHeader?: string,
   extraHeaders: Record<string, string> = {}
 ): HttpRequest {
@@ -118,7 +118,8 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
     startCook: async (cook: Cook): Promise<StartCookResult> => {
       const existing = stored.get(cook.id);
       if (existing) {
-        return { outcome: 'replayed', cook: { ...existing }, requestCharge: 2 };
+        // As CooksRepository.startCook: the stored cook, projected by toCook.
+        return { outcome: 'replayed', cook: toCook(existing), requestCharge: 2 };
       }
       const holder = deviceHolder.get(cook.deviceId);
       if (holder) {
@@ -221,8 +222,18 @@ const validBody: StartCookRequest = {
   id: COOK_ID,
   name: 'Weekend Brisket',
   deviceId: 'meatgeek3',
-  meatType: 'brisket',
 };
+
+const CUTS: CutRequest[] = [
+  {
+    id: 'cut-1',
+    name: 'Brisket',
+    meatType: 'brisket',
+    weight: 12,
+    foodPort: 1 as const,
+    milestones: [{ id: 'wrap', temperature: 165, action: 'Wrap', smokerTarget: 250 }],
+  },
+];
 
 describe('startCookHandler', () => {
   it('writes exactly one cook partitioned on the authenticated principal, then emits', async () => {
@@ -541,10 +552,9 @@ describe('startCookHandler', () => {
   });
 
   it.each([
-    ['name', { id: COOK_ID, deviceId: 'meatgeek3', meatType: 'brisket' }],
-    ['deviceId', { id: COOK_ID, name: 'x', meatType: 'brisket' }],
-    ['meatType', { id: COOK_ID, name: 'x', deviceId: 'meatgeek3' }],
-    ['id', { name: 'x', deviceId: 'meatgeek3', meatType: 'brisket' }],
+    ['name', { id: COOK_ID, deviceId: 'meatgeek3' }],
+    ['deviceId', { id: COOK_ID, name: 'x' }],
+    ['id', { name: 'x', deviceId: 'meatgeek3' }],
   ])(
     'returns 400 with no write and no SignalR message when %s is missing',
     async (_field, body) => {
@@ -564,7 +574,7 @@ describe('startCookHandler', () => {
     const { deps, writes } = authedDeps();
 
     const res = await startCookHandler(
-      mockRequest({ id: COOK_ID, name: '   ', deviceId: 'meatgeek3', meatType: 'brisket' }),
+      mockRequest({ id: COOK_ID, name: '   ', deviceId: 'meatgeek3' }),
       ctx,
       deps
     );
@@ -584,7 +594,6 @@ describe('startCookHandler', () => {
         id: COOK_ID,
         name: '  Weekend Brisket  ',
         deviceId: 'meatgeek3',
-        meatType: 'brisket',
       }),
       ctx,
       deps
@@ -637,12 +646,17 @@ describe('startCookHandler', () => {
     it('a retry with the same body in a different key order is still a replay', async () => {
       const repo = fakeRepository();
       const { deps } = authedDeps(repo);
-      const body = { ...validBody, targetTemps: { grill: 225, probe1: 203 } };
+      const body = { ...validBody, smokerTarget: 225, cuts: CUTS };
       await startCookHandler(mockRequest(body), mockContext().ctx, deps);
 
       const retry = mockContext();
       const res = await startCookHandler(
-        mockRequest({ ...body, targetTemps: { probe1: 203, grill: 225 } }),
+        mockRequest({
+          notes: undefined,
+          cuts: CUTS.map(({ milestones, foodPort, ...cut }) => ({ foodPort, milestones, ...cut })),
+          ...validBody,
+          smokerTarget: 225,
+        }),
         retry.ctx,
         deps
       );
@@ -669,9 +683,8 @@ describe('startCookHandler', () => {
     it.each([
       ['name', { name: 'Different Brisket' }],
       ['deviceId', { deviceId: 'meatgeek4' }],
-      ['meatType', { meatType: 'pork' }],
-      ['weight', { weight: 9 }],
-      ['targetTemps', { targetTemps: { grill: 250 } }],
+      ['smokerTarget', { smokerTarget: 250 }],
+      ['cuts', { cuts: CUTS }],
       ['notes', { notes: 'changed' }],
     ])(
       'the same id with a different %s returns 422 COOK_ID_REUSED with no write and no emit',
@@ -828,7 +841,7 @@ describe('startCookHandler', () => {
     it('invalid body: 400 before any ownership read', async () => {
       const ownership = fakeOwnership();
       const res = await startCookHandler(
-        mockRequest({ ...validBody, meatType: undefined }),
+        mockRequest({ ...validBody, name: undefined }),
         mockContext().ctx,
         authedDeps(fakeRepository(), ownership).deps
       );
@@ -1260,27 +1273,36 @@ describe('startCookHandler', () => {
       ['deviceId missing', { deviceId: undefined }, /^deviceId /],
       ['deviceId empty', { deviceId: '' }, /^deviceId /],
       ['deviceId not a string', { deviceId: 7 }, /^deviceId /],
-      ['meatType missing', { meatType: undefined }, /^meatType /],
-      ['meatType blank', { meatType: ' \t ' }, /^meatType /],
-      ['meatType of 101 characters', { meatType: 'm'.repeat(101) }, /^meatType /],
       ['id missing', { id: undefined }, /^id /],
       ['id not a UUID', { id: 'cook-123' }, /^id /],
-      ['weight a string', { weight: '12' }, /^weight /],
-      ['weight zero', { weight: 0 }, /^weight /],
-      ['weight negative', { weight: -1 }, /^weight /],
-      ['weight over 1000', { weight: 1000.5 }, /^weight /],
-      ['weight null', { weight: null }, /^weight /],
-      ['targetTemps not an object', { targetTemps: 250 }, /^targetTemps /],
-      ['targetTemps an array', { targetTemps: [250] }, /^targetTemps /],
-      ['targetTemps null', { targetTemps: null }, /^targetTemps /],
+      ['smokerTarget a string', { smokerTarget: '250' }, /^smokerTarget /],
+      ['smokerTarget below 0', { smokerTarget: -1 }, /^smokerTarget /],
+      ['smokerTarget over 1000', { smokerTarget: 1001 }, /^smokerTarget /],
+      ['smokerTarget null', { smokerTarget: null }, /^smokerTarget /],
+      ['targetTemps (gone since #362)', { targetTemps: { grill: 250 } }, /^targetTemps /],
+      ['meatType (now on each Cut)', { meatType: 'brisket' }, /^meatType /],
+      ['cuts not a list', { cuts: {} }, /^cuts /],
+      ['cuts with an unknown Cut field', { cuts: [{ ...CUTS[0], colour: 'red' }] }, /^cuts: colour /],
       [
-        'targetTemps with an unknown probe',
-        { targetTemps: { probe5: 200 } },
-        /^targetTemps\.probe5 /,
+        'cuts with a Cut on Food Port 5',
+        { cuts: [{ ...CUTS[0], foodPort: 5 }] },
+        /^cuts: A Cut Food Port/,
       ],
-      ['targetTemps.grill a string', { targetTemps: { grill: '250' } }, /^targetTemps\.grill /],
-      ['targetTemps.probe1 below 0', { targetTemps: { probe1: -1 } }, /^targetTemps\.probe1 /],
-      ['targetTemps.probe4 over 1000', { targetTemps: { probe4: 1001 } }, /^targetTemps\.probe4 /],
+      [
+        'cuts with two Cuts on one Food Port',
+        { cuts: [CUTS[0], { ...CUTS[0], id: 'cut-2', milestones: [] }] },
+        /^cuts: Food Port 1 has more than one Cut/,
+      ],
+      [
+        'cuts with a Milestone without an action',
+        { cuts: [{ ...CUTS[0], milestones: [{ id: 'm', temperature: 165, action: ' ' }] }] },
+        /^cuts: Each Milestone needs an action/,
+      ],
+      [
+        'cuts with a Cut weight over 1000',
+        { cuts: [{ ...CUTS[0], weight: 1000.5 }] },
+        /^cuts: a Cut weight/,
+      ],
       ['notes not a string', { notes: ['a'] }, /^notes /],
       ['notes of 2001 characters', { notes: 'x'.repeat(2001) }, /^notes /],
     ];
@@ -1297,15 +1319,14 @@ describe('startCookHandler', () => {
       );
     });
 
-    it('accepts every field at its bounds and stores name and meatType trimmed', async () => {
+    it('accepts every field at its bounds and stores the names trimmed and the Cuts pending', async () => {
       const { ctx } = mockContext();
       const { deps, writes } = authedDeps();
       const body = {
         ...validBody,
         name: ` ${'n'.repeat(100)} `,
-        meatType: ' pork shoulder ',
-        weight: 1000,
-        targetTemps: { grill: 0, probe1: 1000, probe2: 203.5, probe3: 165, probe4: 145 },
+        smokerTarget: 1000,
+        cuts: [{ ...CUTS[0], name: ' Flat ', meatType: ' pork shoulder ', weight: 1000 }],
         notes: 'x'.repeat(2000),
       };
 
@@ -1318,17 +1339,25 @@ describe('startCookHandler', () => {
       expect(res.status).toBe(201);
       expect(writes[0]).toMatchObject({
         name: 'n'.repeat(100),
-        meatType: 'pork shoulder',
-        weight: 1000,
-        targetTemps: body.targetTemps,
+        targetTemps: { grill: 1000 },
+        cuts: [
+          {
+            ...CUTS[0],
+            name: 'Flat',
+            meatType: 'pork shoulder',
+            weight: 1000,
+            milestones: [{ ...CUTS[0].milestones[0], state: 'pending' }],
+          },
+        ],
         notes: body.notes,
       });
+
     });
 
-    it('accepts an empty notes string and an empty targetTemps object', async () => {
+    it('accepts an empty notes string and an empty cuts list', async () => {
       const { deps } = authedDeps();
       const res = await startCookHandler(
-        rawRequest(async () => ({ ...validBody, notes: '', targetTemps: {} })),
+        rawRequest(async () => ({ ...validBody, notes: '', cuts: [] })),
         mockContext().ctx,
         deps
       );
@@ -1343,14 +1372,12 @@ describe('startCookHandler', () => {
           id: COOK_ID,
           name: 'Acceptance run-1',
           deviceId: 'acceptance-cook-run-1',
-          meatType: 'acceptance',
           notes: 'Synthetic cook written by the live acceptance suite.',
         },
         {
           id: COOK_ID,
           name: 'Acceptance x',
           deviceId: 'acceptance-unowned-x',
-          meatType: 'acceptance',
         },
       ];
       for (const body of bodies) {

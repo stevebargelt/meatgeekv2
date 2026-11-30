@@ -20,6 +20,7 @@ import { stopCookHandler } from './functions/cooks/stop-cook';
 import { ACTIVITY_RESTART_SCHEDULE } from './functions/cooks/cook-activity-restart';
 import { restartCookActivitiesHandler } from './functions/cooks/restart-cook-activities';
 import { updateCookTargetsHandler } from './functions/cooks/update-cook-targets';
+import { acknowledgeMilestoneHandler } from './functions/cooks/acknowledge-milestone';
 import { negotiateHandler } from './functions/signalr/negotiate';
 import { signalROutput } from './functions/signalr/envelope';
 import {
@@ -108,6 +109,15 @@ app.http('updateCookTargets', {
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/targets',
   handler: updateCookTargetsHandler,
+});
+
+// #294: the Owner acknowledges a reached Milestone; one carrying a Smoker
+// Target applies it. No SignalR output, as for updateCookTargets.
+app.http('acknowledgeMilestone', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'cooks/{cookId}/milestones/{milestoneId}/acknowledge',
+  handler: acknowledgeMilestoneHandler,
 });
 
 // SignalR client negotiate endpoint.

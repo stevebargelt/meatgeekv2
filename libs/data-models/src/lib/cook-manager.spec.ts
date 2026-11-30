@@ -8,11 +8,8 @@ import {
 } from '@jest/globals';
 import { CookManager } from './cook-manager';
 import { COOK_STATUS, MEAT_TYPES } from '@meatgeekv2/utils';
-import type {
-  Cook,
-  StartCookRequest,
-  TemperatureReading,
-} from '@meatgeekv2/api-interfaces';
+import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type { Cook, StartCookRequest } from './per-probe-cook';
 
 const FAKE_NOW_ISO = '2026-01-01T00:00:00.000Z';
 

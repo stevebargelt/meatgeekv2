@@ -6,6 +6,7 @@
 #   - cook-chart GET        : apps/api/src/functions/cooks/get-cook-chart.ts
 #   - cook-stop POST        : apps/api/src/functions/cooks/stop-cook.ts
 #   - cook-targets PUT      : apps/api/src/functions/cooks/update-cook-targets.ts
+#   - milestone-acknowledge POST : apps/api/src/functions/cooks/acknowledge-milestone.ts
 #
 # Identity comes only from the Easy Auth principal (X-MS-CLIENT-PRINCIPAL).
 # Cooks live in the caller's own partition of the cooks container.
@@ -516,21 +517,22 @@ cook-stop:
 cook-targets:
   put:
     operationId: updateCookTargets
-    summary: Set, change and clear a running cook's targets
+    summary: Set, change and clear a running cook's Cuts, Milestones and Smoker Target
     description: |
-      Replaces the targets of the caller's running cook `{cookId}` with the
-      body's `targetTemps` (#240) and returns the cook directly (NOT wrapped
-      in ApiResponse). Mirrors apps/api/src/functions/cooks/update-cook-targets.ts:
-        - The limits are those of POST /cooks: the smoker and probes 1 to 4
-          only, each from 0 to 1000 degrees F. A channel left out of
-          `targetTemps` is cleared; `{}` clears every target. The last save
-          wins.
-        - A channel whose target changes to a different value, is added or is
-          cleared re-arms: it leaves `targetsReached`, and a reading counted
-          towards the old target no longer counts. A new target that is
-          already met is reached under the ordinary rule, on the next two
-          readings. A channel saved with the target it has keeps its state;
-          a save that changes no target writes nothing.
+      Replaces the Cuts, Milestones and Smoker Target of the caller's
+      running cook `{cookId}` with the body's `cuts` and `smokerTarget` (#240,
+      #294) and returns the cook directly (NOT wrapped in ApiResponse).
+      Mirrors apps/api/src/functions/cooks/update-cook-targets.ts:
+        - The rules are those of POST /cooks. A Cut or Milestone left out of
+          `cuts` is removed, `[]` removes every Cut, and a `smokerTarget` left
+          out is cleared. The last save wins.
+        - Editing a Milestone's temperature, or moving its Cut to another
+          Food Port, makes it pending again, and a Reading counted before the
+          edit no longer counts. A Milestone the Cut has already passed is
+          reached on the next two Readings. Editing only the action label or
+          a Milestone's Smoker Target keeps its state; a save that changes
+          nothing writes nothing. A new Smoker Target re-arms the smoker's
+          reach.
         - The cook is point-read in the caller's partition: absent there
           (never started, or another user's) is 404 NOT_FOUND. A cook that is
           not `active` is 409 COOK_NOT_ACTIVE. Its device must be registered
@@ -556,7 +558,7 @@ cook-targets:
             $ref: '../components/schemas/cook.yaml#/UpdateCookTargetsRequest'
     responses:
       '200':
-        description: The cook with its new targets and reached state.
+        description: The cook with its new Cuts, Milestones and Smoker Target.
         headers:
           X-Request-ID:
             $ref: '../components/headers.yaml#/X-Request-ID'
@@ -568,9 +570,9 @@ cook-targets:
               $ref: '../components/schemas/cook.yaml#/Cook'
       '400':
         description: |
-          VALIDATION_ERROR: the body is not a JSON object, lacks
-          `targetTemps`, has another field, or a target breaks its rule;
-          `message` names the field. Or `{cookId}` is blank. No Cosmos call is
+          VALIDATION_ERROR: the body is not a JSON object, lacks `cuts`, has
+          another field, or a Cut, Milestone or the Smoker Target breaks its
+          rule; `message` names it. Or `{cookId}` is blank. No Cosmos call is
           made, so there is no x-meatgeek-request-charge.
         headers:
           X-Request-ID:
@@ -596,8 +598,97 @@ cook-targets:
               $ref: '../components/schemas/common.yaml#/ErrorResponse'
       '409':
         description: |
-          COOK_NOT_ACTIVE. The cook is not running (it has ended, or was
-          stopped while the save was made). Nothing was written.
+          COOK_NOT_ACTIVE. The cook is not running (it has ended, or was stopped
+          while the request was made). Nothing was written.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '500':
+        $ref: '#/shared/cook-server-error'
+
+milestone-acknowledge:
+  post:
+    operationId: acknowledgeMilestone
+    summary: Acknowledge a reached Milestone
+    description: |
+      The Owner acknowledges Milestone `{milestoneId}` of their running cook
+      `{cookId}` (#294) and gets the cook back directly (NOT wrapped in
+      ApiResponse). Mirrors apps/api/src/functions/cooks/acknowledge-milestone.ts:
+        - A reached Milestone becomes `acknowledged` with `acknowledgedAt`
+          (server clock). When it carries a `smokerTarget`, that becomes the
+          cook's `smokerTarget`.
+        - Acknowledging a Milestone that is already acknowledged, or still
+          pending, changes nothing and returns the cook (200), so a retried
+          notification action is safe.
+        - The request has no body. The cook is point-read in the caller's
+          partition: absent there is 404 NOT_FOUND, and so is a Milestone
+          the cook does not have. A cook that is not `active` is 409
+          COOK_NOT_ACTIVE. Its device must be registered to the caller, else
+          403 DEVICE_NOT_OWNED. None of these write.
+        - The write is conditional on the version read, so it never undoes a
+          concurrent stop (409) or the reached rule's own write.
+    tags: [cooks]
+    parameters:
+      - name: cookId
+        in: path
+        required: true
+        description: Id of the cook. An id that is only whitespace is 400.
+        schema:
+          type: string
+      - name: milestoneId
+        in: path
+        required: true
+        description: Id of the Milestone. An id that is only whitespace is 400.
+        schema:
+          type: string
+    responses:
+      '200':
+        description: The cook, with the Milestone acknowledged (or unchanged, when it was pending or already acknowledged).
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/cook.yaml#/Cook'
+      '400':
+        description: |
+          VALIDATION_ERROR: `{cookId}` or `{milestoneId}` is blank. No Cosmos
+          call is made.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthenticated'
+      '403':
+        $ref: '#/shared/device-not-owned'
+      '404':
+        description: NOT_FOUND. No cook with this id in the caller's partition, or no such Milestone on it.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '409':
+        description: |
+          COOK_NOT_ACTIVE. The cook is not running (it has ended, or was stopped
+          while the request was made). Nothing was written.
         headers:
           X-Request-ID:
             $ref: '../components/headers.yaml#/X-Request-ID'
@@ -611,7 +702,8 @@ cook-targets:
         $ref: '#/shared/cook-server-error'
 
 # Pieces the operations above share. Not path items: openapi.yaml references
-# only cooks-collection, cook-item, cook-chart, cook-stop and cook-targets.
+# only cooks-collection, cook-item, cook-chart, cook-stop, cook-targets and
+# milestone-acknowledge.
 shared:
   device-not-owned:
     description: |

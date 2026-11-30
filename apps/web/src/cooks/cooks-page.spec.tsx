@@ -17,7 +17,6 @@ const ACTIVE = makeCook({ id: 'c3', name: 'Saturday brisket', startTime: '2026-1
 const DONE = makeCook({
   id: 'c2',
   name: 'Pork butt',
-  meatType: 'pork',
   deviceId: OFFSET.id,
   status: 'completed',
   startTime: '2026-11-18T10:00:00Z',
@@ -26,7 +25,6 @@ const DONE = makeCook({
 const UNKNOWN_DEVICE = makeCook({
   id: 'c1',
   name: 'Old cook',
-  meatType: undefined,
   deviceId: 'gone-device',
   status: 'completed',
   startTime: '2026-11-01T10:00:00Z',
@@ -82,7 +80,6 @@ describe('cooks list', () => {
         .map(c => c.textContent);
     expect(cells(rows[0])).toEqual([
       'Saturday brisket',
-      'brisket',
       'Brisket Box',
       formatDateTime(ACTIVE.startTime),
       'active',
@@ -90,16 +87,14 @@ describe('cooks list', () => {
     ]);
     expect(cells(rows[1])).toEqual([
       'Pork butt',
-      'pork',
       'Offset',
       formatDateTime(DONE.startTime),
       formatDateTime(DONE.endTime as string),
       'completed',
     ]);
-    // An unknown device shows its id; a cook without meatType shows a dash.
+    // An unknown device shows its id.
     expect(cells(rows[2])).toEqual([
       'Old cook',
-      '—',
       'gone-device',
       formatDateTime(UNKNOWN_DEVICE.startTime),
       formatDateTime(UNKNOWN_DEVICE.endTime as string),

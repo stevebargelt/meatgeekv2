@@ -13,7 +13,7 @@ import { CookManager } from './cook-manager';
 import { DataValidator } from './validation';
 import { TemperatureCalculator } from './temperature-calculator';
 import { MEAT_TYPES, VALIDATION, resolveMeatType } from '@meatgeekv2/utils';
-import type { StartCookRequest } from '@meatgeekv2/api-interfaces';
+import type { StartCookRequest } from './per-probe-cook';
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 const UUIDV4_COOK_ID = /^cook-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

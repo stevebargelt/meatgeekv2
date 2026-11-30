@@ -105,8 +105,7 @@ CookActivityContentState:
 CookActivityTargetsReached:
   type: object
   description: |
-    The probes that have reached their current target (the cook's
-    `targetsReached`), each with the time it was reached, ISO-8601 UTC. The
+    The probes whose Cut has a reached, unacknowledged Milestone (#355), each with the time it was reached, ISO-8601 UTC. The
     smoker is not here: the activity never shows it with a reached mark.
   additionalProperties: false
   properties:

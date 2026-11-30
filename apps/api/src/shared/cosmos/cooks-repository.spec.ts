@@ -43,7 +43,6 @@ function sampleCook(overrides: Partial<Cook> = {}): Cook {
     name: 'Weekend Brisket',
     status: 'active',
     startTime: '2026-08-24T06:00:00Z',
-    meatType: 'brisket',
     ...overrides,
   };
 }
@@ -853,10 +852,17 @@ describe('MG-59 cooks repository', () => {
       const full: Cook = {
         ...sampleCook(),
         endTime: '2026-08-24T18:00:00Z',
-        weight: 14,
-        targetTemps: { grill: 250, probe1: 203 },
-        targetsReached: { grill: { reachedAt: '2026-08-24T07:10:05Z' } },
-        maxTemps: { grill: 270 },
+        smokerTarget: 250,
+        cuts: [
+          {
+            id: 'cut-1',
+            name: 'Brisket',
+            meatType: 'brisket',
+            weight: 14,
+            foodPort: 1,
+            milestones: [{ id: 'pull', temperature: 203, action: 'Pull', state: 'pending' }],
+          },
+        ],
         notes: 'wrapped at 165',
         photos: ['p1.jpg'],
         rating: 5,
@@ -864,6 +870,31 @@ describe('MG-59 cooks repository', () => {
       const stored = { ...storedCook(), ...full } as Cook;
 
       expect(mod.toCook(stored)).toEqual(full);
+      // #362: the stored smoker target and reach, and the pre-Cuts fields, stay inside.
+      const legacy = {
+        ...storedCook(),
+        targetTemps: { grill: 240, probe1: 203 },
+        targetsReached: { grill: { reachedAt: '2026-08-24T07:10:05Z' } },
+        meatType: 'brisket',
+        weight: 14,
+        maxTemps: { grill: 270 },
+      } as unknown as Cook;
+      // Its probe target is returned as the bridge's Cut (#355), never as targetTemps.
+      expect(mod.toCook(legacy)).toEqual({
+        ...sampleCook(),
+        smokerTarget: 240,
+        cuts: [
+          {
+            id: 'food-port-1',
+            name: 'Food 1',
+            meatType: 'brisket',
+            foodPort: 1,
+            milestones: [
+              { id: 'probe1', temperature: 203, action: 'Target reached', state: 'pending' },
+            ],
+          },
+        ],
+      });
       // Absent optional fields stay absent — no undefined keys are introduced.
       expect(Object.keys(mod.toCook(sampleCook()))).toEqual(Object.keys(sampleCook()));
     });

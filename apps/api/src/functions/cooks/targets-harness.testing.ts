@@ -4,7 +4,7 @@ import type { Meter } from '@opentelemetry/api';
 
 import { ApnsClient } from '../../shared/apns/apns-client';
 import type { ApnsRequest, ApnsResponse, ApnsTransport } from '../../shared/apns/apns-transport';
-import { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { CooksRepository, type StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { FakeCooksContainer } from '../../shared/cosmos/fake-cooks-container.testing';
 import { FakeDevicesContainer } from '../../shared/cosmos/fake-devices-container.testing';
 import { PushTokensRepository } from '../../shared/cosmos/push-tokens-repository';
@@ -251,12 +251,23 @@ export class Harness {
     return context;
   }
 
-  async cook(): Promise<Cook> {
+  /** The cook as returned. */
+  async returnedCook(): Promise<Cook> {
     const { cook } = await this.repository.getCook(OWNER, COOK);
     if (!cook) {
       throw new Error('cook missing');
     }
     return cook;
+  }
+
+  /** The cook as returned, with the stored reach marks (`targetsReached`,
+   *  stored and no longer returned since #362) so specs can read them. */
+  async cook(): Promise<Cook & Pick<StoredCookDocument, 'targetsReached'>> {
+    const cook = await this.returnedCook();
+    const stored = this.container.peek(OWNER, COOK) as unknown as StoredCookDocument;
+    return stored.targetsReached === undefined
+      ? cook
+      : { ...cook, targetsReached: stored.targetsReached };
   }
 }
 

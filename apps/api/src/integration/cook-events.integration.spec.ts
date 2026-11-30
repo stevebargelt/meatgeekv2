@@ -130,7 +130,6 @@ const VALID_START = {
   id: '6f1c2b8e-3d4a-4f6b-9c7d-0e1f2a3b4c5d',
   name: 'Weekend Brisket',
   deviceId: 'meatgeek3',
-  meatType: 'brisket',
 };
 
 // ---------------------------------------------------------------------------
@@ -212,7 +211,6 @@ function persistedActiveCook(): Cook {
     name: 'Weekend Brisket',
     status: 'active',
     startTime: '2026-08-24T06:00:00Z',
-    meatType: 'brisket',
   };
 }
 
@@ -310,7 +308,7 @@ describe('POST /cooks (startCook) — cook_started producer', () => {
     // payload is a full active Cook echoing the request.
     expect(env.payload.status).toBe('active');
     expect(env.payload.name).toBe(VALID_START.name);
-    expect(env.payload.meatType).toBe(VALID_START.meatType);
+    expect(env.payload).not.toHaveProperty('meatType');
     expect(env.payload.deviceId).toBe(VALID_START.deviceId);
 
     // 201 contract preserved; response id matches the emitted cook.
@@ -325,9 +323,8 @@ describe('POST /cooks (startCook) — cook_started producer', () => {
   });
 
   it.each([
-    ['name', { deviceId: 'meatgeek3', meatType: 'brisket' }],
-    ['deviceId', { name: 'x', meatType: 'brisket' }],
-    ['meatType', { name: 'x', deviceId: 'meatgeek3' }],
+    ['name', { deviceId: 'meatgeek3' }],
+    ['deviceId', { name: 'x' }],
   ])(
     'returns 400 and emits NO message when %s is missing (authenticated)',
     async (_field, body) => {
@@ -526,7 +523,6 @@ describe('cook envelope wire shape', () => {
       name: 'Test Cook',
       status: 'active',
       startTime: '2026-08-24T06:00:00.000Z',
-      meatType: 'brisket',
     };
 
     const started = JSON.parse(JSON.stringify(buildCookEnvelope(COOK_STARTED, cook, 'corr-abc')));

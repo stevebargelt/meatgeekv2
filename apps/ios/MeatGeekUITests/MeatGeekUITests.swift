@@ -46,7 +46,6 @@ final class MeatGeekUITests: XCTestCase {
         static let liveBadge = "live.badge"
         static func liveChannel(_ channel: String) -> String { "live.channel.\(channel)" }
         static func liveTarget(_ channel: String) -> String { "live.target.\(channel)" }
-        static func liveReached(_ channel: String) -> String { "live.reached.\(channel)" }
         static let liveTestMenu = "live.test.menu"
         static let liveTestDrop = "live.test.drop"
         static let liveTestReconnect = "live.test.reconnect"
@@ -54,7 +53,6 @@ final class MeatGeekUITests: XCTestCase {
         static let liveTestCookStopped = "live.test.cookStopped"
         static let confirmStop = "stop.confirm"
         static let startName = "startCook.name"
-        static let startMeatType = "startCook.meatType"
         static func startTarget(_ key: String) -> String { "startCook.target.\(key)" }
         static let startSubmit = "startCook.submit"
     }
@@ -348,12 +346,9 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(name, "the start cook form")
         name.tap()
         name.typeText("UI Test Brisket")
-        let meatType = app.textFields[ID.startMeatType]
-        meatType.tap()
-        meatType.typeText("beef")
-        let food1 = app.textFields[ID.startTarget("probe1")]
-        food1.tap()
-        food1.typeText("203")
+        let smokerTarget = app.textFields[ID.startTarget("grill")]
+        smokerTarget.tap()
+        smokerTarget.typeText("230")
         screenshot(app, "2-start-cook-form")
         app.buttons[ID.startSubmit].tap()
 
@@ -371,13 +366,12 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts[ID.liveChannel("food1")].label, "Food 1, 150 °F")
         XCTAssertEqual(app.staticTexts[ID.liveChannel("food2")].label, "Food 2, —")
         XCTAssertEqual(app.staticTexts[ID.liveChannel("food4")].label, "Food 4, —")
-        // The probe 1 target set on the form, beside its reading; no other
-        // channel has one, and nothing has reached its target.
-        let food1Target = app.staticTexts[ID.liveTarget("food1")]
-        waitUntilExists(food1Target, "probe 1's target on the live screen")
-        XCTAssertEqual(food1Target.label, "Food 1, Target 203 °F")
-        XCTAssertFalse(app.staticTexts[ID.liveTarget("smoker")].exists)
-        XCTAssertFalse(app.staticTexts[ID.liveReached("food1")].exists)
+        // The Smoker Target set on the form, beside the smoker's reading;
+        // no probe has one.
+        let liveSmokerTarget = app.staticTexts[ID.liveTarget("smoker")]
+        waitUntilExists(liveSmokerTarget, "the Smoker Target on the live screen")
+        XCTAssertEqual(liveSmokerTarget.label, "Smoker, Target 230 °F")
+        XCTAssertFalse(app.staticTexts[ID.liveTarget("food1")].exists)
         waitUntilLabel(badge, "Live", "the live badge")
         screenshot(app, "4-live-panel-live")
 
@@ -462,21 +456,21 @@ final class MeatGeekUITests: XCTestCase {
             app, "value == 'Smoker, Food 1; 1 point; latest Smoker 228 °F, Food 1 153 °F'", "this screen's pushed point"
         )
 
-        // Change probe 1's target on the running cook: the live screen shows
-        // the new one once the sheet closes, with no refresh.
+        // Change the Smoker Target on the running cook: the live screen
+        // shows the new one once the sheet closes, with no refresh.
         scrollUntilExists(app, app.buttons[ID.cookDetailEditTargets], "Edit targets")
         app.buttons[ID.cookDetailEditTargets].tap()
-        let editFood1 = app.textFields[ID.editTarget("probe1")]
-        waitUntilExists(editFood1, "the edit targets form")
-        XCTAssertEqual(editFood1.value as? String, "203")
-        // The cursor at the end of "203", then the new value over it.
-        editFood1.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        editFood1.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "165")
+        let editSmoker = app.textFields[ID.editTarget("grill")]
+        waitUntilExists(editSmoker, "the edit targets form")
+        XCTAssertEqual(editSmoker.value as? String, "230")
+        // The cursor at the end of "230", then the new value over it.
+        editSmoker.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        editSmoker.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "250")
         screenshot(app, "10-edit-targets")
         app.buttons[ID.editTargetsSave].tap()
-        let changedTarget = app.staticTexts[ID.liveTarget("food1")]
-        scrollDownUntilExists(app, changedTarget, "probe 1's target on the live screen")
-        waitUntilLabel(changedTarget, "Food 1, Target 165 °F", "the changed target on the live screen")
+        let changedTarget = app.staticTexts[ID.liveTarget("smoker")]
+        scrollDownUntilExists(app, changedTarget, "the Smoker Target on the live screen")
+        waitUntilLabel(changedTarget, "Smoker, Target 250 °F", "the changed target on the live screen")
 
         // Stop, with confirmation: below the chart and the fields.
         scrollUntilExists(app, app.buttons[ID.cookDetailStop], "Stop cook")
@@ -553,9 +547,6 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(name, "the start cook form")
         name.tap()
         name.typeText("Stopped Elsewhere")
-        let meatType = app.textFields[ID.startMeatType]
-        meatType.tap()
-        meatType.typeText("pork")
         app.buttons[ID.startSubmit].tap()
 
         waitUntilLabel(app.staticTexts[ID.liveChannel("smoker")], "Smoker, 225 °F", "the pushed smoker reading")
@@ -585,9 +576,6 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(name, "the start cook form")
         name.tap()
         name.typeText("No Alerts")
-        let meatType = app.textFields[ID.startMeatType]
-        meatType.tap()
-        meatType.typeText("pork")
         app.buttons[ID.startSubmit].tap()
 
         let off = app.staticTexts[ID.cookDetailAlertsOff]

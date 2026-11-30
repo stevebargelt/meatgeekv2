@@ -43,7 +43,6 @@ final class LiveProofUITests: XCTestCase {
         static let detailRelease = "deviceDetail.release"
         static let confirmRelease = "release.confirm"
         static let startName = "startCook.name"
-        static let startMeatType = "startCook.meatType"
         static func startTarget(_ key: String) -> String { "startCook.target.\(key)" }
         static let startSubmit = "startCook.submit"
         static let startProblem = "startCook.problem"
@@ -258,9 +257,6 @@ final class Proof {
         try Live.waitFor(name, "the start cook form")
         name.tap()
         name.typeText(cookName)
-        let meatType = app.textFields[ID.startMeatType]
-        meatType.tap()
-        meatType.typeText("Brisket")
         let smokerTarget = app.textFields[ID.startTarget("grill")]
         smokerTarget.tap()
         smokerTarget.typeText("225")

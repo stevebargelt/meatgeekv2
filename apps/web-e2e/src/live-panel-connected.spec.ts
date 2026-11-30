@@ -59,7 +59,6 @@ async function openCookPage(
   await row.getByRole('button', { name: 'Start cook' }).click();
   const form = page.getByRole('form', { name: `Start a cook on ${DEVICE.name}` });
   await form.getByLabel('Name', { exact: true }).fill('acceptance web');
-  await form.getByLabel('Meat type').fill('Brisket');
   await form.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(page).toHaveURL(/\/cooks\/[^/]+$/);
   return hub;

@@ -148,11 +148,10 @@ export interface Cook {
   status: CookStatus;
   startTime: string;
   endTime?: string;
-  meatType?: string;
-  weight?: number;
-  targetTemps?: TargetTemperatures;
-  /** Which channels have reached their target, and when. Set by the server. */
-  targetsReached?: TargetsReached;
+  /** The Smoker Target, °F (#294). */
+  smokerTarget?: number;
+  /** The Cook's Cuts, with their Milestones and states (#294). */
+  cuts?: Cut[];
   /**
    * The APNs broadcast channel the cook's lock-screen activities subscribe to
    * (#250). Set by the server when the cook starts, or with its first reading
@@ -160,7 +159,6 @@ export interface Cook {
    * names nothing.
    */
   liveActivityChannelId?: string;
-  maxTemps?: TargetTemperatures;
   notes?: string;
   photos?: string[];
   rating?: number; // 1-5 stars
@@ -180,10 +178,25 @@ export interface StartCookRequest {
   id: string;
   name: string;
   deviceId: string;
-  meatType: string;
-  weight?: number;
-  targetTemps?: TargetTemperatures;
+  /** The Smoker Target, °F. */
+  smokerTarget?: number;
+  /** The Cook's Cuts and their Milestones; the server sets each Milestone's state. */
+  cuts?: CutRequest[];
   notes?: string;
+}
+
+/** A Milestone as the Owner writes it: the server sets its state. */
+export type MilestoneRequest = Pick<Milestone, 'id' | 'temperature' | 'action' | 'smokerTarget'>;
+
+/** A Cut as the Owner writes it, on start and on PUT /cooks/{cookId}/targets. */
+export interface CutRequest extends Omit<Cut, 'milestones'> {
+  milestones: MilestoneRequest[];
+}
+
+/** Body of PUT /cooks/{cookId}/targets (#294): the whole set after the save. */
+export interface UpdateCookTargetsRequest {
+  smokerTarget?: number;
+  cuts: CutRequest[];
 }
 
 /**
@@ -192,7 +205,6 @@ export interface StartCookRequest {
 export interface UpdateCookRequest {
   name?: string;
   status?: CookStatus;
-  targetTemps?: TargetTemperatures;
   notes?: string;
   rating?: number;
   endTime?: string;

@@ -113,7 +113,6 @@ export function makeCook(overrides: Partial<Cook> = {}): Cook {
     userId: 'tid:oid',
     deviceId: BRISKET_BOX.id,
     name: 'Saturday brisket',
-    meatType: 'brisket',
     status: 'active',
     startTime: '2026-11-20T14:00:00.000Z',
     ...overrides,

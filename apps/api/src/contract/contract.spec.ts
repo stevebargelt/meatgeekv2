@@ -383,9 +383,19 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
       name: 'Brisket',
       status: 'active',
       startTime: '2026-11-20T12:00:00.000Z',
-      meatType: 'brisket',
-      weight: 12.5,
-      targetTemps: { grill: 225, probe1: 203 },
+      smokerTarget: 225,
+      cuts: [
+        {
+            id: 'cut-1',
+            name: 'Brisket',
+            meatType: 'brisket',
+            weight: 12.5,
+            foodPort: 1,
+            milestones: [
+              { id: 'wrap', temperature: 165, action: 'Wrap', smokerTarget: 250, state: 'pending' },
+            ],
+          },
+      ],
       notes: 'post oak',
       ...overrides,
     };
@@ -499,12 +509,25 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     expectValid(compile(signalR().messages[COOK_STOPPED]), envelope);
   });
 
-  it('a cook with reached targets matches Cook and both cook events', () => {
+  it('a cook with reached and acknowledged Milestones matches Cook and both cook events', () => {
+    const base = cook();
     const reached = cook({
-      targetsReached: {
-        grill: { reachedAt: '2026-11-20T13:05:10.000Z' },
-        probe1: { reachedAt: '2026-11-20T19:40:00.000Z' },
-      },
+      cuts: [
+        {
+          ...base.cuts![0],
+          milestones: [
+            {
+              id: 'wrap',
+              temperature: 165,
+              action: 'Wrap',
+              state: 'acknowledged',
+              reachedAt: '2026-11-20T13:05:10.000Z',
+              acknowledgedAt: '2026-11-20T13:06:00.000Z',
+            },
+            { id: 'pull', temperature: 203, action: 'Pull', state: 'reached', reachedAt: '2026-11-20T19:40:00.000Z' },
+          ],
+        },
+      ],
     });
     expectValid(compile(schemaAt('Cook')), reached);
     expectValid(
@@ -513,17 +536,22 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     );
 
     const cookSchema = compile(schemaAt('Cook'));
-    expect(cookSchema({ ...reached, targetsReached: { probe1: {} } })).toBe(false);
-    expect(
-      cookSchema({ ...reached, targetsReached: { probe5: { reachedAt: '2026-11-20T13:05:10.000Z' } } })
-    ).toBe(false);
+    const milestone = reached.cuts![0].milestones[0];
+    const withMilestone = (m: unknown) =>
+      ({ ...reached, cuts: [{ ...reached.cuts![0], milestones: [m] }] }) as unknown;
+    expect(cookSchema(withMilestone({ ...milestone, state: 'done' }))).toBe(false);
+    expect(cookSchema({ ...reached, cuts: [{ ...reached.cuts![0], foodPort: 5 }] })).toBe(false);
+    // #362: the per-probe fields are gone from the Cook.
+    expect(cookSchema({ ...reached, targetTemps: { probe1: 203 } })).toBe(false);
+    expect(cookSchema({ ...reached, targetsReached: {} })).toBe(false);
+    expect(cookSchema({ ...reached, meatType: 'brisket' })).toBe(false);
     expect(cookSchema({ ...reached, targetsPending: { probe1: '2026-11-20T13:05:05.000Z' } })).toBe(
       false
     );
   });
 
   it('the smoker target is described as a target, not a setpoint', () => {
-    for (const name of ['TargetTemperatures', 'StartCookTargetTemperatures']) {
+    for (const name of ['TargetTemperatures', 'StartCookRequest', 'Milestone']) {
       expect(JSON.stringify(schemaAt(name))).not.toMatch(/setpoint/i);
     }
   });
@@ -617,7 +645,7 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
     h.startCook({});
     await h.send({ n: 1, smokerTemp: 224 });
 
-    const withChannel = await h.cook();
+    const withChannel = await h.returnedCook();
     expect(withChannel.liveActivityChannelId).toBe('channel-1');
     expectValid(compile(schemaAt('Cook')), withChannel);
   });
@@ -630,7 +658,15 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
       name: 'Brisket',
       status: 'active',
       startTime: '2026-11-28T17:59:59.000Z',
-      targetTemps: { probe1: 203 },
+      cuts: [
+        {
+          id: 'cut-1',
+          name: 'Brisket',
+          meatType: 'brisket',
+          foodPort: 1,
+          milestones: [{ id: 'pull', temperature: 203, action: 'Pull', state: 'pending' }],
+        },
+      ],
       liveActivityChannelId: 'channel-abc',
     };
     for (const unit of ['fahrenheit', 'celsius'] as const) {

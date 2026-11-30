@@ -2,8 +2,8 @@ import Foundation
 public import MeatGeekAPI
 import Observation
 
-/// Starting a cook on one device: name, meat type, weight and targets,
-/// checked before `POST /cooks`. Mirrors apps/web/src/cooks/start-cook-form.tsx.
+/// Starting a cook on one device: a name and a Smoker Target, checked before
+/// `POST /cooks`. No Cuts yet (#357).
 ///
 /// The cook id is made once, with the model (one start intent), and sent on
 /// every submit and retry of it: it is the API's idempotency key. A new form
@@ -125,54 +125,50 @@ public final class StartCookModel {
     }
 }
 
-/// Changing a running cook's targets (#240): the smoker and four probes,
-/// filled from the cook, checked as the start form checks them, then
-/// `PUT /cooks/{cookId}/targets`. The fields are the cook's whole set of
-/// targets: a blank one clears that target. The server re-arms a changed
-/// target and keeps the reached mark of one saved unchanged.
+/// Changing a running cook's Smoker Target (#240): filled from the cook,
+/// checked as the start form checks it, then `PUT /cooks/{cookId}/targets`.
+/// A blank field clears the Smoker Target. The save sends the cook's Cuts
+/// and Milestones back as they are, so it does not wipe them; editing them
+/// is #357.
 @MainActor
 @Observable
 public final class EditTargetsModel {
     public nonisolated static let notActiveMessage = "This cook has ended, so its targets can no longer be changed."
 
     public let cookID: String
-    /// Each target as typed, filled with the cook's targets in °F.
-    public var input: [TargetKey: String]
-    public private(set) var fieldErrors: [TargetKey: String] = [:]
+    /// The Smoker Target as typed, filled with the cook's in °F.
+    public var smokerTarget: String
+    public private(set) var fieldError: String?
     public private(set) var problem: APIProblem?
     public private(set) var saving = false
 
+    @ObservationIgnored private let cuts: [Components.Schemas.CutInput]
     @ObservationIgnored private let session: SessionModel
     @ObservationIgnored private let onSaved: (Cook) -> Void
     @ObservationIgnored private let onNotActive: () async -> Void
 
     init(cook: Cook, session: SessionModel, onSaved: @escaping (Cook) -> Void, onNotActive: @escaping () async -> Void) {
         self.cookID = cook.id
+        self.smokerTarget = cook.smokerTarget.map(CookText.number) ?? ""
+        self.cuts = CookValidation.cutInputs(cook.cuts)
         self.session = session
         self.onSaved = onSaved
         self.onNotActive = onNotActive
-        var input: [TargetKey: String] = [:]
-        for key in TargetKey.allCases {
-            if let value = key.value(in: cook.targetTemps) { input[key] = CookText.number(value) }
-        }
-        self.input = input
-    }
-
-    public subscript(target key: TargetKey) -> String {
-        get { input[key] ?? "" }
-        set { input[key] = newValue }
     }
 
     /// Checks the fields, then saves them. Returns the saved cook, which the
     /// cook screen already shows; nil while the form stays.
     public func save() async -> Cook? {
         guard !saving else { return nil }
-        fieldErrors = CookValidation.validateTargets(input)
-        guard fieldErrors.isEmpty else { return nil }
+        fieldError = CookValidation.validateSmokerTarget(smokerTarget)
+        guard fieldError == nil else { return nil }
         saving = true
         defer { saving = false }
         let id = cookID
-        let body = Components.Schemas.UpdateCookTargetsRequest(targetTemps: CookValidation.targetTemps(input))
+        let body = Components.Schemas.UpdateCookTargetsRequest(
+            smokerTarget: CookValidation.smokerTarget(smokerTarget),
+            cuts: cuts
+        )
         let output: Operations.UpdateCookTargets.Output
         do {
             output = try await session.perform { api in
@@ -446,8 +442,7 @@ public final class CookDetailModel {
     }
 
     /// A pushed reading arrived: `GET /cooks/{cookId}` again, so the live
-    /// panel's targets and reached marks follow the server's state (the
-    /// server records them from the same readings). One re-read at a time;
+    /// panel's Smoker Target follows the server's state. One re-read at a time;
     /// readings that arrive during one cost one more after it. A failed
     /// re-read changes nothing on screen: the next reading tries again.
     private func reReadAfterReading() {
@@ -505,11 +500,9 @@ public final class CookDetailModel {
         cooks.deviceName(for: cook.deviceId)
     }
 
-    /// The targets the cook has, in TARGET_KEYS order, as "225 °F".
-    public func targets(of cook: Cook) -> [(key: TargetKey, text: String)] {
-        TargetKey.allCases.compactMap { key in
-            key.value(in: cook.targetTemps).map { (key, CookText.temperature($0)) }
-        }
+    /// The cook's Smoker Target as "225 °F"; nil when it has none.
+    public func smokerTarget(of cook: Cook) -> String? {
+        cook.smokerTarget.map(CookText.temperature)
     }
 
     /// An active cook's elapsed time on the injected clock, `H:MM:SS`.

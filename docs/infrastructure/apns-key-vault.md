@@ -224,7 +224,7 @@ secrets set (step 8).
 
 `recordTargetsReached` sends each reached target to the cook owner's phones
 through the same client and provider-token cache (`shared/apns/shared-client.ts`),
-so the notifications add no setting and no grant. The `targets reached` acceptance
+so the notifications add no setting and no grant. The `milestone reached` acceptance
 proof registers the same made-up token as a phone; Apple answering its notification
 `BadDeviceToken` makes the API delete it, and the proof sees it gone. See
 [Data Flow](../architecture/data-flow.md#6-target-rule).

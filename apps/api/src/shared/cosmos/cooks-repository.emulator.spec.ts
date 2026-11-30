@@ -124,7 +124,6 @@ function newCook(userId: string, overrides: Partial<Cook> = {}): Cook {
     name: 'Emulator brisket',
     status: 'active',
     startTime: START_TIME,
-    meatType: 'brisket',
     ...overrides,
   };
 }

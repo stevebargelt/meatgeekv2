@@ -320,7 +320,7 @@ model {
             consumer group, api-targets, so it never delays or drops a live push. For each reading
             tagged with a running cook on its device, a channel that reads at or above its target
             on two readings in a row is recorded on the cook as reached, at the second reading's
-            timestamp (`targetsReached`). A reached probe 15 °F or more below its target re-arms;
+            timestamp (a Cut's Milestone becomes `reached`). A reached probe 15 °F or more below its target re-arms;
             the Smoker Probe never re-arms by falling. State is on the cook document, written by an
             If-Match replace only when a channel's state changes. A failed write throws and the
             host retries the batch; readings already counted are ignored.

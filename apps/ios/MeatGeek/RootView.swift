@@ -113,7 +113,6 @@ enum AccessibilityID {
     static let liveBadge = "live.badge"
     static func liveChannel(_ channel: String) -> String { "live.channel.\(channel)" }
     static func liveTarget(_ channel: String) -> String { "live.target.\(channel)" }
-    static func liveReached(_ channel: String) -> String { "live.reached.\(channel)" }
     static let liveReadingTime = "live.readingTime"
     static let liveWaiting = "live.waiting"
     static let liveSignedOut = "live.signedOut"
@@ -124,8 +123,6 @@ enum AccessibilityID {
     static let liveTestCookStopped = "live.test.cookStopped"
     static let confirmStop = "stop.confirm"
     static let startName = "startCook.name"
-    static let startMeatType = "startCook.meatType"
-    static let startWeight = "startCook.weight"
     static func startTarget(_ key: String) -> String { "startCook.target.\(key)" }
     static let startSubmit = "startCook.submit"
     static let startCancel = "startCook.cancel"

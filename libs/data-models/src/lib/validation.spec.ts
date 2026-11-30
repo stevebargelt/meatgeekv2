@@ -12,11 +12,8 @@
  */
 
 import { VALIDATION, MEAT_TYPES } from '@meatgeekv2/utils';
-import {
-  StartCookRequest,
-  UpdateCookRequest,
-  RegisterUserRequest,
-} from '@meatgeekv2/api-interfaces';
+import { RegisterUserRequest } from '@meatgeekv2/api-interfaces';
+import { StartCookRequest, UpdateCookRequest } from './per-probe-cook';
 import { DataValidator } from './validation';
 
 describe('DataValidator', () => {

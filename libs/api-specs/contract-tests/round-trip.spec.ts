@@ -14,10 +14,26 @@ const COOK = {
   name: 'Brisket',
   status: 'active',
   startTime: '2026-11-20T12:00:00.000Z',
-  meatType: 'brisket',
-  weight: 12.5,
-  targetTemps: { grill: 225, probe1: 203 },
-  targetsReached: { grill: { reachedAt: '2026-11-20T13:05:10.000Z' } },
+  smokerTarget: 225,
+  cuts: [
+    {
+      id: 'cut-1',
+      name: 'Brisket',
+      meatType: 'brisket',
+      weight: 12.5,
+      foodPort: 1,
+      milestones: [
+        {
+          id: 'wrap',
+          temperature: 165,
+          action: 'Wrap',
+          smokerTarget: 250,
+          state: 'reached',
+          reachedAt: '2026-11-20T13:05:10.000Z',
+        },
+      ],
+    },
+  ],
   notes: 'post oak',
 } as const;
 
@@ -164,9 +180,16 @@ describe('round-trip — spec → openapi-typescript → fixture conformance', (
       id: COOK.id,
       name: COOK.name,
       deviceId: COOK.deviceId,
-      meatType: COOK.meatType,
-      weight: COOK.weight,
-      targetTemps: COOK.targetTemps,
+      smokerTarget: COOK.smokerTarget,
+      cuts: COOK.cuts.map(({ milestones, ...cut }) => ({
+        ...cut,
+        milestones: milestones.map(({ id, temperature, action, smokerTarget }) => ({
+          id,
+          temperature,
+          action,
+          smokerTarget,
+        })),
+      })),
       notes: COOK.notes,
     };
 

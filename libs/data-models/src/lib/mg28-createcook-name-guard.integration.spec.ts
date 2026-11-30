@@ -22,7 +22,7 @@
  */
 import { describe, expect, it } from '@jest/globals';
 import { CookManager } from './cook-manager';
-import type { Cook, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import type { Cook, StartCookRequest } from './per-probe-cook';
 
 const GUARD_ERROR = 'createCook: cook name must not be empty or whitespace-only';
 

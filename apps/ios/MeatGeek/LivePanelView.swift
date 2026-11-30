@@ -2,11 +2,11 @@ import MeatGeekKit
 import SwiftUI
 
 /// An active cook's live readings: a badge (Live, Waiting, Reconnecting…,
-/// No reading for …), Smoker and Probes 1–4 with each one's target and a
-/// reached probe's mark, and when the reading was taken.
+/// No reading for …), Smoker (with its target) and Probes 1–4, and when the
+/// reading was taken.
 /// Re-read every second, so the age and "No reading for …" advance without a
 /// new message. Mirrors apps/web/src/live/live-panel.tsx, except that the
-/// web panel does not show targets or reached marks yet.
+/// web panel does not show the Smoker Target yet.
 struct LivePanelView: View {
     let model: LivePanelModel
 
@@ -31,24 +31,15 @@ struct LivePanelView: View {
                                 .monospacedDigit()
                                 .accessibilityIdentifier(AccessibilityID.liveChannel(channel.id))
                         }
-                        // The target beside the reading, and a reached
-                        // probe's mark, on a line of their own so the
-                        // reading reads as it did before targets.
-                        if channel.target != nil || channel.reached != nil {
+                        // The target beside the reading, on a line of its
+                        // own so the reading reads as it did before targets.
+                        if let target = channel.target {
                             HStack(spacing: 8) {
                                 Spacer()
-                                if let reached = channel.reached {
-                                    Text(reached)
-                                        .foregroundStyle(.green)
-                                        .accessibilityLabel("\(channel.label), \(reached)")
-                                        .accessibilityIdentifier(AccessibilityID.liveReached(channel.id))
-                                }
-                                if let target = channel.target {
-                                    Text(target)
-                                        .foregroundStyle(.secondary)
-                                        .accessibilityLabel("\(channel.label), \(target)")
-                                        .accessibilityIdentifier(AccessibilityID.liveTarget(channel.id))
-                                }
+                                Text(target)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("\(channel.label), \(target)")
+                                    .accessibilityIdentifier(AccessibilityID.liveTarget(channel.id))
                             }
                             .font(.caption)
                             .monospacedDigit()

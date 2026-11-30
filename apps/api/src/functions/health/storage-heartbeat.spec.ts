@@ -195,7 +195,7 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
       });
     });
 
-    it('leaves the twenty-six HTTP registrations in place', () => {
+    it('leaves the twenty-seven HTTP registrations in place', () => {
       expect(httpRegistrations).toEqual([
         'getCooks',
         'startCook',
@@ -203,6 +203,7 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
         'getCookChart',
         'stopCook',
         'updateCookTargets',
+        'acknowledgeMilestone',
         'negotiate',
         'getCurrentTemperatures',
         'getTemperatureHistory',

@@ -151,7 +151,7 @@ public enum CookActivityPresenter {
             food2Temp: reading?.food2,
             food3Temp: reading?.food3,
             food4Temp: reading?.food4,
-            targetTemps: cook.targetTemps,
+            targetTemps: targets(cook),
             temperatureUnit: unit,
             readingTime: reading?.timestamp,
             targetsReached: reached(cook),
@@ -321,15 +321,46 @@ public enum CookActivityPresenter {
         return reading + separator + degrees(target, unit: unit)
     }
 
+    /// The Smoker Target and, per Food Port, its Cut's next pending
+    /// Milestone (its newest reached one when none is pending), as the
+    /// server fills them (`activityContentState` in
+    /// apps/api/src/functions/cooks/cook-activity.ts).
+    private static func targets(_ cook: Cook) -> Components.Schemas.TargetTemperatures? {
+        var temps = Components.Schemas.TargetTemperatures(grill: cook.smokerTarget)
+        for port in Components.Schemas.FoodPort.allCases {
+            let milestones = cut(on: port, in: cook)?.milestones ?? []
+            let pending = milestones.filter { $0.state == .pending }.map(\.temperature)
+            let target = pending.min() ?? newestReached(milestones)?.temperature
+            switch port {
+            case ._1: temps.probe1 = target
+            case ._2: temps.probe2 = target
+            case ._3: temps.probe3 = target
+            case ._4: temps.probe4 = target
+            }
+        }
+        return temps == .init() ? nil : temps
+    }
+
+    /// Per Food Port, when its Cut's newest reached, unacknowledged
+    /// Milestone was reached.
     private static func reached(_ cook: Cook) -> Components.Schemas.CookActivityTargetsReached? {
-        guard let reached = cook.targetsReached else { return nil }
+        func at(_ port: Components.Schemas.FoodPort) -> String? {
+            newestReached(cut(on: port, in: cook)?.milestones ?? [])?.reachedAt.map(iso)
+        }
         let result = Components.Schemas.CookActivityTargetsReached(
-            probe1: reached.probe1.map { iso($0.reachedAt) },
-            probe2: reached.probe2.map { iso($0.reachedAt) },
-            probe3: reached.probe3.map { iso($0.reachedAt) },
-            probe4: reached.probe4.map { iso($0.reachedAt) }
+            probe1: at(._1), probe2: at(._2), probe3: at(._3), probe4: at(._4)
         )
         return result == .init() ? nil : result
+    }
+
+    private static func cut(on port: Components.Schemas.FoodPort, in cook: Cook) -> Components.Schemas.Cut? {
+        cook.cuts?.first { $0.foodPort == port }
+    }
+
+    private static func newestReached(_ milestones: [Components.Schemas.Milestone]) -> Components.Schemas.Milestone? {
+        milestones
+            .filter { $0.state == .reached && $0.reachedAt != nil }
+            .max { $0.reachedAt! < $1.reachedAt! }
     }
 
     private static func reachedTime(_ channel: LiveChannel, in reached: Components.Schemas.CookActivityTargetsReached?) -> String? {

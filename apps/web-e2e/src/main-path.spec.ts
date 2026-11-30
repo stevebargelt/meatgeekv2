@@ -96,8 +96,6 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
   await row.getByRole('button', { name: 'Start cook' }).click();
   const form = page.getByRole('form', { name: `Start a cook on ${DEVICE.name}` });
   await form.getByLabel('Name', { exact: true }).fill('Saturday brisket');
-  await form.getByLabel('Meat type').fill('Brisket');
-  await form.getByLabel('Weight (lb)').fill('14.5');
   await form.getByLabel('Smoker target (°F)').fill('225');
   await form.getByRole('button', { name: 'Start', exact: true }).click();
 
@@ -176,9 +174,7 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
     id: cookId,
     deviceId: DEVICE.id,
     name: 'Saturday brisket',
-    meatType: 'Brisket',
-    weight: 14.5,
-    targetTemps: { grill: 225 },
+    smokerTarget: 225,
   });
   expect(api.requests.filter(r => r.authorization !== `Bearer ${entra.accessToken}`)).toEqual([]);
   expect(api.unexpected).toEqual([]);
