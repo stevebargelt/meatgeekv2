@@ -321,7 +321,7 @@
 #      same property on the planned body. Finding no DPS resource is a failure,
 #      not a vacuous pass.
 #
-# OPERATOR-ACCEPTED RESIDUAL (MG-24 — operator decision, steve@bargelt.com):
+# OPERATOR-ACCEPTED RESIDUAL (MG-24 — the owner's decision):
 #   The azurerm_application_insights.main resource STAYS Terraform-managed. Every
 #   TF-managed resource inherently stores its own computed attributes in state,
 #   so that resource's own connection_string / instrumentation_key ARE present in
