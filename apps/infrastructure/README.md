@@ -237,7 +237,7 @@ Auth is its `config/authsettingsV2` (`azapi_resource.function_app_auth`), not th
 azurerm Flex resource, which wrote a scalar `AzureWebJobsStorage` connection
 string on every update. azapi PUTs the complete app settings collection and is the
 site's only writer; see the
-[MG-58 ADR revision](../../learnings/decisions/mg-58-host-storage-managed-identity.md). The deployment package is
+[ADR 0004](../../docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md). The deployment package is
 read from an **MI-authenticated blob container** (no Azure Files content share, no
 shared key), which is why the functions storage account keeps
 `shared_access_key_enabled = false`. The Node runtime is **24**, the region is
@@ -246,7 +246,7 @@ caveat), and the scale profile is tuned per-env via `instance_memory_in_mb` /
 `maximum_instance_count` / `always_ready` (dev `always_ready = 0` scale-to-zero,
 prod `always_ready >= 1`). The former `functions_app_service_plan_sku` var is
 **removed**. See
-[ADR: Flex Consumption hosting model](../../learnings/decisions/mg-24-flex-consumption-hosting-model.md).
+[ADR: Flex Consumption hosting model](../../docs/adr/0003-functions-run-on-flex-consumption-in-west-us-2.md).
 
 ## Device Provisioning Service (HAR-131)
 
@@ -531,7 +531,7 @@ see a setting Terraform never declared:
      — otherwise the in-state key is a live credential and it is a **VIOLATION**;
    - `azurerm_iothub` key attributes as the **acknowledged exception** (accepted
      with a printed note — device SAS auth is intentionally kept, mitigated by
-     restricted state access; MG-24 ADR).
+     restricted state access; ADR 0005).
 
    It **EXITS NONZERO** on any violation, and
    also fail-closed on any operational failure (missing `jq`, unparseable JSON,
@@ -622,7 +622,7 @@ see a setting Terraform never declared:
    Authority splits accordingly — **the desired state stays authoritative for
    the identity form's PRESENCE; this live post-apply gate is authoritative for
    the scalar form's ABSENCE.** See
-   [ADR: MG-58 host storage managed identity](../../learnings/decisions/mg-58-host-storage-managed-identity.md)
+   [ADR: MG-58 host storage managed identity](../../docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md)
    for the eliminated alternatives (declaring the key produces a permanent
    drift-gate failure; a second Terraform writer on the app-settings
    sub-resource would silently delete the provider's other injected settings),
@@ -753,7 +753,7 @@ bash scripts/fixtures/run-live-host-storage-fixtures.sh
     **IoT Hub is the SOLE deliberate exception:** devices, the data-pusher, and the
     device-controller authenticate with **SAS keys**, so key auth is intentionally
     kept enabled and its in-state SAS keys are live — mitigated by restricted,
-    container-scoped state access and documented in the MG-24 ADR. The coupled
+    container-scoped state access and documented in ADR 0005. The coupled
     invariant (Cosmos/SignalR/Storage/Event Hubs namespace local auth must stay
     disabled) is machine-enforced by the fail-closed
     `scripts/tf-plan-secret-inspection.sh` gate, which flags any of those services
@@ -782,7 +782,7 @@ bash scripts/fixtures/run-live-host-storage-fixtures.sh
     `local_authentication_enabled = false`, and the fail-closed
     `scripts/tf-plan-secret-inspection.sh` gate enforces the same over the real
     plan. See
-    [ADR: App Insights key in Terraform state](../../learnings/decisions/mg-24-appinsights-key-in-terraform-state.md).
+    [ADR: App Insights key in Terraform state](../../docs/adr/0005-data-service-keys-in-state-are-inert.md).
 
 ## Deploy Alignment (Function App name)
 

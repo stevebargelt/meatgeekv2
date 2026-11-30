@@ -1112,7 +1112,7 @@ jobs:
             # sub-resource is replace-the-whole-collection, so the CLI GETs the
             # collection, drops the key client-side and PUTs the whole thing
             # back, with no ETag and no If-Match. That is the SAME read-modify-
-            # write hazard used to reject a second azapi writer in the ADR. This
+            # write hazard ADR 0004 cites to reject a second azapi writer. This
             # mechanism NARROWS the window — it does not eliminate it — and the
             # narrower window is acceptable only because this step runs inside
             # the apply job, which is the sole writer to dev infrastructure, and
@@ -1223,12 +1223,12 @@ jobs:
 
             echo "Remediated: the scalar setting is gone and the gate now passes on $APP." >&2
             echo "FAILING THE RUN ANYWAY, deliberately. The cause is hashicorp/azurerm v4.81.0 composing and writing the scalar AzureWebJobsStorage connection string on every Function App create AND Update, and hiding it on read — it is NOT drift and NOT a human edit, and no HCL, plan or state surface can represent it. A silent self-heal here would reproduce the exact invisibility that let a non-fix ship past eleven green checks." >&2
-            echo "Read: learnings/decisions/mg-58-host-storage-managed-identity.md (why authority splits, and the rejected alternatives)." >&2
+            echo "Read: docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md (why authority splits, and the rejected alternatives)." >&2
             echo "Then: docs/infrastructure/mg58-host-storage-verification.md (the operator proof sequence — restart, host lock lease, storageHeartbeat, then the exact-SHA publish)." >&2
             exit 1
           else
             echo "The live host-storage gate REJECTED $APP (exit $GATE_RC). Its reasons are above; they name setting NAMES only, never values." >&2
-            echo "Read: learnings/decisions/mg-58-host-storage-managed-identity.md and docs/infrastructure/mg58-host-storage-verification.md." >&2
+            echo "Read: docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md and docs/infrastructure/mg58-host-storage-verification.md." >&2
             exit 1
           fi
 
@@ -1370,7 +1370,7 @@ jobs:
           elif [ "$GATE_RC" -eq 3 ]; then
             echo "The MG-53 destination is PROVABLY WRONG (gate exit 3) — the named violation(s) are above (they name containers/fields/RU integers only, never values)." >&2
             echo "A container's partition key path is CREATE-ONLY: a mis-partitioned temperatures container must be REBUILT, not edited. A missing database-level offer or a stray dedicated container offer means the destination was not created as a shared-throughput database." >&2
-            echo "Read: learnings/decisions/ for the MG-53 shared-throughput decision, and scripts/assert-live-shared-throughput.sh's header for the authority split with tf-static-checks check 20." >&2
+            echo "Read: docs/adr/0006-every-container-shares-one-400-rus-offer.md for the shared-throughput decision, and scripts/assert-live-shared-throughput.sh's header for the authority split with tf-static-checks check 20." >&2
             exit 1
           else
             echo "The live shared-throughput gate could not run an assertion to a definite answer (gate exit $GATE_RC) — an operational/assembly failure, NOT a clean destination. Its reasons are above. Failing closed." >&2

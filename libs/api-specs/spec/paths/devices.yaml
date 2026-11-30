@@ -62,7 +62,7 @@ device-claim:
       the claim code the device itself generated and shows. The device keeps
       the code and reports only its hash in its IoT Hub twin's reported
       properties, which only the device can write; the API never stores the
-      code. See learnings/decisions/har-130-device-provisioning-and-claim.md.
+      code. See docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md.
 
       The API reads the twin and refuses unless the reported hash matches the
       code sent, the code has not expired, and the reported claim generation
@@ -247,7 +247,7 @@ device-item:
     summary: Release one of the caller's devices
     description: |
       Releases the device (HAR-136, goal HAR-130;
-      learnings/decisions/har-130-device-provisioning-and-claim.md). Once
+      docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md). Once
       released it can be claimed again (POST /devices/claim), but only with a
       fresh claim code: the code it was claimed with is refused for ever.
 

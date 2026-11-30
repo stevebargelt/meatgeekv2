@@ -63,8 +63,8 @@ provider "azurerm" {
   # NO storage_use_azuread and NO pre-apply data-plane grant for the apply or CI
   # identities, and avoids the provider-wide data-plane side effects the architect
   # flagged. The Function App still reads its package over its OWN managed identity
-  # at runtime (that is the app's identity, not the Terraform provider's). See the
-  # MG-24 ADR.
+  # at runtime (that is the app's identity, not the Terraform provider's). See
+  # ADR 0004.
 
   features {
     resource_group {
@@ -149,7 +149,7 @@ locals {
   # pre-apply secret-inspection gate (scripts/tf-plan-secret-inspection.sh)
   # enforces that coupling. nonsensitive() is intentional: with local auth
   # disabled the string is not a credential, and keeping it un-redacted lets the
-  # fail-closed gate inspect the accepted residual. See the MG-24 ADR.
+  # fail-closed gate inspect the accepted residual. See ADR 0005.
   appinsights_connection_string = nonsensitive(azurerm_application_insights.main.connection_string)
 }
 
@@ -205,7 +205,7 @@ resource "azurerm_application_insights" "main" {
   # the connection string a non-credential — it cannot authenticate ingestion.
   # The Function App publishes via its managed identity + the Monitoring Metrics
   # Publisher role assignment below. Do not re-enable without revisiting the
-  # secret-in-state posture (MG-24 ADR + tf-plan-secret-inspection.sh gate).
+  # secret-in-state posture (ADR 0005 + tf-plan-secret-inspection.sh gate).
   local_authentication_enabled = false
 
   tags = merge(local.common_tags, {
@@ -435,7 +435,7 @@ module "azure_functions" {
 #
 # The site used to be the azurerm Flex Function App resource (`main`) inside
 # module.azure_functions. That provider resource injects a scalar
-# AzureWebJobsStorage connection string on every create and update (MG-58 ADR),
+# AzureWebJobsStorage connection string on every create and update (ADR 0004),
 # so the module now manages the site and its Easy Auth config as azapi
 # resources. The change of owner must NOT recreate the site: a new site would
 # get a new system-assigned identity, and every role assignment granted to the
@@ -537,7 +537,7 @@ resource "azurerm_role_assignment" "functions_signalr" {
 # it is NON-AUTHENTICATING: local_authentication_enabled=false on the AI resource
 # forces Entra-only ingestion, so the ikey cannot ingest. This residual is safe
 # ONLY while local auth stays disabled — enforced by the pre-apply secret-
-# inspection gate (MG-24 S1). See the MG-24 ADR.
+# inspection gate (MG-24 S1). See ADR 0005.
 resource "azurerm_role_assignment" "functions_appinsights_publisher" {
   scope                = azurerm_application_insights.main.id
   role_definition_name = "Monitoring Metrics Publisher"

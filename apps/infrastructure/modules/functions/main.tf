@@ -13,7 +13,7 @@
 # resources, NOT the azurerm Flex Function App resource. The azurerm resource
 # injected a scalar AzureWebJobsStorage connection string on every create and
 # update; see the block comment above azapi_resource.function_app and the MG-58
-# ADR (learnings/decisions/mg-58-host-storage-managed-identity.md).
+# ADR (docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md).
 #
 # Security posture (MG-24 S1/S2):
 #   * The Function App runs under a SYSTEM-ASSIGNED MANAGED IDENTITY. Runtime
@@ -47,7 +47,7 @@
 #     requires) is placed in app settings, but the ikey CANNOT authenticate
 #     ingestion because the AI resource sets local_authentication_enabled=false
 #     (AAD-only). This residual is safe ONLY while local auth stays disabled —
-#     enforced by the pre-apply secret-inspection gate. See the MG-24 ADR.
+#     enforced by the pre-apply secret-inspection gate. See ADR 0005.
 #   * CORS is explicit per-environment (no wildcard). App Service Authentication
 #     is FAIL-CLOSED: the module refuses to deploy (plan precondition) unless an
 #     Entra identity provider is configured, so an anonymous Function App can
@@ -68,7 +68,7 @@ terraform {
     # account's OWN reads (a data-plane azurerm_storage_account performs
     # blob-service/queue/share reads that 403 on a shared-key-disabled account) nor
     # the container create needs a Storage Blob Data role or storage_use_azuread on
-    # the apply principal against an account THIS apply creates. See the MG-24 ADR.
+    # the apply principal against an account THIS apply creates. See ADR 0004.
     azapi = {
       source  = "Azure/azapi"
       version = "~> 2.0"
@@ -275,7 +275,7 @@ locals {
 # deployment container below and the native-otlp DCR — performs NO storage
 # data-plane operation at plan/apply for ANY terraform principal, so the account
 # can keep shared key disabled with no storage_use_azuread and no pre-apply
-# data-plane grant for the apply or CI identities. See the MG-24 ADR.
+# data-plane grant for the apply or CI identities. See ADR 0004.
 #
 # Identity-based storage: allowSharedKeyAccess=false so no account key can be used
 # (or leak into state). The Function App's managed identity is granted the
@@ -369,7 +369,7 @@ resource "azurerm_service_plan" "functions" {
 # DEPLOYMENT_STORAGE_CONNECTION_STRING. The Functions host resolves the scalar
 # form before AzureWebJobsStorage__accountName, so every in-place update of the
 # app killed host storage and failed the dev apply at the live host-storage gate.
-# No HCL on that resource can stop it (MG-58 ADR, "Alternatives considered").
+# No HCL on that resource can stop it (ADR 0004, "Considered Options").
 #
 # So azapi is the SOLE owner of the whole site, the same precedent as
 # azapi_resource.functions_storage above. Its PUT carries the COMPLETE app

@@ -35,7 +35,7 @@ provider can never prune it either. It is **not drift and not a human edit**.
 
 So the authority splits, deliberately (the reasoning, and the two eliminated
 alternatives, are in
-[the MG-58 ADR](../../learnings/decisions/mg-58-host-storage-managed-identity.md)):
+[ADR 0004](../../docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md)):
 
 | Property                                      | Authoritative surface                                                                                                |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |

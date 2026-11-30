@@ -48,7 +48,7 @@ resource "azurerm_cosmosdb_account" "main" {
   # and the IoT Hub identity each hold "Cosmos DB Built-in Data Contributor"
   # (data-plane SQL role assignments in the root module), which keep working with
   # local auth off. This makes the in-state key a present-but-non-authenticating
-  # residual, mirroring the App Insights posture (MG-24 ADR). The pre-apply
+  # residual, mirroring the App Insights posture (ADR 0005). The pre-apply
   # secret-inspection gate rejects this account if this flag is ever removed.
   local_authentication_enabled = false
 

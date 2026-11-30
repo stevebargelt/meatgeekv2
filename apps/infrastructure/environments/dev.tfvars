@@ -15,7 +15,7 @@ environment = "dev"
 # including COSMOS DATA LOSS (temperature history) unless a Cosmos migration/restore
 # is performed first. This deterministic plan only writes the code; the region cutover
 # is an operator-gated re-apply that MUST carry a Cosmos-migration decision. See the
-# ADR (learnings/decisions/mg-24-flex-consumption-hosting-model.md) and the runbook.
+# ADR (docs/adr/0003-functions-run-on-flex-consumption-in-west-us-2.md) and the runbook.
 #
 # NO IN-GRAPH DESTROY GUARD EXISTS: a location change is ForceNew on the Cosmos
 # account (and on IoT Hub), and there is deliberately NO prevent_destroy in the

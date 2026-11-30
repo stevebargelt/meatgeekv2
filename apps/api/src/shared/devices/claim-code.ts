@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 
 /**
  * HAR-130 — the claim code a device mints to prove it is in the claimant's
- * hands (learnings/decisions/har-130-device-provisioning-and-claim.md).
+ * hands (docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md).
  *
  * The device keeps the plaintext and reports only {@link claimCodeHash} in its
  * twin's reported properties. The API hashes what the claimant typed and
