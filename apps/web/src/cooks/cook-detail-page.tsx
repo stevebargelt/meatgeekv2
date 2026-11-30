@@ -8,6 +8,7 @@ import type { TemperatureMessage } from '../live/hub';
 import { LivePanel } from '../live/live-panel';
 import { MAX_PUSHED_ROWS } from './chart-series';
 import { CookChart } from './cook-chart';
+import { CookCuts } from './cook-cuts';
 import { formatDateTime, formatElapsed, useNow } from './time';
 import { deviceLabel, useDevices } from './use-devices';
 
@@ -140,6 +141,8 @@ function CookDetail({
       </dl>
 
       {active && <StopCook cook={cook} onStopped={onStopped} />}
+
+      <CookCuts cuts={cook.cuts} />
 
       {active && (
         <LivePanel

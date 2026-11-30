@@ -206,3 +206,109 @@ describe('cook detail', () => {
     expect(field('Status')).toBe('active');
   });
 });
+
+describe('cook detail: Cuts and Milestones', () => {
+  const CUTS_COOK = makeCook({
+    id: 'cook-1',
+    cuts: [
+      {
+        id: 'cut-ribs',
+        name: 'Spare ribs',
+        meatType: 'pork',
+        foodPort: 3,
+        milestones: [{ id: 'm-ribs', temperature: 195, action: 'pull', state: 'pending' }],
+      },
+      {
+        id: 'cut-flat',
+        name: 'Brisket flat',
+        meatType: 'brisket',
+        weight: 12.5,
+        foodPort: 1,
+        milestones: [
+          { id: 'm-pull', temperature: 203, action: 'pull', state: 'pending' },
+          {
+            id: 'm-wrap',
+            temperature: 165,
+            action: 'wrap',
+            smokerTarget: 275,
+            state: 'acknowledged',
+            reachedAt: '2026-11-20T18:00:00.000Z',
+            acknowledgedAt: '2026-11-20T18:05:00.000Z',
+          },
+          {
+            id: 'm-spritz',
+            temperature: 180,
+            action: 'spritz',
+            state: 'reached',
+            reachedAt: '2026-11-20T19:30:00.000Z',
+          },
+        ],
+      },
+    ],
+  });
+
+  function cutItems() {
+    return within(screen.getByRole('region', { name: 'Cuts' })).getAllByRole('listitem', {
+      name: /^Food \d/,
+    });
+  }
+
+  it('lists each Cut by Food Port with its label, and its Milestones with their state', async () => {
+    fakeApi(CUTS_COOK);
+    renderPages('/cooks/cook-1');
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+
+    const cuts = cutItems();
+    expect(cuts.map(cut => cut.getAttribute('aria-label'))).toEqual([
+      'Food 1: Brisket flat',
+      'Food 3: Spare ribs',
+    ]);
+    const [flat, ribs] = cuts;
+    expect(within(flat).getByRole('heading').textContent).toBe('Food 1 · Brisket flat');
+    expect(within(flat).getByText('brisket · 12.5 lb')).toBeTruthy();
+    expect(within(ribs).getByText('pork')).toBeTruthy();
+
+    // Milestones by temperature, each with its state.
+    const flatMilestones = within(flat).getAllByRole('listitem');
+    expect(flatMilestones.map(m => m.getAttribute('data-state'))).toEqual([
+      'acknowledged',
+      'reached',
+      'pending',
+    ]);
+    expect(flatMilestones[0].textContent).toBe(
+      `165 °F · wrap · smoker to 275 °F` +
+        `Acknowledged ${formatDateTime('2026-11-20T18:05:00.000Z')}`
+    );
+    expect(within(flatMilestones[1]).getByText(/^Reached/).textContent).toBe(
+      `Reached ${formatDateTime('2026-11-20T19:30:00.000Z')}`
+    );
+    expect(within(flatMilestones[2]).getByText('Pending')).toBeTruthy();
+    expect(within(flatMilestones[2]).getByText('203 °F · pull')).toBeTruthy();
+    expect(
+      within(ribs)
+        .getAllByRole('listitem')
+        .map(m => m.getAttribute('data-state'))
+    ).toEqual(['pending']);
+    // Read-only: no control to edit or acknowledge.
+    expect(within(screen.getByRole('region', { name: 'Cuts' })).queryByRole('button')).toBeNull();
+  });
+
+  it('says so when the cook has no Cuts, or a Cut has no Milestones', async () => {
+    fakeApi(makeCook({ id: 'cook-1' }));
+    const { unmount } = renderPages('/cooks/cook-1');
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    expect(within(screen.getByRole('region', { name: 'Cuts' })).getByText('No cuts.')).toBeTruthy();
+    unmount();
+
+    fakeApi(
+      makeCook({
+        id: 'cook-1',
+        cuts: [{ id: 'c', name: 'Butt', meatType: 'pork', foodPort: 2, milestones: [] }],
+      })
+    );
+    renderPages('/cooks/cook-1');
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    const [butt] = cutItems();
+    expect(within(butt).getByText('No milestones.')).toBeTruthy();
+  });
+});
