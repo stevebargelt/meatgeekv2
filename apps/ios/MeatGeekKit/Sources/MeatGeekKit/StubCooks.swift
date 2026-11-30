@@ -229,7 +229,7 @@ public actor StubCooks {
     /// A seeded cook's 360 one-minute buckets: smoker around 225 °F, Food Port 1
     /// rising towards 200 °F, Food Port 2 rising more slowly with two gaps.
     static func seededPoints(from start: Date) -> [Components.Schemas.CookChartPoint] {
-        func channel(_ avg: Double, spread: Double) -> Components.Schemas.CookChartChannel {
+        func line(_ avg: Double, spread: Double) -> Components.Schemas.CookChartProbeLine {
             func round(_ value: Double) -> Double { (value * 10).rounded() / 10 }
             return .init(min: round(avg - spread), max: round(avg + spread), avg: round(avg))
         }
@@ -238,9 +238,9 @@ public actor StubCooks {
             let food2Unplugged = minute < 10 || (120..<165).contains(minute)
             return .init(
                 t: start.addingTimeInterval(m * 60),
-                smoker: channel(225 + 10 * sin(m / 20), spread: 4),
-                food1: channel(40 + 160 * (1 - exp(-m / 120)), spread: 0.5),
-                food2: food2Unplugged ? nil : channel(38 + 150 * (1 - exp(-m / 150)), spread: 0.5)
+                smoker: line(225 + 10 * sin(m / 20), spread: 4),
+                food1: line(40 + 160 * (1 - exp(-m / 120)), spread: 0.5),
+                food2: food2Unplugged ? nil : line(38 + 150 * (1 - exp(-m / 150)), spread: 0.5)
             )
         }
     }
@@ -259,7 +259,7 @@ public actor StubCooks {
         for (at, message) in readings[cook.deviceId] ?? [] where at >= cook.startTime && at < end {
             buckets[Int(((at.timeIntervalSince1970 - first) / bucket).rounded(.down)), default: []].append(message)
         }
-        func channel(_ values: [Double]) -> Components.Schemas.CookChartChannel? {
+        func line(_ values: [Double]) -> Components.Schemas.CookChartProbeLine? {
             guard let low = values.min(), let high = values.max() else { return nil }
             return .init(min: low, max: high, avg: values.reduce(0, +) / Double(values.count))
         }
@@ -267,11 +267,11 @@ public actor StubCooks {
             let messages = buckets[k] ?? []
             return .init(
                 t: Date(timeIntervalSince1970: first + Double(k) * bucket),
-                smoker: channel(messages.compactMap(\.smokerTemp)),
-                food1: channel(messages.compactMap(\.food1Temp)),
-                food2: channel(messages.compactMap(\.food2Temp)),
-                food3: channel(messages.compactMap(\.food3Temp)),
-                food4: channel(messages.compactMap(\.food4Temp))
+                smoker: line(messages.compactMap(\.smokerTemp)),
+                food1: line(messages.compactMap(\.food1Temp)),
+                food2: line(messages.compactMap(\.food2Temp)),
+                food3: line(messages.compactMap(\.food3Temp)),
+                food4: line(messages.compactMap(\.food4Temp))
             )
         }
     }

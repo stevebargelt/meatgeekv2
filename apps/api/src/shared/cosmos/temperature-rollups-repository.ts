@@ -26,8 +26,8 @@ import { getCosmosAdapter } from './cosmos-adapter';
  *     }
  *   }
  *
- * A channel a reading does not carry is not counted in that slot, so `n` can
- * differ per channel. `hourStart` is written by `toISOString()`, the same form
+ * A Probe Line a reading does not carry is not counted in that slot, so `n` can
+ * differ per Probe Line. `hourStart` is written by `toISOString()`, the same form
  * the chart query compares against, so the string comparison is a time one.
  *
  * AT-LEAST-ONCE. The change feed delivers each reading at least once: a batch
@@ -40,12 +40,12 @@ import { getCosmosAdapter } from './cosmos-adapter';
  * is the cost this read model exists to avoid.
  */
 
-/** The chart channels, in response order. */
-export const ROLLUP_CHANNELS = ['smoker', 'food1', 'food2', 'food3', 'food4'] as const;
-export type RollupChannel = (typeof ROLLUP_CHANNELS)[number];
+/** The chart Probe Lines, in response order. */
+export const PROBE_LINES = ['smoker', 'food1', 'food2', 'food3', 'food4'] as const;
+export type ProbeLine = (typeof PROBE_LINES)[number];
 
-/** The reading field each channel is folded from. */
-const CHANNEL_FIELD: Record<RollupChannel, keyof TemperatureReading> = {
+/** The reading field each Probe Line is folded from. */
+const PROBE_LINE_FIELD: Record<ProbeLine, keyof TemperatureReading> = {
   smoker: 'smokerTemp',
   food1: 'food1Temp',
   food2: 'food2Temp',
@@ -53,16 +53,16 @@ const CHANNEL_FIELD: Record<RollupChannel, keyof TemperatureReading> = {
   food4: 'food4Temp',
 };
 
-/** One channel of one minute slot. */
-export interface ChannelStats {
+/** One Probe Line of one minute slot. */
+export interface ProbeLineStats {
   n: number;
   min: number;
   max: number;
   sum: number;
 }
 
-/** One minute: the channels that had at least one reading in it. */
-export type MinuteSlot = Partial<Record<RollupChannel, ChannelStats>>;
+/** One minute: the Probe Lines that had at least one reading in it. */
+export type MinuteSlot = Partial<Record<ProbeLine, ProbeLineStats>>;
 
 /** The minute slots of an hour, keyed by minute `"0"`..`"59"`. */
 export type HourSlots = Record<string, MinuteSlot>;
@@ -95,7 +95,7 @@ export function rollupDocumentId(deviceId: string, hourStartMs: number): string 
   return `${encodeURIComponent(deviceId)}:${new Date(hourStartMs).toISOString().slice(0, 13)}`;
 }
 
-function mergeStats(into: ChannelStats | undefined, add: ChannelStats): ChannelStats {
+function mergeStats(into: ProbeLineStats | undefined, add: ProbeLineStats): ProbeLineStats {
   if (!into) {
     return { ...add };
   }
@@ -115,10 +115,10 @@ export function mergeSlots(into: HourSlots, add: HourSlots): HourSlots {
   }
   for (const [minute, slot] of Object.entries(add)) {
     const target: MinuteSlot = merged[minute] ?? {};
-    for (const channel of ROLLUP_CHANNELS) {
-      const stats = slot[channel];
+    for (const line of PROBE_LINES) {
+      const stats = slot[line];
       if (stats) {
-        target[channel] = mergeStats(target[channel], stats);
+        target[line] = mergeStats(target[line], stats);
       }
     }
     merged[minute] = target;
@@ -141,7 +141,7 @@ export interface RollupDelta {
  * Folds readings into one {@link RollupDelta} per (device, UTC hour), in
  * memory. The bucket is the reading's `timestamp` (as `toTemperatureReading`
  * chose it). A reading whose timestamp does not parse is skipped, and so is a
- * channel that is not a finite number.
+ * Probe Line that is not a finite number.
  */
 export function foldReadings(readings: readonly TemperatureReading[]): RollupDelta[] {
   const deltas = new Map<string, RollupDelta>();
@@ -165,10 +165,10 @@ export function foldReadings(readings: readonly TemperatureReading[]): RollupDel
     const minute = String(Math.floor((epochMs - hourMs) / MINUTE_MS));
     const slot: MinuteSlot = delta.slots[minute] ?? {};
     let counted = false;
-    for (const channel of ROLLUP_CHANNELS) {
-      const value = reading[CHANNEL_FIELD[channel]];
+    for (const line of PROBE_LINES) {
+      const value = reading[PROBE_LINE_FIELD[line]];
       if (typeof value === 'number' && Number.isFinite(value)) {
-        slot[channel] = mergeStats(slot[channel], { n: 1, min: value, max: value, sum: value });
+        slot[line] = mergeStats(slot[line], { n: 1, min: value, max: value, sum: value });
         counted = true;
       }
     }

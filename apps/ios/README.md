@@ -927,12 +927,12 @@ app's `apps/web/src/cooks/chart-series.ts`, `cook-chart.tsx` and
 
 - **Series** (`ChartSeries`, MeatGeekKit, a pure function of the generated
   `CookChart` and `TemperatureMessage` types): one row per server bucket at
-  its start (`avg`, `min` → `lo`, `max` → `hi` per channel), then each pushed
+  its start (`avg`, `min` → `lo`, `max` → `hi` per Probe Line), then each pushed
   reading at or after the last bucket's end (`t + bucketSeconds`) as one row
   (`avg = lo = hi`), oldest first, at most 2,000 (the newest kept). Values
   are in the device's unit, converted and rounded as the live panel does.
-  `channels` is the channels with a value in some row, in Smoker, Food 1–4
-  order. A channel missing from a row is a gap, never zero: `segments(of:)`
+  `lines` is the Probe Lines with a value in some row, in Smoker, Food 1–4
+  order. A Probe Line missing from a row is a gap, never zero: `segments(of:)`
   splits its line there.
 - **States** (`CookChartModel`): "Loading chart…", "Chart not available" on
   404, the API's problem with **Retry** on any other failure, "No readings
@@ -944,16 +944,16 @@ app's `apps/web/src/cooks/chart-series.ts`, `cook-chart.tsx` and
   `LivePanelModel` hands every `temperature` message it accepts (the cook's
   device's) to `onReading`, as the web's `onReading` does, and the chart keeps
   the last 2,000. Backfilled readings are not drawn.
-- **View** (`MeatGeek/CookChartView.swift`): per channel a min–max band
-  (`AreaPlot`, 15 % of the channel's colour) and an average line (`LinePlot`),
+- **View** (`MeatGeek/CookChartView.swift`): per Probe Line a min–max band
+  (`AreaPlot`, 15 % of the Probe Line's colour) and an average line (`LinePlot`),
   broken at gaps; a lone point is marked (`PointPlot`). A legend, a time
   x-axis, a y-axis labelled °F or °C. Touch and hold (`chartXSelection`)
-  selects the nearest time: a rule and a callout with each channel's value
+  selects the nearest time: a rule and a callout with each Probe Line's value
   there (and the bucket's range), which stay after the finger lifts. The
-  colours are fixed per channel, the web chart's (the dataviz palette's
+  colours are fixed per Probe Line, the web chart's (the dataviz palette's
   categorical slots 1–5), each with a dark-mode step, checked with the
   palette validator. VoiceOver reads it as "Temperature chart" with the
-  channels, the number of points and each channel's latest value.
+  Probe Lines, the number of points and each Probe Line's latest value.
 
 The logic is unit tested in `ChartTests.swift` (MeatGeekKitTests): every case
 of `chart-series.spec.ts`, the model's states, the cook screen's wiring and

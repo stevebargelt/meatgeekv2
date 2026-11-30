@@ -44,7 +44,7 @@ describe('rollupDocumentId', () => {
 });
 
 describe('foldReadings', () => {
-  it('three readings in one minute give n=3 and the min, max and sum per channel', () => {
+  it('three readings in one minute give n=3 and the min, max and sum per Probe Line', () => {
     const deltas = foldReadings([
       reading('2026-11-20T10:15:05.000Z', { smokerTemp: 225, food1Temp: 150 }),
       reading('2026-11-20T10:15:25.000Z', { smokerTemp: 231.5, food1Temp: 152 }),
@@ -108,7 +108,7 @@ describe('foldReadings', () => {
 });
 
 describe('mergeSlots', () => {
-  it('adds n and sum, takes min of mins and max of maxes, and adds new slots and channels', () => {
+  it('adds n and sum, takes min of mins and max of maxes, and adds new slots and Probe Lines', () => {
     const merged = mergeSlots(
       { '1': { smoker: { n: 2, min: 220, max: 230, sum: 450 } } },
       {

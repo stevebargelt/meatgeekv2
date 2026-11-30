@@ -108,7 +108,7 @@ instead.
   (`COSMOSDB_TEMPERATURE_ROLLUPS_CONTAINER_NAME`, partition `/deviceId`), id
   `<deviceId>:<yyyy-mm-ddThh>` (the device id URI-encoded), with `deviceId`,
   `hourStart` (ISO, UTC) and `slots` keyed by minute `0`..`59`. Each slot holds,
-  per channel (`smoker`, `food1`..`food4`), `{n, min, max, sum}`. A channel a
+  per Probe Line (`smoker`, `food1`..`food4`), `{n, min, max, sum}`. A Probe Line a
   reading does not carry is not counted.
 - **The fold.** Each changed document goes through `toTemperatureReading` with its
   own `deviceId`, so the device is the hub identity and the time is
@@ -144,8 +144,8 @@ instead.
   documents from the hour containing `startTime` (and before `endTime`), minute
   slots outside the window are dropped, and the minutes are merged into the
   smallest of 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400 and 21600 s
-  buckets that keeps the chart at 720 points or fewer. Each channel of a point is
-  `{min, max, avg}` with `avg = Σsum / Σn`; empty buckets and channels are left
+  buckets that keeps the chart at 720 points or fewer. Each Probe Line of a point is
+  `{min, max, avg}` with `avg = Σsum / Σn`; empty buckets and Probe Lines are left
   out. `x-meatgeek-request-charge` is the cook and device point reads plus every
   query page. HAR-136: for a device the caller claimed, the window starts no
   earlier than the first whole minute at or after its `claimedAt`.

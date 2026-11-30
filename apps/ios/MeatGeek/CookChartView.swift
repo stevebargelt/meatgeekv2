@@ -37,10 +37,10 @@ struct CookChartSection: View {
     }
 }
 
-/// Per channel a min–max band and an average line, broken where the channel
+/// Per Probe Line a min–max band and an average line, broken where the Probe Line
 /// has no value, a legend, a time x-axis and a temperature y-axis in the
 /// device's unit. Touching and holding the chart (`chartXSelection`) selects
-/// the nearest time: a rule and a callout with each channel's value there,
+/// the nearest time: a rule and a callout with each Probe Line's value there,
 /// which stay after the finger lifts. Mirrors apps/web/src/cooks/cook-chart-view.tsx.
 struct CookChartView: View {
     let series: ChartSeries
@@ -74,7 +74,7 @@ struct CookChartView: View {
                 y: .value("Temperature", \.avg),
                 series: .value("Run", \.run)
             )
-            .foregroundStyle(by: .value("Channel", \.label))
+            .foregroundStyle(by: .value("Probe Line", \.label))
             .lineStyle(\.stroke)
 
             // A run of one point has no line: mark it.
@@ -83,7 +83,7 @@ struct CookChartView: View {
                 x: .value("Time", \.t),
                 y: .value("Temperature", \.avg)
             )
-            .foregroundStyle(by: .value("Channel", \.label))
+            .foregroundStyle(by: .value("Probe Line", \.label))
 
             if let selectedRow {
                 RuleMark(x: .value("Selected", selectedRow.t))
@@ -98,8 +98,8 @@ struct CookChartView: View {
             }
         }
         .chartForegroundStyleScale(
-            domain: series.channels.map(\.label),
-            range: series.channels.map(\.chartColor)
+            domain: series.lines.map(\.label),
+            range: series.lines.map(\.chartColor)
         )
         .chartYScale(domain: .automatic(includesZero: false))
         .chartYAxisLabel(LiveText.symbol(unit))
@@ -117,26 +117,26 @@ struct CookChartView: View {
     }
 }
 
-/// One channel's value at one time, flattened for the vectorized plots.
+/// One Probe Line's value at one time, flattened for the vectorized plots.
 private struct PlotPoint {
     let t: Date
-    let channel: LiveChannel
+    let line: ProbeLine
     let label: String
-    /// The channel's run this point is in: lines and bands never join runs.
+    /// The Probe Line's run this point is in: lines and bands never join runs.
     let run: String
     let avg: Double
     let lo: Double
     let hi: Double
     let isAlone: Bool
-    var band: Color { channel.chartColor.opacity(0.15) }
+    var band: Color { line.chartColor.opacity(0.15) }
     var stroke: StrokeStyle { StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round) }
 
     static func all(_ series: ChartSeries) -> [PlotPoint] {
-        series.channels.flatMap { channel in
-            series.segments(of: channel).flatMap { segment in
+        series.lines.flatMap { line in
+            series.segments(of: line).flatMap { segment in
                 segment.points.map { point in
                     PlotPoint(
-                        t: point.t, channel: channel, label: channel.label, run: segment.id,
+                        t: point.t, line: line, label: line.label, run: segment.id,
                         avg: point.value.avg, lo: point.value.lo, hi: point.value.hi,
                         isAlone: segment.points.count == 1
                     )
@@ -146,21 +146,21 @@ private struct PlotPoint {
     }
 }
 
-/// The selected time and each channel's value there.
+/// The selected time and each Probe Line's value there.
 private struct SelectionCallout: View {
     let row: ChartRow
-    let values: [(channel: LiveChannel, text: String)]
+    let values: [(line: ProbeLine, text: String)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(row.t, format: .dateTime.hour().minute())
                 .font(.caption.weight(.semibold))
-            ForEach(values, id: \.channel) { value in
+            ForEach(values, id: \.line) { value in
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(value.channel.chartColor)
+                        .fill(value.line.chartColor)
                         .frame(width: 8, height: 8)
-                    Text("\(value.channel.label) \(value.text)")
+                    Text("\(value.line.label) \(value.text)")
                         .font(.caption)
                         .monospacedDigit()
                 }
@@ -173,12 +173,12 @@ private struct SelectionCallout: View {
     }
 }
 
-extension LiveChannel {
-    /// A fixed colour per channel: the dataviz palette's categorical slots
+extension ProbeLine {
+    /// A fixed colour per Probe Line: the dataviz palette's categorical slots
     /// 1–5 (the web chart's), each with its dark-mode step. Checked with the
     /// palette validator: adjacent pairs clear the colour-blind separation
     /// target in both modes; in light mode Food 2–4 sit below 3:1 on white,
-    /// so the legend and the selection callout name every channel.
+    /// so the legend and the selection callout name every Probe Line.
     var chartColor: Color {
         let (light, dark): (UInt32, UInt32) = switch self {
         case .smoker: (0x2a78d6, 0x3987e5)

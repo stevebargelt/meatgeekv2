@@ -4,31 +4,31 @@ import type { TemperatureMessage } from '../live/hub';
 
 export type CookChart = components['schemas']['CookChart'];
 
-/** The chart's channels, in legend and colour order. */
-export const CHART_CHANNELS = [
-  { channel: 'smoker', reading: 'smokerTemp', label: 'Smoker' },
-  { channel: 'food1', reading: 'food1Temp', label: 'Food 1' },
-  { channel: 'food2', reading: 'food2Temp', label: 'Food 2' },
-  { channel: 'food3', reading: 'food3Temp', label: 'Food 3' },
-  { channel: 'food4', reading: 'food4Temp', label: 'Food 4' },
+/** The chart's Probe Lines, in legend and colour order. */
+export const PROBE_LINES = [
+  { line: 'smoker', reading: 'smokerTemp', label: 'Smoker' },
+  { line: 'food1', reading: 'food1Temp', label: 'Food 1' },
+  { line: 'food2', reading: 'food2Temp', label: 'Food 2' },
+  { line: 'food3', reading: 'food3Temp', label: 'Food 3' },
+  { line: 'food4', reading: 'food4Temp', label: 'Food 4' },
 ] as const;
 
-export type ChartChannel = (typeof CHART_CHANNELS)[number]['channel'];
+export type ProbeLine = (typeof PROBE_LINES)[number]['line'];
 
-/** One channel at one time, in the display unit. */
-export interface ChannelValue {
+/** One Probe Line at one time, in the display unit. */
+export interface ProbeLineValue {
   avg: number;
   lo: number;
   hi: number;
 }
 
 /** One x position: a server bucket (at its start) or a pushed reading (at its timestamp). */
-export type ChartRow = { t: number } & { [C in ChartChannel]?: ChannelValue };
+export type ChartRow = { t: number } & { [C in ProbeLine]?: ProbeLineValue };
 
 export interface ChartSeries {
   rows: ChartRow[];
-  /** Channels with a value in at least one row, in CHART_CHANNELS order. */
-  channels: ChartChannel[];
+  /** Probe Lines with a value in at least one row, in PROBE_LINES order. */
+  lines: ProbeLine[];
 }
 
 /** At most this many pushed readings are drawn after the server series; the newest are kept. */
@@ -51,10 +51,10 @@ export function buildChartSeries(
 ): ChartSeries {
   const rows: ChartRow[] = chart.points.map(point => {
     const row: ChartRow = { t: Date.parse(point.t) };
-    for (const { channel } of CHART_CHANNELS) {
-      const value = point[channel];
+    for (const { line } of PROBE_LINES) {
+      const value = point[line];
       if (value) {
-        row[channel] = {
+        row[line] = {
           avg: toDisplayUnit(value.avg, unit),
           lo: toDisplayUnit(value.min, unit),
           hi: toDisplayUnit(value.max, unit),
@@ -73,18 +73,18 @@ export function buildChartSeries(
     .slice(-MAX_PUSHED_ROWS);
   for (const { message, t } of live) {
     const row: ChartRow = { t };
-    for (const { channel, reading } of CHART_CHANNELS) {
+    for (const { line, reading } of PROBE_LINES) {
       const value = message[reading];
       if (value !== undefined) {
         const shown = toDisplayUnit(value, unit);
-        row[channel] = { avg: shown, lo: shown, hi: shown };
+        row[line] = { avg: shown, lo: shown, hi: shown };
       }
     }
     rows.push(row);
   }
 
-  const channels = CHART_CHANNELS.map(({ channel }) => channel).filter(channel =>
-    rows.some(row => row[channel] !== undefined)
+  const lines = PROBE_LINES.map(({ line }) => line).filter(line =>
+    rows.some(row => row[line] !== undefined)
   );
-  return { rows, channels };
+  return { rows, lines };
 }

@@ -29,8 +29,8 @@ const TWO_HOURS = makeChart([
 ]);
 
 describe('buildChartSeries', () => {
-  it('maps min, max and avg to lo, hi and avg for each channel, at the bucket start', () => {
-    const { rows, channels } = buildChartSeries(TWO_HOURS, [], 'fahrenheit');
+  it('maps min, max and avg to lo, hi and avg for each Probe Line, at the bucket start', () => {
+    const { rows, lines } = buildChartSeries(TWO_HOURS, [], 'fahrenheit');
     expect(rows).toEqual([
       { t: T0, smoker: { avg: 230, lo: 220, hi: 240 }, food1: { avg: 80, lo: 40, hi: 120 } },
       {
@@ -39,10 +39,10 @@ describe('buildChartSeries', () => {
         food1: { avg: 135, lo: 120, hi: 150 },
       },
     ]);
-    expect(channels).toEqual(['smoker', 'food1']);
+    expect(lines).toEqual(['smoker', 'food1']);
   });
 
-  it('omits a channel absent from every point, and keeps one present in only some', () => {
+  it('omits a Probe Line absent from every point, and keeps one present in only some', () => {
     const chart = makeChart([
       { t: iso(T0), smoker: { min: 1, max: 3, avg: 2 } },
       {
@@ -51,8 +51,8 @@ describe('buildChartSeries', () => {
         food3: { min: 5, max: 5, avg: 5 },
       },
     ]);
-    const { rows, channels } = buildChartSeries(chart, [], 'fahrenheit');
-    expect(channels).toEqual(['smoker', 'food3']);
+    const { rows, lines } = buildChartSeries(chart, [], 'fahrenheit');
+    expect(lines).toEqual(['smoker', 'food3']);
     expect(rows[0]).not.toHaveProperty('food3');
     for (const row of rows) {
       expect(row).not.toHaveProperty('food1');
@@ -72,7 +72,7 @@ describe('buildChartSeries', () => {
       food2Temp: 70,
     });
 
-    const { rows, channels } = buildChartSeries(TWO_HOURS, [after, inside, atEnd], 'fahrenheit');
+    const { rows, lines } = buildChartSeries(TWO_HOURS, [after, inside, atEnd], 'fahrenheit');
 
     expect(rows).toHaveLength(4);
     expect(rows[2]).toEqual({
@@ -86,14 +86,14 @@ describe('buildChartSeries', () => {
       food2: { avg: 70, lo: 70, hi: 70 },
     });
     expect(rows.some(row => row.smoker?.avg === 999)).toBe(false);
-    expect(channels).toEqual(['smoker', 'food1', 'food2']);
+    expect(lines).toEqual(['smoker', 'food1', 'food2']);
   });
 
   it('appends every pushed reading when the chart has no points', () => {
     const pushed = [makeTemperature({ timestamp: iso(T0), smokerTemp: 200, food1Temp: undefined })];
-    const { rows, channels } = buildChartSeries(makeChart([]), pushed, 'fahrenheit');
+    const { rows, lines } = buildChartSeries(makeChart([]), pushed, 'fahrenheit');
     expect(rows).toEqual([{ t: T0, smoker: { avg: 200, lo: 200, hi: 200 } }]);
-    expect(channels).toEqual(['smoker']);
+    expect(lines).toEqual(['smoker']);
   });
 
   it(`caps pushed rows at ${MAX_PUSHED_ROWS}, keeping the newest`, () => {
