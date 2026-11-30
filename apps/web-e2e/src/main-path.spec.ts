@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { CHART_BUCKETS, FakeApi, type Device } from './fakes/api';
+import { CHART_BUCKETS, FakeApi, type Cut, type Device } from './fakes/api';
 import { freezeClock, frozenIso } from './fakes/clock';
 import { FakeEntra } from './fakes/entra';
 import { FakeSignalRHub } from './fakes/signalr-hub';
@@ -35,10 +35,50 @@ async function blockTheInternet(page: Page, appOrigin: string, escaped: string[]
   });
 }
 
+/**
+ * The Cuts the started cook carries (#358): the web's start form sends none
+ * yet, so the fake stores these, one Milestone in each state.
+ */
+const CUTS: Cut[] = [
+  {
+    id: 'cut-flat',
+    name: 'Brisket flat',
+    meatType: 'brisket',
+    foodPort: 1,
+    milestones: [
+      {
+        id: 'm-wrap',
+        temperature: 165,
+        action: 'wrap',
+        smokerTarget: 275,
+        state: 'acknowledged',
+        reachedAt: frozenIso(-60 * 60_000),
+        acknowledgedAt: frozenIso(-55 * 60_000),
+      },
+      { id: 'm-pull', temperature: 203, action: 'pull', state: 'pending' },
+    ],
+  },
+  {
+    id: 'cut-ribs',
+    name: 'Spare ribs',
+    meatType: 'pork',
+    foodPort: 2,
+    milestones: [
+      {
+        id: 'm-ribs',
+        temperature: 140,
+        action: 'spritz',
+        state: 'reached',
+        reachedAt: frozenIso(-60_000),
+      },
+    ],
+  },
+];
+
 /** The code the fake device shows; the spec's example, not a real device's. */
 const CLAIM_CODE = '7K3M-9QXR-2HTV';
 
-test('sign in, claim the device, start a cook, see a pushed reading and the chart, stop the cook, release the device', async ({
+test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pushed reading and the chart, stop the cook, release the device', async ({
   page,
   baseURL,
 }) => {
@@ -51,6 +91,7 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
     device: DEVICE,
     negotiate: hub.connectionInfo,
     claimCode: CLAIM_CODE,
+    cuts: CUTS,
   });
 
   await blockTheInternet(page, appOrigin, escaped);
@@ -103,6 +144,20 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
   const cookId = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() as string);
   expect(cookId).toMatch(UUID);
   await expect(page.getByRole('heading', { name: 'Saturday brisket' })).toBeVisible();
+
+  // Cuts by Food Port, each Milestone with its state (read-only).
+  const cuts = page.getByRole('region', { name: 'Cuts' });
+  const flat = cuts.getByRole('listitem', { name: 'Food 1: Brisket flat' });
+  const ribs = cuts.getByRole('listitem', { name: 'Food 2: Spare ribs' });
+  await expect(flat.getByRole('heading')).toHaveText('Food 1 · Brisket flat');
+  await expect(flat.locator('.milestone')).toHaveCount(2);
+  await expect(flat.locator('.milestone[data-state="acknowledged"]')).toContainText(
+    '165 °F · wrap · smoker to 275 °F'
+  );
+  await expect(flat.locator('.milestone[data-state="pending"]')).toContainText('203 °F · pull');
+  await expect(ribs.locator('.milestone[data-state="reached"]')).toContainText('140 °F · spritz');
+  await expect(ribs.locator('.milestone-state')).toHaveText(/^Reached /);
+  await expect(cuts.getByRole('button')).toHaveCount(0);
 
   // Live panel: connected, no reading yet.
   const panel = page.getByTestId('cook-live-panel');
