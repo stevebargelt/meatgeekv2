@@ -901,10 +901,10 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
    now shows **Time Sensitive Notifications**; leave it on.
 4. **Close the app**: swipe it away in the app switcher, and lock the phone.
 5. **Start a cook on the web** (<https://meatgeekv2-web.vercel.app>) on the
-   same device, with a Smoker target at or below the smoker's current
+   same device, with a Smoker target within ±25 °F of the smoker's current
    reading (the web sets no Food Port target until #358). Within about 30
    seconds (two readings, 5 s apart, then Apple) the lock screen shows
-   "Smoker reached 225 °F", with the cook's name, and the phone sounds.
+   "<Cook name>: Smoker ready at 227 °F" (#368), and the phone sounds.
 6. **Repeat with a Focus on.** Stop that cook on the web. Turn on a Focus
    (Do Not Disturb) that does not allow MeatGeek but keeps Time Sensitive
    notifications allowed (the Focus default), lock the phone, and start

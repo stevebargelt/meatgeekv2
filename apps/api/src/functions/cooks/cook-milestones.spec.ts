@@ -93,7 +93,7 @@ describe('Cuts and Milestones on the reading stream (#355)', () => {
     expect(stored(h).cuts?.[0].milestones.every(m => m.state === 'pending')).toBe(true);
   });
 
-  it('alerts the smoker and a Milestone as two kinds of alert', async () => {
+  it('sends Smoker Ready and a Milestone as two kinds of alert', async () => {
     const h = new Harness();
     h.startCookWithCuts(brisket(), { grill: 225 });
     await h.registerPhone(PHONE);
@@ -104,10 +104,10 @@ describe('Cuts and Milestones on the reading stream (#355)', () => {
     );
 
     expect(h.apple.alerts().map(a => [a.title, a.body])).toEqual([
-      ['Smoker reached 225 °F', 'Brisket'],
+      ['Brisket: Smoker ready at 227 °F', undefined],
       ['Brisket point reached 165 °F', 'Brisket: Wrap'],
     ]);
-    expect(stored(h).targetsAlerted).toEqual({ grill: at(2) });
+    expect(stored(h).smokerReadyAlerted).toEqual(at(2));
     expect(stored(h).milestonesAlerted).toEqual({ wrap: at(2) });
   });
 

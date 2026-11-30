@@ -128,7 +128,8 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
       writes.push(cook);
       stored.set(cook.id, { ...cook });
       deviceHolder.set(cook.deviceId, cook.id);
-      return { outcome: 'created', cook: echoResource ? { ...cook } : cook, requestCharge: 7.42 };
+      // As CooksRepository.startCook: projected by toCook.
+      return { outcome: 'created', cook: toCook(echoResource ? { ...cook } : cook), requestCharge: 7.42 };
     },
   };
 }
@@ -234,6 +235,64 @@ const CUTS: CutRequest[] = [
     milestones: [{ id: 'wrap', temperature: 165, action: 'Wrap', smokerTarget: 250 }],
   },
 ];
+
+describe('startCookHandler: Smoker Target, Smoker Range and Smoker Ready (#368)', () => {
+  type Stored = Cook & Record<string, unknown>;
+
+  it('starts the history with the Smoker Target and Smoker Ready pending', async () => {
+    const { deps, writes } = authedDeps();
+
+    await startCookHandler(mockRequest({ ...validBody, smokerTarget: 225 }), mockContext().ctx, deps);
+
+    const stored = writes[0] as Stored;
+    expect(stored['smokerTargets']).toEqual([{ temperature: 225, setAt: stored.startTime }]);
+    expect(stored['smokerReady']).toEqual({ state: 'pending' });
+    expect(stored['smokerRange']).toBe(25);
+  });
+
+  it('applies the Owner\'s default Smoker Range at start', async () => {
+    const { deps, writes } = authedDeps();
+    const asked: string[] = [];
+
+    const res = await startCookHandler(mockRequest(validBody), mockContext().ctx, {
+      ...deps,
+      ownerDefaultSmokerRange: async userId => {
+        asked.push(userId);
+        return 15;
+      },
+    });
+
+    expect(asked).toEqual([PRINCIPAL_USER_ID]);
+    const stored = writes[0] as Stored;
+    expect(stored['smokerRange']).toBe(15);
+    expect(stored['smokerTargets']).toEqual([]);
+    // Stored only: the contract is unchanged.
+    expect(res.jsonBody).not.toHaveProperty('smokerRange');
+    expect(res.jsonBody).not.toHaveProperty('smokerTargets');
+    expect(res.jsonBody).not.toHaveProperty('smokerReady');
+  });
+
+  it.each([
+    ['no default', async () => undefined],
+    ['a default that is not a Smoker Range', async () => -3],
+    [
+      'a profile read that fails',
+      async () => {
+        throw new Error('cosmos down');
+      },
+    ],
+  ])('falls back to ±25 °F for %s', async (_name, read) => {
+    const { deps, writes } = authedDeps();
+
+    const res = await startCookHandler(mockRequest(validBody), mockContext().ctx, {
+      ...deps,
+      ownerDefaultSmokerRange: read as () => Promise<number | undefined>,
+    });
+
+    expect(res.status).toBe(201);
+    expect((writes[0] as Stored)['smokerRange']).toBe(25);
+  });
+});
 
 describe('startCookHandler', () => {
   it('writes exactly one cook partitioned on the authenticated principal, then emits', async () => {

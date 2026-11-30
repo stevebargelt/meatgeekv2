@@ -15,6 +15,11 @@ import { at, batchOf, COOK, DEVICE, Harness, noopMeter, OWNER } from './targets-
  * ./target-alerts.spec.ts.
  */
 
+/** The cook's stored Smoker Ready (#368): stored only, never returned. */
+function smokerReadyOf(h: Harness): unknown {
+  return (h.container.peek(OWNER, COOK) as Record<string, unknown>)['smokerReady'];
+}
+
 describe('recordTargetsReachedHandler', () => {
   it('records a probe as reached at the second of two readings in a row at or above its target', async () => {
     const h = new Harness();
@@ -42,7 +47,7 @@ describe('recordTargetsReachedHandler', () => {
     await h.send({ n: 1, smokerTemp: 226 });
     await h.send({ n: 2, smokerTemp: 227 });
 
-    expect((await h.cook()).targetsReached).toEqual({ grill: { reachedAt: at(2) } });
+    expect(smokerReadyOf(h)).toEqual({ state: 'ready', readyAt: at(2), temperature: 227 });
   });
 
   it('keeps a channel reached, with its first time, while it hovers at the target or dips less than 15 °F', async () => {
@@ -79,30 +84,67 @@ describe('recordTargetsReachedHandler', () => {
     });
   });
 
-  it('never re-arms the smoker by falling', async () => {
+  it('keeps the Smoker ready for its Smoker Target when the lid is lifted (#368)', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
 
     await h.send({ n: 1, smokerTemp: 230 }, { n: 2, smokerTemp: 231 });
-    // The lid is lifted: the chamber falls far more than 15 °F, then recovers.
+    // The lid is lifted: the chamber falls out of the range, then recovers.
     await h.send({ n: 3, smokerTemp: 150 }, { n: 4, smokerTemp: 120 });
     await h.send({ n: 5, smokerTemp: 226 }, { n: 6, smokerTemp: 227 });
 
-    expect((await h.cook()).targetsReached).toEqual({ grill: { reachedAt: at(2) } });
+    expect(smokerReadyOf(h)).toEqual({ state: 'ready', readyAt: at(2), temperature: 231 });
+    expect((await h.cook()).targetsReached).toBeUndefined();
+  });
+
+  it('makes the Smoker ready only on two Readings in a row inside the Smoker Range (#368)', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+
+    // Above the range (225 ± 25) counts as outside, as below does.
+    await h.send({ n: 1, smokerTemp: 240 }, { n: 2, smokerTemp: 260 }, { n: 3, smokerTemp: 245 });
+    await h.send({ n: 4, smokerTemp: 190 });
+    expect(smokerReadyOf(h)).toEqual({ state: 'pending' });
+
+    // A Reading without the Smoker Probe neither counts nor breaks the run.
+    await h.send({ n: 5, smokerTemp: 200 }, { n: 6, food1Temp: 100 });
+    expect(smokerReadyOf(h)).toEqual({ state: 'pending' });
+    await h.send({ n: 7, smokerTemp: 210 });
+    expect(smokerReadyOf(h)).toEqual({ state: 'ready', readyAt: at(7), temperature: 210 });
+  });
+
+  it('does not count a redelivered Reading twice for Smoker Ready (#368)', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+
+    await h.send({ n: 1, smokerTemp: 226 });
+    await h.send({ n: 1, smokerTemp: 226 });
+    expect(smokerReadyOf(h)).toEqual({ state: 'pending' });
+  });
+
+  it('never makes the Smoker ready for a cook with no Smoker Target, but keeps the newest Reading seen', async () => {
+    const h = new Harness();
+    h.startCook({ probe1: 203 });
+
+    await h.send({ n: 1, smokerTemp: 225 }, { n: 2, smokerTemp: 225 });
+
+    expect(smokerReadyOf(h)).toEqual({ state: 'pending' });
+    expect((h.container.peek(OWNER, COOK) as Record<string, unknown>)['smokerReadyStored']).toEqual(
+      { seen: at(2) }
+    );
   });
 
   it('reaches a target already met when the cook starts under the same rule', async () => {
     const h = new Harness();
-    h.startCook({ grill: 100, probe1: 50 });
+    h.startCook({ grill: 240, probe1: 50 });
 
     await h.send({ n: 1, smokerTemp: 240, food1Temp: 60 });
     expect((await h.cook()).targetsReached).toBeUndefined();
+    expect(smokerReadyOf(h)).toEqual({ state: 'pending' });
 
     await h.send({ n: 2, smokerTemp: 241, food1Temp: 61 });
-    expect((await h.cook()).targetsReached).toEqual({
-      grill: { reachedAt: at(2) },
-      probe1: { reachedAt: at(2) },
-    });
+    expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
+    expect(smokerReadyOf(h)).toEqual({ state: 'ready', readyAt: at(2), temperature: 241 });
   });
 
   it('never reaches a channel with no reading and leaves its state unchanged', async () => {

@@ -1,4 +1,4 @@
-import type { DeviceConfiguration, TargetsAlerted } from '@meatgeekv2/api-interfaces';
+import type { DeviceConfiguration } from '@meatgeekv2/api-interfaces';
 import { ValueType, type Meter } from '@opentelemetry/api';
 
 import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
@@ -10,10 +10,12 @@ import { milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
  * #244 — the alert a reached target sends to each of the cook owner's phones
  * (spec #237, "The alert").
  *
- * WHEN. Two kinds of alert are due (#355). The smoker, when the cook says it
- * has reached its target (`targetsReached.grill`) and that `reachedAt` is not
- * the one in `targetsAlerted.grill`: it never re-arms by falling, so it alerts
- * once per target. A Milestone, keyed by its id, when it is reached and its
+ * WHEN. Two kinds of alert are due (#355). Smoker Ready (#368, the Smoker
+ * Ready Notification), when the cook's Smoker Ready is ready and its
+ * `readyAt` is not the one in `smokerReadyAlerted`: Smoker Ready happens once
+ * per Smoker Target (./smoker-rule.ts), so it is sent once per Smoker Target,
+ * and again after a change once the Smoker is ready for the new one. It
+ * replaces #237's "Smoker reached" alert. A Milestone, keyed by its id, when it is reached and its
  * `reachedAt` is not the one in `milestonesAlerted`: each reach is its own
  * alert, so a Milestone made pending by an edit and reached again is due
  * again. An acknowledged Milestone is never due.
@@ -30,10 +32,11 @@ import { milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
  * A user with no phones has nothing to send, and the channel is recorded so a
  * phone registered later is not sent an old alert.
  *
- * TEXT. Title "Brisket reached 165 °F" (the Cut) or "Smoker reached 225 °F",
- * in the device's unit, converted from °F as the app's live panel converts
- * it. Body: the cook's name, and for a Milestone its action label:
- * "Sunday brisket: Wrap". When the push is sent more than
+ * TEXT. A Milestone: title "Brisket reached 165 °F" (the Cut), in the device's
+ * unit, converted from °F as the app's live panel converts it; body the
+ * cook's name and its action label: "Sunday brisket: Wrap". Smoker Ready:
+ * title "Sunday brisket: Smoker ready at 228 °F" (the Smoker Probe on the
+ * Reading that made it ready), no body. When the push is sent more than
  * {@link LATE_READING_MS} after the reach (a late reading, buffered while the
  * device was offline), the title ends with how long ago: "… 40 minutes ago".
  * A duration, never a clock time: the server has no trustworthy time zone.
@@ -110,10 +113,15 @@ export function alertText(input: {
   const temperature = `${toDisplayUnit(input.targetF, input.unit)} ${unitSymbol(input.unit)}`;
   const age = input.now.getTime() - Date.parse(input.reachedAt);
   const late = age > LATE_READING_MS ? ` ${agoText(age)}` : '';
+  if (input.alert.kind === 'smokerReady') {
+    return {
+      title: `${input.cookName}: Smoker ready at ${temperature}${late}`,
+      body: '',
+    };
+  }
   return {
-    title: `${input.alert.kind === 'smoker' ? 'Smoker' : input.alert.cutName} reached ${temperature}${late}`,
-    body:
-      input.alert.kind === 'smoker' ? input.cookName : `${input.cookName}: ${input.alert.action}`,
+    title: `${input.alert.cutName} reached ${temperature}${late}`,
+    body: `${input.cookName}: ${input.alert.action}`,
   };
 }
 
@@ -134,7 +142,7 @@ export function alertPayload(
   milestoneId?: string
 ): { aps: Record<string, unknown>; [key: string]: unknown } {
   const aps: Record<string, unknown> = {
-    alert: { title: text.title, body: text.body },
+    alert: text.body === '' ? { title: text.title } : { title: text.title, body: text.body },
     sound: 'default',
     'interruption-level': 'time-sensitive',
     'thread-id': cookId,
@@ -145,10 +153,12 @@ export function alertPayload(
   return { aps: { ...aps, category: MILESTONE_ALERT_CATEGORY }, cookId, milestoneId };
 }
 
-/** A due alert: the smoker's reach, or a Milestone's, not yet alerted. */
+/** A due alert: Smoker Ready, or a Milestone's reach, not yet alerted. For
+ *  Smoker Ready, `reachedAt` is its `readyAt` and `targetF` the Smoker Probe
+ *  on that Reading. */
 export type DueAlert =
   | {
-      readonly kind: 'smoker';
+      readonly kind: 'smokerReady';
       readonly reachedAt: string;
       readonly targetF: number;
     }
@@ -161,15 +171,26 @@ export type DueAlert =
       readonly targetF: number;
     };
 
-/** The cook's reaches not yet alerted: the smoker first, then the Milestones in Cut order. */
+/** Smoker Ready's `readyAt` and temperature, when the cook's Smoker is ready. */
+function smokerReadyOf(cook: StoredCookDocument): { at: string; temperature: number } | undefined {
+  const ready = cook.smokerReady;
+  if (ready?.state !== 'ready' || ready.readyAt === undefined) return undefined;
+  if (typeof ready.temperature !== 'number') return undefined;
+  return { at: ready.readyAt, temperature: ready.temperature };
+}
+
+/** The `readyAt` whose Smoker Ready Notification is recorded; on a cook
+ *  stored before #368, #237's smoker alert (`targetsAlerted.grill`). */
+export function smokerReadyAlertedOf(cook: StoredCookDocument): string | undefined {
+  return cook.smokerReadyAlerted ?? cook.targetsAlerted?.grill;
+}
+
+/** The cook's alerts not yet sent: Smoker Ready first, then the Milestones in Cut order. */
 export function dueAlerts(cook: StoredCookDocument): DueAlert[] {
   const due: DueAlert[] = [];
-  const smokerAt = cook.targetsReached?.grill?.reachedAt;
-  const smokerF = cook.targetTemps?.grill;
-  if (smokerAt !== undefined && typeof smokerF === 'number') {
-    if (cook.targetsAlerted?.grill !== smokerAt) {
-      due.push({ kind: 'smoker', reachedAt: smokerAt, targetF: smokerF });
-    }
+  const ready = smokerReadyOf(cook);
+  if (ready !== undefined && smokerReadyAlertedOf(cook) !== ready.at) {
+    due.push({ kind: 'smokerReady', reachedAt: ready.at, targetF: ready.temperature });
   }
   const alerted = milestonesAlertedOf(cook);
   for (const cut of milestoneStateOf(cook).cuts) {
@@ -190,23 +211,20 @@ export function dueAlerts(cook: StoredCookDocument): DueAlert[] {
 }
 
 /**
- * The alerted records with `done` recorded, keeping only reaches still
- * current on `cook` (the smoker still reached, a Milestone reached or since
- * acknowledged at that same time).
+ * The alerted records with `done` recorded, keeping only what is still
+ * current on `cook` (Smoker Ready at that same `readyAt`, a Milestone reached
+ * or since acknowledged at that same time). A Smoker Target changed since
+ * keeps the record: the next Smoker Ready has its own `readyAt`.
  */
 export function recordAlerted(
   cook: StoredCookDocument,
   done: readonly DueAlert[]
-): { targetsAlerted?: TargetsAlerted; milestonesAlerted?: Record<string, string> } {
-  const targetsAlerted: TargetsAlerted = {};
-  const smokerAt = cook.targetsReached?.grill?.reachedAt;
-  if (
-    smokerAt !== undefined &&
-    (done.some(d => d.kind === 'smoker' && d.reachedAt === smokerAt) ||
-      cook.targetsAlerted?.grill === smokerAt)
-  ) {
-    targetsAlerted.grill = smokerAt;
-  }
+): { smokerReadyAlerted?: string; milestonesAlerted?: Record<string, string> } {
+  const readyAt = smokerReadyOf(cook)?.at;
+  const smokerReadyAlerted =
+    readyAt !== undefined && done.some(d => d.kind === 'smokerReady' && d.reachedAt === readyAt)
+      ? readyAt
+      : smokerReadyAlertedOf(cook);
   const before = milestonesAlertedOf(cook);
   const milestonesAlerted: Record<string, string> = {};
   for (const cut of milestoneStateOf(cook).cuts) {
@@ -219,7 +237,7 @@ export function recordAlerted(
     }
   }
   return {
-    targetsAlerted: Object.keys(targetsAlerted).length > 0 ? targetsAlerted : undefined,
+    smokerReadyAlerted,
     milestonesAlerted: Object.keys(milestonesAlerted).length > 0 ? milestonesAlerted : undefined,
   };
 }

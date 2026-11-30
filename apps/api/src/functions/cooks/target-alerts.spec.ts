@@ -98,7 +98,7 @@ describe('target alerts', () => {
     expect(h.apple.sent).toHaveLength(0);
   });
 
-  it('names the smoker, and alerts once while a channel hovers at its target', async () => {
+  it('sends the Smoker Ready Notification once while the Smoker hovers in its range (#368)', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
     await h.registerPhone(PHONE_1);
@@ -107,7 +107,8 @@ describe('target alerts', () => {
     await h.send({ n: 3, smokerTemp: 224 }, { n: 4, smokerTemp: 226 });
     await h.send({ n: 5, smokerTemp: 225 }, { n: 6, smokerTemp: 225 });
 
-    expect(h.apple.titles()).toEqual(['Smoker reached 225 °F']);
+    expect(h.apple.titles()).toEqual(['Brisket: Smoker ready at 227 °F']);
+    expect(h.apple.alerts()[0].body).toBeUndefined();
   });
 
   it("shows the temperature in the device's unit, converted as the live panel converts it", async () => {
@@ -122,7 +123,11 @@ describe('target alerts', () => {
     );
 
     // (225 - 32) × 5/9 = 107.2̅ → 107.2; (203 - 32) × 5/9 = 95.
-    expect(h.apple.titles()).toEqual(['Smoker reached 107.2 °C', 'Food 1 reached 95 °C']);
+    // Smoker Ready names the Smoker Probe: (231 - 32) × 5/9 = 110.5̅ → 110.6.
+    expect(h.apple.titles()).toEqual([
+      'Brisket: Smoker ready at 110.6 °C',
+      'Food 1 reached 95 °C',
+    ]);
   });
 
   it('sends each target reached as its own alert, in one thread for the cook', async () => {
@@ -183,7 +188,7 @@ describe('target alerts', () => {
     expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F']);
   });
 
-  it('alerts the smoker once per target, even after the lid is lifted', async () => {
+  it('sends Smoker Ready once per Smoker Target, even after the lid is lifted (#368)', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
     await h.registerPhone(PHONE_1);
@@ -192,7 +197,7 @@ describe('target alerts', () => {
     await h.send({ n: 3, smokerTemp: 150 }, { n: 4, smokerTemp: 120 });
     await h.send({ n: 5, smokerTemp: 226 }, { n: 6, smokerTemp: 227 });
 
-    expect(h.apple.titles()).toEqual(['Smoker reached 225 °F']);
+    expect(h.apple.titles()).toEqual(['Brisket: Smoker ready at 231 °F']);
   });
 
   it('sends nothing for a reading that arrives after its cook was stopped', async () => {

@@ -13,6 +13,9 @@ import type {
   Cut,
   MilestonesPending,
   MilestonesSeen,
+  SmokerReady,
+  SmokerReadyStored,
+  SmokerTargetChange,
   TargetsAlerted,
   TargetsPending,
   TargetsReached,
@@ -63,10 +66,9 @@ void cookFieldsAreExhaustive;
  *  cannot see. Never returned to a caller without going through {@link toCook}. */
 type StoredCook = Cook;
 
-/** A stored cook with the fields that are stored but never returned: the smoker
- *  target rule's pending reading and, after a change, the newest reading time
- *  already counted (see apps/api/src/functions/cooks/smoker-reach-rule.ts);
- *  the Cook's Cuts and the Milestone rule's state (#355, see
+/** A stored cook with the fields that are stored but never returned: the
+ *  Smoker Target history, Smoker Range and Smoker Ready state (#368, see
+ *  apps/api/src/functions/cooks/cook-smoker.ts); the Cook's Cuts and the Milestone rule's state (#355, see
  *  apps/api/src/functions/cooks/cook-milestones.ts); and the `reachedAt` whose
  *  alert Apple accepted, for the smoker and per Milestone (#244, see
  *  apps/api/src/functions/cooks/target-alerts.ts). */
@@ -75,7 +77,8 @@ export interface StoredCookDocument extends Cook {
    *  it as `smokerTarget`). Probe keys are only on cooks stored before Cuts
    *  (#355's bridge, ./cook-milestones.ts `milestoneStateOf`). */
   targetTemps?: TargetTemperatures;
-  /** The smoker's reach in `grill`; probe keys mirror reached Milestones. Never returned. */
+  /** Probe keys mirror reached Milestones. A `grill` key is #237's smoker
+   *  reach, left on cooks stored before #368. Never returned. */
   targetsReached?: TargetsReached;
   /** On cooks stored before Cuts: the kind of meat, now on each Cut. */
   meatType?: string;
@@ -90,6 +93,17 @@ export interface StoredCookDocument extends Cook {
   milestonesSeen?: MilestonesSeen;
   /** #355: per Milestone id, the `reachedAt` whose alert every phone answered. */
   milestonesAlerted?: Record<string, string>;
+  /** #368: every Smoker Target the Owner set, with when; the last is current
+   *  and equals `targetTemps.grill` while the Cook has one. */
+  smokerTargets?: SmokerTargetChange[];
+  /** #368: ±°F around the Smoker Target. */
+  smokerRange?: number;
+  /** #368: Smoker Ready for the current Smoker Target. */
+  smokerReady?: SmokerReady;
+  /** #368: the Smoker Ready rule's pending and newest-seen Reading times. */
+  smokerReadyStored?: SmokerReadyStored;
+  /** #368: the `readyAt` whose Smoker Ready Notification every phone answered. */
+  smokerReadyAlerted?: string;
   /** #250: when the lock-screen activity's last update was accepted by Apple. */
   activityUpdatedAt?: string;
   /** #250: the content state of that update, so the end carries the last temperatures. */

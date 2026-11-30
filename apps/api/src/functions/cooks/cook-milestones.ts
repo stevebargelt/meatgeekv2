@@ -204,18 +204,20 @@ export function nextPendingTargets(cuts: readonly Cut[]): Partial<Record<Probe, 
   return targets;
 }
 
+/** `map`, or `undefined` when it is empty: empty state is stored as absent. */
+export function nonEmpty<T extends object>(map: T | undefined): T | undefined {
+  return map !== undefined && Object.keys(map).length > 0 ? map : undefined;
+}
+
 /**
- * The stored fields for `state`, with the contract's `targetsReached` probes
- * rebuilt from it over the smoker's `grill` entry in `targetsReached`.
+ * The stored fields for `state`, with `targetsReached` rebuilt from its
+ * probes. #237's smoker reach (`grill`) is dropped: Smoker Ready replaced it
+ * (#368, ./cook-smoker.ts).
  */
 export function milestoneFields(
-  state: MilestoneRuleState,
-  targetsReached: TargetsReached | undefined
+  state: MilestoneRuleState
 ): Pick<StoredCookDocument, 'cuts' | 'milestonesPending' | 'milestonesSeen' | 'targetsReached'> {
   const reached: TargetsReached = { ...probesReachedOf(state.cuts) };
-  if (targetsReached?.grill !== undefined) reached.grill = targetsReached.grill;
-  const nonEmpty = <T extends object>(map: T): T | undefined =>
-    Object.keys(map).length > 0 ? map : undefined;
   return {
     cuts: [...state.cuts],
     milestonesPending: nonEmpty(state.pending),
