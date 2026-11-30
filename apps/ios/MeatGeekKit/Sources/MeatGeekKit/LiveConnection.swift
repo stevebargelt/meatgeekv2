@@ -37,6 +37,10 @@ public enum LiveConnectionEvent: Equatable, Sendable, CustomStringConvertible {
     case reconnected
     /// The next negotiate waits this long.
     case retrying(after: Duration)
+    /// #434: `stop()`: the connection's owner closed it (the screen went
+    /// away, the app went to the background, the cook ended). Nothing
+    /// follows.
+    case stopped
 
     public var description: String {
         switch self {
@@ -51,6 +55,7 @@ public enum LiveConnectionEvent: Equatable, Sendable, CustomStringConvertible {
         case .reconnecting: "hub reconnecting"
         case .reconnected: "hub reconnected"
         case .retrying(let after): "negotiate again in \(after.components.seconds) s"
+        case .stopped: "stopped"
         }
     }
 
@@ -178,6 +183,7 @@ public final class LiveConnection {
     public func stop() {
         guard !stopped else { return }
         stopped = true
+        handlers.onEvent(.stopped)
         task?.cancel()
         task = nil
         disarmDeadline()

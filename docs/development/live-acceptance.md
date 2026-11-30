@@ -1350,7 +1350,16 @@ id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
       proof prints that log and any system alert over the app (the
       notification prompt) into the raw log. A run that gave up an attempt
       and then recovered within 90 s still shows it. A start error is
-      logged as its domain and code only, never with its URL;
+      logged as its domain and code only, never with its URL. A connection
+      its screen closes logs `stopped` (#434). Before it polls, the step
+      waits up to 5 s (`LiveBound.alert`) for the notification permission
+      prompt the cook screen asks for, answers **Allow** and prints `A system
+      alert is over the app: "<its text>"` and `Answered it: Allow`, or `No
+      system alert came up within 5 s of the cook screen`. An alert that
+      query missed blocks the tap on the cook's status that follows, and the
+      proof's interruption monitor answers and names it the same way. The
+      prompt makes the app inactive, which since #434 leaves both live
+      connections open: only the background closes them;
    6. **stop** the cook, confirmed: `Status, Completed`;
    7. **release** the device from its screen, confirmed: it leaves the list.
 

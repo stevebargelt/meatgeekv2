@@ -711,11 +711,28 @@ struct CookActivityTrackerTests {
         h.apiCook.value = Self.active()
         h.cooks.apply(Self.active())
         await h.connected()
-        h.tracker.setAppActive(false)
+        h.tracker.setScenePhase(.background)
         #expect(!h.tracker.isConnected)
         #expect(h.hubs.latest?.stops == 1)
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("a second hub started") { h.hubs.hubs.count == 2 && h.hubs.latest?.starts == 1 }
+        #expect(h.tracker.isConnected)
+    }
+
+    @Test("#434: a system alert over the app (inactive) keeps following readings")
+    func inactiveKeepsFollowing() async throws {
+        let h = ActivityHarness()
+        await h.open()
+        h.apiCook.value = Self.active()
+        h.cooks.apply(Self.active())
+        await h.connected()
+        h.tracker.setScenePhase(.inactive)
+        #expect(h.tracker.isConnected)
+        #expect(h.hubs.latest?.stops == 0)
+        try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224))
+        #expect(h.port.states.values.contains { $0.smokerTemp == 224 })
+        h.tracker.setScenePhase(.active)
+        #expect(h.hubs.hubs.count == 1)
         #expect(h.tracker.isConnected)
     }
 
@@ -725,7 +742,7 @@ struct CookActivityTrackerTests {
         await h.open()
         h.port.shown = [.init(id: "earlier", cookID: "cook-1")]
         h.apiCook.value = Self.active()
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("taken over") { h.tracker.trackedCookIDs == ["cook-1"] }
         #expect(h.port.calls == [.update(id: "earlier")])
 
@@ -746,7 +763,7 @@ struct CookActivityTrackerTests {
         h.port.shown = [.init(id: "earlier", cookID: "cook-1")]
         h.port.states["earlier"] = .init(smokerTemp: 224, food1Temp: 204, temperatureUnit: .fahrenheit)
         h.apiCook.value = Self.stopped(Self.active())
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("ended") { h.port.calls == [.end(id: "earlier")] }
         #expect(h.tracker.trackedCookIDs.isEmpty)
         #expect(!h.tracker.isConnected)
@@ -760,8 +777,8 @@ struct CookActivityTrackerTests {
         h.port.shown = [.init(id: "other-account", cookID: "cook-9")]
         h.port.states["other-account"] = .init(smokerTemp: 230, temperatureUnit: .celsius)
         h.apiCook.value = nil
-        h.tracker.setAppActive(false)
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.background)
+        h.tracker.setScenePhase(.active)
         await until("ended") { h.port.calls.last == .end(id: "other-account") }
         let gone = try #require(h.port.states["other-account"])
         #expect(gone.ended == true)
@@ -776,10 +793,10 @@ struct CookActivityTrackerTests {
         let cook = Self.active()
         h.cooks.apply(cook)
         await h.connected()
-        h.tracker.setAppActive(false)
+        h.tracker.setScenePhase(.background)
 
         h.apiCook.value = Self.stopped(cook)
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("ended") { h.port.calls.last == .end(id: "activity-1") }
         #expect(h.tracker.trackedCookIDs.isEmpty)
         #expect(h.cooks.devices.activeCook(for: DeviceFixtures.box) == nil)
@@ -795,8 +812,8 @@ struct CookActivityTrackerTests {
         await h.connected()
         h.apiFails.value = true
         let before = h.reads.value
-        h.tracker.setAppActive(false)
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.background)
+        h.tracker.setScenePhase(.active)
         await until("the cook was read") { h.reads.value == before + 1 }
         await until("a second hub started") { h.hubs.hubs.count == 2 && h.hubs.latest?.starts == 1 }
         await until("the read's answer reached the tracker") { !h.tracker.isReconciling }
@@ -810,7 +827,7 @@ struct CookActivityTrackerTests {
         await h.open()
         h.port.shown = [.init(id: "earlier", cookID: "cook-1")]
         h.apiFails.value = true
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("the check finished") { !h.tracker.isReconciling }
         #expect(h.port.calls.isEmpty)
         #expect(h.tracker.trackedCookIDs.isEmpty)
@@ -828,13 +845,13 @@ struct CookActivityTrackerTests {
         h.apiCook.value = Self.active()
         let gate = Gate()
         h.readGate.value = gate
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await gate.waitUntilEntered()
         h.tracker.stop()
 
         h.cooks.apply(Self.active("cook-2"))
-        h.tracker.setAppActive(false)
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.background)
+        h.tracker.setScenePhase(.active)
         gate.open()
         await until("the dropped check's read came back") { !h.tracker.isReconciling }
         #expect(h.reads.value == 1)
@@ -853,14 +870,14 @@ struct CookActivityTrackerTests {
         h.apiCook.value = nil
         let gate = Gate()
         h.readGate.value = gate
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await gate.waitUntilEntered()
 
         h.port.shown.append(.init(id: "later", cookID: "cook-2"))
-        h.tracker.setAppActive(false)
-        h.tracker.setAppActive(true)
-        h.tracker.setAppActive(false)
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.background)
+        h.tracker.setScenePhase(.active)
+        h.tracker.setScenePhase(.background)
+        h.tracker.setScenePhase(.active)
         h.readGate.value = nil
         gate.open()
         await until("both ended") { h.port.calls == [.end(id: "earlier"), .end(id: "later")] }
@@ -875,7 +892,7 @@ struct CookActivityTrackerTests {
         var web = Self.active("cook-web")
         web.liveActivityChannelId = "channel-web"
         h.running.value = [web]
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("started") { h.tracker.trackedCookIDs == ["cook-web"] }
         #expect(h.port.calls == [.start(cookID: "cook-web")])
         #expect(h.port.channels["activity-1"] == "channel-web")
@@ -890,10 +907,10 @@ struct CookActivityTrackerTests {
         h.port.shown = [.init(id: "pushed", cookID: cook.id)]
         h.apiCook.value = cook
         h.running.value = [cook]
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("the check finished") { h.tracker.trackedCookIDs == ["cook-1"] && !h.tracker.isReconciling }
-        h.tracker.setAppActive(false)
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.background)
+        h.tracker.setScenePhase(.active)
         await until("the second check finished") { h.reads.value == 2 && !h.tracker.isReconciling }
         #expect(!h.port.calls.contains(.start(cookID: "cook-1")))
         #expect(h.port.shown.map(\.id) == ["pushed"])
@@ -907,10 +924,10 @@ struct CookActivityTrackerTests {
         h.apiCook.value = cook
         h.running.value = [cook]
         h.cooks.apply(cook)
-        h.tracker.setAppActive(false)
+        h.tracker.setScenePhase(.background)
         // The server ended activity-1 ("Open MeatGeek to resume") and pushed a fresh one.
         h.port.shown = [.init(id: "pushed", cookID: cook.id)]
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("the check finished") { !h.tracker.isReconciling }
         #expect(h.tracker.trackedCookIDs == ["cook-1"])
         #expect(!h.port.calls.contains(.end(id: "pushed")))
@@ -928,10 +945,10 @@ struct CookActivityTrackerTests {
         let cook = Self.active()
         h.running.value = [cook]
         h.cooks.apply(cook)
-        h.tracker.setAppActive(false)
+        h.tracker.setScenePhase(.background)
         // The server ended activity-1; no fresh one arrived.
         h.port.shown = []
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("started again") { h.port.shown.map(\.id) == ["activity-2"] }
         #expect(h.tracker.trackedCookIDs == ["cook-1"])
         await until("the check finished") { !h.tracker.isReconciling }
@@ -945,13 +962,13 @@ struct CookActivityTrackerTests {
         h.apiCook.value = cook
         h.running.value = [cook]
         h.cooks.apply(cook)
-        h.tracker.setAppActive(false)
+        h.tracker.setScenePhase(.background)
         // A local activity-1 still runs; the restart pushed a fresh one, updated since.
         var fresh = try #require(h.port.states["activity-1"])
         fresh.updatedAt = "2099-01-01T00:00:00Z"
         h.port.states["pushed"] = fresh
         h.port.shown.append(.init(id: "pushed", cookID: cook.id))
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("the check finished") { !h.tracker.isReconciling }
         #expect(h.port.calls.contains(.end(id: "activity-1")))
         #expect(!h.port.calls.contains(.end(id: "pushed")))
@@ -964,7 +981,7 @@ struct CookActivityTrackerTests {
         let h = ActivityHarness()
         await h.open()
         h.running.value = [Self.active("cook-1"), Self.active("cook-2", device: DeviceFixtures.kettle.id)]
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         await until("both started") { h.tracker.trackedCookIDs == ["cook-1", "cook-2"] }
         #expect(h.port.shown.count == 2)
         await until("the check finished") { !h.tracker.isReconciling }
@@ -981,7 +998,7 @@ struct CookActivityTrackerTests {
         #expect(h.port.shown.isEmpty)
         #expect(h.tracker.trackedCookIDs.isEmpty)
         h.running.value = [Self.active("cook-2")]
-        h.tracker.setAppActive(true)
+        h.tracker.setScenePhase(.active)
         h.cooks.apply(Self.active("cook-3"))
         #expect(h.port.shown.isEmpty)
     }

@@ -25,6 +25,10 @@ enum LiveBound {
     static let pasted: TimeInterval = 20
     /// From the tap on Start to the cook screen showing a pushed reading.
     static let push: TimeInterval = 90
+    /// #434: from the cook screen showing a new cook to the notification
+    /// permission prompt over it (only on a run whose simulator has not
+    /// answered it yet). Counts against `push`.
+    static let alert: TimeInterval = 5
     /// A code typed with less than this left in its window can expire before
     /// Microsoft checks it: wait for the next window instead (at most
     /// `totpMargin` + `totpSlack`).

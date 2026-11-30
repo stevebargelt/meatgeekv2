@@ -73,10 +73,11 @@ struct SignedInView: View {
         .task { await profile.load() }
         // Signed in, and each time the app comes back: the permission may
         // have changed in Settings, and a granted one registers the phone.
-        // The lock-screen activities follow readings only while active.
+        // The lock-screen activities follow readings only in the foreground
+        // (#434: inactive, under a system alert, counts).
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { notifications?.refresh() }
-            cooks.activities?.setAppActive(phase == .active)
+            cooks.activities?.setScenePhase(AppScenePhase(phase))
             #if DEBUG
             if phase == .active { pushTokens?.start() }
             #endif

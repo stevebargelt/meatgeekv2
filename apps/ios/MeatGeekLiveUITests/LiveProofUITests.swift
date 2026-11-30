@@ -72,6 +72,15 @@ final class LiveProofUITests: XCTestCase {
         // #401: the cook screen shows what its live connections did.
         app.launchEnvironment["MEATGEEK_LIVE_LOG"] = "1"
         let proof = Proof(app: app, inputs: inputs, steps: steps)
+        // #434: a system alert that blocks a tap (the notification
+        // permission prompt the cook screen asks for) is answered and named
+        // in the run's log, not dismissed silently.
+        addUIInterruptionMonitor(withDescription: "a system alert") { alert in
+            MainActor.assumeIsolated {
+                proof.log("A system alert is over the app: \"\(alert.label)\"")
+                return proof.answer(alert)
+            }
+        }
         // #365: whatever step fails, a cook this run started is stopped
         // before the run ends (after the failure screenshot, which shows
         // where it stopped).
@@ -304,6 +313,7 @@ final class Proof {
     /// synthetic probe 1 climbs 0.5 °F a reading, so every reading reads
     /// differently.
     private func pushedReading(since startedAt: Date) throws {
+        answerNotificationPrompt()
         let badge = app.staticTexts[ID.liveBadge]
         let smoker = app.staticTexts[ID.liveChannel("smoker")]
         let food1 = app.staticTexts[ID.liveChannel("food1")]
@@ -339,6 +349,35 @@ final class Proof {
         logConnection(scrollBack: true)
     }
 
+    /// #434: the cook screen asks for notification permission the first time
+    /// it shows a running cook, so the system's prompt comes up just after
+    /// Start. Waits up to `LiveBound.alert` for it, over the app as
+    /// SpringBoard's or the app's own alert, and answers Allow, naming it in
+    /// the log. Then taps the cook's status, which does nothing on its own:
+    /// an alert neither query found blocks that tap, and the interruption
+    /// monitor answers and names it.
+    private func answerNotificationPrompt() {
+        let alerts = [XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch, app.alerts.firstMatch]
+        let shown = LivePoll.find(by: Date().addingTimeInterval(LiveBound.alert)) { alerts.first { $0.exists } }
+        if let alert = shown {
+            log("A system alert is over the app: \"\(alert.label)\"")
+            if !answer(alert) { log("It has no Allow button: left it up") }
+        } else {
+            log("No system alert came up within \(Int(LiveBound.alert)) s of the cook screen")
+        }
+        if status.exists && status.isHittable { status.tap() }
+    }
+
+    /// Taps Allow on a system alert that offers it (the notification
+    /// permission prompt). Whether it did.
+    func answer(_ alert: XCUIElement) -> Bool {
+        let allow = alert.buttons["Allow"]
+        guard allow.exists else { return false }
+        allow.tap()
+        log("Answered it: Allow")
+        return true
+    }
+
     /// #401: into the run's log, the app's connection log (one line per
     /// negotiate and hub start of the cook screen's and the lock screen's
     /// connections, with times) and any system alert over the app, such as
@@ -346,8 +385,8 @@ final class Proof {
     /// screen back down as far as it swiped up, for the steps after it.
     private func logConnection(scrollBack: Bool = false) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let alert = springboard.alerts.firstMatch
-        log(alert.exists ? "A system alert is over the app: \"\(alert.label)\"" : "No system alert is over the app")
+        let alert = [springboard.alerts.firstMatch, app.alerts.firstMatch].first { $0.exists }
+        log(alert.map { "A system alert is over the app: \"\($0.label)\"" } ?? "No system alert is over the app")
         let connectionLog = app.staticTexts[ID.liveConnectionLog]
         var swipes = 0
         while !connectionLog.exists && swipes < 3 {

@@ -576,8 +576,13 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   re-read, which the next pushed reading starts. 409 `COOK_NOT_ACTIVE` says
   the cook has ended and reads it again. An ended cook offers no editing.
 - **Foreground and background**: the panel is connected only while the cook
-  screen shows and the scene is active. Leaving `.active` stops the
-  connection; coming back negotiates again, starts a new one and backfills.
+  screen shows and the app is in the foreground. Going to `.background`
+  stops the connection; coming back negotiates again, starts a new one and
+  backfills. `.inactive` (a system alert such as the notification permission
+  prompt, Control Center, the app switcher) keeps it open, and so does the
+  lock screen's connection (#434): before, the prompt the cook screen asks
+  for stopped both silently, and they stayed at `Connecting…` until it was
+  answered.
 
 The logic is unit tested in `LiveTests.swift` (MeatGeekKitTests) with a fake
 hub, a fake negotiate and a virtual clock, so no test waits for the retry
