@@ -8,7 +8,7 @@ netlist. It never overwrites a board a person has worked on unless given --force
 
 What it places (issue #387): the 65 x 56.5 mm outline, the four M2.5 Pi 4 holes, the 2x20 socket on
 the underside where it mates with the Pi, the five jacks on the far long edge with silkscreen labels,
-the button and status LED on the right-hand edge, and a keep-out with vent slots over the Pi 4's SoC.
+the button and status LED on the left-hand (microSD) edge, and a keep-out with vent slots over the Pi 4's SoC.
 Every other part waits beside the board, grouped, with its connections unrouted. It also writes
 JLCPCB's 2-layer design rules and the Power and Analog net classes into kicad/meatgeek-hat.kicad_pro.
 """
@@ -37,12 +37,19 @@ HOLES = [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)]
 PIN1 = (32.5 - 9.5 * 2.54, 3.5 + 1.27)  # J1 pin 1: inner row, left; pin 2 is by the edge
 PIN2 = (32.5 - 9.5 * 2.54, 3.5 - 1.27)
 PORTS = ["SMOKER", "FOOD 1", "FOOD 2", "FOOD 3", "FOOD 4"]
-# The SJ1-3523N footprint carries its own Edge.Cuts line 4.5 mm in front of its origin, spanning
-# +/- 6.5 mm with a notch for the nose. At a 13 mm pitch the five lines tile the 65 mm edge exactly.
-# That also means the end jacks overlap the corner holes: see the README's "Open problem".
-JACK_PITCH = 13.0
-JACK_EDGE = 4.5
-JACK_HALF = 6.5
+# The CUI SJ1-3533NG (9.3 mm wide). In its footprint the barrel points to -y, centred 0.9 mm right
+# of the origin, and the body's front face is 1.32 mm in front of the origin. Turned 180 degrees,
+# the body's face sits on the far edge and the barrel stands out past it. At a 10 mm pitch the
+# end jacks clear the corner holes.
+JACK_PITCH = 10.0
+JACK_BARREL_X = 0.9
+JACK_FACE = 1.32
+# Hand-soldered parts (#387): JLCPCB does not place them, so they stay out of the CPL and its BOM.
+HAND_SOLDERED = {"J2", "J3", "J4", "J5", "J6", "SW1"}
+# SW1, the PTS645 right-angle switch: its plunger points to -y, tip at y = -3.15, centred at
+# x = 2.25. Turned 90 degrees it points at the left (microSD) edge, away from the Pi 4's USB and
+# Ethernet ports, which stand beside the right-hand edge at the HAT's height.
+SW_PLUNGER_TIP, SW_CENTRE, SW_RECESS, SW_Y = 3.15, 2.25, 0.85, 20.0
 # The Pi 4's SoC: an estimate from the Pi 4 board (centre about 26, 32 from the header-side
 # corner); the keep-out is larger than the 15 mm lid to allow for that.
 SOC_KEEPOUT = (17.0, 23.0, 35.0, 41.0)
@@ -219,9 +226,10 @@ def main():
         for k, v in part["fields"].items():
             if k not in ("Footprint", "Datasheet", "Description") and v:
                 fp.SetField(k, v)
+                fp.GetField(k).SetVisible(False)  # data for the BOM, not silkscreen
         fp.SetDNP(part["dnp"])
-        fp.SetExcludedFromBOM(part["dnp"])
-        fp.SetExcludedFromPosFiles(part["dnp"])
+        fp.SetExcludedFromBOM(part["dnp"] or part["ref"] in HAND_SOLDERED)
+        fp.SetExcludedFromPosFiles(part["dnp"] or part["ref"] in HAND_SOLDERED)
         board.Add(fp)
         for pad in fp.Pads():
             net = pins.get((part["ref"], pad.GetNumber()))
@@ -232,27 +240,27 @@ def main():
         elif part["value"] in PORTS:
             jacks[part["value"]] = fp
         elif part["ref"] == "SW1":
-            # side-push: the plunger (+y in the footprint) faces the right-hand edge, 1 mm back
+            # side-push: the plunger faces the left-hand edge, its tip SW_RECESS back from it
             fp.SetOrientationDegrees(90)
-            fp.SetPosition(mm(W - 2.345 - 1.0, 28.0))
+            fp.SetPosition(mm(SW_RECESS + SW_PLUNGER_TIP, SW_Y + SW_CENTRE))
         elif part["ref"] == "D6":
             fp.SetOrientationDegrees(90)
-            fp.SetPosition(mm(W - 2.5, 35.0))
+            fp.SetPosition(mm(2.5, 28.0))
         else:
             staged.append(fp)
 
-    # The five jacks, nose out over the far long edge; their footprints carry that stretch of
-    # the outline, and the lines below join them up.
+    # The five jacks, barrel out over the far long edge, body face on the edge.
     xs = [W / 2 + (i - 2) * JACK_PITCH for i in range(5)]
     for x, label in zip(xs, PORTS):
-        jacks[label].SetPosition(mm(x, H - JACK_EDGE))
-        add_text(board, label, x, H - 14.5)  # above the jack's courtyard and its reference
-    add_text(board, "BTN", W - 3.0, 23.5, 0.8)
-    add_text(board, "LED", W - 2.5, 38.5, 0.8)
+        fp = jacks[label]
+        fp.SetOrientationDegrees(180)
+        fp.SetPosition(mm(x + JACK_BARREL_X, H - JACK_FACE))
+        fp.Reference().SetPosition(mm(x, H - 4.0))  # on the jack's body, inside the board
+        add_text(board, label, x, H - 16.0)  # above the jack's courtyard
+    add_text(board, "BTN", 4.5, 13.5, 0.8)
+    add_text(board, "LED", 2.5, 31.0, 0.8)
 
-    # The jacks' own outline lines tile the whole far edge, so only three sides are drawn here.
-    assert abs(xs[0] - JACK_HALF) < 1e-6 and abs(xs[-1] + JACK_HALF - W) < 1e-6
-    for a, b in (((0, H), (0, 0)), ((0, 0), (W, 0)), ((W, 0), (W, H))):
+    for a, b in (((0, H), (0, 0)), ((0, 0), (W, 0)), ((W, 0), (W, H)), ((W, H), (0, H))):
         add_line(board, a, b)
     for slot in VENT_SLOTS:
         add_rect(board, *slot)

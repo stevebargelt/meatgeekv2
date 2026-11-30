@@ -16,14 +16,14 @@ from hat.cpl import placed_bom, to_jlcpcb  # noqa: E402
 KICAD = '''"Ref","Val","Package","PosX","PosY","Rot","Side"
 "C1","10uF","C_0805_2012Metric",12.5000,30.2500,90.000000,top
 "C3","100nF","C_0603_1608Metric",20.0000,26.0000,-90.000000,top
-"SW1","BUTTON","SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010",61.7000,28.0000,-90.000000,top
+"D6","STATUS","LED_0603_1608Metric",2.5000,28.5000,-90.000000,top
 '''
 
 BOM = '''"Comment","Designator","Footprint","Quantity","LCSC Part #","JLC Class","MPN"
 "10uF","C1","Capacitor_SMD:C_0805_2012Metric","1","C15850","Basic","CL21A106KAYNNNE"
 "100nF","C2,C3","Capacitor_SMD:C_0603_1608Metric","2","C14663","Basic","CC0603KRX7R9BB104"
 "Pi4_GPIO_2x20","J1","Connector_PinSocket_2.54mm:PinSocket_2x20_P2.54mm_Vertical","1","C5124634","Extended","BOOMELE 2.54-2*20P"
-"BUTTON","SW1","Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010","1","C110293","Extended","SKRTLAE010"
+"STATUS","D6","LED_SMD:LED_0603_1608Metric","1","C2286","Basic","KT-0603R"
 '''
 
 
@@ -33,7 +33,7 @@ class CplTest(unittest.TestCase):
             "Designator,Mid X,Mid Y,Layer,Rotation",
             "C1,12.5000mm,30.2500mm,Top,90",
             "C3,20.0000mm,26.0000mm,Top,270",
-            "SW1,61.7000mm,28.0000mm,Top,270",
+            "D6,2.5000mm,28.5000mm,Top,270",
         ])
 
     def test_bottom_side_parts_are_labelled_bottom(self):
@@ -46,8 +46,7 @@ class CplTest(unittest.TestCase):
             '"Comment","Designator","Footprint","Quantity","LCSC Part #","JLC Class","MPN"',
             '"10uF","C1","Capacitor_SMD:C_0805_2012Metric","1","C15850","Basic","CL21A106KAYNNNE"',
             '"100nF","C3","Capacitor_SMD:C_0603_1608Metric","1","C14663","Basic","CC0603KRX7R9BB104"',
-            '"BUTTON","SW1","Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010","1",'
-            '"C110293","Extended","SKRTLAE010"',
+            '"STATUS","D6","LED_SMD:LED_0603_1608Metric","1","C2286","Basic","KT-0603R"',
         ])
 
 

@@ -145,6 +145,57 @@ class BoardTest(unittest.TestCase):
         for a, b in zip(xs, xs[1:]):
             self.assertGreaterEqual(b - a, 9.0)
 
+    def courtyard(self, fp):
+        """The board-coordinate box around a footprint's courtyard lines and rectangles."""
+        fx, fy, rot = self.board.at(fp)
+        a = math.radians(rot)
+        xs, ys = [], []
+        shapes = children(fp, "fp_line") + children(fp, "fp_rect") + children(fp, "fp_poly") \
+            + children(fp, "fp_circle")
+        for g in shapes:
+            if not (value(g, "layer") or "").endswith("CrtYd"):
+                continue
+            if g[0] == "fp_circle":
+                (cx, cy), (ex, ey) = _floats(g, "center"), _floats(g, "end")
+                r = math.hypot(ex - cx, ey - cy)
+                pts = [(cx - r, cy - r), (cx + r, cy + r), (cx - r, cy + r), (cx + r, cy - r)]
+            else:
+                pts = [p for k in ("start", "end") if (p := _floats(g, k))]
+            pts += [(float(p[1]), float(p[2])) for p in children(child(g, "pts") or [], "xy")]
+            for px, py in pts:
+                xs.append(fx + px * math.cos(a) + py * math.sin(a))
+                ys.append(fy - px * math.sin(a) + py * math.cos(a))
+        return min(xs), min(ys), max(xs), max(ys)
+
+    def test_jacks_clear_the_corner_mounting_holes(self):
+        holes = [fp for fp in self.board.footprints.values() if fp[1].startswith("MountingHole:")]
+        for label, jack in self.jacks().items():
+            jx0, jy0, jx1, jy1 = self.courtyard(jack)
+            for hole in holes:
+                hx0, hy0, hx1, hy1 = self.courtyard(hole)
+                with self.subTest(jack=label, hole=self.board.at(hole)[:2]):
+                    self.assertTrue(jx1 <= hx0 or hx1 <= jx0 or jy1 <= hy0 or hy1 <= jy0,
+                                    "courtyards overlap")
+
+    def test_only_references_print_on_the_silkscreen(self):
+        for ref, fp in self.board.footprints.items():
+            for prop in children(fp, "property"):
+                if prop[1] == "Reference" or not (value(prop, "layer") or "").endswith("SilkS"):
+                    continue
+                with self.subTest(ref=ref, field=prop[1]):
+                    self.assertEqual(value(prop, "hide"), "yes", "a part's data field on the silkscreen")
+
+    def test_hand_soldered_jacks_and_button_are_through_hole_and_out_of_the_cpl_and_bom(self):
+        hand = list(self.jacks().values()) + [self.board.footprints["SW1"]]
+        for fp in hand:
+            props = {p[1]: p[2] for p in children(fp, "property")}
+            with self.subTest(ref=props["Reference"]):
+                attr = child(fp, "attr")
+                self.assertIn("through_hole", attr, "fab.sh's --smd-only placement leaves it out")
+                self.assertIn("exclude_from_pos_files", attr)
+                self.assertIn("exclude_from_bom", attr)
+                self.assertNotIn("LCSC", props)
+
     def test_each_jack_is_labelled_on_the_silkscreen(self):
         texts = self.board.texts("F.SilkS")
         for label, fp in self.jacks().items():

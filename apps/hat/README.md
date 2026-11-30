@@ -6,7 +6,8 @@ A printed board that plugs onto a Raspberry Pi 4's 40-pin header and replaces th
 The schematic is complete (#385, #386): the Pi 4 header, the MCP3008 and its analog 3.3V rail, the five
 **Ports**, the spare ADC header, the I2C and e-ink display headers, the button, the status LED and the
 unpopulated HAT ID EEPROM, from schematic code to a checked netlist and a JLCPCB BOM. The board (#387) is
-a starting point: the outline, holes, Pi header, jacks, button, LED, vent and design rules are done, every
+a starting point: the outline, holes, Pi header, jacks, button, LED, vent and design rules are done
+and pass KiCad's design rule check, every
 other part waits beside the board, and placing and routing them is a hand task in the KiCad GUI
 ([Route it](#route-it)). `fab.sh` turns the finished board into JLCPCB's order files.
 
@@ -54,10 +55,13 @@ from the exported netlist with KiCad's Python (`pcbnew`):
 - H1–H4: M2.5 holes at 3.5 mm from each corner (the Pi 4's 58 × 49 mm pattern), board-only parts.
 - J1, the 2×20 socket, on the underside, pin 1 at (8.37, 4.77) from the top-left corner: it mates with the
   Pi's header, as the standoffs set the gap.
-- J2–J6 on the far long edge, SMOKER, FOOD 1–4 from left to right at a 13 mm pitch, the nose of each jack
-  in the notch its footprint cuts in the edge, with the label on the silkscreen above it.
-- SW1 and D6 on the right-hand short edge, not the jack edge: five jacks fill all 65 mm of it. SW1's
-  plunger faces the edge, its tip 1.3 mm back from it (the courtyard 1 mm), so it is recessed.
+- J2–J6, CUI SJ1-3533NG jacks (9.3 mm wide), on the far long edge, SMOKER, FOOD 1–4 from left to right
+  at a 10 mm pitch (centres 12.5–52.5 mm), with the label on the silkscreen above each. The body's
+  front face sits on the edge and the barrel stands out past it. The end jacks' courtyards clear the
+  corner holes' by 2.25 mm.
+- SW1 (a C&K PTS645 right-angle tactile switch) and D6 on the left-hand short edge, the Pi 4's microSD
+  end: the right-hand edge faces the Pi's USB and Ethernet ports, which stand at the HAT's height.
+  SW1's plunger faces the edge, its tip 0.85 mm back from it, so it is recessed.
 - A rule area over the Pi 4's SoC (17–35 mm across, 23–41 mm down: no parts, tracks, vias or copper) with
   four 1.5 × 12 mm vent slots. The SoC position is an estimate from the Pi 4 board, so the area is
   larger than the SoC's 15 mm lid.
@@ -69,22 +73,8 @@ from the exported netlist with KiCad's Python (`pcbnew`):
   connections shown as unrouted lines (the ratsnest). The DNP EEPROM parts are there too; they get no
   placement line in the CPL and no BOM line.
 
-### Open problem: the end jacks sit on the corner holes
-
-KiCad's design rule check reports, besides the unrouted connections:
-
-- J2 (SMOKER) and J6 (FOOD 4) overlap the bottom holes H3 and H4: courtyards, and the jacks' locating
-  pegs on the M2.5 holes. The SJ1-3523N footprint is 12.6 mm wide (its edge cut-out spans 13 mm), so
-  five of them need the whole 65 mm edge, and the Pi's holes sit 3.5 mm in from its corners. No spacing
-  fixes that. A narrower right-angle jack does: KiCad's `Jack_3.5mm_CUI_SJ1-3533NG_Horizontal` (9.3 mm,
-  same T/R/S pins) or `Jack_3.5mm_PJ320E_Horizontal` (8.2 mm). Changing the jack is a schematic and BOM
-  change (`FP_JACK` and `JACK_SJ1` in `hat/circuit.py`, with an LCSC number checked on JLCPCB), then
-  moving J2–J6 in the board.
-- SW1's library footprint puts its own pads 0.10 mm and 0.15 mm from its locating holes, under the
-  0.25 mm hole clearance. JLCPCB's minimum from a non-plated hole to copper is 0.2 mm. Check with
-  JLCPCB, or pick a button footprint without that.
-
-Until both are settled, `fab.sh` stops at the rule check.
+KiCad's design rule check on the board as committed reports no errors besides the unrouted
+connections, so `ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the order files now.
 
 ### Route it
 
@@ -96,17 +86,16 @@ design rules, the net classes, and every part loaded with its connections.
 
 Left to do:
 
-1. Settle the open problem above first.
-2. Place the parts waiting right of the board: select one and press `M` to move it, `R` to rotate it.
+1. Place the parts waiting right of the board: select one and press `M` to move it, `R` to rotate it.
    Keep each **Port**'s parts (Rn, Rn+1, Cn, Dn, see the Port table) near its jack and the MCP3008,
    C1–C4 and FB1 near U1. Nothing may go inside the vent's rule area (the hatched rectangle). The thin
    lines from pad to pad show what connects to what.
-3. Route: press `X` and click from pad to pad. Use the front (`F.Cu`) for most tracks and switch to the
+2. Route: press `X` and click from pad to pad. Use the front (`F.Cu`) for most tracks and switch to the
    back (`B.Cu`) with `V`, which drops a via. Track widths come from the net classes on their own.
-4. Pour ground: draw a zone (`Ctrl+Shift+Z`) over the whole board on `B.Cu` on net `GND`, then press `B`
+3. Pour ground: draw a zone (`Ctrl+Shift+Z`) over the whole board on `B.Cu` on net `GND`, then press `B`
    to fill it. Keep it clear of the analog tracks where you can.
-5. Inspect > Design Rules Checker > Run DRC. Done when it reports no errors and 0 unconnected items.
-6. Run `apps/hat/fab.sh` and upload its files to JLCPCB (below).
+4. Inspect > Design Rules Checker > Run DRC. Done when it reports no errors and 0 unconnected items.
+5. Run `apps/hat/fab.sh` and upload its files to JLCPCB (below).
 
 ## Fab files
 
@@ -120,7 +109,7 @@ and silkscreen layers and the outline, the Excellon drill file and its map), `me
 (`Designator,Mid X,Mid Y,Layer,Rotation`, millimetres from the board's bottom-left corner) and
 `meatgeek-hat-bom.csv`. JLCPCB assembles surface-mount parts on the top side only (#383), so both list
 only those: the BOM is `bom/meatgeek-hat-bom.csv` (which `check.sh` exports) narrowed to the parts in
-the CPL. The through-hole parts, J1 on the underside, J2–J9 and JP1, are soldered by hand. On
+the CPL. The through-hole parts, J1 on the underside, J2–J9, JP1 and SW1, are soldered by hand. On
 JLCPCB: upload the zip, choose 2 layers and 1.6 mm, turn on assembly, and give it the BOM and the CPL.
 Check every part's rotation in JLCPCB's preview; their footprints' zero angle differs from KiCad's for
 some parts. `ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the files even with unrouted connections, for a
@@ -192,8 +181,8 @@ Every other header pin (7, 8, 10, 12, 13, 15, 16, 32, 33, 35–38, 40) is no-con
   10kΩ to the selected VCC. A 5V backpack never puts 5V on the Pi's pins.
 - E-ink header J9 (1x8), Waveshare's order: 1 VCC (the Pi's 3.3V), 2 GND, 3 DIN, 4 CLK, 5 CS (CE1),
   6 DC, 7 RST, 8 BUSY.
-- Button SW1: a side-push (right-angle) tactile switch from GPIO5 to ground. The layout sets it back
-  from the board edge so it is recessed.
+- Button SW1: a side-push (right-angle) through-hole tactile switch from GPIO5 to ground. The layout
+  sets it back from the board edge so it is recessed.
 - Status LED D6 (red, 0603): GPIO6 → R13 470Ω → anode; cathode to ground. About 3mA at 3.3V.
 - HAT ID EEPROM U2 (24C32, SOIC-8), address 0x50 (A0–A2 to ground), VCC on the Pi's 3.3V with C10
   100nF. R14 and R15 (3.9kΩ) pull ID_SD and ID_SC up; R16 (10kΩ) pulls WP up, so the EEPROM is
@@ -202,8 +191,8 @@ Every other header pin (7, 8, 10, 12, 13, 15, 16, 32, 33, 35–38, 40) is no-con
 
 ## Parts
 
-Every part has an LCSC number and its JLCPCB class in the schematic's `LCSC` and `JLC Class` fields,
-the not-populated EEPROM parts included, so a later revision can just populate them. The numbers were
+Every part JLCPCB supplies has an LCSC number and its JLCPCB class in the schematic's `LCSC` and
+`JLC Class` fields, the not-populated EEPROM parts included, so a later revision can just populate them. The numbers were
 checked against JLCPCB's parts search on 2026-11-30. Basic parts: C1 (C15850), C2–C10 (C14663), FB1
 (C1002), R2, R4, R6, R8, R10 (C21190), R11, R12, R16 (C25804), R13 (C23179), R14, R15 (C23018) and
 D6 (C2286). Extended parts, and why:
@@ -214,16 +203,24 @@ D6 (C2286). Extended parts, and why:
 | R1, R3, R5, R7, R9 | Fenghua TD03G1001BT, 1kΩ 0.1% 25ppm thin film, 0603 | C666921 | Basic resistors are 1%; the divider needs 0.1% so the **Ports** read alike |
 | D1–D5 | onsemi ESD5Z3.3T1G, SOD-523 | C61148 | JLCPCB's Basic library has no 3.3V ESD or TVS diode (searched for TVS, ESD, PESD and SMF on 2026-11-30). This is a common 3.3V unidirectional one with large stock |
 | Q1, Q2 | BSS138, SOT-23 | C78284 | The spec names the BSS138, and no BSS138 is Basic. The Basic 2N7002 has a gate threshold up to 2.5V, too close to the 3.3V gate drive |
-| SW1 | Alps SKRTLAE010, side-push tactile, SMD | C110293 | The spec asks for a right-angle button; the Basic tactile switch the search found (XKB TS-1088-AR02016, C720477) is top-push |
-| J2–J6 | CUI SJ1-3523N, 3.5mm stereo right-angle through-hole | C20182914 | Jacks are never Basic. Through-hole, so the builder may solder it instead |
 | J1 | BOOMELE 2.54-2*20P female socket, through-hole | C5124634 | Headers are never Basic. Its 8.5mm height suits a stacking spacer; the layout task confirms the 11mm standoff fit |
 | J7, J8, J9, JP1 | HX PZ2.54 1x5, 1x4, 1x8, 1x3 pin headers, through-hole | C32713271, C32713270, C32713274, C32713269 | Headers are never Basic. One family with large stock; the builder may solder them instead |
 | U2 (DNP) | Microchip AT24C32D-SSHM-T, SOIC-8 | C60583 | Not populated. The 24C32 the spec names; no EEPROM is Basic |
+
+### Hand-soldered parts
+
+JLCPCB neither supplies nor places these (#387). They carry `MPN`, `Manufacturer` and
+`Source` fields instead of an LCSC number, and are left out of the BOM and the placement file.
+
+| Ref | Part | Source | Why this part |
+|---|---|---|---|
+| J2–J6 | CUI Devices SJ1-3533NG, 3.5mm stereo right-angle through-hole jack | DigiKey or Mouser | 9.3 mm wide, so five fit the 65 mm edge clear of the Pi's corner holes |
+| SW1 | C&K PTS645VL31-2 LFS, 6 mm right-angle through-hole tactile switch | DigiKey or Mouser | Its pegs are plated pads, so no copper sits near a bare hole. The Alps SKRTLAE010 before it put pads 0.10–0.15 mm from its locating holes, under JLCPCB's 0.2 mm |
 
 Order a 2.54mm shunt for JP1 with the boards (for example C100114); it is not placed on the board.
 
 The spec asks for a low-capacitance diode, and D1–D5's 105pF is not low. It matters little here: each
 diode sits on a tip node, and the 100nF filter behind that node is far larger.
 
-SW1's footprint has two mounting pads (`MP`) the symbol does not carry; they are mechanical and stay
-unconnected.
+SW1's footprint has two plated mounting pegs with no pad number that the symbol does not carry; they
+are mechanical and stay unconnected.

@@ -63,6 +63,7 @@ class Part:
     nets: dict[str, str]  # pin number -> net name; pins left out get a no-connect flag
     fields: dict[str, str] = field(default_factory=dict)
     dnp: bool = False
+    in_bom: bool = True  # False for a part bought and soldered by hand, outside JLCPCB's BOM
 
 
 def _u(*names) -> str:
@@ -171,7 +172,7 @@ def _instance(project, root, lib, part: Part):
         props.append(_prop(k, v, x0, y0, hide=True))
     pins = "\n  ".join(f"(pin {_q(p.number)} (uuid \"{_u(project, part.ref, 'pin', p.number)}\"))" for p in sym.pins) \
         if not sym.power_flag else f"(pin \"1\" (uuid \"{_u(project, part.ref, 'pin', '1')}\"))"
-    in_bom = "no" if sym.power_flag else "yes"
+    in_bom = "yes" if part.in_bom and not sym.power_flag else "no"
     out = [f"""(symbol (lib_id {_q(lib + ':' + sym.name)}) (at {_f(x0)} {_f(y0)} 0) (unit 1)
   (exclude_from_sim no) (in_bom {in_bom}) (on_board yes) (dnp {"yes" if part.dnp else "no"})
   (uuid "{_u(project, part.ref)}")

@@ -408,7 +408,7 @@ class NetlistTest(unittest.TestCase):
 
     def test_button_is_a_right_angle_switch_from_gpio5_to_ground(self):
         sw = self.by_footprint("SW_", "SW")
-        self.assertIn("Horizontal", self.nl.parts[sw]["footprint"], "right-angle (side push)")
+        self.assertRegex(self.nl.parts[sw]["footprint"], "Horizontal|Angled", "right-angle (side push)")
         self.assertEqual(self.nl.net(sw, "1"), self.pi(PI_BUTTON))
         self.assertEqual(self.nl.net(sw, "2"), self.gnd)
         # no external pull-up: GPIO5 touches nothing but the switch (asserted in the pin map too)
@@ -455,13 +455,37 @@ class NetlistTest(unittest.TestCase):
 
     # --- BOM -------------------------------------------------------------------------------
 
-    def test_every_part_has_a_footprint_an_lcsc_number_and_class(self):
+    def hand_soldered(self):
+        """The jacks and the button: soldered by hand, bought from DigiKey or Mouser (#387)."""
+        return {self.by_value(label) for label, _ in PORTS} | {self.by_footprint("SW_", "SW")}
+
+    def test_every_jlcpcb_part_has_a_footprint_an_lcsc_number_and_class(self):
+        hand = self.hand_soldered()
         for ref, part in self.nl.parts.items():
             f = {**part["props"], **part["fields"]}
             with self.subTest(ref=ref):
                 self.assertRegex(part["footprint"] or "", r"^[A-Za-z_0-9.]+:\S+$")
+                if ref in hand:
+                    continue
                 self.assertRegex(f.get("LCSC", ""), r"^C\d+$")
                 self.assertIn(f.get("JLC Class"), ("Basic", "Extended"))
+
+    def test_hand_soldered_parts_name_a_part_and_a_source_and_stay_out_of_the_bom(self):
+        for ref in self.hand_soldered():
+            part = self.nl.parts[ref]
+            f = {**part["props"], **part["fields"]}
+            with self.subTest(ref=ref):
+                self.assertTrue(f.get("MPN"), "a manufacturer part number")
+                self.assertIn("DigiKey", f.get("Source", ""))
+                self.assertFalse(f.get("LCSC"), "JLCPCB does not supply or place it")
+                self.assertIn("exclude_from_bom", part["props"], "kept out of JLCPCB's BOM")
+
+    def test_ports_use_the_9_3mm_cui_sj1_3533ng(self):
+        for label, _ in PORTS:
+            with self.subTest(port=label):
+                part = self.nl.parts[self.by_value(label)]
+                self.assertEqual(part["footprint"], "Connector_Audio:Jack_3.5mm_CUI_SJ1-3533NG_Horizontal")
+                self.assertEqual(part["fields"].get("MPN"), "SJ1-3533NG")
 
 
 if __name__ == "__main__":
