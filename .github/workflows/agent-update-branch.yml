@@ -37,6 +37,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       ONE: ${{ github.event.inputs.pr }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - id: find
         run: |
@@ -56,7 +57,7 @@ jobs:
           # claude-code-action refuses a push event ("Unsupported event type: push"), so a
           # push only finds the pull requests and starts one dispatched run for each.
           for n in $(jq -r '.[]' <<<"$prs"); do
-            gh workflow run agent-update-branch.yml --repo "$REPO" --ref "${{ github.event.repository.default_branch }}" -f pr="$n"
+            gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$n"
             echo "Dispatched a run for #$n" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           echo "prs=[]" >> "$GITHUB_OUTPUT"
