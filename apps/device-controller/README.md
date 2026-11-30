@@ -171,7 +171,7 @@ converted and the probe's `tempCorrection` added; a corrected value outside
 −40…800 °F is also no reading.
 
 Otherwise the probe has **no reading** for that window: NaN internally, `null`
-in get_status, `unplg` on the LCD. The previous value is never kept, so a probe
+in get_status, `---` in a Food Port's LCD cell and `unplg` on the Smoker row. The previous value is never kept, so a probe
 unplugged mid-cook stops reporting at the next window. This is what keeps a
 floating (unplugged) input, which samples as a mix of zeros and tens of kΩ,
 from showing as thousands of degrees (HAR-151). Before the first window every
