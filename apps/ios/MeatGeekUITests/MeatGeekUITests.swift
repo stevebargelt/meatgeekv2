@@ -146,14 +146,37 @@ final class MeatGeekUITests: XCTestCase {
         hook.tap()
     }
 
+    /// The most swipes `scrollUntilExists` and `scrollDownUntilExists` make
+    /// before failing: more than the longest screen needs, so a stale
+    /// accessibility id fails in seconds instead of swiping until the test
+    /// plan's execution time allowance reports "may have hung".
+    static let maxSwipes = 15
+
     /// Scrolls the screen up until `element` exists: a list builds its rows as
-    /// they scroll into view. No deadline of its own, like `waitUntilExists`.
+    /// they scroll into view. Fails at the caller's line after `maxSwipes`.
     @MainActor
-    func scrollUntilExists(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) {
+    func scrollUntilExists(
+        _ app: XCUIApplication, _ element: XCUIElement, _ what: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        swipeUntilExists(element, what, file: file, line: line) { app.swipeUp() }
+    }
+
+    /// Swipes with `swipe` until `element` exists, at most `maxSwipes` times.
+    @MainActor
+    private func swipeUntilExists(
+        _ element: XCUIElement, _ what: String,
+        file: StaticString, line: UInt, swipe: () -> Void
+    ) {
+        var swipes = 0
         while !element.exists {
-            app.swipeUp()
+            guard swipes < Self.maxSwipes else {
+                XCTFail("\(what) not found after \(Self.maxSwipes) swipes", file: file, line: line)
+                return
+            }
+            swipe()
+            swipes += 1
         }
-        XCTAssertTrue(element.exists, "\(what) never appeared")
     }
 
     /// Waits for the chart's accessibility value (`ChartSeries.summary`:
@@ -168,13 +191,13 @@ final class MeatGeekUITests: XCTestCase {
     }
 
     /// Scrolls the screen down (back towards the top) until `element`
-    /// exists. No deadline of its own, like `waitUntilExists`.
+    /// exists. Fails at the caller's line after `maxSwipes`.
     @MainActor
-    func scrollDownUntilExists(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) {
-        while !element.exists {
-            app.swipeDown()
-        }
-        XCTAssertTrue(element.exists, "\(what) never appeared")
+    func scrollDownUntilExists(
+        _ app: XCUIApplication, _ element: XCUIElement, _ what: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        swipeUntilExists(element, what, file: file, line: line) { app.swipeDown() }
     }
 
     /// Opens a tab by its title.
