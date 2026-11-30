@@ -19,6 +19,9 @@ env:
   GO_VERSION: '1.21'
   # Let corepack download the packageManager-pinned npm without an interactive prompt.
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+  # No Nx daemon in CI: about 1 in 5 runs on 2026-11-30 hung in `nx lint api-specs`
+  # with no output until GitHub's 6-hour limit, holding back infra-apply-dev.
+  NX_DAEMON: 'false'
 
 jobs:
   setup:
@@ -58,6 +61,8 @@ jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     needs: setup
+    # A leg takes under 4 minutes; a hang fails at 20 instead of after 6 hours.
+    timeout-minutes: 20
     strategy:
       matrix:
         # HAR-107: data-models, utils, api-specs and web-e2e (its Jest tier,
