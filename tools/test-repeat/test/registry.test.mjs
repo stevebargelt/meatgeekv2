@@ -43,7 +43,7 @@ test('every jest config except the live acceptance one has a suite', () => {
     ...findFiles('apps', n => /^jest(\..+)?\.config\.ts$/.test(n)),
     ...findFiles('libs', n => /^jest(\..+)?\.config\.ts$/.test(n)),
   ].filter(f => f !== 'apps/api/acceptance/jest.config.ts');
-  assert.ok(configs.length >= 8, `found ${configs.length} jest configs`);
+  assert.ok(configs.length >= 6, `found ${configs.length} jest configs`);
   for (const c of configs)
     assert.ok(
       suites.some(s => s.command.includes(c)),
@@ -75,8 +75,6 @@ test('the Go, Node, shell, Terraform and browser suites the issue names are all 
     'web-e2e',
     'api-interfaces',
     'api-specs',
-    'data-models',
-    'utils',
     'bootstrap',
     'bootstrap-oidc-subject',
     'terraform-tests',

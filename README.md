@@ -76,12 +76,10 @@ meatgeekv2/
 ├── libs/                          # Shared libraries and utilities
 │   ├── api-interfaces/           # TypeScript types and interfaces
 │   ├── ui-components/            # Shared React components
-│   ├── data-models/              # Domain models and business logic
 │   ├── realtime/                 # SignalR real-time communication
 │   ├── charts/                   # Data visualization components
 │   ├── tracing/                  # OpenTelemetry observability
-│   ├── api-specs/                # OpenAPI 3.0 specifications
-│   └── utils/                    # Common utilities
+│   └── api-specs/                # OpenAPI 3.0 specifications
 ├── tools/                         # Build scripts and generators
 ├── docs/                         # Comprehensive documentation
 └── .github/workflows/             # CI/CD pipeline definitions

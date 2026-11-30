@@ -110,5 +110,5 @@
     }
   },
   "tags": ["type:app", "scope:api", "platform:node"],
-  "implicitDependencies": ["api-interfaces", "data-models"]
+  "implicitDependencies": ["api-interfaces"]
 }
