@@ -7,6 +7,8 @@ import type {
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
+import { invalidSmokerTarget } from './smoker-rule';
+
 /**
  * The Milestone rule (#294): #237's target rule (./target-rule.ts), rekeyed
  * from channel to Cut and Milestone.
@@ -119,8 +121,10 @@ export function invalidCuts(cuts: readonly CutInput[]): string | undefined {
       if (typeof m.action !== 'string' || m.action.trim() === '') {
         return 'Each Milestone needs an action';
       }
-      if (m.smokerTarget !== undefined && !Number.isFinite(m.smokerTarget)) {
-        return 'A Milestone Smoker Target must be a number';
+      const smokerTargetError =
+        m.smokerTarget === undefined ? undefined : invalidSmokerTarget(m.smokerTarget);
+      if (smokerTargetError !== undefined) {
+        return smokerTargetError.replace(/^The /, 'A Milestone ');
       }
     }
   }

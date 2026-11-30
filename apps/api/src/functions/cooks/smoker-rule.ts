@@ -5,7 +5,7 @@ import type {
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
-import { toDisplayUnit, type TemperatureUnit } from './target-alerts';
+import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts';
 
 /**
  * The Smoker Target, Smoker Range and Smoker Ready rule (#295, spec #293).
@@ -30,10 +30,13 @@ import { toDisplayUnit, type TemperatureUnit } from './target-alerts';
  * only the Smoker Range does not. Smoker out of Range (#296) is checked only
  * while it is ready, so warming up after a raise never raises an Alarm.
  *
- * As in the Milestone rule, time for Readings is the Reading's own timestamp,
- * Readings are applied oldest first, and the newest Reading time counted
- * before a Smoker Target change is kept in `stored.seen`, so a Reading
- * redelivered by the event hub never counts for the new Smoker Target.
+ * As in the Milestone rule, time for Readings is the Reading's own timestamp
+ * and Readings are applied oldest first. The newest Reading time the rule has
+ * looked at, inside the Smoker Range or not, ready or not, is kept in
+ * `stored.seen`, and a Reading no newer than it is skipped. So a Reading the
+ * event hub redelivers, or one that arrives late, never counts: not for the
+ * run of two, which a Reading outside the range has broken, and not for a new
+ * Smoker Target after a change.
  *
  * Every function returns the same object when nothing changed, so the caller
  * can skip the write. None mutates its arguments.
@@ -104,20 +107,15 @@ export function currentSmokerTarget(
   return state.smokerTargets[state.smokerTargets.length - 1]?.temperature;
 }
 
-function latest(a: string | undefined, b: string | undefined): string | undefined {
-  if (a === undefined) return b;
-  if (b === undefined) return a;
-  return Date.parse(b) > Date.parse(a) ? b : a;
-}
-
 function isNewer(timestamp: string, than: string | undefined): boolean {
   return than === undefined || Date.parse(timestamp) > Date.parse(than);
 }
 
 /**
  * The state after the Owner sets the Smoker Target to `temperature` at `at`:
- * appended to the history, and Smoker Ready pending again. Setting the value
- * already current changes nothing.
+ * appended to the history, and Smoker Ready pending again. A half-counted
+ * Reading is dropped; `stored.seen` is kept. Setting the value already current
+ * changes nothing.
  */
 export function changeSmokerTarget(
   state: SmokerRuleState,
@@ -125,7 +123,7 @@ export function changeSmokerTarget(
   at: string
 ): SmokerRuleState {
   if (currentSmokerTarget(state) === temperature) return state;
-  const seen = latest(state.stored.seen, latest(state.smokerReady.readyAt, state.stored.pending));
+  const seen = state.stored.seen;
   return {
     ...state,
     smokerTargets: [...state.smokerTargets, { temperature, setAt: at }],
@@ -145,37 +143,38 @@ export function applySmokerReadings(
   readings: readonly TemperatureReading[]
 ): SmokerRuleState {
   const target = currentSmokerTarget(state);
-  if (target === undefined || state.smokerReady.state === 'ready') return state;
-
+  let seen = state.stored.seen;
   let pending = state.stored.pending;
-  let ready: SmokerReady | undefined;
+  let ready = state.smokerReady;
   const ordered = [...readings].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   for (const reading of ordered) {
     const value = reading.smokerTemp;
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
-    if (!isNewer(reading.timestamp, pending) || !isNewer(reading.timestamp, state.stored.seen)) {
-      continue;
-    }
-    if (Math.abs(value - target) <= state.smokerRange) {
-      if (pending === undefined) {
-        pending = reading.timestamp;
-      } else {
-        ready = { state: 'ready', readyAt: reading.timestamp, temperature: value };
-        break;
-      }
+    if (!isNewer(reading.timestamp, seen)) continue;
+    seen = reading.timestamp;
+    if (target === undefined || ready.state === 'ready') continue;
+    if (Math.abs(value - target) > state.smokerRange) {
+      pending = undefined;
+    } else if (pending === undefined) {
+      pending = reading.timestamp;
     } else {
+      ready = { state: 'ready', readyAt: reading.timestamp, temperature: value };
       pending = undefined;
     }
   }
 
-  if (ready !== undefined) {
-    return { ...state, smokerReady: ready, stored: {} };
+  if (
+    seen === state.stored.seen &&
+    pending === state.stored.pending &&
+    ready === state.smokerReady
+  ) {
+    return state;
   }
-  if (pending === state.stored.pending) return state;
-  const stored: SmokerReadyStored = { ...state.stored };
-  if (pending === undefined) delete stored.pending;
-  else stored.pending = pending;
-  return { ...state, stored };
+  const stored: SmokerReadyStored = {
+    ...(pending !== undefined ? { pending } : {}),
+    ...(seen !== undefined ? { seen } : {}),
+  };
+  return { ...state, smokerReady: ready, stored };
 }
 
 /** The Smoker Ready Notification: "<Cook>: Smoker ready at <temp>", in the device's unit. */
@@ -184,6 +183,5 @@ export function smokerReadyText(input: {
   readonly temperature: number;
   readonly unit: TemperatureUnit;
 }): string {
-  const symbol = input.unit === 'celsius' ? '°C' : '°F';
-  return `${input.cookName}: Smoker ready at ${toDisplayUnit(input.temperature, input.unit)} ${symbol}`;
+  return `${input.cookName}: Smoker ready at ${toDisplayUnit(input.temperature, input.unit)} ${unitSymbol(input.unit)}`;
 }

@@ -75,8 +75,8 @@ describe('smoker rule (#295)', () => {
     });
 
     it('counts both edges of the Smoker Range as inside', () => {
-      const low = applySmokerReadings(started(225), [reading(5, 200), reading(10, 250)]);
-      expect(low.smokerReady.state).toBe('ready');
+      const edges = applySmokerReadings(started(225), [reading(5, 200), reading(10, 250)]);
+      expect(edges.smokerReady.state).toBe('ready');
     });
 
     it('is not ready on one Reading inside the Smoker Range', () => {
@@ -122,17 +122,28 @@ describe('smoker rule (#295)', () => {
         reading(20, 220),
         reading(25, 221),
       ]);
-      expect(after).toBe(ready);
+      expect(after.smokerReady).toBe(ready.smokerReady);
     });
 
     it('never fires for a Cook with no Smoker Target', () => {
-      const state = started(null);
-      expect(applySmokerReadings(state, [reading(5, 225), reading(10, 225)])).toBe(state);
+      const state = applySmokerReadings(started(null), [reading(5, 225), reading(10, 225)]);
+      expect(state.smokerReady).toEqual({ state: 'pending' });
     });
 
     it('returns the same state when nothing changed', () => {
-      const state = started(225);
-      expect(applySmokerReadings(state, [reading(5, 100)])).toBe(state);
+      const state = applySmokerReadings(started(225), [reading(5, 100)]);
+      expect(applySmokerReadings(state, [reading(5, 100), reading(3)])).toBe(state);
+    });
+
+    it('does not let a late or redelivered Reading bridge over one outside the range', () => {
+      const broken = applySmokerReadings(started(225), [reading(5, 210), reading(10, 150)]);
+      const state = applySmokerReadings(broken, [
+        reading(5, 210),
+        reading(7, 211),
+        reading(15, 212),
+      ]);
+      expect(state.smokerReady.state).toBe('pending');
+      expect(applySmokerReadings(state, [reading(20, 213)]).smokerReady.readyAt).toBe(at(20));
     });
   });
 
@@ -167,6 +178,25 @@ describe('smoker rule (#295)', () => {
       expect(redelivered.smokerReady.state).toBe('pending');
       const state = applySmokerReadings(redelivered, [reading(15, 229), reading(20, 231)]);
       expect(state.smokerReady.readyAt).toBe(at(20));
+    });
+
+    it('does not count a Reading seen outside the old range before the change', () => {
+      const cold = applySmokerReadings(started(225), [reading(5, 199), reading(10, 198)]);
+      const changed = changeSmokerTarget(cold, 200, at(100));
+      const redelivered = applySmokerReadings(changed, [reading(5, 199), reading(10, 198)]);
+      expect(redelivered.smokerReady.state).toBe('pending');
+    });
+
+    it('does not count a Reading seen after Smoker Ready, before the change', () => {
+      const ready = applySmokerReadings(started(225), [
+        reading(5, 210),
+        reading(10, 212),
+        reading(15, 274),
+        reading(20, 276),
+      ]);
+      const changed = changeSmokerTarget(ready, 275, at(100));
+      const redelivered = applySmokerReadings(changed, [reading(15, 274), reading(20, 276)]);
+      expect(redelivered.smokerReady.state).toBe('pending');
     });
 
     it('drops a half-counted Reading from before the change', () => {
@@ -218,7 +248,7 @@ describe('smoker rule (#295)', () => {
   });
 
   describe('validation', () => {
-    it('accepts a finite Smoker Target from 1 to 1000 °F', () => {
+    it('accepts a finite Smoker Target above 0 and up to 1000 °F', () => {
       expect(invalidSmokerTarget(225)).toBeUndefined();
       expect(invalidSmokerTarget(Number.NaN)).toBeDefined();
       expect(invalidSmokerTarget('225')).toBeDefined();

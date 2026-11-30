@@ -128,8 +128,9 @@ export interface SmokerReady {
 /**
  * Stored on a Cook and never returned (#295): the timestamp of a first
  * Reading inside the Smoker Range, waiting for a second one, and the newest
- * Reading time counted before the last Smoker Target change. A Reading no
- * newer than `seen` does not count for the new Smoker Target.
+ * Reading time the Smoker Ready rule has looked at, inside the range or not.
+ * A Reading no newer than `seen` is skipped, so a redelivered or late Reading
+ * never counts, for the current Smoker Target or a new one.
  */
 export interface SmokerReadyStored {
   pending?: string;
