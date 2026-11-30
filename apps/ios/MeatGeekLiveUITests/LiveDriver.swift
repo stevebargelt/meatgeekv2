@@ -228,3 +228,38 @@ enum Live {
         XCTContext.runActivity(named: "Screenshot \(name)") { $0.add(attachment) }
     }
 }
+
+/// #365: the proof's always-run cleanup. A run that fails once its cook has
+/// started (a pushed reading that never arrives, a stop that never lands)
+/// used to leave that cook active on the iOS device, which the dev
+/// `device-silent-during-cook` alert then counts as a silent device. The cook
+/// is the TOTP acceptance user's, in a partition Deploy Dev App's acceptance
+/// sweep cannot list, so only this proof can stop it.
+///
+/// `body` runs the proof. If it throws once `cookActive()` is true, `stop`
+/// runs, and the run still fails with `body`'s error: a cleanup that fails
+/// too is reported, never in its place. A run that never started a cook, or
+/// that stopped its own, runs no cleanup.
+@MainActor
+enum LiveCleanup {
+    static func run(
+        _ body: () throws -> Void,
+        cookActive: () -> Bool,
+        stop: () throws -> Void,
+        note: (String) -> Void
+    ) throws {
+        do {
+            try body()
+        } catch {
+            if cookActive() {
+                do {
+                    try stop()
+                    note("PASS cleanup. stop the cook this run left active")
+                } catch let cleanup {
+                    note("FAIL cleanup. stop the cook this run left active: \(cleanup)")
+                }
+            }
+            throw error
+        }
+    }
+}
