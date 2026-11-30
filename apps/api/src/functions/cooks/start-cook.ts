@@ -428,7 +428,8 @@ export async function startCookHandler(
     // created it. On 409, a replay (whose stored cook keeps its own channel),
     // 422 or a failed write it is deleted, or it would leak against Apple's
     // per-app channel limit. A write that threw may still have committed; its
-    // stored channel then answers as dead and the first reading replaces it.
+    // stored channel then answers as dead: the first reading clears it and the
+    // next one makes a new channel (cook-activity.ts).
     const discardChannel = async (): Promise<void> => {
       const channelId = newCook.liveActivityChannelId;
       if (channelId === undefined || !deps.deleteActivityChannel) return;
