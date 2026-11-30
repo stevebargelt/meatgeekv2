@@ -56,7 +56,7 @@ describe('recordTargetsReachedHandler', () => {
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
 
-  it('re-arms a probe that reads 15 °F or more below its target, and records the next reach with a new time', async () => {
+  it('keeps a reached probe reached while it cools: no re-arm by falling (#294)', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203, probe2: 165 });
 
@@ -69,13 +69,12 @@ describe('recordTargetsReachedHandler', () => {
       probe2: { reachedAt: at(2) },
     });
 
-    // The probe is moved to a cold piece of meat: exactly 15 below re-arms.
-    await h.send({ n: 3, food1Temp: 188, food2Temp: 171 });
-    expect((await h.cook()).targetsReached).toEqual({ probe2: { reachedAt: at(2) } });
-
+    // The Cut cools (or the probe is pulled): a reached Milestone stays
+    // reached (#294). Moving the probe to other meat is an edit of the Cut.
+    await h.send({ n: 3, food1Temp: 150, food2Temp: 171 });
     await h.send({ n: 40, food1Temp: 203 }, { n: 41, food1Temp: 203.5 });
     expect((await h.cook()).targetsReached).toEqual({
-      probe1: { reachedAt: at(41) },
+      probe1: { reachedAt: at(2) },
       probe2: { reachedAt: at(2) },
     });
   });
@@ -128,7 +127,10 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
-    await h.send({ n: 1, smokerTemp: 900, food2Temp: 900 }, { n: 2, smokerTemp: 900, food2Temp: 900 });
+    await h.send(
+      { n: 1, smokerTemp: 900, food2Temp: 900 },
+      { n: 2, smokerTemp: 900, food2Temp: 900 }
+    );
 
     expect((await h.cook()).targetsReached).toBeUndefined();
   });
@@ -266,7 +268,7 @@ describe('recordTargetsReachedHandler', () => {
     expect(h.container.reads).toEqual([{ id: COOK, partitionKey: OWNER }]);
   });
 
-  it('reads only the device owner, the cook and the owner\'s phones, never a notification preference', async () => {
+  it("reads only the device owner, the cook and the owner's phones, never a notification preference", async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     const lookups: string[] = [];
@@ -318,7 +320,8 @@ describe('recordTargetsReachedHandler', () => {
 
     await h.send({ n: 1, food1Temp: 204 });
 
-    expect(h.container.peek(OWNER, COOK)).toHaveProperty('targetsPending', { probe1: at(1) });
+    expect(h.container.peek(OWNER, COOK)).toHaveProperty('milestonesPending', { probe1: at(1) });
+    expect(Object.keys(await h.cook())).not.toContain('milestonesPending');
     expect(Object.keys(await h.cook())).not.toContain('targetsPending');
   });
 

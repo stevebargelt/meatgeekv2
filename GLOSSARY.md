@@ -85,7 +85,7 @@ The temperature the **Owner** has set the **Smoker** to. A **Cook** has one at a
 _Avoid_: Grill target, setpoint, pit temp
 
 **Smoker Ready**:
-The moment a **Cook**'s **Smoker Probe** first enters its **Smoker Range**, sent to the **Owner** as a **Notification**. Changing the **Smoker Target** makes it pending again. The **Smoker** cannot be out of its **Smoker Range** before **Smoker Ready**, so warming up never raises an **Alarm**.
+The moment a **Cook**'s **Smoker Probe** first reads inside its **Smoker Range** on two **Readings** in a row, sent to the **Owner** as a **Notification**. Changing the **Smoker Target** makes it pending again. The **Smoker** cannot be out of its **Smoker Range** before **Smoker Ready**, so warming up never raises an **Alarm**.
 _Avoid_: Up to temp, preheated, grill ready
 
 **Milestone**:

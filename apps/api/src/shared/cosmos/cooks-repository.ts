@@ -7,7 +7,15 @@ import type {
   RequestOptions,
   SqlParameter,
 } from '@azure/cosmos';
-import type { Cook, CookStatus, TargetsAlerted, TargetsPending } from '@meatgeekv2/api-interfaces';
+import type {
+  Cook,
+  CookStatus,
+  Cut,
+  MilestonesPending,
+  MilestonesSeen,
+  TargetsAlerted,
+  TargetsPending,
+} from '@meatgeekv2/api-interfaces';
 
 import { getCosmosAdapter } from './cosmos-adapter';
 
@@ -55,15 +63,23 @@ void cookFieldsAreExhaustive;
  *  cannot see. Never returned to a caller without going through {@link toCook}. */
 type StoredCook = Cook;
 
-/** A stored cook with the fields that are stored but never returned: the target
- *  rule's pending readings, per re-armed channel the newest reading time
- *  already counted (see apps/api/src/functions/cooks/target-rule.ts) and, per
- *  channel, the `reachedAt` whose alert Apple accepted (#244, see
+/** A stored cook with the fields that are stored but never returned: the smoker
+ *  target rule's pending reading and, after a change, the newest reading time
+ *  already counted (see apps/api/src/functions/cooks/smoker-reach-rule.ts);
+ *  the Cook's Cuts and the Milestone rule's state (#355, see
+ *  apps/api/src/functions/cooks/cook-milestones.ts); and the `reachedAt` whose
+ *  alert Apple accepted, for the smoker and per Milestone (#244, see
  *  apps/api/src/functions/cooks/target-alerts.ts). */
 export interface StoredCookDocument extends Cook {
   targetsPending?: TargetsPending;
   targetsSeen?: TargetsPending;
   targetsAlerted?: TargetsAlerted;
+  /** #355: the Cook's Cuts, each with its Milestones. */
+  cuts?: Cut[];
+  milestonesPending?: MilestonesPending;
+  milestonesSeen?: MilestonesSeen;
+  /** #355: per Milestone id, the `reachedAt` whose alert every phone answered. */
+  milestonesAlerted?: Record<string, string>;
   /** #250: when the lock-screen activity's last update was accepted by Apple. */
   activityUpdatedAt?: string;
   /** #250: the content state of that update, so the end carries the last temperatures. */
@@ -702,7 +718,9 @@ export class CooksRepository {
     cutoff: string,
     maxItemCount = MAX_PAGE_SIZE
   ): Promise<Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>> {
-    const iterator = this.container.items.query<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>(
+    const iterator = this.container.items.query<
+      Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>
+    >(
       {
         query:
           "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)" +

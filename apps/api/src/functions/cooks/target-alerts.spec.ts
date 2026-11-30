@@ -38,14 +38,14 @@ describe('target alerts', () => {
       {
         token: PHONE_1,
         title: 'Food 1 reached 203 °F',
-        body: 'Brisket',
+        body: 'Brisket: Target reached',
         thread: COOK,
         cookId: COOK,
       },
       {
         token: PHONE_2,
         title: 'Food 1 reached 203 °F',
-        body: 'Brisket',
+        body: 'Brisket: Target reached',
         thread: COOK,
         cookId: COOK,
       },
@@ -58,7 +58,7 @@ describe('target alerts', () => {
     });
     expect(JSON.parse(request.body)).toEqual({
       aps: {
-        alert: { title: 'Food 1 reached 203 °F', body: 'Brisket' },
+        alert: { title: 'Food 1 reached 203 °F', body: 'Brisket: Target reached' },
         sound: 'default',
         'interruption-level': 'time-sensitive',
         'thread-id': COOK,
@@ -150,17 +150,16 @@ describe('target alerts', () => {
     expect(onTime.apple.titles()).toEqual(['Food 1 reached 203 °F']);
   });
 
-  it('alerts again when a probe re-arms and is reached again', async () => {
+  it('alerts a probe once while it stays reached, even after it cools (#294)', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     await h.registerPhone(PHONE_1);
 
     await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
-    // Moved to a cold piece of meat: 15 °F below re-arms.
     await h.send({ n: 3, food1Temp: 150 });
     await h.send({ n: 40, food1Temp: 203 }, { n: 41, food1Temp: 204 });
 
-    expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F', 'Food 1 reached 203 °F']);
+    expect(h.apple.titles()).toEqual(['Food 1 reached 203 °F']);
   });
 
   it('alerts the smoker once per target, even after the lid is lifted', async () => {

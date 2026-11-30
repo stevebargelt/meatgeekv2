@@ -163,6 +163,31 @@ func TestSamples(t *testing.T) {
 	}
 }
 
+func TestFormatCell(t *testing.T) {
+	tests := []struct {
+		temp float64
+		want string
+	}{
+		{225.4, "Food1 225"},
+		{77.6, "Food1 78"},
+		{800, "Food1 800"},
+		{-40, "Food1 -40"},
+		{-0.3, "Food1 0"},
+		{math.NaN(), "Food1 ---"},
+		{math.Inf(-1), "Food1 ---"},
+	}
+	for _, tc := range tests {
+		got := FormatCell("Food1", tc.temp)
+		if got != tc.want {
+			t.Errorf("FormatCell(%v) = %q, want %q", tc.temp, got, tc.want)
+		}
+		// Two cells share a 20-character row with at least two spaces between them.
+		if len(got) > 9 {
+			t.Errorf("FormatCell(%v) = %q is %d characters, want at most 9", tc.temp, got, len(got))
+		}
+	}
+}
+
 func TestFormat(t *testing.T) {
 	tests := []struct {
 		temp float64
@@ -170,6 +195,7 @@ func TestFormat(t *testing.T) {
 	}{
 		{225.4, "Food1 225 F"},
 		{0, "Food1 0 F"},
+		{-0.3, "Food1 0 F"},
 		{-12.6, "Food1 -13 F"},
 		{math.NaN(), "Food1 unplg"},
 		{math.Inf(1), "Food1 unplg"},
