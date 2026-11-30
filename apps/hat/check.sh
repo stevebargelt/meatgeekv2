@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates the HAT schematic and netlist, runs the netlist test and KiCad's electrical rules
-# check, and writes the JLCPCB BOM. Exits non-zero on any failure or any ERC error.
+# Regenerates the HAT schematic and netlist, runs the netlist, board and CPL tests and KiCad's
+# electrical rules check, and writes the JLCPCB BOM. Exits non-zero on any failure or any ERC error.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -14,7 +14,7 @@ python3 generate.py
 echo "== export netlist"
 "$KICAD_CLI" sch export netlist --output build/meatgeek-hat.net "$SCH" 2> >(grep -v '^Fontconfig' >&2)
 
-echo "== netlist test"
+echo "== tests (netlist, board, CPL)"
 python3 -m unittest discover -s tests -v
 
 echo "== electrical rules check"

@@ -21,11 +21,12 @@ Like `apps/ios`, this is not an Nx project, and CI does not run it yet.
 | `hat/sexpr.py` | Small S-expression reader the test uses on the netlist |
 | `generate.py` | Writes `kicad/` from `hat/circuit.py` |
 | `layout.py` | Wrote the starting board, `kicad/meatgeek-hat.kicad_pcb`, and the board rules in `kicad/meatgeek-hat.kicad_pro`. Run once; it refuses to overwrite the board without `--force` |
-| `hat/cpl.py` | Converts KiCad's placement CSV into JLCPCB's CPL columns |
+| `hat/cpl.py` | Converts KiCad's placement CSV into JLCPCB's CPL columns and narrows the BOM to the parts it places |
 | `fab.sh` | The fab command (below) |
 | `kicad/` | The generated KiCad project. Opens in KiCad 9 or later. Do not edit the schematic by hand |
 | `tests/test_netlist.py` | Parses the netlist KiCad exports and asserts every connection in the spec |
 | `tests/test_board.py` | Asserts the board's outline, holes, header, jacks and labels, vent and keep-out, rules and net classes, and that every schematic part is on it with its nets. Still holds after placing and routing |
+| `tests/test_cpl.py` | Asserts the CPL columns and the narrowed BOM |
 | `bom/meatgeek-hat-bom.csv` | The JLCPCB BOM, exported from the schematic by `kicad-cli` |
 | `check.sh` | The one command (below) |
 
@@ -38,10 +39,10 @@ labelled parts rather than a wired drawing. Connectivity is exactly what `hat/ci
 apps/hat/check.sh
 ```
 
-It regenerates the schematic and netlist, runs the netlist test, runs `kicad-cli`'s electrical rules
+It regenerates the schematic and netlist, runs the tests in `tests/` (netlist, board and CPL), runs `kicad-cli`'s electrical rules
 check (failing on any error) and writes the BOM. Build outputs (`build/meatgeek-hat.net`,
 `build/erc.rpt`) are not committed; the schematic, symbol library and BOM are, so commit them after a
-change to `hat/circuit.py`. To run only the test against an existing netlist:
+change to `hat/circuit.py`. To run only the tests against an existing netlist:
 `python3 -m unittest discover -s apps/hat/tests` (from the repo root, after `check.sh` has run once).
 
 ## The board
@@ -115,9 +116,11 @@ apps/hat/fab.sh
 
 It runs the design rule check (with schematic parity) and stops on any error, an unrouted connection
 included. Then it writes `build/fab/`: `meatgeek-hat-gerbers.zip` (Gerbers for both copper, mask, paste
-and silkscreen layers and the outline, the Excellon drill file and its map), `meatgeek-hat-bom.csv` (a
-copy of `bom/meatgeek-hat-bom.csv`, which `check.sh` exports) and `meatgeek-hat-cpl.csv`
-(`Designator,Mid X,Mid Y,Layer,Rotation`, millimetres from the board's bottom-left corner). On
+and silkscreen layers and the outline, the Excellon drill file and its map), `meatgeek-hat-cpl.csv`
+(`Designator,Mid X,Mid Y,Layer,Rotation`, millimetres from the board's bottom-left corner) and
+`meatgeek-hat-bom.csv`. JLCPCB assembles surface-mount parts on the top side only (#383), so both list
+only those: the BOM is `bom/meatgeek-hat-bom.csv` (which `check.sh` exports) narrowed to the parts in
+the CPL. The through-hole parts, J1 on the underside, J2–J9 and JP1, are soldered by hand. On
 JLCPCB: upload the zip, choose 2 layers and 1.6 mm, turn on assembly, and give it the BOM and the CPL.
 Check every part's rotation in JLCPCB's preview; their footprints' zero angle differs from KiCad's for
 some parts. `ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the files even with unrouted connections, for a
@@ -126,6 +129,7 @@ look before routing; any other rule error still stops it.
 ## Installing the tools
 
 Python 3.10 or later (standard library only) and KiCad 9 or later, which provides `kicad-cli`.
+`fab.sh` also needs `zip` (preinstalled on macOS and most Linux systems).
 
 - macOS: `brew install --cask kicad` (puts `kicad-cli` on the PATH). The tracer was checked with
   KiCad 10.0.8, the version Homebrew ships; the generated files use KiCad 9's format.
