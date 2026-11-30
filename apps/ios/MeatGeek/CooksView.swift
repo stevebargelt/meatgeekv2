@@ -288,6 +288,8 @@ struct CookDetailView: View {
                 LabeledContent("Notes", value: cook.notes ?? "—")
             }
 
+            CutsSection(model: model, cook: cook)
+
             if cook.status == .active {
                 Section {
                     Button("Edit targets", systemImage: "target") {
@@ -346,8 +348,9 @@ struct AlertsOffSection: View {
     }
 }
 
-/// A running cook's Smoker Target, as on the start form. A sheet; Save
-/// closes it once the cook screen shows the saved target.
+/// A running cook's Smoker Target and its Cuts and Milestones, as on the
+/// start form. A sheet; Save closes it once the cook screen shows the saved
+/// cook.
 struct EditTargetsView: View {
     @State var model: EditTargetsModel
     @Environment(\.dismiss) private var dismiss
@@ -365,6 +368,7 @@ struct EditTargetsView: View {
                 } footer: {
                     Text("Leave it blank to clear it. A changed target can notify again.")
                 }
+                CutsEditor(cuts: $model.cuts, errors: model.cutErrors, form: "editTargets")
                 if let problem = model.problem {
                     Section {
                         ProblemText(problem: problem)
@@ -416,6 +420,7 @@ struct StartCookView: View {
                         .accessibilityIdentifier(AccessibilityID.startTarget("grill"))
                     FieldError(message: model.fieldErrors.smokerTarget)
                 }
+                CutsEditor(cuts: $model.input.cuts, errors: model.fieldErrors.cuts, form: "startCook")
                 if let outcome = model.outcome {
                     outcomeSection(outcome)
                 }

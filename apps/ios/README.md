@@ -467,8 +467,11 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   filters."
 - **Start** (`StartCookModel`): from a device's detail screen ("Start cook"),
   its row's leading swipe or its context menu, hidden while the device has an
-  active cook. A sheet with name and an optional Smoker target (#362: meat type,
-  weight and the probe targets are gone until Cuts, #357), checked as the web checks them (`CookValidation`: `validateStartCook` and
+  active cook. A sheet with name, an optional Smoker target and the Cuts
+  (#357: "Add cut" puts one on the first free Food Port; each has a name,
+  meat, optional weight, its Food Port and Milestones: temperature, action
+  and an optional Smoker Target applied on acknowledge; `CutDraft`,
+  `CutValidation`), checked as the web checks them (`CookValidation`: `validateStartCook` and
   `toStartCookRequest`, blank fields left out). The cook id is made once per
   form and sent on every submit and retry: the API's idempotency key. On 201
   or 200 the sheet closes and the cook's detail opens. A 409
@@ -478,7 +481,20 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   the cook. Other refusals keep the API's message.
 - **Detail** (`CookDetailModel`): status, device, start, end (or the
   elapsed time while active, `H:MM:SS` on the injected clock), the Smoker
-  Target, notes (the cook's Cuts and Milestones are not shown yet, #357); "This cook was not found" on a 404. **Stop
+  Target, notes, then the Cuts in Food Port order with each Milestone's state
+  (#357). A reached Milestone on a running cook has **Acknowledge**:
+  `POST /cooks/{id}/milestones/{milestoneId}/acknowledge`
+  (`MilestoneAcknowledgement`), and the answered cook (its Smoker Target
+  applied) replaces the shown one. The Milestone's alert offers the same
+  Acknowledge as a notification action: the server sends Milestone alerts
+  with category `MILESTONE_REACHED` and their `milestoneId`, and
+  `SystemNotifications` registers that category's action and hands it to
+  `NotificationsModel.acknowledge(_:)`. The action does not open the app, so
+  iOS may launch it in the background, with no screen to restore the
+  session: `acknowledge(_:)` restores it first
+  (`SessionModel.restoreIfNotStarted()`), and iOS is told the action is
+  handled only once the API has answered. A refusal, or no session, posts a
+  "Not acknowledged" notification saying why; tapping it opens the cook. "This cook was not found" on a 404. **Stop
   cook** asks first (`confirmationDialog`, "Yes, stop cook"), then
   `POST /cooks/{id}/stop`; the stopped cook replaces the shown one. A 503
   says the device was not told and offers Retry. An active cook shows its
@@ -534,20 +550,20 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   as ended, here and in the lists.
 - **Smoker Target** (#239, #362): with a reading, the smoker shows "Target
   225 °F" under it, in the device's unit, converted and rounded as readings
-  are. The probes show no target and no reached mark: a Cook's Food Port
-  targets are now its Cuts' Milestones, which the app does not show yet
-  (#357). The app runs no target rule: after each pushed reading
+  are. The probes show no target and no reached mark on the live panel: a
+  Cook's Food Port targets are its Cuts' Milestones, listed below it (#357). The app runs no target rule: after each pushed reading
   `CookDetailModel` reads `GET /cooks/{cookId}` again and hands the cook to
   the panel (`cookChanged(_:)`), so a changed Smoker Target shows with no
   refresh. One re-read is in flight at a time; readings during it cost one
   more. A failed re-read changes nothing, and one answered after the cook
   was shown again (stopped, reloaded) is dropped.
-- **Changing targets** (#240): a running cook's screen has "Edit targets",
-  a sheet with the Smoker target filled from the cook, checked with the
-  start form's message (`EditTargetsModel`,
-  `CookValidation.validateSmokerTarget`). Save sends it to
-  `PUT /cooks/{cookId}/targets` with the cook's Cuts as they are; a blank
-  field clears it. The saved cook replaces the shown one at once, live panel
+- **Changing targets** (#240, #357): a running cook's screen has "Edit targets",
+  a sheet with the Smoker target and the Cuts filled from the cook, checked
+  as the start form checks them (`EditTargetsModel`). Cuts and Milestones can
+  be added, edited and removed, and a Cut moved to another Food Port; the
+  server makes a Milestone pending again when its temperature or its Cut's
+  port changes. Save sends it all to `PUT /cooks/{cookId}/targets`; a blank
+  Smoker target clears it. The saved cook replaces the shown one at once, live panel
   included. A second phone with the cook open sees the change on its next
   re-read, which the next pushed reading starts. 409 `COOK_NOT_ACTIVE` says
   the cook has ended and reads it again. An ended cook offers no editing.

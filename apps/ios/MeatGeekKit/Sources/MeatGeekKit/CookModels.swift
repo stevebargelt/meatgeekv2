@@ -2,8 +2,8 @@ import Foundation
 public import MeatGeekAPI
 import Observation
 
-/// Starting a cook on one device: a name and a Smoker Target, checked before
-/// `POST /cooks`. No Cuts yet (#357).
+/// Starting a cook on one device: a name, a Smoker Target and the Cuts with
+/// their Milestones (#357), checked before `POST /cooks`.
 ///
 /// The cook id is made once, with the model (one start intent), and sent on
 /// every submit and retry of it: it is the API's idempotency key. A new form
@@ -125,11 +125,12 @@ public final class StartCookModel {
     }
 }
 
-/// Changing a running cook's Smoker Target (#240): filled from the cook,
-/// checked as the start form checks it, then `PUT /cooks/{cookId}/targets`.
-/// A blank field clears the Smoker Target. The save sends the cook's Cuts
-/// and Milestones back as they are, so it does not wipe them; editing them
-/// is #357.
+/// Changing a running cook's Smoker Target (#240) and its Cuts and
+/// Milestones (#357): filled from the cook, checked as the start form checks
+/// them, then `PUT /cooks/{cookId}/targets`. A blank field clears the Smoker
+/// Target. Cuts can be added, removed and moved to another Food Port; the
+/// server makes a Milestone pending again when its temperature or its Cut's
+/// Food Port changes.
 @MainActor
 @Observable
 public final class EditTargetsModel {
@@ -138,11 +139,14 @@ public final class EditTargetsModel {
     public let cookID: String
     /// The Smoker Target as typed, filled with the cook's in °F.
     public var smokerTarget: String
+    /// The Cuts as edited, filled with the cook's.
+    public var cuts: [CutDraft]
     public private(set) var fieldError: String?
+    /// Each Cut's messages by Cut id.
+    public private(set) var cutErrors: [String: CutFieldErrors] = [:]
     public private(set) var problem: APIProblem?
     public private(set) var saving = false
 
-    @ObservationIgnored private let cuts: [Components.Schemas.CutInput]
     @ObservationIgnored private let session: SessionModel
     @ObservationIgnored private let onSaved: (Cook) -> Void
     @ObservationIgnored private let onNotActive: () async -> Void
@@ -150,7 +154,7 @@ public final class EditTargetsModel {
     init(cook: Cook, session: SessionModel, onSaved: @escaping (Cook) -> Void, onNotActive: @escaping () async -> Void) {
         self.cookID = cook.id
         self.smokerTarget = cook.smokerTarget.map(CookText.number) ?? ""
-        self.cuts = CookValidation.cutInputs(cook.cuts)
+        self.cuts = CutValidation.drafts(cook.cuts)
         self.session = session
         self.onSaved = onSaved
         self.onNotActive = onNotActive
@@ -161,13 +165,14 @@ public final class EditTargetsModel {
     public func save() async -> Cook? {
         guard !saving else { return nil }
         fieldError = CookValidation.validateSmokerTarget(smokerTarget)
-        guard fieldError == nil else { return nil }
+        cutErrors = CutValidation.validate(cuts)
+        guard fieldError == nil, cutErrors.isEmpty else { return nil }
         saving = true
         defer { saving = false }
         let id = cookID
         let body = Components.Schemas.UpdateCookTargetsRequest(
             smokerTarget: CookValidation.smokerTarget(smokerTarget),
-            cuts: cuts
+            cuts: CutValidation.inputs(cuts)
         )
         let output: Operations.UpdateCookTargets.Output
         do {
@@ -246,6 +251,10 @@ public final class CookDetailModel {
     public let cookID: String
     public private(set) var state: State = .loading
     public private(set) var stopState: StopState = .idle
+    /// The Milestones whose Acknowledge is under way.
+    public private(set) var acknowledging: Set<String> = []
+    /// Why the last Acknowledge failed; nil after one that worked.
+    public private(set) var acknowledgeProblem: APIProblem?
     /// The live temperatures, while the cook is active and the app has live
     /// services (`CooksModel.live`). A `cook_stopped` for this cook ends it
     /// and shows the cook as it stopped.
@@ -366,6 +375,29 @@ public final class CookDetailModel {
             onSaved: { [weak self] saved in self?.targetsSaved(saved) },
             onNotActive: { [weak self] in await self?.reload() }
         )
+    }
+
+    /// Acknowledge on the cook screen (#357):
+    /// `POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge`. The
+    /// answered cook (the Milestone acknowledged, its Smoker Target applied)
+    /// shows here and in the lists. Refused because the cook ended: read again.
+    public func acknowledge(milestoneID: String) async {
+        guard isActive, !acknowledging.contains(milestoneID) else { return }
+        acknowledging.insert(milestoneID)
+        defer { acknowledging.remove(milestoneID) }
+        switch await MilestoneAcknowledgement.send(session: cooks.session, cookID: cookID, milestoneID: milestoneID) {
+        case .acknowledged(let cook):
+            acknowledgeProblem = nil
+            show(cook)
+            cooks.apply(cook)
+        case .notActive(let problem):
+            acknowledgeProblem = problem
+            await reload()
+        case .failed(let problem):
+            acknowledgeProblem = problem
+        case .sessionEnded:
+            break
+        }
     }
 
     private func targetsSaved(_ cook: Cook) {
@@ -492,6 +524,16 @@ public final class CookDetailModel {
 
     public var isActive: Bool { cook?.status == .active }
 
+    /// The cook's Cuts in Food Port order.
+    public func cuts(of cook: Cook) -> [Components.Schemas.Cut] {
+        (cook.cuts ?? []).sorted { $0.foodPort.rawValue < $1.foodPort.rawValue }
+    }
+
+    /// A Milestone can be acknowledged once reached, while the cook runs.
+    public func canAcknowledge(_ milestone: Components.Schemas.Milestone) -> Bool {
+        isActive && milestone.state == .reached
+    }
+
     /// Notification permission was declined: a running cook's screen says
     /// alerts are off and links to Settings.
     public var alertsOff: Bool { cooks.notifications?.alertsOff ?? false }
@@ -508,5 +550,58 @@ public final class CookDetailModel {
     /// An active cook's elapsed time on the injected clock, `H:MM:SS`.
     public func elapsedText(for cook: Cook) -> String {
         CookText.elapsed(cooks.now().timeIntervalSince(cook.startTime))
+    }
+}
+
+/// Acknowledging a reached Milestone (#357), from the cook screen or the
+/// alert's Acknowledge action: `POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge`.
+public enum MilestoneAcknowledgement {
+    public enum Outcome: Equatable, Sendable {
+        /// The cook as the server answered it.
+        case acknowledged(Cook)
+        /// 409 COOK_NOT_ACTIVE: the cook has ended.
+        case notActive(APIProblem)
+        case failed(APIProblem)
+        /// Signed out, or a 401 that signed the session out.
+        case sessionEnded
+    }
+
+    public nonisolated static let notActiveMessage = "This cook has ended, so its Milestones can no longer be acknowledged."
+
+    @MainActor
+    public static func send(session: SessionModel, cookID: String, milestoneID: String) async -> Outcome {
+        let output: Operations.AcknowledgeMilestone.Output
+        do {
+            output = try await session.perform { api in
+                try await api.acknowledgeMilestone(path: .init(cookId: cookID, milestoneId: milestoneID))
+            }
+        } catch SessionError.sessionEnded, SessionError.notSignedIn {
+            return .sessionEnded
+        } catch {
+            return .failed(APIProblem(error: error))
+        }
+        switch output {
+        case .ok(let ok):
+            guard let cook = try? ok.body.json else {
+                return .failed(APIProblem(message: "The Milestone was acknowledged, but the answer could not be read."))
+            }
+            return .acknowledged(cook)
+        case .unauthorized:
+            session.endSession()
+            return .sessionEnded
+        case .conflict(let response):
+            let body = try? response.body.json
+            return .notActive(APIProblem(status: 409, code: body?.error.rawValue, message: notActiveMessage, requestID: body?.requestId))
+        case .badRequest(let response):
+            return .failed(APIProblem(status: 400, body: try? response.body.json))
+        case .forbidden(let response):
+            return .failed(APIProblem(status: 403, body: try? response.body.json))
+        case .notFound(let response):
+            return .failed(APIProblem(status: 404, body: try? response.body.json))
+        case .internalServerError(let response):
+            return .failed(APIProblem(status: 500, body: try? response.body.json))
+        case .undocumented(let status, _):
+            return .failed(APIProblem(status: status, body: nil))
+        }
     }
 }
