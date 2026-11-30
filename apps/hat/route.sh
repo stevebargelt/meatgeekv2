@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Places and routes the HAT (#388): place.py puts every part where the spec says, Freerouting routes
-# the board headless, and route.py imports its session and pours GND on both copper layers. Then the
-# design rule check must report no errors and no unrouted connection. Needs KiCad 9+ and Java 21+.
+# the board headless, and route.py imports its session, adds GND stitching vias, pours GND on both
+# copper layers and joins any copper left apart with tracks of its own. Then the design rule check must
+# report no errors and no unrouted connection. Needs Java 21+ and the KiCad that last saved the board
+# (10; KICAD_CLI and KICAD_PYTHON point at another install).
 # It rewrites kicad/meatgeek-hat.kicad_pcb; commit it after a look at the renders (render.sh).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -35,7 +37,7 @@ java -Djava.awt.headless=true -jar "$JAR" -de "$OUT/board.dsn" -do "$OUT/board.s
   || { tail -20 "$OUT/freerouting.log"; echo "Freerouting failed"; exit 1; }
 [ -s "$OUT/board.ses" ] || { tail -20 "$OUT/freerouting.log"; echo "Freerouting wrote no session"; exit 1; }
 
-echo "== import the routes and pour GND"
+echo "== import the routes, stitch and pour GND, join what is left"
 "$KICAD_PYTHON" route.py import "$OUT/board.ses" 2> >(quiet)
 
 echo "== design rule check"

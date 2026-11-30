@@ -77,22 +77,26 @@ KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it
   0.3 mm clearance). Everything else is **Default** (0.25 mm).
 - `place.py` places every other part (#388), all surface-mount parts on the top side:
   - Each **Port**'s TVS diode, divider, series resistor and filter cap in a 2 × 2 block just behind its
-    jack, above the jacks' row and below U1. FOOD 1 and FOOD 2's jacks sit right behind the vent, so
+    jack, above the jack's label and below U1. The block's own references are not printed, so the label
+    (SMOKER, FOOD 1–4) overlaps no text or pad. FOOD 1 and FOOD 2's jacks sit right behind the vent, so
     their blocks sit beside it: FOOD 1's left of it next to SMOKER's, FOOD 2's right of it.
   - U1 right of the vent, turned so CH0–CH7 face the Port blocks and the SPI pins face J1; C3 and C4 on
     its VDD and VREF pins, FB1, C1 and C2 (the `+3V3A` filter) beside it.
-  - The display parts by J1's I2C pins in the top-left corner: Q1, Q2, R11, R12, with J8 (I2C) on the
-    left edge; JP1 on the left edge below the LED. J9 (e-ink) and J7 (spare ADC) on the right-hand edge.
+  - The display parts by J1's I2C pins in the top-left corner: Q1, Q2, R11, R12. JP1 (the display's
+    supply) on the left edge just below J1's 5V pins (2, 4), its pin 1 (`+5V`) nearest them. J8 (I2C) on
+    the left edge below the LED. J9 (e-ink) and J7 (spare ADC) on the right-hand edge.
+  - Silkscreen legends name every header pin: J8 **GND VCC SDA SCL**, J9 **VCC GND DIN CLK CS DC RST
+    BUSY**, J7 **CH5 CH6 CH7 3V3 GND**, and JP1's ends **5V** (pin 1) and **3V3** (pin 3). Every legend
+    and reference sits on the board, and KiCad's silkscreen checks report none of them.
   - R13 beside D6; the DNP EEPROM parts (U2, R14–R16, C10) by J1's ID pins (27, 28).
   - A rule area around each M2.5 hole: no tracks, vias or pour within 3 mm of the hole's edge. J1's end
     pins (1, 2 by H1; 39, 40 by H2) sit inside that ring, where the Pi puts them, so the ring stops short of
     them.
-- Freerouting routes every net, and `route.py` pours GND over the whole board on both `F.Cu` and `B.Cu`.
-
-Not finished: the design rule check on the board as committed reports 0 errors but 3 unconnected
-items, so `apps/hat/fab.sh` stops and only `ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the files. Freerouting
-left `+5V` from J1 pin 2 to JP1 pin 1 and one `+3V3` track pair unjoined, and the two GND pours are not
-joined to each other (#388).
+- Freerouting routes every net. `route.py` then adds GND stitching vias (a row along each edge and a
+  grid across the board every 6 mm, no two closer than 5 mm, wherever one clears other copper, the
+  assembled parts and the rule areas), pours GND over the whole board on both `F.Cu` and `B.Cu`, and joins any copper still left
+  apart (a connection Freerouting left, or GND cut off between J1's pins) with tracks it finds on a
+  0.1 mm grid. The design rule check reports 0 errors and 0 unconnected items.
 
 ### Route it
 
@@ -106,13 +110,15 @@ added or removed. To redo it, for example after a change to `hat/circuit.py`:
 3. `apps/hat/route.sh`. It runs `place.py`, which removes every track and GND zone and places the parts;
    exports the board to Specctra DSN; routes it with Freerouting 2.1.0 (headless, pinned with its
    SHA-256, downloaded to `build/` on first use; it runs its full 999 passes, about 10 minutes); imports
-   the session with `pcbnew`; pours and fills GND on both copper layers; and runs the design rule check,
-   failing on any error or unrouted connection. Needs Java 21 or later and KiCad's Python.
+   the session with `pcbnew`; adds the stitching vias; pours and fills GND on both copper layers; joins
+   what is left apart; and runs the design rule check, failing on any error or unrouted connection.
+   Needs Java 21 or later and KiCad's Python, of the KiCad version that last saved the board (10 today).
 4. `apps/hat/render.sh` redraws `images/`. Look at them, then run `apps/hat/check.sh` and
    `apps/hat/fab.sh`, and commit the board and the images.
 
-Freerouting routes on several threads, so two runs may route the same board differently. If a run ends with an
-unrouted connection, run it again, or move the parts near it in `place.py`.
+Freerouting routes on several threads, so two runs may route the same board differently. If the check
+still finds an unrouted connection (`route.py` prints `left unjoined`), run it again, or move the parts
+near it in `place.py`.
 
 ![Top](images/board-top.png) ![Bottom](images/board-bottom.png)
 
