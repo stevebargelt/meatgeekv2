@@ -222,7 +222,7 @@ class BoardTest(unittest.TestCase):
     def test_a_keepout_with_a_vent_sits_over_the_soc(self):
         keepouts = [z for z in children(self.board.tree, "zone") if child(z, "keepout")]
         self.assertTrue(keepouts, "no rule area")
-        k = keepouts[0]
+        k = next(z for z in keepouts if not (value(z, "name") or "").startswith("Standoff"))
         rules = {r[0]: r[1] for r in child(k, "keepout")[1:]}
         self.assertEqual(rules.get("footprints"), "not_allowed")
         self.assertEqual(rules.get("tracks"), "not_allowed")
@@ -262,6 +262,160 @@ class BoardTest(unittest.TestCase):
 
 def _glob(pattern, name):
     return fnmatch.fnmatchcase(name, pattern)
+
+
+# The Port table in the README: jack, divider, series, filter cap, TVS.
+PORT_PARTS = {
+    "J2": ("R1", "R2", "C5", "D1"),
+    "J3": ("R3", "R4", "C6", "D2"),
+    "J4": ("R5", "R6", "C7", "D3"),
+    "J5": ("R7", "R8", "C8", "D4"),
+    "J6": ("R9", "R10", "C9", "D5"),
+}
+HOLE_RADIUS = 2.7 / 2
+STANDOFF_CLEARANCE = 3.0  # copper and parts kept this far from each M2.5 hole's edge (#388)
+SOC_KEEPOUT = (17.0, 23.0, 35.0, 41.0)
+# Fixed by #387, not by placement: the header mates with the Pi, the jacks sit on the edge.
+MECHANICAL = {"J1", "J2", "J3", "J4", "J5", "J6"}
+
+
+def _overlap(a, b):
+    return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+
+
+def _gap(a, b):
+    """The distance between two boxes, 0 when they touch or overlap."""
+    dx = max(b[0] - a[2], a[0] - b[2], 0.0)
+    dy = max(b[1] - a[3], a[1] - b[3], 0.0)
+    return math.hypot(dx, dy)
+
+
+def _box_to_point(box, x, y):
+    dx = max(box[0] - x, 0.0, x - box[2])
+    dy = max(box[1] - y, 0.0, y - box[3])
+    return math.hypot(dx, dy)
+
+
+class PlacementTest(unittest.TestCase):
+    """The placement rules of #388: every part is on the board where the spec puts it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.board = Board(BOARD)
+        cls.boxes = BoardTest()
+        cls.boxes.board = cls.board
+        cls.fps = {ref: fp for ref, fp in cls.board.footprints.items() if not ref.startswith("H")}
+
+    def box(self, ref):
+        return self.boxes.courtyard(self.board.footprints[ref])
+
+    def test_every_surface_mount_part_is_on_the_top_side(self):
+        for ref, fp in self.fps.items():
+            pads = children(fp, "pad")
+            if pads and all(p[2] == "smd" for p in pads):
+                with self.subTest(ref=ref):
+                    self.assertEqual(value(fp, "layer"), "F.Cu", "JLCPCB assembles the top only")
+
+    def test_every_part_sits_inside_the_outline(self):
+        for ref in self.fps.keys() - MECHANICAL:
+            x0, y0, x1, y1 = self.box(ref)
+            with self.subTest(ref=ref):
+                self.assertTrue(-0.3 <= x0 and x1 <= W + 0.3 and -0.3 <= y0 and y1 <= H + 0.3,
+                                f"courtyard {x0:.1f},{y0:.1f} .. {x1:.1f},{y1:.1f}")
+
+    def test_no_part_sits_in_the_vent(self):
+        for ref in self.fps:
+            with self.subTest(ref=ref):
+                self.assertFalse(_overlap(self.box(ref), SOC_KEEPOUT))
+
+    def test_no_two_parts_overlap(self):
+        refs = sorted(self.fps.keys() - {"J1"})  # J1's courtyard is on the underside
+        for i, a in enumerate(refs):
+            for b in refs[i + 1:]:
+                with self.subTest(a=a, b=b):
+                    self.assertFalse(_overlap(self.box(a), self.box(b)))
+
+    def test_parts_tracks_and_vias_keep_3mm_from_each_mounting_hole(self):
+        keep = HOLE_RADIUS + STANDOFF_CLEARANCE
+        for hx, hy in PI_HOLES:
+            for ref in self.fps.keys() - MECHANICAL:
+                with self.subTest(hole=(hx, hy), ref=ref):
+                    self.assertGreaterEqual(_box_to_point(self.box(ref), hx, hy), keep)
+            # J1's end pins, fixed by the Pi, sit 5 mm from H1 and H2: a track may leave them
+            j1 = self.board.pads(self.board.footprints["J1"])
+            ends = [j1[p][:2] for p in ("1", "2", "39", "40")]
+            for seg in children(self.board.tree, "segment"):
+                (sx, sy), (ex, ey) = _floats(seg, "start"), _floats(seg, "end")
+                sx, sy, ex, ey = sx - self.board.ox, sy - self.board.oy, ex - self.board.ox, ey - self.board.oy
+                if any(math.hypot(px - qx, py - qy) < 0.9 for px, py in ends for qx, qy in ((sx, sy), (ex, ey))):
+                    continue
+                half = float(value(seg, "width")) / 2
+                d = _segment_to_point(sx, sy, ex, ey, hx, hy)
+                self.assertGreaterEqual(d - half, keep, f"a track near the hole at {hx}, {hy}")
+            for via in children(self.board.tree, "via"):
+                vx, vy = _floats(via, "at")[:2]
+                r = float(value(via, "size")) / 2
+                d = math.hypot(vx - self.board.ox - hx, vy - self.board.oy - hy)
+                self.assertGreaterEqual(d - r, keep, f"a via near the hole at {hx}, {hy}")
+
+    def test_each_ports_parts_sit_behind_its_own_jack_between_it_and_u1(self):
+        u1_y = self.board.at(self.board.footprints["U1"])[1]
+        jacks_top = min(self.box(j)[1] for j in PORT_PARTS)
+        for jack, parts in PORT_PARTS.items():
+            tip_x = self.board.pads(self.board.footprints[jack])["T"][0]
+            # FOOD 1 and FOOD 2 sit behind the vent, so their parts go just beside it
+            for ref in parts:
+                x, y, _ = self.board.at(self.board.footprints[ref])
+                with self.subTest(jack=jack, ref=ref):
+                    self.assertTrue(u1_y < y < jacks_top, f"{ref} at y {y:.1f}")
+                    self.assertLess(abs(x - tip_x), 8.0, f"{ref} is {abs(x - tip_x):.1f} mm from its jack")
+
+    def test_u1_is_clear_of_the_vent_with_its_supply_parts_beside_it(self):
+        u1 = self.box("U1")
+        for ref in ("C1", "C2", "C3", "C4", "FB1"):
+            with self.subTest(ref=ref):
+                self.assertLessEqual(_gap(u1, self.box(ref)), 3.0)
+
+    def test_r13_sits_next_to_the_status_led(self):
+        self.assertLessEqual(_gap(self.box("R13"), self.box("D6")), 3.0)
+
+    def test_display_and_spare_headers_sit_by_a_board_edge(self):
+        for ref in ("J7", "J8", "J9", "JP1"):
+            x0, y0, x1, y1 = self.box(ref)
+            with self.subTest(ref=ref):
+                self.assertLessEqual(min(x0, y0, W - x1, H - y1), 3.0)
+
+    def test_display_parts_sit_away_from_the_port_parts(self):
+        ports = [r for parts in PORT_PARTS.values() for r in parts]
+        for ref in ("Q1", "Q2", "R11", "R12", "J8", "JP1"):
+            for port in ports:
+                with self.subTest(ref=ref, port=port):
+                    # JP1 shares the left edge with SMOKER's block, 5.7 mm from it
+                    self.assertGreaterEqual(_gap(self.box(ref), self.box(port)), 5.0)
+
+    def test_the_eeprom_parts_sit_near_id_sd_and_id_sc(self):
+        pads = self.board.pads(self.board.footprints["J1"])
+        x = (pads["27"][0] + pads["28"][0]) / 2
+        y = (pads["27"][1] + pads["28"][1]) / 2
+        for ref in ("U2", "R14", "R15", "R16", "C10"):
+            with self.subTest(ref=ref):
+                self.assertLessEqual(_box_to_point(self.box(ref), x, y), 15.0)
+
+    def test_routed_with_ground_poured_on_both_sides(self):
+        self.assertTrue(children(self.board.tree, "segment"), "no tracks")
+        layers = set()
+        for z in children(self.board.tree, "zone"):
+            if value(z, "net_name") == "GND" or value(z, "net") == "GND":
+                layer = child(z, "layer") or child(z, "layers")
+                layers.update(layer[1:])
+                self.assertTrue(children(z, "filled_polygon"), "a GND zone is not filled")
+        self.assertTrue({"F.Cu", "B.Cu"} <= layers, f"GND zones on {sorted(layers)}")
+
+
+def _segment_to_point(ax, ay, bx, by, px, py):
+    dx, dy = bx - ax, by - ay
+    t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(ax + t * dx - px, ay + t * dy - py)
 
 
 @unittest.skipUnless(NETLIST.exists(), f"{NETLIST} not exported; run ./check.sh")
