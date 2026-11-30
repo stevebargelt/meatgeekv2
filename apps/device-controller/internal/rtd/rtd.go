@@ -111,7 +111,7 @@ func Format(title string, tempF float64) string {
 	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {
 		return fmt.Sprintf("%s unplg", title)
 	}
-	return fmt.Sprintf("%s %.0f F", title, math.Round(tempF))
+	return fmt.Sprintf("%s %.0f F", title, roundF(tempF))
 }
 
 // FormatCell is the shorter text for one of the two Food Port cells sharing
@@ -122,5 +122,15 @@ func FormatCell(title string, tempF float64) string {
 	if math.IsNaN(tempF) || math.IsInf(tempF, 0) {
 		return fmt.Sprintf("%s ---", title)
 	}
-	return fmt.Sprintf("%s %.0f", title, math.Round(tempF))
+	return fmt.Sprintf("%s %.0f", title, roundF(tempF))
+}
+
+// roundF rounds to whole degrees, with a reading between -0.5 and 0 shown as
+// 0 rather than "-0".
+func roundF(tempF float64) float64 {
+	r := math.Round(tempF)
+	if r == 0 {
+		return 0
+	}
+	return r
 }

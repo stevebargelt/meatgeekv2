@@ -172,6 +172,7 @@ func TestFormatCell(t *testing.T) {
 		{77.6, "Food1 78"},
 		{800, "Food1 800"},
 		{-40, "Food1 -40"},
+		{-0.3, "Food1 0"},
 		{math.NaN(), "Food1 ---"},
 		{math.Inf(-1), "Food1 ---"},
 	}
@@ -194,6 +195,7 @@ func TestFormat(t *testing.T) {
 	}{
 		{225.4, "Food1 225 F"},
 		{0, "Food1 0 F"},
+		{-0.3, "Food1 0 F"},
 		{-12.6, "Food1 -13 F"},
 		{math.NaN(), "Food1 unplg"},
 		{math.Inf(1), "Food1 unplg"},
