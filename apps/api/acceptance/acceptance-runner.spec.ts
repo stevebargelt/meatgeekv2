@@ -500,6 +500,8 @@ interface Stub {
   readonly chartCooks: () => Array<{ id: string; status: string; startTime: string }>;
   /** HAR-87: whether the chart device is registered. */
   readonly chartRegistered: () => boolean;
+  /** #345: the device of every cook still active, sorted. */
+  readonly activeCookDevices: () => string[];
   /** HAR-85: the ids of the devices registered now, sorted. */
   readonly deviceIds: () => string[];
   /** HAR-140: each fake device-script run, in order. */
@@ -1140,7 +1142,10 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           const reachedAt =
             options.targetsFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP;
           for (const [channel, target] of Object.entries(tagged.targetTemps ?? {})) {
-            const value = reading[channel === 'grill' ? 'smokerTemp' : `${channel.replace('probe', 'food')}Temp`];
+            const value =
+              reading[
+                channel === 'grill' ? 'smokerTemp' : `${channel.replace('probe', 'food')}Temp`
+              ];
             if (typeof value === 'number' && value >= target) {
               tagged.targetsReached = { ...tagged.targetsReached, [channel]: { reachedAt } };
             }
@@ -1822,6 +1827,11 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         .filter(c => c.deviceId === CHART_DEVICE)
         .map(({ id, status, startTime }) => ({ id, status, startTime })),
     chartRegistered: () => devices.has(CHART_DEVICE),
+    activeCookDevices: () =>
+      cooks
+        .filter(c => c.status === 'active')
+        .map(c => c.deviceId)
+        .sort(),
     deviceIds: () => [...devices.keys()].sort(),
     scriptRuns,
     enrolledIds: () =>
@@ -2597,13 +2607,16 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // The targets-reached group starts, lists and stops cooks like the twin group.
     const targets = result.failures.filter(line => line.startsWith('FAIL targets reached ›'));
     expect(targets).toHaveLength(twinFailures(route, true));
+    // #345: the device sweep lists the owner's active cooks to stop leftovers.
+    const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
+    expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      lifecycle.length + 1 + twin.length + targets.length + chart.length
+      sweep.length + lifecycle.length + 1 + twin.length + targets.length + chart.length
     );
-    expect(result.failures[0]).toContain('cooks lifecycle ›');
-    expect(
-      result.failures[result.failures.length - 1 - targets.length - chart.length]
-    ).toContain('signalr isolation ›');
+    expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
+    expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
+      'signalr isolation ›'
+    );
     for (const failure of result.failures) {
       expect(failure).toMatch(new RegExp(`${escape(route)}( \\(peer\\))? → 503`));
     }
@@ -3175,6 +3188,32 @@ describe('live acceptance runner (against an in-process stub)', () => {
     expect(stub!.deviceIds()).not.toContain(left);
   });
 
+  it('(a) #345: the sweep stops every cook an earlier run left active on the standing devices, but not the chart cook', async () => {
+    // The browser proof's and the iOS proof's devices are the same identity's,
+    // and a proof that failed before its stop leaves its cook active.
+    const left = [SIM_DEVICE, `${SIM_DEVICE}-web`, `${SIM_DEVICE}-ios`];
+    const result = await runAgainstStub({ activeCookAtStartOn: left }, 'ok', [sweepGroup]);
+
+    expect(result.failures).toEqual([]);
+    expect(result.lines).toContain(
+      'PASS device sweep › POST /cooks/{cookId}/stop for every cook an earlier run left active (the standing chart cook excepted)'
+    );
+    expect(
+      stub!.requests.filter(r => r.method === 'POST' && r.path.endsWith('/stop'))
+    ).toHaveLength(3);
+    // Only the chart device's standing cook is still active.
+    expect(stub!.activeCookDevices()).toEqual([CHART_DEVICE]);
+    expect(result.lines).toContain('METRIC acceptance-cooks-stopped 3');
+  });
+
+  it('(a) #345: with no cook left active, the sweep stops nothing', async () => {
+    const result = await runAgainstStub({}, 'ok', [sweepGroup]);
+
+    expect(result.failures).toEqual([]);
+    expect(stub!.requests.filter(r => r.path.endsWith('/stop'))).toHaveLength(0);
+    expect(result.lines).toContain('METRIC acceptance-cooks-stopped 0');
+  });
+
   it('(b) HAR-136: a release with a cook still active is 409 COOK_ACTIVE, so the lifecycle cleanup stops it first', async () => {
     // The chart step fails, so the lifecycle's own stop is skipped and its
     // cook is still active when the always-run cleanup releases the device.
@@ -3555,13 +3594,16 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // The targets-reached group starts, lists and stops cooks like the twin group.
     const targets = result.failures.filter(line => line.startsWith('FAIL targets reached ›'));
     expect(targets).toHaveLength(twinFailures(route, false));
+    // #345: the device sweep lists the owner's active cooks to stop leftovers.
+    const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
+    expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      lifecycle.length + 1 + twin.length + targets.length + chart.length
+      sweep.length + lifecycle.length + 1 + twin.length + targets.length + chart.length
     );
-    expect(result.failures[0]).toContain('cooks lifecycle ›');
-    expect(
-      result.failures[result.failures.length - 1 - targets.length - chart.length]
-    ).toContain('signalr isolation ›');
+    expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
+    expect(result.failures[result.failures.length - 1 - targets.length - chart.length]).toContain(
+      'signalr isolation ›'
+    );
     for (const failure of result.failures) {
       expect(failure).toContain(route);
       expect(failure).toContain(`missing ${REQUEST_CHARGE_HEADER} header`);
@@ -4433,11 +4475,13 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
     expect(result.lines.filter(line => line.startsWith('METRIC targets-reached-ms '))).toHaveLength(
       1
     );
-    expect(result.lines.filter(line => line.startsWith('METRIC alert-token-gone-ms '))).toHaveLength(
-      1
-    );
+    expect(
+      result.lines.filter(line => line.startsWith('METRIC alert-token-gone-ms '))
+    ).toHaveLength(1);
     // #244: the token went in a POST body only; GET and DELETE name its id.
-    const phoneRequests = stub!.requests.filter(r => r.path.startsWith('/api/users/me/push-tokens'));
+    const phoneRequests = stub!.requests.filter(r =>
+      r.path.startsWith('/api/users/me/push-tokens')
+    );
     expect(phoneRequests.map(r => `${r.method} ${r.path}`)).toEqual([
       'POST /api/users/me/push-tokens',
       'GET /api/users/me/push-tokens',
@@ -4465,9 +4509,7 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
       r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)
     );
     expect(polls).toHaveLength(1 + 90 / 2);
-    expect(fakeClock.slept).toEqual(
-      Array.from({ length: 90 / 2 }, () => TARGETS_POLL.intervalMs)
-    );
+    expect(fakeClock.slept).toEqual(Array.from({ length: 90 / 2 }, () => TARGETS_POLL.intervalMs));
   });
 
   it('(b) fails when a channel is recorded at the first reading, not the second', async () => {
@@ -4496,8 +4538,9 @@ describe('targets reached (against the stub and a fake simdevice)', () => {
       'the made-up token was still registered 60 s after the targets were reached'
     );
     expect(fakeClock.slept).toEqual(
-      Array.from({ length: TOKEN_GONE_POLL.capMs / TOKEN_GONE_POLL.intervalMs }, () =>
-        TOKEN_GONE_POLL.intervalMs
+      Array.from(
+        { length: TOKEN_GONE_POLL.capMs / TOKEN_GONE_POLL.intervalMs },
+        () => TOKEN_GONE_POLL.intervalMs
       )
     );
   });

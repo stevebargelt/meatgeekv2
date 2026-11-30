@@ -1,4 +1,4 @@
-import type { Device } from '@meatgeekv2/api-interfaces';
+import type { CookListResponse, Device } from '@meatgeekv2/api-interfaces';
 
 import { deleteDevice, stopActiveCooks } from '../lib/devices';
 import { FRESH_DEVICE_PREFIX } from '../lib/enrolment';
@@ -35,8 +35,18 @@ import { defineProofs, ProofFailure } from '../lib/proof';
  * acceptance-` on each one too. For a device from before HAR-140, which had
  * neither, it prints `already deleted` and exits 0.
  *
+ * #345: a proof that fails before its stop step (the browser proof, the iOS
+ * live proof, a group here) leaves its cook active on a standing device
+ * (`<sim>`, `<sim>-web`, `<sim>-ios`), and a device that holds an active cook
+ * and is off counts as silent: the `device-silent-during-cook` alert fires on
+ * dev. So the second proof stops every cook the acceptance owner still has
+ * active, except the chart device's standing cook, which
+ * volume-cook-chart.proof.ts keeps until its 12 h are covered and stops itself.
+ * The acceptance owner is a test identity: every cook it holds is a test's.
+ *
  * Metrics: `acceptance-devices-before` (the owner's device count before),
- * `acceptance-devices-swept`, and `acceptance-devices-after`.
+ * `acceptance-devices-swept`, `acceptance-devices-after`, and
+ * `acceptance-cooks-stopped`.
  */
 
 /** The prefix every run-unique device a proof enrols starts with. */
@@ -96,6 +106,31 @@ export default defineProofs('device sweep', () => {
           left.length === 0,
           `acceptance devices are still listed after the sweep: ${left.join(', ')}`
         );
+      },
+    },
+    {
+      name: 'POST /cooks/{cookId}/stop for every cook an earlier run left active (the standing chart cook excepted)',
+      async run(api: AcceptanceApi) {
+        const query = new URLSearchParams({ status: 'active' });
+        const listed = await api.request<CookListResponse>({
+          method: 'GET',
+          path: `/cooks?${query.toString()}`,
+          route: '/cooks',
+        });
+        api.expectStatus(listed, 200);
+        api.check(listed, Array.isArray(listed.body?.cooks), 'body.cooks is not an array');
+        const left = listed.body.cooks.filter(
+          cook => cook.status === 'active' && cook.deviceId !== api.chartDeviceId
+        );
+        for (const cook of left) {
+          const stopped = await api.request({
+            method: 'POST',
+            path: `/cooks/${encodeURIComponent(cook.id)}/stop`,
+            route: '/cooks/{cookId}/stop',
+          });
+          api.expectStatus(stopped, '2xx');
+        }
+        api.metric('acceptance-cooks-stopped', left.length);
       },
     },
   ];

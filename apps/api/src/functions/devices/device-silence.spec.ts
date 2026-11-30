@@ -92,7 +92,13 @@ describe('checkDeviceSilence', () => {
       deps(hub, ['pi-cooking-ok', 'pi-cooking-dead', 'pi-blip'])
     );
 
-    expect(counts).toEqual({ activeCooks: 3, silent: 1, reporting: 2, unknown: 0 });
+    expect(counts).toEqual({
+      activeCooks: 3,
+      silent: 1,
+      reporting: 2,
+      unknown: 0,
+      silentDevices: ['pi-cooking-dead'],
+    });
     expect(hub.gets).not.toContain('pi-off');
   });
 
@@ -103,7 +109,13 @@ describe('checkDeviceSilence', () => {
 
     const counts = await checkDeviceSilence(deps(hub, ['pi-1', 'pi-1']));
 
-    expect(counts).toEqual({ activeCooks: 2, silent: 1, reporting: 0, unknown: 0 });
+    expect(counts).toEqual({
+      activeCooks: 2,
+      silent: 1,
+      reporting: 0,
+      unknown: 0,
+      silentDevices: ['pi-1'],
+    });
     expect(hub.gets).toEqual(['pi-1']);
   });
 
@@ -113,23 +125,57 @@ describe('checkDeviceSilence', () => {
 
     const counts = await checkDeviceSilence(deps(hub, ['pi-1', 'pi-missing']));
 
-    expect(counts).toEqual({ activeCooks: 2, silent: 0, reporting: 0, unknown: 2 });
+    expect(counts).toEqual({
+      activeCooks: 2,
+      silent: 0,
+      reporting: 0,
+      unknown: 2,
+      silentDevices: [],
+    });
   });
 
   it('with no active cooks reads no twin', async () => {
     const hub = new FakeTwinHub();
     const counts = await checkDeviceSilence(deps(hub, []));
-    expect(counts).toEqual({ activeCooks: 0, silent: 0, reporting: 0, unknown: 0 });
+    expect(counts).toEqual({
+      activeCooks: 0,
+      silent: 0,
+      reporting: 0,
+      unknown: 0,
+      silentDevices: [],
+    });
     expect(hub.gets).toEqual([]);
   });
 });
 
 describe('formatDeviceSilence', () => {
-  it('is the marker and counts only: the alert query extracts silent=<n>', () => {
+  it('is the marker, the counts, then the silent device ids: the alert query extracts silent=<n>', () => {
     expect(DEVICE_SILENCE_MARKER).toBe('deviceSilence');
-    expect(formatDeviceSilence({ activeCooks: 3, silent: 1, reporting: 2, unknown: 0 })).toBe(
-      'deviceSilence activeCooks=3 silent=1 reporting=2 unknown=0'
+    const line = formatDeviceSilence({
+      activeCooks: 3,
+      silent: 2,
+      reporting: 1,
+      unknown: 0,
+      silentDevices: ['sim-b', 'sim-a'],
+    });
+    expect(line).toBe(
+      'deviceSilence activeCooks=3 silent=2 reporting=1 unknown=0 silentDevices=sim-a,sim-b'
     );
+    // The alert's query, in apps/infrastructure/modules/monitoring/main.tf.
+    expect(line.startsWith('deviceSilence ')).toBe(true);
+    expect(/silent=(\d+)/.exec(line)?.[1]).toBe('2');
+  });
+
+  it('ends in an empty silentDevices= when no device is silent', () => {
+    expect(
+      formatDeviceSilence({
+        activeCooks: 1,
+        silent: 0,
+        reporting: 1,
+        unknown: 0,
+        silentDevices: [],
+      })
+    ).toBe('deviceSilence activeCooks=1 silent=0 reporting=1 unknown=0 silentDevices=');
   });
 });
 
@@ -138,19 +184,26 @@ describe('deviceSilenceHandler', () => {
     expect(DEVICE_SILENCE_SCHEDULE).toBe('0 */5 * * * *');
   });
 
-  it('logs one line of counts and no device id', async () => {
+  it('logs one line: the counts and the silent device ids, never a reporting one (#345)', async () => {
     const hub = new FakeTwinHub()
-      .addDevice('pi-secret-id')
-      .setConnection('pi-secret-id', {
+      .addDevice('sim-silent')
+      .setConnection('sim-silent', {
         connectionState: 'Disconnected',
         lastActivityTime: minutesAgo(20),
+      })
+      .addDevice('pi-reporting')
+      .setConnection('pi-reporting', {
+        connectionState: 'Connected',
+        lastActivityTime: minutesAgo(1),
       });
     const context = fakeContext();
 
-    await deviceSilenceHandler({} as never, context, deps(hub, ['pi-secret-id']));
+    await deviceSilenceHandler({} as never, context, deps(hub, ['pi-reporting', 'sim-silent']));
 
-    expect(context.lines).toEqual(['deviceSilence activeCooks=1 silent=1 reporting=0 unknown=0']);
-    expect(context.lines.join(' ')).not.toContain('pi-secret-id');
+    expect(context.lines).toEqual([
+      'deviceSilence activeCooks=2 silent=1 reporting=1 unknown=0 silentDevices=sim-silent',
+    ]);
+    expect(context.lines.join(' ')).not.toContain('pi-reporting');
   });
 
   it('logs an error and does not throw when the active cooks cannot be listed', async () => {
