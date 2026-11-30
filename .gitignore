@@ -36,14 +36,14 @@ lerna-debug.log*
 /.sass-cache
 /connect.lock
 /coverage
+/libpeerconnection.log
+testem.log
+/typings
 
 # Stryker mutation testing (`nx run <project>:mutate`): its sandbox copies of the
 # repository, and the reports and incremental results it writes per project.
 .stryker-tmp/
 /reports/stryker/
-/libpeerconnection.log
-testem.log
-/typings
 
 # System Files
 .DS_Store
