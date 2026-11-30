@@ -26,6 +26,7 @@ An `agent.yml` run has about 50 minutes, including its test runs: it must push b
 - **A contract change keeps every client compiling** in the same pull request, so `main` stays green between the parts.
 - **A shared file is a sign of a collision.** Two issues that will both edit one large file (a test harness, a shared doc) run one after the other, the second blocked by the first, not side by side.
 - **The parent closes by hand** once every part is closed. A part's pull request says `Closes #<part>` and `Part of #<parent>`, and puts no closing word before `#<parent>` (see Conventions in `AGENTS.md`).
+- **Name iOS work as iOS.** The run is on `macos-26`, which can build and test the iOS app, only when the issue's title, body, labels or comments mention `apps/ios/` or `libs/api-specs/spec/`, or one of the words iOS, iPhone, iPad, Swift, SwiftUI, Xcode, xcodebuild or TestFlight. Otherwise it is on `ubuntu-latest` and cannot build iOS. GitHub runs at most 5 macOS jobs at once, so issues that don't need a Mac shouldn't take one. The review and update-branch agents choose the same way from the pull request's changed files. The rule is `MACOS_PATHS` / `MACOS_WORDS` in `agent.yml`; the decision is ADR 0002 in the home repo (`docs/adr/0002-agent-runner-per-issue.md`).
 
 ## Pull requests as a triage surface
 

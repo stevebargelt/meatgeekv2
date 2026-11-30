@@ -34,14 +34,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  review:
+  # Picks the review's runner before it starts.
+  pick:
     if: >-
       vars.AGENT_PAUSED != 'true' && github.event.pull_request.state == 'open' &&
       github.event.pull_request.head.repo.full_name == github.repository && (
       (github.event.action == 'opened' && github.event.pull_request.draft &&
        github.event.pull_request.user.login == 'claude[bot]') ||
       (github.event.action == 'labeled' && github.event.label.name == 'agent-review'))
-    runs-on: macos-26
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (home repo docs/adr/0002).
+      MACOS_RUNNER: 'macos-26'
+      MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
+    steps:
+      - id: pick
+        run: |
+          set -euo pipefail
+          # The runner: macOS only when the pull request changes the iOS app's paths.
+          runner=ubuntu-latest
+          if [[ -n "$MACOS_RUNNER" ]]; then
+            if files=$(gh pr diff "$PR" --repo "$REPO" --name-only 2>/dev/null); then
+              grep -qE "$MACOS_PATHS" <<<"$files" && runner=$MACOS_RUNNER
+            else
+              runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
+            fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          echo "Runner for #$PR: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  review:
+    needs: pick
+    runs-on: ${{ needs.pick.outputs.runner }}
     timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
@@ -96,15 +126,18 @@ jobs:
           echo "Auto-merge before review: ${reason:-allowed}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Select Xcode
+        if: runner.os == 'macOS'
         run: |
           sudo xcode-select -s "/Applications/Xcode_26.6.app/Contents/Developer"
           xcodebuild -version
 
       - name: Resolve Swift packages
+        if: runner.os == 'macOS'
         run: xcodebuild -resolvePackageDependencies -project apps/ios/MeatGeek.xcodeproj -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -skipPackagePluginValidation
 
       # One build before the agent starts, so its test runs reuse it (test-without-building).
       - name: Build the iOS app for testing
+        if: runner.os == 'macOS'
         continue-on-error: true
         run: xcodebuild build-for-testing -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet
 
@@ -119,6 +152,20 @@ jobs:
         with:
           go-version-file: apps/data-pusher/go.mod
           cache: false
+
+      # What the agent is told about its runner, which is picked per issue or pull request.
+      - id: notes
+        env:
+          MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
+        run: |
+          q='\"'
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            t="Swift packages are resolved and the app is built for testing in $RUNNER_TEMP/DerivedData. Pass -clonedSourcePackagesDirPath ${q}$RUNNER_TEMP/SourcePackages${q} -derivedDataPath ${q}$RUNNER_TEMP/DerivedData${q} -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; use test-without-building when no Swift file changed, and -only-testing: to run one target. Leave git config and package resolution as they are. This runner is macOS: there is no timeout command, and sed is BSD sed."
+          else
+            paths=$(sed 's/\^//g; s/|/, /g; s/\\//g' <<<"$MACOS_PATHS")
+            t="This runner is Linux, picked because this work does not look like it touches $paths. It cannot build or test the iOS app: there is no Xcode here. If your change does touch those paths, say in the pull request that the iOS build was not checked in this run; the ios workflow checks it on the pull request."
+          fi
+          echo "text=$t" >> "$GITHUB_OUTPUT"
 
       # Every Bash command is allowed: the runner is thrown away after the run.
       - id: claude
@@ -135,7 +182,7 @@ jobs:
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after this run starts; push by minute 50 and say in your reply what is left. Swift packages are resolved and the app is built for testing in ${{ runner.temp }}/DerivedData. Pass -clonedSourcePackagesDirPath \"${{ runner.temp }}/SourcePackages\" -derivedDataPath \"${{ runner.temp }}/DerivedData\" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; use test-without-building when no Swift file changed, and -only-testing: to run one target. Leave git config and package resolution as they are. This runner is macOS: there is no timeout command, and sed is BSD sed. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched."
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after this run starts; push by minute 50 and say in your reply what is left. ${{ steps.notes.outputs.text }} Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched."
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
