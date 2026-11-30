@@ -42,6 +42,7 @@ yet wired.
 | `cosmosHealth`           | HTTP `GET`    | `health/cosmos`                   | MG-51 — probes the API's own path to Cosmos                   |
 | `apnsHealth`             | HTTP `GET`    | `health/apns`                     | #243 — signs a provider token through Key Vault and checks Apple accepts it |
 | `storageHeartbeat`       | **Timer**     | `0 */15 * * * *` (every 15 min)   | MG-58 — the host-storage proof path                           |
+| `deviceSilence`          | **Timer**     | `0 */5 * * * *` (every 5 min)     | #231 — counts active cooks' devices that went silent; the `device-silent-during-cook` alert reads its line |
 | `broadcastTemperature`   | **Event Hub** | `temperature-data`, many          | HAR-60 — pushes each reading to its device's owner            |
 | `recordTargetsReached`   | **Event Hub** | `temperature-data`, many          | Records on each running cook which targets are reached, and alerts the owner's phones (#244) |
 | `rollupTemperatures`     | **Cosmos DB** | `temperatures` change feed        | HAR-86 — folds readings into per-device, per-hour rollups     |
@@ -107,7 +108,7 @@ instead.
   (`COSMOSDB_TEMPERATURE_ROLLUPS_CONTAINER_NAME`, partition `/deviceId`), id
   `<deviceId>:<yyyy-mm-ddThh>` (the device id URI-encoded), with `deviceId`,
   `hourStart` (ISO, UTC) and `slots` keyed by minute `0`..`59`. Each slot holds,
-  per channel (`smoker`, `probe1`..`probe4`), `{n, min, max, sum}`. A channel a
+  per channel (`smoker`, `food1`..`food4`), `{n, min, max, sum}`. A channel a
   reading does not carry is not counted.
 - **The fold.** Each changed document goes through `toTemperatureReading` with its
   own `deviceId`, so the device is the hub identity and the time is
@@ -174,7 +175,8 @@ tells a foreign device from an unknown one, as the cook routes' `403` does.
 Every answer after the principal check carries `x-meatgeek-request-charge`.
 Only the device document goes. Its cooks stay in the owner's history (`getCooks`
 and `getCook` still return them), and its readings expire on the `temperatures`
-container's TTL (`temperature_data_ttl_days`: 7 in dev, 90 in prod).
+container's TTL, 7 days after each is written
+([ADR 0001](../adr/0001-readings-are-short-lived-charts-are-permanent.md)).
 
 **Readings from the claim onward (HAR-136).** A device with `claimedAt` (claimed
 through `claimDevice`) bounds every route that returns its readings below by

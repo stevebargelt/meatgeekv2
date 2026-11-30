@@ -331,13 +331,13 @@ CookChartPoint:
       description: Bucket start (UTC).
     smoker:
       $ref: '#/CookChartChannel'
-    probe1:
+    food1:
       $ref: '#/CookChartChannel'
-    probe2:
+    food2:
       $ref: '#/CookChartChannel'
-    probe3:
+    food3:
       $ref: '#/CookChartChannel'
-    probe4:
+    food4:
       $ref: '#/CookChartChannel'
 
 CookChart:

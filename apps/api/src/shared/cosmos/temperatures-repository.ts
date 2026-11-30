@@ -37,10 +37,10 @@ const ENQUEUED_TIME = 'iothub-enqueuedtime';
 /** The temperature fields copied from `Body` when they are finite numbers. */
 const TEMPERATURE_FIELDS = [
   'smokerTemp',
-  'probe1Temp',
-  'probe2Temp',
-  'probe3Temp',
-  'probe4Temp',
+  'food1Temp',
+  'food2Temp',
+  'food3Temp',
+  'food4Temp',
 ] as const satisfies readonly (keyof TemperatureReading)[];
 
 /**
@@ -159,7 +159,7 @@ function isDateString(value: unknown): value is string {
  *   - `timestamp` is `Body.timestamp` when it is a string that parses as a date,
  *     else `SystemProperties["iothub-enqueuedtime"]` (which must parse too);
  *   - `cookId` is `Body.cookId` when it is a non-empty string;
- *   - `smokerTemp`, `probe1Temp`…`probe4Temp` are copied when finite numbers and
+ *   - `smokerTemp`, `food1Temp`…`food4Temp` are copied when finite numbers and
  *     omitted otherwise.
  *
  * Nothing else is copied: no `_` key, no `SystemProperties`, `Properties`,

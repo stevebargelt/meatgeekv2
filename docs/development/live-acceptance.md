@@ -115,7 +115,7 @@ Every proof below also checks each response against the OpenAPI contract,
 | `signalr-live-temperature.proof.ts` | `POST /devices/claim` for the simulated device with its own claim code (HAR-140), as `telemetry-roundtrip.proof.ts` does                                                                                                                         | `200` or `201`; see [The standing devices are claimed once per run](#the-standing-devices-are-claimed-once-per-run-har-140)                                                                                                                                                                                                                                                                            |
 |                                     | `POST /negotiate` (after the registration), then a `@microsoft/signalr` client with a handler on target `temperature` opens the `url` with `accessTokenFactory`                                                                                  | `200`; `start()` resolves within 30 s and the connection is `Connected`                                                                                                                                                                                                                                                                                                                                |
 |                                     | `simdevice --count 1` (one reading through IoT Hub, as the simulated device); the wall-clock time just before it starts is kept                                                                                                                  | exit `0` and exactly one JSON line on stdout, with a `timestamp` and `sentAt`                                                                                                                                                                                                                                                                                                                          |
-|                                     | wait up to 90 s for a `temperature` message whose `deviceId` is the simulated device and whose `timestamp` is the sent one (other messages, e.g. replayed older readings, are ignored)                                                           | it arrives; the payload has a date `enqueuedTimeUtc` and no field besides `deviceId`, `timestamp`, `cookId`, `smokerTemp`, `probe1Temp`…`probe4Temp` and `enqueuedTimeUtc`; prints `METRIC signalr-delivery-ms`                                                                                                                                                                                         |
+|                                     | wait up to 90 s for a `temperature` message whose `deviceId` is the simulated device and whose `timestamp` is the sent one (other messages, e.g. replayed older readings, are ignored)                                                           | it arrives; the payload has a date `enqueuedTimeUtc` and no field besides `deviceId`, `timestamp`, `cookId`, `smokerTemp`, `food1Temp`…`food4Temp` and `enqueuedTimeUtc`; prints `METRIC signalr-delivery-ms`                                                                                                                                                                                         |
 |                                     | `stop()`                                                                                                                                                                                                                                         | the connection is `Disconnected`. A failure at any earlier step stops the connection before it is reported                                                                                                                                                                                                                                                                                             |
 | `signalr-negotiate.proof.ts`        | `POST /negotiate`                                                                                                                                                                                                                                | `200`; body has an https `url` of the form `…/client/?hub=…` and a non-empty `accessToken`                                                                                                                                                                                                                                                                                                             |
 |                                     | a `@microsoft/signalr` client opens the `url` with `accessTokenFactory` returning the `accessToken`, then stops                                                                                                                                  | `start()` resolves within 30 s and the connection is `Connected`; `stop()` leaves it `Disconnected`                                                                                                                                                                                                                                                                                                    |
@@ -297,11 +297,11 @@ evidence that a deep page no longer costs more. (Before HAR-75 history paged by
 the first.) It relies on the round-trip proof, which runs first, having
 registered the device to the caller.
 
-- **Why a top-up.** The volume cannot be loaded once by hand: readings expire on
-  the dev `temperatures` container TTL, 7 days (`temperature_data_ttl_days` in
-  `apps/infrastructure/environments/dev.tfvars`). Each run restores it when it
-  is short, sending the shortfall plus 60 for readings that expire during the
-  run.
+- **Why a top-up.** The volume cannot be loaded once by hand: every reading
+  expires 7 days after it is written, on the `temperatures` container's
+  `default_ttl` ([ADR 0001](../adr/0001-readings-are-short-lived-charts-are-permanent.md)).
+  Each run restores the volume when it is short, sending the shortfall plus 60
+  for readings that expire during the run.
 - **When it happens.** On the first run, and then on the first run after the
   previous top-up's readings expire. A top-up writes its readings within one
   run, so they all expire together 7 days later: whatever the run frequency,
@@ -412,10 +412,10 @@ twin sync or in simdevice is reported here, not fixed.
 records which channels have reached their target (`recordTargetsReached`, on
 the `api-targets` consumer group of `temperature-data`). simdevice's output
 carries no temperatures, so the cook's targets sit under its synthetic readings
-(Smoker Probe never below 221 °F, probe 1 from 150 °F): the target is already met when
+(Smoker Probe never below 221 °F, Food 1 from 150 °F): the target is already met when
 the cook starts, which the rule treats like any other reading. `simdevice
 --twin --count 2` applies the cook from the twin and sends two readings tagged
-with it, 2 s apart, and the cook must report the Smoker Probe and probe 1 reached at
+with it, 2 s apart, and the cook must report the Smoker Probe and Food 1 reached at
 the second one's timestamp. Like `device-twin.proof.ts` it stops any cook left
 active on the simulated device first and, in an `always` step, at the end.
 
@@ -1296,7 +1296,7 @@ plan ever runs it).
 4. **Readings.** simdevice sends the device's synthetic readings in DPS mode,
    one every 2 s, in the background for the length of the test; the runner
    waits for the first before it starts the test, and its exit trap stops
-   simdevice whatever happened. Probe 1 climbs 0.5 °F a reading, so every
+   simdevice whatever happened. Food 1 climbs 0.5 °F a reading, so every
    reading reads differently on screen.
 5. **The test** (`xcodebuild test-without-building -testPlan Live`). The
    plan's offline tests run first (`LiveOfflineTests`: the TOTP port against

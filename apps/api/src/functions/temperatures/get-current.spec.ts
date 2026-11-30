@@ -113,7 +113,7 @@ describe('GET /temperatures/current/{deviceId}', () => {
           timestamp: '2026-08-14T16:00:29.500Z',
           cookId: 'cook-7',
           smokerTemp: 251.5,
-          probe1Temp: 160,
+          food1Temp: 160,
         },
       })
     );
@@ -127,7 +127,7 @@ describe('GET /temperatures/current/{deviceId}', () => {
       timestamp: '2026-08-14T16:00:29.500Z',
       cookId: 'cook-7',
       smokerTemp: 251.5,
-      probe1Temp: 160,
+      food1Temp: 160,
     });
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(BOTH_CHARGES);
     expect(header(response, 'X-Request-ID')).toBe('inv-9');

@@ -188,7 +188,7 @@ describe('broadcastTemperatureHandler', () => {
         deviceId: 'smoker-a',
         iothubEnqueuedTime: T0,
         enqueuedTimeUtc: T0,
-        body: { deviceId: 'someone-else', timestamp: T0, smokerTemp: 225, probe1Temp: 140 },
+        body: { deviceId: 'someone-else', timestamp: T0, smokerTemp: 225, food1Temp: 140 },
       },
       {
         deviceId: 'smoker-b',
@@ -344,8 +344,8 @@ describe('broadcastTemperatureHandler', () => {
           timestamp: T0,
           cookId: 'cook-7',
           smokerTemp: 225.5,
-          probe1Temp: 140,
-          probe2Temp: 'hot',
+          food1Temp: 140,
+          food2Temp: 'hot',
           extra: 'not modelled',
         },
       },
@@ -370,7 +370,7 @@ describe('broadcastTemperatureHandler', () => {
       timestamp: T0,
       cookId: 'cook-7',
       smokerTemp: 225.5,
-      probe1Temp: 140,
+      food1Temp: 140,
       enqueuedTimeUtc: T1,
     });
     expect(payloads[1].timestamp).toBe(T2);
@@ -391,7 +391,7 @@ describe('broadcastTemperatureHandler', () => {
   });
 
   it('accepts object, string and Buffer bodies alike', async () => {
-    const reading = { timestamp: T0, smokerTemp: 230, probe3Temp: 150 };
+    const reading = { timestamp: T0, smokerTemp: 230, food3Temp: 150 };
     const { run, captured } = invoke([
       { deviceId: 'smoker-a', iothubEnqueuedTime: T0, enqueuedTimeUtc: T0, body: reading },
       {

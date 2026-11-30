@@ -35,18 +35,22 @@ TemperatureReading:
       type: number
       format: double
       description: Smoker Probe reading in degrees F, as the device sent it.
-    probe1Temp:
+    food1Temp:
       type: number
       format: double
-    probe2Temp:
+      description: Food Probe reading on Food Port 1 in degrees F, as the device sent it.
+    food2Temp:
       type: number
       format: double
-    probe3Temp:
+      description: Food Probe reading on Food Port 2 in degrees F, as the device sent it.
+    food3Temp:
       type: number
       format: double
-    probe4Temp:
+      description: Food Probe reading on Food Port 3 in degrees F, as the device sent it.
+    food4Temp:
       type: number
       format: double
+      description: Food Probe reading on Food Port 4 in degrees F, as the device sent it.
 
 TemperatureHistoryResponse:
   type: object

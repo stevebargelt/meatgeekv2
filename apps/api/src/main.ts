@@ -55,6 +55,7 @@ import {
   STORAGE_HEARTBEAT_SCHEDULE,
   storageHeartbeatHandler,
 } from './functions/health/storage-heartbeat';
+import { DEVICE_SILENCE_SCHEDULE, deviceSilenceHandler } from './functions/devices/device-silence';
 
 // Register HTTP triggers
 app.http('getCooks', {
@@ -360,6 +361,14 @@ app.http('apnsHealth', {
 app.timer('storageHeartbeat', {
   schedule: STORAGE_HEARTBEAT_SCHEDULE,
   handler: storageHeartbeatHandler,
+});
+
+// Device silence (#231): every 5 minutes, counts the devices with an active cook
+// that IoT Hub has not heard from for 10 minutes. The device-silent-during-cook
+// log search alert reads its line from FunctionAppLogs.
+app.timer('deviceSilence', {
+  schedule: DEVICE_SILENCE_SCHEDULE,
+  handler: deviceSilenceHandler,
 });
 
 // #252: restarts each long cook's lock-screen activity before iOS's 8 hours,

@@ -191,10 +191,10 @@ export interface CookChartPoint {
   /** Bucket start, ISO 8601 (UTC). */
   t: string;
   smoker?: CookChartChannel;
-  probe1?: CookChartChannel;
-  probe2?: CookChartChannel;
-  probe3?: CookChartChannel;
-  probe4?: CookChartChannel;
+  food1?: CookChartChannel;
+  food2?: CookChartChannel;
+  food3?: CookChartChannel;
+  food4?: CookChartChannel;
 }
 
 /**

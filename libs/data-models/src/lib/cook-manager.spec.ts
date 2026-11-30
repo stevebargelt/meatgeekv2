@@ -601,7 +601,7 @@ describe('CookManager', () => {
   describe('calculateCookProgress', () => {
     it('short-circuits with zeros when cook has no targetTemps', () => {
       const cook = buildCook({ targetTemps: undefined });
-      const reading = buildReading({ probe1Temp: 150 });
+      const reading = buildReading({ food1Temp: 150 });
       const result = CookManager.calculateCookProgress(cook, reading);
       expect(result).toEqual({
         overallProgress: 0,
@@ -616,9 +616,9 @@ describe('CookManager', () => {
         targetTemps: { probe1: 200, probe2: 180 },
       });
       const reading = {
-        ...buildReading({ probe1Temp: 135 }),
-        // probe2Temp deliberately null — cast since interface forbids null
-        probe2Temp: null,
+        ...buildReading({ food1Temp: 135 }),
+        // food2Temp deliberately null — cast since interface forbids null
+        food2Temp: null,
       } as unknown as TemperatureReading;
       const result = CookManager.calculateCookProgress(cook, reading);
 
@@ -633,7 +633,7 @@ describe('CookManager', () => {
     it('marks isNearCompletion=true when overallProgress >= 90', () => {
       const cook = buildCook({ targetTemps: { probe1: 200 } });
       // Need (current-70)/130 >= 0.9 → current >= 70 + 117 = 187
-      const reading = buildReading({ probe1Temp: 190 });
+      const reading = buildReading({ food1Temp: 190 });
       const result = CookManager.calculateCookProgress(cook, reading);
       // Hand-computed: (190-70)/(200-70)*100 = 120/130*100 = 92.307... → rounds to 92
       expect(result.overallProgress).toBe(92);
@@ -642,7 +642,7 @@ describe('CookManager', () => {
 
     it('lists a probe in completedProbes when currentTemp >= targetTemp', () => {
       const cook = buildCook({ targetTemps: { probe1: 200, probe2: 180 } });
-      const reading = buildReading({ probe1Temp: 200, probe2Temp: 150 });
+      const reading = buildReading({ food1Temp: 200, food2Temp: 150 });
       const result = CookManager.calculateCookProgress(cook, reading);
       expect(result.completedProbes).toContain('probe1');
       expect(result.completedProbes).not.toContain('probe2');
@@ -652,7 +652,7 @@ describe('CookManager', () => {
       // Two probes, both at target. Hand-computed progress=100 each → overall 100,
       // but also exercises the completedProbes.length === activeProbes branch.
       const cook = buildCook({ targetTemps: { probe1: 200, probe2: 180 } });
-      const reading = buildReading({ probe1Temp: 200, probe2Temp: 180 });
+      const reading = buildReading({ food1Temp: 200, food2Temp: 180 });
       const result = CookManager.calculateCookProgress(cook, reading);
       expect(result.completedProbes.sort()).toEqual(['probe1', 'probe2']);
       expect(result.isNearCompletion).toBe(true);
@@ -660,7 +660,7 @@ describe('CookManager', () => {
 
     it('clamps progress to 100 when currentTemp far exceeds targetTemp', () => {
       const cook = buildCook({ targetTemps: { probe1: 200 } });
-      const reading = buildReading({ probe1Temp: 400 });
+      const reading = buildReading({ food1Temp: 400 });
       const result = CookManager.calculateCookProgress(cook, reading);
       expect(result.probeProgress['probe1']).toBe(100);
       expect(result.overallProgress).toBe(100);
@@ -668,7 +668,7 @@ describe('CookManager', () => {
 
     it('clamps progress to 0 when currentTemp is below the starting temperature assumption (70)', () => {
       const cook = buildCook({ targetTemps: { probe1: 200 } });
-      const reading = buildReading({ probe1Temp: 50 });
+      const reading = buildReading({ food1Temp: 50 });
       const result = CookManager.calculateCookProgress(cook, reading);
       expect(result.probeProgress['probe1']).toBe(0);
       expect(result.overallProgress).toBe(0);
@@ -678,7 +678,7 @@ describe('CookManager', () => {
       const cook = buildCook({ targetTemps: { probe1: 200, probe2: 200 } });
       // probe1: (135-70)/130 = 50%, probe2: (200-70)/130 ≈ 100%
       // overall = round((50 + 100)/2) = 75
-      const reading = buildReading({ probe1Temp: 135, probe2Temp: 200 });
+      const reading = buildReading({ food1Temp: 135, food2Temp: 200 });
       const result = CookManager.calculateCookProgress(cook, reading);
       expect(result.probeProgress['probe1']).toBe(50);
       expect(result.probeProgress['probe2']).toBe(100);
@@ -713,22 +713,22 @@ describe('CookManager', () => {
           timestamp: '2026-01-01T00:00:00.000Z',
           cookId: 'cook-target',
           smokerTemp: 200,
-          probe1Temp: 100,
+          food1Temp: 100,
         },
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:10:00.000Z',
           cookId: 'cook-target',
           smokerTemp: 210,
-          probe1Temp: 110,
+          food1Temp: 110,
         },
         {
           deviceId: 'd1',
           timestamp: '2026-01-01T00:20:00.000Z',
           cookId: 'cook-target',
           smokerTemp: 190,
-          probe1Temp: 120,
-          probe2Temp: 70,
+          food1Temp: 120,
+          food2Temp: 70,
         },
       ];
       const result = CookManager.generateCookSummary(cook, readings);
@@ -805,11 +805,11 @@ describe('CookManager', () => {
         startTime: '2026-01-01T00:00:00.000Z',
         targetTemps: { grill: 225 },
       });
-      const reading = buildReading({ probe1Temp: 130 });
+      const reading = buildReading({ food1Temp: 130 });
       expect(CookManager.estimateRemainingTime(cook, reading)).toBeNull();
     });
 
-    it('returns null when reading.probe1Temp is missing', () => {
+    it('returns null when reading.food1Temp is missing', () => {
       jest.setSystemTime(new Date('2026-01-01T01:00:00.000Z'));
       const cook = buildCook({
         startTime: '2026-01-01T00:00:00.000Z',
@@ -819,13 +819,13 @@ describe('CookManager', () => {
       expect(CookManager.estimateRemainingTime(cook, reading)).toBeNull();
     });
 
-    it("returns 'Done!' when current probe1Temp meets or exceeds the target", () => {
+    it("returns 'Done!' when current food1Temp meets or exceeds the target", () => {
       jest.setSystemTime(new Date('2026-01-01T01:00:00.000Z'));
       const cook = buildCook({
         startTime: '2026-01-01T00:00:00.000Z',
         targetTemps: { probe1: 200 },
       });
-      const reading = buildReading({ probe1Temp: 200 });
+      const reading = buildReading({ food1Temp: 200 });
       expect(CookManager.estimateRemainingTime(cook, reading)).toBe('Done!');
     });
 
@@ -835,7 +835,7 @@ describe('CookManager', () => {
         startTime: '',
         targetTemps: { probe1: 200 },
       });
-      const reading = buildReading({ probe1Temp: 130 });
+      const reading = buildReading({ food1Temp: 130 });
       expect(CookManager.estimateRemainingTime(cook, reading)).toBeNull();
     });
 
@@ -845,7 +845,7 @@ describe('CookManager', () => {
         startTime: '2026-01-01T00:00:00.000Z',
         targetTemps: { probe1: 200 },
       });
-      const reading = buildReading({ probe1Temp: 130 });
+      const reading = buildReading({ food1Temp: 130 });
       expect(CookManager.estimateRemainingTime(cook, reading)).toBe(
         'Calculating...'
       );
@@ -858,7 +858,7 @@ describe('CookManager', () => {
         targetTemps: { probe1: 200 },
       });
       // current=70 → tempRise=0 → ratePerMinute=0 → 'Unable to estimate'
-      const reading = buildReading({ probe1Temp: 70 });
+      const reading = buildReading({ food1Temp: 70 });
       expect(CookManager.estimateRemainingTime(cook, reading)).toBe(
         'Unable to estimate'
       );
@@ -873,7 +873,7 @@ describe('CookManager', () => {
       // Hand-computed: elapsed=60min, current=130, start=70
       //   tempRise=60, ratePerMin=1.0
       //   tempNeeded=70, estMin=ceil(70/1)=70 → formatDuration(70) = '1h 10m'
-      const reading = buildReading({ probe1Temp: 130 });
+      const reading = buildReading({ food1Temp: 130 });
       expect(CookManager.estimateRemainingTime(cook, reading)).toBe('1h 10m');
     });
 
@@ -886,7 +886,7 @@ describe('CookManager', () => {
       // Hand-computed: elapsed=60min, current=190, start=70
       //   tempRise=120, ratePerMin=2.0
       //   tempNeeded=10, estMin=ceil(10/2)=5 → formatDuration(5) = '5m'
-      const reading = buildReading({ probe1Temp: 190 });
+      const reading = buildReading({ food1Temp: 190 });
       expect(CookManager.estimateRemainingTime(cook, reading)).toBe('5m');
     });
   });

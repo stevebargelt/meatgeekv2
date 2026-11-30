@@ -39,10 +39,10 @@ The existing Go-based device controller provides a solid foundation:
 {
   "temps": {
     "smokerTemp": 225.0,
-    "probe1Temp": 160.0,
-    "probe2Temp": 145.0,
-    "probe3Temp": null,
-    "probe4Temp": 200.0
+    "food1Temp": 160.0,
+    "food2Temp": 145.0,
+    "food3Temp": null,
+    "food4Temp": 200.0
   }
 }
 ```

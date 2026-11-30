@@ -91,7 +91,7 @@ describe('start a cook from a device', () => {
       'Meat type': 'brisket',
       Weight: '12.5',
       'Smoker target': '225',
-      'Probe 1 target': '203',
+      'Food 1 target': '203',
     });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
@@ -243,14 +243,14 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     const form = await openStartForm();
-    await fill(form, { Name: '   ', 'Meat type': 'pork', Weight: '0', 'Probe 2 target': '1001' });
+    await fill(form, { Name: '   ', 'Meat type': 'pork', Weight: '0', 'Food 2 target': '1001' });
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
     expect(within(form).getByText('Name is required.')).toBeTruthy();
     expect(
       within(form).getByText('Weight must be a number greater than 0 and at most 1000.')
     ).toBeTruthy();
-    expect(within(form).getByText('Probe 2 target must be a number from 0 to 1000.')).toBeTruthy();
+    expect(within(form).getByText('Food 2 target must be a number from 0 to 1000.')).toBeTruthy();
     expect(posts(requests)).toHaveLength(0);
   });
 });

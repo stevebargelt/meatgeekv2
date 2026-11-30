@@ -11,63 +11,63 @@ public struct LiveReading: Equatable, Sendable {
     /// `timestamp` as a date; nil if it does not parse (the API says it does).
     public let date: Date?
     public let smoker: Double?
-    public let probe1: Double?
-    public let probe2: Double?
-    public let probe3: Double?
-    public let probe4: Double?
+    public let food1: Double?
+    public let food2: Double?
+    public let food3: Double?
+    public let food4: Double?
 
     public init(_ message: TemperatureMessage) {
         self.init(
             deviceID: message.deviceId, timestamp: message.timestamp, smoker: message.smokerTemp,
-            probe1: message.probe1Temp, probe2: message.probe2Temp, probe3: message.probe3Temp, probe4: message.probe4Temp
+            food1: message.food1Temp, food2: message.food2Temp, food3: message.food3Temp, food4: message.food4Temp
         )
     }
 
     public init(_ reading: TemperatureReading) {
         self.init(
             deviceID: reading.deviceId, timestamp: reading.timestamp, smoker: reading.smokerTemp,
-            probe1: reading.probe1Temp, probe2: reading.probe2Temp, probe3: reading.probe3Temp, probe4: reading.probe4Temp
+            food1: reading.food1Temp, food2: reading.food2Temp, food3: reading.food3Temp, food4: reading.food4Temp
         )
     }
 
     init(
         deviceID: String, timestamp: String, smoker: Double?,
-        probe1: Double?, probe2: Double?, probe3: Double?, probe4: Double?
+        food1: Double?, food2: Double?, food3: Double?, food4: Double?
     ) {
         self.deviceID = deviceID
         self.timestamp = timestamp
         self.date = try? APIDateTranscoder().decode(timestamp)
         self.smoker = smoker
-        self.probe1 = probe1
-        self.probe2 = probe2
-        self.probe3 = probe3
-        self.probe4 = probe4
+        self.food1 = food1
+        self.food2 = food2
+        self.food3 = food3
+        self.food4 = food4
     }
 
     /// The value of `channel`, in °F; nil when the device sent none.
     public func value(_ channel: LiveChannel) -> Double? {
         switch channel {
         case .smoker: smoker
-        case .probe1: probe1
-        case .probe2: probe2
-        case .probe3: probe3
-        case .probe4: probe4
+        case .food1: food1
+        case .food2: food2
+        case .food3: food3
+        case .food4: food4
         }
     }
 }
 
 /// The panel's channels, in order (`CHANNELS`).
 public enum LiveChannel: String, CaseIterable, Sendable {
-    case smoker, probe1, probe2, probe3, probe4
+    case smoker, food1, food2, food3, food4
 
     /// The channel's key in a cook's targets.
     public var targetKey: TargetKey {
         switch self {
         case .smoker: .grill
-        case .probe1: .probe1
-        case .probe2: .probe2
-        case .probe3: .probe3
-        case .probe4: .probe4
+        case .food1: .probe1
+        case .food2: .probe2
+        case .food3: .probe3
+        case .food4: .probe4
         }
     }
 
@@ -77,20 +77,20 @@ public enum LiveChannel: String, CaseIterable, Sendable {
         guard let reached else { return nil }
         switch self {
         case .smoker: return reached.grill?.reachedAt
-        case .probe1: return reached.probe1?.reachedAt
-        case .probe2: return reached.probe2?.reachedAt
-        case .probe3: return reached.probe3?.reachedAt
-        case .probe4: return reached.probe4?.reachedAt
+        case .food1: return reached.probe1?.reachedAt
+        case .food2: return reached.probe2?.reachedAt
+        case .food3: return reached.probe3?.reachedAt
+        case .food4: return reached.probe4?.reachedAt
         }
     }
 
     public var label: String {
         switch self {
         case .smoker: "Smoker"
-        case .probe1: "Probe 1"
-        case .probe2: "Probe 2"
-        case .probe3: "Probe 3"
-        case .probe4: "Probe 4"
+        case .food1: "Food 1"
+        case .food2: "Food 2"
+        case .food3: "Food 3"
+        case .food4: "Food 4"
         }
     }
 }

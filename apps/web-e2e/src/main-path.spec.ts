@@ -118,11 +118,11 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
     timestamp: frozenIso(),
     enqueuedTimeUtc: frozenIso(),
     smokerTemp: 231.4,
-    probe1Temp: 141.2,
+    food1Temp: 141.2,
   });
   await expect(panel).toHaveAttribute('data-state', 'live');
   await expect(panel.locator('[data-channel="smoker"] dd')).toHaveText('231.4 °F');
-  await expect(panel.locator('[data-channel="probe1"] dd')).toHaveText('141.2 °F');
+  await expect(panel.locator('[data-channel="food1"] dd')).toHaveText('141.2 °F');
 
   // Chart: the fake's buckets, then the pushed reading after them.
   const chart = page.getByTestId('cook-chart');
@@ -138,7 +138,7 @@ test('sign in, claim the device, start a cook, see a pushed reading and the char
     'd',
     vertices
   );
-  await expect(chart.locator('.chart-line-probe1 path.recharts-line-curve')).toHaveCount(1);
+  await expect(chart.locator('.chart-line-food1 path.recharts-line-curve')).toHaveCount(1);
 
   // Stop, with the confirm step.
   await page.getByRole('button', { name: 'Stop cook' }).click();
