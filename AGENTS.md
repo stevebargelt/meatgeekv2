@@ -45,6 +45,12 @@ npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
 - Type-check: `npx nx typecheck web` and `npx nx typecheck web-e2e`. `web:build` and `web:test` depend on
   `web:typecheck`. The other projects have no `typecheck` target; their build and ts-jest catch type errors.
 - One test file: `npx nx test api --testFile=apps/api/src/functions/health/cosmos-health.spec.ts`.
+- Mutation testing (StrykerJS, `api` only, not in CI): `npx nx run api:mutate` mutates the whole project. Add
+  `--mutate apps/api/src/<path>.ts:<start>-<end>` to mutate only those lines (60 lines of one file: about a minute).
+  The whole-project run skips spec files, `*.testing.ts` fakes and `src/main.ts` (route registration); `--mutate`
+  replaces that list, so pass only source files. It runs `nx test api`'s suite minus `apps/api/acceptance/`, and
+  skips the tests that read source text (Stryker sets `STRYKER_MUTATOR_WORKER`). Reports and the incremental file
+  go to the untracked `reports/stryker/api/`.
 - Browser tests (CI's `web-e2e` job): `npx playwright install chromium`, then `npx nx e2e web-e2e`.
 - Needs a Cosmos DB emulator: `npx nx run api:test-emulator` runs the `*.emulator.spec.ts` files against
   `COSMOS_EMULATOR_ENDPOINT`. CI runs it on `windows-2025`; see [the emulator tier](docs/development/ci-cd.md#cosmos-emulator-tier-har-12).
