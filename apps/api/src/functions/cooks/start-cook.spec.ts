@@ -8,7 +8,7 @@ import { HttpRequest, InvocationContext } from '@azure/functions';
 import type { Cook, CutRequest, StartCookRequest } from '@meatgeekv2/api-interfaces';
 import type { StartCookDeps } from './start-cook';
 import type { SignalROutputMessage } from '../signalr/envelope';
-import type { StartCookResult } from '../../shared/cosmos/cooks-repository';
+import { toCook, type StartCookResult } from '../../shared/cosmos/cooks-repository';
 import type { PrincipalResult } from '../../shared/auth/principal';
 import type { DeviceOwnership } from '../../shared/cosmos/devices-repository';
 
@@ -118,7 +118,8 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
     startCook: async (cook: Cook): Promise<StartCookResult> => {
       const existing = stored.get(cook.id);
       if (existing) {
-        return { outcome: 'replayed', cook: { ...existing }, requestCharge: 2 };
+        // As CooksRepository.startCook: the stored cook, projected by toCook.
+        return { outcome: 'replayed', cook: toCook(existing), requestCharge: 2 };
       }
       const holder = deviceHolder.get(cook.deviceId);
       if (holder) {

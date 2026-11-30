@@ -805,7 +805,7 @@ paths:
             type: string
       responses:
         '200':
-          description: The cook, with the Milestone acknowledged.
+          description: The cook, with the Milestone acknowledged (or unchanged, when it was pending or already acknowledged).
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -2674,17 +2674,22 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 100
           pattern: \S
+          description: Stored trimmed; at most 100 characters after trimming.
         meatType:
           type: string
           minLength: 1
+          maxLength: 100
           pattern: \S
+          description: Stored trimmed; at most 100 characters after trimming.
         weight:
           type: number
           format: double
           exclusiveMinimum: true
           minimum: 0
-          description: Pre-cook weight in pounds, greater than 0.
+          maximum: 1000
+          description: Pre-cook weight in pounds, greater than 0 and at most 1000.
         foodPort:
           $ref: '#/components/schemas/FoodPort'
         milestones:
@@ -2769,8 +2774,9 @@ components:
         apps/api/src/functions/cooks/cook-requests.ts); a body that is not a JSON
         object (invalid JSON, `null`, an array), has a field not listed here, or
         breaks a field rule is 400 VALIDATION_ERROR with a message naming the
-        field. `name` is stored trimmed; `smokerTarget`, `cuts` and `notes` are
-        stored as sent when present.
+        field. `name` and each Cut's `name` and `meatType` are stored trimmed;
+        `smokerTarget`, the rest of `cuts` and `notes` are stored as sent when
+        present.
       required:
         - id
         - name
@@ -3902,8 +3908,7 @@ components:
     CookActivityTargetsReached:
       type: object
       description: |
-        The probes that have reached their current target (the cook's
-        `targetsReached`), each with the time it was reached, ISO-8601 UTC. The
+        The probes whose Cut has a reached, unacknowledged Milestone (#355), each with the time it was reached, ISO-8601 UTC. The
         smoker is not here: the activity never shows it with a reached mark.
       additionalProperties: false
       properties:

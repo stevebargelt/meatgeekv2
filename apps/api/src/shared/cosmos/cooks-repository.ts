@@ -19,6 +19,7 @@ import type {
   TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
 
+import { milestoneStateOf } from '../../functions/cooks/cook-milestones';
 import { getCosmosAdapter } from './cosmos-adapter';
 
 /**
@@ -140,6 +141,13 @@ export function toCook(document: StoredCook): Cook {
   const grill = (source['targetTemps'] as TargetTemperatures | undefined)?.grill;
   if (cook['smokerTarget'] === undefined && typeof grill === 'number') {
     cook['smokerTarget'] = grill;
+  }
+  // A cook stored before Cuts has probe targets instead: return the Cuts the
+  // Milestone rule runs on for it (./cook-milestones.ts `milestoneStateOf`, the
+  // #355 bridge), so its Milestones can be seen and acknowledged.
+  if (cook['cuts'] === undefined) {
+    const bridged = milestoneStateOf(document as StoredCookDocument).cuts;
+    if (bridged.length > 0) cook['cuts'] = bridged;
   }
   return cook as unknown as Cook;
 }

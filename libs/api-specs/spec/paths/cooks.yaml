@@ -649,7 +649,7 @@ milestone-acknowledge:
           type: string
     responses:
       '200':
-        description: The cook, with the Milestone acknowledged.
+        description: The cook, with the Milestone acknowledged (or unchanged, when it was pending or already acknowledged).
         headers:
           X-Request-ID:
             $ref: '../components/headers.yaml#/X-Request-ID'

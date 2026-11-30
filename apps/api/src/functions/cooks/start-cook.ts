@@ -232,7 +232,7 @@ function startFields(cook: Cook): unknown {
   return {
     deviceId: cook.deviceId,
     name: cook.name,
-    smokerTarget: cook.smokerTarget ?? (cook as StoredCookDocument).targetTemps?.grill,
+    smokerTarget: cook.smokerTarget,
     cuts: cook.cuts?.map(cut => ({
       ...cut,
       milestones: cut.milestones.map(m => ({

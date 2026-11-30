@@ -467,8 +467,8 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   filters."
 - **Start** (`StartCookModel`): from a device's detail screen ("Start cook"),
   its row's leading swipe or its context menu, hidden while the device has an
-  active cook. A sheet with name, meat type, weight and the five targets,
-  checked as the web checks them (`CookValidation`: `validateStartCook` and
+  active cook. A sheet with name and an optional Smoker target (#362: meat type,
+  weight and the probe targets are gone until Cuts, #357), checked as the web checks them (`CookValidation`: `validateStartCook` and
   `toStartCookRequest`, blank fields left out). The cook id is made once per
   form and sent on every submit and retry: the API's idempotency key. On 201
   or 200 the sheet closes and the cook's detail opens. A 409
@@ -476,9 +476,9 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   button that opens it; a 503 `DEVICE_TWIN_UPDATE_FAILED` says the cook was
   saved but the device was not told, with Retry (same id and body) and Open
   the cook. Other refusals keep the API's message.
-- **Detail** (`CookDetailModel`): status, meat type, device, start, end (or the
-  elapsed time while active, `H:MM:SS` on the injected clock), weight, the
-  targets the cook has, notes; "This cook was not found" on a 404. **Stop
+- **Detail** (`CookDetailModel`): status, device, start, end (or the
+  elapsed time while active, `H:MM:SS` on the injected clock), the Smoker
+  Target, notes (the cook's Cuts and Milestones are not shown yet, #357); "This cook was not found" on a 404. **Stop
   cook** asks first (`confirmationDialog`, "Yes, stop cook"), then
   `POST /cooks/{id}/stop`; the stopped cook replaces the shown one. A 503
   says the device was not told and offers Retry. An active cook shows its
@@ -532,28 +532,25 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   the panel every second (`TimelineView`), so the age advances without a new
   message. `cook_stopped` for this cook stops the connection and shows the cook
   as ended, here and in the lists.
-- **Targets and reached marks** (#239): a channel with a target and a reading
-  shows "Target 203 °F" under its reading, in the device's unit, converted
-  and rounded as readings are. A probe the server reports in the cook's
-  `targetsReached` shows "✓ Reached 3:42 PM", the local time it was reached;
-  the smoker never shows a mark. A channel with no target or no reading shows
-  only its reading. The app runs no target rule: after each pushed reading
+- **Smoker Target** (#239, #362): with a reading, the smoker shows "Target
+  225 °F" under it, in the device's unit, converted and rounded as readings
+  are. The probes show no target and no reached mark: a Cook's Food Port
+  targets are now its Cuts' Milestones, which the app does not show yet
+  (#357). The app runs no target rule: after each pushed reading
   `CookDetailModel` reads `GET /cooks/{cookId}` again and hands the cook to
-  the panel (`cookChanged(_:)`), so a mark appears and clears with no
-  refresh. The server records the rule from the same readings on its own
-  consumer, so a mark can show one reading late. One re-read is in flight at a
-  time; readings during it cost one more. A failed re-read changes nothing,
-  and one answered after the cook was shown again (stopped, reloaded) is
-  dropped.
+  the panel (`cookChanged(_:)`), so a changed Smoker Target shows with no
+  refresh. One re-read is in flight at a time; readings during it cost one
+  more. A failed re-read changes nothing, and one answered after the cook
+  was shown again (stopped, reloaded) is dropped.
 - **Changing targets** (#240): a running cook's screen has "Edit targets",
-  a sheet with the smoker and the four probes filled from the cook, checked
-  with the start form's messages (`EditTargetsModel`,
-  `CookValidation.validateTargets`). Save sends the whole set to
-  `PUT /cooks/{cookId}/targets`; a blank field clears its target. The saved
-  cook replaces the shown one at once, live panel included. A second phone
-  with the cook open sees the change on its next re-read, which the next
-  pushed reading starts. 409 `COOK_NOT_ACTIVE` says the cook has ended and
-  reads it again. An ended cook offers no editing.
+  a sheet with the Smoker target filled from the cook, checked with the
+  start form's message (`EditTargetsModel`,
+  `CookValidation.validateSmokerTarget`). Save sends it to
+  `PUT /cooks/{cookId}/targets` with the cook's Cuts as they are; a blank
+  field clears it. The saved cook replaces the shown one at once, live panel
+  included. A second phone with the cook open sees the change on its next
+  re-read, which the next pushed reading starts. 409 `COOK_NOT_ACTIVE` says
+  the cook has ended and reads it again. An ended cook offers no editing.
 - **Foreground and background**: the panel is connected only while the cook
   screen shows and the scene is active. Leaving `.active` stops the
   connection; coming back negotiates again, starts a new one and backfills.
@@ -574,13 +571,11 @@ use: Drop connection (every hub closes; the retry wait then lasts until)
 Reconnect now, Advance clock 3 min (the reading goes stale), and Send
 cook_stopped (stops the cook as another client would).
 `testStartCookListOpenStop` drives push → drop → "Reconnecting…" → reconnect →
-a new reading → stale, and sees the probe 1 target set on the start form
-beside its reading, then changes it to 165 °F with Edit targets and sees the
-new target on the live panel; `testCookStoppedEndsTheLiveCook` drives
+a new reading → stale, and sees the Smoker target set on the start form
+(230 °F) beside the smoker's reading, then changes it to 250 °F with Edit
+targets and sees the new target on the live panel; `testCookStoppedEndsTheLiveCook` drives
 `cook_stopped`. `StubCooks` serves `PUT /cooks/{cookId}/targets` as the API
-does (409 on an ended cook, a changed target loses its reached mark).
-The stub runs no target rule, so no reached mark shows in UI test mode; the
-marks are unit tested.
+does (409 on an ended cook). The stub runs no target rule.
 
 ## Lock-screen activity
 
@@ -890,10 +885,10 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
    now shows **Time Sensitive Notifications**; leave it on.
 4. **Close the app**: swipe it away in the app switcher, and lock the phone.
 5. **Start a cook on the web** (<https://meatgeekv2-web.vercel.app>) on the
-   same device, with a probe target (or the smoker's) at or below that
-   channel's current reading. Within about 30 seconds (two readings, 5 s
-   apart, then Apple) the lock screen shows "Food 1 reached 203 °F" (or
-   "Smoker reached 225 °F"), with the cook's name, and the phone sounds.
+   same device, with a Smoker target at or below the smoker's current
+   reading (the web sets no Food Port target until #358). Within about 30
+   seconds (two readings, 5 s apart, then Apple) the lock screen shows
+   "Smoker reached 225 °F", with the cook's name, and the phone sounds.
 6. **Repeat with a Focus on.** Stop that cook on the web. Turn on a Focus
    (Do Not Disturb) that does not allow MeatGeek but keeps Time Sensitive
    notifications allowed (the Focus default), lock the phone, and start
@@ -904,8 +899,8 @@ sending readings (a Raspberry Pi, or `simdevice`, see the
    once more from the background: open the app, go to the home screen, stop
    the cook and start another on the web with a target at or below the
    reading, and tap its notification: the app opens on the new cook.
-8. **Open app.** On a running cook's screen, Edit targets: change a probe's
-   target to another value at or below its reading, Save, and go straight
+8. **Open app.** On a running cook's screen, Edit targets: change the
+   Smoker target to another value at or below the smoker's reading, Save, and go straight
    back to the Cooks list. Within about 10 seconds the banner shows and the
    sound plays. Do it again and stay on the cook's screen: the notification shows
    there too.

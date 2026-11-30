@@ -1,4 +1,4 @@
-import { invalidCuts, type CutInput } from './milestone-rule';
+import { invalidCuts, type CutInput, type MilestoneInput } from './milestone-rule';
 
 /**
  * HAR-75 — validation of the POST /cooks body. Returns the cleaned request or
@@ -82,8 +82,24 @@ function smokerTarget(value: unknown): Validated<number> {
   return { ok: true, value };
 }
 
-const CUT_KEYS = ['id', 'name', 'meatType', 'weight', 'foodPort', 'milestones'];
-const MILESTONE_KEYS = ['id', 'temperature', 'action', 'smokerTarget'];
+/** Every CutInput and MilestoneInput key. Records, so the compiler fails if the
+ *  contract gains or loses a field and these lists are not updated with it. */
+const CUT_KEY_SET: Record<keyof CutInput, true> = {
+  id: true,
+  name: true,
+  meatType: true,
+  weight: true,
+  foodPort: true,
+  milestones: true,
+};
+const MILESTONE_KEY_SET: Record<keyof MilestoneInput, true> = {
+  id: true,
+  temperature: true,
+  action: true,
+  smokerTarget: true,
+};
+const CUT_KEYS: readonly string[] = Object.keys(CUT_KEY_SET);
+const MILESTONE_KEYS: readonly string[] = Object.keys(MILESTONE_KEY_SET);
 
 /** `cuts` as sent, checked by ./milestone-rule.ts `invalidCuts`, names and kinds trimmed. */
 function cuts(value: unknown): Validated<CutInput[]> {

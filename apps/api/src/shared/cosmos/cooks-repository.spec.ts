@@ -879,7 +879,22 @@ describe('MG-59 cooks repository', () => {
         weight: 14,
         maxTemps: { grill: 270 },
       } as unknown as Cook;
-      expect(mod.toCook(legacy)).toEqual({ ...sampleCook(), smokerTarget: 240 });
+      // Its probe target is returned as the bridge's Cut (#355), never as targetTemps.
+      expect(mod.toCook(legacy)).toEqual({
+        ...sampleCook(),
+        smokerTarget: 240,
+        cuts: [
+          {
+            id: 'food-port-1',
+            name: 'Food 1',
+            meatType: 'brisket',
+            foodPort: 1,
+            milestones: [
+              { id: 'probe1', temperature: 203, action: 'Target reached', state: 'pending' },
+            ],
+          },
+        ],
+      });
       // Absent optional fields stay absent — no undefined keys are introduced.
       expect(Object.keys(mod.toCook(sampleCook()))).toEqual(Object.keys(sampleCook()));
     });

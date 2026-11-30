@@ -178,17 +178,22 @@ CutInput:
     name:
       type: string
       minLength: 1
+      maxLength: 100
       pattern: '\S'
+      description: Stored trimmed; at most 100 characters after trimming.
     meatType:
       type: string
       minLength: 1
+      maxLength: 100
       pattern: '\S'
+      description: Stored trimmed; at most 100 characters after trimming.
     weight:
       type: number
       format: double
       exclusiveMinimum: true
       minimum: 0
-      description: Pre-cook weight in pounds, greater than 0.
+      maximum: 1000
+      description: Pre-cook weight in pounds, greater than 0 and at most 1000.
     foodPort:
       $ref: '#/FoodPort'
     milestones:
@@ -297,8 +302,9 @@ StartCookRequest:
     apps/api/src/functions/cooks/cook-requests.ts); a body that is not a JSON
     object (invalid JSON, `null`, an array), has a field not listed here, or
     breaks a field rule is 400 VALIDATION_ERROR with a message naming the
-    field. `name` is stored trimmed; `smokerTarget`, `cuts` and `notes` are
-    stored as sent when present.
+    field. `name` and each Cut's `name` and `meatType` are stored trimmed;
+    `smokerTarget`, the rest of `cuts` and `notes` are stored as sent when
+    present.
   required:
     - id
     - name

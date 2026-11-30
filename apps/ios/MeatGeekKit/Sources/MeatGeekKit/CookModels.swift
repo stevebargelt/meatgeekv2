@@ -442,8 +442,7 @@ public final class CookDetailModel {
     }
 
     /// A pushed reading arrived: `GET /cooks/{cookId}` again, so the live
-    /// panel's targets and reached marks follow the server's state (the
-    /// server records them from the same readings). One re-read at a time;
+    /// panel's Smoker Target follows the server's state. One re-read at a time;
     /// readings that arrive during one cost one more after it. A failed
     /// re-read changes nothing on screen: the next reading tries again.
     private func reReadAfterReading() {
