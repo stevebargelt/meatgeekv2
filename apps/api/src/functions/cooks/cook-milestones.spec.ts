@@ -2,7 +2,8 @@ import type { Cut } from '@meatgeekv2/api-interfaces';
 
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { activityContentState } from './cook-activity';
-import { cutsForTargets, milestoneStateOf } from './cook-milestones';
+import { cutsForTargets, editProbeTargets, milestoneStateOf } from './cook-milestones';
+import { applyMilestoneReadings } from './milestone-rule';
 import { at, COOK, Harness, OWNER, phoneToken } from './targets-harness.testing';
 
 /**
@@ -136,6 +137,27 @@ describe('Cuts and Milestones on the reading stream (#355)', () => {
     expect(stored(h).targetsAlerted).toBeUndefined();
     expect(stored(h).targetsPending).toBeUndefined();
   });
+
+  it("carries over a cook stored before #355's watermark, so a redelivered Reading does not count again", async () => {
+    const h = new Harness();
+    h.container.seed({
+      id: COOK,
+      userId: OWNER,
+      deviceId: 'smoker-a',
+      name: 'Brisket',
+      status: 'active',
+      startTime: at(0),
+      targetTemps: { probe1: 160 },
+      targetsSeen: { probe1: at(2) },
+    } as never);
+    await h.registerPhone(PHONE);
+
+    await h.send({ n: 1, food1Temp: 166 }, { n: 2, food1Temp: 167 });
+    expect(h.apple.alerts()).toEqual([]);
+
+    await h.send({ n: 3, food1Temp: 168 }, { n: 4, food1Temp: 169 });
+    expect(h.apple.titles()).toEqual(['Food 1 reached 160 °F']);
+  });
 });
 
 describe('the lock screen filled from the Milestones (#355)', () => {
@@ -164,6 +186,30 @@ describe('the lock screen filled from the Milestones (#355)', () => {
     const cuts = brisket();
     cuts[0].milestones[0] = { ...cuts[0].milestones[0], state: 'reached', reachedAt: at(2) };
     const state = activityContentState(cookWith(cuts), undefined, 'fahrenheit', now);
+    expect(state.targetTemps).toEqual({ grill: 225, probe1: 203 });
+    expect(state.targetsReached).toEqual({ probe1: at(2) });
+  });
+
+  it("keeps a Cut's last Milestone as the target once it is reached, so the reach still shows", () => {
+    const cuts = brisket();
+    cuts[0].milestones = cuts[0].milestones.map((m, i) => ({
+      ...m,
+      state: 'reached' as const,
+      reachedAt: at(2 + i),
+    }));
+    const state = activityContentState(cookWith(cuts), undefined, 'fahrenheit', now);
+    expect(state.targetTemps).toEqual({ grill: 225, probe1: 203 });
+    expect(state.targetsReached).toEqual({ probe1: at(3) });
+  });
+
+  it('keeps a bridged probe target on the lock screen once it is reached', () => {
+    const cook: StoredCookDocument = {
+      ...cookWith([]),
+      cuts: undefined,
+      targetTemps: { grill: 225, probe1: 203 },
+      targetsReached: { probe1: { reachedAt: at(2) } },
+    };
+    const state = activityContentState(cook, undefined, 'fahrenheit', now);
     expect(state.targetTemps).toEqual({ grill: 225, probe1: 203 });
     expect(state.targetsReached).toEqual({ probe1: at(2) });
   });
@@ -216,5 +262,30 @@ describe('the bridge from probe targets to Cuts (#355)', () => {
       milestonesPending: { wrap: at(1) },
     } as StoredCookDocument;
     expect(milestoneStateOf(cook)).toEqual({ cuts, pending: { wrap: at(1) }, seen: {} });
+  });
+
+  it('keeps a probe watermark when its target is cleared, and a target set again starts from it', () => {
+    const reached = editProbeTargets(
+      { cuts: [], pending: {}, seen: {} },
+      { probe1: 165 },
+      undefined
+    );
+    const afterReach = applyMilestoneReadings(reached, [
+      { timestamp: at(1), food1Temp: 166 },
+      { timestamp: at(2), food1Temp: 167 },
+    ] as never);
+    expect(afterReach.cuts[0].milestones[0].state).toBe('reached');
+
+    const cleared = editProbeTargets(afterReach, {}, undefined);
+    expect(cleared).toEqual({ cuts: [], pending: {}, seen: { probe1: at(2) } });
+
+    const again = editProbeTargets(cleared, { probe1: 160 }, undefined);
+    expect(again.seen).toEqual({ probe1: at(2) });
+    // The event hub redelivers the Readings counted before the clear.
+    const redelivered = applyMilestoneReadings(again, [
+      { timestamp: at(1), food1Temp: 166 },
+      { timestamp: at(2), food1Temp: 167 },
+    ] as never);
+    expect(redelivered.cuts[0].milestones[0].state).toBe('pending');
   });
 });

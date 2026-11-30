@@ -24,12 +24,11 @@ import {
 import { validateCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
 import {
-  cutsForTargets,
+  editProbeTargets,
   milestoneFields,
   milestonesAlertedOf,
   milestoneStateOf,
 } from './cook-milestones';
-import { editCuts } from './milestone-rule';
 import {
   nonEmpty,
   retargetSmoker,
@@ -92,7 +91,7 @@ function targetChange(
   const smokerBefore = smokerTargetStateOf(cook);
   const smokerAfter = retargetSmoker(smokerBefore, cook.targetTemps?.grill, targets.grill);
   const milestonesBefore = milestoneStateOf(cook);
-  const milestonesAfter = editCuts(milestonesBefore, cutsForTargets(targets, cook.meatType));
+  const milestonesAfter = editProbeTargets(milestonesBefore, targets, cook.meatType);
   const sameTargets =
     JSON.stringify(Object.entries(cook.targetTemps ?? {}).sort()) ===
     JSON.stringify(Object.entries(targets).sort());

@@ -73,7 +73,8 @@ const TEMPS = ['smokerTemp', 'food1Temp', 'food2Temp', 'food3Temp', 'food4Temp']
  * The content state for the cook's latest reading. The smoker is never in
  * `targetsReached`. The wire shape is #250's, filled from the Milestones
  * (#355): `targetTemps.probeN` is the next pending Milestone of the Cut on
- * Food Port N, `targetsReached.probeN` the `reachedAt` of its reached,
+ * Food Port N (its reached one when none is pending, since the widget marks a
+ * reach only next to a target), `targetsReached.probeN` the `reachedAt` of its reached,
  * unacknowledged Milestone.
  */
 export function activityContentState(

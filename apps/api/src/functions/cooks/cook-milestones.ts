@@ -28,7 +28,8 @@ import { editCuts, type CutInput, type MilestoneRuleState } from './milestone-ru
  * THE CONTRACT'S VIEW. `targetsReached.probeN` is the `reachedAt` of a
  * reached, unacknowledged Milestone of the Cut on Food Port N
  * ({@link probesReachedOf}); the lock screen's `targetTemps.probeN` is the
- * next pending Milestone of that Cut ({@link nextPendingTargets}).
+ * next pending Milestone of that Cut, or its reached one when none is pending
+ * ({@link nextPendingTargets}).
  */
 
 export const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
@@ -89,7 +90,55 @@ export function milestoneStateOf(cook: StoredCookDocument): MilestoneRuleState {
       pending[cut.milestones[0].id] = at;
     }
   }
-  return { cuts, pending, seen: {} };
+  // #240's watermarks: a probe's counted reading time, kept whether or not it
+  // still has a target, so a redelivered Reading never counts twice.
+  const seen: Record<string, string> = {};
+  for (const port of FOOD_PORTS) {
+    const at = cook.targetsSeen?.[probeOf(port)];
+    if (at !== undefined) seen[probeOf(port)] = at;
+  }
+  return { cuts, pending, seen };
+}
+
+function latest(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
+/**
+ * `editCuts` for the probe targets `targets` (the bridge). A probe whose target
+ * is cleared keeps its counted reading time in `seen` under its Milestone id,
+ * and a target set again on that probe starts from it, as #240's retarget did:
+ * a Reading counted before the clear never counts for the new target.
+ */
+export function editProbeTargets(
+  state: MilestoneRuleState,
+  targets: TargetTemperatures | undefined,
+  meatType: string | undefined
+): MilestoneRuleState {
+  const after = editCuts(state, cutsForTargets(targets, meatType));
+  if (after === state) return state;
+  const kept = new Set(after.cuts.flatMap(cut => cut.milestones.map(m => m.id)));
+  const seen: Record<string, string> = { ...after.seen };
+  const carry = (id: string, at: string | undefined) => {
+    const watermark = latest(seen[id], at);
+    if (watermark !== undefined) seen[id] = watermark;
+  };
+  const before = new Set<string>();
+  for (const cut of state.cuts) {
+    for (const m of cut.milestones) {
+      before.add(m.id);
+      // Still on its Cut: editCuts already kept or moved its watermark.
+      if (kept.has(m.id)) continue;
+      carry(m.id, latest(state.seen[m.id], latest(m.reachedAt, state.pending[m.id])));
+    }
+  }
+  // A cleared probe's watermark: kept, and taken up by a target set again.
+  for (const [id, at] of Object.entries(state.seen)) {
+    if (!before.has(id)) carry(id, at);
+  }
+  return { ...after, seen };
 }
 
 /** Per Milestone id, the `reachedAt` whose alert is recorded (#244). */
@@ -125,13 +174,32 @@ export function probesReachedOf(cuts: readonly Cut[]): TargetsReached {
   return reached;
 }
 
-/** Per Food Port, the temperature of its Cut's next (lowest) pending Milestone. */
+/**
+ * Per Food Port, the temperature of its Cut's next (lowest) pending Milestone.
+ * A Cut with none pending shows its newest reached, unacknowledged Milestone
+ * instead, so the lock screen (which marks a reach only next to a target) still
+ * shows the ✓ of `targetsReached.probeN`.
+ */
 export function nextPendingTargets(cuts: readonly Cut[]): Partial<Record<Probe, number>> {
   const targets: Partial<Record<Probe, number>> = {};
   for (const port of FOOD_PORTS) {
-    const pending = (cutOn(cuts, port)?.milestones ?? []).filter(m => m.state === 'pending');
-    if (pending.length === 0) continue;
-    targets[probeOf(port)] = Math.min(...pending.map(m => m.temperature));
+    const milestones = cutOn(cuts, port)?.milestones ?? [];
+    const pending = milestones.filter(m => m.state === 'pending');
+    if (pending.length > 0) {
+      targets[probeOf(port)] = Math.min(...pending.map(m => m.temperature));
+      continue;
+    }
+    let newest: Milestone | undefined;
+    for (const m of milestones) {
+      if (m.state !== 'reached' || m.reachedAt === undefined) continue;
+      if (
+        newest?.reachedAt === undefined ||
+        Date.parse(m.reachedAt) > Date.parse(newest.reachedAt)
+      ) {
+        newest = m;
+      }
+    }
+    if (newest !== undefined) targets[probeOf(port)] = newest.temperature;
   }
   return targets;
 }
