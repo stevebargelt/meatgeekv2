@@ -13,8 +13,9 @@ enum LiveBound {
     /// MSAL's outcome once the app shows "Signing in…" after the tap on Sign
     /// in with Microsoft: the system "wants to use … to sign in" alert,
     /// Microsoft's first page, the app's sign-in error or its signed-out
-    /// screen. (The tap itself being taken is `app`.)
-    static let consent: TimeInterval = 30
+    /// screen. (The tap itself being taken is `app`.) #450: on CI the alert
+    /// came 2.5–7 s after the tap, once 29.2 s, and three runs failed at 30 s.
+    static let consent: TimeInterval = 90
     /// The edit menu's Paste item, after a tap on a field (re-tapped every
     /// `pasteRetap`).
     static let pasteMenu: TimeInterval = 10

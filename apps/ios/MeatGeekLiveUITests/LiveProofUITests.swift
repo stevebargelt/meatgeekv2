@@ -72,14 +72,20 @@ final class LiveProofUITests: XCTestCase {
         // #401: the cook screen shows what its live connections did.
         app.launchEnvironment["MEATGEEK_LIVE_LOG"] = "1"
         let proof = Proof(app: app, inputs: inputs, steps: steps)
-        // #434: a system alert that blocks a tap (the notification
-        // permission prompt the cook screen asks for) is answered and named
-        // in the run's log, not dismissed silently.
-        addUIInterruptionMonitor(withDescription: "a system alert") { alert in
-            MainActor.assumeIsolated {
-                proof.logAlert(alert)
-                return proof.answer(alert)
+        // #434: during step 5, a system alert that blocks a tap (the
+        // notification permission prompt the cook screen asks for) is
+        // answered and named in the run's log, not dismissed silently.
+        // #450: only during step 5, so no monitor is registered while
+        // sign-in waits for the system "wants to use … to sign in" alert.
+        proof.aroundPush = { [unowned self, unowned proof] step in
+            let monitor = addUIInterruptionMonitor(withDescription: "a system alert") { alert in
+                MainActor.assumeIsolated {
+                    proof.logAlert(alert)
+                    return proof.answer(alert)
+                }
             }
+            defer { removeUIInterruptionMonitor(monitor) }
+            try step()
         }
         // #365: whatever step fails, a cook this run started is stopped
         // before the run ends (after the failure screenshot, which shows
@@ -117,6 +123,9 @@ final class Proof {
     /// From the tap on Start until the cook screen shows it Completed: a
     /// cook this run started may be active (#365).
     private(set) var cookActive = false
+    /// Runs step 5 (#434: the test case answers the notification prompt
+    /// through an interruption monitor for that step only, #450).
+    var aroundPush: (_ step: () throws -> Void) throws -> Void = { try $0() }
 
     init(app: XCUIApplication, inputs: LiveInputs, steps: LiveSteps) {
         self.app = app
@@ -140,7 +149,9 @@ final class Proof {
         }
         Live.screenshot(app, "1-devices-tab")
         let startedAt = try steps.run("4. start a cook") { try startCook() }
-        try steps.run("5. a pushed reading reaches the cook screen") { try pushedReading(since: startedAt) }
+        try steps.run("5. a pushed reading reaches the cook screen") {
+            try aroundPush { try pushedReading(since: startedAt) }
+        }
         try steps.run("6. stop the cook") {
             try stopCook()
             Live.screenshot(app, "3-cook-ended")
