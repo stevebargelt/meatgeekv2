@@ -86,7 +86,6 @@ export class FakeApi {
     await page.route(`${this.options.apiBaseUrl}/**`, route => this.handle(route));
   }
 
-  /** The recorded calls with this method and path. */
   calls(method: string, path: string): RecordedRequest[] {
     return this.requests.filter(r => r.method === method && r.path === path);
   }

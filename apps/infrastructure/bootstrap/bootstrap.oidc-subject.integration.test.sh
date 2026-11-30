@@ -253,7 +253,6 @@ for mg42_row in $MG42_IDENTITIES; do
     "${DEFAULT_PREFIX}:"*) t_bad "${mg42_fn}: federated the HARDCODED default prefix while a custom one is live — this IS the MG-42 outage (AADSTS700213)" ;;
     *) t_ok "${mg42_fn}: never federates the hardcoded default prefix when a custom one is live" ;;
   esac
-  # Exactly one credential is minted, and nothing is deleted on a clean app.
   [ "$(printf '%s\n' "$MG42_MUTATIONS" | grep -c '^CREATE' || true)" -eq 1 ] \
     && t_ok "${mg42_fn}: mints exactly ONE federated credential" \
     || t_bad "${mg42_fn}: must mint exactly one federated credential (did: ${MG42_MUTATIONS})"

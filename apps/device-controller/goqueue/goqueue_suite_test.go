@@ -53,7 +53,6 @@ var BeforeEach = ginkgo.BeforeEach
 var JustBeforeEach = ginkgo.JustBeforeEach
 var AfterEach = ginkgo.AfterEach
 
-// Declarations for Gomega DSL
 var RegisterFailHandler = gomega.RegisterFailHandler
 var RegisterTestingT = gomega.RegisterTestingT
 var InterceptGomegaFailures = gomega.InterceptGomegaFailures
@@ -61,7 +60,6 @@ var Ω = gomega.Ω
 var Expect = gomega.Expect
 var ExpectWithOffset = gomega.ExpectWithOffset
 
-// Declarations for Gomega Matchers
 var Equal = gomega.Equal
 var BeEquivalentTo = gomega.BeEquivalentTo
 var BeNil = gomega.BeNil

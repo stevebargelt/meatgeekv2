@@ -99,7 +99,6 @@ func TestContextFromTraceparent_EmptyReturnsParent(t *testing.T) {
 		t.Error("empty traceparent must return the parent context unchanged")
 	}
 
-	// Malformed input yields no valid remote span context.
 	ctx := ContextFromTraceparent(base, "not-a-traceparent")
 	if oteltrace.SpanContextFromContext(ctx).IsValid() {
 		t.Error("malformed traceparent must not produce a valid remote span context")

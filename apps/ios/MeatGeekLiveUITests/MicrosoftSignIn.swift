@@ -134,7 +134,6 @@ struct MicrosoftSignIn {
     /// Signs in on Microsoft's pages, from the UPN page `openSheet()` reached
     /// to the app's signed-in screen.
     func run() throws {
-        // UPN
         try Live.paste(inputs.upn, into: textField, of: app, "the UPN field")
         app.typeText("\n")
         let afterUpn = try Live.firstOf("password", bound: LiveBound.signInStep, [
@@ -145,7 +144,6 @@ struct MicrosoftSignIn {
             throw LiveFailure("Microsoft refused MEATGEEK_LIVE_UPN (step upn)\(microsoftSays())")
         }
 
-        // Password
         try Live.paste(inputs.password, into: secureField, of: app, "the password field", shown: .bullets)
         app.typeText("\n")
         var next = try Live.firstOf("second factor", bound: LiveBound.signInStep, [

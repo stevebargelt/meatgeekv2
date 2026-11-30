@@ -13,20 +13,6 @@ export interface TemperatureReading {
 }
 
 /**
- * Request for querying temperature history
- */
-export interface TemperatureHistoryRequest {
-  deviceId: string;
-  cookId?: string;
-  startTime?: string;
-  endTime?: string;
-  /** Page size, 1-1000. Default 100. */
-  limit?: number;
-  /** Opaque cursor from a previous page's {@link TemperatureHistoryResponse.continuationToken}. */
-  continuationToken?: string;
-}
-
-/**
  * Response for temperature history queries.
  *
  * Paged by continuation token, not offset (HAR-75): an offset re-charges every
@@ -41,33 +27,4 @@ export interface TemperatureHistoryResponse {
   hasMore: boolean;
   /** Opaque cursor for the next page; absent when `hasMore` is false. */
   continuationToken?: string;
-}
-
-/**
- * Real-time temperature data for SignalR
- */
-export interface LiveTemperatureUpdate {
-  deviceId: string;
-  timestamp: string;
-  cookId?: string;
-  temperatures: {
-    smoker?: number;
-    food1?: number;
-    food2?: number;
-    food3?: number;
-    food4?: number;
-  };
-  alerts?: TemperatureAlert[];
-}
-
-/**
- * Temperature alert configuration
- */
-export interface TemperatureAlert {
-  id: string;
-  type: 'high' | 'low' | 'target_reached';
-  probe: 'smoker' | 'food1' | 'food2' | 'food3' | 'food4';
-  threshold: number;
-  isActive: boolean;
-  message: string;
 }

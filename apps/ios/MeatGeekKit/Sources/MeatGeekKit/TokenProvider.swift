@@ -9,7 +9,6 @@ public struct SignedInAccount: Sendable, Equatable {
     }
 }
 
-/// Why a `TokenProvider` call failed.
 public enum TokenProviderError: Error, Equatable, Sendable {
     /// There is no signed-in account, or the cached one can no longer get a
     /// token without the user (expired refresh token, revoked consent, …).

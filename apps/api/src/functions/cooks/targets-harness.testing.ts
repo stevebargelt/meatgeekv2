@@ -251,7 +251,6 @@ export class Harness {
     return context;
   }
 
-  /** The cook as returned. */
   async returnedCook(): Promise<Cook> {
     const { cook } = await this.repository.getCook(OWNER, COOK);
     if (!cook) {

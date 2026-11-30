@@ -302,8 +302,7 @@ resource "azapi_resource" "functions_storage" {
       minimumTlsVersion = "TLS1_2"
       # shared_access_key_enabled = false — the secrets-out-of-state invariant,
       # now expressed in the azapi body. No account key can authenticate or leak.
-      allowSharedKeyAccess = false
-      # Private storage — no anonymous blob access; HTTPS only.
+      allowSharedKeyAccess     = false
       allowBlobPublicAccess    = false
       supportsHttpsTrafficOnly = true
     }
