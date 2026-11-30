@@ -672,4 +672,72 @@ describe('PUT /cooks/{cookId}/targets: Smoker Target history and Smoker Ready (#
     expect(h.stored()['smokerTargets']).toEqual([{ temperature: 225, setAt: at(0) }]);
     expect(bodyOf(await h.put({}))['smokerTarget']).toBeUndefined();
   });
+
+  it('adds the last value again when it is set after a clear, and makes Smoker Ready pending', async () => {
+    const h = new Harness();
+    await h.pushTokens.register(USER_ID, phoneToken(1));
+    h.seed({ targetTemps: { grill: 225 } });
+    await h.readings({ n: 1, smokerTemp: 230 }, { n: 2, smokerTemp: 231 });
+
+    await h.put({});
+    h.now = new Date(at(10));
+    await h.put({ grill: 225 });
+
+    expect(h.stored()['smokerTargets']).toEqual([
+      { temperature: 225, setAt: at(0) },
+      { temperature: 225, setAt: at(10) },
+    ]);
+    expect(h.stored()['smokerReady']).toEqual({ state: 'pending' });
+    await h.readings({ n: 11, smokerTemp: 226 }, { n: 12, smokerTemp: 227 });
+    expect(h.apple.titles()).toEqual([
+      'Weekend Brisket: Smoker ready at 231 °F',
+      'Weekend Brisket: Smoker ready at 227 °F',
+    ]);
+  });
+
+  it('never counts a late Reading from while the Smoker Target was cleared', async () => {
+    const h = new Harness();
+    h.seed({ targetTemps: { grill: 225 } });
+
+    await h.put({});
+    await h.readings({ n: 3, smokerTemp: 100 });
+    h.now = new Date(at(4));
+    await h.put({ grill: 225 });
+    // Readings 1 and 2, from before the newest one seen, arrive late.
+    await h.readings({ n: 1, smokerTemp: 225 }, { n: 2, smokerTemp: 225 });
+
+    expect(h.stored()['smokerReady']).toEqual({ state: 'pending' });
+  });
+
+  it('carries #237\'s smoker reach of a cook stored before #368, so it is not notified twice', async () => {
+    const h = new Harness();
+    await h.pushTokens.register(USER_ID, phoneToken(1));
+    h.seed({
+      targetTemps: { grill: 225 },
+      targetsReached: { grill: { reachedAt: at(2) } },
+      targetsAlerted: { grill: at(2) },
+    });
+
+    await h.readings({ n: 3, smokerTemp: 226 }, { n: 4, smokerTemp: 227 });
+
+    expect(h.apple.titles()).toEqual([]);
+    expect(h.stored()['smokerReady']).toEqual({ state: 'ready', readyAt: at(2), temperature: 225 });
+    expect(h.stored()['smokerReadyAlerted']).toBe(at(2));
+    expect(h.stored()['targetsAlerted']).toBeUndefined();
+
+    // A change drops #237's keys on this write too, and the new target is notified.
+    await h.put({ grill: 250 });
+    await h.readings({ n: 5, smokerTemp: 251 }, { n: 6, smokerTemp: 252 });
+    expect(h.apple.titles()).toEqual(['Weekend Brisket: Smoker ready at 252 °F']);
+  });
+
+  it('drops #237\'s targetsAlerted with a change of the targets', async () => {
+    const h = new Harness();
+    h.seed({ targetTemps: { grill: 225 }, targetsAlerted: { grill: at(2) } });
+
+    await h.put({ grill: 250 });
+
+    expect(h.stored()['targetsAlerted']).toBeUndefined();
+    expect(h.stored()['smokerReadyAlerted']).toBe(at(2));
+  });
 });

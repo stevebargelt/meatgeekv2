@@ -30,7 +30,7 @@ import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
 import { smokerFields } from './cook-smoker';
 import { editCuts } from './milestone-rule';
-import { invalidSmokerRange, startSmoker } from './smoker-rule';
+import { DEFAULT_SMOKER_RANGE, invalidSmokerRange, startSmoker } from './smoker-rule';
 import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
@@ -214,7 +214,9 @@ async function readOwnerDefaultRange(
     const range = await deps.ownerDefaultSmokerRange(userId);
     return range === undefined || invalidSmokerRange(range) !== undefined ? undefined : range;
   } catch {
-    context.warn('startCook: the Owner\'s default Smoker Range could not be read; using ±25 °F');
+    context.warn(
+      `startCook: the Owner's default Smoker Range could not be read; using ±${DEFAULT_SMOKER_RANGE} °F`
+    );
     return undefined;
   }
 }

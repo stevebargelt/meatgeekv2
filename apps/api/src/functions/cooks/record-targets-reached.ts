@@ -23,10 +23,9 @@ import {
   type TemperatureUnit,
 } from './target-alerts';
 import { updateCookActivity } from './cook-activity';
-import { milestoneFields, milestonesAlertedOf, milestoneStateOf, nonEmpty } from './cook-milestones';
-import { hasSmokerTarget, smokerFields, smokerStateOf } from './cook-smoker';
+import { milestoneFields, milestoneStateOf } from './cook-milestones';
+import { smokerAfterReadings, smokerFields, smokerReachDropped, smokerStateOf } from './cook-smoker';
 import { applyMilestoneReadings } from './milestone-rule';
-import { applySmokerReadings } from './smoker-rule';
 
 /**
  * The rules on the reading stream: records on each running cook whether the
@@ -321,11 +320,8 @@ export async function recordTargetsReachedHandler(
           if (cook.deviceId !== group.deviceId) {
             return undefined;
           }
-          // While the Cook has no Smoker Target the rule does not run.
           const smokerBefore = smokerStateOf(cook);
-          const smokerAfter = hasSmokerTarget(cook)
-            ? applySmokerReadings(smokerBefore, group.readings)
-            : smokerBefore;
+          const smokerAfter = smokerAfterReadings(cook, smokerBefore, group.readings);
           const milestonesBefore = milestoneStateOf(cook);
           const milestonesAfter = applyMilestoneReadings(milestonesBefore, group.readings);
           // A cook stored before #355 has no Cuts yet: they are written with
@@ -333,18 +329,11 @@ export async function recordTargetsReachedHandler(
           if (smokerAfter === smokerBefore && milestonesAfter === milestonesBefore) {
             return undefined;
           }
-          // #237's smoker reach (`grill` in targetsReached, targetsPending
-          // and targetsSeen) is gone: Smoker Ready replaces it.
+          // #237's smoker reach is gone: Smoker Ready replaces it.
           return {
             ...milestoneFields(milestonesAfter),
             ...smokerFields(smokerAfter),
-            ...(cook.cuts === undefined
-              ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) }
-              : {}),
-            targetsPending: undefined,
-            targetsSeen: undefined,
-            // Carried into milestonesAlerted above for a cook without Cuts.
-            targetsAlerted: undefined,
+            ...smokerReachDropped(cook),
           };
         });
         // A cook on another device, or not running, sends nothing.

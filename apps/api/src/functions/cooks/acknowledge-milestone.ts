@@ -14,13 +14,8 @@ import {
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import {
-  milestoneFields,
-  milestonesAlertedOf,
-  milestoneStateOf,
-  nonEmpty,
-} from './cook-milestones';
-import { smokerTargetChange } from './cook-smoker';
+import { milestoneFields, milestoneStateOf } from './cook-milestones';
+import { smokerReachDropped, smokerTargetChange } from './cook-smoker';
 import { deviceNotOwnedBody } from './device-ownership';
 import { acknowledgeMilestone } from './milestone-rule';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
@@ -76,10 +71,8 @@ function acknowledgement(
   return {
     ...smoker,
     ...milestoneFields(acknowledged.state),
-    ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
     // #237's smoker reach is gone (#368); the probes' moved to the Milestones.
-    targetsPending: undefined,
-    targetsSeen: undefined,
+    ...smokerReachDropped(cook),
   };
 }
 

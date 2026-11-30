@@ -22,13 +22,8 @@ import {
 } from '../devices/devices-http';
 import { validateCookTargets, type ValidCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
-import {
-  milestoneFields,
-  milestonesAlertedOf,
-  milestoneStateOf,
-  nonEmpty,
-} from './cook-milestones';
-import { smokerFields, smokerStateOf, smokerTargetChange } from './cook-smoker';
+import { milestoneFields, milestoneStateOf } from './cook-milestones';
+import { smokerFields, smokerReachDropped, smokerStateOf, smokerTargetChange } from './cook-smoker';
 import { editCuts } from './milestone-rule';
 
 /**
@@ -100,10 +95,8 @@ function targetChange(
     ...smoker,
     targetTemps: targets.smokerTarget === undefined ? undefined : { grill: targets.smokerTarget },
     ...milestoneFields(milestonesAfter),
-    ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
     // #237's smoker reach is gone (#368); the probes' moved to the Milestones.
-    targetsPending: undefined,
-    targetsSeen: undefined,
+    ...smokerReachDropped(cook),
   };
 }
 

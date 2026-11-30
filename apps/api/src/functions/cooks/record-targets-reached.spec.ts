@@ -122,13 +122,16 @@ describe('recordTargetsReachedHandler', () => {
     expect(smokerReadyOf(h)).toEqual({ state: 'pending' });
   });
 
-  it('runs no Smoker Ready rule for a cook with no Smoker Target', async () => {
+  it('never makes the Smoker ready for a cook with no Smoker Target, but keeps the newest Reading seen', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
 
     await h.send({ n: 1, smokerTemp: 225 }, { n: 2, smokerTemp: 225 });
 
-    expect(smokerReadyOf(h)).toBeUndefined();
+    expect(smokerReadyOf(h)).toEqual({ state: 'pending' });
+    expect((h.container.peek(OWNER, COOK) as Record<string, unknown>)['smokerReadyStored']).toEqual(
+      { seen: at(2) }
+    );
   });
 
   it('reaches a target already met when the cook starts under the same rule', async () => {

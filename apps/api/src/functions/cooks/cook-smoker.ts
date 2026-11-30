@@ -1,9 +1,14 @@
+import type { SmokerReady, TemperatureReading } from '@meatgeekv2/api-interfaces';
+
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import { milestonesAlertedOf, nonEmpty } from './cook-milestones';
 import {
+  applySmokerReadings,
   changeSmokerTarget,
   DEFAULT_SMOKER_RANGE,
   type SmokerRuleState,
 } from './smoker-rule';
+import { smokerReadyAlertedOf } from './target-alerts';
 
 /**
  * #368 — the Smoker Target, Smoker Range and Smoker Ready (./smoker-rule.ts)
@@ -14,12 +19,26 @@ import {
  *
  * A cook stored before #368 has none of the fields: its history is its
  * `targetTemps.grill` set at its start, its range ±{@link DEFAULT_SMOKER_RANGE}
- * °F and Smoker Ready pending. They are written with its first change.
+ * °F and Smoker Ready pending, or ready when #237's rule had already reached
+ * that target (`targetsReached.grill`), so the Smoker Ready Notification does
+ * not repeat #237's "Smoker reached" alert. They are written with its first
+ * change, which drops #237's keys ({@link smokerReachDropped}).
  *
  * Clearing the Smoker Target (PUT /cooks/{cookId}/targets without one) leaves
- * the history as it was; while the Cook has none, Readings do not run the
- * rule (see {@link hasSmokerTarget}).
+ * the history as it was. While the Cook has none, Readings only advance the
+ * rule's newest-seen Reading time, and setting a Smoker Target again, even the
+ * last value, adds it to the history and makes Smoker Ready pending.
  */
+
+/** #237's reach of the current Smoker Target, as Smoker Ready. Its
+ *  temperature is the target: #237 did not keep the Reading's. */
+function legacySmokerReady(cook: StoredCookDocument): SmokerReady {
+  const reachedAt = cook.targetsReached?.grill?.reachedAt;
+  const grill = cook.targetTemps?.grill;
+  return reachedAt !== undefined && typeof grill === 'number'
+    ? { state: 'ready', readyAt: reachedAt, temperature: grill }
+    : { state: 'pending' };
+}
 
 /** The cook's Smoker Target, Smoker Range and Smoker Ready. */
 export function smokerStateOf(cook: StoredCookDocument): SmokerRuleState {
@@ -29,7 +48,7 @@ export function smokerStateOf(cook: StoredCookDocument): SmokerRuleState {
       cook.smokerTargets ??
       (typeof grill === 'number' ? [{ temperature: grill, setAt: cook.startTime }] : []),
     smokerRange: cook.smokerRange ?? DEFAULT_SMOKER_RANGE,
-    smokerReady: cook.smokerReady ?? { state: 'pending' },
+    smokerReady: cook.smokerReady ?? legacySmokerReady(cook),
     stored: cook.smokerReadyStored ?? {},
   };
 }
@@ -67,10 +86,47 @@ export function smokerTargetChange(
   at: string
 ): Partial<StoredCookDocument> | undefined {
   const before = smokerStateOf(cook);
-  const after = changeSmokerTarget(before, temperature, at);
+  let after = changeSmokerTarget(before, temperature, at);
+  if (!hasSmokerTarget(cook)) {
+    // Cleared: the history's last value is not current, so it is set anew.
+    const set = changeSmokerTarget({ ...before, smokerTargets: [] }, temperature, at);
+    after = { ...set, smokerTargets: [...before.smokerTargets, ...set.smokerTargets] };
+  }
   if (after === before && cook.targetTemps?.grill === temperature) return undefined;
   return {
     targetTemps: { ...cook.targetTemps, grill: temperature },
     ...smokerFields(after),
+  };
+}
+
+/**
+ * The state after `readings`, from `before` (the cook's {@link smokerStateOf}).
+ * While the Cook has no Smoker Target only the newest-seen Reading time moves,
+ * so a late Reading from that time never counts for the next Smoker Target.
+ * `before` itself when nothing changed.
+ */
+export function smokerAfterReadings(
+  cook: StoredCookDocument,
+  before: SmokerRuleState,
+  readings: readonly TemperatureReading[]
+): SmokerRuleState {
+  if (hasSmokerTarget(cook)) return applySmokerReadings(before, readings);
+  const advanced = applySmokerReadings({ ...before, smokerTargets: [] }, readings);
+  return advanced.stored === before.stored ? before : { ...before, stored: advanced.stored };
+}
+
+/**
+ * The fields that drop #237's smoker reach (`targetsPending`, `targetsSeen`,
+ * `targetsAlerted`) from a cook, carrying what is still needed: its smoker
+ * alert into `smokerReadyAlerted` and, on a cook without Cuts, its probes'
+ * alerts into `milestonesAlerted`. Every write of the rules includes them.
+ */
+export function smokerReachDropped(cook: StoredCookDocument): Partial<StoredCookDocument> {
+  return {
+    ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
+    smokerReadyAlerted: smokerReadyAlertedOf(cook),
+    targetsPending: undefined,
+    targetsSeen: undefined,
+    targetsAlerted: undefined,
   };
 }

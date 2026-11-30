@@ -179,11 +179,17 @@ function smokerReadyOf(cook: StoredCookDocument): { at: string; temperature: num
   return { at: ready.readyAt, temperature: ready.temperature };
 }
 
+/** The `readyAt` whose Smoker Ready Notification is recorded; on a cook
+ *  stored before #368, #237's smoker alert (`targetsAlerted.grill`). */
+export function smokerReadyAlertedOf(cook: StoredCookDocument): string | undefined {
+  return cook.smokerReadyAlerted ?? cook.targetsAlerted?.grill;
+}
+
 /** The cook's alerts not yet sent: Smoker Ready first, then the Milestones in Cut order. */
 export function dueAlerts(cook: StoredCookDocument): DueAlert[] {
   const due: DueAlert[] = [];
   const ready = smokerReadyOf(cook);
-  if (ready !== undefined && cook.smokerReadyAlerted !== ready.at) {
+  if (ready !== undefined && smokerReadyAlertedOf(cook) !== ready.at) {
     due.push({ kind: 'smokerReady', reachedAt: ready.at, targetF: ready.temperature });
   }
   const alerted = milestonesAlertedOf(cook);
@@ -218,7 +224,7 @@ export function recordAlerted(
   const smokerReadyAlerted =
     readyAt !== undefined && done.some(d => d.kind === 'smokerReady' && d.reachedAt === readyAt)
       ? readyAt
-      : cook.smokerReadyAlerted;
+      : smokerReadyAlertedOf(cook);
   const before = milestonesAlertedOf(cook);
   const milestonesAlerted: Record<string, string> = {};
   for (const cut of milestoneStateOf(cook).cuts) {
