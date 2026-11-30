@@ -48,6 +48,95 @@ export type TargetsPending = { [C in TemperatureChannel]?: string };
  */
 export type TargetsAlerted = { [C in TemperatureChannel]?: string };
 
+/** A Food Port on a Device, numbered 1 to 4 (GLOSSARY.md). */
+export type FoodPort = 1 | 2 | 3 | 4;
+
+/**
+ * Where a Milestone is (#294): pending until its Cut's Food Port reads at or
+ * above it on two Readings in a row, then reached, then acknowledged by the
+ * Owner.
+ */
+export type MilestoneState = 'pending' | 'reached' | 'acknowledged';
+
+/**
+ * A Food Probe temperature for one Cut that calls for an action (GLOSSARY.md).
+ * Reaching it prompts the Owner; it changes nothing by itself.
+ */
+export interface Milestone {
+  id: string;
+  /** °F. */
+  temperature: number;
+  /** Free text: "wrap", "spritz", "pull". */
+  action: string;
+  /** °F. Applied to the Cook when the Owner acknowledges the Milestone. */
+  smokerTarget?: number;
+  state: MilestoneState;
+  /** Timestamp of the second Reading at or above the Milestone (device clock). */
+  reachedAt?: string;
+  acknowledgedAt?: string;
+}
+
+/** A piece of meat in a Cook, on exactly one Food Port at a time. */
+export interface Cut {
+  id: string;
+  name: string;
+  /** The kind of meat. */
+  meatType: string;
+  weight?: number;
+  /** Unique among the Cook's Cuts. */
+  foodPort: FoodPort;
+  milestones: Milestone[];
+}
+
+/**
+ * Stored on a Cook and never returned, keyed by Milestone id: the timestamp of
+ * a first Reading at or above a pending Milestone, waiting for a second one.
+ */
+export type MilestonesPending = Record<string, string>;
+
+/**
+ * Stored on a Cook and never returned, keyed by Milestone id: for a Milestone
+ * made pending again by an edit, the newest Reading time counted before the
+ * edit. A Reading no newer than it does not count again.
+ */
+export type MilestonesSeen = Record<string, string>;
+
+/**
+ * One value in a Cook's Smoker Target history (#295): the temperature the
+ * Owner set the Smoker to, and when (server clock). The last one is current.
+ */
+export interface SmokerTargetChange {
+  /** °F. */
+  temperature: number;
+  setAt: string;
+}
+
+/**
+ * Smoker Ready (GLOSSARY.md), for the current Smoker Target: pending until the
+ * Smoker Probe reads inside Smoker Target ± Smoker Range on two Readings in a
+ * row, then ready. Changing the Smoker Target makes it pending again. Smoker
+ * out of Range (#296) is checked only once it is ready.
+ */
+export interface SmokerReady {
+  state: 'pending' | 'ready';
+  /** Timestamp of the second Reading inside the Smoker Range (device clock). */
+  readyAt?: string;
+  /** °F: the Smoker Probe on that Reading. */
+  temperature?: number;
+}
+
+/**
+ * Stored on a Cook and never returned (#295): the timestamp of a first
+ * Reading inside the Smoker Range, waiting for a second one, and the newest
+ * Reading time the Smoker Ready rule has looked at, inside the range or not.
+ * A Reading no newer than `seen` is skipped, so a redelivered or late Reading
+ * never counts, for the current Smoker Target or a new one.
+ */
+export interface SmokerReadyStored {
+  pending?: string;
+  seen?: string;
+}
+
 /**
  * Cook session data
  */
@@ -173,10 +262,10 @@ export interface CookStatusUpdate {
   alerts: string[];
 }
 /**
- * HAR-86 — one channel of one {@link CookChartPoint}: the readings of that
- * channel inside the bucket, reduced to their minimum, maximum and mean.
+ * HAR-86 — one Probe Line of one {@link CookChartPoint}: the readings of that
+ * Probe Line inside the bucket, reduced to their minimum, maximum and mean.
  */
-export interface CookChartChannel {
+export interface CookChartProbeLine {
   min: number;
   max: number;
   /** Σsum / Σn over the minute slots merged into the bucket. */
@@ -184,17 +273,17 @@ export interface CookChartChannel {
 }
 
 /**
- * HAR-86 — one bucket of a {@link CookChart}. A channel with no reading in the
+ * HAR-86 — one bucket of a {@link CookChart}. A Probe Line with no reading in the
  * bucket is absent; a bucket with no reading at all is not in `points`.
  */
 export interface CookChartPoint {
   /** Bucket start, ISO 8601 (UTC). */
   t: string;
-  smoker?: CookChartChannel;
-  food1?: CookChartChannel;
-  food2?: CookChartChannel;
-  food3?: CookChartChannel;
-  food4?: CookChartChannel;
+  smoker?: CookChartProbeLine;
+  food1?: CookChartProbeLine;
+  food2?: CookChartProbeLine;
+  food3?: CookChartProbeLine;
+  food4?: CookChartProbeLine;
 }
 
 /**

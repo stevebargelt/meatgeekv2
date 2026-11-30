@@ -337,8 +337,8 @@ const standingCodes = new Map<string, string>();
  * HAR-140: make a standing device (the simulated or the chart device) the
  * owner's with its own claim code. It is claimed once per run and never
  * released: its history and rollups, which the volume and chart proofs rely on
- * across runs, are bounded by `claimedAt` (HAR-136), and the chart device
- * keeps an active cook, so a release would be `409 COOK_ACTIVE`.
+ * across runs, are bounded by `claimedAt` (HAR-136), so a release and a new
+ * claim would put them out of view.
  *
  * The workflow gives each standing device a fresh state dir every run, so it
  * shows a new unclaimed code. The run's first claim of the device runs

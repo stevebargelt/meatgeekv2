@@ -400,9 +400,9 @@ model {
           description '''
             Only writer: IoT Hub `cosmos-storage-route`, partition value from `{deviceid}` (the
             authenticated device, never the payload). Device-side writers: the Pi data-pusher
-            and, in dev, the simulated device. The API only reads it. Readings expire by
-            container `default_ttl` = `temperature_data_ttl_days` × 86400 s (dev 7 days,
-            prod 90).
+            and, in dev, the simulated device. The API only reads it. Every reading expires 7 days
+            after it is written (ADR 0001): container `default_ttl` = 604800 s in every
+            environment, in a cook or not.
           '''
         }
         cooks = collection 'cooks' {
@@ -419,7 +419,7 @@ model {
           technology 'partition /deviceId'
           description '''
             One document per device-hour, id `<deviceId>:<yyyy-mm-ddThh>` (UTC): up to 60 minute
-            slots, each `{n, min, max, sum}` per channel. No TTL, so a chart outlives the raw
+            slots, each `{n, min, max, sum}` per Probe Line. No TTL, so a chart outlives the raw
             readings. Written only by `rollupTemperatures`; read only by `GET /cooks/{cookId}/chart`.
           '''
         }
@@ -568,7 +568,7 @@ model {
       }
       chart = component 'chart' {
         technology 'Swift Charts'
-        description '`CookChartModel` and `ChartSeries`: GET /cooks/{cookId}/chart, one average line per channel with a min/max band, from the server-side rollups. Readings pushed to the live panel are appended to it (at most 2,000).'
+        description '`CookChartModel` and `ChartSeries`: GET /cooks/{cookId}/chart, one average line per Probe Line with a min/max band, from the server-side rollups. Readings pushed to the live panel are appended to it (at most 2,000).'
       }
 
       alerts = component 'alerts' {
@@ -636,7 +636,7 @@ model {
       }
       chart = component 'chart' {
         technology 'recharts'
-        description 'GET /cooks/{cookId}/chart: one avg line per channel with a min/max band, from the server-side rollups. Readings pushed to the live panel are appended to it.'
+        description 'GET /cooks/{cookId}/chart: one avg line per Probe Line with a min/max band, from the server-side rollups. Readings pushed to the live panel are appended to it.'
       }
 
       livePanel -> chart 'pushed readings'
@@ -907,11 +907,12 @@ model {
       }
       chart = component 'volume-cook-chart.proof.ts' {
         description '''
-          Keeps one standing active cook on `<sim>-chart` and never stops it. If its chart does
-          not cover 12 h, a one-time top-up of 8,640 readings by `simdevice --start <startTime>
-          --step 5s`; rollups have no TTL, so later runs send nothing. Then one more
-          `GET /cooks/{cookId}/chart` is the measurement: `METRIC chart-ru-12h` must be at most 40
-          (measured 6.19).
+          Keeps one chart cook on `<sim>-chart`: the active one, else the newest completed one that
+          ran at least 12 h, else a new one. If its chart does not cover 12 h, a one-time top-up of
+          8,640 readings by `simdevice --start <startTime> --step 5s`; rollups have no TTL, so later
+          runs send nothing. Then one more `GET /cooks/{cookId}/chart` is the measurement:
+          `METRIC chart-ru-12h` must be at most 40 (measured 6.19). Last, run always: it stops the
+          cook once its 12 h have passed (#348), so the chart device holds no active cook.
         '''
       }
     }

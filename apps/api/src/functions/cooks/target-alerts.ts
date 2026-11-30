@@ -87,7 +87,7 @@ export function toDisplayUnit(fahrenheit: number, unit: TemperatureUnit): number
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-function unitSymbol(unit: TemperatureUnit): string {
+export function unitSymbol(unit: TemperatureUnit): string {
   return unit === 'celsius' ? '°C' : '°F';
 }
 

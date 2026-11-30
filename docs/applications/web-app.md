@@ -222,14 +222,14 @@ Tests inject a fake hub through `HubFactoryProvider` (`src/live/hub-context.tsx`
 
 `src/cooks/cook-chart.tsx`, `data-testid="cook-chart"`, on every cook's detail
 page. One `recharts` `ComposedChart`, 320 px high, as wide as the card. For each
-channel with data (Smoker Probe, Food 1-4, each its own colour, named in the legend)
+Probe Line with data (Smoker Probe, Food 1-4, each its own colour, named in the legend)
 it draws the bucket's average as a line over a faint min-max band. The x axis
-is local time; the y axis and the tooltip (avg, min and max of each channel at
+is local time; the y axis and the tooltip (avg, min and max of each Probe Line at
 the hovered time) are in the device's unit (`configuration.temperatureUnit`
 from `GET /devices`, °F when unset).
 
 **Data.** `GET /cooks/{cookId}/chart` once when the page opens: the
-server-reduced series (at most 720 buckets, each channel's `{min, max, avg}`,
+server-reduced series (at most 720 buckets, each Probe Line's `{min, max, avg}`,
 in °F; see the API's `getCookChart`). It is read again once when the cook goes
 from active to completed (stopped here, or a `cook_stopped` push).
 
@@ -250,7 +250,7 @@ be missing from the last bucket until the next read.
 
 `src/cooks/chart-series.ts` does all of that as a pure function
 (`buildChartSeries`): server points and pushed readings in, rows in the display
-unit out (converted with `formatTemperature`'s rules), with channels that have
+unit out (converted with `formatTemperature`'s rules), with Probe Lines that have
 no data left out.
 
 **Bundle.** The recharts view (`src/cooks/cook-chart-view.tsx`) is loaded with

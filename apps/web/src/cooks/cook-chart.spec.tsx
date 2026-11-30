@@ -87,7 +87,7 @@ describe('cook chart', () => {
   });
   afterEach(() => restoreResizeObserver());
 
-  it('shows loading, then an SVG chart with one avg line per channel present', async () => {
+  it('shows loading, then an SVG chart with one avg line per Probe Line present', async () => {
     const api = fakeServer({ cook: COMPLETED, chart: () => jsonResponse(200, CHART) });
     renderPages('/cooks/cook-1');
 
@@ -99,7 +99,7 @@ describe('cook chart', () => {
     expect(chartSection().querySelector('.chart-line-smoker')).not.toBeNull();
     expect(chartSection().querySelector('.chart-line-food1')).not.toBeNull();
     expect(chartSection().querySelector('.chart-line-food2')).toBeNull();
-    // The legend names each channel drawn.
+    // The legend names each Probe Line drawn.
     const legend = chartSection().querySelector('.recharts-legend-wrapper');
     expect(legend?.textContent).toBe('SmokerFood 1');
     expect(chartSection().getAttribute('data-state')).toBe('loaded');

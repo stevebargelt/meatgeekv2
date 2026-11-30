@@ -462,9 +462,9 @@ paths:
         `endTime`, or, for an active cook, to the later of now and the end of
         the last minute with data. Bucket `k` starts at that first minute plus
         `k × bucketSeconds`. A window longer than 180 days overflows even 6 h
-        buckets; only the newest 720 are then returned. Each channel of a point is the `min`, `max` and
-        `avg` of that channel's readings in the bucket. Buckets with no reading
-        and channels with no reading are left out, so `points` may be empty.
+        buckets; only the newest 720 are then returned. Each Probe Line of a point is the `min`, `max` and
+        `avg` of that Probe Line's readings in the bucket. Buckets with no reading
+        and Probe Lines with no reading are left out, so `points` may be empty.
 
         The change feed is at-least-once: a batch redelivered after a host
         crash is counted twice, which can lean one minute's `avg`; `min` and
@@ -1337,8 +1337,8 @@ paths:
 
         Only the device goes. Its cooks stay in the caller's history (GET
         /cooks still lists them), and its readings expire on the temperatures
-        container's TTL (7 days in dev, 90 in prod). A later owner sees only
-        readings from their own `claimedAt` on.
+        container's TTL (ADR 0001: 7 days in every environment). A later
+        owner sees only readings from their own `claimedAt` on.
 
         Unlike GET and PATCH, which answer 404 for both, DELETE tells a device
         someone else owns (403 DEVICE_NOT_OWNED) from one nobody registered
@@ -2669,10 +2669,10 @@ components:
           description: |
             Opaque cursor for the next page. Present exactly when `hasMore` is
             true; send it back unchanged as the `continuationToken` query param.
-    CookChartChannel:
+    CookChartProbeLine:
       type: object
       description: |
-        One channel of one chart point: the readings of that channel in the
+        One Probe Line of one chart point: the readings of that Probe Line in the
         bucket. `avg` is the sum of the readings over their count.
       required:
         - min
@@ -2692,7 +2692,7 @@ components:
     CookChartPoint:
       type: object
       description: |
-        One bucket of a CookChart. A channel with no reading in the bucket is
+        One bucket of a CookChart. A Probe Line with no reading in the bucket is
         absent.
       required:
         - t
@@ -2703,15 +2703,15 @@ components:
           format: date-time
           description: Bucket start (UTC).
         smoker:
-          $ref: '#/components/schemas/CookChartChannel'
+          $ref: '#/components/schemas/CookChartProbeLine'
         food1:
-          $ref: '#/components/schemas/CookChartChannel'
+          $ref: '#/components/schemas/CookChartProbeLine'
         food2:
-          $ref: '#/components/schemas/CookChartChannel'
+          $ref: '#/components/schemas/CookChartProbeLine'
         food3:
-          $ref: '#/components/schemas/CookChartChannel'
+          $ref: '#/components/schemas/CookChartProbeLine'
         food4:
-          $ref: '#/components/schemas/CookChartChannel'
+          $ref: '#/components/schemas/CookChartProbeLine'
     CookChart:
       type: object
       description: |

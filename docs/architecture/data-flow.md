@@ -82,7 +82,7 @@ endpoint: "eventhub-realtime"   # -> temperature-data
 
 ### 3. Storage Path Details
 
-See the [`data`](https://stevebargelt.github.io/meatgeekv2/#/view/data/) view. IoT Hub's `cosmos-storage-route` writes into the `temperatures` container, partitioned on `/deviceId` with the value stamped from `{deviceid}`. Readings expire by the container's `default_ttl`, set from `temperature_data_ttl_days` × 86400 s (`var.temperature_data_ttl`; 7 days in dev, 90 in prod).
+See the [`data`](https://stevebargelt.github.io/meatgeekv2/#/view/data/) view. IoT Hub's `cosmos-storage-route` writes into the `temperatures` container, partitioned on `/deviceId` with the value stamped from `{deviceid}`. Every reading expires 7 days after it is written, in a cook or not, as [ADR 0001](../adr/0001-readings-are-short-lived-charts-are-permanent.md) decides: the container's `default_ttl` is 604800 s in every environment (`readings_default_ttl_seconds` in the `cosmos-db` module). No reading carries its own `ttl`: the endpoint nests the device's message under `Body` (below), and Cosmos reads a per-item `ttl` only at the top level. Cosmos counts from the write (`_ts`), so a reading buffered offline and sent late expires 7 days after it arrives.
 
 **Data Organization**: IoT Hub stores its message envelope, not the bare device payload. The endpoint stamps a top-level `deviceId` from the authenticated device id (`partition_key_template = "{deviceid}"`):
 ```json
@@ -139,7 +139,7 @@ The [`telemetry`](https://stevebargelt.github.io/meatgeekv2/#/view/telemetry/) v
 
 ### 5. Chart read model
 
-A cook's chart is never read from the raw readings. The `rollupTemperatures` Function, a Cosmos DB change-feed trigger on `temperatures` (identity-based, `startFromBeginning`, its checkpoints in the Terraform-owned `leases` container), folds each batch in memory into per-device, per-hour documents in `temperature-rollups` (partition `/deviceId`, id `<deviceId>:<yyyy-mm-ddThh>`, up to 60 minute slots of `{n, min, max, sum}` per channel, no TTL so a chart outlives the readings), then does one etag read-merge-replace per document (a 412 re-reads and merges again).
+A cook's chart is never read from the raw readings. The `rollupTemperatures` Function, a Cosmos DB change-feed trigger on `temperatures` (identity-based, `startFromBeginning`, its checkpoints in the Terraform-owned `leases` container), folds each batch in memory into per-device, per-hour documents in `temperature-rollups` (partition `/deviceId`, id `<deviceId>:<yyyy-mm-ddThh>`, up to 60 minute slots of `{n, min, max, sum}` per Probe Line, no TTL so a chart outlives the readings), then does one etag read-merge-replace per document (a 412 re-reads and merges again).
 
 `GET /cooks/{cookId}/chart` point-reads the cook, then runs one single-partition query over the hours the cook covers and returns at most 720 points. The chart of a 12-hour cook costs **6.19 RU** (`METRIC chart-ru-12h`, `volume-cook-chart.proof.ts`, budget 40), against about 400 RU to read its 8,640 raw readings.
 

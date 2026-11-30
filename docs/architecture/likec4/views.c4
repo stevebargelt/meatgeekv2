@@ -234,7 +234,7 @@ views {
     }
     meatgeek.web.cooks -> meatgeek.cloud.api.cooks 'GET /cooks/{cookId}'
     meatgeek.web.chart -> meatgeek.cloud.api.cooks 'GET /cooks/{cookId}/chart' {
-      notes 'Read from the rollups, never the raw readings: at most 720 points, one avg line per channel with a min/max band. A 12 h cook costs 6.19 RU (`METRIC chart-ru-12h`, budget 40).'
+      notes 'Read from the rollups, never the raw readings: at most 720 points, one avg line per Probe Line with a min/max band. A 12 h cook costs 6.19 RU (`METRIC chart-ru-12h`, budget 40).'
     }
     meatgeek.cloud.api.repos -> meatgeek.cloud.data.temperatureRollups 'one query' {
       notes 'Single-partition (partition = deviceId) over the hours the cook covers, about 13 documents for 12 h.'
