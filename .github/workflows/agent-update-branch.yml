@@ -33,10 +33,14 @@ jobs:
     timeout-minutes: 10
     outputs:
       prs: ${{ steps.find.outputs.prs }}
+      runner: ${{ steps.find.outputs.runner }}
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       ONE: ${{ github.event.inputs.pr }}
+      # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (home repo docs/adr/0002).
+      MACOS_RUNNER: 'macos-26'
+      MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - id: find
@@ -44,7 +48,20 @@ jobs:
           set -euo pipefail
           if [[ -n "${ONE:-}" ]]; then
             [[ "$ONE" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
-            echo "prs=[$ONE]" >> "$GITHUB_OUTPUT"; exit 0
+            echo "prs=[$ONE]" >> "$GITHUB_OUTPUT"
+            PR=$ONE
+            # The runner: macOS only when the pull request changes the iOS app's paths.
+            runner=ubuntu-latest
+            if [[ -n "$MACOS_RUNNER" ]]; then
+              if files=$(gh pr diff "$PR" --repo "$REPO" --name-only 2>/dev/null); then
+                grep -qE "$MACOS_PATHS" <<<"$files" && runner=$MACOS_RUNNER
+              else
+                runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
+              fi
+            fi
+            echo "runner=$runner" >> "$GITHUB_OUTPUT"
+            echo "Runner for #$PR: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           # GitHub computes mergeability lazily after a push; ask until it answers.
           for _ in $(seq 1 12); do
@@ -72,7 +89,8 @@ jobs:
     concurrency:
       group: agent-update-branch-${{ matrix.pr }}
       cancel-in-progress: false
-    runs-on: macos-26
+    # A push run resolves no pull request itself (see find), so one runner serves the single PR.
+    runs-on: ${{ needs.find.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
@@ -91,11 +109,13 @@ jobs:
           fetch-depth: 0
 
       - name: Select Xcode
+        if: runner.os == 'macOS'
         run: |
           sudo xcode-select -s "/Applications/Xcode_26.6.app/Contents/Developer"
           xcodebuild -version
 
       - name: Resolve Swift packages
+        if: runner.os == 'macOS'
         run: xcodebuild -resolvePackageDependencies -project apps/ios/MeatGeek.xcodeproj -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -skipPackagePluginValidation
 
       - uses: actions/setup-node@v5
@@ -110,6 +130,20 @@ jobs:
           go-version-file: apps/data-pusher/go.mod
           cache: false
 
+      # What the agent is told about its runner, which is picked per pull request.
+      - id: notes
+        env:
+          MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
+        run: |
+          q='\"'
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            t="Swift packages are already resolved. Pass -clonedSourcePackagesDirPath ${q}$RUNNER_TEMP/SourcePackages${q} -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; do not re-resolve packages or change git config."
+          else
+            paths=$(sed 's/\^//g; s/|/, /g; s/\\//g' <<<"$MACOS_PATHS")
+            t="This runner is Linux, picked because this pull request changes nothing under $paths. It cannot build or test the iOS app: there is no Xcode here. If resolving the conflict changes those paths, say so in a pull request comment; the ios workflow checks it on the pull request."
+          fi
+          echo "text=$t" >> "$GITHUB_OUTPUT"
+
       - id: claude
         uses: anthropics/claude-code-action@v1
         with:
@@ -122,7 +156,7 @@ jobs:
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run. Run every sub-agent, task and command in the foreground and wait for it: the session ends the moment you stop, and anything left in the background is killed. Your GitHub access (gh, git push) expires about 60 minutes after the run starts, so push your work by minute 50 and say in your reply what is left. Swift packages are already resolved. Pass -clonedSourcePackagesDirPath \"${{ runner.temp }}/SourcePackages\" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; do not re-resolve packages or change git config."
+            --append-system-prompt "No one is watching this run. Run every sub-agent, task and command in the foreground and wait for it: the session ends the moment you stop, and anything left in the background is killed. Your GitHub access (gh, git push) expires about 60 minutes after the run starts, so push your work by minute 50 and say in your reply what is left. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             Pull request #${{ matrix.pr }} in ${{ github.repository }} no longer merges cleanly with
