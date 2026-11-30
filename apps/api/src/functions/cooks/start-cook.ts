@@ -16,6 +16,7 @@ import type { ActivityChannels } from '../../shared/apns/apns-client';
 import {
   toCook,
   type CooksRepository,
+  type StartCookResult,
   type StoredCookDocument,
 } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
@@ -117,6 +118,15 @@ export interface StartCookDeps {
     cookId: string,
     warn: (message: string) => void
   ) => Promise<string | undefined>;
+  /** #334: deletes a channel `createActivityChannel` made for a start that
+   *  stored no cook (409, a replay, 422 or a failed write), so it does not
+   *  count against Apple's per-app channel limit. A refused or unanswered
+   *  call is warned through `warn`; a throw is ignored. */
+  deleteActivityChannel?: (
+    channelId: string,
+    cookId: string,
+    warn: (message: string) => void
+  ) => Promise<void>;
   /** #368: the Owner's default Smoker Range (`preferences.defaultSmokerRange`),
    *  or `undefined` when they set none. Absent, throwing, or answering a value
    *  that is not a Smoker Range: the Cook starts with ±25 °F. */
@@ -170,11 +180,29 @@ export function activityChannelCreator(
   };
 }
 
-const createActivityChannel = activityChannelCreator(() =>
+/**
+ * #334: deletes the channel; any failure (missing settings included) is
+ * swallowed. A call Apple refused or did not answer is one warning.
+ */
+export function activityChannelDeleter(
+  getChannels: () => ActivityChannels
+): NonNullable<StartCookDeps['deleteActivityChannel']> {
+  return async (channelId, cookId, warn) => {
+    try {
+      await watchChannels(getChannels(), cookId, warn).deleteChannel(channelId);
+    } catch {
+      // The channel is left; nothing else depends on it.
+    }
+  };
+}
+
+const sharedChannels = (): ActivityChannels =>
   (
     require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client')
-  ).getSharedApnsClient()
-);
+  ).getSharedApnsClient();
+
+const createActivityChannel = activityChannelCreator(sharedChannels);
+const deleteActivityChannel = activityChannelDeleter(sharedChannels);
 
 /**
  * Resolve the adapter-backed cooks repository at INVOCATION time rather than at
@@ -227,6 +255,7 @@ const defaultDeps: StartCookDeps = {
   getDeviceOwnership,
   syncDeviceTwin,
   createActivityChannel,
+  deleteActivityChannel,
   startActivities,
   ownerDefaultSmokerRange,
 };
@@ -394,7 +423,31 @@ export async function startCookHandler(
     // SignalR envelope is a post-commit side effect, so a write failure below
     // throws to the catch and NO envelope is ever set. The cook and its device
     // lock are written in one transactional batch (see CooksRepository.startCook).
-    const result = await deps.getRepository().startCook(newCook);
+    //
+    // #334: the channel made above belongs to this cook only if this call
+    // created it. On 409, a replay (whose stored cook keeps its own channel),
+    // 422 or a failed write it is deleted, or it would leak against Apple's
+    // per-app channel limit. A write that threw may still have committed; its
+    // stored channel then answers as dead and the first reading replaces it.
+    const discardChannel = async (): Promise<void> => {
+      const channelId = newCook.liveActivityChannelId;
+      if (channelId === undefined || !deps.deleteActivityChannel) return;
+      try {
+        await deps.deleteActivityChannel(channelId, newCook.id, message => context.warn(message));
+      } catch {
+        // Logging and cleanup never change the answer.
+      }
+    };
+    let result: StartCookResult;
+    try {
+      result = await deps.getRepository().startCook(newCook);
+    } catch (error) {
+      await discardChannel();
+      throw error;
+    }
+    if (result.outcome !== 'created') {
+      await discardChannel();
+    }
     let requestCharge = spent + result.requestCharge;
 
     // RU charge is a bare number — safe to log for the shared-throughput budget.
