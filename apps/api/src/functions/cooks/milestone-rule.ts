@@ -10,7 +10,7 @@ import type {
 import { invalidSmokerTarget } from './smoker-rule';
 
 /**
- * The Milestone rule (#294): #237's target rule (./target-rule.ts), rekeyed
+ * The Milestone rule (#294): #237's target rule (the probes' half, now gone), rekeyed
  * from channel to Cut and Milestone.
  *
  * A pending Milestone is REACHED when its Cut's Food Port reads at or above the

@@ -4,6 +4,7 @@ import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client
 import { ApnsTransportError } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { TemperatureUnit } from './target-alerts';
+import { milestoneStateOf, nextPendingTargets, probesReachedOf } from './cook-milestones';
 
 /**
  * #250 — the server keeps each running cook's lock-screen activity current
@@ -68,9 +69,16 @@ export interface CookActivityContentState {
 const PROBES = ['probe1', 'probe2', 'probe3', 'probe4'] as const;
 const TEMPS = ['smokerTemp', 'food1Temp', 'food2Temp', 'food3Temp', 'food4Temp'] as const;
 
-/** The content state for the cook's latest reading. The smoker is never in `targetsReached`. */
+/**
+ * The content state for the cook's latest reading. The smoker is never in
+ * `targetsReached`. The wire shape is #250's, filled from the Milestones
+ * (#355): `targetTemps.probeN` is the next pending Milestone of the Cut on
+ * Food Port N (its reached one when none is pending, since the widget marks a
+ * reach only next to a target), `targetsReached.probeN` the `reachedAt` of its reached,
+ * unacknowledged Milestone.
+ */
 export function activityContentState(
-  cook: Pick<StoredCookDocument, 'targetTemps' | 'targetsReached'>,
+  cook: StoredCookDocument,
   reading: Partial<TemperatureReading> | undefined,
   unit: TemperatureUnit,
   now: Date
@@ -82,15 +90,21 @@ export function activityContentState(
       state[field] = value;
     }
   }
-  if (cook.targetTemps && Object.keys(cook.targetTemps).length > 0) {
-    state.targetTemps = { ...cook.targetTemps };
+  const { cuts } = milestoneStateOf(cook);
+  const targets: NonNullable<CookActivityContentState['targetTemps']> = {
+    ...(typeof cook.targetTemps?.grill === 'number' ? { grill: cook.targetTemps.grill } : {}),
+    ...nextPendingTargets(cuts),
+  };
+  if (Object.keys(targets).length > 0) {
+    state.targetTemps = targets;
   }
   if (typeof reading?.timestamp === 'string') {
     state.readingTime = reading.timestamp;
   }
   const reached: NonNullable<CookActivityContentState['targetsReached']> = {};
+  const probesReached = probesReachedOf(cuts);
   for (const probe of PROBES) {
-    const at = cook.targetsReached?.[probe]?.reachedAt;
+    const at = probesReached[probe]?.reachedAt;
     if (at !== undefined) {
       reached[probe] = at;
     }
@@ -143,8 +157,9 @@ export function activityEndPayload(
  */
 export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
   const sent = (cook.activityState as CookActivityContentState | undefined)?.targetsReached;
+  const probesReached = probesReachedOf(milestoneStateOf(cook).cuts);
   return PROBES.some(probe => {
-    const at = cook.targetsReached?.[probe]?.reachedAt;
+    const at = probesReached[probe]?.reachedAt;
     return at !== undefined && sent?.[probe] !== at;
   });
 }
@@ -243,16 +258,30 @@ export function watchChannels(
   };
   return {
     createChannel: () =>
-      watched('create', () => channels.createChannel(), r =>
-        r.channelId !== undefined
-          ? undefined
-          : // A 2xx without a channel id is a failure too; say which.
-            { status: r.status, reason: r.reason ?? (r.status < 300 ? 'no-channel-id' : undefined) }
+      watched(
+        'create',
+        () => channels.createChannel(),
+        r =>
+          r.channelId !== undefined
+            ? undefined
+            : // A 2xx without a channel id is a failure too; say which.
+              {
+                status: r.status,
+                reason: r.reason ?? (r.status < 300 ? 'no-channel-id' : undefined),
+              }
       ),
     broadcast: push =>
-      watched('broadcast', () => channels.broadcast(push), r => (r.accepted ? undefined : r)),
+      watched(
+        'broadcast',
+        () => channels.broadcast(push),
+        r => (r.accepted ? undefined : r)
+      ),
     deleteChannel: channelId =>
-      watched('delete', () => channels.deleteChannel(channelId), r => (r.deleted ? undefined : r)),
+      watched(
+        'delete',
+        () => channels.deleteChannel(channelId),
+        r => (r.deleted ? undefined : r)
+      ),
   };
 }
 
@@ -304,7 +333,9 @@ export async function updateCookActivity(
       });
     } catch {
       // No answer: a channel made just now is kept for the next update.
-      return created ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } } : {};
+      return created
+        ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } }
+        : {};
     }
     if (result.accepted) {
       return {
@@ -322,7 +353,9 @@ export async function updateCookActivity(
     if (isDeadChannel(result) && !created) {
       return { write: { liveActivityChannelId: undefined } };
     }
-    return created ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } } : {};
+    return created
+      ? { write: { liveActivityChannelId: channelId, activityResubscribe: true } }
+      : {};
   } catch {
     return {};
   }

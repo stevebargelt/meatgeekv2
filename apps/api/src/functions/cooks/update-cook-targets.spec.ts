@@ -89,7 +89,10 @@ class Harness {
   readonly ownershipReads: Array<{ userId: string; deviceId: string }> = [];
   /** The time an alert is sent: the newest reading's time. */
   now = new Date(at(0));
-  readonly pushTokens = new PushTokensRepository(new FakeDevicesContainer().asContainer(), () => this.now);
+  readonly pushTokens = new PushTokensRepository(
+    new FakeDevicesContainer().asContainer(),
+    () => this.now
+  );
   readonly apple = new FakeApnsTransport();
   readonly deps: UpdateCookTargetsDeps = {
     resolvePrincipal: principalFromRequest,
@@ -115,7 +118,10 @@ class Harness {
   }
 
   /** Saves `targetTemps` as the cook's targets. */
-  put(targetTemps: unknown, options: Parameters<typeof request>[0] = {}): Promise<HttpResponseInit> {
+  put(
+    targetTemps: unknown,
+    options: Parameters<typeof request>[0] = {}
+  ): Promise<HttpResponseInit> {
     return this.putRaw({ targetTemps }, options);
   }
 
@@ -300,7 +306,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
 
       await h.readings({ n: 4, food1Temp: 203 }, { n: 5, food1Temp: 204 });
       expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F', 'Food 1 reached 203 °F']);
-      expect(h.stored()['targetsAlerted']).toEqual({ probe1: at(5) });
+      expect(h.stored()['milestonesAlerted']).toEqual({ probe1: at(5) });
     });
 
     it('sends no alert for a reach whose target was changed before it was alerted (#244)', async () => {
@@ -339,7 +345,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
       const h = new Harness();
       h.seed({ targetTemps: { probe1: 180 } });
       await h.readings({ n: 1, food1Temp: 185 });
-      expect(h.stored()['targetsPending']).toEqual({ probe1: at(1) });
+      expect(h.stored()['milestonesPending']).toEqual({ probe1: at(1) });
 
       await h.put({ probe1: 182 });
       await h.readings({ n: 2, food1Temp: 185 });
@@ -358,18 +364,18 @@ describe('PUT /cooks/{cookId}/targets', () => {
       const response = await h.put({ probe1: 168 });
       // The watermark is stored only, never returned.
       expect(bodyOf(response)).not.toHaveProperty('targetsSeen');
-      expect(h.stored()['targetsSeen']).toEqual({ probe1: at(2) });
+      expect(h.stored()['milestonesSeen']).toEqual({ probe1: at(2) });
 
       // The event hub delivers the same batch again: nothing new was read.
       await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       expect(h.stored()['targetsReached']).toBeUndefined();
-      expect(h.stored()['targetsPending']).toBeUndefined();
+      expect(h.stored()['milestonesPending']).toBeUndefined();
 
       await h.readings({ n: 3, food1Temp: 172 });
       expect(h.stored()['targetsReached']).toBeUndefined();
       await h.readings({ n: 4, food1Temp: 172 });
       expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(4) } });
-      expect(h.stored()['targetsSeen']).toBeUndefined();
+      expect(h.stored()['milestonesSeen']).toBeUndefined();
     });
 
     it('keeps the watermark while a new reading is pending, even when the next falls short', async () => {
@@ -380,13 +386,13 @@ describe('PUT /cooks/{cookId}/targets', () => {
 
       await h.readings({ n: 3, food1Temp: 170 });
       await h.readings({ n: 4, food1Temp: 160 });
-      expect(h.stored()['targetsPending']).toBeUndefined();
+      expect(h.stored()['milestonesPending']).toBeUndefined();
 
       // The old batch is delivered again after the pending reading went.
       await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       expect(h.stored()['targetsReached']).toBeUndefined();
-      expect(h.stored()['targetsPending']).toBeUndefined();
-      expect(h.stored()['targetsSeen']).toEqual({ probe1: at(2) });
+      expect(h.stored()['milestonesPending']).toBeUndefined();
+      expect(h.stored()['milestonesSeen']).toEqual({ probe1: at(2) });
     });
 
     it('keeps the watermark across a second change before any new reading', async () => {
@@ -397,7 +403,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
       await h.put({ probe1: 166 });
       await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
 
-      expect(h.stored()['targetsSeen']).toEqual({ probe1: at(2) });
+      expect(h.stored()['milestonesSeen']).toEqual({ probe1: at(2) });
       expect(h.stored()['targetsReached']).toBeUndefined();
     });
   });
@@ -407,7 +413,10 @@ describe('PUT /cooks/{cookId}/targets', () => {
       [{ probe1: -1 }, 'targetTemps.probe1 must be a number from 0 to 1000'],
       [{ grill: 1000.5 }, 'targetTemps.grill must be a number from 0 to 1000'],
       [{ probe2: '200' }, 'targetTemps.probe2 must be a number from 0 to 1000'],
-      [{ probe5: 200 }, 'targetTemps.probe5 is not a target: use grill, probe1, probe2, probe3, probe4'],
+      [
+        { probe5: 200 },
+        'targetTemps.probe5 is not a target: use grill, probe1, probe2, probe3, probe4',
+      ],
       [null, 'targetTemps must be an object'],
       [[], 'targetTemps must be an object'],
     ])('refuses %j with 400 VALIDATION_ERROR and makes no Cosmos call', async (body, message) => {
