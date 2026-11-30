@@ -158,8 +158,9 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The release job starts runs with the workflow token, so their actor is the
-          # github-actions bot; the action refuses bots it is not told to allow.
-          allowed_bots: "github-actions,github-actions[bot]"
+          # github-actions bot; an agent that files a follow-up issue labels it as the
+          # claude app. The action refuses bots it is not told to allow.
+          allowed_bots: "claude,claude[bot],github-actions,github-actions[bot]"
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
           # Same model and effort as the owner's interactive sessions; the action defaults to Sonnet.
