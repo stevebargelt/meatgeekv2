@@ -48,6 +48,52 @@ export type TargetsPending = { [C in TemperatureChannel]?: string };
  */
 export type TargetsAlerted = { [C in TemperatureChannel]?: string };
 
+/** A Food Port on a Device, numbered 1 to 4 (GLOSSARY.md). */
+export type FoodPort = 1 | 2 | 3 | 4;
+
+/**
+ * Where a Milestone is (#294): pending until its Cut's Food Port reads at or
+ * above it on two Readings in a row, then reached, then acknowledged by the
+ * Owner.
+ */
+export type MilestoneState = 'pending' | 'reached' | 'acknowledged';
+
+/**
+ * A Food Probe temperature for one Cut that calls for an action (GLOSSARY.md).
+ * Reaching it prompts the Owner; it changes nothing by itself.
+ */
+export interface Milestone {
+  id: string;
+  /** °F. */
+  temperature: number;
+  /** Free text: "wrap", "spritz", "pull". */
+  action: string;
+  /** °F. Applied to the Cook when the Owner acknowledges the Milestone. */
+  smokerTarget?: number;
+  state: MilestoneState;
+  /** Timestamp of the second Reading at or above the Milestone (device clock). */
+  reachedAt?: string;
+  acknowledgedAt?: string;
+}
+
+/** A piece of meat in a Cook, on exactly one Food Port at a time. */
+export interface Cut {
+  id: string;
+  name: string;
+  /** The kind of meat. */
+  meatType: string;
+  weight?: number;
+  /** Unique among the Cook's Cuts. */
+  foodPort: FoodPort;
+  milestones: Milestone[];
+}
+
+/**
+ * Stored on a Cook and never returned, keyed by Milestone id: the timestamp of
+ * a first Reading at or above a pending Milestone, waiting for a second one.
+ */
+export type MilestonesPending = Record<string, string>;
+
 /**
  * Cook session data
  */
