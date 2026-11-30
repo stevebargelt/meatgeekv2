@@ -646,7 +646,7 @@ paths:
   /cooks/{cookId}/targets:
     put:
       operationId: updateCookTargets
-      summary: Set, change and clear a running cook's targets
+      summary: Set, change and clear a running cook's Cuts, Milestones and Smoker Target
       description: |
         Replaces the Cuts, Milestones and Smoker Target of the caller's
         running cook `{cookId}` with the body's `cuts` and `smokerTarget` (#240,
@@ -728,7 +728,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: NOT_FOUND. No cook with this id in the caller's partition, or no such Milestone on it.
+          description: NOT_FOUND. No cook with this id in the caller's partition.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'

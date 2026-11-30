@@ -517,7 +517,7 @@ cook-stop:
 cook-targets:
   put:
     operationId: updateCookTargets
-    summary: Set, change and clear a running cook's targets
+    summary: Set, change and clear a running cook's Cuts, Milestones and Smoker Target
     description: |
       Replaces the Cuts, Milestones and Smoker Target of the caller's
       running cook `{cookId}` with the body's `cuts` and `smokerTarget` (#240,
@@ -586,7 +586,7 @@ cook-targets:
       '403':
         $ref: '#/shared/device-not-owned'
       '404':
-        description: NOT_FOUND. No cook with this id in the caller's partition, or no such Milestone on it.
+        description: NOT_FOUND. No cook with this id in the caller's partition.
         headers:
           X-Request-ID:
             $ref: '../components/headers.yaml#/X-Request-ID'
