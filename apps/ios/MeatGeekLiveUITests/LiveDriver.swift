@@ -94,10 +94,26 @@ enum LivePoll {
         now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
         look: () throws -> T?
     ) rethrows -> T? {
+        try find(by: deadline, every: every, now: now, sleep: sleep, clearing: {}, look: look)
+    }
+
+    /// `find`, and after each look that found nothing before the deadline,
+    /// `clearing` runs (#461): the live proof's step 4 answers a system alert
+    /// over the app there, which hides the app's elements from an existence
+    /// check and which no interruption monitor sees (XCTest calls one only
+    /// before a tap). The deadline does not move. A `clearing` that throws
+    /// ends the wait with its error.
+    static func find<T>(
+        by deadline: Date, every: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        clearing: () throws -> Void,
+        look: () throws -> T?
+    ) rethrows -> T? {
         while true {
             let started = now()
             if let found = try look() { return found }
             if started >= deadline { return nil }
+            try clearing()
             sleep(every)
         }
     }
@@ -130,8 +146,15 @@ enum Live {
 
     /// Waits up to `bound` for `element`'s label to be `label`. Only for
     /// elements that hold no secret: a failure quotes the label it saw.
-    static func waitLabel(_ element: XCUIElement, _ label: String, _ what: String, bound: TimeInterval = LiveBound.app) throws {
-        guard LivePoll.holds(by: Date().addingTimeInterval(bound), { element.exists && element.label == label }) else {
+    /// `clearing` as in `LivePoll.find`.
+    static func waitLabel(
+        _ element: XCUIElement, _ label: String, _ what: String, bound: TimeInterval = LiveBound.app,
+        clearing: () throws -> Void = {}
+    ) throws {
+        let held = try LivePoll.find(by: Date().addingTimeInterval(bound), clearing: clearing) {
+            element.exists && element.label == label ? true : nil
+        }
+        guard held != nil else {
             let seen = element.exists ? "\"\(element.label)\"" : "nothing"
             throw LiveFailure("\(what) did not become \"\(label)\" within \(Int(bound)) s (it shows \(seen))")
         }
@@ -140,11 +163,12 @@ enum Live {
     /// Looks at `outcomes` in order every `LiveBound.poll` until one holds,
     /// for `bound` (`LivePoll`), and returns its key. Throws naming `step` and
     /// every key, and what `onScreen` says is on screen (only where nothing on
-    /// screen can be an input).
+    /// screen can be an input). `clearing` as in `LivePoll.find`.
     static func firstOf<K: Sendable>(
-        _ step: String, bound: TimeInterval, _ outcomes: [(K, () -> Bool)], onScreen: (() -> String)? = nil
+        _ step: String, bound: TimeInterval, _ outcomes: [(K, () -> Bool)], onScreen: (() -> String)? = nil,
+        clearing: () throws -> Void = {}
     ) throws -> K {
-        let found = LivePoll.find(by: Date().addingTimeInterval(bound)) {
+        let found = try LivePoll.find(by: Date().addingTimeInterval(bound), clearing: clearing) {
             outcomes.first { $0.1() }?.0
         }
         guard let found else {
