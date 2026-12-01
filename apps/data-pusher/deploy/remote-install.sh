@@ -11,9 +11,10 @@
 # install  creates the meatgeek user, installs the binaries, the udev rule and
 #          the units, turns I2C on, creates the device identity and copies
 #          its certificate (never its key) to /tmp/meatgeek-onboard/device.crt,
-#          starts the controller, and sets every NetworkManager Wi-Fi
-#          connection to retry forever. It changes only what differs, so a
-#          second run changes nothing.
+#          starts the controller, sets every NetworkManager Wi-Fi
+#          connection to retry forever, and installs and starts the Wi-Fi
+#          watchdog (#554). It changes only what differs, so a second run
+#          changes nothing.
 # start    writes the pusher's env file, (re)starts the pusher, waits for it to
 #          register and print its claim code, and removes /tmp/meatgeek-onboard.
 #
@@ -238,10 +239,25 @@ ensure_wifi_retries() {
   [[ $found -eq 1 ]] || log "NetworkManager has no Wi-Fi connection; nothing to set"
 }
 
+# A Pi 4's Wi-Fi chip can stay stuck after an access point rejects it, however
+# often NetworkManager retries (#554). meatgeek-wifi-watchdog.timer runs the
+# watchdog once a minute; after 3, 6 and 15 minutes offline it restarts
+# NetworkManager, reloads the driver, then reboots. ensure_wifi_watchdog
+# <changed> enables and starts the timer, or restarts it when a unit changed.
+ensure_wifi_watchdog() {
+  local changed=$1 timer=meatgeek-wifi-watchdog.timer
+  unit_enabled "$timer" || systemctl enable "$timer"
+  if ! unit_active "$timer"; then
+    systemctl start "$timer"
+  elif [[ $changed -eq 1 ]]; then
+    systemctl restart "$timer"
+  fi
+}
+
 phase_install() {
   ensure_user
 
-  local controller_changed=0 units_changed=0
+  local controller_changed=0 units_changed=0 watchdog_changed=0
   install_file "$BUNDLE/meatgeek-controller" "$(p /usr/local/bin/meatgeek-controller)" 0755 && controller_changed=1
   install_file "$BUNDLE/meatgeek-pusher" "$PUSHER" 0755 || true
 
@@ -255,6 +271,11 @@ phase_install() {
 
   install_file "$BUNDLE/meatgeek-controller.service" "$(p /etc/systemd/system/meatgeek-controller.service)" 0644 && units_changed=1 && controller_changed=1
   install_file "$BUNDLE/meatgeek-pusher.service" "$(p /etc/systemd/system/meatgeek-pusher.service)" 0644 && units_changed=1
+  # The timer starts the script afresh each run, so a new script needs no
+  # restart; a new unit does.
+  install_file "$BUNDLE/meatgeek-wifi-watchdog.sh" "$(p /usr/local/sbin/meatgeek-wifi-watchdog)" 0755 || true
+  install_file "$BUNDLE/meatgeek-wifi-watchdog.service" "$(p /etc/systemd/system/meatgeek-wifi-watchdog.service)" 0644 && units_changed=1 && watchdog_changed=1
+  install_file "$BUNDLE/meatgeek-wifi-watchdog.timer" "$(p /etc/systemd/system/meatgeek-wifi-watchdog.timer)" 0644 && units_changed=1 && watchdog_changed=1
   if [[ $units_changed -eq 1 ]]; then
     systemctl daemon-reload
   fi
@@ -284,7 +305,8 @@ phase_install() {
     systemctl restart meatgeek-controller.service
   fi
   ensure_wifi_retries
-  log "installed; the controller is running and the pusher is not started yet"
+  ensure_wifi_watchdog "$watchdog_changed"
+  log "installed; the controller is running, the Wi-Fi watchdog is on, and the pusher is not started yet"
 }
 
 # --- start -------------------------------------------------------------------

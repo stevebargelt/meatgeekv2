@@ -13,6 +13,7 @@ export type ClaimDeviceRequest = components['schemas']['ClaimDeviceRequest'];
 export type Cook = components['schemas']['Cook'];
 export type Cut = components['schemas']['Cut'];
 export type Milestone = components['schemas']['Milestone'];
+export type Alarm = components['schemas']['Alarm'];
 export type CookStatus = components['schemas']['CookStatus'];
 export type StartCookRequest = components['schemas']['StartCookRequest'];
 export type CookListResponse = components['schemas']['CookListResponse'];

@@ -56,6 +56,20 @@ final class FakeNotifications: NotificationsPort {
         acknowledgeFailures.append((alert, message))
     }
 
+    private var alarmAcknowledgeHandler: (@MainActor (AlarmNotification) async -> Void)?
+
+    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void) { alarmAcknowledgeHandler = handler }
+
+    /// The User chooses Acknowledge on an Alarm's Notification (#296).
+    func chooseAlarmAcknowledge(_ alarm: AlarmNotification) async { await alarmAcknowledgeHandler?(alarm) }
+
+    /// What `alarmAcknowledgeFailed` was asked to show, in order.
+    private(set) var alarmAcknowledgeFailures: [(alarm: AlarmNotification, message: String)] = []
+
+    func alarmAcknowledgeFailed(_ alarm: AlarmNotification, message: String) async {
+        alarmAcknowledgeFailures.append((alarm, message))
+    }
+
     /// iOS hands the app a device token.
     func deliver(token: Data) { tokenHandler?(token) }
 
@@ -623,7 +637,7 @@ struct NotificationDeliveryTests {
         #expect(seen == ["work on main", "done on main"])
     }
 
-    @Test("a tap on the alert opens its cook; Acknowledge acknowledges its Milestone; anything else does nothing")
+    @Test("a tap on the alert opens its cook; Acknowledge acknowledges its Milestone or Alarm; anything else does nothing")
     func response() {
         let tap = UNNotificationDefaultActionIdentifier
         #expect(AlertResponse.tapAction == tap)
@@ -635,6 +649,12 @@ struct NotificationDeliveryTests {
                 == .acknowledge(MilestoneAlert(cookID: "c1", milestoneID: "m1"))
         )
         #expect(AlertResponse(action: AlertPayload.acknowledgeAction, userInfo: ["cookId": "c1"]) == nil)
+        #expect(
+            AlertResponse(action: AlertPayload.acknowledgeAlarmAction, userInfo: ["cookId": "c1", "alarmId": "a1"])
+                == .acknowledgeAlarm(AlarmNotification(cookID: "c1", alarmID: "a1"))
+        )
+        #expect(AlertResponse(action: AlertPayload.acknowledgeAlarmAction, userInfo: ["cookId": "c1", "milestoneId": "m1"]) == nil)
+        #expect(AlertResponse(action: AlertPayload.acknowledgeAction, userInfo: ["cookId": "c1", "alarmId": "a1"]) == nil)
         #expect(AlertResponse(action: UNNotificationDismissActionIdentifier, userInfo: ["cookId": "c1"]) == nil)
     }
 

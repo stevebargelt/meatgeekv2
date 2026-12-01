@@ -379,6 +379,139 @@ describe('cook detail: Cuts and Milestones', () => {
   });
 });
 
+describe('cook detail: Alarms (#296)', () => {
+  const RAISED_AT = '2026-11-20T18:00:00.000Z';
+  const ALARM_ID = `smokerOutOfRange:${RAISED_AT}`;
+  const ACKNOWLEDGED_AT = '2026-11-20T18:01:00.000Z';
+  const OPEN = {
+    id: ALARM_ID,
+    kind: 'smokerOutOfRange' as const,
+    raisedAt: RAISED_AT,
+    temperature: 300,
+  };
+  const ackPath = `/cooks/cook-1/alarms/${encodeURIComponent(ALARM_ID)}/acknowledge`;
+
+  /** fakeApi, with POST {ackPath} answering `ack`. */
+  function alarmApi(cook: Cook, ack: () => Response | Promise<Response>) {
+    const { requests, fetchMock } = fakeApi(cook);
+    const others = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (input: Request) => {
+      const recorded = { method: input.method, url: input.url, headers: input.headers, body: undefined };
+      if (input.method === 'POST' && apiPath(recorded) === ackPath) {
+        requests.push(recorded);
+        return ack();
+      }
+      return others!(input);
+    });
+    return { requests };
+  }
+
+  it('shows an open Alarm prominently, and acknowledges it with the button', async () => {
+    const { requests } = alarmApi({ ...COOK, alarms: [OPEN] }, () =>
+      jsonResponse(200, { ...COOK, alarms: [{ ...OPEN, acknowledgedAt: ACKNOWLEDGED_AT }] })
+    );
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    expect(alarm.textContent).toContain('Smoker out of Range');
+    expect(alarm.textContent).toContain('300 °F');
+    expect(alarm.textContent).toContain('target 225 °F');
+
+    await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert', { name: 'Alarm' }).textContent).toContain(
+        `Acknowledged ${formatDateTime(ACKNOWLEDGED_AT)}`
+      )
+    );
+    expect(requests.filter(r => apiPath(r) === ackPath)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+  });
+
+  it('shows the problem when acknowledging fails, and keeps the button', async () => {
+    alarmApi({ ...COOK, alarms: [OPEN] }, () =>
+      jsonResponse(409, { error: 'COOK_NOT_ACTIVE', message: 'not running', requestId: 'r' })
+    );
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
+
+    await waitFor(() => expect(alarm.textContent).toContain('not running'));
+    expect(within(alarm).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();
+  });
+
+  it('disables the button while acknowledging, and enables it again after a failure', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    alarmApi(
+      { ...COOK, alarms: [OPEN] },
+      () => new Promise<Response>(resolve => (answer = resolve))
+    );
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    const button = within(alarm).getByRole('button', { name: 'Acknowledge' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await userEvent.click(button);
+    await waitFor(() => expect(button.disabled).toBe(true));
+
+    answer(jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'try later', requestId: 'r' }));
+
+    await waitFor(() => expect(alarm.textContent).toContain('try later'));
+    expect(button.disabled).toBe(false);
+  });
+
+  it('clears an earlier problem when a later Acknowledge succeeds', async () => {
+    let fail = true;
+    alarmApi({ ...COOK, alarms: [OPEN] }, () =>
+      fail
+        ? jsonResponse(409, { error: 'COOK_NOT_ACTIVE', message: 'not running', requestId: 'r' })
+        : jsonResponse(200, { ...COOK, alarms: [{ ...OPEN, acknowledgedAt: ACKNOWLEDGED_AT }] })
+    );
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() => expect(alarm.textContent).toContain('not running'));
+
+    fail = false;
+    await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
+
+    await waitFor(() => expect(alarm.textContent).toContain('Acknowledged'));
+    expect(alarm.textContent).not.toContain('not running');
+  });
+
+  it('shows a network failure as the problem', async () => {
+    alarmApi({ ...COOK, alarms: [OPEN] }, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    await userEvent.click(within(alarm).getByRole('button', { name: 'Acknowledge' }));
+
+    await waitFor(() => expect(alarm.textContent).toContain('Failed to fetch'));
+  });
+
+  it('leaves the target out for a cook with no Smoker Target', async () => {
+    fakeApi({ ...COOK, smokerTarget: undefined, alarms: [OPEN] });
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    expect(alarm.querySelector('p')?.textContent).toBe(
+      `Smoker out of Range at 300 °F, since ${formatDateTime(RAISED_AT)}`
+    );
+  });
+
+  it('shows nothing for a cleared Alarm', async () => {
+    fakeApi({ ...COOK, alarms: [{ ...OPEN, clearedAt: '2026-11-20T18:05:00.000Z' }] });
+    renderPages('/cooks/cook-1');
+
+    expect(await screen.findByRole('heading', { name: 'Saturday brisket' })).toBeTruthy();
+    expect(screen.queryByRole('alert', { name: 'Alarm' })).toBeNull();
+  });
+});
+
 describe('cook detail: an answer for a cook the user has left', () => {
   const FIRST = makeCook({
     id: 'cook-1',

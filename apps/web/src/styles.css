@@ -210,6 +210,11 @@ select {
   margin: 0 0 0.5rem;
 }
 
+.notice.alarm {
+  border-left-width: 6px;
+  font-size: 1.1rem;
+}
+
 .cook-fields {
   display: grid;
   grid-template-columns: max-content 1fr;

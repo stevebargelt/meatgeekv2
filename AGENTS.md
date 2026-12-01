@@ -17,6 +17,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `apps/web-e2e` | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`) | Playwright; Jest for helpers |
 | `apps/ios` | Native iPhone client. Not an Nx project | Swift, Xcode 26, SwiftPM |
 | `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 10 |
+| `apps/case` | The Device's 3D-printed case, as code: parts placed from the HAT's board file, tests, STL and 3MF. Not an Nx project; `apps/case/check.sh`, `apps/case/build.sh` (need `uv`) | Python 3.13, CadQuery |
 | `apps/data-pusher` | Device service that sends readings to IoT Hub; `cmd/simdevice` is the dev device | Go, Make |
 | `apps/device-controller` | Raspberry Pi temperature controller | Go, Make |
 | `apps/infrastructure` | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures | Terraform ~1.9, bash, Node |
@@ -46,7 +47,8 @@ npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
   `web:typecheck`. The other projects have no `typecheck` target; their build and ts-jest catch type errors.
 - One test file: `npx nx test api --testFile=apps/api/src/functions/health/cosmos-health.spec.ts`.
 - Mutation testing (StrykerJS, `api` and `web`, not in CI): `npx nx run api:mutate` mutates the whole project. Add
-  `--mutate apps/api/src/<path>.ts:<start>-<end>` to mutate only those lines (60 lines of one file: about a minute).
+  `--mutate apps/api/src/<path>.ts:<start>-<end>` to mutate only those lines (60 lines of one file: about a minute);
+  several ranges go in that one flag, comma-separated (a second `--mutate` replaces the first).
   The whole-project run skips spec files, `*.testing.ts` fakes and `src/main.ts` (route registration); `--mutate`
   replaces that list, so pass only source files. It runs `nx test api`'s suite minus `apps/api/acceptance/`, and
   skips the tests that read source text (Stryker sets `STRYKER_MUTATOR_WORKER`). Reports and the incremental file

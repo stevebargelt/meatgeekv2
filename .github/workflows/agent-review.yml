@@ -80,7 +80,7 @@ jobs:
       BASE: ${{ github.event.pull_request.base.ref }}
       AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
       # Changes under these paths always wait for the owner.
-      HOLD_PATHS: '^\.github/workflows/|^apps/infrastructure/|(^|/)stryker\.|^tools/mutation/'
+      HOLD_PATHS: '^\.github/workflows/|^\.github/staged-workflows/|^apps/infrastructure/|(^|/)stryker\.|^tools/mutation/'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -185,8 +185,8 @@ jobs:
           settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
           claude_args: |
             --model claude-opus-5-5
-            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,Monitor,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched. ${{ steps.notes.outputs.text }}"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. That label moves it into .github/workflows/ and turns on auto-merge. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
@@ -212,11 +212,14 @@ jobs:
                Post nothing if there are no findings.
             3. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
                Commit following AGENTS.md's conventions and push. Reply to each inline comment with what you
-               changed, or why it needs no change. Never run `az`, `terraform apply` or `supabase`, and never deploy.
+               changed, or why it needs no change. Never run `az` itself, `terraform apply` or `supabase`, and never deploy.
             4. Sort the pull request body's sections, and fix them if the author misfiled anything:
                - "## 🙋 Owner: do this before merging", right after the Closes line at the top: only what merging
-                 needs first, such as a missing step, a secret, an edit to `.github/workflows/` the agent may not
-                 push, or a fix that needs the owner's account. Numbered steps, each saying exactly what to edit
+                 needs first, such as a missing step, a secret, or a fix that needs the owner's account. A workflow
+                 change is staged as the whole file under `.github/staged-workflows/`, never as a file the owner
+                 copies, and its step is exactly "Read the staged workflow in the diff, then add the
+                 `install-workflows` label." If the author asked the owner to move or paste a workflow by hand,
+                 stage it that way instead and take the staging out of any docs. Numbered steps, each saying exactly what to edit
                  or run and how to tell it worked; rewrite any step that is vague. Keep the steps one list with
                  no blank lines inside it, and a `##` heading after the section. If there are none, the section
                  is the single line "Nothing, merges itself when green." (An older body's "Left undone" section

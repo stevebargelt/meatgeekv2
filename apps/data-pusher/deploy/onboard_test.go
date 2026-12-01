@@ -404,7 +404,7 @@ func TestOnboardFreshPi(t *testing.T) {
 		}
 	}
 
-	// The bundle on the Pi: both binaries, the units, the rule, the script.
+	// The bundle on the Pi: both binaries, the units, the rule, the scripts.
 	entries, err := os.ReadDir(e.upload)
 	if err != nil {
 		t.Fatal(err)
@@ -413,10 +413,12 @@ func TestOnboardFreshPi(t *testing.T) {
 	for _, en := range entries {
 		names = append(names, en.Name())
 	}
-	if got := strings.Join(names, " "); got != "99-meatgeek.rules meatgeek-controller meatgeek-controller.service meatgeek-pusher meatgeek-pusher.service remote-install.sh" {
+	if got := strings.Join(names, " "); got != "99-meatgeek.rules meatgeek-controller meatgeek-controller.service meatgeek-pusher meatgeek-pusher.service "+
+		"meatgeek-wifi-watchdog.service meatgeek-wifi-watchdog.sh meatgeek-wifi-watchdog.timer remote-install.sh" {
 		t.Errorf("uploaded: %s", got)
 	}
-	for _, f := range []string{"remote-install.sh", "meatgeek-pusher.service", "99-meatgeek.rules"} {
+	for _, f := range []string{"remote-install.sh", "meatgeek-pusher.service", "99-meatgeek.rules",
+		"meatgeek-wifi-watchdog.sh", "meatgeek-wifi-watchdog.service", "meatgeek-wifi-watchdog.timer"} {
 		got, _ := os.ReadFile(filepath.Join(e.upload, f))
 		want, _ := os.ReadFile(f)
 		if !bytes.Equal(got, want) {

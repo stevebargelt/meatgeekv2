@@ -125,9 +125,9 @@ The command runs these steps in order:
    such as `fix: brew install go`, `fix: az login` or
    `fix: az extension add --name azure-iot`.
 2. **Build.** It builds `meatgeek-controller` and `meatgeek-pusher` on the
-   laptop for `linux/arm64` with `CGO_ENABLED=0`. It copies them, the two
-   systemd units, the udev rule and `remote-install.sh` to
-   `/tmp/meatgeek-onboard/` on the Pi.
+   laptop for `linux/arm64` with `CGO_ENABLED=0`. It copies them, the
+   systemd units, the udev rule, the Wi-Fi watchdog and `remote-install.sh`
+   to `/tmp/meatgeek-onboard/` on the Pi.
 3. **Install.** This is the first sudo prompt. It creates the `meatgeek`
    user and installs the binaries. It installs a udev rule that gives group
    `meatgeek` the SPI and I2C device nodes. It turns I2C on and installs the
@@ -135,7 +135,9 @@ The command runs these steps in order:
    controller. It sets every NetworkManager Wi-Fi connection to retry
    forever (`connection.autoconnect-retries 0`), so a short Wi-Fi drop never
    leaves the Device offline; a Pi without NetworkManager or without a Wi-Fi
-   connection is left alone, and the output says so.
+   connection is left alone, and the output says so. It installs and starts
+   the Wi-Fi watchdog, which resets a stuck Wi-Fi chip (see "Device offline
+   but its LCD shows temperatures" below).
 4. **Enrol.** It copies the certificate (never the key) back to the laptop and
    enrols it in DPS with `enrol-device.sh`.
 5. **Start.** This is the second sudo prompt. It writes the env file and
@@ -378,3 +380,31 @@ sudo -u meatgeek meatgeek-pusher claim-code --state-dir /var/lib/meatgeek-pusher
   Running the onboarding command again sets it on every Wi-Fi connection;
   a Pi onboarded after #531 has it already. data-pusher needs nothing: it
   reconnects on its own and replays its disk queue.
+
+  Retrying forever is not always enough: a Pi 4's Wi-Fi chip can stay stuck
+  after a rejection, so every retry fails until the chip is reset. On 1 Dec
+  2026 meatgeek-proto1 failed 155 attempts over 70 minutes, then connected at
+  once after a reboot (#554). Onboarding installs a Wi-Fi watchdog for this
+  (`meatgeek-wifi-watchdog.timer`, once a minute). While the default
+  gateway does not answer a ping it restarts NetworkManager after 3 minutes,
+  reloads the Wi-Fi driver (`brcmfmac`) after 6, and reboots after 15, at
+  most once an hour. Read what it did:
+
+  ```sh
+  journalctl -t wifi-watchdog --since '-1d' --no-pager
+  systemctl status meatgeek-wifi-watchdog.timer
+  ```
+
+  `offline: gateway … does not answer` starts an outage; `restarting
+  NetworkManager`, `reloading the Wi-Fi driver` and `rebooting` are its
+  steps; `online again: … after 7m 0s offline` ends it. The step before
+  `online again` is the last one the watchdog took, which may or may not be
+  what fixed it: the access point can come back on its own. A reboot starts
+  afresh (the outage lives in `/run`), so no `online again` follows
+  `rebooting`; `journalctl -b -1 -t wifi-watchdog` shows the boot before.
+  `not rebooting, the watchdog rebooted … ago` means
+  the Pi was rebooted by the watchdog within the hour; it reboots once that
+  hour has passed. A Pi that goes through every step and still stays offline
+  has a problem a reset does not fix: the access point, the password, or the
+  signal. The timer is missing on a Pi onboarded before #554; run the
+  onboarding command again to install it.

@@ -193,15 +193,16 @@ say "building the controller and the pusher for linux/arm64 ($version)"
 (cd "$REPO/apps/data-pusher" &&
   GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.Version=$version" \
     -o "$BUNDLE/meatgeek-pusher" ./cmd)
-for f in meatgeek-controller.service meatgeek-pusher.service 99-meatgeek.rules remote-install.sh; do
+SUPPORT_FILES=(meatgeek-controller.service meatgeek-pusher.service 99-meatgeek.rules remote-install.sh
+  meatgeek-wifi-watchdog.sh meatgeek-wifi-watchdog.service meatgeek-wifi-watchdog.timer)
+for f in "${SUPPORT_FILES[@]}"; do
   cp "$DIR/$f" "$BUNDLE/$f"
 done
 
 say "copying the bundle to $HOST:$REMOTE_DIR"
 remote "rm -rf $REMOTE_DIR && mkdir -m 0700 $REMOTE_DIR" </dev/null
 scp -q -o BatchMode=yes "$BUNDLE/meatgeek-controller" "$BUNDLE/meatgeek-pusher" \
-  "$BUNDLE/meatgeek-controller.service" "$BUNDLE/meatgeek-pusher.service" \
-  "$BUNDLE/99-meatgeek.rules" "$BUNDLE/remote-install.sh" "$HOST:$REMOTE_DIR/"
+  "${SUPPORT_FILES[@]/#/$BUNDLE/}" "$HOST:$REMOTE_DIR/"
 
 # --- install (sudo) --------------------------------------------------------------
 

@@ -13,7 +13,11 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import { CooksRepository, getCooksRepository } from '../../shared/cosmos/cooks-repository';
+import {
+  CooksRepository,
+  getCooksRepository,
+  type StoredCookDocument,
+} from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
@@ -91,29 +95,49 @@ export interface StopCookDeps {
   ) => Promise<void>;
 }
 
-/** #250: "Cook ended" to the cook's broadcast channel, then the channel is deleted. */
-async function endActivity(
+/** The seams {@link endStoppedCookActivity} reads the cook, its Device and APNs through. */
+export interface EndStoppedCookActivityDeps {
+  getStoredCook: (userId: string, cookId: string) => Promise<StoredCookDocument | undefined>;
+  getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
+  end: (
+    cook: StoredCookDocument,
+    unit: TemperatureUnit,
+    warn: (message: string) => void,
+    log?: (message: string) => void
+  ) => Promise<unknown>;
+}
+
+const defaultEndStoppedCookActivityDeps: EndStoppedCookActivityDeps = {
+  getStoredCook: (userId, cookId) => getCooksRepository().getStoredCook(userId, cookId),
+  getDeviceOwnership,
+  end: (cook, unit, warn, log) =>
+    endCookActivity(cook, { getChannels: getSharedApnsClient, now: () => new Date(), warn, log }, unit),
+};
+
+/**
+ * #250: "Cook ended" to the cook's broadcast channel, then the channel is
+ * deleted. The end is in the owned Device's unit; when the Device is not the
+ * caller's, or its lookup fails, it goes in °F.
+ */
+export async function endStoppedCookActivity(
   userId: string,
   cookId: string,
   warn: (message: string) => void,
-  log?: (message: string) => void
+  log?: (message: string) => void,
+  deps: EndStoppedCookActivityDeps = defaultEndStoppedCookActivityDeps
 ): Promise<void> {
-  const cook = await getCooksRepository().getStoredCook(userId, cookId);
+  const cook = await deps.getStoredCook(userId, cookId);
   if (cook) {
     let unit: TemperatureUnit = 'fahrenheit';
     try {
-      const ownership = await getDeviceOwnership(userId, cook.deviceId);
+      const ownership = await deps.getDeviceOwnership(userId, cook.deviceId);
       if (ownership.status === 'owned') {
         unit = ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
       }
     } catch {
       // The end still goes, in °F.
     }
-    await endCookActivity(
-      cook,
-      { getChannels: getSharedApnsClient, now: () => new Date(), warn, log },
-      unit
-    );
+    await deps.end(cook, unit, warn, log);
   }
 }
 
@@ -122,7 +146,7 @@ const defaultDeps: StopCookDeps = {
   getRepository: getCooksRepository,
   getDeviceOwnership,
   syncDeviceTwin,
-  endActivity,
+  endActivity: (userId, cookId, warn, log) => endStoppedCookActivity(userId, cookId, warn, log),
 };
 
 function jsonResponse(
@@ -180,7 +204,7 @@ export async function stopCookHandler(
 
   let spent = 0;
   let stopped: Cook | undefined;
-  let transitioned = false;
+  let transitioned: boolean;
   try {
     // HAR-26: the deviceId is only known from the stored cook. Point-read it in
     // the caller's partition first. A cook owned by a different principal lives

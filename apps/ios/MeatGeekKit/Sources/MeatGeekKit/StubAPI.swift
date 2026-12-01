@@ -32,6 +32,8 @@ public struct StubAPI: APIProtocol {
         = { _ in throw NotStubbed(operationID: "updateCookTargets") }
     public var acknowledgeMilestoneHandler: @Sendable (Operations.AcknowledgeMilestone.Input) async throws -> Operations.AcknowledgeMilestone.Output
         = { _ in throw NotStubbed(operationID: "acknowledgeMilestone") }
+    public var acknowledgeAlarmHandler: @Sendable (Operations.AcknowledgeAlarm.Input) async throws -> Operations.AcknowledgeAlarm.Output
+        = { _ in throw NotStubbed(operationID: "acknowledgeAlarm") }
     public var updateSmokerTargetHandler: @Sendable (Operations.UpdateSmokerTarget.Input) async throws -> Operations.UpdateSmokerTarget.Output
         = { _ in throw NotStubbed(operationID: "updateSmokerTarget") }
     public var updateSmokerRangeHandler: @Sendable (Operations.UpdateSmokerRange.Input) async throws -> Operations.UpdateSmokerRange.Output
@@ -105,6 +107,10 @@ extension StubAPI {
 
     public func acknowledgeMilestone(_ input: Operations.AcknowledgeMilestone.Input) async throws -> Operations.AcknowledgeMilestone.Output {
         try await acknowledgeMilestoneHandler(input)
+    }
+
+    public func acknowledgeAlarm(_ input: Operations.AcknowledgeAlarm.Input) async throws -> Operations.AcknowledgeAlarm.Output {
+        try await acknowledgeAlarmHandler(input)
     }
 
     public func updateSmokerTarget(_ input: Operations.UpdateSmokerTarget.Input) async throws -> Operations.UpdateSmokerTarget.Output {
