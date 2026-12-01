@@ -61,9 +61,6 @@ import {
  *      and the made-up token is removed if it is still there.
  */
 
-/** The made-up phone token, and step 7's poll pacing: ../lib/notification-steps. */
-export { MADE_UP_PHONE_TOKEN, MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL };
-
 /** Poll pacing for step 6, on the injected clock (../lib/clock). */
 export const MILESTONE_POLL: { readonly intervalMs: number; readonly capMs: number } = {
   intervalMs: 2_000,
@@ -261,7 +258,9 @@ export default defineProofs('milestone reached', () => {
           );
         }
         const applied =
-          isObject(twin) && isObject(twin['reported']) ? twin['reported']['activeCookId'] : undefined;
+          isObject(twin) && isObject(twin['reported'])
+            ? twin['reported']['activeCookId']
+            : undefined;
         if (applied !== id) {
           throw new ProofFailure(
             `the device applied cook ${show(applied)}, not ${id}: its readings are not tagged ` +
@@ -312,7 +311,9 @@ export default defineProofs('milestone reached', () => {
       name: 'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the Notification BadDeviceToken',
       async run(api: AcceptanceApi) {
         if (!phoneRegistered || reachedReadableAt === undefined) {
-          throw new Error('no phone was registered, or the Milestone was not reached, in an earlier proof');
+          throw new Error(
+            'no phone was registered, or the Milestone was not reached, in an earlier proof'
+          );
         }
         const deadline = clock().now() + TOKEN_GONE_POLL.capMs;
         for (;;) {
@@ -334,7 +335,7 @@ export default defineProofs('milestone reached', () => {
       },
     },
     {
-      name: "POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledges it and applies its Smoker Target: 200",
+      name: 'POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledges it and applies its Smoker Target: 200',
       async run(api: AcceptanceApi) {
         const { cookId: id, milestoneId: milestone } = startedCook();
         if (reached === undefined) {

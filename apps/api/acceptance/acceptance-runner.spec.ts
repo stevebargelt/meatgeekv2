@@ -83,12 +83,11 @@ import revokeGroup, { REVOKED_SEND_KILL_MS } from './proofs/device-revoke.proof'
 import twinGroup, { TWIN_POLL } from './proofs/device-twin.proof';
 import milestoneGroup, {
   CUT_FOOD_PORT,
-  MADE_UP_PHONE_TOKEN_ID,
   MILESTONE_POLL,
   MILESTONE_SMOKER_TARGET,
   MILESTONE_TEMPERATURE,
-  TOKEN_GONE_POLL,
 } from './proofs/milestone-reached.proof';
+import { MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL } from './lib/notification-steps';
 import smokerReadyGroup, {
   FIRST_SMOKER_TARGET,
   NEW_SMOKER_TARGET,
@@ -410,8 +409,13 @@ interface StubOptions {
   /** #370: PUT /cooks/{cookId}/smoker-target and smoker-range misbehave.
    *  `history-replaced`: a new Smoker Target replaces the history instead of
    *  joining it; `range-ignored`: the range answers 200 unchanged;
-   *  `still-ready`: a new Smoker Target leaves Smoker Ready as it was. */
-  readonly smokerEditFault?: 'history-replaced' | 'range-ignored' | 'still-ready';
+   *  `range-refused` / `target-refused`: that route answers 409
+   *  COOK_NOT_ACTIVE on an active cook. */
+  readonly smokerEditFault?:
+    | 'history-replaced'
+    | 'range-ignored'
+    | 'range-refused'
+    | 'target-refused';
   /** HAR-77: answer this route without the X-Request-ID header. */
   readonly omitRequestIdOn?: StubRoute;
   /** HAR-77: rewrite the body of this route's 2xx answer. */
@@ -515,7 +519,7 @@ function setStubSmokerTarget(
   const entry = { temperature, setAt: at };
   cook.smokerTargets = fault === 'history-replaced' ? [entry] : [...cook.smokerTargets, entry];
   cook.smokerTarget = temperature;
-  if (fault !== 'still-ready') cook.smokerReady = { state: 'pending' };
+  cook.smokerReady = { state: 'pending' };
 }
 
 /** #362: a Cut as the Cook schema returns it. */
@@ -1486,8 +1490,11 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       // (update-cook-smoker.ts). Not StubRoutes: only the smoker-ready group
       // sends them. Checks in the handler's order: 400 on the body (one
       // field, above 0, at most 1000 or 200), 404 for a cook the caller does
-      // not hold, 409 COOK_NOT_ACTIVE; a value already set changes nothing.
-      const smokerMatch = /^\/api\/cooks\/([^/]+)\/(smoker-target|smoker-range)$/.exec(url.pathname);
+      // not hold, 409 COOK_NOT_ACTIVE, 403 DEVICE_NOT_OWNED when the caller
+      // no longer owns the cook's device; a value already set changes nothing.
+      const smokerMatch = /^\/api\/cooks\/([^/]+)\/(smoker-target|smoker-range)$/.exec(
+        url.pathname
+      );
       if (request.method === 'PUT' && smokerMatch) {
         const reply = (status: number, body: unknown) => {
           response.writeHead(status, {
@@ -1520,8 +1527,16 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           reply(404, errorBody('NOT_FOUND'));
           return;
         }
-        if (cook.status !== 'active') {
+        if (
+          cook.status !== 'active' ||
+          options.smokerEditFault ===
+            `${smokerMatch[2] === 'smoker-target' ? 'target' : 'range'}-refused`
+        ) {
           reply(409, errorBody('COOK_NOT_ACTIVE'));
+          return;
+        }
+        if (devices.get(cook.deviceId)?.userId !== STUB_OWNER_USER) {
+          reply(403, errorBody('DEVICE_NOT_OWNED'));
           return;
         }
         if (field === 'smokerTarget') {
@@ -2018,7 +2033,12 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           smokerTargets:
             body.smokerTarget === undefined
               ? []
-              : [{ temperature: body.smokerTarget, setAt: new Date(fakeClock.now()).toISOString() }],
+              : [
+                  {
+                    temperature: body.smokerTarget,
+                    setAt: new Date(fakeClock.now()).toISOString(),
+                  },
+                ],
           smokerRange: STUB_DEFAULT_SMOKER_RANGE,
           smokerReady: { state: 'pending' },
           // #362: the server sets each Milestone's state.
@@ -4941,10 +4961,12 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   };
   const smokerEdits = () =>
     stub!.requests
-      .filter(r => r.method === 'PUT' && /^\/api\/cooks\/[^/]+\/smoker-(target|range)$/.test(r.path))
+      .filter(
+        r => r.method === 'PUT' && /^\/api\/cooks\/[^/]+\/smoker-(target|range)$/.test(r.path)
+      )
       .map(r => r.path.replace(/^\/api\/cooks\/[^/]+\//, ''));
 
-  it('the readings sit outside the first Smoker Target\'s range and inside the new one\'s', () => {
+  it("the readings sit outside the first Smoker Target's range and inside the new one's", () => {
     expect(Math.abs(NEW_SMOKER_TARGET - FIRST_SMOKER_TARGET)).toBeGreaterThan(SMOKER_RANGE);
     // The stub's default range would take them in: the proof must set its own.
     expect(Math.abs(NEW_SMOKER_TARGET - FIRST_SMOKER_TARGET)).toBeLessThanOrEqual(
@@ -5023,7 +5045,7 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   it('(b) fails when the new Smoker Target replaces the history instead of joining it', async () => {
     const result = await runSmokerReady({ smokerEditFault: 'history-replaced' });
 
-    expectFailedAt(result, 5, "the cook's smokerTargets are [{\"temperature\":300");
+    expectFailedAt(result, 5, 'the cook\'s smokerTargets are [{"temperature":300');
     expect(stub!.twinRuns).toEqual([]);
   });
 
@@ -5037,6 +5059,20 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
     );
     expect(smokerEdits()).toEqual(['smoker-range']);
   });
+
+  it.each([
+    ['range-refused', 4, ['smoker-range']],
+    ['target-refused', 5, ['smoker-range', 'smoker-target']],
+  ] as const)(
+    '(b) fails on the status when %s, and still stops the cook',
+    async (fault, step, edits) => {
+      const result = await runSmokerReady({ smokerEditFault: fault });
+
+      expectFailedAt(result, step, 'expected 200, got 409 (COOK_NOT_ACTIVE)');
+      expect(smokerEdits()).toEqual(edits);
+      expect(stub!.twinRuns).toEqual([]);
+    }
+  );
 
   it('(c) fails with the exit code when simdevice exits 1, and still stops the cook', async () => {
     const result = await runSmokerReady({}, 'exit1');
@@ -5064,12 +5100,12 @@ describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-ra
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const startCook = async (smokerTarget?: number) => {
+  const startCook = async (smokerTarget?: number, deviceId = SIM_DEVICE) => {
     const id = randomUUID();
     const response = await fetch(`${stub!.baseUrl}/cooks`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, name: 'stub check', deviceId: 'any-device', smokerTarget }),
+      body: JSON.stringify({ id, name: 'stub check', deviceId, smokerTarget }),
     });
     expect(response.status).toBe(201);
     return id;
@@ -5091,18 +5127,22 @@ describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-ra
       ['smoker-range', { smokerRange: '25' }],
     ] as const) {
       const response = await put(`/cooks/${id}/${route}`, body);
-      expect([route, response.status, ((await response.json()) as { error: string }).error]).toEqual([
+      expect([
         route,
-        400,
-        'VALIDATION_ERROR',
-      ]);
+        response.status,
+        ((await response.json()) as { error: string }).error,
+      ]).toEqual([route, 400, 'VALIDATION_ERROR']);
     }
   });
 
   it("answers 404 for another caller's or an unknown cook, and 409 for a stopped one", async () => {
     const id = await startCook(225);
-    expect((await put(`/cooks/${id}/smoker-target`, { smokerTarget: 300 }, PEER_TOKEN)).status).toBe(404);
-    expect((await put(`/cooks/${randomUUID()}/smoker-range`, { smokerRange: 30 })).status).toBe(404);
+    expect(
+      (await put(`/cooks/${id}/smoker-target`, { smokerTarget: 300 }, PEER_TOKEN)).status
+    ).toBe(404);
+    expect((await put(`/cooks/${randomUUID()}/smoker-range`, { smokerRange: 30 })).status).toBe(
+      404
+    );
     await fetch(`${stub!.baseUrl}/cooks/${id}/stop`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TOKEN}` },
@@ -5112,13 +5152,39 @@ describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-ra
     expect(((await stopped.json()) as { error: string }).error).toBe('COOK_NOT_ACTIVE');
   });
 
+  it("answers 403 DEVICE_NOT_OWNED and changes nothing when the caller no longer owns the cook's device", async () => {
+    // update-cook-smoker.ts checks ownership after the 409: a cook on a device
+    // the owner does not hold (allowAnyDevice let it start) stands in for one
+    // whose device was released.
+    const id = await startCook(225, 'not-the-owners-device');
+    for (const [route, body] of [
+      ['smoker-target', { smokerTarget: 300 }],
+      ['smoker-range', { smokerRange: 30 }],
+    ] as const) {
+      const response = await put(`/cooks/${id}/${route}`, body);
+      expect([
+        route,
+        response.status,
+        ((await response.json()) as { error: string }).error,
+      ]).toEqual([route, 403, 'DEVICE_NOT_OWNED']);
+    }
+    const cook = (await (
+      await fetch(`${stub!.baseUrl}/cooks/${id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).json()) as { smokerTarget: number; smokerRange: number };
+    expect([cook.smokerTarget, cook.smokerRange]).toEqual([225, STUB_DEFAULT_SMOKER_RANGE]);
+  });
+
   it('a new Smoker Target joins the history and makes Smoker Ready pending; the value already set and a new range change neither', async () => {
     const id = await startCook(225);
-    const same = (await (await put(`/cooks/${id}/smoker-target`, { smokerTarget: 225 })).json()) as {
+    const same = (await (
+      await put(`/cooks/${id}/smoker-target`, { smokerTarget: 225 })
+    ).json()) as {
       smokerTargets: Array<{ temperature: number }>;
     };
     expect(same.smokerTargets.map(t => t.temperature)).toEqual([225]);
-    const changed = (await (await put(`/cooks/${id}/smoker-target`, { smokerTarget: 300 })).json()) as {
+    const changed = (await (
+      await put(`/cooks/${id}/smoker-target`, { smokerTarget: 300 })
+    ).json()) as {
       smokerTarget: number;
       smokerTargets: Array<{ temperature: number }>;
       smokerReady: { state: string };
