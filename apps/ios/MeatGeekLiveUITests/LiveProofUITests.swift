@@ -310,7 +310,9 @@ final class Proof {
         // #461: the notification prompt can come up before the cook screen
         // shows, and hides it from these checks: answered as it comes.
         let outcome = try Live.firstOf("start", bound: LiveBound.app, [
-            ("the cook screen", { self.status.exists }),
+            // The live badge sits at the top of the cook screen; the status row is
+            // below the chart and not built until scrolled to (#469).
+            ("the cook screen", { self.status.exists || self.app.staticTexts[ID.liveBadge].exists }),
             ("refused", { problem.exists }),
         ], clearing: answerAlertOver)
         if outcome == "refused" {
@@ -404,7 +406,9 @@ final class Proof {
     /// answered one, it looks no more (the prompt comes once; the monitor
     /// answers anything later, at the next tap).
     private func answerAlertOver() throws {
-        guard !promptAnswered, let alert = systemAlert else { return }
+        // Each time one is up: an Allow tap that did not take leaves the prompt
+        // over the cook screen, hiding it from every check after it.
+        guard let alert = systemAlert else { return }
         logAlert(alert)
         guard answer(alert) else {
             throw LiveFailure("a system alert with no Allow button is over the app: \"\(alert.label)\"")
