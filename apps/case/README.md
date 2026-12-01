@@ -5,11 +5,24 @@ is issue #534. The case reads the jack, button and mounting-hole positions from 
 board file, so a board change moves the openings with it, and its tests fail when an opening misses
 its part.
 
-So far it has one part: the **back-wall test piece** (#535). It is the base's back wall across the
-case's full width, up to the split height (the jacks' axis, 19.6 mm above the Pi 4). It stands on a
-short floor strip with the bosses and countersunk M2.5 holes for H3 and H4. The Pi 4 and HAT stack
-screws onto it the way it will onto the base, and one look shows whether the five jacks and the
-USB-C port line up. It is 96 × 15 × 28 mm, a short print.
+So far it has the two test-fit pieces and the button cap:
+
+- The **back-wall test piece** (#535): the base's back wall across the case's full width, up to the
+  split height (the jacks' axis, 19.6 mm above the Pi 4). It stands on a short floor strip with the
+  bosses and countersunk M2.5 holes for H3 and H4. The Pi 4 and HAT stack screws onto it the way it
+  will onto the base, and one look shows whether the five jacks and the USB-C port line up. It is
+  96 × 15 × 28 mm, a short print.
+- The **button-wall test piece** (#536): the base's left wall, the microSD and button end, up to the
+  split height, on a floor strip with the bosses and countersunk M2.5 holes for H1 and H3. Its outer
+  face lines up with the back wall's end. Inside, it stands in to 0.65 mm from the boards' edge, so
+  the button cap's flange rests on it; a pocket keeps the microSD card clear and leaves 2.4 mm of wall
+  in front of it. It is 16 × 64 × 28 mm.
+- The **button cap** (#536): a Ø3.8 mm shaft in the wall's Ø4.2 mm hole on SW1's plunger axis (y 20.0,
+  4.05 mm above the HAT's top), and a Ø6.4 × 1 mm flange inside the wall. At rest the flange lies on
+  the wall's inner face, the cap's outer face 1 mm below the wall's outer surface and its inner face
+  0.5 mm clear of the plunger's tip. A 1 mm press drives the plunger 0.5 mm: past the PTS645's
+  worst-case travel of 0.45 mm (0.25 +0.2/−0.1 mm), and still short of the switch body. It prints
+  flange down.
 
 Like `apps/hat`, this is not an Nx project.
 
@@ -28,8 +41,9 @@ bash apps/case/build.sh   # the print files
 `build.sh` writes one STL and one 3MF per part into `apps/case/build/`, laid flat on the bed in its
 print orientation:
 
-- `back-wall-test-piece.stl`
-- `back-wall-test-piece.3mf`
+- `back-wall-test-piece.stl`, `back-wall-test-piece.3mf`
+- `button-wall-test-piece.stl`, `button-wall-test-piece.3mf`
+- `button-cap.stl`, `button-cap.3mf`
 
 `build/` is git-ignored: print files are never committed.
 
@@ -61,10 +75,10 @@ For every part, on a Prusa MK3S+. The tests check that each part fits its 250 ×
 | Material | Red PETG |
 | Layer height | 0.2 mm |
 | Walls | 2.4 mm: six 0.4 mm perimeters |
-| Orientation | As exported: the flat face on the bed. For the test piece, the floor strip down |
+| Orientation | As exported: the flat face on the bed. For the test pieces, the floor strip down; for the button cap, its flange |
 | Supports | None |
 
-## Check the test piece on the soldered HAT
+## Check the back-wall test piece on the soldered HAT
 
 Once the HAT is soldered (#389):
 
@@ -80,6 +94,38 @@ Once the HAT is soldered (#389):
 Write down any jack or port that misses, by how much and which way, and correct the number in
 `case/parts.py` (or the board file, if the HAT moved).
 
+## Fit the button cap
+
+The cap goes in from inside, before the stack, and the stack keeps it in:
+
+1. Hold the button-wall test piece with its inside face up. Drop the cap's shaft into the round hole
+   in the wall, flange last, until the flange lies flat on the wall's inner face. It goes in only
+   this way: the flange is wider than the hole.
+2. The cap slides freely in the hole, and from outside its face sits about 1 mm below the wall.
+3. Screw the stack on (below) without letting the cap fall back out of the hole; the flange keeps it
+   from going out through the wall.
+
+## Check the button-wall test piece on the soldered HAT
+
+Once the HAT is soldered (#389):
+
+1. Fit the cap, then screw the Pi 4 to the test piece: two M2.5 countersunk screws up through the H1
+   and H3 holes from underneath, into the 11 mm standoffs. Screw the HAT onto the standoffs, SW1
+   toward the wall.
+2. The Pi 4 sits flat on both bosses, and nothing under it touches the floor.
+3. The microSD card, in its slot, clears the pocket in the wall's inside face, and the card can be
+   pulled out and pushed back with the stack screwed down.
+4. Seen through the hole, the cap is centred on SW1's plunger.
+5. Press the cap with a fingertip: SW1 clicks. With the Pi 4 running, `pinctrl get 5` ends in `lo`
+   while it's pressed and `hi` when it's let go (GPIO5, active low, the Pi's internal pull-up).
+6. Let go: the cap rests without pressing SW1. Draw a fingertip or a cloth along the wall's outside
+   over the hole: SW1 doesn't click.
+7. Turn the piece over, the hole facing down, and shake it gently: the cap stays in.
+
+If SW1 doesn't click before the fingertip stops, or clicks at rest, write down which, and change
+`BUTTON_REST_GAP` in `case/design.py`, or `BUTTON_TRAVEL_MAX` in `case/parts.py` if the switch's travel
+is not the 0.45 mm worst case assumed.
+
 ## Layout
 
 | Path | What it is |
@@ -88,6 +134,7 @@ Write down any jack or port that misses, by how much and which way, and correct 
 | `case/parts.py` | Every number the board file doesn't hold, each with its source (a datasheet, a standard, or #534 where it names none): the jack nose, the button plunger, the Pi 4's ports and the stack heights. Numbers no official source gives are named `*_ESTIMATE` |
 | `case/design.py` | The case's own defaults: 2.4 mm walls, 0.3 mm clearance, 0.6 mm lettering, 45° overhangs, the print bed |
 | `case/backwall.py` | The back-wall test piece, built in its assembled position |
+| `case/buttonwall.py` | The button-wall test piece and the button cap, built in their assembled positions |
 | `case/build.py` | Lays each part on the bed and writes its STL and 3MF |
 | `case/stl.py` | Reads an STL and finds its open edges, for the watertight test |
 | `tests/` | `unittest`, against the board file as committed, like the HAT's board tests |
@@ -121,4 +168,7 @@ The official Pi 4 drawing doesn't give these; the test piece is where they get c
 
 - the Pi 4's PCB thickness (1.5 mm) and its tallest underside part (3.0 mm), which set the boss height;
 - the micro-HDMI receptacles' height (3.5 mm), and the audio jack nose's diameter (6.0 mm) and axis
-  height (3.0 mm), which size the inside pockets.
+  height (3.0 mm), which size the inside pockets;
+- the microSD card's place along the Pi 4's left edge (centred at y 28.0), which places its pocket;
+- SW1's travel: the PTS645 series' 0.25 +0.2/−0.1 mm, taken at its 0.45 mm worst case. The
+  VL31-2's own drawing wasn't checked; the button-wall test piece is where a press shows it.

@@ -20,7 +20,7 @@ from case import design as d  # noqa: E402
 from case import parts as p  # noqa: E402
 from case.backwall import back_wall_test_piece, covered_ports, layout  # noqa: E402
 from case.board import read_board  # noqa: E402
-from case.build import PARTS, export, on_the_bed  # noqa: E402
+from case.build import PARTS, TURN_ABOUT_Y, export, on_the_bed  # noqa: E402
 from case.stl import open_edges, triangles  # noqa: E402
 
 EPS = 0.02  # probes stand this far inside the limit they test
@@ -184,7 +184,7 @@ class PrintTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for name, build in PARTS.items():
                 with self.subTest(part=name):
-                    part = on_the_bed(build()).val()
+                    part = on_the_bed(build(), TURN_ABOUT_Y.get(name, 0.0)).val()
                     bb = part.BoundingBox()
                     for size, bed in zip((bb.xlen, bb.ylen, bb.zlen), d.PRINT_BED, strict=True):
                         self.assertLessEqual(size, bed)
@@ -192,7 +192,7 @@ class PrintTest(unittest.TestCase):
                     # A flat face on the bed: a downward plane at z = 0 covering most of the footprint.
                     down = [f for f in part.Faces() if f.geomType() == "PLANE"
                             and f.normalAt().z < -0.999 and abs(f.Center().z) < 1e-6]
-                    self.assertGreater(sum(f.Area() for f in down), 100.0, "no flat face on the bed")
+                    self.assertGreater(sum(f.Area() for f in down), 0.5 * bb.xlen * bb.ylen, "no flat face on the bed")
 
                     stl, threemf = export(name, build(), Path(tmp))
                     tris = triangles(stl)

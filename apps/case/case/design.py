@@ -16,4 +16,13 @@ BOSS_DIAMETER = 6.0  # the Pi 4's 6 mm keep-out pad around each M2.5 hole
 # off its drawn position still clears; the rest of the wall stays shut.
 POCKET_MIN_DEPTH = 1.0
 
-PRINT_BED = (250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z
+# The captive button cap (#536), on SW1's plunger axis in the left wall.
+BUTTON_HOLE_DIAMETER = 4.2  # leaves 0.85 mm of wall above the hole, under the split
+BUTTON_SLIDE = 0.2  # radial gap between the cap's shaft and its hole
+BUTTON_FLANGE_DIAMETER = 6.4  # 1.1 mm of shoulder all round the hole; clears the HAT's top
+BUTTON_FLANGE_THICKNESS = 1.0
+BUTTON_REST_GAP = 0.5  # at rest, from the cap to the plunger's tip
+BUTTON_CAP_RECESS = 1.0  # the cap's outer face below the wall's outer surface: no press by brushing past
+MICRO_SD_POCKET_MARGIN = 2.0  # each side of the card along the edge, for the card's estimated place
+
+PRINT_BED =(250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z

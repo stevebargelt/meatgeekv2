@@ -52,7 +52,7 @@ def layout(board: HatBoard) -> BackWall:
     )
 
 
-def _box(x0, y0, z0, x1, y1, z1) -> cq.Workplane:
+def box(x0, y0, z0, x1, y1, z1) -> cq.Workplane:
     return cq.Workplane("XY").box(x1 - x0, y1 - y0, z1 - z0, centered=False).translate((x0, y0, z0))
 
 
@@ -100,21 +100,28 @@ def _screw_hole(x, y, z_bottom, z_top) -> cq.Workplane:
     return cq.Workplane(shaft).union(cq.Workplane(cone))
 
 
-def back_wall_test_piece(board: HatBoard | None = None) -> cq.Workplane:
-    board = board or read_board()
-    w = layout(board)
-
-    wall = _box(w.x0, w.inner_y, w.floor_bottom_z, w.x1, w.outer_y, w.split_z)
-    floor = _box(w.x0, w.strip_y0, w.floor_bottom_z, w.x1, w.outer_y, w.floor_top_z)
-    piece = wall.union(floor)
-    for ref in ("H3", "H4"):
+def with_bosses(piece: cq.Workplane, board: HatBoard, w: BackWall, refs) -> cq.Workplane:
+    """The piece with a boss up to the Pi 4's underside at each of the board's holes `refs`, each
+    with a countersunk M2.5 hole for a screw from below."""
+    for ref in refs:
         x, y = board.holes[ref]
         boss = cq.Workplane(cq.Solid.makeCylinder(d.BOSS_DIAMETER / 2, p.PI_UNDERSIDE_Z - w.floor_top_z,
                                                   cq.Vector(x, y, w.floor_top_z)))
         piece = piece.union(boss)
-    for ref in ("H3", "H4"):
+    for ref in refs:
         x, y = board.holes[ref]
         piece = piece.cut(_screw_hole(x, y, w.floor_bottom_z, p.PI_UNDERSIDE_Z))
+    return piece
+
+
+def back_wall_test_piece(board: HatBoard | None = None) -> cq.Workplane:
+    board = board or read_board()
+    w = layout(board)
+
+    wall = box(w.x0, w.inner_y, w.floor_bottom_z, w.x1, w.outer_y, w.split_z)
+    floor = box(w.x0, w.strip_y0, w.floor_bottom_z, w.x1, w.outer_y, w.floor_top_z)
+    piece = wall.union(floor)
+    piece = with_bosses(piece, board, w, ("H3", "H4"))
 
     # Jack holes: the lower halves of circles on each nose's axis. The wall stops at the axis, so the
     # cylinder's upper half cuts nothing; the lid carries the other half.
@@ -122,9 +129,9 @@ def back_wall_test_piece(board: HatBoard | None = None) -> cq.Workplane:
         piece = piece.cut(_y_cylinder(jack.axis_x, w.split_z, jack_hole_radius(), w.inner_y - 1, w.outer_y + 1))
 
     x0, z0, x1, z1 = usb_c_opening()
-    piece = piece.cut(_box(x0, w.inner_y - 1, z0, x1, w.outer_y + 1, z1))
+    piece = piece.cut(box(x0, w.inner_y - 1, z0, x1, w.outer_y + 1, z1))
 
     for _name, x0, z0, x1, z1, reach_y in covered_ports():
         c = d.CLEARANCE
-        piece = piece.cut(_box(x0 - c, w.inner_y - 1, z0 - c, x1 + c, pocket_depth_y(w, reach_y), z1 + c))
+        piece = piece.cut(box(x0 - c, w.inner_y - 1, z0 - c, x1 + c, pocket_depth_y(w, reach_y), z1 + c))
     return piece
