@@ -176,6 +176,16 @@ describe('PUT /cooks/{cookId}/smoker-target (#369)', () => {
     expect(cookOf(response).smokerReady).toEqual({ state: 'pending' });
   });
 
+  it('accepts the maximum Smoker Target, 1000', async () => {
+    const h = new Harness();
+    h.seed();
+
+    const response = await h.target({ smokerTarget: 1000 });
+
+    expect(response.status).toBe(200);
+    expect(cookOf(response).smokerTarget).toBe(1000);
+  });
+
   it('charges the reads and the write', async () => {
     const h = new Harness();
     h.seed();
@@ -232,6 +242,18 @@ describe('PUT /cooks/{cookId}/smoker-range (#369)', () => {
 
     expect(response.status).toBe(200);
     expect(h.stored()).toEqual(before);
+    // Reads only: no write was charged.
+    expect(charge(response)).toBe(String(COOKS_READ_CHARGE * 2 + OWNERSHIP_CHARGE));
+  });
+
+  it('accepts the maximum Smoker Range, 200', async () => {
+    const h = new Harness();
+    h.seed();
+
+    const response = await h.range({ smokerRange: 200 });
+
+    expect(response.status).toBe(200);
+    expect(h.stored()['smokerRange']).toBe(200);
   });
 
   it('on a cook stored before #368, stores its history and range with the change', async () => {
