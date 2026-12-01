@@ -1,0 +1,13 @@
+# Throwaway: tests the install-workflows label. This pull request is closed unmerged.
+name: Install label test
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "installed by the install-workflows label"
