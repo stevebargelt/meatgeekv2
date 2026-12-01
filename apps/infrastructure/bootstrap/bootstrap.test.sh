@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-#
-# Security/behaviour tests for the MeatGeek V2 bootstrap (Step 6, infosec).
-# Pure bash — no Azure required. Sources bootstrap.sh (main is guarded, so it
-# does NOT execute) and asserts the V1-safety guard + the hard-safety
-# invariants of both scripts. Run: bash bootstrap.test.sh
+# Security and behaviour tests for bootstrap.sh. Pure bash, no Azure: sources
+# bootstrap.sh (main is guarded, so it does not run) and asserts the V1-safety
+# guard and the safety invariants. Run: bash bootstrap.test.sh
 set -uo pipefail
 
-# HAR-121: a text check that reads ALL of its input. `producer | grep -q X`
-# under pipefail fails at random: grep -q exits at its first match, a producer
-# still writing gets SIGPIPE, and the pipeline returns 141 (no match). It did,
-# 1 copy in 8, under test-repeat's load pass. `matches` takes grep's arguments,
-# reads to the end, discards the output and returns grep's status.
+# A text check that reads all of its input. Under pipefail, `producer | grep -q X`
+# fails at random: grep -q exits at its first match, the producer gets SIGPIPE,
+# and the pipeline returns 141. `matches` takes grep's arguments, reads to the
+# end and returns grep's status.
 matches() { grep "$@" >/dev/null; }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,18 +53,10 @@ if grep -Eq 'terraform[[:space:]]+apply' "$BOOT" "$SETUP"; then
   bad "scripts must never invoke 'terraform apply'"
 else ok "no 'terraform apply' in bootstrap.sh or terraform-setup.sh"; fi
 
-# --- Least-privilege: which identity may hold which write role (MG-23) -------
-# REVISED for MG-23. The old assertion here was "no Contributor/Owner grant
-# ANYWHERE in bootstrap.sh". That became false the moment the dev INFRA-APPLY
-# identity landed — it legitimately needs Contributor to apply Terraform. Simply
-# deleting the assertion would have thrown away the invariant; instead it is
-# re-stated with the qualifiers that actually matter: WHICH identity, and at
-# WHICH scope.
-#
-# Owner and User Access Administrator remain forbidden EVERYWHERE — neither is
-# ever the least-privilege answer here, and User Access Administrator in
-# particular is the unconditioned superset of the conditioned RBAC-admin grant
-# below, so accepting it would silently discard the entire ABAC condition.
+# --- Least privilege: which identity may hold which write role --------------
+# Only the dev infra-apply identity may hold Contributor, and only at its RG.
+# Owner and User Access Administrator stay forbidden everywhere: UAA is the
+# unconditioned superset of the conditioned RBAC-admin grant.
 if grep -Eq '"(Owner|User Access Administrator)"' "$BOOT"; then
   bad "no identity may be granted Owner or User Access Administrator (found a literal role grant)"
 else ok "no Owner / User Access Administrator grant anywhere in bootstrap.sh"; fi
@@ -98,13 +87,11 @@ if [ "$(printf '%s' "$sub_scoped_grants" | grep -c 'CI_PLAN_ROLE' || true)" -eq 
 else bad "the only subscription-scoped grant may be the plan identity's \$CI_PLAN_ROLE; found: ${sub_scoped_grants}"; fi
 
 # ===========================================================================
-# MG-23 round 5: the RECOVERY-APPROVAL environment is EXPLICIT, not auto-created
+# The recovery-approval environment is created explicitly, not auto-created
 # ===========================================================================
-# GitHub auto-creates an environment the first time a workflow references a name
-# that does not exist, and an auto-created environment has NO protection rules.
-# The recovery path's human-approval gate would then be a NO-OP that still reads
-# like a gate in the workflow file. Bootstrap must create it explicitly WITH a
-# required reviewer and VERIFY that protection.
+# An auto-created environment has no protection rules, so the recovery approval
+# would be a no-op that still reads like a gate. Bootstrap must create it with a
+# required reviewer and verify that protection.
 [ "${RECOVERY_APPROVAL_ENVIRONMENT:-}" = "development-infra-apply-recovery" ] \
   && ok "the recovery-approval environment is named explicitly in bootstrap" \
   || bad "RECOVERY_APPROVAL_ENVIRONMENT must be development-infra-apply-recovery (got '${RECOVERY_APPROVAL_ENVIRONMENT:-}')"
@@ -116,19 +103,16 @@ case " $GITHUB_ENVIRONMENTS " in
   *) ok "the recovery-approval environment is verified, not federated (no OIDC trust)";;
 esac
 # ===========================================================================
-# D1/D2: the APPLY identity's EXACT grants and EXACTLY ONE federated credential
+# D1/D2: the apply identity's exact grants and exactly one federated credential
 # ===========================================================================
-# This is the identity that reaches Contributor on the dev resource group, so
-# "what exactly does it hold" must be an assertion, not a comment. Both checks
-# below are EXACT-SET checks: a contains-check would not notice a FOURTH grant
-# or a SECOND federated credential quietly added later, which is precisely how
-# a least-privilege identity stops being one.
+# Exact-set checks: a contains-check would miss a fourth grant or a second
+# credential added later.
 apply_fn="$(awk '/^bootstrap_infra_apply_identity\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT" \
   | grep -v '^[[:space:]]*#')"
 
-# D1: exactly three role grants — Contributor @ RG, RBAC-Admin @ RG (CONDITIONED),
-#     Storage Blob Data Contributor @ the tfstate-dev CONTAINER. Nothing else,
-#     and in particular nothing at subscription scope and nothing touching Graph.
+# D1: exactly three grants: Contributor @ RG, RBAC Administrator @ RG
+# (conditioned), Storage Blob Data Contributor @ the tfstate-dev container.
+# Nothing at subscription scope, nothing touching Graph.
 apply_grants="$(printf '%s\n' "$apply_fn" \
   | grep -E '^[[:space:]]*ensure_(conditioned_)?role_assignment[[:space:]]' \
   | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*\\$//')"
@@ -151,24 +135,19 @@ if printf '%s\n' "$apply_grants" | matches '"/subscriptions/\${sub_id}"'; then
   bad "D1: the apply identity must hold NO subscription-scoped grant (F18 closed escalation path)"
 else ok "D1: the apply identity holds no subscription-scoped grant (F18)"; fi
 
-# D2: EXACTLY ONE federated credential, to the apply environment, then pruned.
-# The recovery environment is deliberately NOT federated — infra-apply-dev.yml's
-# recovery_approval job binds it for its protection rules and performs no Azure
-# login, so "federated only to the apply (+recovery) environment(s)" must NOT be
-# misread as requiring a second credential. Do not "fix" this by adding one.
+# D2: exactly one federated credential, to the apply environment, then pruned.
+# The recovery environment is not federated: its job performs no Azure login.
 apply_creds="$(printf '%s\n' "$apply_fn" | grep -c 'ensure_federated_credential' || true)"
 if [ "$apply_creds" -eq 1 ]; then
   ok "D2: the apply identity creates EXACTLY ONE federated credential"
 else bad "D2: the apply identity must create exactly one federated credential (found ${apply_creds})"; fi
-# The subject is built from a local `env` that is bound to INFRA_APPLY_ENVIRONMENT,
-# so assert BOTH halves — the binding and the subject shape. Asserting only the
-# subject string would pass if `env` were rebound to something else.
+# Assert both the `env` binding and the subject shape: the subject alone would
+# pass if `env` were rebound.
 if printf '%s\n' "$apply_fn" | matches 'local env="\$INFRA_APPLY_ENVIRONMENT"'; then
   ok "D2: the apply identity's environment is bound to \$INFRA_APPLY_ENVIRONMENT"
 else bad "D2: bootstrap_infra_apply_identity must bind env to \$INFRA_APPLY_ENVIRONMENT"; fi
-# MG-42: the subject is composed from the repo's LIVE sub-claim prefix, never
-# from a `repo:${GITHUB_REPO}` literal. The literal is what reverted this exact
-# credential on every re-run and broke the dev auto-apply loop.
+# The subject comes from the proven live prefix, never a `repo:${GITHUB_REPO}`
+# literal, which reverted this credential on every re-run.
 if printf '%s\n' "$apply_fn" | matches 'subject="\$(federated_environment_subject "\$env")"'; then
   ok "D2: the apply credential's subject is composed from the DERIVED prefix for ${INFRA_APPLY_ENVIRONMENT}"
 else bad "D2: the apply credential subject must be \$(federated_environment_subject \"\$env\") — MG-42"; fi
@@ -182,38 +161,18 @@ case " $GITHUB_ENVIRONMENTS " in
 esac
 
 # ===========================================================================
-# D7: no BLIND identity selection — 0 or >1 matches must not be guessed through
+# D7: no blind identity selection
 # ===========================================================================
-# Display names are not unique in Entra ID. A `[0]` projection silently picks one
-# of N matches in an order Azure does not guarantee, and the bootstrap would then
-# attach federated trust and RG-scoped grants to the WRONG service principal and
-# report success.
+# Display names are not unique in Entra, so `[0]` could attach trust and grants to
+# the wrong service principal.
 if grep -q '^az_discover_unique()' "$BOOT"; then
   ok "D7: az_discover_unique exists"
 else bad "D7: bootstrap must define az_discover_unique"; fi
-# The rule is about IDENTITY/OBJECT lookups, where `[0]` blindly picks one of N
-# matches. There are exactly TWO legitimate `[0]` projections, and they are the
-# two READ-BACKS in ensure_conditioned_role_assignment:
-#
-#   --query "[0].condition" -o tsv   the ABAC condition, for the drift compare
-#   --query "[0]" -o json            the whole assignment object, for the
-#                                    IN-PLACE condition update (which PUTs the
-#                                    existing object with one field changed)
-#
-# Both are legitimate for the SAME reason: uniqueness was ALREADY proven, on the
-# line above, by an az_discover_unique `[].id` lookup that dies on >1 match. So
-# `[0]` there selects the one assignment that lookup already validated, not an
-# arbitrary one of N. Neither may go through the line-counting guard itself — a
-# condition is a multi-line VALUE and a JSON object is a multi-line DOCUMENT, and
-# the guard would count their lines as N matching objects (see the multi-line
-# reconcile tests further down).
-#
-# TWO INDEPENDENT ASSERTIONS, because shape alone is not enough: a `[0]` of an
-# allowed SHAPE dropped somewhere with no uniqueness proof above it would still
-# be a blind pick. So require (a) every `[0]` projection to be one of those two
-# shapes — a `[0].id` / `[0].appId` / `[0].name` still fails — and (b) every one
-# of them to live INSIDE ensure_conditioned_role_assignment, which is where the
-# proof is.
+# The only legitimate `[0]` projections are the two read-backs in
+# ensure_conditioned_role_assignment (`[0].condition` -o tsv and `[0]` -o json),
+# where the az_discover_unique `[].id` lookup just above has proven uniqueness.
+# Two assertions: (a) every `[0]` is one of those two shapes, and (b) every one
+# sits inside ensure_conditioned_role_assignment, where the proof is.
 zeroth_projections="$(grep -nE -- "--query [\"'][[]0[]]" "$BOOT" || true)"
 disallowed_zeroth="$(printf '%s\n' "$zeroth_projections" \
   | grep -v '^[[:space:]]*$' \
@@ -253,13 +212,10 @@ unset -f az
 rm -f "$UNIQ_LOG"
 
 # ===========================================================================
-# D8: create paths use the RETURNED id, never a re-lookup by display name
+# D8: create paths use the returned id, never a re-lookup by display name
 # ===========================================================================
-# The other half of blocker 2. `az ad app create --query appId` and
-# `az ad sp create --query id` return the id of the object just created; using it
-# directly is immune to both duplicate display names AND Entra replication lag (a
-# re-list immediately after a create can legitimately return nothing). This half
-# was already correct — it is asserted here so it cannot regress silently.
+# The id `az ad app create --query appId` / `az ad sp create --query id` returns is
+# immune to duplicate names and to replication lag.
 if grep -q 'az ad app create --display-name "\$app_name" --query appId -o tsv' "$BOOT"; then
   ok "D8: app creation uses the appId the CREATE returned"
 else bad "D8: app creation must use the appId returned by az ad app create"; fi
@@ -271,10 +227,7 @@ if grep -A3 'az ad app create --display-name' "$BOOT" | matches 'az ad app list 
   bad "D8: a create must not be followed by a display-name re-lookup (replication lag + duplicate names)"
 else ok "D8: no create path re-lists by display name afterwards"; fi
 
-# --- D5: BOTH environments are explicitly created + verified ----------------
-# Previously only the recovery environment was created, and `development-infra-
-# apply` — the one that actually reaches Contributor on the dev RG — was left to
-# GitHub auto-creation entirely. Both now go through one generalized helper.
+# --- D5: both environments are explicitly created and verified -------------
 if grep -q '^ensure_deployment_environment()' "$BOOT"; then
   ok "D5: bootstrap defines ensure_deployment_environment"
 else bad "D5: bootstrap must define ensure_deployment_environment"; fi
@@ -285,9 +238,8 @@ if grep -qE '^[[:space:]]+ensure_deployment_environment "\$RECOVERY_APPROVAL_ENV
   ok "D5: main() creates+verifies the RECOVERY environment WITH a required reviewer"
 else bad "D5: main() must call ensure_deployment_environment \"\$RECOVERY_APPROVAL_ENVIRONMENT\" yes"; fi
 
-# Comment lines stripped: this function's comments describe every control it
-# implements, so grepping the prose would green-light a body with the control
-# deleted.
+# Comment lines stripped: the function's comments describe every control, so
+# grepping prose would pass a body with the control deleted.
 env_fn="$(awk '/^ensure_deployment_environment\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT" \
   | grep -v '^[[:space:]]*#')"
 # It must CREATE (PUT is create-or-update, so it also repairs an environment
@@ -309,10 +261,8 @@ else bad "D5: ensure_deployment_environment must verify exactly one 'main' branc
 if printf '%s' "$env_fn" | matches 'reviewers'; then
   ok "D5: a required reviewer is configured when requested"
 else bad "D5: ensure_deployment_environment must configure a required reviewer for want_reviewer=yes"; fi
-# ...and — the check the design implies but nothing used to assert — the APPLY
-# environment must have NO reviewer. A stray reviewer there silently converts
-# automatic reconciliation into a manual one while the YAML still reads
-# automatic, so reconciliation just stops.
+# ...and the apply environment must have NO reviewer: a stray one silently stops
+# automatic reconciliation.
 if printf '%s' "$env_fn" | matches 'must have NONE'; then
   ok "D5: the AUTOMATIC apply environment is verified to have NO required reviewer"
 else bad "D5: ensure_deployment_environment must FAIL when the automatic apply environment carries a required reviewer"; fi
@@ -340,11 +290,9 @@ if printf '%s' "$env_fn" | matches 'DEV_TF_BACKEND_READY'; then
   ok "D6: the failure path names DEV_TF_BACKEND_READY as the thing that must not be set"
 else bad "D6: the environment failure path must state that DEV_TF_BACKEND_READY must not be set true"; fi
 
-# --- The RBAC-administrator grant is CONDITIONED, always (MG-23 F7/F11) ------
-# An UNCONDITIONED "Role Based Access Control Administrator" at RG scope lets the
-# apply identity grant itself (or anything else) any role in the RG — i.e. it is
-# a self-escalation primitive that makes the Contributor scoping decorative. So
-# that role must be reachable ONLY through the conditioned helper.
+# --- The RBAC-administrator grant is always conditioned ---------------------
+# Unconditioned at RG scope, it lets the apply identity grant itself any role.
+# It must be reachable only through the conditioned helper.
 [ "${INFRA_APPLY_RBAC_ROLE:-}" = "Role Based Access Control Administrator" ] \
   && ok "the RBAC-admin role name is the stock built-in role" \
   || bad "INFRA_APPLY_RBAC_ROLE must be 'Role Based Access Control Administrator'"
@@ -357,10 +305,8 @@ if sed -e ':a' -e '/\\$/N; s/\\\n/ /; ta' "$BOOT" \
   bad "the RBAC-admin role must never be granted via the UNCONDITIONED ensure_role_assignment"
 else ok "RBAC-admin never flows through the unconditioned role-assignment helper"; fi
 
-# --- OIDC: federated subjects are per-GitHub-Environment, not branch-only ----
-# MG-42: the environment scoping now lives in federated_environment_subject,
-# which is the ONE place a subject string is built. Asserting on the helper
-# rather than on an interpolated literal is the point — the literal was the bug.
+# --- OIDC: subjects are per GitHub Environment, never branch-scoped -----------
+# Assert on federated_environment_subject, the one place a subject is built.
 if grep -q '^federated_environment_subject()' "$BOOT" \
    && grep -q "printf '%s:environment:%s'" "$BOOT"; then
   ok "federated subject is scoped per GitHub Environment (composed by federated_environment_subject)"
@@ -368,50 +314,26 @@ else bad "federated subject must be environment-scoped, composed by federated_en
 if grep -Eq 'subject.*:ref:refs/heads' "$BOOT"; then
   bad "federated subject must NOT be a bare branch ref"
 else ok "no branch-ref-only federated subject"; fi
-# EXACT-SET check on every subject-related function this file defines. A
-# contains-check would not notice a NEW `federated_ref_subject` appearing beside
-# the environment one — and a ref-scoped subject gates trust by which branch ran
-# instead of by the environment's protection rules, which is the thing the whole
-# map exists to prevent.
+# Exact set of subject-building functions: a new ref-scoped helper would gate
+# trust by branch instead of by environment protection.
 subject_fns="$(grep -Eo '^[a-z_]*subject[a-z_]*\(\)' "$BOOT" | sort | tr '\n' ' ')"
 expected_subject_fns="assert_oidc_subject_prefix() federated_environment_subject() resolve_oidc_subject_prefix() "
 [ "$subject_fns" = "$expected_subject_fns" ] \
   && ok "MG-42: exactly three subject functions exist — validate, resolve, compose (no ref-scoped composer)" \
   || bad "MG-42: subject functions must be exactly '${expected_subject_fns}' (got '${subject_fns}')"
 
-# --- OIDC subject CONSISTENCY (MG-24 red-fix): bootstrap subjects == workflow ---
-# The dev-auth-fails bug was a silent DRIFT: bootstrap federated
-# `…:environment:dev` while the workflow job declared `environment: development`,
-# so the presented OIDC subject (`repo:<repo>:environment:development`) never
-# matched the credential. Assert the two sides agree, per environment, so it
-# cannot silently drift again.
-#
-# bootstrap.sh is sourced above, so GITHUB_ENVIRONMENTS / tf_env_for /
-# state_container_for are callable directly.
+# --- OIDC subject consistency: bootstrap subjects == workflow environments ----
+# A subject built for `dev` while the job declares `environment: development`
+# never matches. bootstrap.sh is sourced, so GITHUB_ENVIRONMENTS, tf_env_for and
+# state_container_for are callable here.
 
 # ===========================================================================
-# MG-23 F8: ONE GitHub Environment per IDENTITY (the subject/privilege map)
+# One GitHub Environment per identity (ADR 0016)
 # ===========================================================================
-# Before MG-23, all three dev identities federated the IDENTICAL subject
-# `repo:<repo>:environment:development`, and which one a job assumed was decided
-# ONLY by which client-id string the job passed to azure/login. A one-line
-# client-id edit merged to main therefore silently upgraded the read-only plan
-# job to a full Contributor apply, with no environment protection rule ever
-# consulted. The fix is one environment per identity, so the environment's
-# protection rules are what decide who may assume which privilege. These
-# assertions are what stop that collapsing back.
-# D3: EXACTLY these three environments are FEDERATED — asserted as an exact SET,
-# not a contains-check. A contains-check would not notice a re-added dev plan
-# environment, which is precisely the thing this re-scope removed.
-#
-# THREE FEDERATED, FOUR TOTAL — the two counts are not in conflict.
-# GITHUB_ENVIRONMENTS drives OIDC FEDERATION, so it lists only environments that
-# back an identity. `development-infra-apply-recovery` is the fourth environment
-# and is deliberately ABSENT here: it is approval-only, holds no federated
-# credential, and is bound by the recovery_approval job purely for its protection
-# rules (that job has no id-token permission and never calls azure/login).
-# Adding it to this list would MINT IT AN IDENTITY — the opposite of its purpose.
-# See the topology table in docs/infrastructure/mg23-live-acceptance.md.
+# A shared subject let a one-line client-id edit turn a read-only job into an
+# apply. D3: exactly these three environments are federated, as an exact set, so
+# a re-added dev plan environment fails. The approval-only recovery environment
+# is the fourth and is deliberately absent: adding it would mint it an identity.
 expected_envs="development development-infra-apply production"
 actual_envs="$(printf '%s\n' $GITHUB_ENVIRONMENTS | sort | tr '\n' ' ' | sed 's/ $//')"
 if [ "$actual_envs" = "$expected_envs" ]; then
@@ -429,12 +351,9 @@ case " $GITHUB_ENVIRONMENTS $PLAN_IDENTITY_ENVIRONMENTS " in
   *) ok "D3: no dev plan environment is federated (PR validation holds no identity)";;
 esac
 
-# D3-ENFORCED (MG-23 round-6 fix): the assertions above are only worth anything
-# if GITHUB_ENVIRONMENTS reflects what the federation code actually does. It used
-# to be a hand-written literal that NO code expanded — so this whole block
-# described a map the bootstrap did not build, and would have kept passing while
-# the real map drifted. It is now DERIVED from the three variables the identity
-# functions read, and CONSUMED by a fail-closed check.
+# GITHUB_ENVIRONMENTS must be derived from the variables the identity functions
+# read, and consumed by a fail-closed check, or the assertions above describe a
+# map the bootstrap does not build.
 if grep -Eq '^GITHUB_ENVIRONMENTS="\$\(' "$BOOT"; then
   ok "D3: GITHUB_ENVIRONMENTS is DERIVED from the variables federation actually reads (not a drifting literal)"
 else bad "D3: GITHUB_ENVIRONMENTS must be derived from PLAN_IDENTITY_ENVIRONMENTS / APP_DEPLOY_ENVIRONMENT / INFRA_APPLY_ENVIRONMENT, not written out by hand"; fi
@@ -443,11 +362,9 @@ if grep -q '^assert_federated_environment_map()' "$BOOT" \
   ok "D3: assert_federated_environment_map exists AND is called from main (the map is enforced, not just declared)"
 else bad "D3: the environment/subject map must be enforced by a check that main actually calls"; fi
 
-# BEHAVIOURAL: a COLLISION (two identities on one environment) must DIE. This is
-# the F8 defect itself — identities sharing a subject are selected only by the
-# client id a job passes — so the check has to bite, not just exist.
-# ACCEPTANCE_PEER_ENVIRONMENT follows APP_DEPLOY_ENVIRONMENT (HAR-61), so the
-# die below is the F8 collision itself, not the peer's own equality check.
+# Behavioural: two identities on one environment must die. ACCEPTANCE_PEER_ENVIRONMENT
+# follows APP_DEPLOY_ENVIRONMENT, so this is the collision check itself, not the
+# peer's equality check.
 if ( APP_DEPLOY_ENVIRONMENT="$INFRA_APPLY_ENVIRONMENT" \
      ACCEPTANCE_PEER_ENVIRONMENT="$INFRA_APPLY_ENVIRONMENT" \
      assert_federated_environment_map >/dev/null 2>&1 ); then
@@ -496,11 +413,8 @@ esac
 if [ "${APP_DEPLOY_ENVIRONMENT:-}" != "${INFRA_APPLY_ENVIRONMENT:-}" ]; then
   ok "app-deploy and infra-apply federate DIFFERENT environments (no shared subject)"
 else bad "app-deploy and infra-apply must not share a GitHub Environment"; fi
-# The TWO remaining dev identities must resolve to two DISTINCT OIDC subjects —
-# under EITHER prefix. MG-42 made the prefix a RUNTIME fact, so asserting only
-# the default form would stop covering the prefix this repo actually presents.
-# Distinctness is a property of the environment suffix; this proves it holds
-# whichever prefix the live repo turns out to have, by running the real composer.
+# The two dev identities must get distinct subjects under either prefix: the
+# prefix is read at run time, so run the real composer with both.
 for probe_prefix in \
   "repo:${GITHUB_REPO}" \
   "repo:${GITHUB_REPO%%/*}@4857343/${GITHUB_REPO##*/}@1304558512"; do
@@ -514,9 +428,8 @@ for probe_prefix in \
     || bad "the dev apply / app-deploy identities must present two distinct subjects under '${probe_prefix}' (got $dev_subjects)"
 done
 
-# --- F16: GITHUB_REPO is a committed constant, not env-overridable ----------
-# The OIDC trust ROOT. An inherited GITHUB_REPO would re-point every identity's
-# federation at another repository with nothing but a log line to show for it.
+# --- GITHUB_REPO is a committed constant, not env-overridable ---------------
+# It is the OIDC trust root: an inherited value would re-point every identity.
 if grep -Eq 'GITHUB_REPO="\$\{GITHUB_REPO:-' "$BOOT"; then
   bad "GITHUB_REPO must NOT read an env override (it is the OIDC trust root)"
 else ok "GITHUB_REPO is a committed constant, not env-overridable (F16)"; fi
@@ -531,38 +444,23 @@ for v in GITHUB_ENVIRONMENTS STATE_ENVIRONMENTS PLAN_IDENTITY_ENVIRONMENTS; do
 done
 
 # ===========================================================================
-# MG-42: the OIDC subject PREFIX is DERIVED from GitHub, then PROVEN against
-# GITHUB_REPO — and fails closed on anything it cannot prove.
+# The OIDC subject prefix is read from GitHub, then proven against GITHUB_REPO
 # ===========================================================================
-# THE BUG. This repo's GitHub org customizes the Actions OIDC `sub` claim to
-# inject the numeric owner-id and repo-id, so a job scoped to an environment
-# presents `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>`. Bootstrap
-# hardcoded `repo:<owner>/<repo>:environment:<env>`, which matched nothing:
-# every azure/login died AADSTS700213. Worse, ensure_federated_credential
-# reconciles on SUBJECT, so each re-run "repaired" the hand-corrected
-# development-infra-apply credential back to the broken value.
-#
-# THE SECURITY COST, AND WHAT PAYS FOR IT. The federated subject IS the OIDC
-# trust binding (F16). Reading any part of it from a remote API gives whatever
-# answers that API a say in which repository's workflows may assume identities
-# holding Contributor on the dev resource group. So the derived value is
-# admitted ONLY if it resolves to the same owner/repo the committed constant
-# names; everything else must DIE rather than fall back. The tests below are
-# mostly NEGATIVE for that reason — "it honours a custom prefix" is one property,
-# "it refuses every prefix it cannot prove" is the one that matters.
+# This org's tokens carry `repo:<owner>@<owner-id>/<repo>@<repo-id>`, so a
+# hard-coded `repo:<owner>/<repo>` matches nothing (AADSTS700213). Reading part of
+# the trust binding from an API is safe only if every prefix that cannot be proven
+# dies, so most tests below are negative.
 
-# The prefix global exists, starts EMPTY, and is not env-overridable (F16 again:
-# an inherited OIDC_SUBJECT_PREFIX would re-point trust exactly as an inherited
-# GITHUB_REPO would).
+# The prefix global exists, starts empty, and is not env-overridable, like
+# GITHUB_REPO.
 if grep -Eq '^OIDC_SUBJECT_PREFIX=""$' "$BOOT"; then
   ok "MG-42: OIDC_SUBJECT_PREFIX starts EMPTY (unresolved until proven)"
 else bad "MG-42: OIDC_SUBJECT_PREFIX must be declared empty and resolved at run time"; fi
 if grep -Eq 'OIDC_SUBJECT_PREFIX="\$\{OIDC_SUBJECT_PREFIX:-' "$BOOT"; then
   bad "MG-42: OIDC_SUBJECT_PREFIX must NOT read an env override (it is half the OIDC trust binding)"
 else ok "MG-42: OIDC_SUBJECT_PREFIX is not env-overridable (F16 applies to it too)"; fi
-# COMMENTS STRIPPED for every call-site count below: this file's comments
-# legitimately QUOTE the call shape they document (the helper carries a `usage:`
-# line), so counting the raw source would measure prose, not call sites.
+# Comments stripped for the call-site counts below: the helper's `usage:` line
+# quotes the call shape.
 boot_code="$(grep -vE '^[[:space:]]*#' "$BOOT")"
 # No call site may still interpolate the hardcoded literal — that IS the bug.
 if printf '%s\n' "$boot_code" | matches 'subject="repo:${GITHUB_REPO}:environment:'; then
@@ -575,9 +473,8 @@ subject_call_sites="$(printf '%s\n' "$boot_code" \
 [ "$subject_call_sites" -eq 4 ] \
   && ok "MG-42: all FOUR federated subjects (plan, app-deploy, acceptance peer, apply) compose from the derived prefix" \
   || bad "MG-42: expected 4 federated_environment_subject call sites, found ${subject_call_sites}"
-# A bare assignment would swallow the helper's die inside the command
-# substitution and federate a bogus subject anyway — same rule as the az_discover
-# call sites (T4).
+# A bare assignment would swallow the helper's die inside `$( )` and federate a
+# bogus subject anyway.
 if [ "$(printf '%s\n' "$boot_code" \
         | grep -c 'subject="\$(federated_environment_subject "\$env")" || exit 1' || true)" -eq 4 ]; then
   ok "MG-42: every subject composition carries '|| exit 1' (a die cannot be swallowed)"
@@ -604,9 +501,9 @@ for p in \
   else bad "MG-42: should ACCEPT the prefix '${p}' (it names ${GITHUB_REPO})"; fi
 done
 
-# --- assert_oidc_subject_prefix: NEGATIVE (the direction that matters) ------
-# Each of these would, if accepted, federate this stack's identities — the dev
-# apply identity included — to a subject the committed trust root does not name.
+# --- assert_oidc_subject_prefix: negative cases ------------------------------
+# Each, if accepted, would federate this stack's identities to a subject the
+# committed trust root does not name.
 for p in \
   "repo:attacker/${mg42_repo}" \
   "repo:${mg42_owner}/${mg42_repo}-fork" \
@@ -624,30 +521,20 @@ for p in \
   else ok "MG-42: rejects a prefix that does not name this repo: '${p}'"; fi
 done
 
-# --- resolve_oidc_subject_prefix: the live gh response, STUBBED ------------
-# No network and no credentials here (and none are wanted — a bootstrap must
-# never be run from a test). `gh` is stubbed as a shell function, which
-# `command -v gh` also finds, so the auth gate and the api read both hit it.
+# --- resolve_oidc_subject_prefix against a stubbed gh ------------------------
+# `gh` is a shell function here (no network, no credentials), which
+# `command -v gh` also finds.
 #
 #   usage: mg42_resolve <api-stdout-or-stderr> <api-exit> [<auth-exit>] \
 #                       [<status-line>] [<extra-stdout-on-failure>]
-# Echoes the RESOLVED prefix; exits non-zero and echoes nothing when the
-# resolution DIES — which is what most of these cases assert.
+# Echoes the resolved prefix, or nothing with a non-zero exit when the resolution
+# dies. The stub prints a status line as `gh api -i` does (default 200; "" models
+# no response at all). <extra-stdout-on-failure> is the error body, so a case can
+# hide a fake status line in it.
 #
-# The stub emits a REALISTIC STATUS LINE because the resolver reads one: it runs
-# `gh api -i`, which prints the response status line and headers on stdout ahead
-# of the body — on success AND on an HTTP error — while the human-readable
-# diagnostic goes to stderr. <status-line> defaults to a 200 and may be set to
-# the empty string to model the no-response case (DNS/proxy), where gh prints no
-# headers at all. <extra-stdout-on-failure> is the response BODY on an error
-# status, which exists so a case can put a fake status line inside the body and
-# prove it cannot spoof the real one.
-#
-# EVERY local here is mg42_-prefixed on purpose: bash locals are dynamically
-# scoped, so a bare `status_line` in this helper would be SHADOWED by
-# resolve_oidc_subject_prefix's own local of that name — the stub would read the
-# variable the function under test had just declared empty, emit no status line,
-# and every case would "pass" by dying.
+# Every local is mg42_-prefixed: bash locals are dynamically scoped, and a bare
+# `status_line` here would be shadowed by the resolver's own local, so every case
+# would "pass" by dying.
 mg42_resolve() {
   local mg42_api_out="$1" mg42_api_status="$2" mg42_auth_status="${3:-0}"
   local mg42_status_line="${4-HTTP/2.0 200 OK}" mg42_fail_body="${5-}"
@@ -683,21 +570,11 @@ got_subject="$( ( OIDC_SUBJECT_PREFIX="$mg42_custom"; federated_environment_subj
 [ "$got_subject" = "${mg42_custom}:environment:${INFRA_APPLY_ENVIRONMENT}" ] \
   && ok "MG-42: the apply subject composes to ${got_subject} (matches the presented token)" \
   || bad "MG-42: apply subject must be '${mg42_custom}:environment:${INFRA_APPLY_ENVIRONMENT}' (got '${got_subject}')"
-# 1b. THE CANONICAL LIVE FIXTURE. Recorded fact, not an invention: this is the
-#     VERBATIM body returned by
+# 1b. The live fixture: the verbatim body of
 #       gh api repos/stevebargelt/meatgeekv2/actions/oidc/customization/sub
-#     run against the real repository on the host, 2026-07-27 and re-confirmed
-#     2026-07-28. Do not "tidy" it — the field order, the `use_default: true`,
-#     and the `use_immutable_subject` key are all part of what was observed.
-#
-#     THIS IS THE CASE EVERY EARLIER FIXTURE GOT WRONG. `use_default` is TRUE and
-#     a custom prefix is present, together — they are not mutually exclusive on
-#     this account, because `use_default` describes the claim-KEY list while the
-#     enterprise policy injects the id prefix independently. A resolver that lets
-#     use_default veto the prefix resolves this body to 'repo:stevebargelt/meatgeekv2',
-#     the exact broken subject MG-42 exists to eliminate, and (because
-#     ensure_federated_credential reconciles ON SUBJECT) would delete and recreate
-#     the hand-corrected development-infra-apply credential dead.
+#     as observed on the real repository. Do not tidy it. `use_default` is true
+#     AND a custom prefix is present; a resolver that lets use_default veto the
+#     prefix would resolve the broken `repo:stevebargelt/meatgeekv2`.
 mg42_live_body='{"use_default":true,"use_immutable_subject":false,"sub_claim_prefix":"repo:stevebargelt@4857343/meatgeekv2@1304558512"}'
 mg42_live_prefix="repo:stevebargelt@4857343/meatgeekv2@1304558512"
 got="$(mg42_resolve "$mg42_live_body" 0)" || got="DIED"
@@ -708,18 +585,14 @@ got_subject="$( ( OIDC_SUBJECT_PREFIX="$mg42_live_prefix"; federated_environment
 [ "$got_subject" = "repo:stevebargelt@4857343/meatgeekv2@1304558512:environment:development-infra-apply" ] \
   && ok "MG-42: the live prefix composes the apply subject ${got_subject} (the string the token actually carries)" \
   || bad "MG-42: the live prefix must compose 'repo:stevebargelt@4857343/meatgeekv2@1304558512:environment:development-infra-apply' (got '${got_subject}')"
-# 2. use_default=true with NO sub_claim_prefix to contradict it IS the default.
-#    BOTH halves are required — this case says nothing about a body that carries
-#    a prefix (see 1b, which is exactly that body and resolves the other way).
+# 2. use_default=true with no prefix is the default. Both halves are needed: 1b
+#    carries a prefix and resolves the other way.
 got="$(mg42_resolve '{"use_default": true}' 0)" || got="DIED"
 [ "$got" = "repo:${GITHUB_REPO}" ] \
   && ok "MG-42: use_default=true AND no sub_claim_prefix falls back to the DEFAULT prefix (repo:${GITHUB_REPO})" \
   || bad "MG-42: use_default=true with no prefix must fall back to 'repo:${GITHUB_REPO}' (got '${got}')"
-# 3. An absent/empty sub_claim_prefix alongside use_default=FALSE is NOT the
-#    default — it is GitHub positively stating a customization exists whose
-#    prefix we could not read. That is the same epistemic position as a 403 or a
-#    5xx, and those die. Falling back here would write the default subject over
-#    three live credentials on a guess (MG-42-F1).
+# 3. No prefix with use_default=false means a customization exists that could not
+#    be read, which dies like a 403 or a 5xx.
 for mg42_unreadable in \
   '{"use_default": false, "include_claim_keys": []}' \
   '{"use_default": false, "include_claim_keys": ["repo","context"]}' \
@@ -730,18 +603,14 @@ for mg42_unreadable in \
     && ok "MG-42: use_default=false with an UNREADABLE sub_claim_prefix fails closed: ${mg42_unreadable}" \
     || bad "MG-42: '${mg42_unreadable}' must abort (a customization exists, its prefix is unreadable), not resolve to '${got}'"
 done
-# 4. An EXACT 404 STATUS is GitHub's "no customization configured" — the one
-#    failure read as a fact rather than an outage (the auth gate has ruled out
-#    the other common cause of a 404). Kept passing so the anti-spoof tightening
-#    below cannot be over-broad: the genuine fallback must still work.
+# 4. An exact 404 status is "no customization", the one failure read as a fact.
+#    Kept so the anti-spoof checks below cannot be over-broad.
 got="$(mg42_resolve 'gh: Not Found (HTTP 404)' 1 0 'HTTP/2.0 404 Not Found')" || got="DIED"
 [ "$got" = "repo:${GITHUB_REPO}" ] \
   && ok "MG-42: an exact 404 STATUS (no customization configured) falls back to the DEFAULT prefix" \
   || bad "MG-42: a 404 status must fall back to 'repo:${GITHUB_REPO}' (got '${got}')"
-# 5. ANY OTHER gh failure is an OUTAGE, not a fact. Falling back here would
-#    rewrite live credentials to a subject no token matches. Rows are
-#    <status-line>|<stderr diagnostic>; an EMPTY status line is the no-response
-#    case, where gh never got far enough to have a status at all.
+# 5. Any other gh failure is an outage and dies. Rows are
+#    <status-line>|<stderr>; an empty status line is the no-response case.
 while IFS='|' read -r mg42_line mg42_err; do
   [ -n "$mg42_err" ] || continue
   got="$(mg42_resolve "$mg42_err" 1 0 "$mg42_line")" || got="DIED"
@@ -754,18 +623,9 @@ HTTP/2.0 403 Forbidden|gh: Forbidden (HTTP 403)
 |error connecting to api.github.com
 HTTP/2.0 429 Too Many Requests|gh: API rate limit exceeded (HTTP 429)
 MG42_FAILURES
-# 5b. THE ROUND-2 REGRESSION (red-wide, HIGH). The fallback used to be decided by
-#     an UNANCHORED substring grep over gh's stderr — `grep -q 'HTTP 404'`. Any
-#     failure whose human-readable diagnostic merely CONTAINS that text took the
-#     DESTRUCTIVE branch: a captive-portal/proxy error page, a reworded gh
-#     diagnostic, an unrelated nested 404 in a multi-part message. On this
-#     repository the fallback resolves 'repo:stevebargelt/meatgeekv2', and
-#     ensure_federated_credential reconciles ON SUBJECT, so it would delete and
-#     recreate all three live credentials on a subject no token carries
-#     (AADSTS700213) — the hand-corrected development-infra-apply one included.
-#     The status line is the authority now, and it is matched ANCHORED.
-#
-#     Rows: <status-line>|<stderr containing the literal text "HTTP 404">
+# 5b. stderr merely containing "HTTP 404" (a proxy page, a nested 404) must not
+#     take the fallback: only the anchored status line decides.
+#     Rows: <status-line>|<stderr containing "HTTP 404">
 while IFS='|' read -r mg42_line mg42_err; do
   [ -n "$mg42_err" ] || continue
   got="$(mg42_resolve "$mg42_err" 1 0 "$mg42_line")" || got="DIED"
@@ -778,9 +638,8 @@ HTTP/2.0 500 Internal Server Error|gh: Server Error (HTTP 500); a dependent call
 HTTP/2.0 403 Forbidden|gh: Forbidden (HTTP 403) — see HTTP 404 handling in the docs
 |error connecting to api.github.com (captive portal returned HTTP 404)
 MG42_SUBSTRING_404
-# 5c. ...and the BODY cannot spoof the status either. Only the FIRST line of the
-#     response is ever read as a status line, so a 5xx whose body contains a
-#     verbatim '404 Not Found' status line must still abort.
+# 5c. ...and the body cannot spoof the status: a 5xx whose body contains a
+#     '404 Not Found' status line still dies.
 got="$(mg42_resolve 'gh: Server Error (HTTP 500)' 1 0 'HTTP/2.0 500 Internal Server Error' \
   'HTTP/2.0 404 Not Found
 {"message":"Not Found"}')" || got="DIED"
@@ -813,9 +672,8 @@ got="$(mg42_resolve 'not json at all' 0)" || got="DIED"
   && ok "MG-42: an unparseable customization response fails closed" \
   || bad "MG-42: unparseable JSON must abort, not resolve to '${got}'"
 
-# --- federated_environment_subject: fails closed on unusable input ----------
-# An UNRESOLVED prefix would compose ':environment:<env>' — a subject matching
-# nothing, or something unintended.
+# --- federated_environment_subject fails closed on unusable input ------------
+# An unresolved prefix would compose ':environment:<env>'.
 if ( OIDC_SUBJECT_PREFIX="" federated_environment_subject "development" >/dev/null 2>&1 ); then
   bad "MG-42: composing a subject before the prefix is resolved must DIE"
 else ok "MG-42: composing a subject before the prefix is resolved fails closed"; fi
@@ -825,10 +683,8 @@ if ( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}" federated_environment_subject "" 
 else ok "MG-42: composing a subject for an empty environment fails closed"; fi
 
 # --- State containers stay exactly tfstate-dev / tfstate-prod ---------------
-# GITHUB_ENVIRONMENTS used to drive BOTH federation and the state-container loop.
-# Extending it for MG-23 without splitting the two would have created containers
-# named after a long GitHub-Environment name, silently diverging from the committed
-# backend-{dev,prod}.hcl. STATE_ENVIRONMENTS is that split.
+# STATE_ENVIRONMENTS keeps the container loop off the GitHub Environment names, so
+# it cannot diverge from backend-{dev,prod}.hcl.
 [ "$STATE_ENVIRONMENTS" = "development production" ] \
   && ok "state containers are driven by STATE_ENVIRONMENTS (development production) only" \
   || bad "STATE_ENVIRONMENTS must be exactly 'development production' (got '$STATE_ENVIRONMENTS')"
@@ -854,26 +710,13 @@ done
 [ "$(tf_env_for development)" = "dev" ]  && ok "tf_env_for development -> dev"  || bad "tf_env_for development must map to dev"
 [ "$(tf_env_for production)"  = "prod" ] && ok "tf_env_for production -> prod" || bad "tf_env_for production must map to prod"
 
-# CROSS-CHECK the actual workflow YAML: every `environment:` a job declares
-# (which becomes the presented OIDC subject repo:<repo>:environment:<env>) MUST
-# be a GitHub Environment the bootstrap federates. This is the anti-drift gate.
-# GLOBBED, not a hardcoded file list: a NEW workflow that declares an
-# unfederated environment is exactly the drift this catches, and a hardcoded list
-# would silently exempt it. (infra-apply-dev.yml, added by MG-23, is picked up
-# automatically for the same reason.)
+# Cross-check the workflow YAML: every `environment:` a job declares must be one
+# the bootstrap federates. Globbed, so a new workflow is covered automatically.
 WF_DIR="$DIR/../../../.github/workflows"
 if [ -d "$WF_DIR" ]; then
-  # Associate each environment with the JOB that declares it, and with whether
-  # that job actually authenticates to Azure. The rule is per-job, because an
-  # OIDC subject only exists for a job that mints a token:
-  #   * a job that calls azure/login MUST bind a FEDERATED environment, or its
-  #     presented subject matches no credential and auth fails closed;
-  #   * a job that never calls azure/login (an approval-only gate, e.g. the
-  #     recovery path's manual deployment approval) must bind an environment that
-  #     is NOT federated — a credential for an environment nothing authenticates
-  #     from is an unused trust path, which is worse than no environment at all.
-  # Comment lines are stripped first so prose mentioning azure/login or an
-  # environment name cannot flip either verdict.
+  # Per job: a job that calls azure/login must bind a federated environment, or its
+  # subject matches nothing; a job that never logs in should not need one. Comment
+  # lines are stripped first, so prose cannot flip either verdict.
   wf_pairs="$(
     for wf in "$WF_DIR"/*.yml; do
       [ -f "$wf" ] || continue
@@ -899,12 +742,9 @@ if [ -d "$WF_DIR" ]; then
         && ok "${wf_file}:${wf_job} authenticates to Azure in '$e', which the bootstrap federates" \
         || bad "${wf_file}:${wf_job} calls azure/login in environment '$e', which has NO bootstrap federated credential (the OIDC subject would not match)"
     else
-      # A job that never calls azure/login binds an environment purely for its
-      # PROTECTION RULES (an approval gate, or a pre-flight guard job that must
-      # pass the same approval as the deploy job it precedes). Whether that
-      # environment is also federated is not a security property of THIS job — it
-      # holds no identity either way — so both shapes are legitimate and neither
-      # is asserted. It is reported so the map stays visible.
+      # A job without azure/login binds an environment only for its protection rules
+      # (an approval gate or a pre-flight guard), so whether that environment is also
+      # federated is not asserted; it is only reported.
       if [ "$federated" -eq 1 ]; then
         ok "${wf_file}:${wf_job} binds federated environment '$e' for its protection rules only (no azure/login in this job)"
       else
@@ -912,13 +752,9 @@ if [ -d "$WF_DIR" ]; then
       fi
     fi
   done <<< "$wf_pairs"
-  # --- D9: ci.yml is CREDENTIALLESS -----------------------------------------
-  # This REPLACES, and is strictly stronger than, the assertion that used to live
-  # here (which REQUIRED ci.yml to bind a dev plan environment). The correct
-  # invariant after the re-scope is the inverse: the PR-reachable workflow binds
-  # NO environment at all, holds NO OIDC token permission, and performs NO Azure
-  # login. "Which environment does the PR job bind" is no longer a question with
-  # a right answer — the right answer is "none".
+  # --- D9: ci.yml is credentialless --------------------------------------------
+  # The PR-reachable workflow binds no environment, holds no id-token permission
+  # and performs no Azure login.
   if grep -qE '^[[:space:]]*environment:' "$WF_DIR/ci.yml"; then
     bad "D9: ci.yml must declare NO environment at all — PR validation is credentialless (found: $(grep -nE '^[[:space:]]*environment:' "$WF_DIR/ci.yml" | tr '\n' ' '))"
   else
@@ -950,27 +786,19 @@ if grep -Eq 'az ad (app|sp) credential (reset|create)' "$BOOT"; then
   bad "must not mint a client secret for the OIDC identity"
 else ok "no client secret minted for the OIDC identity"; fi
 
-# --- Per-env ISOLATED identities (MG-24 red-fix): one AAD app per env --------
-# The app display name must be per-environment (…-${tfenv}) so dev and prod get
-# SEPARATE service principals rather than sharing a single OIDC identity.
+# --- One AAD app per environment ---------------------------------------------
+# Per-environment display names, so dev and prod never share a service principal.
 if grep -q 'app_name="${AAD_APP_NAME}-${tfenv}"' "$BOOT"; then
   ok "per-environment AAD application (separate SP per env)"
 else bad "AAD application must be per-environment (…-\${tfenv}), not shared"; fi
 
-# --- Per-env STATE RBAC (MG-24 red-fix): container-scoped, not whole-account --
-# Each SP's Storage Blob Data role must be scoped to that env's container only,
-# NOT the whole state account (which would give dev access to prod state).
+# --- State RBAC is container-scoped, not whole-account -----------------------
+# Otherwise one environment's identity could reach the other's state.
 if grep -q '/blobServices/default/containers/${container}' "$BOOT"; then
   ok "state blob role is scoped to the env's container only"
 else bad "state blob role must be scoped per-env container, not whole account"; fi
-# Whole-state-account blob-role grants: the SP (dev/prod CI + deploy) identities
-# must NEVER get one (that would give dev access to prod state). The ONE permitted
-# whole-account grant is the OPERATOR's Storage Blob Data role (item 2) — creating
-# a state container is an account-level data-plane op that cannot be
-# container-scoped — and it must be a User-principal grant, not an SP grant.
-# All role grants now flow through the ensure_role_assignment helper
-# (object_id principal_type role scope); assert EXACTLY ONE grant whose scope is
-# the whole account ("$state_sa_id"), and that it is the operator's User grant.
+# Exactly one whole-account blob-role grant: the operator's User grant, because
+# creating a container is an account-level data-plane operation. No SP gets one.
 whole_acct_scopes="$(grep -Ec 'ensure_role_assignment[[:space:]].*[[:space:]]"\$state_sa_id"([[:space:]]|$|\\)' "$BOOT" || true)"
 if [ "${whole_acct_scopes:-0}" -eq 1 ] \
    && grep -Eq 'ensure_role_assignment[[:space:]]+"\$operator_oid"[[:space:]]+User[[:space:]]+"Storage Blob Data Contributor"[[:space:]]+"\$state_sa_id"' "$BOOT" \
@@ -983,15 +811,10 @@ if grep -q 'state_container_for() { echo "tfstate-' "$BOOT"; then
   ok "per-environment state containers (tfstate-<env>)"
 else bad "state containers must be per-environment (tfstate-<env>)"; fi
 
-# --- #item 2: no storage account key on the command line --------------------
-# The container create/show must NOT pass the storage account key on argv (it
-# would leak a live credential into process listings). No account key is fetched
-# and no `--auth-mode key --account-key` call exists; container ops use AAD
-# (`--auth-mode login`) instead, backed by an operator Storage Blob DATA grant.
-# Ignore comment lines so the note explaining the fix doesn't self-trip. Compute
-# the non-comment body ONCE into a var and search it with a here-string (not a
-# `grep -v | grep -q` pipe: grep -q short-circuits and SIGPIPEs the upstream
-# grep, which under `pipefail` non-deterministically fails the pipeline).
+# --- No storage account key on argv (process listings would show it) -----------
+# Container calls use `--auth-mode login`, backed by the operator's Storage Blob
+# Data grant. Searched with comments stripped, through a here-string rather than a
+# `grep -v | grep -q` pipe, which can SIGPIPE under pipefail.
 BOOT_NONCOMMENT="$(grep -vE '^[[:space:]]*#' "$BOOT")"
 if grep -q -- '--account-key' <<<"$BOOT_NONCOMMENT"; then
   bad "no storage account key may appear on the command line (leaks via argv)"
@@ -1002,9 +825,8 @@ else ok "bootstrap does not fetch a storage account key"; fi
 if grep -q -- '--auth-mode login' <<<"$BOOT_NONCOMMENT"; then
   ok "container ops use AAD data-plane auth (--auth-mode login), no secret on argv"
 else bad "container ops must use --auth-mode login (no account key on argv)"; fi
-# The operator gets a Storage Blob DATA role so --auth-mode login works, mirroring
-# the per-env Storage Blob Data grants issued to the CI/deploy SPs. The grant now
-# goes through the ensure_role_assignment helper as a User-principal assignment.
+# The operator's Storage Blob Data grant, so --auth-mode login works: a
+# User-principal assignment through ensure_role_assignment.
 if grep -q 'signed-in-user' "$BOOT" \
    && grep -Eq 'ensure_role_assignment[[:space:]]+"\$operator_oid"[[:space:]]+User[[:space:]]+"Storage Blob Data Contributor"' "$BOOT"; then
   ok "operator granted Storage Blob Data Contributor for AAD container ops"
@@ -1024,7 +846,7 @@ if grep -Eq '(Run|run):[[:space:]]*terraform init[[:space:]]*$' "$SETUP"; then
 else ok "no bare 'terraform init' recommendation in terraform-setup.sh"; fi
 
 # ===========================================================================
-# MG-24 corrective (item 9): subscription-derived state-account NAME helper
+# The subscription-derived state-account name helper
 # ===========================================================================
 HELPER="$DIR/../scripts/state-account-name.sh"
 if [ -f "$HELPER" ]; then
@@ -1046,10 +868,8 @@ if [ -f "$HELPER" ]; then
   san2="$(bash "$HELPER" "12345678-1234-1234-1234-123456789abc" 2>/dev/null || true)"
   if [ "$san" = "$san2" ]; then ok "state-account name derivation is deterministic (no drift)"
   else bad "state-account name derivation must be deterministic"; fi
-  # SINGLE SOURCE OF TRUTH (MG-24 item 9): the prefix is a FIXED committed
-  # constant, NOT env-overridable. A STATE_ACCOUNT_PREFIX env var must be IGNORED
-  # so bootstrap and the CI workflows can never derive different state-account
-  # names for the same subscription.
+  # The prefix is a fixed committed constant: an inherited STATE_ACCOUNT_PREFIX must
+  # be ignored, or bootstrap and the workflows could derive different names.
   san_env="$(STATE_ACCOUNT_PREFIX="somethingelse00" \
        bash "$HELPER" "12345678-1234-1234-1234-123456789abc" 2>/dev/null || true)"
   if [ "$san_env" = "$san" ]; then
@@ -1079,11 +899,8 @@ if grep -q 'STATE_STORAGE_ACCOUNT:-meatgeekv2tfstate' "$BOOT"; then
   bad "state-account default must not be the hardcoded meatgeekv2tfstate literal"
 else ok "no hardcoded meatgeekv2tfstate default (derived instead)"; fi
 
-# SINGLE-SOURCE derivation (MG-24 item 9): the state-account name is ALWAYS
-# derived from the helper — NO STATE_STORAGE_ACCOUNT env override may win, or
-# bootstrap could drift from the backend-*.hcl init / workflows. Assert no
-# override path exists: no env-seeded default and no `if [ -z ... ]` guard that
-# would preserve an inherited value.
+# No STATE_STORAGE_ACCOUNT override path: no env-seeded default and no
+# `if [ -z ... ]` that would keep an inherited value.
 if grep -Eq 'STATE_STORAGE_ACCOUNT="\$\{STATE_STORAGE_ACCOUNT:-' "$BOOT"; then
   bad "STATE_STORAGE_ACCOUNT must not read an env override (single-source derivation)"
 else ok "no STATE_STORAGE_ACCOUNT env override (name is always derived)"; fi
@@ -1092,10 +909,8 @@ if grep -Eq 'if \[ -z "\$\{STATE_STORAGE_ACCOUNT' "$BOOT"; then
 else ok "state-account name is derived unconditionally (no override guard)"; fi
 
 # ===========================================================================
-# MG-24 corrective (item 4): TWO distinct dev identities — plan/read vs deploy
+# Two distinct dev identities: plan/read vs deploy
 # ===========================================================================
-# The app-deployment identity must be a SEPARATE AAD app (distinct SP) from the
-# plan/read identity, so "read to plan" and "publish code" are never the same SP.
 if grep -q 'app_name="${AAD_DEPLOY_APP_NAME}-${tfenv}"' "$BOOT"; then
   ok "dev app-deployment identity is a separate AAD app (distinct SP)"
 else bad "dev app-deployment identity must be a separate AAD app (…-\${tfenv})"; fi
@@ -1105,13 +920,9 @@ if [ "${AAD_APP_NAME:-}" != "${AAD_DEPLOY_APP_NAME:-}" ] && [ -n "${AAD_DEPLOY_A
   ok "plan vs deploy identity base names differ (${AAD_APP_NAME} != ${AAD_DEPLOY_APP_NAME})"
 else bad "plan and deploy identities must use distinct base display names"; fi
 
-# The PLAN identity keeps Reader (subscription-scope, read-only) — already
-# asserted above via CI_PLAN_ROLE default; here assert the DEPLOY identity's
-# publish role is Website Contributor scoped to the Function App ALONE. The role
-# assignment is now created by TERRAFORM (root main.tf) in the SAME apply that
-# creates the Function App — NOT by a bootstrap CLI grant (bootstrap runs
-# pre-apply, before the FA exists) — so these invariants are asserted against
-# the root Terraform, and the bootstrap must EMIT the SP object id coordinate.
+# The deploy identity's publish role (Website Contributor, scoped to the Function
+# App alone) is created by Terraform in root main.tf, in the apply that creates the
+# app, so assert it there; the bootstrap must emit the SP object id.
 ROOT_MAIN="$DIR/../main.tf"
 ROOT_VARS="$DIR/../variables.tf"
 if grep -q 'DEPLOY_APP_ROLE:-Website Contributor' "$BOOT"; then
@@ -1137,18 +948,16 @@ if grep -q 'variable "app_deploy_principal_object_id"' "$ROOT_VARS" \
    && grep -A5 'variable "app_deploy_principal_object_id"' "$ROOT_VARS" | matches 'default *= ""'; then
   ok "app_deploy_principal_object_id variable exists and defaults to empty"
 else bad "app_deploy_principal_object_id variable must exist with an empty default"; fi
-# Deploy identity's state access is READ-ONLY (Reader, not Contributor). The
-# grant flows through ensure_role_assignment as an SP-principal assignment scoped
-# to the dev container ("$container_scope"), not the whole account.
+# The deploy identity's state access is read-only: Storage Blob Data Reader on the
+# dev container, not the whole account.
 if grep -Eq 'ensure_role_assignment[[:space:]]+"\$sp_id"[[:space:]]+ServicePrincipal[[:space:]]+"Storage Blob Data Reader"[[:space:]]+"\$container_scope"' "$BOOT"; then
   ok "deploy identity gets Storage Blob Data READER on state (read-only, container-scoped)"
 else bad "deploy identity must get read-only state access (Storage Blob Data Reader) via ensure_role_assignment, container-scoped"; fi
 if grep -q 'AZURE_APP_DEPLOY_CLIENT_ID' "$BOOT"; then
   ok "bootstrap emits AZURE_APP_DEPLOY_CLIENT_ID for the app-deploy job"
 else bad "bootstrap must emit AZURE_APP_DEPLOY_CLIENT_ID"; fi
-# Emits the SP OBJECT ID as a labeled coordinate so the operator sets
-# app_deploy_principal_object_id in dev.tfvars BEFORE the apply (closes the
-# publish-role sequencing gap without a missing post-apply step).
+# The SP object id is emitted as a labelled coordinate, so the operator sets
+# app_deploy_principal_object_id in dev.tfvars before the apply.
 if grep -q 'AZURE_APP_DEPLOY_PRINCIPAL_OBJECT_ID' "$BOOT" \
    && grep -q 'app_deploy_principal_object_id' "$BOOT"; then
   ok "bootstrap emits AZURE_APP_DEPLOY_PRINCIPAL_OBJECT_ID + names the tfvars key"
@@ -1159,7 +968,7 @@ if grep -q 'MG-25' "$BOOT"; then
 else bad "prod app-deployment identity must be documented as an MG-25 gap"; fi
 
 # ===========================================================================
-# MG-24 corrective (item 3): dev ENTRA API auth registration (access_as_user)
+# The dev API auth registration (access_as_user)
 # ===========================================================================
 if grep -q 'DEV_API_SCOPE_NAME:-access_as_user' "$BOOT"; then
   ok "dev API registration exposes the access_as_user delegated scope"
@@ -1179,10 +988,8 @@ else bad "dev API registration must be single-tenant (AzureADMyOrg)"; fi
 if grep -q 'passwordCredential' "$BOOT"; then
   bad "dev API registration Graph manifest must not include a passwordCredential"
 else ok "no passwordCredential in the dev API registration manifest"; fi
-# The App ID URI must be EMITTED as an explicit, labeled coordinate alongside the
-# client id / tenant — the operator copies it for the Step 6a authenticated smoke
-# test (the dev API reg is bootstrap-created, NOT TF-managed, so there is no
-# `terraform output` for it; a missing coordinate leaves a dangling placeholder).
+# The App ID URI is emitted with the client id and tenant: the registration is
+# bootstrap-created, so there is no `terraform output` for it.
 if grep -q 'DEV_API_APP_ID_URI' "$BOOT"; then
   ok "bootstrap emits the dev API App ID URI as a labeled coordinate (DEV_API_APP_ID_URI)"
 else bad "bootstrap must emit the dev API App ID URI coordinate (DEV_API_APP_ID_URI)"; fi
@@ -1192,11 +999,9 @@ if grep -Fq "identifierUris[0]" "$BOOT"; then
 else bad "bootstrap must print an App ID URI retrieval command (identifierUris[0])"; fi
 
 # ===========================================================================
-# F1/F5: the copy-paste tfvars/HCL the bootstrap EMITS must be VALID HCL
+# The tfvars the bootstrap emits must be valid HCL
 # ===========================================================================
-# The previous emit printed functions_auth_allowed_client_app_ids as
-# [uuid1, uuid2] — UNQUOTED uuids, which Terraform rejects. bootstrap.sh is
-# sourced above, so the pure renderer hcl_string_list is callable directly.
+# Unquoted GUIDs in a list are rejected by Terraform.
 #
 # 1) The renderer quotes every element and brackets the list.
 hcl_list_out="$(hcl_string_list "04b07795-8ddb-461a-bbee-02f9e1bf7b46 33333333-3333-3333-3333-333333333333")"
@@ -1209,10 +1014,8 @@ fi
 [ "$(hcl_string_list "")" = "[]" ] && ok "hcl_string_list renders empty input as []" \
   || bad "hcl_string_list of empty input must be []"
 
-# 3) Assemble the EXACT functions_auth_* block the bootstrap emits (with sample
-#    values) and assert it parses as valid HCL. Prefer terraform fmt (a real HCL
-#    parser) when available; else fall back to a portable structural check that
-#    every list element is quoted (no bare uuid survives quote-stripping).
+# 3) The exact functions_auth_* block, with sample values, must parse: terraform
+#    fmt when available, else a check that no bare GUID survives.
 gen_block="$(cat <<TFVARS
 functions_auth_client_id          = "11111111-1111-1111-1111-111111111111"
 functions_auth_tenant_id          = "22222222-2222-2222-2222-222222222222"
@@ -1240,12 +1043,9 @@ else
 fi
 
 # ===========================================================================
-# F1 (round-2 hardening): hcl_string_list REJECTS non-UUID / HCL-breaking tokens
+# hcl_string_list rejects non-GUID and HCL-breaking tokens
 # ===========================================================================
-# Quoting alone is not enough — a malformed client-app id (embedded quote, space,
-# or a non-UUID token) must FAIL LOUD rather than be emitted as (broken) HCL. The
-# renderer validates every token as a bare GUID (assert_uuid) and dies otherwise.
-# Run each rejecting call in a SUBSHELL so die's `exit 1` cannot abort the runner.
+# Each rejecting call runs in a subshell, so die's `exit 1` cannot end the runner.
 if (hcl_string_list "not-a-uuid" SMOKE_TEST_CLIENT_IDS >/dev/null 2>&1); then
   bad "hcl_string_list must REJECT a non-UUID token (emitted a value instead of dying)"
 else ok "hcl_string_list rejects a non-UUID token (fail-loud)"; fi
@@ -1267,12 +1067,10 @@ if assert_uuid "04b07795-8ddb-461a-bbee-02f9e1bf7b46" X 2>/dev/null; then
 else bad "assert_uuid must accept a bare GUID"; fi
 
 # ===========================================================================
-# F3 (round-2): az discovery distinguishes NOT-FOUND from a REAL error
+# az discovery tells not-found from a real error
 # ===========================================================================
-# A blanket `|| true` on a discovery/list/show collapses a transient Azure error
-# (auth / throttling / network) into an empty result, so a create-if-absent caller
-# wrongly proceeds to CREATE. The az_discover helper captures exit status
-# SEPARATELY and dies on a non-zero exit; assert it exists and is wired in.
+# A `|| true` discovery reads a transient error as absence and creates a
+# duplicate; az_discover must exist and be used.
 if grep -q '^az_discover()' "$BOOT"; then
   ok "az_discover helper exists (distinguishes absent from real error)"
 else bad "bootstrap must define an az_discover helper (distinguish absent from error)"; fi
@@ -1286,9 +1084,7 @@ else ok "az_discover dies on a non-zero discovery exit (real error, not absence)
 if grep -q 'az_discover .*az ad app list' "$BOOT"; then
   ok "AAD app discovery routes through az_discover"
 else bad "AAD app discovery must route through az_discover"; fi
-# SP discovery uses `sp list --filter` (absent = empty/exit-0) — az_discover is on
-# the preceding continuation line — and NEVER `sp show` (which returns non-zero for
-# not-found and so can't distinguish absence from a real error).
+# SP discovery uses `sp list --filter` (absent = empty, exit 0), never `sp show`.
 if grep -q "az ad sp list --filter \"appId eq" "$BOOT" && ! grep -q 'az ad sp show' "$BOOT"; then
   ok "service-principal discovery uses 'sp list --filter' (absent = empty/exit-0), no 'sp show'"
 else bad "SP discovery must use 'az ad sp list --filter' (not 'sp show', which can't distinguish absent from error)"; fi
@@ -1303,19 +1099,15 @@ for pat in 'az ad app list .*\|\| true' \
 done
 
 # ===========================================================================
-# F2 (round-2): every `az ad sp create` FAILS LOUD (|| die) — no phantom success
+# Every `az ad sp create` fails loud (`|| die`, possibly on the next line)
 # ===========================================================================
-# Each service-principal create must be paired with `|| die` (the die is on the
-# continuation line for the `x="$(...)" \` form), so a genuine create failure
-# aborts with a clear message instead of a bare success line after a failed create.
 sp_create_lines="$(grep -c 'az ad sp create' "$BOOT" || true)"
 sp_create_guarded="$(grep -A2 'az ad sp create' "$BOOT" | grep -c '|| die' || true)"
 if [ "${sp_create_lines:-0}" -ge 3 ] && [ "${sp_create_guarded:-0}" -eq "${sp_create_lines:-0}" ]; then
   ok "every 'az ad sp create' is guarded by || die (${sp_create_guarded}/${sp_create_lines} fail-loud)"
 else bad "each 'az ad sp create' must fail loud (|| die); guarded=${sp_create_guarded} total=${sp_create_lines}"; fi
-# The AAD app creates are likewise fail-loud (no phantom appId after a failed
-# create). -A2 covers the dev-API create, whose `|| die` is two lines down (the
-# --sign-in-audience flag is on the intervening continuation line).
+# App creates too. -A2 covers the dev-API create, whose `|| die` is two lines
+# down.
 app_create_lines="$(grep -c 'az ad app create' "$BOOT" || true)"
 app_create_guarded="$(grep -A2 'az ad app create' "$BOOT" | grep -c '|| die' || true)"
 if [ "${app_create_lines:-0}" -ge 3 ] && [ "${app_create_guarded:-0}" -eq "${app_create_lines:-0}" ]; then
@@ -1323,15 +1115,10 @@ if [ "${app_create_lines:-0}" -ge 3 ] && [ "${app_create_guarded:-0}" -eq "${app
 else bad "each 'az ad app create' must fail loud (|| die); guarded=${app_create_guarded} total=${app_create_lines}"; fi
 
 # ===========================================================================
-# F4 (round-3): `az … show` EXISTENCE checks distinguish NOT-FOUND from a REAL error
+# `az ... show` existence checks tell not-found from a real error
 # ===========================================================================
-# The same masked-error hazard as F3, but on the create-vs-skip EXISTENCE checks
-# (storage account + per-env state container). A bare `if az … show; then … else
-# <create>` fires the create branch for ANY non-zero exit (auth / throttle /
-# network), not just genuine absence — so a real Azure error causes an erroneous
-# create attempt. The resource_absent_or_die helper classifies the exit: a
-# not-found signal (az exit 3, or a ResourceNotFound/ContainerNotFound marker) is
-# ABSENT (create); any other non-zero is a REAL error (die).
+# resource_absent_or_die: exit 3 or a not-found marker is absent (create); any
+# other non-zero dies.
 if grep -q '^resource_absent_or_die()' "$BOOT"; then
   ok "resource_absent_or_die helper exists (distinguishes not-found from a real 'show' error)"
 else bad "bootstrap must define resource_absent_or_die for 'az … show' existence checks"; fi
@@ -1373,18 +1160,11 @@ if grep -Eq 'if az storage (account|container) show' "$BOOT"; then
 else ok "no bare 'if az storage … show' create-decider (all route through resource_absent_or_die)"; fi
 
 # ===========================================================================
-# F4 (reopened): operator Storage-Blob-Data grant — SP-skip vs user-fail-loud
+# The operator's Storage Blob Data grant: SP session skips, user session fails loud
 # ===========================================================================
-# The old resolution was `operator_oid="$(az ad signed-in-user show … 2>/dev/null
-# || true)"`, which collapsed TWO different cases into one empty→silent-skip path:
-#   (a) EXPECTED: a SERVICE PRINCIPAL session (CI/automation) for which
-#       'signed-in-user show' legitimately fails — the per-operator grant is N/A
-#       and skipping it is BY DESIGN, and
-#   (b) GENUINE failure for a real USER (Graph down / auth / network) — which was
-#       SILENTLY swallowed, dropping the operator's Storage-Blob-Data grant.
-# The fix detects the principal TYPE first (az account show → user.type) then
-# branches: SP → skip (log, no die); user → resolve WITHOUT the mask, DIE LOUD on
-# a genuine failure. Tests stub `az` (no real Azure), exercising the new branch.
+# A service-principal session has no signed-in user, so the grant is skipped by
+# design; a user session whose lookup fails must die, never silently skip. Tests
+# stub `az`.
 
 if grep -q '^operator_state_grant_oid()' "$BOOT"; then
   ok "operator_state_grant_oid helper exists (branches SP-skip vs user-fail-loud)"
@@ -1405,12 +1185,9 @@ if grep -Eiq 'SERVICE PRINCIPAL.*skipping.*Storage Blob Data' "$BOOT"; then
   ok "SP session logs a clear 'skipping the per-operator Storage Blob Data grant (by design)' message"
 else bad "SP session must LOG a clear by-design skip of the operator Storage Blob Data grant"; fi
 
-# NOTE: the `az` mocks below are defined at TOP LEVEL (not inside the `$(...)`
-# / `(...)` that follows). System Bash 3.2 (macOS) has a parser bug that makes a
-# function definition INSIDE a command substitution abort with a 127 parse error
-# mid-suite; defining the mock first and calling only the helper inside the
-# substitution/subshell is valid on Bash 3.2 and 4/5 alike. `operator_state_grant_oid`
-# calls `az`, so the mock must keep the name `az`; each block redefines it.
+# The `az` mocks are defined at top level, never inside `$( )` or `( )`: bash 3.2
+# (macOS) aborts with a parse error on a function definition inside a command
+# substitution. Each block redefines `az`.
 
 # BEHAVIOUR (1): a SERVICE PRINCIPAL session yields SKIP_SP and does NOT die, and
 # does NOT even call 'signed-in-user show' (which legitimately fails for an SP).
@@ -1426,9 +1203,8 @@ if [ "$sp_out" = "SKIP_SP" ]; then
   ok "SP session -> operator_state_grant_oid emits SKIP_SP (deliberate fail-soft, no die, no signed-in-user call)"
 else bad "SP session must yield SKIP_SP (got '$sp_out')"; fi
 
-# BEHAVIOUR (2): a USER session whose signed-in-user lookup FAILS (Graph/auth/
-# network) must DIE LOUDLY (non-zero) — never silently skip the grant. Run the
-# helper in a SUBSHELL so die's `exit 1` cannot abort the runner.
+# (2) A user session whose lookup fails must die, never skip. In a subshell, so
+# die's `exit 1` cannot end the runner.
 az() {
   case "$*" in
     "account show --query user.type -o tsv") echo "user" ;;
@@ -1481,24 +1257,12 @@ else ok "principal-type query error -> operator_state_grant_oid dies loudly (via
 unset -f az
 
 # ===========================================================================
-# BUG A (MG-24): the deploy-identity summary heredoc renders the LITERAL text
-# `func publish` and NEVER executes command substitution.
+# The deploy-identity summary prints the literal `func publish`
 # ===========================================================================
-# The runbook line inside bootstrap_deploy_identity's SUMMARY heredoc must show
-# the operator the literal string `func publish`. The backticks around it MUST be
-# escaped (\`func publish\`) so the (unquoted) heredoc renders them verbatim
-# instead of treating them as a command substitution that would try to RUN the
-# Azure Functions Core Tools (`func publish`) at emit time — a bug that both
-# corrupts the emitted guidance AND fires an unintended local command.
-#
-# We EXERCISE the real function with a stubbed `az` (no Azure) and a stubbed
-# `func` that, IF it were ever invoked (i.e. if the backticks were live), would
-# print unmistakable Functions Core Tools signatures. A correct (escaped) heredoc
-# never calls `func`, so those signatures must be ABSENT and the literal present.
-#
-# Mocks are defined at TOP LEVEL (not inside the `$(...)` capture) for the Bash
-# 3.2 parser-bug reason documented above; only the function is CALLED inside the
-# substitution.
+# The backticks in the unquoted heredoc must be escaped, or emitting the summary
+# runs `func publish`. A stubbed `func` would print Functions Core Tools
+# signatures if called, so they must be absent and the literal present. Mocks at
+# top level (bash 3.2, above).
 az() {
   case "$*" in
     "account show --query id -o tsv")        echo "11111111-1111-1111-1111-111111111111" ;;
@@ -1516,25 +1280,14 @@ func() {
   echo "unknown argument publish"
   return 0
 }
-# MG-42: main() resolves OIDC_SUBJECT_PREFIX before ANY identity is provisioned,
-# so a harness that exercises an identity function must model that state. Without
-# it federated_environment_subject dies (by design — see the fail-closed test
-# immediately below), the identity aborts, and this heredoc assertion would be
-# testing a function that never reached its summary.
+# main() resolves OIDC_SUBJECT_PREFIX before any identity runs, so the harness
+# sets it; otherwise the identity dies at the subject and never reaches the
+# summary.
 deploy_summary="$( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}" bootstrap_deploy_identity 2>/dev/null || true )"
-# ...and the converse, which is the security property: with the prefix
-# UNRESOLVED the identity must abort rather than federate ':environment:<env>'.
-# The `|| exit 1` at the call site is what makes the die propagate out of the
-# command substitution instead of being swallowed into an empty subject.
-#
-# ASSERTED ON THE MESSAGE, not merely on a non-zero exit. bootstrap_deploy_identity
-# reads the state account before it composes the subject, so under a bare stub it
-# would die EARLIER for an unrelated reason and a status-only check would pass
-# vacuously. The stub below is complete enough to reach the subject step, and the
-# assertion names the die we mean.
-#
-# The stub is defined at TOP LEVEL for the Bash 3.2 parser-bug reason documented
-# above; only the call goes inside the `$(...)` capture.
+# ...and the converse: with the prefix unresolved the identity must abort, not
+# federate ':environment:<env>'. Asserted on the message, because an incomplete
+# stub would die earlier for another reason and pass vacuously. Stub at top level
+# (bash 3.2).
 az() {
   case "$*" in
     "account show --query id -o tsv")       echo "11111111-1111-1111-1111-111111111111" ;;
@@ -1548,27 +1301,19 @@ az() {
 mg42_unresolved_err="$(
   ( OIDC_SUBJECT_PREFIX="" bootstrap_deploy_identity 2>&1 >/dev/null )
 )" || true
-# The `|| true` sits OUTSIDE the substitution on purpose. The call site's
-# `|| exit 1` terminates the subshell outright — that is the point of it, and an
-# inner `|| true` would never run — so the capture must absorb the non-zero here
-# or errexit (inherited from sourcing bootstrap.sh) would end this suite.
+# `|| true` outside the substitution: the call site's `|| exit 1` ends the
+# subshell outright, so the capture must absorb the status or errexit ends this
+# suite.
 if printf '%s' "$mg42_unresolved_err" | matches 'before resolve_oidc_subject_prefix'; then
   ok "MG-42: an identity aborts AT the subject step when the prefix is unresolved (no bogus subject federated)"
 else bad "MG-42: bootstrap_deploy_identity must abort naming the unresolved subject prefix (got: ${mg42_unresolved_err})"; fi
 
 # ===========================================================================
-# MG-42: ensure_federated_credential reconciles to the DERIVED subject
+# ensure_federated_credential reconciles to the derived subject
 # ===========================================================================
-# This is the half of MG-42 that was actively destructive. ensure_federated_credential
-# reconciles on SUBJECT, so while the desired subject was the hardcoded
-# `repo:<owner>/<repo>:environment:<env>` every bootstrap re-run DELETED the
-# hand-corrected development-infra-apply credential and recreated it on the
-# broken subject — taking the live dev auto-apply loop down again each time.
-# Reconciling toward the DERIVED subject is what makes a re-run safe.
-#
-# Capture the az MUTATIONS the reconciler performs (fd 3 carries them past the
-# function's own logging) so the assertions are about what it DID, not what it
-# printed.
+# It reconciles on subject, so reconciling toward a hard-coded subject deleted the
+# correct credential on every re-run. fd 3 carries the az mutations past the
+# function's logging, so assertions are about what it did.
 #   usage: mg42_fc_calls <existing-subject-on-the-app> <desired-subject>
 mg42_fc_calls() {
   local existing="$1" desired="$2"
@@ -1594,11 +1339,9 @@ if [ -z "$mg42_calls" ]; then
   ok "MG-42: a re-run leaves the hand-corrected credential ALONE when the derived subject matches (the dev apply loop survives)"
 else bad "MG-42: a re-run must not touch a credential already on the derived subject (did: ${mg42_calls})"; fi
 
-# 2. The stale HARDCODED subject is reconciled FORWARD to the derived one —
-#    delete then recreate, and the recreate carries the derived subject.
-# The create's `--parameters` payload is multi-line JSON, so the subject lands on
-# a LATER line than the CREATE marker — grep the whole capture for it, never just
-# the marker line.
+# 2. A stale hard-coded subject is reconciled forward: delete, then a create
+#    carrying the derived subject. The payload is multi-line JSON, so grep the
+#    whole capture, not the CREATE line.
 mg42_calls="$(mg42_fc_calls "$mg42_legacy_subject" "$mg42_custom_subject")"
 if printf '%s\n' "$mg42_calls" | matches '^DELETE' \
    && printf '%s\n' "$mg42_calls" | matches '^CREATE' \
@@ -1633,19 +1376,11 @@ for sig in "unknown argument publish" "Core Tools Version" "Azure Functions Core
 done
 
 # ===========================================================================
-# BUG B (MG-24): dev API registration issues the scope + preauth as TWO SEPARATE
-# sequential Graph PATCHes; oauth2PermissionScopes and preAuthorizedApplications
-# are NEVER in the same PATCH body, and the preauth PATCH is SKIPPED when empty.
+# The dev API registration sends scope and preauth as two separate PATCHes
 # ===========================================================================
-# Graph validates preAuthorizedApplications.delegatedPermissionIds against scopes
-# that ALREADY EXIST on the app, so combining scope creation and preauth in one
-# atomic PATCH returns 400 and the whole api block fails. The fix issues the
-# oauth2PermissionScopes-defining PATCH FIRST, then a distinct second PATCH that
-# sets preAuthorizedApplications referencing the now-persisted scope id — and
-# skips the second PATCH entirely when there are no calling client ids.
-#
-# We capture every `az rest --method PATCH` --body via a stubbed `az` (bodies
-# written to disk, in order) and assert the two-PATCH split + empty-skip.
+# Graph checks preAuthorizedApplications against scopes already on the app, so
+# one combined PATCH returns 400. The second PATCH is skipped when there are no
+# client ids. A stubbed `az` writes each PATCH body to disk, in order.
 PATCH_DIR="$(mktemp -d)"
 # az mock: record each PATCH --body to patch-<n>.json in call order; serve the
 # reads the function makes so it reaches BOTH PATCHes.
@@ -1718,27 +1453,19 @@ unset -f az
 rm -rf "$PATCH_DIR" 2>/dev/null
 
 # ===========================================================================
-# MG-23 F14 (bootstrap half): the OUT-OF-RG GRANT INVENTORY
+# The out-of-RG grant inventory
 # ===========================================================================
-# tf-static-checks.sh CHECK 14 guards the TERRAFORM GRAPH. It cannot see these:
-# every genuinely out-of-resource-group grant in this system is BOOTSTRAP-managed
-# and lives in this file. So the complete set of role grants is pinned here, as
-# an exact inventory. Any NEW grant — of any role, at any scope, to any identity
-# — produces a line that is not in the expected set and FAILS, which forces the
-# question "does this escape the boundary?" to be answered in review rather than
-# discovered later.
-#
-# Continuation lines are joined first so a multi-line call is compared whole.
+# tf-static-checks.sh guards the Terraform graph; every out-of-RG grant is
+# bootstrap-managed and lives here. The full set of grants is pinned exactly, so a
+# new one fails until review decides whether it escapes the boundary.
+# Continuation lines are joined first.
 grant_calls="$(sed -e ':a' -e '/\\$/N; s/\\\n/ /; ta' "$BOOT" \
   | grep -E '^[[:space:]]*ensure_(conditioned_)?role_assignment[[:space:]]' \
   | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//; s/ \|\| die .*$//' | sort -u)"
-# The three container-scoped grants are three DIFFERENT identities and must not
-# be confused when reading this list:
-#   "$state_role"                  -> the PLAN identity (Reader for dev, which is
-#                                     the round-5 read-only demotion; still
-#                                     write-capable for prod, whose plan locks)
-#   "Storage Blob Data Contributor"-> the INFRA-APPLY identity (an apply writes state)
-#   "Storage Blob Data Reader"     -> the APP-DEPLOY identity (reads outputs only)
+# The container-scoped grants belong to three identities:
+#   "$state_role"                   -> the prod plan identity
+#   "Storage Blob Data Contributor" -> the infra-apply identity (writes state)
+#   "Storage Blob Data Reader"      -> the app-deploy identity (reads outputs)
 expected_grants="$(printf '%s\n' \
   'ensure_conditioned_role_assignment "$sp_id" ServicePrincipal "$INFRA_APPLY_RBAC_ROLE" "$rg_scope" "$condition"' \
   'ensure_role_assignment "$operator_oid" User "Storage Blob Data Contributor" "$state_sa_id"' \
@@ -1759,7 +1486,7 @@ ${grant_calls}"
 fi
 
 # ===========================================================================
-# MG-23 F9/F10: the condition derives from the ALLOWLIST FILE, with LIVE GUIDs
+# The condition derives from the allowlist file, with live GUIDs
 # ===========================================================================
 ALLOWLIST="$DIR/tf-managed-role-allowlist.tsv"
 if [ -f "$ALLOWLIST" ]; then
@@ -1783,15 +1510,10 @@ else ok "build_rbac_admin_condition contains no hardcoded GUID"; fi
 if grep -q 'GUID MISMATCH' "$BOOT"; then
   ok "a committed-vs-live GUID disagreement fails closed"
 else bad "bootstrap must fail closed when a committed GUID disagrees with the live one"; fi
-# The allowlisted role NAMES live in the allowlist file, not inlined here. Two
-# names are permitted to overlap — 'Storage Blob Data Contributor' and 'Storage
-# Blob Data Owner' — because bootstrap also reasons about blob DATA-PLANE roles
-# on the STATE ACCOUNT (granting the former, and sweeping for both in
-# STATE_WRITE_DATA_ROLES). That is an entirely separate concern from the
-# Terraform graph's role allowlist; the names merely collide. The check that
-# actually protects the single-derivation discipline is elsewhere and unaffected:
-# build_rbac_admin_condition is asserted to contain no GUID and to be built from
-# the resolved allowlist. Every OTHER allowlisted name must be absent here.
+# Allowlisted role names must not be inlined in bootstrap.sh. 'Storage Blob Data
+# Contributor' and 'Storage Blob Data Owner' may appear because bootstrap also
+# handles blob data-plane roles on the state account, a separate concern whose
+# names happen to collide.
 if [ -f "$ALLOWLIST" ]; then
   inlined=""
   while IFS= read -r r; do
@@ -1808,10 +1530,10 @@ if [ -f "$ALLOWLIST" ]; then
 fi
 
 # ===========================================================================
-# MG-23 F11: the emitted condition — BOTH clauses, no tolerance escape hatch
+# The emitted condition: both clauses, no tolerance escape hatch
 # ===========================================================================
-# EXERCISE the real builder with two sample GUIDs (not a grep of the source, so
-# an assembled-at-runtime bypass would still be caught).
+# Run the real builder with sample GUIDs, so a bypass assembled at run time is
+# still caught.
 sample_resolved="$(printf 'Role A\t11111111-1111-1111-1111-111111111111\nRole B\t22222222-2222-2222-2222-222222222222\n')"
 emitted_condition="$(build_rbac_admin_condition "$sample_resolved")"
 
@@ -1822,9 +1544,8 @@ else bad "condition must constrain roleAssignments/write via @Request RoleDefini
 if printf '%s' "$emitted_condition" | matches "PrincipalType\] ForAnyOfAnyValues:StringEqualsIgnoreCase{'ServicePrincipal'}"; then
   ok "write clause requires PrincipalType ServicePrincipal"
 else bad "the write clause must require PrincipalType ServicePrincipal"; fi
-# DELETE clause via @Resource. WITHOUT this the identity could revoke ANY role
-# assignment in the RG — including the Function App MI's — an outage primitive
-# that needs no escalation at all.
+# The delete clause via @Resource: without it the identity could revoke any role
+# assignment in the RG, the Function App's included.
 if printf '%s' "$emitted_condition" | matches "roleAssignments/delete" \
    && printf '%s' "$emitted_condition" | matches "@Resource\[Microsoft.Authorization/roleAssignments:RoleDefinitionId\]"; then
   ok "condition ALSO constrains roleAssignments/DELETE on @Resource RoleDefinitionId (not write-only)"
@@ -1838,10 +1559,8 @@ else bad "the emitted condition must carry the resolved role-definition GUIDs"; 
 if printf '%s' "$emitted_condition" | matches '!(Exists'; then
   bad "the condition contains an '!(Exists …)' tolerance — a one-field bypass (omit the attribute, satisfy the clause)"
 else ok "no '!(Exists …)' tolerance in the emitted condition"; fi
-# Comment lines are stripped: the prose that EXPLAINS why this tolerance is
-# forbidden legitimately contains the string, and must not trip the guard that
-# forbids it. Live code is what matters, and the emitted-condition assertion just
-# above is the authoritative check either way.
+# Comments stripped: the prose explaining why the tolerance is forbidden contains
+# the string.
 if grep -vE '^[[:space:]]*#' "$BOOT" | matches '!(Exists'; then
   bad "bootstrap.sh contains an '!(Exists …)' condition tolerance in live code"
 else ok "no '!(Exists …)' tolerance in bootstrap.sh live code"; fi
@@ -1856,47 +1575,31 @@ if (build_rbac_admin_condition "" >/dev/null 2>&1); then
 else ok "build_rbac_admin_condition refuses an empty allowlist (fail-loud)"; fi
 
 # ===========================================================================
-# MG-23 F7: ensure_conditioned_role_assignment RECONCILES the live condition
+# ensure_conditioned_role_assignment reconciles the live condition
 # ===========================================================================
-# The whole point: a tuple-only idempotence check FREEZES the condition at its
-# first value, so adding a role to the allowlist would report success while the
-# live condition still allowlisted the old set — and the next apply would fail
-# mid-run with AuthorizationFailed and a partially-applied stack. These are
-# BEHAVIOURAL tests against a mocked `az`, not greps.
+# A tuple-only check would freeze the first condition, and the next apply would
+# fail mid-run. Behavioural tests against a mocked `az`.
 COND_LOG="$(mktemp)"
 LIVE_ID=""
 LIVE_COND=""
-# The whole live assignment object the IN-PLACE reconcile reads back. Carries the
-# fields that must survive the update verbatim (principalId, roleDefinitionId,
-# scope) so the assertions can prove the PUT changes ONLY the condition.
+# The live assignment object the in-place reconcile reads back, with the fields
+# that must survive verbatim, so the PUT can be shown to change only the condition.
 LIVE_OBJ='{"id":"/ra/1","name":"ra1","principalId":"oid","principalType":"ServicePrincipal","roleDefinitionId":"/subscriptions/s/providers/Microsoft.Authorization/roleDefinitions/RBAC-ADMIN-GUID","scope":"/scope","condition":"COND-OLD","conditionVersion":"2.0"}'
-# Mock: records every create/update/delete; serves the three discovery queries
-# from LIVE_ID / LIVE_COND / LIVE_OBJ so each scenario can pose a different live
-# state.
+# Records every create, update and delete; serves the discovery queries from
+# LIVE_ID / LIVE_COND / LIVE_OBJ, so each scenario poses its own live state.
 az() {
   case "$*" in
-    # MG-23 blocker 2: the ID lookup projects ALL matches (`[].id`), never
-    # `[0].id`, so az_discover_unique can see — and refuse — an ambiguous
-    # >1-match result. Matched STRICTLY: if that query is ever narrowed to
-    # `[0].id`, this arm stops matching, the helper sees "absent", and scenario
-    # (2) below fails loudly rather than silently losing the uniqueness guard.
+    # The id lookup projects all matches (`[].id`). Matched strictly: narrowed to
+    # `[0].id`, this arm stops matching and scenario (2) fails.
     *"role assignment list"*"[].id"*) printf '%s' "$LIVE_ID" ;;
     # The whole-object read the in-place reconcile does. Matched on `-o json`,
     # which is what distinguishes it from the `-o tsv` condition read below.
     *"role assignment list"*"-o json"*) printf '%s' "$LIVE_OBJ" ;;
-    # The CONDITION read is matched LOOSELY (any projection) on purpose: this
-    # arm must serve whichever query shape the helper uses, so the multi-line
-    # scenario (2c) tests the real behaviour rather than a shape we assumed.
-    #
-    # RBAC REPLICA LAG MODEL (off unless LAG_STALE_READS is set). A real ARM
-    # read after a write can land on a replica that has not converged yet and
-    # return the PREVIOUS condition. With LAG_STALE_READS=N the first N condition
-    # reads of a scenario return LAG_STALE_COND regardless of what the mock
-    # durably stored; read N+1 onwards returns the stored value — i.e. the write
-    # DID take, the reader simply could not see it yet. The counter lives in a
-    # FILE, not a variable: every condition read happens inside a `$( … )`
-    # command substitution, so a variable increment would be discarded with the
-    # subshell and the lag would never advance.
+    # The condition read is matched loosely, so the multi-line scenario (2c) tests
+    # whatever query shape the helper uses.
+    # Replica lag (only with LAG_STALE_READS=N): the first N condition reads return
+    # LAG_STALE_COND, later ones the stored value. The counter is a file because each
+    # read runs inside `$( )`.
     *"role assignment list"*condition*)
       if [ -n "${LAG_STALE_READS:-}" ] && [ -f "${LAG_COUNT_FILE:-}" ]; then
         _lag="$(cat "$LAG_COUNT_FILE")"
@@ -1909,16 +1612,9 @@ az() {
       fi
       printf '%s' "$LIVE_COND"
       ;;
-    # THE IN-PLACE UPDATE. The PUT body arrives as an `@file` argument, so record
-    # the FILE CONTENTS, not just the argv — the assertions below need to prove
-    # what was actually sent to ARM, not merely that a command ran.
-    #
-    # THE PUT IS DURABLE BY DEFAULT (UPDATE_DURABLE=1): the mock writes the new
-    # condition back into LIVE_COND / LIVE_OBJ, so a subsequent read-back sees
-    # it. That models real ARM and is what lets scenario (6) below model the
-    # opposite — an ACCEPTED-BUT-NOT-STORED PUT — by flipping the switch. Without
-    # a durable default every drift scenario above would fail the new post-update
-    # verification for the wrong reason (the mock, not the code).
+    # The in-place update: record the @file contents, so assertions see what was sent.
+    # Durable by default (UPDATE_DURABLE=1), storing the new condition for later
+    # reads; UPDATE_DURABLE=0 models an accepted-but-not-stored PUT.
     *"role assignment update"*)
       echo "UPDATE $*" >> "$COND_LOG"
       for _a in "$@"; do
@@ -1933,18 +1629,10 @@ az() {
         esac
       done
       ;;
-    # THE CREATE IS DURABLE BY DEFAULT (CREATE_DURABLE=1), for exactly the same
-    # reason the update arm above is: the helper now READS THE GRANT BACK after
-    # creating it, so a mock that recorded the create without storing anything
-    # would make every create scenario fail on the mock's amnesia rather than on
-    # the code. Parse the --condition value out of the argv, store it as the
-    # live condition, and mint an assignment id so the `[].id` read-back sees
-    # the grant exist.
-    #
-    # CREATE_STORES_COND overrides what the mock CLAIMS to have stored,
-    # independently of what was sent — which is how the "ARM accepted the create
-    # but stored something else" scenario is posed. CREATE_DURABLE=0 models a
-    # create that never becomes readable at all.
+    # The create is durable by default (CREATE_DURABLE=1), because the helper reads
+    # the grant back: it stores the --condition value and mints an id.
+    # CREATE_STORES_COND overrides what it claims to store; CREATE_DURABLE=0 models a
+    # create that never becomes readable.
     *"role assignment create"*)
       echo "CREATE $*" >> "$COND_LOG"
       if [ "${CREATE_DURABLE:-1}" = "1" ]; then
@@ -1970,10 +1658,8 @@ if grep -q '^CREATE' "$COND_LOG" && grep -q 'COND-NEW' "$COND_LOG" \
   ok "conditioned grant: absent -> creates WITH the condition at version 2.0"
 else bad "conditioned grant must create with the condition (log: $(cat "$COND_LOG"))"; fi
 
-# (1b) ...and the create is VERIFIED BY READ-BACK, so it must also SUCCEED when
-#      the grant reads back correctly. Asserted on the EXIT STATUS, not just the
-#      log: a helper that always failed after creating would satisfy (1c) below
-#      while being unusable on a first-ever bootstrap.
+# (1b) The create is verified by read-back and must also succeed when the grant
+#      reads back right. Asserted on the exit status.
 : > "$COND_LOG"; LIVE_ID=""; LIVE_COND=""
 create_status=0
 create_out="$(ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope "COND-NEW" 2>&1)" \
@@ -1982,15 +1668,9 @@ if [ "$create_status" -eq 0 ] && printf '%s' "$create_out" | matches -i 'read-ba
   ok "conditioned grant: a create that reads back correctly VERIFIES and succeeds"
 else bad "a durable create must verify by read-back and succeed (exit=${create_status}, out: ${create_out})"; fi
 
-# (1c) THE FIRST-EVER BOOTSTRAP IS THE RUN THAT ESTABLISHES THE CONDITION.
-#      Before this, the create branch returned 0 the instant `az` exited 0 — and
-#      an `az` 0 means ARM ACCEPTED the request, not that the grant it stored
-#      carries the condition. A create that lands WITHOUT (or with a different)
-#      condition is an UNCONDITIONED RBAC-administrator grant at RG scope: the
-#      self-escalation primitive the condition exists to prevent, reported as a
-#      green "Conditioned … granted" line. Pose exactly that: ARM stores
-#      something other than what was sent.
-#      Subshell — the helper reports this with `die`, which exits.
+# (1c) A create stored without its condition (ARM stores something else) is an
+#      unconditioned RBAC administrator at RG scope, so it must fail. In a
+#      subshell: the helper dies.
 : > "$COND_LOG"; LIVE_ID=""; LIVE_COND=""
 if ( CREATE_STORES_COND="COND-SOMETHING-ELSE" \
      ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope "COND-NEW" >/dev/null 2>&1 ); then
@@ -1998,11 +1678,9 @@ if ( CREATE_STORES_COND="COND-SOMETHING-ELSE" \
 elif grep -q '^CREATE' "$COND_LOG"; then
   ok "conditioned grant: a create whose read-back differs is CAUGHT and FAILS (no false success)"
 else bad "the helper failed, but never issued the CREATE — it failed for the wrong reason, so the create read-back is not what was tested (log: $(cat "$COND_LOG"))"; fi
-#      ...and it must not print a success line while failing. Captured to a FILE
-#      via `if ( … ) >file`, not `out="$( … || true )"`: the helper reports this
-#      with `die`, which EXITS the substitution subshell outright, so the
-#      `|| true` never runs and the assignment trips the errexit that sourcing
-#      bootstrap.sh turns on. Same reason the subshell above is an `if` condition.
+# ...and print no success line while failing. Captured with `if ( ... ) >file`,
+# not `out="$( ... || true )"`: die exits the substitution, the `|| true` never
+# runs, and errexit (from sourcing bootstrap.sh) would end the suite.
 : > "$COND_LOG"; LIVE_ID=""; LIVE_COND=""
 MISMATCH_OUT="$(mktemp)"
 if ( CREATE_STORES_COND="COND-SOMETHING-ELSE" \
@@ -2013,23 +1691,16 @@ if ! grep -q '✅' "$MISMATCH_OUT"; then
 else bad "a create whose read-back differs must not print a success line (out: $(cat "$MISMATCH_OUT"))"; fi
 rm -f "$MISMATCH_OUT"
 
-# (1d) ABSENCE is retried (ARM create->read is eventually consistent), but the
-#      retry is BOUNDED and ends in a failure, never in an assumed success. An
-#      unbounded/absent retry would either abort the first-ever bootstrap on a
-#      normal replication lag, or — worse — treat "still cannot see it" as fine.
-#      COND_READBACK_* keep the test fast; the production defaults are 5 x 3s.
+# (1d) Absence is retried, but the retry is bounded and ends in failure, never
+#      assumed success. COND_READBACK_* keep this fast; production uses 5 x 3s.
 : > "$COND_LOG"; LIVE_ID=""; LIVE_COND=""
 if ( CREATE_DURABLE=0 COND_READBACK_ATTEMPTS=2 COND_READBACK_DELAY=0 \
      ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope "COND-NEW" >/dev/null 2>&1 ); then
   bad "a create that never becomes readable must FAIL after the bounded retry, not be assumed good (log: $(cat "$COND_LOG"))"
 else ok "conditioned grant: an unreadable create fails after a BOUNDED retry (absence is retried, never assumed)"; fi
 
-# (1e) CODE SHAPE — the create path must re-establish uniqueness via `[].id`
-#      through az_discover_unique. On this branch uniqueness was NEVER proven:
-#      the pre-create read returned EMPTY, which is what selected this branch,
-#      so without a fresh `[].id` read the `[0].condition` read below would be
-#      indexing a set of unknown size.
-#      (Extracted locally — cond_fn_body is not built until further down.)
+# (1e) Code shape: the create path re-establishes uniqueness with a `[].id` read
+#      through az_discover_unique before `[0].condition` (extracted locally).
 create_branch="$(awk '/^ensure_conditioned_role_assignment\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT" \
   | sed -n '/Creating CONDITIONED role assignment/,/^    return 0$/p')"
 if printf '%s\n' "$create_branch" | grep -vE '^[[:space:]]*#' | matches 'az_discover_unique' \
@@ -2044,9 +1715,8 @@ if [ ! -s "$COND_LOG" ]; then
   ok "conditioned grant: live condition matches -> no create, no delete (idempotent)"
 else bad "a matching live condition must be a no-op (log: $(cat "$COND_LOG"))"; fi
 
-# (2b) ...and the match tolerates whitespace/case differences, since Azure does
-# not return the exact bytes we sent. Without this the helper would churn the
-# grant on EVERY run — delete+create on a live RBAC-admin assignment, every time.
+# (2b) The match tolerates whitespace and case, or the grant would be reconciled
+# on every run.
 : > "$COND_LOG"; LIVE_ID="/ra/1"; LIVE_COND="  cond-same
 "
 ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope "COND-SAME" >/dev/null 2>&1
@@ -2054,17 +1724,10 @@ if [ ! -s "$COND_LOG" ]; then
   ok "conditioned grant: match is whitespace/case-insensitive (no spurious re-grant churn)"
 else bad "condition comparison must normalize whitespace/case (log: $(cat "$COND_LOG"))"; fi
 
-# (2c) REGRESSION — MULTI-LINE live condition (the shape Azure actually stores).
-#      az_discover_unique decides "how many objects matched?" by COUNTING OUTPUT
-#      LINES. That is right for an object id (one id per line) and WRONG for a
-#      condition, which is a multi-line string: routing the read-back through it
-#      made every re-run AFTER the grant existed die with a bogus
-#      "AMBIGUOUS: N objects match" and NEVER reconcile — converting the F7
-#      reconcile into a hard failure. The condition this bootstrap actually
-#      authors IS multi-line (two clauses), so this was the normal path, not an
-#      edge case. Both directions are exercised: no-op on match, reconcile on
-#      drift. Uniqueness is still enforced — on the ID read, which is where it
-#      belongs (scenario (5) below proves that guard is intact).
+# (2c) A multi-line live condition, the shape Azure stores. Counting output lines
+#      would read it as several objects and die AMBIGUOUS on every re-run. Both
+#      directions: no-op on match, reconcile on drift. Uniqueness stays enforced
+#      on the id read (scenario 5).
 multiline_cond="(
  (
   !(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})
@@ -2093,10 +1756,7 @@ if [ "$cond_status" -eq 0 ] && grep -q '^UPDATE' "$COND_LOG" \
   ok "conditioned grant: MULTI-LINE live condition that DRIFTED -> reconciled IN PLACE (update, no delete)"
 else bad "a drifted multi-line condition must reconcile in place, not die AMBIGUOUS and not delete+create (exit=${cond_status}, log: $(cat "$COND_LOG"))"; fi
 
-# CODE SHAPE: the condition read-back must not be routed through the
-# line-counting uniqueness guard at all. The behavioural tests above are
-# authoritative, but this pins the specific mistake so it cannot creep back in
-# under a mock that happens to return a single-line condition.
+# Code shape: no condition read goes through the line-counting uniqueness guard.
 cond_fn_body="$(awk '/^ensure_conditioned_role_assignment\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT")"
 if printf '%s\n' "$cond_fn_body" | grep -vE '^[[:space:]]*#' \
      | matches 'az_discover_unique.*condition'; then
@@ -2111,64 +1771,32 @@ if grep -q '^UPDATE' "$COND_LOG" && grep -q 'COND-NEW' "$COND_LOG"; then
   ok "conditioned grant: STALE live condition -> reconciled with the new condition"
 else bad "a stale live condition MUST be reconciled, not silently accepted (log: $(cat "$COND_LOG"))"; fi
 
-# (3a) THE NO-GRANT WINDOW. Reconciling by DELETE-then-CREATE leaves an interval
-#      in which the apply identity holds no RBAC-administrator grant at all.
-#      Under MG-23 the dev apply runs AUTOMATICALLY on every merge to `main`, so
-#      an operator re-running bootstrap can land on top of an in-flight apply:
-#      Terraform then hits AuthorizationFailed part-way through a role-assignment
-#      write and leaves the stack PARTIALLY APPLIED. The reconcile must therefore
-#      be a single in-place update — the grant is never absent, and never exists
-#      momentarily without a condition.
+# (3a) Reconcile is one in-place update, never delete+create: the grant is never
+#      absent, which matters because an apply may be running.
 : > "$COND_LOG"; LIVE_ID="/ra/1"; LIVE_COND="COND-OLD"
 ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope "COND-NEW" >/dev/null 2>&1
 if ! grep -q '^DELETE' "$COND_LOG" && ! grep -q '^CREATE' "$COND_LOG"; then
   ok "conditioned grant: reconcile NEVER deletes or re-creates (no no-grant window)"
 else bad "reconciling a live condition must NOT delete+recreate the grant — that strips RBAC-admin mid-flight (log: $(cat "$COND_LOG"))"; fi
 
-# (3b) The PUT body must change ONLY the condition. Everything identity-bearing —
-#      principalId, roleDefinitionId, scope — is carried through verbatim, so a
-#      malformed update cannot silently re-point the grant at a different
-#      principal or a different (broader) role.
+# (3b) The PUT changes only the condition: principalId, roleDefinitionId and scope
+#      pass through verbatim.
 if grep -q '"principalId": *"oid"' "$COND_LOG" \
    && grep -qi 'RBAC-ADMIN-GUID' "$COND_LOG" \
    && grep -q '"conditionVersion": *"2.0"' "$COND_LOG"; then
   ok "conditioned grant: the in-place PUT preserves principalId/roleDefinitionId and pins conditionVersion 2.0"
 else bad "the in-place update must carry the existing principalId and roleDefinitionId through verbatim at condition-version 2.0 (log: $(cat "$COND_LOG"))"; fi
 
-# (3c) CODE SHAPE — pin the specific regression. The reconcile path must contain
-#      no role-assignment DELETE at all, so delete+recreate cannot creep back in
-#      under a mock that happens not to exercise it.
+# (3c) Code shape: no role-assignment DELETE in the reconcile path.
 if printf '%s\n' "$cond_fn_body" | grep -vE '^[[:space:]]*#' \
      | matches 'az role assignment delete'; then
   bad "ensure_conditioned_role_assignment must not delete a role assignment — reconcile IN PLACE (delete+create opens a no-grant window)"
 else ok "ensure_conditioned_role_assignment contains no role-assignment delete (in-place reconcile only)"; fi
 
-# (3d) THE POST-UPDATE READ-BACK (MG-23 red). A 2xx from `az role assignment
-#      update` means ARM ACCEPTED the PUT, NOT that the new condition is what it
-#      will enforce. Those come apart routinely: a partially-applied PUT, an
-#      unconverged RBAC replica, a future az/ARM that ignores a field it does not
-#      recognize. In every such case an unverified helper prints "reconciled" and
-#      exits 0 over a grant still carrying the STALE condition — which is the
-#      FROZEN-CONDITION failure this helper exists to prevent, reintroduced one
-#      layer up, and now wearing a green bootstrap log. The operator's next signal
-#      would be an apply dying mid-run with AuthorizationFailed.
-#
-#      NEGATIVE PATH: with UPDATE_DURABLE=0 the mock ACCEPTS the update (exit 0,
-#      as ARM would) but does NOT store it, so the read-back still returns the old
-#      condition. The helper MUST FAIL. A pass here means the verification is
-#      absent or vacuous.
-#      RUN IT IN A SUBSHELL — `if ( … )`, exactly like scenario (4) below. The
-#      helper reports this failure with `die`, which `exit`s; called in THIS
-#      shell it would terminate the whole test run at the first correct
-#      behaviour. The subshell contains the exit so it reads as a boolean, and it
-#      also keeps the mock's LIVE_* mutations from leaking into later scenarios.
-#      COND_LOG is a file, so what the helper actually sent still survives.
-#      COND_READBACK_* are pinned small here for the same reason scenario (1d)
-#      pins them: the post-update read-back is RETRIED (see 3d-lag below), so at
-#      the production defaults this negative case would sleep through the whole
-#      5 x 3s budget before failing. The bounds only change how LONG the mismatch
-#      is retried, never WHETHER a durable mismatch fails — which is the property
-#      under test.
+# (3d) The post-update read-back. With UPDATE_DURABLE=0 the mock accepts the PUT
+#      but does not store it, so the helper must fail (CODING_STANDARDS.md "Every
+#      check can fail"). In a subshell, because the helper dies; COND_READBACK_*
+#      are small because the read-back retries before failing.
 : > "$COND_LOG"; LIVE_ID="/ra/1"; LIVE_COND="COND-OLD"
 if ( UPDATE_DURABLE=0 COND_READBACK_ATTEMPTS=2 COND_READBACK_DELAY=0 \
      ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope "COND-NEW" >/dev/null 2>&1 ); then
@@ -2177,9 +1805,7 @@ elif grep -q '^UPDATE' "$COND_LOG"; then
   ok "conditioned grant: an ACCEPTED-BUT-NOT-STORED update is caught by the read-back and FAILS (no false success)"
 else bad "the helper failed, but never issued the in-place UPDATE — it failed for the wrong reason, so the read-back verification is not what was tested (log: $(cat "$COND_LOG"))"; fi
 
-#      ...and the POSITIVE path: a durable update verifies and SUCCEEDS. Without
-#      this, a helper that always failed after an update would satisfy the
-#      negative case above while being unusable.
+# ...and a durable update verifies and succeeds.
 : > "$COND_LOG"; LIVE_ID="/ra/1"; LIVE_COND="COND-OLD"
 cond_status=0
 ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope "COND-NEW" \
@@ -2188,23 +1814,10 @@ if [ "$cond_status" -eq 0 ] && grep -q '^UPDATE' "$COND_LOG"; then
   ok "conditioned grant: a DURABLE update verifies by read-back and succeeds"
 else bad "a durable in-place update must verify and succeed (exit=${cond_status}, log: $(cat "$COND_LOG"))"; fi
 
-# (3d-lag) REPLICA LAG ON THE POST-UPDATE READ-BACK IS RETRIED, NOT REPORTED AS A
-#      VERIFICATION FAILURE. ARM role-assignment write->read is eventually
-#      consistent in BOTH directions — the CREATE path has retried for exactly
-#      this reason since (1d), and an in-place PUT is no more instantly readable
-#      than a create. An unretried post-update read lands on a replica that has
-#      not converged, sees the STALE condition, and aborts a bootstrap whose
-#      update in fact SUCCEEDED — turning routine RBAC lag into a hard failure on
-#      the highest-privilege grant in the repo.
-#
-#      The mock stores the PUT durably and then lies to the first two condition
-#      reads (LAG_STALE_READS=2 — the pre-update drift read plus the first
-#      post-update read-back), exactly as a lagging replica would. The helper must
-#      RETRY and SUCCEED. Asserted on three things together, because any one alone
-#      is satisfiable by a helper that never verifies at all: exit 0, the UPDATE
-#      really was issued, and the condition was read back MORE THAN ONCE after it
-#      (>= 3 reads total) — that last one is what proves the retry ran rather than
-#      the lag model quietly failing to engage.
+# (3d-lag) Replica lag on the read-back is retried, not reported as failure. The
+#      mock stores the PUT and returns the stale condition to the first two reads
+#      (LAG_STALE_READS=2). Asserted together: exit 0, the UPDATE was issued, and
+#      at least three condition reads (proving the retry ran).
 : > "$COND_LOG"; LIVE_ID="/ra/1"; LIVE_COND="COND-OLD"
 LAG_COUNT_FILE="$(mktemp)"; printf '0' > "$LAG_COUNT_FILE"
 lag_status=0
@@ -2218,12 +1831,8 @@ else bad "a post-update read-back that lags then converges must be RETRIED and s
 rm -f "$LAG_COUNT_FILE"
 unset LAG_COUNT_FILE
 
-# (3d-bounds) CODE SHAPE — the update path must REUSE the create path's retry
-#      bounds, not invent a second, independently-tunable strategy. Two knobs
-#      would drift: a future change tightening one would silently leave the other
-#      at the old budget, and the one left behind is whichever path the change
-#      author was not looking at. Pin that BOTH read-back loops read the SAME two
-#      environment overrides with the SAME defaults.
+# (3d-bounds) Code shape: both read-back loops use the same two overrides with
+#      the same defaults, so the two paths cannot drift.
 d3d_attempt_defaults="$(printf '%s\n' "$cond_fn_body" | grep -vE '^[[:space:]]*#' \
   | grep -c 'COND_READBACK_ATTEMPTS:-5' || true)"
 d3d_delay_defaults="$(printf '%s\n' "$cond_fn_body" | grep -vE '^[[:space:]]*#' \
@@ -2232,23 +1841,14 @@ if [ "$d3d_attempt_defaults" -eq 2 ] && [ "$d3d_delay_defaults" -eq 2 ]; then
   ok "conditioned grant: create and update read-backs share ONE retry strategy (same bounds, same defaults)"
 else bad "both the create and the update read-back must use the SAME retry bounds (COND_READBACK_ATTEMPTS:-5 / COND_READBACK_DELAY:-3); got attempts=${d3d_attempt_defaults}, delay=${d3d_delay_defaults} (expected 2 each)"; fi
 
-# (3e) CODE SHAPE — the post-update read-back must be a SINGLE-VALUE query, never
-#      routed through the line-counting uniqueness guard. The real condition is
-#      multi-line (two clauses), and az_discover_unique counts OUTPUT LINES to
-#      decide how many objects matched — so routing the verification through it
-#      would die "AMBIGUOUS: N objects match" on every genuine reconcile. This is
-#      the same mistake (2c) pinned for the drift read; pin it for the
-#      verification read too, since it is a second, later call.
+# (3e) Code shape: the post-update read-back is a single-value query, not through
+#      the line-counting guard.
 d3e_unique_count="$(printf '%s\n' "$cond_fn_body" | grep -vE '^[[:space:]]*#' \
   | grep -c 'az_discover_unique' || true)"
 d3e_cond_reads="$(printf '%s\n' "$cond_fn_body" | grep -vE '^[[:space:]]*#' \
   | grep -c '\[0\].condition' || true)"
-#      COUNTS UPDATED when the CREATE path gained its own read-back: there are
-#      now TWO az_discover_unique calls, and both are `[].id` reads (the
-#      pre-create existence read and the post-create uniqueness re-establish) —
-#      the invariant being pinned is unchanged, namely that NO condition read
-#      goes through the uniqueness guard. Condition reads rise to three: drift,
-#      post-update verify, post-create verify.
+# Two az_discover_unique calls, both `[].id` reads (pre-create and post-create);
+# at least three condition reads (drift, post-update, post-create).
 if [ "$d3e_unique_count" -eq 2 ] && [ "$d3e_cond_reads" -ge 3 ]; then
   ok "conditioned grant: all three condition reads (drift + post-update + post-create verify) are single-value; only the two [].id reads use the uniqueness guard"
 else bad "expected exactly TWO az_discover_unique calls (both [].id reads) and at least THREE single-value [0].condition reads (drift + post-update + post-create verification); got unique=${d3e_unique_count}, condition-reads=${d3e_cond_reads}"; fi
@@ -2266,20 +1866,10 @@ if (ensure_conditioned_role_assignment oid ServicePrincipal "RBAC Admin" /scope 
   bad "ensure_conditioned_role_assignment must REFUSE an empty condition (that is an unconditioned RBAC-admin grant)"
 else ok "ensure_conditioned_role_assignment refuses an empty condition"; fi
 
-# (5) The uniqueness guard on the ASSIGNMENT ID is still intact — fixing (2c)
-#     must not have loosened it. TWO matching assignment ids is genuine
-#     ambiguity (reconciling one and leaving the other is a silent half-fix on
-#     an RBAC-administrator grant), so it must still DIE rather than pick one.
-#
-#     Run in a FRESH `bash -c` with `set -euo pipefail`, exactly as bootstrap.sh
-#     runs for real — NOT via `if ( … )`. `az_discover_unique`'s `die` exits the
-#     `$( … )` command substitution it is called from, and the caller aborts
-#     because the FAILED ASSIGNMENT trips `set -e`. Inside an `if` condition the
-#     shell suppresses `set -e`, so an `if ( … )` wrapper would let the caller
-#     sail past the die with an empty id and CREATE a duplicate grant — i.e. the
-#     test would report a bug the production path does not have. This shape
-#     tests the real semantics; assert on the ambiguity message and on the
-#     mutation log, which must be empty.
+# (5) The uniqueness guard on the assignment id still dies on two matching ids.
+#     Run in a fresh `bash -c` with `set -euo pipefail`, as bootstrap.sh runs: an
+#     `if ( ... )` would suppress errexit and let the caller continue past the die
+#     with an empty id. Assert on the message and an empty mutation log.
 AMBIG_LOG="$(mktemp)"
 : > "$COND_LOG"
 COND_LOG="$COND_LOG" "$BASH" -c '
@@ -2313,17 +1903,10 @@ unset -f az
 rm -f "$COND_LOG"
 
 # ===========================================================================
-# MG-23 F8: stale federated credentials are PRUNED, not merely left unmentioned
+# Stale federated credentials are pruned, not merely left unmentioned
 # ===========================================================================
-# MG-23 reassigns which identity owns the bare `development` environment (it is
-# now the app-deploy identity's). Without a prune, an identity bootstrapped under
-# an earlier revision KEEPS its old credential trusting `…:environment:development`
-# — so a job in that environment could still assume the wrong identity. Trust is
-# revoked by DELETING the credential, not by ceasing to grant it.
-#
-# The fixture below uses a name that is NOT in the current environment map, on
-# purpose: it exercises "delete what is not expected" without depending on any
-# particular environment still existing.
+# Trust is revoked by deleting the credential. The fixture name is deliberately
+# outside the current map, so the test does not depend on any environment.
 if grep -q '^prune_unexpected_federated_credentials()' "$BOOT"; then
   ok "prune_unexpected_federated_credentials helper exists"
 else bad "bootstrap must prune federated credentials outside each identity's expected set"; fi
@@ -2356,7 +1939,7 @@ prune_sites="$(grep -c 'prune_unexpected_federated_credentials "\$app_id"' "$BOO
   || bad "each identity must prune its federated credentials (found ${prune_sites}, expected 4)"
 
 # ===========================================================================
-# MG-23: the infra-apply identity is OIDC-only, distinct, and emits its client id
+# The infra-apply identity is OIDC-only, distinct, and emits its client id
 # ===========================================================================
 if grep -q '^bootstrap_infra_apply_identity()' "$BOOT"; then
   ok "bootstrap_infra_apply_identity exists"
@@ -2391,22 +1974,11 @@ if grep -q 'does NOT set DEV_TF_BACKEND_READY' "$BOOT"; then
 else bad "bootstrap must state that it does not set DEV_TF_BACKEND_READY"; fi
 
 # ===========================================================================
-# MG-23 finding 5: no UNREACHABLE state-account fallback, and no az_discover
-# misuse on `az storage account show`
+# No unreachable state-account fallback, no az_discover on `az ... show`
 # ===========================================================================
-# az_discover's own contract says it is for LIST-style queries only — a query
-# whose EMPTY result means "absent". `az … show` returns NON-ZERO for not-found,
-# so az_discover DIES on an absent account and can never return empty. Three
-# call sites nevertheless wrapped their blob-data grant in
-# `if [ -n "$state_sa_id" ] … else warn "…run state bootstrap first" fi`, so
-# those else-branches were UNREACHABLE and their guidance was wrong: an operator
-# hitting that case would actually see az_discover's "REAL Azure error" message,
-# never the warning. The account is also guaranteed to exist by then —
-# bootstrap_state_backend runs first in main().
-#
-# Both halves are pinned. Removing the dead branch without also pinning the
-# lookup shape would let a future edit reintroduce `az_discover … show`, which
-# would restore the same unreachable-branch confusion one layer down.
+# `az ... show` exits non-zero for not-found, so az_discover could never return
+# the empty string an `else warn` branch waited for. Pin both: the dead branch is
+# gone, and the lookup shape cannot come back.
 if grep -q 'State storage account not found for blob-role scope' "$BOOT"; then
   bad "the UNREACHABLE state-account fallback branch is back — az_discover dies on an absent account (az … show returns non-zero for not-found), so this warn can never be reached and its 'run state bootstrap first' guidance is wrong"
 else ok "no unreachable state-account fallback branch (the absent-account case cannot occur: bootstrap_state_backend runs first and the lookup fails loud)"; fi
@@ -2415,29 +1987,21 @@ if printf '%s\n' "$(grep -A3 'az_discover ' "$BOOT")" | matches 'az storage acco
   bad "az_discover must not be used with 'az storage account show' — az_discover is for LIST-style queries whose empty result means ABSENT, and 'show' returns non-zero for not-found, so absence and error become indistinguishable"
 else ok "no az_discover invocation wraps 'az storage account show' (single-value show reads go through state_account_id, which fails loud)"; fi
 
-# ...and the three grant summaries the runbook and downstream readers rely on
-# must survive the branch removal. Deleting the dead `else` is only correct if
-# the SUCCESS path it wrapped is still there and still unconditional.
+# ...and the three grant summaries the runbook relies on survive, unconditional.
 sa_grant_oks="$(grep -c 'granted on container' "$BOOT" || true)"
 if [ "$sa_grant_oks" -eq 3 ]; then
   ok "all three container-scoped grant confirmations survive the fallback removal (now unconditional)"
 else bad "expected exactly 3 'granted on container' confirmations after removing the unreachable fallback; got ${sa_grant_oks}"; fi
 
 # ===========================================================================
-# FAIL-FAST PRECONDITIONS AND ERREXIT-SAFE GRANTS
-# ---------------------------------------------------------------------------
-# One theme runs through all of these: bootstrap.sh MUTATES LIVE RBAC under
-# `set -euo pipefail`, so anything that can abort it mid-sequence, or let it
-# sail past a guard, leaves the operator with a half-provisioned identity
-# boundary. Each assertion below pins one such path shut.
+# Fail-fast preconditions and errexit-safe grants
 # ===========================================================================
+# bootstrap.sh changes live RBAC under `set -euo pipefail`; each test below pins
+# shut a path that could abort it mid-sequence or let it pass a guard.
 
 # --- T1: the tool preflight is enumerated and runs before any mutation ------
-# A missing binary discovered mid-run aborts exactly where it hurts. The
-# motivating case: sha1 is needed by stable_guid, whose only caller runs AFTER
-# every RBAC grant and BEFORE either GitHub Environment is protected — so on a
-# machine without `sha1sum` (every macOS box) the run ended with all grants live
-# and zero protected environments.
+# A binary found missing mid-run (sha1sum on macOS) ended runs with every grant
+# live and no environment protected.
 req_missing=""
 for t in az gh jq mktemp awk sed sort tr cut grep wc paste rm; do
   case " ${REQUIRED_TOOLS:-} " in
@@ -2458,11 +2022,8 @@ if grep -q '| sha1sum' "$BOOT"; then
   bad "T1: bootstrap.sh must not pipe to a bare 'sha1sum' (macOS ships 'shasum', not 'sha1sum')"
 else ok "T1: no bare '| sha1sum' — the sha1 implementation is resolved (sha1sum OR shasum)"; fi
 
-# ...and PROVE it functionally: with sha1sum off PATH, stable_guid must still
-# produce a GUID, and THE SAME GUID. That equality is load-bearing — stable_guid
-# exists so a re-run reuses the same delegated-permission scope id instead of
-# minting a duplicate, so a digest that moved with the operator's OS would break
-# idempotence just as surely as a crash.
+# ...and with sha1sum off PATH, stable_guid still produces the same GUID, so a
+# re-run on macOS reuses the same scope id.
 guid_with="$(stable_guid seed)"
 sha1_farm="$(mktemp -d)"
 for b in cut shasum; do
@@ -2486,13 +2047,10 @@ else
 fi
 rm -rf "$sha1_farm"
 
-# The preflight is worthless if it runs after the first mutation. It must come
-# before the environment-map assertion and before every bootstrap_* step. (A
-# banner `log` ahead of it is not a mutation and does not count.)
+# The preflight must run before the environment-map assertion and every
+# bootstrap_* step (a banner `log` is not a mutation).
 main_body="$(awk '/^main\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT")"
-# COMMENTS STRIPPED before any ordering check: main()'s comments legitimately
-# NAME the calls they describe, so an ordering assertion over the raw body
-# measures prose placement rather than execution order.
+# Comments stripped first: main()'s comments name the calls they describe.
 main_code="$(printf '%s\n' "$main_body" | grep -vE '^[[:space:]]*#')"
 req_line="$(printf '%s\n' "$main_code" | grep -n 'require_tools' | head -1 | cut -d: -f1)"
 first_work="$(printf '%s\n' "$main_code" | grep -nE 'assert_federated_environment_map|bootstrap_[a-z_]+' \
@@ -2501,10 +2059,8 @@ if [ -n "$req_line" ] && [ -n "$first_work" ] && [ "$req_line" -lt "$first_work"
   ok "T1: require_tools runs BEFORE any mutation in main() (nothing is provisioned when it dies)"
 else bad "T1: require_tools must be the first work main() does (got require_tools@${req_line:-none}, first step@${first_work:-none})"; fi
 
-# --- T2: the blocking pre-activation gate actually BLOCKS -------------------
-# It used to be a `warn` printed AFTER "Bootstrap complete", with main()
-# returning 0 — so the one condition that must stop activation was a yellow line
-# under a green summary, and the exit status said everything was fine.
+# --- T2: the blocking pre-activation gate blocks ---------------------------
+# Non-zero exit and no "Bootstrap complete" when an environment is unprotected.
 t2_save_apply="$APPLY_ENV_STATUS"; t2_save_rec="$RECOVERY_ENV_STATUS"
 
 APPLY_ENV_STATUS="PROTECTED"; RECOVERY_ENV_STATUS="UNVERIFIED"
@@ -2534,12 +2090,9 @@ if [ -n "$t2_gate_line" ] && [ -n "$t2_done_line" ] && [ "$t2_gate_line" -lt "$t
   ok "T2: main() calls the gate BEFORE printing 'Bootstrap complete' (no success line behind a failed check)"
 else bad "T2: main() must call assert_environments_protected before the success line (gate@${t2_gate_line:-none}, success@${t2_done_line:-none})"; fi
 
-# --- T4: a failed/ambiguous discovery cannot fall through to a create -------
-# The operator state grant used to be written `ensure_role_assignment … || die`.
-# Putting the CALL in a `||` context suppresses errexit for the whole function
-# body, and az_discover_unique's `die` runs inside a command-substitution
-# SUBSHELL — so an AMBIGUOUS (>1 match) or errored discovery killed only the
-# subshell, left `existing` empty, and execution continued into the create.
+# --- T4: a failed or ambiguous discovery cannot fall through to a create ----
+# A call wrapped in `|| die` turns errexit off inside the helper, so a die inside
+# `$( )` left `existing` empty and the create ran.
 T4_LOG="$(mktemp)"
 "$BASH" -c '
   set -euo pipefail
@@ -2560,18 +2113,10 @@ if [ "$t4_rc" -ne 0 ] && grep -q 'AMBIGUOUS' "$T4_LOG" \
 else bad "T4: >1 matching assignment must abort before the create (rc=${t4_rc}, out: $(cat "$T4_LOG"))"; fi
 rm -f "$T4_LOG"
 
-# --- T4b: the SAME guarantee for the HIGHER-PRIVILEGE conditioned sibling ----
-# ensure_conditioned_role_assignment mints the RBAC-ADMINISTRATOR grant, so a
-# fall-through here is strictly worse than in the unconditioned helper above:
-# an AMBIGUOUS or errored discovery that lands empty sends execution into the
-# CREATE branch, issuing a second conditioned RBAC-administrator assignment on
-# top of a set the bootstrap just admitted it could not read.
-#
-# NOTE ON WHY THIS IS A SEPARATE TEST: T4's greps match the literal substring
-# `ensure_role_assignment` — which does NOT appear inside
-# `ensure_conditioned_role_assignment` (`ensure_` is followed by `conditioned_`,
-# not by `role_assignment`). The conditioned helper was therefore invisible to
-# every assertion above. Name it explicitly or it stays unguarded.
+# --- T4b: the same for the conditioned (RBAC-administrator) helper ----------
+# A fall-through there issues a second RBAC-administrator assignment. A separate
+# test because T4's greps match `ensure_role_assignment`, which the name
+# `ensure_conditioned_role_assignment` does not contain.
 T4B_LOG="$(mktemp)"
 "$BASH" -c '
   set -euo pipefail
@@ -2584,14 +2129,9 @@ T4B_LOG="$(mktemp)"
       *) return 0 ;;
     esac
   }
-  # THE CALL SITE DELIBERATELY SUPPRESSES ERREXIT (`|| true`). This is the whole
-  # point of the test and the only shape that distinguishes a guarded discovery
-  # from an unguarded one. Called BARE under `set -e`, even an UNGUARDED
-  # assignment aborts — the non-zero command substitution trips errexit on its
-  # own, so a bare call passes this test whether or not the guard is present.
-  # Put the call in a conditional context and errexit switches OFF for the whole
-  # function body: only the in-function `|| exit 1`, which runs `exit` in the
-  # CURRENT shell, can still stop the fall-through into the create.
+  # The call site suppresses errexit (`|| true`) on purpose: called bare, the
+  # failing substitution trips errexit by itself and the test passes with or without
+  # the guard. Only the in-function `|| exit 1` stops the fall-through here.
   ensure_conditioned_role_assignment oid ServicePrincipal "Role Based Access Control Administrator" /subscriptions/s/rg "@Request[x] StringEquals 1" || true
   echo "REACHED-END-WITHOUT-DYING"
 ' _ "$BOOT" >"$T4B_LOG" 2>&1 && t4b_rc=0 || t4b_rc=$?
@@ -2602,10 +2142,8 @@ if [ "$t4b_rc" -ne 0 ] && grep -q 'AMBIGUOUS' "$T4B_LOG" \
 else bad "T4b: >1 matching assignment must abort ensure_conditioned_role_assignment before the create (rc=${t4b_rc}, out: $(cat "$T4B_LOG"))"; fi
 rm -f "$T4B_LOG"
 
-# ...and the conditioned helper must carry the `|| exit 1` on EVERY discovery in
-# its body, not just the pre-create one. Each az_discover/az_discover_unique
-# command substitution inside the function is a place a subshell `die` can be
-# swallowed, so count them and require one `|| exit 1` per discovery.
+# ...and one `|| exit 1` per discovery in the conditioned helper, since each
+# `$( )` can swallow a die.
 t4b_fn="$(awk '/^ensure_conditioned_role_assignment\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT")"
 t4b_disc="$(printf '%s\n' "$t4b_fn" | grep -cE '="\$\(az_discover(_unique)? ' || true)"
 t4b_guard="$(printf '%s\n' "$t4b_fn" | grep -cE '\)"[[:space:]]*\|\|[[:space:]]*exit 1[[:space:]]*$' || true)"
@@ -2613,15 +2151,11 @@ if [ "$t4b_disc" -gt 0 ] && [ "$t4b_disc" -eq "$t4b_guard" ]; then
   ok "T4b: all ${t4b_disc} discoveries in ensure_conditioned_role_assignment carry '|| exit 1' (no swallowed subshell die)"
 else bad "T4b: ensure_conditioned_role_assignment has ${t4b_disc} discovery call(s) but only ${t4b_guard} '|| exit 1' guard(s) — an unguarded discovery lets a failed/ambiguous read fall through inside the RBAC-administrator helper"; fi
 
-# ...and no call site of EITHER helper may reintroduce the suppressing context.
-# `if ! ensure_… ` is not an acceptable alternative to `|| die`: it suppresses
-# errexit identically. Both names are checked — the conditioned helper is the
-# higher-privilege one and must fail loud exactly as its sibling does.
+# ...and no call site of either helper wraps it in `|| die` or `if !`: both turn
+# errexit off.
 for t4_fn_name in ensure_role_assignment ensure_conditioned_role_assignment; do
-  # -A1 so a backslash-continued call (the conditioned grant spans two lines)
-  # has its continuation inspected too. Anchor with a word boundary so
-  # `ensure_role_assignment` does not also match the conditioned helper's own
-  # call sites and double-report them.
+  # -A1 so a backslash-continued call is inspected whole; the boundary keeps
+  # `ensure_role_assignment` from matching the conditioned helper's calls.
   t4_calls="$(grep -vE '^[[:space:]]*#' "$BOOT" | grep -A1 -E "(^|[^_])${t4_fn_name} \"" || true)"
   if printf '%s\n' "$t4_calls" | matches -E '\|\||^[[:space:]]*if ! ' ; then
     bad "T4: no ${t4_fn_name} call site may sit in a '|| …' or 'if ! …' context — that suppresses errexit inside the function and lets a failed discovery fall through to a create"
@@ -2629,11 +2163,6 @@ for t4_fn_name in ensure_role_assignment ensure_conditioned_role_assignment; do
 done
 
 # --- T5: no unreachable state-account fallbacks, no az_discover misuse -------
-# az_discover is documented for LIST-style queries whose empty result means
-# "absent"; `az … show` exits NON-ZERO for not-found, so routing show through it
-# could only ever die or return a value — never the empty string the three
-# `else warn "run state bootstrap first"` branches were written to catch. The
-# branches were dead and their guidance was wrong.
 if grep -q 'State storage account not found for blob-role scope' "$BOOT"; then
   bad "T5: the unreachable state-account fallback branches (and their wrong guidance) must be gone"
 else ok "T5: no unreachable 'state storage account not found' fallback remains"; fi
@@ -2642,12 +2171,11 @@ if grep -vE '^[[:space:]]*#' "$BOOT" | grep -A2 'az_discover "' | matches 'az st
 else ok "T5: no az_discover invocation wraps 'az storage account show' (the lookup asserts non-empty directly)"; fi
 
 # ===========================================================================
-# HAR-61: the zero-role dev ACCEPTANCE PEER identity
+# The zero-role dev acceptance peer identity
 # ===========================================================================
-# The second caller for the HAR-55 cross-user SignalR proof. It shares the
-# `development` OIDC subject with the app-deploy identity — the ONE exception
-# the MG-23 F8 environment map allows — and that is safe only because it holds
-# no Azure role. Each half of that argument is asserted here.
+# It shares the `development` subject with the app-deploy identity, the one
+# exception the map allows, which is safe only while it holds no Azure role. Both
+# halves are asserted.
 
 # --- the map exception is NAMED, NARROW, and still fails closed elsewhere ----
 [ "${ACCEPTANCE_PEER_ENVIRONMENT:-}" = "$APP_DEPLOY_ENVIRONMENT" ] \
@@ -2677,9 +2205,8 @@ for har61_env in "$PLAN_IDENTITY_ENVIRONMENTS" "$INFRA_APPLY_ENVIRONMENT" "devel
   else bad "HAR-61: a peer on '${har61_env}' must die naming the acceptance peer (rc=${har61_rc}, out: ${har61_err})"; fi
 done
 
-# The exception does not launder any OTHER duplicate. With the peer following
-# app-deploy wherever it goes, app-deploy colliding with infra-apply still dies
-# on the F8 collision itself — not merely on the peer check.
+# The exception launders no other duplicate: app-deploy colliding with
+# infra-apply still dies on the collision itself.
 har61_rc=0
 har61_err="$( ( APP_DEPLOY_ENVIRONMENT="$INFRA_APPLY_ENVIRONMENT"; ACCEPTANCE_PEER_ENVIRONMENT="$INFRA_APPLY_ENVIRONMENT"; assert_federated_environment_map ) 2>&1 )" || har61_rc=$?
 if [ "$har61_rc" -ne 0 ] && printf '%s' "$har61_err" | matches 'more than one identity federates'; then
@@ -2710,9 +2237,8 @@ if [ -n "$har61_deploy_line" ] && [ -n "$har61_peer_line" ] && [ "$har61_peer_li
 else bad "HAR-61: main() must call bootstrap_acceptance_peer_identity after bootstrap_deploy_identity (deploy@${har61_deploy_line:-none}, peer@${har61_peer_line:-none})"; fi
 
 # --- behaviour, against a stubbed az ----------------------------------------
-# The stub is defined at TOP LEVEL for the Bash 3.2 parser-bug reason above; it
-# reads HAR61_* globals and appends every call that matters to HAR61_LOG (a file,
-# so calls made inside command substitutions are still recorded).
+# Stub at top level (bash 3.2). It reads HAR61_* globals and logs calls to a file,
+# so calls made inside `$( )` are recorded too.
 HAR61_LOG="$(mktemp)"
 HAR61_NEW_APP="55555555-5555-5555-5555-555555555555"
 HAR61_NEW_SP="66666666-6666-6666-6666-666666666666"
@@ -2834,16 +2360,14 @@ unset -f az har61_reset har61_run
 rm -f "$HAR61_LOG"
 
 # ===========================================================================
-# HAR-82: the dev WEB SPA registration + TOTP-enrolled acceptance test user
+# The dev web SPA registration and TOTP-enrolled acceptance test user
 # ===========================================================================
-# Every az and gh call is stubbed. State lives in FILES under $H82 (not shell
-# variables) so calls made inside command substitutions still change it, and
-# a second run sees what the first one created. The stubs are defined at TOP
-# LEVEL for the Bash 3.2 parser-bug reason documented above.
+# Every az and gh call is stubbed (top level, bash 3.2). State lives in files
+# under $H82, so calls inside `$( )` change it and a second run sees the first.
 #
 #   $H82/argv.log       every az/gh argv, one per line (the "process list")
-#   $H82/rest.log       every az rest: METHOD URI BODY (bodies passed as @file
-#                       are expanded, so this file DOES hold the password)
+#   $H82/rest.log       every az rest: METHOD URI BODY (@file bodies expanded,
+#                       so this file DOES hold the password)
 #   $H82/secret-values  NAME<TAB>value for each gh secret set (read from stdin)
 #   $H82/out            the step's stdout+stderr
 H82="$(mktemp -d)"
@@ -3192,11 +2716,10 @@ else bad "HAR-82: a credential on the SPA must die (rc=${H82_RC}, out: $(cat "$H
 
 
 # ===========================================================================
-# HAR-159: the dev iOS public-client registration
+# The dev iOS public-client registration
 # ===========================================================================
-# Reuses the HAR-82 stubs above: the same API registration, Graph and gh, with
-# the iOS app's own registration, service principal, credentials and grant in
-# $H82/ios_*.
+# Reuses the web stubs above, with the iOS app's own registration, SP,
+# credentials and grant in $H82/ios_*.
 h159_run() {
   H82_RC=0
   ( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}"; bootstrap_dev_ios_registration ) \
@@ -3340,17 +2863,11 @@ else bad "HAR-159: each client needs its own grant and variable (vars: $(cat "$H
 unset -f az gh h82_rest h82_reset h82_run h82_secret h82_count h82_web_patch h82_api_step h82_preauth_ok h159_run h159_ios_patch
 rm -rf "$H82"
 
-# --- HAR-125: an early match in a large input is a match, not "no match" -----
-# `writer | grep -q X` under pipefail: grep -q exits at its first match, the
-# writer's next write() gets SIGPIPE, and the pipeline returns 141, which `if`
-# reads as "no match". The infrastructure scripts now hand grep a variable
-# through a here-string (bash) or a here-document (the POSIX-sh gates), so no
-# writer's status reaches the result.
-#
-# The input makes the old form fail EVERY time, not sometimes: the match is on
-# line 1 and 2 MiB follow it. Before grep -q exits, the writer can have pushed at
-# most one pipe buffer that grep read plus one pipe buffer still queued (64 KiB
-# each on Linux), so most of the 2 MiB is always still unwritten when grep exits.
+# --- An early match in a large input is a match, not "no match" -------------
+# Under pipefail, `writer | grep -q X` returns 141 when grep exits early and the
+# writer gets SIGPIPE. The scripts now give grep a here-string (bash) or a
+# here-document (POSIX-sh gates). The match is on line 1 with 2 MiB after it, so
+# the old form fails every time, not sometimes.
 h125_big='main'$'\n'
 h125_line="$(printf '%099d' 0)"$'\n'
 h125_i=0
@@ -3360,11 +2877,9 @@ if [ "${#h125_big}" -gt 2097152 ]; then
   ok "HAR-125: the test input is ${#h125_big} bytes, over 2 MiB, with the match on line 1"
 else bad "HAR-125: the test input must exceed 2 MiB (got ${#h125_big} bytes)"; fi
 
-# The OLD form fails, and the failure is the writer's: grep matched (exit 0),
-# printf died on the closed pipe (141 from SIGPIPE, or 1 if SIGPIPE is ignored
-# and the write returns EPIPE), and pipefail reports the pipeline as failed.
-# Sourcing bootstrap.sh turned errexit on; the `|| true` keeps this deliberate
-# failure from ending the suite and leaves PIPESTATUS to be read inside.
+# The old form fails, and the failure is the writer's (141, or 1 with SIGPIPE
+# ignored). `|| true` keeps it from ending the suite (errexit is on from sourcing
+# bootstrap.sh); PIPESTATUS is read inside.
 { printf '%s\n' "$h125_big" 2>/dev/null | grep -qx 'main'; h125_ps=("${PIPESTATUS[@]}"); } || true
 if [ "${h125_ps[1]}" -eq 0 ] && [ "${h125_ps[0]}" -ne 0 ]; then
   ok "HAR-125: the old pipe form reads a match as a failure (printf exit ${h125_ps[0]}, grep exit ${h125_ps[1]})"
@@ -3382,10 +2897,9 @@ if h125_names="$(h125_producer | cut -f1)" && grep -qx 'main' <<<"$h125_names"; 
   ok "HAR-125: capturing the producer first, then a here-string, finds the match"
 else bad "HAR-125: capture-then-here-string must find 'main' on line 1"; fi
 unset h125_names
-# The here-document form the POSIX-sh gates use (tf-plan-secret-inspection.sh,
-# tf-plan-destroy-guard.sh), run under bash AND sh, which is dash on the CI
-# runner, both with pipefail where the shell has it. The input goes through a
-# file because one argv string is capped at 128 KiB on Linux.
+# The here-document form the POSIX-sh gates use, under bash and under dash (sh on
+# CI), with pipefail where the shell has it. Input via a file: one argv string is
+# capped at 128 KiB on Linux.
 h125_dir="$(mktemp -d)"
 printf '%s' "$h125_big" > "$h125_dir/input"
 # shellcheck disable=SC2016  # $v is expanded by the inner shell, not this one

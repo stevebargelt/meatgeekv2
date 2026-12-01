@@ -12,7 +12,7 @@ That bound is what makes an unattended apply with rights to write role assignmen
 ## Consequences
 
 - Every `azurerm_role_assignment` declares `principal_type = "ServicePrincipal"`: the condition requires it, and without it the apply is denied. The fix for a denied grant is never to loosen the condition, for example with `!(Exists ...)`, which any caller satisfies by leaving the attribute out.
-- The provider's subscription-scope resource-provider registration is turned off (`resource_provider_registrations = "none"`). Providers are registered by bootstrap, as the operator.
+- The provider's subscription-scope resource-provider registration is turned off (`resource_provider_registrations = "none"`). The operator registers providers once (`az provider register --namespace Microsoft.<X>`); an unregistered provider fails the apply instead of being registered silently.
 - Adding a role to the graph means adding it to the allowlist and re-running bootstrap as an operator.
 
 History: MG-23 (F11, F18).
