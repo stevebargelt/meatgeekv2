@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the MeatGeek Wi-Fi watchdog once a minute
+Documentation=https://github.com/stevebargelt/meatgeekv2/blob/main/docs/devices/runbook.md
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+# The default (1min) would let a run slip by up to a minute.
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

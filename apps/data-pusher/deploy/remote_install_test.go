@@ -180,7 +180,8 @@ func newPiEnv(t *testing.T) *piEnv {
 	linkHostTools(t, e.bin)
 	// The bundle: the repository's units, rule and script, a stand-in
 	// controller, and the fake pusher.
-	for _, f := range []string{"meatgeek-controller.service", "meatgeek-pusher.service", "99-meatgeek.rules", remoteScript} {
+	for _, f := range []string{"meatgeek-controller.service", "meatgeek-pusher.service", "99-meatgeek.rules", remoteScript,
+		watchdogScript, "meatgeek-wifi-watchdog.service", "meatgeek-wifi-watchdog.timer"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -365,6 +366,8 @@ func TestRemoteInstallFresh(t *testing.T) {
 		"systemctl daemon-reload",
 		"systemctl enable meatgeek-controller.service",
 		"systemctl start meatgeek-controller.service",
+		"systemctl enable meatgeek-wifi-watchdog.timer",
+		"systemctl start meatgeek-wifi-watchdog.timer",
 	}
 	if got := callStrings(systemWrites(r.calls)); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("system changes:\n got:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
@@ -376,13 +379,16 @@ func TestRemoteInstallFresh(t *testing.T) {
 	}
 	// Installed files and modes.
 	for rel, mode := range map[string]fs.FileMode{
-		"/usr/local/bin/meatgeek-controller":              0o755,
-		"/usr/local/bin/meatgeek-pusher":                  0o755,
-		"/etc/udev/rules.d/99-meatgeek.rules":             0o644,
-		"/etc/systemd/system/meatgeek-controller.service": 0o644,
-		"/etc/systemd/system/meatgeek-pusher.service":     0o644,
-		"/etc/modules-load.d/meatgeek.conf":               0o644,
-		"/var/lib/meatgeek-pusher":                        fs.ModeDir | 0o700,
+		"/usr/local/bin/meatgeek-controller":                 0o755,
+		"/usr/local/bin/meatgeek-pusher":                     0o755,
+		"/etc/udev/rules.d/99-meatgeek.rules":                0o644,
+		"/etc/systemd/system/meatgeek-controller.service":    0o644,
+		"/etc/systemd/system/meatgeek-pusher.service":        0o644,
+		"/usr/local/sbin/meatgeek-wifi-watchdog":             0o755,
+		"/etc/systemd/system/meatgeek-wifi-watchdog.service": 0o644,
+		"/etc/systemd/system/meatgeek-wifi-watchdog.timer":   0o644,
+		"/etc/modules-load.d/meatgeek.conf":                  0o644,
+		"/var/lib/meatgeek-pusher":                           fs.ModeDir | 0o700,
 	} {
 		info, err := os.Stat(filepath.Join(e.root, rel))
 		if err != nil {
@@ -448,7 +454,8 @@ func TestRemoteInstallCopiesOnlyTheCertificate(t *testing.T) {
 	for _, en := range entries {
 		names = append(names, en.Name())
 	}
-	if got := strings.Join(names, " "); got != "99-meatgeek.rules device.crt meatgeek-controller meatgeek-controller.service meatgeek-pusher meatgeek-pusher.service remote-install.sh" {
+	if got := strings.Join(names, " "); got != "99-meatgeek.rules device.crt meatgeek-controller meatgeek-controller.service meatgeek-pusher meatgeek-pusher.service "+
+		"meatgeek-wifi-watchdog.service meatgeek-wifi-watchdog.sh meatgeek-wifi-watchdog.timer remote-install.sh" {
 		t.Errorf("bundle: %s", got)
 	}
 	identityDir := filepath.Join(e.root, "var/lib/meatgeek-pusher/identity")
@@ -534,6 +541,48 @@ func TestRemoteInstallNewControllerRestartsIt(t *testing.T) {
 	}
 	if got := e.read("/usr/local/bin/meatgeek-controller"); got != "controller v2\n" {
 		t.Errorf("controller: %q", got)
+	}
+}
+
+// #554: the installed watchdog is the repository's script; a changed
+// watchdog unit or script is installed and the timer restarted, and nothing
+// else is touched.
+func TestRemoteInstallWifiWatchdog(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	if r := e.install(); r.code != 0 {
+		t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if got, want := e.read("/usr/local/sbin/meatgeek-wifi-watchdog"), string(mustRead(t, watchdogScript)); got != want {
+		t.Error("the installed watchdog is not the repository's script")
+	}
+	for _, change := range []struct {
+		file, installed string
+		want            []string
+	}{
+		{"meatgeek-wifi-watchdog.timer", "/etc/systemd/system/meatgeek-wifi-watchdog.timer",
+			[]string{"systemctl daemon-reload", "systemctl restart meatgeek-wifi-watchdog.timer"}},
+		{"meatgeek-wifi-watchdog.service", "/etc/systemd/system/meatgeek-wifi-watchdog.service",
+			[]string{"systemctl daemon-reload", "systemctl restart meatgeek-wifi-watchdog.timer"}},
+		// The timer runs the script afresh each minute: nothing to restart.
+		{watchdogScript, "/usr/local/sbin/meatgeek-wifi-watchdog", nil},
+	} {
+		content := string(mustRead(t, change.file)) + "# changed\n"
+		e.writeBundle(change.file, content, 0o644)
+		r := e.install()
+		if r.code != 0 {
+			t.Fatalf("%s changed: exit %d\nstderr:\n%s", change.file, r.code, r.stderr)
+		}
+		if got := callStrings(systemWrites(r.calls)); strings.Join(got, "|") != strings.Join(change.want, "|") {
+			t.Errorf("%s changed: system changes %v, want %v", change.file, got, change.want)
+		}
+		if got := e.read(change.installed); got != content {
+			t.Errorf("%s changed: %s was not replaced", change.file, change.installed)
+		}
+	}
+	info, err := os.Stat(filepath.Join(e.root, "/usr/local/sbin/meatgeek-wifi-watchdog"))
+	if err != nil || info.Mode() != 0o755 {
+		t.Errorf("the replaced watchdog: %v, %v", info, err)
 	}
 }
 
