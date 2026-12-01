@@ -905,6 +905,10 @@ The app asks for permission, registers the phone and presents the notifications
   cook's screen on the Cooks tab, live panel and all, from the background or
   from a closed app (the launching tap is held until the screens are ready,
   and until sign-in when the session is restoring).
+- **The main thread**: both delegate calls take the completion-handler form,
+  not the `async` one. `NotificationDelivery.onMain` (MeatGeekKit) runs the work on the
+  main actor, then calls iOS's handler on the main thread. Calling the handler from
+  any other thread made UIKit assert, and the app crashed on every tap (#508).
 - **Device screen**: it no longer shows the device's "Push notifications"
   setting, which nothing acts on.
 
@@ -916,6 +920,10 @@ registered twice, a changed token, a failed registration retried, a 401,
 a token from before sign-in, the token id, sign-out (with and without a
 failed delete, unregistering from APNs and registering again at the next
 sign-in), a token sent on every launch, a tap, the payload, and UI test mode's stub.
+Its "the delegate's thread" suite calls `NotificationDelivery.onMain` from a
+background queue and checks that the work runs, and then the completion handler,
+on the main thread. It also maps each response (`AlertResponse`): a tap,
+Acknowledge, a dismissal, and a payload without the ids.
 `testDeclinedAlertsSayOffOnTheCookScreen` and `testTappedAlertOpensItsCook`
 (MeatGeekUITests) drive the screens on `StubNotifications`. No automated test
 shows delivery or the real adapter: the simulator on a GitHub-hosted runner

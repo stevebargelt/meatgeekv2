@@ -1,6 +1,7 @@
 import Foundation
 import MeatGeekAPI
 import Testing
+import UserNotifications
 @testable import MeatGeekKit
 
 /// Alerts on this phone (#245): the permission flow, the token's
@@ -593,5 +594,53 @@ struct NotificationSignOutTests {
         await session.signOut()
         let after = try? await api.listPushTokens().ok.body.json.items.map(\.id)
         #expect(after == [])
+    }
+}
+
+/// Where a notification delegate call's work, and iOS's completion handler,
+/// run (#508): UIKit asserts when the handler is called off the main thread.
+@Suite("Notifications: the delegate's thread")
+struct NotificationDeliveryTests {
+    /// Whether the caller is on the main thread; a synchronous function,
+    /// so an async closure can ask.
+    nonisolated static func onMainThread() -> Bool { Thread.isMainThread }
+
+    @Test("called off the main thread: the work runs on the main actor, then the completion handler on the main thread")
+    func completesOnMain() async {
+        let seen = await withCheckedContinuation { (finished: CheckedContinuation<[String], Never>) in
+            DispatchQueue.global().async {
+                #expect(!Self.onMainThread())
+                let log = Log()
+                NotificationDelivery.onMain({
+                    await Task.yield()
+                    log.add(Self.onMainThread() ? "work on main" : "work off main")
+                }, then: {
+                    log.add(Self.onMainThread() ? "done on main" : "done off main")
+                    finished.resume(returning: log.entries)
+                })
+            }
+        }
+        #expect(seen == ["work on main", "done on main"])
+    }
+
+    @Test("a tap on the alert opens its cook; Acknowledge acknowledges its Milestone; anything else does nothing")
+    func response() {
+        let tap = UNNotificationDefaultActionIdentifier
+        #expect(AlertResponse.tapAction == tap)
+        #expect(AlertResponse(action: tap, userInfo: ["cookId": "c1"]) == .open(cookID: "c1"))
+        #expect(AlertResponse(action: tap, userInfo: ["cookId": "c1", "milestoneId": "m1"]) == .open(cookID: "c1"))
+        #expect(AlertResponse(action: tap, userInfo: [:]) == nil)
+        #expect(
+            AlertResponse(action: AlertPayload.acknowledgeAction, userInfo: ["cookId": "c1", "milestoneId": "m1"])
+                == .acknowledge(MilestoneAlert(cookID: "c1", milestoneID: "m1"))
+        )
+        #expect(AlertResponse(action: AlertPayload.acknowledgeAction, userInfo: ["cookId": "c1"]) == nil)
+        #expect(AlertResponse(action: UNNotificationDismissActionIdentifier, userInfo: ["cookId": "c1"]) == nil)
+    }
+
+    /// What the closures saw, in order; written from one thread at a time.
+    private final class Log: @unchecked Sendable {
+        private(set) var entries: [String] = []
+        func add(_ entry: String) { entries.append(entry) }
     }
 }
