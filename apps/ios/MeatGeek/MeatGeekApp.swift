@@ -69,12 +69,10 @@ enum AppComposition {
                 activities: app.activities, activityLive: nil
             )
         }
-        let session = makeSession(bundle: bundle)
         // #401: the live proof turns on the connection log.
-        let live = LiveServices(
-            createHub: SignalRLiveHub.factory,
-            log: LiveConnectionLog.from(environment: environment, now: { Date() })
-        )
+        let log = LiveConnectionLog.from(environment: environment, now: { Date() })
+        let session = makeSession(bundle: bundle, log: log)
+        let live = LiveServices(createHub: SignalRLiveHub.factory, log: log)
         let activities = ActivityKitLiveActivities()
         let notifications = NotificationsModel(port: SystemNotifications.shared, session: session, defaults: .standard)
         // #251: the push-to-start token goes to the API with the device token.
@@ -90,7 +88,7 @@ enum AppComposition {
     }
 
     @MainActor
-    static func makeSession(bundle: Bundle) -> SessionModel {
+    static func makeSession(bundle: Bundle, log: LiveConnectionLog? = nil) -> SessionModel {
         switch AppConfig.parse(infoDictionary: bundle.infoDictionary) {
         case .invalid(let problems):
             return .unavailable(
@@ -104,6 +102,15 @@ enum AppComposition {
                     config: config,
                     bundleIdentifier: bundle.bundleIdentifier ?? "com.meatgeek.ios"
                 )
+                // #484: every call to MSAL in the connection log, so a request
+                // that never left the app shows whether its token came back.
+                // Not the cache hits: one per API call would push the
+                // connection's own lines out of the log.
+                if let log {
+                    provider.onTokenEvent = { event in
+                        if event != .cached { log.append("token", event) }
+                    }
+                }
                 return SessionModel(
                     tokenProvider: provider,
                     api: APIClientFactory.makeClient(baseURL: config.apiBaseURL, tokenProvider: provider)

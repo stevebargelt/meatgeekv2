@@ -552,6 +552,18 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   every connection writes its steps to a `LiveConnectionLog` that the cook
   screen shows. A Foundation start error (a `URLError`) is logged as its domain
   and code only, so the log carries no URL (`LiveConnectionEvent.reason`).
+  The log also shows each access-token step except a cache hit (#484, below).
+  Stopping a hub never runs on the main thread: SignalR-Client-Swift's stop
+  waits for a start in flight to end, up to URLSession's 60 s (#484).
+- **Access token** (`SharedAccessToken`, #484): every API call's bearer token
+  comes from one shared token, cached until 5 minutes before it expires. While
+  one `acquireTokenSilent` is in flight every other caller waits for it, and
+  one that has not answered in 5 s (`SharedAccessToken.stallLimit`) is given
+  up so the next caller asks afresh. The suspicion (#484, not yet proven) is
+  that several silent-token calls at once (the Start sheet and two live
+  connections) sometimes never call back, so the request each was for is
+  never sent. Sign-in (before and after the sheet) and sign-out forget the
+  token.
 - **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Smoker and
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
