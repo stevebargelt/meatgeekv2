@@ -649,7 +649,8 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
   content state (the latest reading's smoker and probes in °F, the cook's
-  targets, the device's unit, the reading's time, the probes' reached times
+  targets, the Smoker Range with a Smoker Target (`smokerRange`, ± °F,
+  #371), the device's unit, the reading's time, the probes' reached times
   (`targetsReached`), each Food Port's Cut name (`cutNames`, #380), the
   update's send time (`updatedAt`), `ended` and the cook's end (`endedAt`))
   are the spec's
@@ -660,12 +661,15 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   app carry the same JSON. Dates in them are ISO strings, not `date-time`:
   ActivityKit decodes a push with a default `JSONDecoder`. The content state
   allows no other properties, so a build decodes only the fields it was
-  built with: once the server sends a new field (`cutNames`, #380), an older
+  built with: once the server sends a new field (`cutNames`, #380;
+  `smokerRange`, #371), an older
   build drops those pushes and its activity stops updating until the app is
   updated.
 - **What it shows** (`CookActivityPresenter`, MeatGeekKit): the cook's name;
   the elapsed time, ticking from the cook's start; the smoker as reading
-  against target (`224° / 225°`, `224°` with no target, `—` with no reading);
+  against target and Smoker Range (`224° / 225° ±25°`; the range converts as
+  a difference, so ±25 °F is `±14°` in celsius; `224°` with no target, `—`
+  with no reading);
   and each probe that has a reading next to its target (`187° → 203°`). A
   probe with no reading is left out. A probe is labelled with its Cut's name
   (`Brisket point`), `Food 1` when its Food Port has none; the compact Dynamic
@@ -676,7 +680,8 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   - The **Dynamic Island** shows the probe closest to a target it has not
     reached (a tie goes to the lower probe); when every shown probe with a
     target has reached it, the most recently reached one with the mark and
-    no time (`204° ✓`); with no probe target, the smoker.
+    no time (`204° ✓`); with no probe target, the smoker, without its range
+    (`224° / 225°`).
   - **Stale**: each update's stale date is three minutes after its
     `updatedAt` (`CookActivityPresenter.staleDate`). When the system says it
     has passed (`context.isStale`), the activity shows `as of 3:42 PM`, the

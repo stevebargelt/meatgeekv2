@@ -139,6 +139,26 @@ struct CookActivityPresenterTests {
         #expect(CookActivityPresenter.present(Self.attributes, Self.state(smoker: nil, targets: .init(grill: 225))).smoker == "— / 225°")
     }
 
+    @Test("#371: the smoker shows its Smoker Range after its target, in the device's unit; the island keeps reading and target")
+    func smokerRange() {
+        var state = Self.state(smoker: 224, targets: .init(grill: 225))
+        state.smokerRange = 25
+        let shown = CookActivityPresenter.present(Self.attributes, state)
+        #expect(shown.smoker == "224° / 225° ±25°")
+        #expect(shown.island == .init(label: "Smoker", shortLabel: "Smoker", text: "224° / 225°"))
+        #expect(shown.islandTrailing == "224° / 225°")
+
+        // A difference: 25 °F is 13.9 °C, with no 32° offset.
+        state.temperatureUnit = .celsius
+        #expect(CookActivityPresenter.present(Self.attributes, state).smoker == "107° / 107° ±14°")
+
+        // No range with no target; no range sent, none shown.
+        var untargeted = Self.state(smoker: 224)
+        untargeted.smokerRange = 25
+        #expect(CookActivityPresenter.present(Self.attributes, untargeted).smoker == "224°")
+        #expect(CookActivityPresenter.present(Self.attributes, Self.state(smoker: 224, targets: .init(grill: 225))).smoker == "224° / 225°")
+    }
+
     @Test("temperatures are in the device's unit")
     func celsius() {
         let shown = CookActivityPresenter.present(
@@ -151,17 +171,18 @@ struct CookActivityPresenterTests {
         #expect(CookActivityPresenter.degrees(31.5, unit: .celsius) == "0°")
     }
 
-    @Test("a cook's attributes and content hold its id, name, start, Smoker Target, next pending Milestone and Cut name per port, reading and unit")
+    @Test("a cook's attributes and content hold its id, name, start, Smoker Target and Range, next pending Milestone and Cut name per port, reading and unit")
     func fromCook() throws {
         var cook = CookFixtures.cook("cook-1", status: .active, name: "Brisket", started: fixedNow)
         cook.smokerTarget = 225
+        cook.smokerRange = 15
         cook.cuts = [CookFixtures.cut(._2, milestones: [(203, .pending, nil), (165, .pending, nil)])]
         let attributes = CookActivityPresenter.attributes(for: cook)
         #expect(attributes == .init(cookId: "cook-1", cookName: "Brisket", startTime: "2026-11-22T18:00:00.000Z"))
 
         let empty = CookActivityPresenter.content(for: cook, reading: nil, unit: .celsius, now: fixedNow)
         #expect(empty == .init(
-            targetTemps: .init(grill: 225, probe2: 165), temperatureUnit: .celsius,
+            targetTemps: .init(grill: 225, probe2: 165), smokerRange: 15, temperatureUnit: .celsius,
             cutNames: .init(probe2: "Brisket"), updatedAt: "2026-11-22T18:00:00.000Z"
         ))
 
@@ -173,6 +194,10 @@ struct CookActivityPresenterTests {
         #expect(state.readingTime == LiveFixtures.iso(5))
         #expect(state.temperatureUnit == .fahrenheit)
         #expect(state.ended == nil)
+
+        // #371: the range goes only with a Smoker Target, as the server sends it.
+        cook.smokerTarget = nil
+        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).smokerRange == nil)
     }
 
     @Test("a Cut's newest reached Milestone goes into the content with its time, as its target when none is pending; an acknowledged one does not; a stopped cook is ended")

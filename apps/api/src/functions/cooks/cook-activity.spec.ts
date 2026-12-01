@@ -1,5 +1,6 @@
 import type { ApnsRequest } from '../../shared/apns/apns-transport';
-import { endCookActivity } from './cook-activity';
+import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import { activityContentState, endCookActivity } from './cook-activity';
 import { at, COOK, Harness, logsOf, OWNER, phoneToken } from './targets-harness.testing';
 
 /**
@@ -264,5 +265,57 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
 
     expect(result).toEqual({ sent: false, deleted: false });
     expect(h.lockScreen.sent).toHaveLength(0);
+  });
+});
+
+describe('#371: the Smoker Range on the lock screen', () => {
+  const now = new Date(at(10));
+  const cook = (fields: Partial<StoredCookDocument>): StoredCookDocument => ({
+    id: COOK,
+    userId: OWNER,
+    deviceId: 'smoker-a',
+    name: 'Brisket',
+    status: 'active',
+    startTime: at(0),
+    ...fields,
+  });
+
+  it('carries the Smoker Range, ± °F, with the Smoker Target', () => {
+    const state = activityContentState(
+      cook({ targetTemps: { grill: 250 }, smokerRange: 15 }),
+      undefined,
+      'celsius',
+      now
+    );
+    expect(state.targetTemps).toEqual({ grill: 250 });
+    expect(state.smokerRange).toBe(15);
+  });
+
+  it('carries the default ± 25 °F for a cook stored before #368', () => {
+    const state = activityContentState(cook({ targetTemps: { grill: 225 } }), undefined, 'fahrenheit', now);
+    expect(state.smokerRange).toBe(25);
+  });
+
+  it("carries a returned cook's range with its smokerTarget", () => {
+    const state = activityContentState(
+      cook({ smokerTarget: 275, smokerRange: 30 }),
+      undefined,
+      'fahrenheit',
+      now
+    );
+    expect(state.targetTemps).toEqual({ grill: 275 });
+    expect(state.smokerRange).toBe(30);
+  });
+
+  it('sends no Smoker Range while the cook has no Smoker Target', () => {
+    const state = activityContentState(cook({ smokerRange: 15 }), undefined, 'fahrenheit', now);
+    expect(state).not.toHaveProperty('smokerRange');
+  });
+
+  it("the broadcast update carries a started cook's range", async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    await h.send({ n: 1, smokerTemp: 224 });
+    expect(last(broadcasts(h.lockScreen.sent))?.state['smokerRange']).toBe(25);
   });
 });

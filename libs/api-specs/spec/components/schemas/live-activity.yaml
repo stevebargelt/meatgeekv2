@@ -68,6 +68,20 @@ CookActivityContentState:
       description: Food Port 4's latest reading, degrees F.
     targetTemps:
       $ref: './cook.yaml#/TargetTemperatures'
+    smokerRange:
+      type: number
+      format: double
+      description: |
+        The cook's Smoker Range, ± degrees F around the Smoker Target
+        (`targetTemps.grill`), #371. Present only with a Smoker Target. The
+        activity shows it after the target, in the device's unit (a
+        difference: no 32° offset). A cook running when this shipped carries
+        none in its last stored content until its next update. An iOS build
+        from before #371 cannot read a content state that has this field:
+        `CookActivityContentState` allows no other properties, so its
+        generated decoder throws, and the phone drops every push for a cook
+        with a Smoker Target (updates, the end and push-to-start) until the
+        app is updated.
     temperatureUnit:
       $ref: './common.yaml#/TemperatureUnit'
     readingTime:

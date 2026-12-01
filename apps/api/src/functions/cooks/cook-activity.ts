@@ -5,6 +5,7 @@ import { ApnsTransportError } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { TemperatureUnit } from './target-alerts';
 import { cutNamesOf, milestoneStateOf, nextPendingTargets, probesReachedOf } from './cook-milestones';
+import { smokerStateOf } from './cook-smoker';
 
 /**
  * #250 — the server keeps each running cook's lock-screen activity current
@@ -56,6 +57,8 @@ export interface CookActivityContentState {
   food3Temp?: number;
   food4Temp?: number;
   targetTemps?: StoredCookDocument['targetTemps'];
+  /** #371: the Smoker Range, ± °F around `targetTemps.grill`; only with it. */
+  smokerRange?: number;
   temperatureUnit: TemperatureUnit;
   readingTime?: string;
   targetsReached?: { probe1?: string; probe2?: string; probe3?: string; probe4?: string };
@@ -78,7 +81,8 @@ const TEMPS = ['smokerTemp', 'food1Temp', 'food2Temp', 'food3Temp', 'food4Temp']
  * Food Port N (its reached one when none is pending, since the widget marks a
  * reach only next to a target), `targetsReached.probeN` the `reachedAt` of its reached,
  * unacknowledged Milestone. `cutNames.probeN` is the name of the Cut on Food
- * Port N (#380).
+ * Port N (#380). `smokerRange` is the cook's Smoker Range, sent only with a
+ * Smoker Target (#371).
  */
 export function activityContentState(
   cook: StoredCookDocument,
@@ -103,6 +107,9 @@ export function activityContentState(
   };
   if (Object.keys(targets).length > 0) {
     state.targetTemps = targets;
+  }
+  if (typeof smokerTarget === 'number') {
+    state.smokerRange = smokerStateOf(cook).smokerRange;
   }
   if (typeof reading?.timestamp === 'string') {
     state.readingTime = reading.timestamp;

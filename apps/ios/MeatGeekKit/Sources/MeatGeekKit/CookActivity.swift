@@ -37,7 +37,8 @@ public struct CookActivityPresentation: Equatable, Sendable {
     /// The elapsed time ticks from here; nil when the start time does not
     /// parse, and once the cook has ended (nothing ticks then).
     public let startedAt: Date?
-    /// "224° / 225°": the smoker's reading against its target; "224°" with no
+    /// "224° / 225° ±25°": the smoker's reading against its target and the
+    /// Smoker Range (#371; "224° / 225°" with no range); "224°" with no
     /// target, "—" with no reading. Never a reached mark.
     public let smoker: String
     /// Each probe that has a reading, in order: "187° → 203°", "187°" with
@@ -156,6 +157,7 @@ public enum CookActivityPresenter {
             food3Temp: reading?.food3,
             food4Temp: reading?.food4,
             targetTemps: targets(cook),
+            smokerRange: cook.smokerTarget == nil ? nil : cook.smokerRange,
             temperatureUnit: unit,
             readingTime: reading?.timestamp,
             targetsReached: reached(cook),
@@ -220,6 +222,7 @@ public enum CookActivityPresenter {
     ) -> CookActivityPresentation {
         let unit = state.temperatureUnit
         let smoker = row(state.smokerTemp, target: state.targetTemps?.grill, unit: unit, separator: " / ")
+        let smokerWithRange = smokerRange(state).map { smoker + " ±" + degrees($0, unit: unit, difference: true) } ?? smoker
         let shown = probeChannels.compactMap { channel -> ShownProbe? in
             guard let value = value(channel, in: state) else { return nil }
             let target = channel.targetKey.value(in: state.targetTemps)
@@ -264,7 +267,7 @@ public enum CookActivityPresenter {
         return CookActivityPresentation(
             cookName: attributes.cookName,
             startedAt: status == .ended || status == .replaced ? nil : date(attributes.startTime),
-            smoker: smoker,
+            smoker: smokerWithRange,
             probes: probes,
             island: chosen.island,
             islandTrailing: trailing,
@@ -314,13 +317,19 @@ public enum CookActivityPresenter {
     }
 
     /// A °F value in `unit`, whole degrees with the degree sign: "224°";
-    /// "—" for no value.
-    public static func degrees(_ fahrenheit: Double?, unit: TemperatureUnit) -> String {
+    /// "—" for no value. A `difference` (the Smoker Range) converts with no
+    /// 32° offset: 25 °F is "14°" in celsius.
+    public static func degrees(_ fahrenheit: Double?, unit: TemperatureUnit, difference: Bool = false) -> String {
         guard let fahrenheit else { return "—" }
-        let value = unit == .celsius ? (fahrenheit - 32) * 5 / 9 : fahrenheit
+        let value = unit == .celsius ? (fahrenheit - (difference ? 0 : 32)) * 5 / 9 : fahrenheit
         // Half up, as the live panel rounds; never "-0°".
         let whole = Int((value + 0.5).rounded(.down))
         return "\(whole)°"
+    }
+
+    /// The Smoker Range to show: only with a Smoker Target (#371).
+    private static func smokerRange(_ state: CookActivityContentState) -> Double? {
+        state.targetTemps?.grill == nil ? nil : state.smokerRange
     }
 
     private static func row(_ value: Double?, target: Double?, unit: TemperatureUnit, separator: String) -> String {
