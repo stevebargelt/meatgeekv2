@@ -275,6 +275,15 @@ the owner types the password once per phase. No sudoers change is made.
     a certificate or that holds a private key.
   - It enables and starts the controller, or restarts it when its binary or
     unit changed. It does not start the pusher.
+  - **Wi-Fi (#531):** for each NetworkManager connection of type
+    `802-11-wireless` whose `connection.autoconnect-retries` is not `0`, it
+    runs `nmcli connection modify uuid <uuid> connection.autoconnect-retries 0`
+    (retry forever), so a short drop never leaves the Device offline. One
+    already at `0` is left as it is. Without `nmcli`, with NetworkManager not
+    running (`nmcli` exit 8), or with no Wi-Fi connection, it logs why and
+    changes nothing. A list, read or modify that fails any other way exits 1
+    with the command to run by hand; the controller is already running, and
+    a second run retries.
 - **`start`:**
   - It writes `/etc/meatgeek-pusher/env` (`0640`, `root:meatgeek`) with the
     ID scope, the device id, the state dir and `DEVICE_URL`. It holds no
@@ -324,9 +333,12 @@ URL or a command's arguments.
 `remote_install_test.go` runs `remote-install.sh` against a temporary root
 (`MEATGEEK_ROOT`), with fake `systemctl`, `useradd`, `getent`, `udevadm`,
 `runuser`, `modprobe`, `chown`, `journalctl` and `sleep`, and a fake
-`meatgeek-pusher`. It checks these:
+`meatgeek-pusher`. Some tests add a fake `nmcli`. It checks these:
 
 - a second `install` changes no file (by mtime) and runs no changing command;
+- every Wi-Fi connection, and no other, is set to retry forever once; a Pi
+  without `nmcli`, with NetworkManager stopped or with no Wi-Fi connection is
+  left alone; a failed list, read or modify exits 1;
 - the env file is `0640`, holds only the DPS variables and `DEVICE_URL`, and
   replaces a connection-string env file from before DPS mode whole;
 - only the certificate leaves the identity directory;

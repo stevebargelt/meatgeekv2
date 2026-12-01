@@ -280,6 +280,10 @@ func systemWrites(cs []call) []call {
 		switch c.tool {
 		case "useradd", "udevadm", "modprobe":
 			w = append(w, c)
+		case "nmcli":
+			if len(c.args) > 1 && c.args[0] == "connection" && c.args[1] == "modify" {
+				w = append(w, c)
+			}
 		case "systemctl":
 			if !strings.HasPrefix(c.args[0], "is-") {
 				w = append(w, c)
@@ -598,6 +602,306 @@ func TestRemoteInstallI2CConfigWithoutTrailingNewline(t *testing.T) {
 	}
 	if got := e.read("boot/firmware/config.txt"); got != "[all]\nkernel=vmlinuz\ndtparam=i2c_arm=on\n" {
 		t.Errorf("config.txt: %q", got)
+	}
+}
+
+// --- Wi-Fi retries (#531) ------------------------------------------------------
+
+// fakeNmcli stands in for NetworkManager's nmcli, answering only the three
+// calls remote-install.sh makes, in the forms the real nmcli (1.42+) takes:
+//
+//	nmcli -g UUID,TYPE,NAME connection show
+//	nmcli -g connection.autoconnect-retries connection show uuid <uuid>
+//	nmcli connection modify uuid <uuid> connection.autoconnect-retries <n>
+//
+// The connections are the lines of $FAKE_DIR/nm_connections, already in -g
+// form: fields joined by ':', a ':' inside a field escaped as '\:', as the
+// real -g output escapes it. A connection's retries start at
+// $FAKE_DIR/nm_retries_<uuid> (default -1, NetworkManager's default) and a
+// modify stores them in $FAKE_STATE. With $FAKE_DIR/nm_down it answers as
+// nmcli does when NetworkManager is not running (exit 8); with
+// FAKE_NM_LIST_RC the list fails with that code (3 is nmcli's timeout), and
+// with FAKE_NM_MODIFY_RC a modify fails with that code. An unknown uuid is exit
+// 10, as in nmcli; any other call is exit 64.
+const fakeNmcli = `#!/usr/bin/env bash
+set -u
+` + logLine + `
+if [[ -f "$FAKE_DIR/nm_down" ]]; then
+  echo "Error: NetworkManager is not running." >&2
+  exit 8
+fi
+known() { [[ -f "$FAKE_DIR/nm_connections" ]] && grep -q "^$1:" "$FAKE_DIR/nm_connections"; }
+retries() {
+  if [[ -f "$FAKE_STATE/nm_retries_$1" ]]; then cat "$FAKE_STATE/nm_retries_$1"
+  elif [[ -f "$FAKE_DIR/nm_retries_$1" ]]; then cat "$FAKE_DIR/nm_retries_$1"
+  else echo -1; fi
+}
+case "$*" in
+  "-g UUID,TYPE,NAME connection show")
+    if [[ -n "${FAKE_NM_LIST_RC:-}" ]]; then
+      echo "Error: Timeout expired (3 seconds)" >&2
+      exit "$FAKE_NM_LIST_RC"
+    fi
+    cat "$FAKE_DIR/nm_connections" 2>/dev/null
+    exit 0 ;;
+  "-g connection.autoconnect-retries connection show uuid "*)
+    known "$6" || { echo "Error: $6 - no such connection profile." >&2; exit 10; }
+    retries "$6"
+    exit 0 ;;
+  "connection modify uuid "*" connection.autoconnect-retries "*)
+    [[ $# -eq 6 ]] || { echo "fake nmcli: unexpected $*" >&2; exit 64; }
+    known "$4" || { echo "Error: unknown connection '$4'." >&2; exit 10; }
+    if [[ -n "${FAKE_NM_MODIFY_RC:-}" ]]; then
+      echo "Error: Failed to modify connection '$4': Insufficient privileges." >&2
+      exit "$FAKE_NM_MODIFY_RC"
+    fi
+    echo "$6" >"$FAKE_STATE/nm_retries_$4"
+    exit 0 ;;
+esac
+echo "fake nmcli: unexpected $*" >&2
+exit 64
+`
+
+const (
+	homeUUID   = "0a1b2c3d-0000-4000-8000-000000000001"
+	cabinUUID  = "0a1b2c3d-0000-4000-8000-000000000002"
+	wiredUUID  = "0a1b2c3d-0000-4000-8000-000000000003"
+	alreadyOne = "0a1b2c3d-0000-4000-8000-000000000004"
+)
+
+// withNetworkManager puts the fake nmcli on PATH with the given connections
+// (lines in -g form).
+func (e *piEnv) withNetworkManager(connections ...string) {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(e.bin, "nmcli"), []byte(fakeNmcli), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if len(connections) > 0 {
+		if err := os.WriteFile(filepath.Join(e.fixtures, "nm_connections"), []byte(strings.Join(connections, "\n")+"\n"), 0o644); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+func (e *piEnv) nmRetries(uuid string) string {
+	e.t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.state, "nm_retries_"+uuid))
+	if errors.Is(err, os.ErrNotExist) {
+		return "(unchanged)"
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func nmModifies(cs []call) []string {
+	return callStrings(find(cs, func(c call) bool {
+		return c.tool == "nmcli" && len(c.args) > 1 && c.args[1] == "modify"
+	}))
+}
+
+// Every Wi-Fi connection retries forever, so a short drop never leaves the
+// Device offline; other connections are not touched.
+func TestRemoteInstallWifiRetriesForever(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	e.withNetworkManager(
+		homeUUID+":802-11-wireless:Home",
+		wiredUUID+":802-3-ethernet:Wired connection 1",
+		cabinUUID+`:802-11-wireless:Cabin\:5G`,
+	)
+	r := e.install()
+	if r.code != 0 {
+		t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	want := []string{
+		"nmcli connection modify uuid " + homeUUID + " connection.autoconnect-retries 0",
+		"nmcli connection modify uuid " + cabinUUID + " connection.autoconnect-retries 0",
+	}
+	if got := nmModifies(r.calls); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("modifies:\n got:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+	for uuid, want := range map[string]string{homeUUID: "0", cabinUUID: "0", wiredUUID: "(unchanged)"} {
+		if got := e.nmRetries(uuid); got != want {
+			t.Errorf("%s retries %s, want %s", uuid, got, want)
+		}
+	}
+	for _, msg := range []string{
+		"Wi-Fi connection 'Home' now retries forever (connection.autoconnect-retries 0)",
+		"Wi-Fi connection 'Cabin:5G' now retries forever (connection.autoconnect-retries 0)",
+	} {
+		if !strings.Contains(r.stderr, msg) {
+			t.Errorf("stderr lacks %q:\n%s", msg, r.stderr)
+		}
+	}
+	if strings.Contains(r.stderr, "Wired connection 1") {
+		t.Errorf("stderr names the wired connection:\n%s", r.stderr)
+	}
+	// After the controller is running, so a failure here leaves the Device
+	// reading temperatures; before the final line.
+	if i, j := indexOf(r.calls, "runuser"), indexOf(r.calls, "nmcli"); i < 0 || j < i {
+		t.Errorf("identity init at %d, nmcli at %d", i, j)
+	}
+}
+
+func TestRemoteInstallWifiRetriesTwiceChangesNothing(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	e.withNetworkManager(homeUUID+":802-11-wireless:Home", alreadyOne+":802-11-wireless:Set by hand")
+	if err := os.WriteFile(filepath.Join(e.fixtures, "nm_retries_"+alreadyOne), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := e.install()
+	if r.code != 0 {
+		t.Fatalf("first run: exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	// The one set by hand (as on meatgeek-proto1) is left as it is.
+	if got, want := nmModifies(r.calls), []string{"nmcli connection modify uuid " + homeUUID + " connection.autoconnect-retries 0"}; strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("first run modifies: %v, want %v", got, want)
+	}
+	if !strings.Contains(r.stderr, "Wi-Fi connection 'Set by hand' already retries forever") {
+		t.Errorf("first run stderr:\n%s", r.stderr)
+	}
+
+	r = e.install()
+	if r.code != 0 {
+		t.Fatalf("second run: exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if w := systemWrites(r.calls); len(w) != 0 {
+		t.Errorf("the second run changed the system:\n  %s", strings.Join(callStrings(w), "\n  "))
+	}
+	for _, name := range []string{"Home", "Set by hand"} {
+		if !strings.Contains(r.stderr, "Wi-Fi connection '"+name+"' already retries forever") {
+			t.Errorf("second run stderr lacks %s:\n%s", name, r.stderr)
+		}
+	}
+}
+
+// A Pi without NetworkManager, with it stopped, or with no Wi-Fi connection
+// is left alone and the install still succeeds, saying why.
+func TestRemoteInstallWifiRetriesLeftAlone(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		setup func(e *piEnv)
+		says  string
+	}{
+		"no nmcli": {
+			setup: func(*piEnv) {},
+			says:  "NetworkManager (nmcli) is not installed; Wi-Fi retries left as they are",
+		},
+		"NetworkManager not running": {
+			setup: func(e *piEnv) {
+				e.withNetworkManager(homeUUID + ":802-11-wireless:Home")
+				if err := os.WriteFile(filepath.Join(e.fixtures, "nm_down"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			says: "NetworkManager is not running (nmcli exit 8); Wi-Fi retries left as they are",
+		},
+		"no connections": {
+			setup: func(e *piEnv) { e.withNetworkManager() },
+			says:  "NetworkManager has no Wi-Fi connection; nothing to set",
+		},
+		"only wired": {
+			setup: func(e *piEnv) { e.withNetworkManager(wiredUUID + ":802-3-ethernet:Wired connection 1") },
+			says:  "NetworkManager has no Wi-Fi connection; nothing to set",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPiEnv(t)
+			tc.setup(e)
+			r := e.install()
+			if r.code != 0 {
+				t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
+			}
+			if !strings.Contains(r.stderr, tc.says) {
+				t.Errorf("stderr lacks %q:\n%s", tc.says, r.stderr)
+			}
+			if got := nmModifies(r.calls); len(got) != 0 {
+				t.Errorf("modified: %v", got)
+			}
+			if !strings.Contains(r.stderr, "installed; the controller is running") {
+				t.Errorf("the install did not finish:\n%s", r.stderr)
+			}
+		})
+	}
+}
+
+// A modify that fails fails the install (exit 1) and names the connection and
+// the command; the controller is already running, and a second run retries.
+func TestRemoteInstallWifiRetriesModifyFails(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	e.withNetworkManager(homeUUID + ":802-11-wireless:Home")
+	r := e.install("FAKE_NM_MODIFY_RC=4")
+	if r.code != 1 {
+		t.Fatalf("exit %d, want 1\nstderr:\n%s", r.code, r.stderr)
+	}
+	want := "could not set Wi-Fi connection 'Home' to retry forever (nmcli exit 4); run: sudo nmcli connection modify uuid " + homeUUID + " connection.autoconnect-retries 0"
+	if !strings.Contains(r.stderr, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, r.stderr)
+	}
+	if strings.Contains(r.stderr, "installed; the controller is running") {
+		t.Errorf("reported success after a failed modify:\n%s", r.stderr)
+	}
+	if got := e.nmRetries(homeUUID); got != "(unchanged)" {
+		t.Errorf("retries %s", got)
+	}
+
+	r = e.install()
+	if r.code != 0 {
+		t.Fatalf("second run: exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if got := e.nmRetries(homeUUID); got != "0" {
+		t.Errorf("after the second run retries %s, want 0", got)
+	}
+}
+
+// Only nmcli's exit 8 means NetworkManager is not running. A list that fails
+// any other way (a timeout, here) is a failure, never "left alone".
+func TestRemoteInstallWifiRetriesListFails(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	e.withNetworkManager(homeUUID + ":802-11-wireless:Home")
+	r := e.install("FAKE_NM_LIST_RC=3")
+	if r.code != 1 {
+		t.Fatalf("exit %d, want 1\nstderr:\n%s", r.code, r.stderr)
+	}
+	want := "could not list NetworkManager's connections (nmcli exit 3); run: sudo nmcli -g UUID,TYPE,NAME connection show"
+	if !strings.Contains(r.stderr, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, r.stderr)
+	}
+	for _, bad := range []string{"is not running", "installed; the controller is running"} {
+		if strings.Contains(r.stderr, bad) {
+			t.Errorf("stderr says %q:\n%s", bad, r.stderr)
+		}
+	}
+	if got := nmModifies(r.calls); len(got) != 0 {
+		t.Errorf("modified: %v", got)
+	}
+}
+
+// A connection whose retries cannot be read is a failure, not "already set".
+func TestRemoteInstallWifiRetriesUnreadable(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	e.withNetworkManager(homeUUID + ":802-11-wireless:Home")
+	// The connection is deleted between the list and the show: the show
+	// answers "no such connection profile".
+	brokenShow := strings.Replace(fakeNmcli, `known "$6" ||`, `false ||`, 1)
+	if brokenShow == fakeNmcli {
+		t.Fatal("the fake nmcli no longer has the show's lookup")
+	}
+	if err := os.WriteFile(filepath.Join(e.bin, "nmcli"), []byte(brokenShow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := e.install()
+	if r.code != 1 || !strings.Contains(r.stderr, "could not read connection.autoconnect-retries of Wi-Fi connection 'Home' (nmcli exit 10)") {
+		t.Errorf("exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if got := nmModifies(r.calls); len(got) != 0 {
+		t.Errorf("modified: %v", got)
 	}
 }
 
