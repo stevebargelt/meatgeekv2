@@ -1,45 +1,22 @@
 #!/usr/bin/env bash
-#
-# Completion guard for the bootstrap shell suites (MG-42 finding F5).
+# Completion guard for the bootstrap shell suites.
 # ===========================================================================
 # Run: bash assert-suite-completion.sh [suite.sh ...]     (no args = both)
 #
-# WHY THIS EXISTS.
+# A shell suite that dies partway (a set -e trip, an unbound variable, a parse
+# error inside `$( )`) looks like a pass: fewer assertions ran, and the exit
+# status may be 0. It happened under macOS bash 3.2 while CI's bash 5 passed.
+# Per suite this asserts:
+#   1. Completion: the `passed=N failed=M` line was printed, whatever the exit
+#      status.
+#   2. No failures: failed=0 and exit 0.
+#   3. No silent shrink: passed is at or above the pinned floor below.
+# It reimplements no assertion; it only proves the suites ran
+# (CODING_STANDARDS.md "Every check can fail").
 #
-# `bootstrap.test.sh` runs under `set -u`. When the MG-42 block hit a Bash 3.2
-# command-substitution parse error, the resulting unbound variable aborted the
-# run at line 1571. The suite had printed 229 `ok` lines and simply STOPPED —
-# no `passed=/failed=` summary, no failing assertion, and (because the abort
-# happened inside a `$( … ) || true` capture) an exit status that told nobody
-# anything. The defect was invisible except as a missing tail, and it shipped:
-# CI runs these suites under Ubuntu Bash 5.x, which parses the construct fine
-# and correctly reported `passed=321 failed=0` before and after the fix, while
-# every developer on macOS /bin/bash 3.2 was running a truncated suite.
-#
-# The general failure mode is broader than that one parse error: a shell suite
-# that DIES PARTWAY THROUGH LOOKS LIKE A PASS. A `set -e` trip, a stray
-# `exit`/`return`, an unbound variable, a syntax error inside a substitution —
-# whatever kills it, the observable is identical: fewer assertions ran, and
-# nobody is counting. This guard is the thing that counts.
-#
-# WHAT IT ASSERTS, per suite:
-#
-#   1. COMPLETION — the suite printed its `passed=N failed=M` summary line.
-#      A suite that exits without one did not finish, and that is a hard
-#      failure here EVEN IF its exit status is 0.
-#   2. NO FAILURES — `failed=0`, and the suite's own exit status is 0.
-#   3. NO SILENT SHRINK — `passed` is at or above the pinned minimum below.
-#      A dropped assertion breaks the build instead of passing quietly.
-#
-# It deliberately does NOT parse or reimplement any assertion. The suites stay
-# the source of truth for what is true; this only proves they RAN.
-#
-# Reproducing the 3.2 truncation locally (macOS):
-#
+# Reproduce a bash 3.2 truncation on macOS:
 #     BOOTSTRAP_SUITE_SHELL=/bin/bash bash assert-suite-completion.sh
-#
-# This script is itself written to Bash 3.2 syntax — a guard that only parses
-# on the shell that hid the bug would be worth nothing.
+# This script is written to bash 3.2 syntax.
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,16 +26,10 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # version-specific truncation locally.
 BOOTSTRAP_SUITE_SHELL="${BOOTSTRAP_SUITE_SHELL:-bash}"
 
-# --- PINNED EXPECTED MINIMUM ASSERTION COUNTS ------------------------------
-# These are floors, not equalities: adding tests is free, losing them is not.
-#
-# RAISE a value here when you ADD assertions to that suite — deliberately, in
-# the same commit, so the new floor is reviewed alongside the new coverage.
-#
-# NEVER LOWER one to make a build pass. A count that dropped means assertions
-# stopped executing, which is precisely the defect this guard exists to catch;
-# lowering the floor re-hides it. If assertions were intentionally REMOVED, say
-# so in the commit message and lower it there — never as a build fix.
+# --- Pinned minimum assertion counts ---------------------------------------
+# Floors, not equalities. Raise one in the same commit that adds assertions.
+# Never lower one to make a build pass: a drop means assertions stopped running.
+# If assertions were removed on purpose, say so in the commit and lower it there.
 EXPECTED_MIN_BOOTSTRAP_TEST=415                  # bootstrap.test.sh
 EXPECTED_MIN_OIDC_SUBJECT_INTEGRATION=78         # bootstrap.oidc-subject.integration.test.sh
 
@@ -113,10 +84,8 @@ check_suite() {
   summary="$(grep -E '^passed=[0-9]+ failed=[0-9]+$' "$out" | tail -1)"
 
   if [ -z "$summary" ]; then
-    # THE MG-42 F5 CASE. No summary means the suite never reached its own last
-    # line: it was truncated by a parse error, an early exit, a set -e trip or
-    # an unbound variable. Exit status is reported but NOT trusted — the whole
-    # point of this check is that the status was 0 while the suite was broken.
+    # No summary: the suite never reached its last line. Its exit status is reported
+    # but not trusted.
     printf 'GUARD FAIL - %s: suite exited WITHOUT printing its "passed=N failed=M" summary.\n' "$suite_name"
     printf '             It did not run to completion — it was TRUNCATED. Assertions after the\n'
     printf '             abort point never executed. Exit status was %d (0 here would mean the\n' "$status"

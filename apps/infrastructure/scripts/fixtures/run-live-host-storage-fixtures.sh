@@ -1,62 +1,21 @@
 #!/usr/bin/env bash
 #
-# run-live-host-storage-fixtures.sh — deterministic regression harness for the
-# fail-closed LIVE host-storage gate (MG-58 guard 3 and guard 4).
+# run-live-host-storage-fixtures.sh: fixtures for assert-live-host-storage.sh.
 #
-# Exercises scripts/assert-live-host-storage.sh against the committed
-# live-appsettings-* fixtures next to this script and asserts each expected EXIT
-# CODE. No Azure, no credentials, no `terraform` binary and no `az` — the gate
-# consumes an `az functionapp config appsettings list` document, and every
-# fixture here IS one.
+# Runs the gate against the live-appsettings-* settings documents next to this
+# script and asserts each exit code exactly (0 pass, 3 scalar key present,
+# 1 everything else): the apply job deletes the key on 3 and only on 3. No
+# Azure, no az, no terraform.
 #
-# WHY THIS HARNESS EXISTS, AND WHY IT IS SEPARATE FROM THE FLEX ONE.
-# MG-58's defect was never representable on any surface Terraform exposes: the
-# pinned azurerm provider composes and WRITES the scalar `AzureWebJobsStorage`
-# connection string on every Function App create and update, then routes it out
-# of app_settings on read, so it is absent from HCL, from the plan document and
-# from state by construction. Every config-surface guard this repo had was green
-# while the live site carried the key. run-flex-secret-gate-fixtures.sh drives
-# the CONFIG-surface gate against `terraform show -json` documents; this one
-# drives the LIVE-surface gate against settings documents. Different gate,
-# different input shape, different failure class — so a separate harness, the
-# same precedent as the destroy-guard and cross-module-propagation runners.
+# live-appsettings-clean.json and live-appsettings-scalar-injected.json differ by
+# exactly the scalar `AzureWebJobsStorage` entry, checked by the [pair] and
+# [shape] cases, so a fixture edit that defangs the control fails before any exit
+# code moves. The injected value is the string seen on the live site.
 #
-# GUARD 3 IS PROVEN BY MUTATION, NOT BY ASSERTION. live-appsettings-clean.json
-# and live-appsettings-scalar-injected.json differ by EXACTLY ONE KEY — the
-# scalar `AzureWebJobsStorage` — and that difference is machine-checked below
-# (the [pair] case), not merely claimed in a comment. The injected value is
-# byte-identical to the string observed on the live dev site, empty AccountKey
-# and all, so the negative control is the REAL defect rather than a synthetic
-# stand-in. A fixture edit that defangs either end of the pair turns the [pair]
-# or [shape] case red BEFORE any exit code changes, which is the point: an exit
-# code cannot detect a control that has quietly stopped controlling anything
-# (absence of a key is exactly what a PASS looks like).
-#
-# EXIT CODES ARE ASSERTED EXACTLY, not merely as pass/nonzero. The dev apply
-# job's bounded remediation keys off the distinction: 3 means "the scalar key is
-# present, delete that ONE setting on that ONE app and re-assert", while 1 means
-# every other violation and every operational failure. A harness that accepted
-# any nonzero would let 3 and 1 swap without noticing, and the workflow would
-# then either stop remediating a remediable defect or start deleting settings in
-# response to an unreadable document.
-#
-# DUAL SHELL. Every case runs under BOTH bash and sh. This is a SECURITY
-# property, not a style one: a gate that ERRORs under one shell while still
-# reaching a PASS is fail-open, and this repo has already shipped exactly that
-# bug once (the bash-4-only ${1,,} in tf-plan-secret-inspection.sh).
-#
-# COUNTING. Checks are tracked PER SHELL against a floor, and the per-shell
-# counts must be EQUAL. A harness that silently runs fewer cases than it
-# advertises — a vanished fixture, a skipped shell, a subshell that swallowed
-# the loop — is the same class of fail-open as the gate holes it exists to
-# catch.
-#
-# SOME CASES ARE GENERATED AT RUN TIME into a temp dir rather than committed.
-# The structural fail-closed inputs (wrong top-level type, invalid JSON, empty
-# array, empty file, absent path) and the two exact-matching probes are
-# one-liners derived from the committed clean fixture; deriving them keeps them
-# from drifting away from it, and keeps the committed fixture set to the six
-# documents that carry real meaning.
+# Every case runs under bash and sh, and the per-shell counts must match and
+# reach the floor (CODING_STANDARDS.md "Every check can fail"). Structural
+# inputs and the exact-matching probes are derived at run time from the clean
+# fixture.
 #
 # Exit 0 iff every case behaves as expected under every shell AND the counts hold.
 set -u
@@ -67,18 +26,13 @@ GATE="${HERE}/../assert-live-host-storage.sh"
 [ -f "${GATE}" ] || { echo "FATAL: gate not found: ${GATE}" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq is required by this harness (and by the gate)" >&2; exit 2; }
 
-# The account name the clean fixture claims, i.e. what a caller would have
-# resolved from `terraform output -raw`. Passed as --account-name on every case
-# except the ones deliberately probing a wrong/absent expectation.
+# The account name the clean fixture claims, as a caller reads it from
+# `terraform output -raw`.
 ACCOUNT="mgv2dev13bd19e9f03d"
 WRONG_ACCOUNT="mgv2devsomeotheraccount"
 
-# The scalar value observed on the LIVE dev site on 2026-08-09 before the manual
-# repair, recorded byte-for-byte. It carries NO key material: the AccountKey
-# field is EMPTY, which is the whole point — the provider composes this string
-# from the `storage_access_key` attribute, and that attribute is empty under
-# storage_authentication_type = SystemAssignedIdentity. It is a forensic
-# fingerprint of provider injection, NOT a credential and NOT a restore path.
+# The scalar value seen on the live site, byte for byte. Its AccountKey is empty:
+# a fingerprint of the old provider injection, not a credential.
 LIVE_SCALAR_VALUE='DefaultEndpointsProtocol=https;AccountName=mgv2dev13bd19e9f03d;AccountKey=;EndpointSuffix=core.windows.net'
 
 SCALAR_KEY="AzureWebJobsStorage"
@@ -90,13 +44,8 @@ INJECTED="${HERE}/live-appsettings-scalar-injected.json"
 MISMATCH="${HERE}/live-appsettings-accountname-mismatch.json"
 SENTINEL_FIXTURE="${HERE}/live-appsettings-sentinel.json"
 
-# CASE-VARIANT CONTROLS. App Service app-setting names are CASE-INSENSITIVE, so
-# each of these documents carries THE FORBIDDEN SCALAR SETTING just as surely as
-# live-appsettings-scalar-injected.json does — the Functions host resolves any of
-# them ahead of the identity form. A case-SENSITIVE gate returned PASS on exactly
-# this shape, which meant the apply job took its clean branch and never
-# remediated: a fail-open in the one gate authoritative for this defect class.
-# These are committed rather than derived because the fixture pair IS the proof.
+# App Service setting names are case-insensitive, so each of these carries the
+# forbidden setting. Committed, because the fixture pair is the proof.
 LOWERCASE="${HERE}/live-appsettings-scalar-lowercase.json"
 UPPERCASE="${HERE}/live-appsettings-scalar-uppercase.json"
 MIXEDCASE="${HERE}/live-appsettings-scalar-mixedcase.json"
@@ -106,19 +55,11 @@ for required in "${CLEAN}" "${INJECTED}" "${MISMATCH}" "${SENTINEL_FIXTURE}" \
   [ -f "${required}" ] || { echo "FATAL: required fixture missing: ${required}" >&2; exit 2; }
 done
 
-# Fixture cases: "<fixture> <expected-exit-code> <mode> <dump>" rows.
-# POSIX-portable, no arrays.
-#   expected-exit-code: asserted EXACTLY. 0 pass, 3 scalar key present
-#                       (remediable), 1 everything else including every
-#                       operational failure.
-#   mode: "file"   => pass the fixture path as an argument.
-#         "stdin"  => pipe it in, the shape the apply workflow actually uses.
-#         "dash"   => pipe it in and pass an explicit `-`.
-#   dump: "dump"  => on an unexpected result, print the gate's output to help
-#                    diagnose. "quiet" => print only the exit code, because the
-#                    fixture is sentinel-laden and echoing a suspected leak into
-#                    this harness's own log would reproduce the very failure the
-#                    redaction cases exist to detect.
+# Rows: "<fixture> <expected-exit-code> <mode> <dump>".
+#   mode: file (path argument), stdin (piped, as the workflow does), dash
+#         (piped with an explicit `-`).
+#   dump: dump prints the gate's output on a surprise; quiet prints only the
+#         exit code, for sentinel-laden fixtures.
 CASES="
 live-appsettings-clean.json 0 file dump
 live-appsettings-scalar-injected.json 3 file dump
@@ -133,12 +74,7 @@ live-appsettings-clean.json 0 stdin dump
 live-appsettings-scalar-injected.json 3 dash dump
 "
 
-# 11 fixture rows + 2 marker cases + 2 argument cases + 1 non-vacuity case
-# + 5 structural fail-closed cases + 2 exact-matching cases + 2 redaction cases
-# + 1 accept-path value-hygiene case + 1 [shape] case + 1 [pair] case
-# + 3 [case] remediation-branch cases + 1 [case-pair] case + 2 [names-out] cases.
-# Raise this floor whenever a case is added, so the harness cannot quietly run
-# fewer than it advertises.
+# Raise the floor whenever a case is added.
 MIN_CHECKS_PER_SHELL=34
 
 # Resolve each shell to an ABSOLUTE path.
@@ -157,9 +93,7 @@ OUT="${WORK}/out"
 ERR="${WORK}/err"
 
 # --- Run-time derived documents ---------------------------------------------
-# Structural fail-closed inputs. Each one PARSES as far as its own class allows
-# and would yield zero settings from the gate's collectors — the vacuous-PASS
-# shape this gate's structural validation exists to close.
+# Structural inputs that would yield zero settings.
 WRONGTYPE="${WORK}/wrong-top-level-type.json"
 printf '%s\n' '{"value": [{"name": "AzureWebJobsStorage__accountName", "value": "mgv2dev13bd19e9f03d"}]}' > "${WRONGTYPE}"
 INVALID="${WORK}/invalid.json"
@@ -171,17 +105,11 @@ EMPTY_FILE="${WORK}/empty.json"
 ABSENT="${WORK}/does-not-exist.json"
 rm -f "${ABSENT}"
 
-# Exact-matching probes, both derived from the clean fixture so they cannot
-# drift away from it.
-#   SCALAR_ONLY  — the scalar form present and the identity form ABSENT. The
-#                  scalar key must NOT be read as satisfying the account-name
-#                  requirement: a prefix or substring match would make this
-#                  document a PASS, which is the permanently-vacuous failure
-#                  mode.
-#   PREFIX_VARIANT — an `AzureWebJobsStorage`-PREFIXED key that is neither of
-#                  the two exact keys. It must NOT trip the scalar check (that
-#                  would make the gate permanently red on a site carrying a
-#                  service-URI form); it is reported as a non-fatal NOTE.
+# Exact-matching probes, derived from the clean fixture:
+#   SCALAR_ONLY     the scalar form without the identity form: must not satisfy
+#                   the account-name requirement.
+#   PREFIX_VARIANT  an `AzureWebJobsStorage`-prefixed key that is neither exact
+#                   key: must not trip the scalar check (a NOTE only).
 SCALAR_ONLY="${WORK}/scalar-only.json"
 jq --arg s "${SCALAR_KEY}" --arg i "${IDENTITY_KEY}" --arg v "${LIVE_SCALAR_VALUE}" '
   map(select(.name != $i)) + [{"name": $s, "slotSetting": false, "value": $v}]
@@ -191,9 +119,7 @@ jq --arg s "${SCALAR_KEY}" '
   . + [{"name": ($s + "__blobServiceUri"), "slotSetting": false, "value": "https://mgv2dev13bd19e9f03d.blob.core.windows.net"}]
 ' "${CLEAN}" > "${PREFIX_VARIANT}" || { echo "FATAL: could not derive the prefix-variant probe" >&2; exit 2; }
 
-# Report what `sh` actually resolves to. On many systems /bin/sh IS bash, in
-# which case "both shells" is bash twice and the dash-portability property is
-# NOT being tested. That is stated rather than silently laundered.
+# Report what `sh` resolves to: if it is bash, dash is not being tested.
 sh_target="$(readlink -f /bin/sh 2>/dev/null || echo unknown)"
 echo "run-live-host-storage-fixtures: /bin/sh resolves to ${sh_target}"
 case "${sh_target}" in
@@ -206,8 +132,7 @@ shells_run=0
 counts=""
 
 # assert_code <label> <expected> <actual> <dump|quiet>
-# Shared reporting for the exit-code cases. Reads and writes the enclosing
-# shell's counters, so it must never be called from a subshell or a pipeline.
+# Reads and writes the counters, so never call it from a subshell or pipeline.
 assert_code() {
   ac_label="$1"; ac_expect="$2"; ac_actual="$3"; ac_dump="$4"
   if [ "${ac_actual}" -eq "${ac_expect}" ]; then
@@ -232,9 +157,7 @@ for shell_bin in ${SHELL_BINS}; do
   checks=0
   failures_before=${failures}
 
-  # Read with `< file` (not a pipe) so the loop runs in THIS shell and the
-  # counters survive. A piped `while` runs in a subshell under dash and would
-  # silently discard every count — exactly the miscount the floor detects.
+  # `< file`, not a pipe, so the counters survive under dash.
   while IFS=' ' read -r fixture expect mode dump; do
     [ -z "${fixture}" ] && continue
     path="${HERE}/${fixture}"
@@ -255,12 +178,8 @@ for shell_bin in ${SHELL_BINS}; do
   done < "${CASES_FILE}"
 
   # --- MARKER cases -----------------------------------------------------------
-  # The apply workflow's bounded remediation decides whether to delete a setting
-  # by looking for `SCALAR_KEY_PRESENT=AzureWebJobsStorage` on stdout. That
-  # string is a CONTRACT between the gate and the workflow, so it is pinned in
-  # both directions: it must appear exactly once when the key is present, and
-  # NEVER when it is not. A marker that leaked onto the clean path would make
-  # the workflow delete a setting on a healthy site.
+  # `SCALAR_KEY_PRESENT=AzureWebJobsStorage` is the gate/workflow contract: once
+  # when the key is present, never when it is not.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" --account-name "${ACCOUNT}" "${INJECTED}" >"${OUT}" 2>"${ERR}"
   marker_hits="$(grep -c "^SCALAR_KEY_PRESENT=${SCALAR_KEY}\$" "${OUT}" 2>/dev/null || true)"
@@ -283,19 +202,8 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- CASE-VARIANT cases -----------------------------------------------------
-  # THE DEMONSTRATED FAIL-OPEN, pinned. Each case-variant document must not
-  # merely be REJECTED — it must enter the SAME one-key remediation branch the
-  # canonical spelling enters. That means two things together, and neither alone
-  # is sufficient:
-  #   * exit 3, not 1. The apply job remediates on 3 specifically; a variant that
-  #     collapsed to 1 would be reported and then left on the site.
-  #   * the `SCALAR_KEY_PRESENT=AzureWebJobsStorage` marker, exactly once, on
-  #     STDOUT, spelled CANONICALLY. The marker is the gate/workflow contract and
-  #     the workflow deletes the canonical name; the management plane folds case,
-  #     so the canonical name removes whichever capitalisation is live. A marker
-  #     echoing the OBSERVED spelling instead would still delete the right
-  #     setting, but it would break the contract the spec pins, so it is asserted
-  #     in the canonical form deliberately.
+  # Each case variant must take the same remediation branch as the canonical
+  # spelling: exit 3, and the marker once, on stdout, in the canonical spelling.
   for casevar in "lowercase:${LOWERCASE}" "uppercase:${UPPERCASE}" "mixedcase:${MIXEDCASE}"; do
     case_label="${casevar%%:*}"
     case_path="${casevar#*:}"
@@ -317,15 +225,8 @@ for shell_bin in ${SHELL_BINS}; do
   done
 
   # --- NAMES-OUT cases --------------------------------------------------------
-  # `--names-out` is load-bearing for the apply job's collateral-loss detection:
-  # it compares the setting NAME set before its one-key delete against the set
-  # after, and fails RED on any other difference. Two properties matter.
-  #   * It writes NAMES ONLY. The whole reason the gate exports this rather than
-  #     the caller capturing it is that the settings document must never leave
-  #     the gate's stdin; that is worthless if the export leaks values.
-  #   * It FAILS CLOSED when it cannot write. A caller that proceeded to delete
-  #     with an empty or stale set would compare against nothing and conclude
-  #     nothing was lost — the vacuous-PASS shape this gate exists to close.
+  # `--names-out` writes names only, and fails when it cannot write (the apply
+  # job's before/after comparison would otherwise compare against nothing).
   checks=$((checks + 1))
   names_out="${WORK}/names-out.txt"
   rm -f "${names_out}"
@@ -353,11 +254,7 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- ARGUMENT cases ---------------------------------------------------------
-  # --account-name is the ONLY thing the live value is compared AGAINST. A gate
-  # that ran without one would "pass" because it had no expectation, which is
-  # the vacuous-PASS class this whole gate exists to close. Both the omitted and
-  # the empty forms must FATAL, and both are driven with the CLEAN fixture so
-  # the nonzero can only be about the missing expectation.
+  # A missing or empty --account-name must fail, driven with the clean fixture.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" "${CLEAN}" >"${OUT}" 2>&1
   code=$?
@@ -381,10 +278,8 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- NON-VACUITY case -------------------------------------------------------
-  # The clean fixture's PASS must depend on the comparison having RUN and agreed,
-  # not on the gate reaching a default. Feed the same accepted document with a
-  # DIFFERENT expected account name: it must now be rejected. Without this, a
-  # gate that stopped comparing altogether would keep the clean row green.
+  # The clean PASS must depend on the comparison: a different expected name must
+  # fail.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" --account-name "${WRONG_ACCOUNT}" "${CLEAN}" >"${OUT}" 2>&1
   code=$?
@@ -397,8 +292,7 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- STRUCTURAL fail-closed cases ------------------------------------------
-  # "Cannot tell" is never "nothing to see". Each of these parses far enough to
-  # reach a collector that would yield zero settings and report a clean site.
+  # Each would read as a clean site if the gate trusted it.
   for probe in "wrong-top-level-type:${WRONGTYPE}" "invalid-json:${INVALID}" "empty-array:${EMPTY_ARRAY}" "empty-file:${EMPTY_FILE}" "absent-path:${ABSENT}"; do
     probe_label="${probe%%:*}"
     probe_path="${probe#*:}"
@@ -415,7 +309,7 @@ for shell_bin in ${SHELL_BINS}; do
   done
 
   # --- EXACT-MATCHING cases ---------------------------------------------------
-  # Both directions of the confusion that would make this gate useless.
+  # Both directions of the exact-key confusion.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" --account-name "${ACCOUNT}" "${SCALAR_ONLY}" >"${OUT}" 2>&1
   code=$?
@@ -439,23 +333,9 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- REDACTION cases --------------------------------------------------------
-  # THE GATE MUST NOT PRINT THE VALUES IT READS.
-  #
-  # The document this gate consumes is an app-settings list: it carries
-  # connection strings, and it is read inside a CI job whose log is retained and
-  # broadly readable. The gate's own stdout/stderr is therefore a place a
-  # credential must not reach, and its reject paths are the ones most tempted to
-  # quote what they found. run-flex-secret-gate-fixtures.sh pins the same
-  # property on the config-surface gate, for the same reason and after a real
-  # leak on exactly such a path.
-  #
-  # STDOUT AND STDERR ARE CAPTURED SEPARATELY, deliberately. "We checked the
-  # merged blob" cannot say WHICH stream leaked, and is a weaker claim than
-  # "neither stream contains it".
-  #
-  # REJECTION IS ASSERTED TOO. A gate that ACCEPTED these documents would
-  # trivially satisfy "did not print the sentinel" while being catastrophically
-  # wrong; the redaction property only means anything on a run that rejected.
+  # The gate must not print the values it reads. stdout and stderr are checked
+  # separately, and the run must also have rejected (an accepting gate prints
+  # nothing and proves nothing).
   for redact in "whole-surface:${SENTINEL_FIXTURE}:3" "mismatch-path:${MISMATCH}:1"; do
     redact_label="$(printf '%s' "${redact}" | cut -d: -f1)"
     redact_path="$(printf '%s' "${redact}" | cut -d: -f2)"
@@ -463,8 +343,7 @@ for shell_bin in ${SHELL_BINS}; do
     checks=$((checks + 1))
     "${shell_bin}" "${GATE}" --account-name "${ACCOUNT}" "${redact_path}" >"${OUT}" 2>"${ERR}"
     code=$?
-    # grep -c counts LINES; -o | wc -l counts OCCURRENCES, which is what a leak
-    # claim is about (one line can carry several).
+    # Count occurrences, not lines.
     hits_out="$(grep -o "${SENTINEL}" "${OUT}" 2>/dev/null | wc -l | tr -d ' ')"
     hits_err="$(grep -o "${SENTINEL}" "${ERR}" 2>/dev/null | wc -l | tr -d ' ')"
     if [ "${code}" -ne "${redact_code}" ]; then
@@ -480,16 +359,9 @@ for shell_bin in ${SHELL_BINS}; do
   done
 
   # --- ACCEPT-PATH value hygiene ---------------------------------------------
-  # The reject paths are not the only ones that read values. The gate prints a
-  # full NAME list for operator diagnosis on EVERY run, including the accepting
-  # one, and the clean fixture carries a connection string and an
-  # instrumentation key like any real site does. So the accepting path is
-  # asserted to print no value fragments either.
-  #
-  # The expected account name IS echoed, and that is correct and deliberate: it
-  # came from the CALLER (terraform output), not from the document, and it is a
-  # resource name rather than a credential. So it is excluded from the markers
-  # below rather than pretended away.
+  # The accepting path prints the name list too, so it must print no value
+  # fragments either. The expected account name is echoed on purpose: it came from
+  # the caller.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" --account-name "${ACCOUNT}" "${CLEAN}" >"${OUT}" 2>"${ERR}"
   code=$?
@@ -510,12 +382,7 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- SHAPE case: the mutation control must still be a control ---------------
-  # Asserted LEXICALLY, because an exit code cannot see this. If someone deletes
-  # the scalar entry from the injected fixture, that fixture stops being the
-  # defect and its row would go green under a gate that had stopped working. If
-  # someone adds the scalar entry to the clean fixture, or removes the identity
-  # form from it, the accepted control stops describing a healthy site. Each of
-  # those edits must turn THIS case red before any exit code moves.
+  # Lexical, because an exit code cannot see a control that stopped controlling.
   checks=$((checks + 1))
   shape_err=""
   if ! grep -qE "\"name\"[[:space:]]*:[[:space:]]*\"${IDENTITY_KEY}\"" "${CLEAN}"; then
@@ -543,12 +410,8 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- PAIR case: differ by EXACTLY one key -----------------------------------
-  # The lexical shape case above proves each fixture carries what it should. This
-  # one proves the pair is a MUTATION rather than two independently-written
-  # documents: strip the scalar entry from the injected fixture and what remains
-  # must be identical to the clean fixture, entry for entry and value for value.
-  # Any other difference would mean the pair's exit codes differ for some reason
-  # other than the one key this ticket exists to keep off the site.
+  # The pair is a mutation: the injected fixture minus the scalar entry equals the
+  # clean one exactly.
   checks=$((checks + 1))
   pair_err=""
   clean_norm="$(jq -S 'sort_by(.name)' "${CLEAN}" 2>/dev/null)" || pair_err="the clean fixture is not parseable JSON"
@@ -575,12 +438,8 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- CASE-PAIR case: the variants are one-key mutations too ------------------
-  # Same discipline as [pair], applied to the three case-variant controls. Each
-  # must differ from the clean document by EXACTLY ONE entry; that entry must
-  # lowercase to the scalar key, must NOT be spelled canonically (or it is just a
-  # duplicate of the injected fixture and proves nothing about case), and must
-  # carry the live scalar value. Without this, a fixture edit that "fixed" the
-  # capitalisation would leave the [case] rows green while testing nothing.
+  # Each case variant is the clean document plus one entry: it lowercases to the
+  # scalar key, is not spelled canonically, and carries the live value.
   checks=$((checks + 1))
   casepair_err=""
   for casevar in "lowercase:${LOWERCASE}" "uppercase:${UPPERCASE}" "mixedcase:${MIXEDCASE}"; do
@@ -616,9 +475,7 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   echo "  -- ${shell_bin}: ${checks} checks"
-  # Name the shell on STDERR too: every ✗ goes to stderr while the "running
-  # under" header goes to stdout, so a consumer capturing the streams separately
-  # otherwise sees failed cases with no way to attribute them to a shell.
+  # Name the shell on stderr too, where the failures go.
   if [ "${failures}" -ne "${failures_before}" ]; then
     echo "  ✗ ${shell_bin}: $((failures - failures_before)) case(s) above failed under THIS shell" >&2
   fi
@@ -647,9 +504,7 @@ if [ "${failures}" -ne 0 ]; then
   echo "run-live-host-storage-fixtures: FAILED — ${failures} case(s) did not behave as expected" >&2
   exit 1
 fi
-# NOTE — the phrase "all fixtures behaved as expected" is a CONTRACT, matching
-# the line run-flex-secret-gate-fixtures.sh emits: the api-interfaces posture
-# suite matches on it to confirm a harness ran green. Extend the line; do not
-# rewrite it.
+# "all fixtures behaved as expected" is matched by the api-interfaces posture
+# suite: extend the line, do not rewrite it.
 echo "run-live-host-storage-fixtures: all fixtures behaved as expected under every shell."
 exit 0

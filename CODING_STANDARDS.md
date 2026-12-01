@@ -47,6 +47,14 @@ that nothing happened. A test fails it after each step and retries.
 A test, gate, alert or health check is shown failing at least once: break the thing it guards and watch it go red.
 "Could not look", "skipped" and "found nothing" are failures, never a pass. An exit code means one thing.
 
+## Changed lines kill their mutants
+
+Every uncovered or surviving mutant the mutation comment lists on a changed line is a finding. Fix it with a test that
+fails on that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input),
+with `// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on
+the line, so each must be equivalent; never `all`, never file-wide. The review names
+every suppression. See [mutation testing](docs/development/mutation-testing.md).
+
 ## State survives the app's lifecycle
 
 State that must outlive a relaunch, a sign-out or the app going to the background (a push token, a registered channel,

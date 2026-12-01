@@ -1,167 +1,43 @@
 #!/usr/bin/env bash
 #
-# tf-plan-destroy-guard.sh — FAIL-CLOSED destructive-change circuit-breaker for
-# the MeatGeek V2 Terraform stack (MG-23, automated dev GitOps reconciliation).
+# tf-plan-destroy-guard.sh: the fail-closed destructive-change gate.
 #
-# CONTEXT — why this exists at all.
-#   MG-24 = Terraform reconciliation, OPERATOR-run: a human read every plan
-#           before typing `terraform apply`, so "this plan destroys the whole
-#           stack" was caught by eyeball.
-#   MG-23 = automated dev GitOps reconciliation, CI-run: the apply happens
-#           unattended on merge to `main`. That eyeball is gone. This script is
-#           its replacement, and it is the LAST thing standing between a merged
-#           one-line HCL edit and an unattended teardown of live dev
-#           infrastructure.
+# Runs on the saved plan before every unattended dev apply. The rule and why
+# (docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md):
 #
-#   The concrete hazard: the dev stack sets
-#   `prevent_deletion_if_contains_resources = false`, and Cosmos DB / IoT Hub
-#   treat `location` as ForceNew. A single-token `location` edit therefore plans
-#   as a destroy-and-recreate ACROSS the stack — data-bearing resources included
-#   — and, with no guard, an automatic apply would execute it.
+#   Protected changes: `delete` (a replace deletes too), `forget` (a
+#   `removed { destroy = false }` leaves the resource running and unmanaged
+#   while every other gate stays green), and any verb outside the modeled set
+#   (no-op, create, read, update, delete, forget). One forget is exempt: a
+#   custody transfer, where the same plan imports the same ARM object into
+#   another address (see section 3).
 #
-# WHAT COUNTS AS A PROTECTED CHANGE — TWO VERBS, NOT ONE.
-#   `delete`  the resource is destroyed. Includes REPLACE plans
-#             (`["delete","create"]` and the create-before-destroy
-#             `["create","delete"]`), because a replace destroys the original
-#             resource and its data just as thoroughly as a bare delete does.
-#   `forget`  the resource is DROPPED OUT OF TERRAFORM MANAGEMENT and left
-#             running, which is what a `removed { destroy = false }` block
-#             plans. This is not a destroy, and that is exactly why it needs
-#             guarding: every downstream control in the pipeline stays GREEN.
-#             The post-apply state gate sees a smaller state and finds no
-#             secrets; the final drift plan sees a smaller configuration and
-#             reports CONVERGED. A data-bearing resource can be silently
-#             orphaned out of the GitOps loop — still holding its data, still
-#             costing money, now managed by nobody and watched by nothing —
-#             with a fully green run. So `forget` is protected too.
-#
-#   ONE NARROW EXCEPTION — CUSTODY TRANSFER (HAR-15). A `forget` whose ARM
-#   object the SAME plan imports into another address is not an orphaning: the
-#   object changes Terraform resource type and stays managed. Exactly one forget
-#   and exactly one benign (no-op/update) import must carry the same id; anything
-#   looser stays protected. See the comment above JQ_PRELUDE in section 3.
-#
-#   ANY OTHER ACTION VERB the plan carries that this gate does not recognize as
-#   benign (`no-op`, `create`, `read`, `update`) is ALSO treated as protected.
-#   A future Terraform release that introduces a new destructive verb must fail
-#   this gate on sight rather than fall through it as unclassified. Fail-closed
-#   means an unrecognized verb blocks; it does not mean it is ignored.
-#
-#   AND IT IS UNAUTHORIZABLE — blocking is not enough on its own. A verb outside
-#   the MODELED set (`no-op`, `create`, `read`, `update`, `delete`, `forget`)
-#   cannot be classified, so this gate cannot describe what applying it would do,
-#   so it will not present it for review: the RECOVERY override cannot clear it
-#   under the unmodeled verb itself, nor under a modeled verb that the same entry
-#   also carries. See section 3b.
-#
-# THE AUTHORIZATION UNIT IS AN ACTION-QUALIFIED CHANGE TOKEN.
-#   A genuinely intended destructive change is unblocked by setting
-#   TF_DESTROY_GUARD_AUTHORIZED_CHANGES to the EXACT SET of change TOKENS the
-#   operator reviewed (comma- or whitespace-separated). A token is:
-#
+#   A protected change passes only when TF_DESTROY_GUARD_AUTHORIZED_CHANGES is
+#   exactly the plan's set of tokens, comma- or space-separated:
 #       <action>:<address>[#deposed=<key>]
-#
 #   e.g.  delete:module.native_otlp.azurerm_container_app.collector
 #         forget:module.cosmos_db.azurerm_cosmosdb_account.main
 #         delete:azurerm_linux_function_app.main#deposed=a1b2c3d4
+#   A superset, subset or different set of the same size fails. A count, a bare
+#   address and wildcards are refused. The gate prints the token list for the
+#   plan it read. Only infra-apply-dev.yml's recovery dispatch sets the value.
+#   An unmodeled verb cannot be authorized at all (section 3b).
 #
-#   The gate fails unless the plan's actual protected-change set is EXACTLY that
-#   set — same members, no more, no fewer. The gate PRINTS the paste-ready token
-#   list for the plan it just inspected, so the operator never has to hand-build
-#   one.
+# Exit codes:
+#   0  inspected; nothing protected, or exactly the authorized set.
+#   1  blocked: a verdict about a readable plan, or a malformed authorization.
+#   2  could not inspect: no jq, unreadable or invalid input, not a plan, or an
+#      entry this gate does not understand.
+#   Exit 2 comes before the verdict, so no override can clear it; anything that
+#   is a judgement about a readable plan must be exit 1, or it wedges the loop.
 #
-#   WHY THE ACTION IS PART OF THE TOKEN. `destroy this resource` and `stop
-#   managing this resource` are different decisions with different consequences,
-#   and an operator who reviewed and approved one has not approved the other. If
-#   authorization were keyed on the address alone, an approval issued to tear
-#   down a retired Container App would also clear a `removed { destroy = false }`
-#   block that silently orphans it instead — same address, opposite outcome,
-#   gate green. Action-qualified tokens make `delete:<addr>` and `forget:<addr>`
-#   non-interchangeable in both directions.
+# Prints structural tokens only, never resource values
+# (tf-plan-secret-inspection.sh inspects values).
 #
-#   WHY THE DEPOSED KEY IS PART OF THE TOKEN. When a create-before-destroy
-#   replacement fails part-way, Terraform keeps the old object in state as a
-#   DEPOSED object, and the next plan carries BOTH a change for the current
-#   object and a separate change for each deposed one — ALL SHARING ONE ADDRESS.
-#   Deposed objects are real, live infrastructure holding real data. Keyed on
-#   address alone, three distinct destructive changes collapse into one
-#   authorization unit: approving the current object's destroy would silently
-#   authorize the deposed objects' destroys too, and the operator would never
-#   see them enumerated. Qualifying with `#deposed=<key>` makes every deposed
-#   object INDIVIDUALLY visible in the failure output and INDIVIDUALLY
-#   authorizable.
+# Portability: plain POSIX sh, identical under macOS bash 3.2, bash 5 and dash.
+# run-destroy-guard-fixtures.sh runs every fixture under bash and dash.
 #
-#   IT IS NOT A COUNT, AND NEVER WILL BE. A count authorizes an ARITY, and arity
-#   is not the thing the operator reviewed: "2 destroys were approved" is cleared
-#   just as happily by a DIFFERENT two resources. Under an exact-count override,
-#   an operator who reviews and authorizes the teardown of two disposable
-#   Container Apps hands out a token that a later, rebased, or maliciously
-#   amended plan can spend on the Cosmos account and the IoT Hub instead — same
-#   count, total data loss, gate green. The tokens ARE the authorization;
-#   anything less re-authorizes a plan nobody looked at.
-#
-#   Consequently a superset FAILS (the plan grew a change since review), a subset
-#   FAILS (the plan is not the plan that was reviewed — re-review it), and a
-#   permutation of the same arity FAILS. There is deliberately no `true` / `yes`
-#   / `all` / `*` escape hatch. A BARE NUMBER is rejected outright with a pointed
-#   message (it is the pre-MG-23 count form), and so is a BARE ADDRESS with no
-#   action prefix. Malformed values are REJECTED (fail-closed), never downgraded
-#   to "unset".
-#
-#   In .github/workflows/infra-apply-dev.yml the override is populated ONLY from
-#   the branch-restricted `workflow_dispatch` RECOVERY input — the automatic
-#   apply-on-merge path passes no override at all, so an unattended apply can
-#   never destroy or orphan anything regardless of repository-variable state.
-#
-# EXIT CODES ARE PART OF THE CONTRACT.
-#   0  inspection completed AND the protected-change set is empty, or exactly
-#      equals a valid authorization set.
-#   1  a VERDICT of "blocked": protected changes exist and are not (exactly)
-#      authorized, or the authorization value itself is malformed.
-#   2  the plan could NOT BE INSPECTED: no jq, unreadable input, invalid JSON,
-#      not a plan document, or a resource_changes entry whose shape this gate
-#      does not understand.
-#
-#   THE SPLIT IS LOAD-BEARING, not cosmetic. Exit 2 is unreachable by the
-#   authorization logic — it happens BEFORE the verdict section, so an operator
-#   cannot clear it with an override no matter how correct that override is. Any
-#   ordinary plan shape that lands on exit 2 therefore WEDGES the GitOps loop
-#   with no in-band recovery path. That is precisely the bug an earlier revision
-#   had: a deposed object made the address enumeration disagree with the row
-#   count, which tripped a self-consistency `die` at exit 2 and left the recovery
-#   dispatch provably unable to clear it. Reserve exit 2 for documents this gate
-#   genuinely cannot read; everything that is a JUDGEMENT about a readable plan
-#   must be exit 1, where the reviewer-approved override can reach it.
-#
-# PORTABILITY IS A SECURITY PROPERTY, NOT A STYLE NOTE.
-#   Written to strict POSIX sh so it behaves IDENTICALLY under macOS's default
-#   bash 3.2, modern bash 5, and dash (`/bin/sh` on the ubuntu-latest runner).
-#   No bash-4 case modification (${v,,}), no associative arrays, no here-strings
-#   (<<<), no process substitution. A gate that ERRORS on one shell while still
-#   reaching a PASS on another is FAIL-OPEN — the exact MG-24 regression that
-#   scripts/fixtures/run-flex-secret-gate-fixtures.sh was written to catch, and
-#   scripts/fixtures/run-destroy-guard-fixtures.sh runs every fixture here under
-#   BOTH bash and dash for the same reason.
-#
-# WHAT IT DOES
-#   1. Loads a `terraform show -json` PLAN document (from a file arg, a plan
-#      binary it renders via `terraform show -json`, or stdin).
-#   2. Requires the shape of a real PLAN document — a top-level object with
-#      `format_version` AND a `resource_changes` ARRAY — and requires every
-#      entry in that array to carry an inspectable address and action list. A
-#      STATE document has no `resource_changes`, and `{}` / `[]` /
-#      `{"foo":"bar"}` all parse as valid JSON while containing nothing to
-#      inspect. Any of those would walk zero changes and trip a VACUOUS PASS, so
-#      all of them FAIL CLOSED here.
-#   3. Canonicalizes every protected change to `<action>:<address>[#deposed=key]`
-#      and prints each one with its full action list. Tokens are STRUCTURAL
-#      identifiers, never resource VALUES — nothing this script prints can leak a
-#      credential out of the plan. (Value inspection is
-#      scripts/tf-plan-secret-inspection.sh's job; the two gates compose and
-#      neither replaces the other.)
-#   4. Exits per the contract above.
-#
-# USAGE
+# Usage:
 #   tf-plan-destroy-guard.sh <plan.json>     # a `terraform show -json` doc
 #   tf-plan-destroy-guard.sh <tfplan>        # a plan binary (needs terraform)
 #   terraform show -json tfplan | tf-plan-destroy-guard.sh -    # via stdin
@@ -169,17 +45,12 @@
 #
 #   TF_DESTROY_GUARD_AUTHORIZED_CHANGES='delete:module.native_otlp.azurerm_container_app.collector,delete:module.native_otlp.azapi_resource.otlp_dcr' \
 #     tf-plan-destroy-guard.sh tfplan.bin
-#
 set -u
-# pipefail is a bash/ksh feature; dash lacks it and would print
-# "Illegal option -o pipefail" and skew the exit code. Enable it only where it
-# exists. Correctness never DEPENDS on it here — every pipeline below starts
-# with printf, which cannot fail — so this is defense in depth. Probing it in a
-# subshell keeps dash silent.
+# pipefail only where the shell has it (dash does not); every pipeline starts
+# with printf, so correctness does not depend on it.
 if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 
-# die() is for "I could not inspect this", and ONLY that — see the exit-code
-# contract in the header. Never reach for it to express a verdict.
+# die() means "could not inspect" (exit 2), never a verdict.
 die() { echo "tf-plan-destroy-guard: FATAL: $*" >&2; exit 2; }   # uninspectable
 
 command -v jq >/dev/null 2>&1 || die "jq is required but not on PATH"
@@ -201,9 +72,7 @@ read_input() {
     return
   fi
   [ -f "${arg}" ] || die "input not found: ${arg}"
-  # A `terraform show -json` document is JSON; a plan binary is not. If the file
-  # already parses as JSON (or the caller forced --json), use it directly.
-  # Otherwise treat it as a plan binary and render it with terraform.
+  # A JSON file (or --json) is used as is; anything else is rendered by terraform.
   if [ "${force_json}" -eq 1 ] || jq -e . "${arg}" >/dev/null 2>&1; then
     cat "${arg}"
     return
@@ -214,9 +83,7 @@ read_input() {
     die "terraform show -json failed on plan binary: ${arg}"
 }
 
-# read_input runs in a command substitution (a subshell); its die() exits that
-# subshell, which the substitution propagates here. Catch it so we surface ONE
-# fatal and stay fail-closed rather than dying twice.
+# read_input's die() exits its subshell; stop here with one fatal.
 if ! JSON="$(read_input "${1:-}")"; then
   exit 2
 fi
@@ -224,12 +91,9 @@ fi
 printf '%s\n' "${JSON}" | jq -e . >/dev/null 2>&1 || die "input is not valid JSON (${SRC})"
 
 # --- 2. Fail-closed STRUCTURAL validation -----------------------------------
-# Valid JSON is NOT enough. A PASS must be reachable ONLY after genuinely
-# walking a recognizable terraform PLAN document, so require that shape up
-# front: a top-level OBJECT carrying format_version AND a resource_changes
-# ARRAY. An empty resource_changes array is a legitimate no-op plan and passes;
-# a MISSING resource_changes means this is not a plan (most likely a STATE
-# document, where destroys are not expressible) and fails closed.
+# Valid JSON is not enough: require an object with format_version and a
+# resource_changes array. An empty array is a no-op plan and passes; a missing
+# one (a state document) fails.
 top_type="$(printf '%s\n' "${JSON}" | jq -r 'type' 2>/dev/null || true)"
 [ "${top_type}" = "object" ] || \
   die "cannot inspect: top-level is '${top_type:-unknown}', expected a 'terraform show -json' plan object (${SRC})"
@@ -240,13 +104,9 @@ has_shape="$(printf '%s\n' "${JSON}" | jq -r '
 [ "${has_shape}" = "true" ] || \
   die "cannot inspect: ${SRC} is missing format_version and/or a resource_changes ARRAY — this gate inspects a terraform PLAN document (a STATE document cannot express destroys); refusing to report PASS on a document it did not walk"
 
-# PER-ENTRY shape validation. The classification below reads .address,
-# .change.actions and .deposed; if any entry does not carry those in a form this
-# gate understands, the gate has NOT inspected that entry and must not speak for
-# it. Newlines and tabs in an address are rejected here because the enumeration
-# is line- and tab-delimited: an address containing either could forge extra
-# rows or truncate a token, which is a parsing ambiguity in the identifier the
-# whole authorization turns on.
+# Every entry must carry an address and action list this gate understands, or
+# it has not been inspected. Newlines and tabs in an address are refused: the
+# enumeration is line- and tab-delimited.
 bad_entries="$(printf '%s\n' "${JSON}" | jq -r '
   [ .resource_changes[]
     | select(
@@ -271,41 +131,18 @@ esac
   die "cannot inspect: ${bad_entries} resource_changes entr(ies) in ${SRC} lack a usable address / action list / deposed key — this gate refuses to report on a change set it could not fully classify"
 
 # --- 3. Enumerate the PROTECTED changes -------------------------------------
-# Canonical token: <action>:<address>[#deposed=<key>]  (see the header).
+# Token: <action>:<address>[#deposed=<key>]. Verb precedence:
+# delete > forget > any unrecognized verb (protected under its own name, and
+# unauthorizable, section 3b). A jq failure exits 2.
 #
-# Verb precedence is delete > forget > any-unrecognized-verb. A change carrying
-# `delete` is a destroy whatever else it carries; `forget` is state orphaning;
-# anything this gate has no opinion about is protected under its own verb so a
-# new Terraform action cannot slip through as unclassified — and, per section 3b
-# below, it is also UNAUTHORIZABLE: the gate cannot present a change it has no
-# model of for review, so there is no in-band override for it in either
-# direction. PROTECTED alone was not enough: a token like `obliterate:<addr>` is
-# a well-formed member of the actual set, so the verdict's set-equality test
-# would happily match an override naming it and print AUTHORIZED over a verb
-# whose consequences this gate cannot describe. Section 3b closes that.
-#
-# A jq failure here means the change set could not be enumerated — that is an
-# inspection that could not run, so FAIL CLOSED (exit 2) rather than defaulting
-# to "nothing protected".
-#
-# CUSTODY TRANSFER (HAR-15) — the ONE `forget` this gate does not protect.
-# A forget is dangerous because the object leaves Terraform management. When the
-# SAME plan also IMPORTS the IDENTICAL ARM object into a different address, it
-# does not leave: Terraform hands it from one resource type to another (here,
-# from azurerm_function_app_flex_consumption to azapi_resource) and keeps
-# managing it. Every condition below must hold, or the forget stays protected:
-#   * the entry's actions are exactly ["forget"] and it is not a deposed object;
-#   * its prior state carries a non-empty `id` (change.before.id);
-#   * EXACTLY ONE entry in the plan imports that id (change.importing.id), and
-#     that entry's actions are only no-op/update — an import that is also being
-#     deleted or replaced is not custody;
-#   * EXACTLY ONE forget in the plan carries that id, and the importing entry is
-#     a different address.
-# Ids are compared case-insensitively (ARM resource ids are) with any query
-# string stripped (azapi import ids carry ?api-version=). Nothing else is
-# exempted: a forget with no matching import, an import of a different object,
-# or two forgets of one object are protected exactly as before. Matches are
-# printed below the counts so the transfer is visible in the log.
+# Custody transfer, the one exempt forget: Terraform moves an object from one
+# resource type to another and keeps managing it. All must hold:
+#   * the entry's actions are exactly ["forget"], not a deposed object;
+#   * its prior state has a non-empty `id`;
+#   * exactly one entry imports that id, with only no-op/update actions;
+#   * exactly one forget carries that id, at a different address.
+# Ids compare case-insensitively with any query string stripped. Matches are
+# printed under the counts.
 JQ_PRELUDE='
   def benign: {"no-op": true, "create": true, "read": true, "update": true};
   def pverb($a):
@@ -357,26 +194,16 @@ case "${protected_count}" in
   ''|*[!0-9]*) die "cannot inspect: protected-change count did not resolve to a number (${SRC})" ;;
 esac
 
-# The TOKEN SET is the authorization unit. Enumerate it straight from jq rather
-# than by re-parsing the formatted display rows.
-#
-# The jq run and the sort are two SEPARATE statements on purpose. As one
-# pipeline, a jq failure under dash (which has no pipefail) would be masked by
-# sort's exit 0, yielding an empty set that reads as "this plan changes nothing
-# destructively" — a fail-open on the very field the verdict turns on.
+# The token set comes straight from jq. jq and sort are separate statements:
+# piped, dash (no pipefail) would hide a jq failure behind sort's exit 0.
 ACTUAL_TOKENS="$(printf '%s\n' "${JSON}" | jq -r "${JQ_PROTECTED}"'
   | "\($v):\(.address)\($dsuf)"
 ' 2>/dev/null)" || die "cannot inspect: failed to enumerate protected-change tokens from ${SRC}"
 
 ACTUAL_SET="$(printf '%s\n' "${ACTUAL_TOKENS}" | sed '/^[[:space:]]*$/d' | sort -u)"
 
-# Consistency invariant: (action, address, deposed key) is unique per plan entry,
-# so the de-duplicated token set must have exactly as many members as there are
-# protected rows. This is the invariant a bare-address identity BROKE: a current
-# object and its deposed twin share one address, so address-keyed de-duplication
-# lost a row here and tripped this check at exit 2 — unreachable by any override.
-# With the deposed key in the token the two are distinct, and this check is back
-# to meaning what it says: the two enumerations agree.
+# (action, address, deposed key) is unique per entry, so the de-duplicated set
+# must have as many members as there are protected rows.
 if [ -z "${ACTUAL_SET}" ]; then
   actual_set_size=0
 else
@@ -414,12 +241,8 @@ if [ "${protected_count}" -gt 0 ]; then
   echo
 fi
 
-# A token that cannot be expressed in the override cannot be authorized in band.
-# Commas and whitespace are the override's own separators, so a token containing
-# either could never be handed back as an authorization — and a change nobody can
-# authorize must BLOCK (exit 1, a verdict), not masquerade as an unreadable plan
-# (exit 2). No address in this stack has ever contained one; a terraform index
-# key would have to introduce it.
+# A token containing a comma or whitespace cannot be written in the override,
+# so it cannot be authorized: that blocks (exit 1).
 OLD_IFS="${IFS}"
 IFS='
 '
@@ -441,34 +264,11 @@ set +f
 IFS="${OLD_IFS}"
 
 # --- 3b. UNMODELED ACTION VERBS ARE UNAUTHORIZABLE --------------------------
-# Section 3 makes an unrecognized verb PROTECTED (it is enumerated under its own
-# verb, so it blocks the automatic path). That is necessary but NOT sufficient:
-# `<verb>:<address>` is a well-formed token, so the RECOVERY path's set-equality
-# check would happily accept `obliterate:module.iot_hub.azurerm_iothub.main` and
-# print DESTRUCTIVE APPLY AUTHORIZED for a verb this gate has no model of. The
-# operator would be approving a consequence nobody — including this gate — can
-# describe. Authorization is only meaningful over changes the gate can present
-# for review, so a verb outside the modeled set has NO in-band authorization at
-# all, in either direction.
-#
-# The sharper case, which an allowlist on the AUTH token's verb alone would miss:
-# actions ["delete","obliterate"]. Verb precedence emits `delete:<addr>`, an
-# operator authorizes THAT in good faith, and the apply proceeds while the gate
-# silently drops a second verb it cannot reason about. So this screens every
-# action string on every entry, not just the one verb that won precedence.
-#
-# THE MODELED SET is the complete resource_changes[].change.actions vocabulary of
-# the terraform plan JSON format: no-op, create, read, update, delete, forget.
-# (`replace` is not an action — it is expressed as the PAIR ["delete","create"],
-# or ["create","delete"] for create-before-destroy.)
-#
-# EXIT 1, NOT 2, DELIBERATELY. This is a VERDICT about a perfectly readable plan,
-# not a document the gate could not inspect — the same reasoning as the
-# comma/whitespace token check one screen up. Exit 2 fires before the verdict
-# section and no override can clear it, so routing this there would WEDGE the
-# GitOps loop with no in-band recovery path. It therefore lives HERE, after the
-# enumeration and before the verdict, and NOT in the per-entry shape validation
-# of section 2 (which exits 2).
+# A verb outside the modeled set (no-op, create, read, update, delete, forget;
+# a replace is the pair delete+create) cannot be authorized, because the gate
+# cannot describe what applying it does. Every action on every entry is
+# screened, so ["delete","obliterate"] is caught even though `delete:<addr>` won
+# precedence. Exit 1, not 2: it is a verdict about a readable plan.
 UNMODELED_ROWS="$(printf '%s\n' "${JSON}" | jq -r '
   def modeled: {"no-op": true, "create": true, "read": true,
                 "update": true, "delete": true, "forget": true};
@@ -493,16 +293,9 @@ fi
 # --- 4. Verdict -------------------------------------------------------------
 AUTHORIZED="${TF_DESTROY_GUARD_AUTHORIZED_CHANGES:-}"
 
-# RETIRED VARIABLES ARE REFUSED, NEVER IGNORED. Ignoring one is the worst
-# outcome available: the operator believes they authorized a change while the
-# gate behaves as though nothing was authorized — or, on the automatic path,
-# a stale name lingers in a workflow long enough to look supported.
-#
-#   TF_DESTROY_GUARD_EXPECTED_DESTROYS  authorized a destroy COUNT (pre-MG-23).
-#   TF_DESTROY_GUARD_AUTHORIZED_DESTROYS  authorized bare ADDRESSES, with no
-#     action qualifier — so an approval to DESTROY a resource also cleared a
-#     `removed { destroy = false }` block that ORPHANS it instead. Renamed to
-#     ...AUTHORIZED_CHANGES because the set now covers both outcomes.
+# Retired variables are refused, never ignored:
+#   TF_DESTROY_GUARD_EXPECTED_DESTROYS    a destroy count.
+#   TF_DESTROY_GUARD_AUTHORIZED_DESTROYS  bare addresses (no action).
 if [ -n "${TF_DESTROY_GUARD_EXPECTED_DESTROYS:-}" ]; then
   echo "tf-plan-destroy-guard: FAILED — TF_DESTROY_GUARD_EXPECTED_DESTROYS is no longer supported." >&2
   echo "  That variable authorized a destroy COUNT, which a different set of resources" >&2
@@ -536,10 +329,7 @@ if [ -z "${AUTHORIZED}" ]; then
   exit 1
 fi
 
-# An override was supplied. Normalize it to a sorted, de-duplicated set:
-# split on commas and any whitespace, drop blanks, sort -u. Same normalization
-# as ACTUAL_SET, so the comparison below is order- and duplicate-insensitive
-# without either side needing to be canonical at its source.
+# Normalize the override to a sorted, de-duplicated set, as ACTUAL_SET is.
 AUTH_SET="$(printf '%s\n' "${AUTHORIZED}" \
   | tr ',' '\n' \
   | tr -s '[:space:]' '\n' \
@@ -554,39 +344,28 @@ if [ -z "${AUTH_SET}" ]; then
   exit 1
 fi
 
-# Membership test for a newline-delimited set. -F (literal, so a '.' in a token
-# is a '.'), -x (whole line, so a substring can never masquerade as a member),
-# -- (so an entry starting with '-' is data, not an option). The set reaches
-# grep through a here-document, not `printf | grep -q` (HAR-125): grep -q exits
-# at its first match, and under pipefail a printf still writing a large set then
-# takes SIGPIPE and the pipe reports "not a member". A here-document is POSIX
-# (a here-string is not) and the function's status is grep's alone.
+# Whole-line literal membership (-Fx --). The set goes to grep through a
+# here-document, not `printf | grep -q`, whose SIGPIPE under pipefail reads as
+# "not a member".
 set_contains() {
   grep -F -x -q -- "$2" <<EOF
 $1
 EOF
 }
 
-# Iterate members with IFS=newline and pathname expansion OFF. `set -f` is not
-# cosmetic: a terraform address may contain [ ] " (e.g. module.x.res["key"]),
-# and with globbing live an unquoted expansion could rewrite a token into a
-# matching FILENAME — silently altering the very identifiers being compared.
-# Both loops below run in THIS shell (no pipe), so `exit` exits the gate.
+# IFS=newline with globbing off (`set -f`): an address can contain [ ] ", which
+# an unquoted expansion could turn into a filename. Both loops run in this shell.
 OLD_IFS="${IFS}"
 IFS='
 '
 set -f
 
-# Validate every member LOOKS like an action-qualified change token before
-# trusting the comparison. This is what rejects the wildcard/boolean forms
-# ('all', 'true', '*'), the stale bare-count form ('2'), and the stale bare
-# ADDRESS form: none of them are tokens, and the failure they deserve is an
-# explicit refusal, not a silent set mismatch whose message would send the
-# operator hunting the wrong problem.
+# Every member must look like an action-qualified token, so wildcards, a count
+# and a bare address get an explicit refusal, not a confusing set mismatch.
 for tok in ${AUTH_SET}; do
   [ -n "${tok}" ] || continue
 
-  # (a) the pre-MG-23 count form.
+  # (a) a bare number.
   case "${tok}" in
     *[!0-9]*) : ;;
     *)
@@ -597,7 +376,7 @@ for tok in ${AUTH_SET}; do
       exit 1 ;;
   esac
 
-  # (b) characters that cannot occur in a token. Catches '*' and friends.
+  # (b) characters that cannot occur in a token.
   case "${tok}" in
     *[!A-Za-z0-9_.\[\]\"/:#=-]*)
       set +f; IFS="${OLD_IFS}"
@@ -605,11 +384,8 @@ for tok in ${AUTH_SET}; do
       exit 1 ;;
   esac
 
-  # (c) the ACTION QUALIFIER is mandatory. A bare address is the retired form and
-  #     is refused rather than guessed at: guessing would have to pick a verb,
-  #     and picking 'delete' for an operator who meant to review a 'forget' (or
-  #     the reverse) hands out an authorization for a decision they did not make.
-  #     'all' / 'true' and every other wildcard-ish word land here too.
+  # (c) the action is mandatory: guessing a verb would authorize a decision
+  #     nobody made.
   case "${tok}" in
     *:*) : ;;
     *)
@@ -623,9 +399,7 @@ for tok in ${AUTH_SET}; do
       exit 1 ;;
   esac
 
-  # The verb is everything before the FIRST colon; the address is the rest. A
-  # terraform index key may itself contain a colon, which is why this splits on
-  # the first one only and never re-splits the remainder.
+  # Split on the first colon only: an index key may contain one.
   tok_verb="${tok%%:*}"
   tok_addr="${tok#*:}"
 
@@ -645,11 +419,8 @@ for tok in ${AUTH_SET}; do
   esac
 done
 
-# Set equality, both directions, reported separately: "the plan grew a change
-# since you reviewed it" and "the plan is missing a change you authorized" are
-# different situations and the operator should not have to diff two lists to
-# tell them apart. Note a same-COUNT permutation trips BOTH lists — which is
-# precisely the case an exact-count override waved through.
+# Set equality in both directions, reported separately ("the plan grew" vs
+# "the plan lost a change").
 UNAUTHORIZED=""
 for tok in ${ACTUAL_SET}; do
   [ -n "${tok}" ] || continue

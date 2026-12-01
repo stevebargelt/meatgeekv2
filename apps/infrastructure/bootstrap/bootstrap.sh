@@ -1,127 +1,44 @@
 #!/usr/bin/env bash
+# MeatGeek V2: run-once infrastructure bootstrap, per subscription.
 #
-# MeatGeek V2 — run-once infrastructure BOOTSTRAP (chicken-and-egg)
-# =================================================================
-# Stands up the two things the main Terraform stack CANNOT create for itself
-# because they must exist BEFORE `terraform init`:
+# Creates what Terraform needs before `terraform init`, or cannot create itself:
+#   1. Remote-state storage: a state RG, an account named from the subscription id
+#      (scripts/state-account-name.sh) and one container per environment, as
+#      environments/backend-*.hcl expect.
+#   2. The prod plan/read identity (Reader + tfstate-prod). Dev has no plan
+#      identity: pull requests validate infrastructure with no Azure identity.
+#   3. The dev app-deploy identity: Website Contributor on the dev Function App only.
+#   4. The dev API auth registration (scope `access_as_user`) that Easy Auth validates.
+#   5. The dev infra-apply identity infra-apply-dev.yml assumes, bounded by its
+#      resource group (docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md).
+#   6. The dev web SPA registration and the acceptance test user.
+#   7. The dev iOS public-client registration.
+# One Azure identity per GitHub Environment, each with its own state container:
+# docs/adr/0016-one-azure-identity-per-github-environment.md.
 #
-#   1. Durable azurerm REMOTE-STATE storage (a dedicated V2 state RG + storage
-#      account + PER-ENVIRONMENT containers) — the exact account/containers
-#      referenced by environments/backend-dev.hcl and backend-prod.hcl. The
-#      state-account NAME is derived from the subscription id (globally unique,
-#      MG-24 item 9) by the single sourced helper scripts/state-account-name.sh.
-#   2. The PROD GitHub-Actions OIDC PLAN/READ IDENTITY — an Azure AD application
-#      + service principal with a single FEDERATED credential scoped to the
-#      `production` GitHub Environment, granted a least-privilege PLAN/READ-ONLY
-#      role (Reader + a container-scoped state role). No client secret is ever
-#      created (OIDC = no long-lived secret).
-#      THERE IS NO DEV PLAN IDENTITY (MG-23, re-scoped 2026-07-27). Dev PR
-#      validation is CREDENTIALLESS — it authenticates to nothing — so the only
-#      identity that ever touched dev state from a pull request has been deleted
-#      rather than narrowed. Prod keeps its plan identity because
-#      infra-deploy-prod.yml still logs in as it, and that workflow is
-#      workflow_dispatch-only behind a protected environment, never PR-reachable.
-#   3. A SEPARATE dev APP-DEPLOYMENT IDENTITY (MG-24 item 4) — a distinct AAD
-#      app/SP used ONLY to publish the dev Function App. It gets `Website
-#      Contributor` scoped to the dev Function App ALONE (Reader cannot publish
-#      code) + Storage Blob Data READER on the dev state container. It is NOT the
-#      plan identity, and it never receives a subscription-wide write role. The
-#      PROD app-deployment identity + its role is an explicit MG-25 gap and is
-#      deliberately NOT created here.
-#   4. A SEPARATE dev ENTRA API AUTH REGISTRATION (MG-24 item 3) — an AAD app
-#      exposing the delegated scope `access_as_user` that the Function App's
-#      Easy Auth validates. It is DISTINCT from every OIDC/deployment app (the
-#      GitHub deployment OIDC app is never reused as the API's user auth) and
-#      has NO client secret. It emits the client id / tenant / App ID URI the
-#      operator wires into environments/dev.tfvars.
-#   5. The dev INFRA-APPLY IDENTITY (MG-23) — a FOURTH, distinct AAD app + SP,
-#      OIDC-only, that .github/workflows/infra-apply-dev.yml uses to run the
-#      AUTOMATED dev GitOps reconciliation (CI-run apply on merge to main). It is
-#      NOT the plan identity and NOT the app-deploy identity. It is granted
-#      EXACTLY: Contributor scoped to meatgeek-v2-dev-rg; "Role Based Access
-#      Control Administrator" scoped to the same RG and CONDITIONED (ABAC v2.0) to
-#      the Terraform-managed role allowlist in tf-managed-role-allowlist.tsv;
-#      Storage Blob Data Contributor on the tfstate-dev container. NO
-#      subscription-wide permission, NO Microsoft Graph permission, no secret.
-#   6. The dev WEB SPA REGISTRATION and the ACCEPTANCE TEST USER (HAR-82). An
-#      AAD app `meatgeek-v2-dev-web` on the SPA platform (auth-code + PKCE; NO
-#      client secret, NO certificate, no implicit grant) with redirect URIs
-#      https://meatgeekv2-web.vercel.app and http://localhost:3000, each also
-#      with /silent-renew.html (MSAL's silent-renew iframe), requesting
-#      the dev API's access_as_user (pre-authorized on the API, MERGED with the
-#      smoke-test callers) and Graph openid/profile/offline_access (admin
-#      consent, tenant-wide). A member user meatgeek-dev-acceptance@<default
-#      domain> with no directory or Azure role, whose generated password and
-#      TOTP key go to GitHub `development` environment secrets on stdin
-#      (ACCEPTANCE_USER_PASSWORD, ACCEPTANCE_USER_TOTP_SECRET). The TOTP key
-#      takes one interactive browser sign-in. Also sets the `development`
-#      variables DEV_WEB_CLIENT_ID and ACCEPTANCE_USER_UPN.
-#   7. The dev iOS PUBLIC-CLIENT REGISTRATION (HAR-159). An AAD app
-#      `meatgeek-v2-dev-ios` for the native app (MSAL for iOS, auth-code + PKCE
-#      in the system browser): single tenant, publicClient platform ONLY with
-#      the one custom-scheme redirect in DEV_IOS_REDIRECT_URIS, no spa/web
-#      redirect URIs, implicit grant off, isFallbackPublicClient true, NO client
-#      secret and NO certificate. Same permissions as the web SPA (access_as_user
-#      pre-authorized on the dev API, MERGED; Graph openid/profile/
-#      offline_access admin-consented tenant-wide). Sets the `development`
-#      variable DEV_IOS_CLIENT_ID.
-#
-# TERMS (use these precisely — they name two DIFFERENT things):
-#   MG-24 = Terraform reconciliation, OPERATOR-run apply from a workstation.
-#   MG-23 = automated dev GitOps reconciliation, CI-run apply on merge to main.
-#
-# Per-env ISOLATION (MG-24 red-fix): dev and prod do NOT share a service
-# principal, and each SP's data-plane state access is scoped to ITS OWN state
-# container only (tfstate-dev / tfstate-prod). The dev CI identity can neither
-# assume the prod trust nor read the prod state blob, and vice-versa. The
-# app-deployment identity is a THIRD, distinct SP — separating "read to plan"
-# from "publish code" so neither role is over-granted.
-#
-# This script keeps NO long-lived Terraform state of its own — it is a plain,
-# idempotent Azure CLI procedure. Re-running it against already-created
-# resources is a no-op (create-if-absent everywhere).
-#
-# HARD SAFETY (MG-24):
-#   * It creates ONLY V2 state storage + the V2 OIDC identities. It never
-#     creates, imports, renames, modifies, or deletes any V1 resource or any
-#     app-stack resource. A name guard (assert_v2_name) refuses to operate on
-#     anything that looks like the legacy V1 shared account/state.
-#   * It NEVER runs a Terraform apply. It does not run terraform at all.
-#   * Each PLAN/READ identity is granted Reader (plan/read) only — never
-#     Contributor/Owner — and the DEV plan identity additionally holds NO write
-#     or delete authority over Terraform STATE (Storage Blob Data READER on the
-#     tfstate-dev container; any pre-existing write-capable blob-data role is
-#     actively REVOKED on every run). The ONLY identity here that may write
-#     infrastructure is the MG-23 dev INFRA-APPLY identity, and only inside
-#     meatgeek-v2-dev-rg.
-#     Bootstrap itself, resource-group creation, subscription-scoped
-#     configuration and disaster recovery remain OPERATOR actions per the
-#     bootstrap runbook; steady-state dev reconciliation is CI-run (MG-23).
-#   * NO identity created here is granted Owner, User Access Administrator, or an
-#     UNCONDITIONED "Role Based Access Control Administrator" anywhere.
-#   * The dev APP-DEPLOYMENT identity is granted `Website Contributor` scoped to
-#     the dev Function App ALONE (never a subscription-wide write role) plus
-#     Storage Blob Data Reader on the dev state container — enough to publish
-#     code, nothing more.
-#   * No client secret is ever minted for ANY identity (OIDC federation + Easy
-#     Auth token validation only). The one password this script creates is the
-#     HAR-82 acceptance USER's: it travels only through pipes and a private,
-#     immediately-removed temp file, never through argv or a log.
+# Rules:
+#   * Never runs terraform. Idempotent (create-if-absent); keeps no state of its own.
+#   * Never touches a V1 resource: assert_v2_name refuses legacy names.
+#   * No identity gets Owner, User Access Administrator or an unconditioned
+#     RBAC Administrator, and no client secret is ever created. The acceptance
+#     user's password never reaches argv or a log.
+#   * Resource-group creation, subscription-scoped configuration and disaster
+#     recovery stay operator actions.
 #
 # Usage:
-#   az login            # as a subscription Owner/User Access Administrator
+#   az login            # as a subscription Owner / User Access Administrator
 #   az account set --subscription <V2-subscription-id>
 #   ./bootstrap.sh      # idempotent; safe to re-run
 #
-# All inputs are overridable via environment variables (defaults below match
-# the committed backend-*.hcl files). See docs/infrastructure/bootstrap-runbook.md.
+# Inputs are overridable through environment variables (defaults below match
+# backend-*.hcl). Each step, its grants and its re-run switches are in
+# docs/infrastructure/bootstrap-runbook.md, Part 1.
 
 set -euo pipefail
 
-# Single source of truth for the subscription-derived state-account name
-# (MG-24 item 9). Sourced (not exec'd) so `state_account_name` is callable here
-# and, via this file, from the bootstrap tests. The helper defines a function
-# and does nothing else when sourced.
+# Single source of truth for the subscription-derived state-account name.
+# Sourced, not run, so `state_account_name` is callable here and from the
+# bootstrap tests. It only defines a function.
 BOOTSTRAP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../scripts/state-account-name.sh
 source "${BOOTSTRAP_DIR}/../scripts/state-account-name.sh"
@@ -130,209 +47,103 @@ source "${BOOTSTRAP_DIR}/../scripts/state-account-name.sh"
 # Configuration (defaults intentionally match environments/backend-*.hcl)
 # --------------------------------------------------------------------------
 STATE_RG="${STATE_RG:-meatgeek-v2-tfstate-rg}"
-# The state-account name is ALWAYS derived from the subscription id via the
-# single sourced helper state-account-name.sh (single source of truth, globally
-# unique — MG-24 item 9). It is intentionally NOT overridable: reading a
-# STATE_STORAGE_ACCOUNT env override would let bootstrap, the backend-*.hcl init,
-# and the workflows drift to different names. Filled in bootstrap_state_backend;
-# any inherited STATE_STORAGE_ACCOUNT from the environment is deliberately ignored.
+# Always derived from the subscription id by state-account-name.sh, and NOT
+# overridable: an override would let bootstrap, backend-*.hcl and the workflows
+# drift to different names. Set in bootstrap_state_backend; an inherited
+# STATE_STORAGE_ACCOUNT is ignored.
 STATE_STORAGE_ACCOUNT=""
 STATE_LOCATION="${STATE_LOCATION:-eastus}"
 
-# GitHub repository that will assume the OIDC identities. The federated-credential
-# SUBJECT is scoped per GitHub Environment, so this repo's dev and prod
-# environments get DISTINCT trust on DISTINCT identities.
-#
-# F16 (MG-23): this is a COMMITTED, NON-OVERRIDABLE constant, exactly like
-# STATE_ACCOUNT_PREFIX in scripts/state-account-name.sh and STATE_STORAGE_ACCOUNT
-# above. It used to read `${GITHUB_REPO:-…}`. This value is the OIDC TRUST ROOT:
-# every federated subject names this repository, so an inherited/poisoned
-# GITHUB_REPO in the operator's shell would silently re-point the trust of EVERY
-# identity — the dev apply identity included — at an attacker-controlled
-# repository, announced by nothing but a log line. There is no legitimate reason
-# to bootstrap this stack against a different repo; forking the repo means
-# editing this constant in a commit that is reviewed.
-#
-# MG-42 DID NOT MOVE THAT ROOT, it added a check around it. The `repo:…` head of
-# the subject is now READ from GitHub (see OIDC_SUBJECT_PREFIX below), because
-# this org customizes the OIDC `sub` claim — but the value read is admitted only
-# if it resolves to THIS owner/repo, and dies otherwise. The constant is still
-# what decides; the API only gets to say which of the two accepted spellings of
-# it the tokens actually carry.
+# The repository every OIDC identity trusts. A committed constant, never
+# env-overridable: it is the trust root, and an inherited GITHUB_REPO would
+# re-point every identity, the dev apply identity included, at another
+# repository. The subject prefix below is read from GitHub, but only admitted when
+# it names this repository (ADR 0016).
 GITHUB_REPO="stevebargelt/meatgeekv2"
 
-# The `repo:…` head of every federated subject, RESOLVED AT RUN TIME from
-# GitHub's live sub-claim customization (MG-42). Empty until
-# resolve_oidc_subject_prefix() has run and PROVEN the value against
-# GITHUB_REPO; federated_environment_subject() refuses to compose a subject
-# while it is empty, so an unresolved prefix can never silently produce
-# `:environment:<env>`.
-#
-# WHY THIS IS NOT JUST `repo:${GITHUB_REPO}` ANY MORE. This account's GitHub org
-# customizes the OIDC `sub` claim to inject the numeric owner-id and repo-id, so
-# a job scoped to an environment actually presents
-# `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>`. The hardcoded
-# form matched nothing and every azure/login failed AADSTS700213 — see MG-42.
-#
-# WHY IT IS NOT ENV-OVERRIDABLE EITHER. It is the same trust binding GITHUB_REPO
-# is, so it inherits F16's rule verbatim: no `${OIDC_SUBJECT_PREFIX:-…}` form,
-# ever. The ONLY writer is resolve_oidc_subject_prefix(), and the only value it
-# will write is one that assert_oidc_subject_prefix() has proven names exactly
-# ${GITHUB_REPO}. Deriving from a remote API is a real weakening of F16 — the
-# validation is what pays for it, and it fails closed rather than falling back.
+# The `repo:...` head of every federated subject. resolve_oidc_subject_prefix()
+# reads it from GitHub's sub-claim customization and writes it only after
+# assert_oidc_subject_prefix() proves it names ${GITHUB_REPO}; this org's tokens
+# carry `repo:<owner>@<owner-id>/<repo>@<repo-id>`, not `repo:<owner>/<repo>`.
+# Empty until then, and federated_environment_subject() refuses to compose a
+# subject while it is empty. Not env-overridable, like GITHUB_REPO.
 OIDC_SUBJECT_PREFIX=""
 
 # ---------------------------------------------------------------------------
-# GitHub Environment / OIDC-subject map (MG-23). Read this before changing it.
+# GitHub Environment / OIDC subject map (ADR 0016)
 # ---------------------------------------------------------------------------
-# CANONICAL SUBJECT SCHEME (MG-24 red-fix — must not drift):
-#   subject = <live sub_claim_prefix>:environment:<github-env>
-# where the prefix is `repo:<owner>/<repo>` on a repo using GitHub's DEFAULT sub
-# claim, and `repo:<owner>@<owner-id>/<repo>@<repo-id>` on this one, which
-# customizes it (MG-42). The prefix is READ FROM GITHUB, never assumed — see
-# resolve_oidc_subject_prefix(). Compose subjects ONLY through
-# federated_environment_subject(); a literal `repo:${GITHUB_REPO}:…` is the
-# MG-42 bug.
-# The <github-env> tokens MUST be the EXACT `environment:` values the workflow
-# jobs declare. A job with `environment: development-infra-apply` presents the
-# OIDC subject `repo:<owner>/<repo>:environment:development-infra-apply`, so the
-# federated credential must be created for exactly that string. These MUST be
-# `environment:` scopes (never `ref:refs/heads/<branch>`) so trust is gated by
-# the GitHub Environment protection rules, not merely by which branch ran.
+# One Azure identity per GitHub Environment, so each environment's protection
+# rules decide who may assume which privilege. A shared subject would let a
+# one-line client-id edit swap a read-only identity for an apply-capable one.
 #
-# WHY THE MAP IS ONE-IDENTITY-PER-ENVIRONMENT (MG-23 F8) — this is the whole
-# point of the MG-23 rework. Before MG-23, ALL THREE dev identities (plan,
-# app-deploy, and — had it existed — apply) federated the IDENTICAL subject
-# `repo:<repo>:environment:development`, and which one a job actually assumed was
-# decided ONLY by which client-id the job passed to azure/login. That is not a
-# boundary: a ONE-LINE client-id edit merged to main silently upgrades the
-# read-only PR plan job to a full Contributor apply, with no environment
-# protection rule ever consulted. Now each identity federates its OWN
-# environment, so the environment's protection rules (deployment branch policy,
-# required reviewers) are what actually decide who may assume which privilege.
+#   subject = <prefix>:environment:<github-env>
+# composed only by federated_environment_subject(), never a literal and never a
+# `ref:` subject. <github-env> is exactly the job's `environment:` value.
 #
-#   development-infra-apply  -> dev INFRA-APPLY identity (infra-apply-dev.yml)
-#   development              -> dev APP-DEPLOY identity  (MG-36 consumes it)
-#   production               -> prod PLAN/READ identity  (infra-deploy-prod,
-#                                                         app-deploy-prod)
+#   development-infra-apply  -> dev infra-apply identity (infra-apply-dev.yml)
+#   development              -> dev app-deploy identity (and the zero-role
+#                               acceptance peer, below)
+#   production               -> prod plan/read identity (infra-deploy-prod,
+#                               app-deploy-prod)
 #
-# THERE IS NO DEV PLAN IDENTITY AND NO DEV PLAN ENVIRONMENT (MG-23, re-scoped
-# 2026-07-27). An earlier revision of this design gave a PULL-REQUEST-reachable
-# identity READ access to live dev Terraform state so a PR could show a real
-# plan. Dev state carries the live IoT Hub SAS keys — the one remaining
-# credential in an otherwise key-free stack — so that arrangement needed a
-# required-reviewer gate on the plan environment to contain the disclosure risk,
-# and then needed a read-only-vs-write state-role split to contain the lease, and
-# then needed protected-environment verification to contain THAT. The
-# complexity was all downstream of one decision. Removing the identity removes
-# the whole chain: PR validation is now CREDENTIALLESS (no identity, no
-# environment, no OIDC subject at all — see the validate-infrastructure job in
-# .github/workflows/ci.yml and scripts/assert-credentialless.sh, which proves it
-# at runtime). The disclosure risk is closed BY CONSTRUCTION rather than gated.
+# There is no dev plan identity or environment: pull requests validate
+# infrastructure with no Azure identity at all (ci.yml validate-infrastructure,
+# scripts/assert-credentialless.sh; ADR 0015).
 #
-# The PROD plan/read identity SURVIVES: infra-deploy-prod.yml still authenticates
-# as it under `production`, and that workflow is workflow_dispatch-only and not
-# PR-reachable. Prod moving to a CI-run apply is MG-25, not this ticket.
-#
-# NOT env-overridable, for the same reason as GITHUB_REPO: an extra environment
-# injected here would mint a federated credential trusting a subject nobody
-# reviewed.
-#
-# DERIVED, NOT HAND-MAINTAINED (MG-23 round-6 fix). This used to be a literal
-# list that no code ever expanded — so the environment/subject map was asserted
-# in bootstrap.test.sh but enforced by nothing, and a literal that drifts from
-# the variables the federation code ACTUALLY reads is worse than no list at all:
-# the tests would keep passing while describing a map the bootstrap no longer
-# builds. It is now computed from the three variables that really drive
-# federation (see each one below), and consumed by
-# assert_federated_environment_map() — which fails closed if two identities
-# would federate the SAME environment, the exact F8 collision this map exists to
-# prevent. The assignment therefore lives BELOW those three declarations.
+# Not env-overridable: an extra environment would mint a trust nobody reviewed.
+# GITHUB_ENVIRONMENTS is derived from the variables below, and
+# assert_federated_environment_map() dies if two identities would federate the
+# same environment.
 
-# GitHub Environments that OWN a Terraform state container. DELIBERATELY SEPARATE
-# from GITHUB_ENVIRONMENTS: the container loop below derives its name via
-# state_container_for(), so folding the two new dev environments into that loop
-# would create bogus `tfstate-dev` duplicates / mis-named containers and drift
-# from the committed environments/backend-{dev,prod}.hcl. There is exactly ONE
-# state container per TERRAFORM environment (tfstate-dev, tfstate-prod), and
-# several GitHub Environments share the dev one.
+# GitHub Environments that own a Terraform state container: one container per
+# Terraform environment (tfstate-dev, tfstate-prod), matching backend-*.hcl.
+# Separate from GITHUB_ENVIRONMENTS because several GitHub Environments share the
+# dev container.
 STATE_ENVIRONMENTS="development production"
 
-# GitHub Environments that get a PLAN/READ identity (Reader + its env's state
-# container).
-#
-# PROD ONLY. There is no dev plan identity any more (see the map above): dev PR
-# validation is credentialless, and the dev apply identity is provisioned
-# separately by bootstrap_infra_apply_identity(). The prod plan identity remains
-# because .github/workflows/infra-deploy-prod.yml still logs in as it under the
-# `production` environment to run its plan-only, workflow_dispatch-only job.
+# GitHub Environments that get a plan/read identity (Reader + its state
+# container). Prod only: infra-deploy-prod.yml logs in as it for its plan-only,
+# workflow_dispatch-only job. Dev has no plan identity.
 PLAN_IDENTITY_ENVIRONMENTS="production"
 
-# The GitHub Environment the dev APP-DEPLOY identity federates (MG-36).
+# The GitHub Environment the dev app-deploy identity federates.
 APP_DEPLOY_ENVIRONMENT="development"
 
-# The GitHub Environment the dev INFRA-APPLY identity federates (MG-23).
+# The GitHub Environment the dev infra-apply identity federates.
 INFRA_APPLY_ENVIRONMENT="development-infra-apply"
 
-# THE ONE SANCTIONED EXCEPTION TO ONE-IDENTITY-PER-ENVIRONMENT (HAR-61).
-# The dev ACCEPTANCE PEER (bootstrap_acceptance_peer_identity) federates the SAME
-# environment as the app-deploy identity, on purpose and with the owner's
-# approval (HAR-55, option A). The HAR-55 live acceptance job runs in
-# `development` as the app-deploy identity and needs a SECOND caller the dev API
-# accepts, one that does NOT own the simulated device, to prove a cross-user
-# SignalR negotiate receives nothing. A second caller signing in from the same
-# job means the same OIDC subject.
-#
-# WHY THIS DOES NOT REOPEN MG-23 F8. F8 is dangerous because a one-line client-id
-# edit could swap a read-only identity for an apply-capable one under a shared
-# subject. The peer holds NO Azure role assignment at all, so the only swap the
-# shared subject makes possible is app-deploy -> peer, and that can only REDUCE
-# privilege. That argument holds only while the peer really holds nothing, so
-# bootstrap_acceptance_peer_identity lists its role assignments on EVERY run and
-# dies if there is even one.
-#
-# Narrow on purpose: the peer may share ${APP_DEPLOY_ENVIRONMENT} and nothing
-# else. assert_federated_environment_map dies if this is set to any other value,
-# including an environment nobody else uses. NOT env-overridable.
+# The one exception to one identity per environment: the dev acceptance peer
+# federates the app-deploy identity's environment. The live acceptance job needs a
+# second caller in the same job, one that does not own the simulated device, to
+# prove a cross-user SignalR negotiate receives nothing. Sharing the subject can
+# only swap app-deploy for the peer, which reduces privilege, so it is safe only
+# while the peer holds no Azure role: bootstrap_acceptance_peer_identity dies on
+# any role assignment, and assert_federated_environment_map dies if this names any
+# other environment. Not env-overridable.
 ACCEPTANCE_PEER_ENVIRONMENT="$APP_DEPLOY_ENVIRONMENT"
 
-# The full set of GitHub Environments that an Azure identity federates — the
-# environment/subject map, DERIVED from the three variables above so it cannot
-# describe a map the code does not build. See the long note above the
-# STATE_ENVIRONMENTS block for why this is derived rather than written out.
-# `sort -u` because several identities may legitimately share nothing here but
-# the list must be stable and duplicate-free for the collision check to read
-# cleanly. Word-splitting on PLAN_IDENTITY_ENVIRONMENTS is intentional (it is a
-# space-separated list), hence the shellcheck waiver.
+# Every GitHub Environment an Azure identity federates, derived from the variables
+# above so it cannot describe a map the code does not build. Word-splitting on the
+# space-separated PLAN_IDENTITY_ENVIRONMENTS is intended.
 # shellcheck disable=SC2086
 GITHUB_ENVIRONMENTS="$(printf '%s\n' $PLAN_IDENTITY_ENVIRONMENTS \
   "$APP_DEPLOY_ENVIRONMENT" "$INFRA_APPLY_ENVIRONMENT" "$ACCEPTANCE_PEER_ENVIRONMENT" \
   | grep -v '^[[:space:]]*$' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 
-# The APPROVAL-ONLY GitHub Environment the workflow_dispatch RECOVERY path in
-# .github/workflows/infra-apply-dev.yml binds (MG-23 round-5 fix).
-#
-# WHY IT IS NAMED HERE AT ALL, when no Azure identity federates it. GitHub
-# AUTO-CREATES an environment the first time a workflow references one that does
-# not exist, and an auto-created environment has NO protection rules whatsoever.
-# The recovery path's human-approval gate would then be a NO-OP that still READS
-# like an approval gate in the workflow file — the worst possible failure mode
-# for a gate guarding a destructive recovery apply. So the environment must be
-# created EXPLICITLY, with its required reviewer, and that protection must be
-# VERIFIED before DEV_TF_BACKEND_READY is ever set true.
-#
-# Deliberately NOT in GITHUB_ENVIRONMENTS: nothing federates it, and adding it
-# there would mint an OIDC trust for an environment whose entire purpose is to
-# hold a human. It is verified, not federated.
+# The approval-only environment infra-apply-dev.yml's recovery path binds; nothing
+# federates it. GitHub auto-creates a referenced environment with no protection,
+# which would turn the recovery approval into a no-op that still reads like a
+# gate, so bootstrap creates it with a required reviewer and verifies that
+# protection before DEV_TF_BACKEND_READY is ever set. Deliberately not in
+# GITHUB_ENVIRONMENTS: it must never get an OIDC trust.
 RECOVERY_APPROVAL_ENVIRONMENT="development-infra-apply-recovery"
 
 # Optional: the GitHub login to install as the recovery environment's required
 # reviewer. Defaults to the authenticated `gh` user (the solo-maintainer case).
 RECOVERY_APPROVAL_REVIEWER_LOGIN="${RECOVERY_APPROVAL_REVIEWER_LOGIN:-}"
 
-# Base display name for the per-environment PLAN/READ AAD applications. Each
-# environment gets its OWN app: "${AAD_APP_NAME}-dev" and "${AAD_APP_NAME}-prod".
-# These are PLAN/READ identities (Reader) — they never publish app code.
+# Base display name for the per-environment plan/read AAD apps
+# ("${AAD_APP_NAME}-<env>"). Reader only; they never publish code.
 AAD_APP_NAME="${AAD_APP_NAME:-meatgeek-v2-github-oidc}"
 
 # Least-privilege CI PLAN role. Reader lets `terraform plan` read live resource
@@ -340,53 +151,26 @@ AAD_APP_NAME="${AAD_APP_NAME:-meatgeek-v2-github-oidc}"
 # CI apply fails closed. Do NOT change this to Contributor.
 CI_PLAN_ROLE="${CI_PLAN_ROLE:-Reader}"
 
-# --------------------------------------------------------------------------
-# REMOVED (MG-23, re-scoped 2026-07-27): the plan identity's read-only state role.
-# --------------------------------------------------------------------------
-# An earlier revision carried a read-only-state environment list, a helper that
-# chose a plan identity's blob-data role from it, and a revoke helper that
-# actively stripped any write role such an identity had accumulated. All of that
-# existed for exactly one reason: to narrow a PULL-REQUEST-reachable identity
-# that held live dev state access.
-#
-# There is no such identity now, so the machinery is DELETED rather than left in
-# place. Dead code that still READS as a live security control is worse than no
-# code: the next reader believes a narrowing is being enforced on an identity
-# that no longer exists, and the real invariant (no PR-reachable Azure identity
-# at all) is the one that needs stating.
-#
-# The consequence, stated plainly rather than glossed: the PROD plan identity
-# reverts to a plain `Storage Blob Data Contributor` grant on tfstate-prod via
-# ensure_role_assignment(). That is what it held before the round-5 narrowing,
-# and it is correct — infra-deploy-prod.yml runs a LOCKED plan, and taking the
-# Azure blob lease genuinely requires blob write. Prod is not PR-reachable
-# (workflow_dispatch-only behind the `production` environment), so the risk that
-# motivated the dev narrowing does not apply to it.
+# The prod plan identity holds Storage Blob Data Contributor on tfstate-prod: its
+# locked plan takes the blob lease, which needs write. Prod is not PR-reachable.
 
-# --- dev APP-DEPLOYMENT identity (MG-24 item 4) ----------------------------
-# A SEPARATE app/SP whose ONLY job is publishing the dev Function App. It is not
-# the plan identity. `Website Contributor` is the least-privilege built-in role
-# that permits web-app/Functions code deployment scoped to a single site — a
-# Reader cannot publish. It is scoped to the dev Function App ALONE, never the
-# subscription. Emitted as AZURE_APP_DEPLOY_CLIENT_ID for the app-deploy job.
+# --- dev app-deploy identity ----------------------------------------------
+# Publishes the dev Function App and nothing else: `Website Contributor` (the
+# least built-in role that can deploy code to one site) scoped to that app, never
+# the subscription. Emitted as AZURE_APP_DEPLOY_CLIENT_ID.
 AAD_DEPLOY_APP_NAME="${AAD_DEPLOY_APP_NAME:-meatgeek-v2-github-appdeploy}"
 DEPLOY_APP_ROLE="${DEPLOY_APP_ROLE:-Website Contributor}"
 
-# --- dev ACCEPTANCE PEER identity (HAR-61) ---------------------------------
-# A ZERO-ROLE app/SP: the second caller for the HAR-55 cross-user SignalR proof.
-# It federates the `development` environment alongside the app-deploy identity
-# (see ACCEPTANCE_PEER_ENVIRONMENT for why that is allowed) and holds no Azure
-# role assignment anywhere. Emitted as AZURE_ACCEPTANCE_PEER_CLIENT_ID. NOT
-# env-overridable: a different display name would silently bootstrap a second
-# peer beside the first.
+# --- dev acceptance peer identity -----------------------------------------
+# A zero-role app/SP: the second caller for the cross-user SignalR proof (see
+# ACCEPTANCE_PEER_ENVIRONMENT). Emitted as AZURE_ACCEPTANCE_PEER_CLIENT_ID. Not
+# env-overridable: another display name would create a second peer.
 AAD_ACCEPTANCE_PEER_APP_NAME="meatgeek-v2-dev-acceptance-peer"
 
-# --- dev INFRA-APPLY identity (MG-23) --------------------------------------
-# The identity .github/workflows/infra-apply-dev.yml assumes to run the AUTOMATED
-# dev GitOps reconciliation (CI-run apply on merge to main). A FOURTH distinct
-# app/SP: not the plan identity (Reader), not the app-deploy identity (publish
-# only). Its entire authority is bounded by the dev workload RG plus the dev
-# state container — see bootstrap_infra_apply_identity().
+# --- dev infra-apply identity ---------------------------------------------
+# What infra-apply-dev.yml assumes to apply dev after a green merge. Bounded by
+# the dev workload RG and the dev state container (ADR 0017;
+# bootstrap_infra_apply_identity).
 AAD_INFRA_APPLY_APP_NAME="${AAD_INFRA_APPLY_APP_NAME:-meatgeek-v2-github-infra-apply}"
 # The ONE resource group the apply identity may write. NOT overridable: this
 # string IS the blast radius. It is asserted against the V1-safety guard before
@@ -402,42 +186,33 @@ INFRA_APPLY_RBAC_ROLE="Role Based Access Control Administrator"
 # condition) and scripts/tf-static-checks.sh CHECK 13 (to diff against the
 # Terraform graph). NEVER inline the role list here — see the file's header.
 ROLE_ALLOWLIST_FILE="${BOOTSTRAP_DIR}/tf-managed-role-allowlist.tsv"
-# --- dev ENTRA API AUTH registration (MG-24 item 3) ------------------------
-# The API app the Function App's Easy Auth validates tokens against. DISTINCT
-# from every OIDC/deployment app. Exposes ONE delegated scope, `access_as_user`.
-# No client secret is created. SMOKE_TEST_CLIENT_IDS is the SPACE-SEPARATED list
-# of CALLING client app ids pre-authorized for access_as_user so the MG-21
-# authenticated smoke test can acquire a token without a consent prompt. These
-# are the SAME ids the Function App's Easy Auth allowed_applications accepts
-# (functions_auth_allowed_client_app_ids in dev.tfvars) — the CALLING client, NOT
-# the API registration. It DEFAULTS to the Azure CLI public client
+# --- dev API auth registration --------------------------------------------
+# The API app Easy Auth validates tokens against: distinct from every OIDC app,
+# one delegated scope `access_as_user`, no secret. SMOKE_TEST_CLIENT_IDS is the
+# space-separated list of CALLING client app ids pre-authorized for
+# access_as_user, the same ids as functions_auth_allowed_client_app_ids in
+# dev.tfvars. Defaults to the Azure CLI public client
 # (04b07795-8ddb-461a-bbee-02f9e1bf7b46), the caller for
-# `az account get-access-token --scope "<App ID URI>/access_as_user"`; override
-# with a dedicated dev client's app id (or a space-separated list). The legacy
-# singular SMOKE_TEST_CLIENT_ID is still honored (appended) for compatibility.
+# `az account get-access-token --scope "<App ID URI>/access_as_user"`. The legacy
+# singular SMOKE_TEST_CLIENT_ID is still appended.
 DEV_API_APP_NAME="${DEV_API_APP_NAME:-meatgeek-v2-dev-api}"
 DEV_API_SCOPE_NAME="${DEV_API_SCOPE_NAME:-access_as_user}"
 AZURE_CLI_PUBLIC_CLIENT_ID="04b07795-8ddb-461a-bbee-02f9e1bf7b46"
 SMOKE_TEST_CLIENT_IDS="${SMOKE_TEST_CLIENT_IDS:-${AZURE_CLI_PUBLIC_CLIENT_ID}} ${SMOKE_TEST_CLIENT_ID:-}"
 
-# --- dev WEB SPA registration + acceptance test user (HAR-82) ---------------
-# The browser app (https://meatgeekv2-web.vercel.app) signs users in with
-# auth-code + PKCE against this registration, and Playwright signs in as the
-# acceptance user below. Both are tenant objects, so bootstrap creates them.
-# The redirect URIs are exact and NOT overridable: a redirect URI is where Entra
-# delivers an authorization code, so adding one is a security decision made in a
-# reviewed commit, not from the operator's shell.
+# --- dev web SPA registration and acceptance test user -------------------
+# The web app signs Users in with auth-code + PKCE against this registration,
+# and Playwright signs in as the acceptance user. The redirect URIs are exact and
+# not overridable: adding one is a security decision for a reviewed commit.
 DEV_WEB_APP_NAME="${DEV_WEB_APP_NAME:-meatgeek-v2-dev-web}"
 # Each origin twice: the bare origin for sign-in redirects, and
 # /silent-renew.html, where MSAL's hidden silent-renew iframe lands (#331).
 DEV_WEB_REDIRECT_URIS="https://meatgeekv2-web.vercel.app https://meatgeekv2-web.vercel.app/silent-renew.html http://localhost:3000 http://localhost:3000/silent-renew.html"
 
-# --- dev iOS public-client registration (HAR-159) ---------------------------
-# The native iOS app signs users in with MSAL for iOS in the system browser
-# (auth-code + PKCE). A native app is a PUBLIC client: no secret, and Entra
-# hands the code back to a custom URL scheme, msauth.<bundle id>://auth. Like the
-# web redirects, the redirect URI is NOT overridable: it is a security decision
-# made in a reviewed commit, not from the operator's shell.
+# --- dev iOS public-client registration -----------------------------------
+# MSAL for iOS in the system browser (auth-code + PKCE): a public client, no
+# secret; Entra returns the code to msauth.<bundle id>://auth. The redirect URI is
+# not overridable, like the web ones.
 DEV_IOS_APP_NAME="${DEV_IOS_APP_NAME:-meatgeek-v2-dev-ios}"
 DEV_IOS_REDIRECT_URIS="msauth.com.meatgeek.ios://auth"
 # The GitHub Environment the acceptance job reads the user's credentials from.
@@ -461,23 +236,16 @@ ok()   { printf '\033[0;32m✅ %s\033[0m\n' "$*"; }
 warn() { printf '\033[0;33m⚠️  %s\033[0m\n' "$*"; }
 die()  { printf '\033[0;31m❌ %s\033[0m\n' "$*" >&2; exit 1; }
 
-# Run an az DISCOVERY/read query (a *list* whose empty result means "resource
-# absent"), distinguishing ABSENCE from a REAL error. A blanket `|| true` on a
-# discovery collapses a transient Azure failure (auth / throttling / network)
-# into an empty string, making it indistinguishable from "not found" — so the
-# create-if-absent callers would then WRONGLY proceed to create a duplicate. This
-# helper captures the command's exit status SEPARATELY from its stdout: a clean
-# exit (status 0) with empty stdout is a legitimate ABSENT (the caller creates);
-# a NON-ZERO exit is a genuine error and we FAIL LOUD. Use it ONLY with list-style
-# queries (`az … list … --query` projecting a field) that return empty-with-exit-0 when there
-# is no match — NOT with `az … show`, which returns non-zero for not-found and so
-# cannot distinguish absence from error (use a `list --filter` form instead).
+# Run a list-style az query (`az ... list ... --query <field>`) whose empty
+# result means absent. Exit 0 with empty output is ABSENT (the caller creates);
+# a non-zero exit dies, so a transient Azure error never reads as absence
+# (CODING_STANDARDS.md "Every check can fail"). Not for `az ... show`, which exits
+# non-zero for not-found: use resource_absent_or_die.
 #   usage: value="$(az_discover "<what>" az ad app list --display-name X --query '[].appId' -o tsv)"
 az_discover() {
   local what="$1"; shift
   local out status=0
-  # `|| status=$?` keeps the command-substitution failure from aborting under
-  # `set -e` before we can inspect the status.
+  # `|| status=$?` keeps set -e from aborting before the status is read.
   out="$("$@")" || status=$?
   if [ "$status" -ne 0 ]; then
     die "discovery failed while checking for ${what} (az exited ${status}) — this is a REAL Azure error (auth / throttling / network), NOT resource-absent. Aborting rather than risk creating a duplicate. Command: $*"
@@ -486,31 +254,13 @@ az_discover() {
 }
 
 # --------------------------------------------------------------------------
-# Discovery that refuses to guess when MORE THAN ONE object matches (MG-23).
+# Discovery that refuses to guess when more than one object matches
 # --------------------------------------------------------------------------
-# az_discover above answers "did the query error, or is the thing absent?" — but
-# it is deliberately blind to how MANY things matched, because callers passed
-# a first-element projection and took whatever Azure happened to return first.
-#
-# WHY THAT IS A SECURITY BUG, NOT A STYLE ONE. Every identity here is looked up
-# by DISPLAY NAME, and display names are NOT unique in Entra ID. Two apps called
-# `meatgeek-v2-github-infra-apply-dev` can coexist — created by a re-run against
-# a half-failed bootstrap, by a second operator, or by anyone in the tenant who
-# can register an application. `[0]` then silently selects one of them, in an
-# order Azure does not guarantee and does not document as stable. The bootstrap
-# would go on to attach a federated credential trusting
-# `repo:<repo>:environment:development-infra-apply`, and grant Contributor +
-# conditioned RBAC-Admin on the dev resource group, TO THE WRONG SERVICE
-# PRINCIPAL — and report success. Nothing downstream would notice: the workflow
-# would authenticate as an identity holding none of the grants, or an attacker-
-# planted identity would quietly receive all of them.
-#
-# So: 0 matches -> "" (legitimately absent; the caller creates and then uses the
-# id the CREATE returned, never a re-lookup). Exactly 1 -> that value. MORE than
-# one -> DIE, naming every match, because there is no safe way to pick.
-#
-# Callers must use `--query '[].<field>'` (ALL matches), not `[0]`, or this
-# helper can never see the ambiguity it exists to catch.
+# Like az_discover, but display names are not unique in Entra, and taking the
+# first match could federate and grant the wrong, or a planted, service
+# principal. 0 matches -> "" (absent; the caller then uses the id its create
+# returned, never a re-lookup); exactly 1 -> that value; more -> die, naming every
+# match. Callers query `[].<field>` (all matches), never `[0]`.
 #   usage: value="$(az_discover_unique "<what>" az ad app list --display-name X --query '[].appId' -o tsv)"
 az_discover_unique() {
   local what="$1"; shift
@@ -534,21 +284,11 @@ $(printf '%s\n' "$out" | sed 's/^/    /')"
   printf '%s' "$out"
 }
 
-# Decide create-vs-skip for an `az … show` EXISTENCE check, distinguishing a
-# genuinely ABSENT resource from a REAL error. Unlike a *list* (empty result +
-# exit 0 = absent, handled by az_discover), `az … show` on a missing resource
-# exits NON-ZERO and reports not-found — az CLI exit code 3, and/or a
-# ResourceNotFound / ContainerNotFound / "not found" / "does not exist" marker in
-# its output. An auth / throttle / network failure ALSO exits non-zero, but
-# WITHOUT that not-found signal. A bare `if az … show; then … else <create>`
-# treats BOTH as absent, so a transient Azure error triggers an ERRONEOUS create
-# attempt against a resource that may already exist. This helper captures the
-# command's output (stdout+stderr) and exit status separately and reports:
-#   * exit 0             -> resource PRESENT -> return 1 (caller SKIPS create)
-#   * a not-found signal -> resource ABSENT  -> return 0 (caller CREATES)
-#   * any OTHER non-zero -> REAL error       -> die (fail loud, name the exit)
-# Use ONLY with `az … show` (or another not-found-non-zero) existence check used
-# to decide create-vs-skip.
+# Create-vs-skip for an `az ... show` existence check, which exits non-zero both
+# for not-found and for a real error:
+#   * exit 0                            -> PRESENT: return 1 (caller skips)
+#   * exit 3, or a not-found marker     -> ABSENT:  return 0 (caller creates)
+#   * any other non-zero                -> die
 #   usage: if resource_absent_or_die "storage account X" \
 #              az storage account show --name X --resource-group Y -o none; then
 #            <create>
@@ -556,18 +296,14 @@ $(printf '%s\n' "$out" | sed 's/^/    /')"
 resource_absent_or_die() {
   local what="$1"; shift
   local out status=0
-  # Capture stdout+stderr together so a not-found marker on stderr is inspectable;
-  # `|| status=$?` keeps `set -e` from aborting before we can classify the exit.
+  # stdout and stderr together, so a not-found marker on stderr is visible.
   out="$("$@" 2>&1)" || status=$?
   if [ "$status" -eq 0 ]; then
     return 1   # present → caller skips create
   fi
-  # Not-found signal: az CLI exit code 3, OR an explicit not-found marker in the
-  # captured output. Everything else non-zero is a REAL error (auth / throttling /
-  # network) and must NOT be mistaken for absence.
-  # Here-string, not `printf | grep -q` (HAR-125): grep -q exits at its first
-  # match, and under pipefail a writer still holding output takes SIGPIPE and
-  # turns that match into a failure. az's captured output can be large.
+  # Not-found is exit 3 or an explicit marker; anything else non-zero is a real
+  # error. A here-string, not `printf | grep -q`: under pipefail, grep exiting at
+  # its first match can SIGPIPE the writer and turn a match into a failure.
   if [ "$status" -eq 3 ] ||
      grep -qiE 'ResourceNotFound|ContainerNotFound|not[[:space:]_-]?found|does not exist|could not be found|was not found' <<<"$out"; then
     return 0   # genuinely absent → caller creates
@@ -575,14 +311,9 @@ resource_absent_or_die() {
   die "existence check for ${what} failed (az exited ${status}) — this is a REAL Azure error (auth / throttling / network), NOT resource-absent. Refusing to attempt a create that could collide with an existing resource. Command: $*  |  az: ${out}"
 }
 
-# Assert a token is a bare AAD/Azure GUID (8-4-4-4-12 hex). Caller-controlled
-# client/app ids (SMOKE_TEST_CLIENT_IDS → the emitted
-# functions_auth_allowed_client_app_ids HCL list and the Graph
-# preAuthorizedApplications manifest) are rendered VERBATIM into those artifacts,
-# so a malformed value (embedded quote, space, or non-UUID) would yield INVALID
-# HCL / a bogus manifest. Reject it LOUD — naming the offending value and its
-# source env var — rather than emit a broken artifact. Quoting alone is not
-# enough: for a client-app-id list the correct behavior is to REJECT a non-UUID.
+# Die unless the token is a bare GUID (8-4-4-4-12 hex). Client ids are rendered
+# verbatim into the emitted HCL list and the Graph manifest, so a quote, space or
+# non-GUID is rejected, naming the value and its source variable.
 assert_uuid() {
   local value="$1" source="${2:-value}"
   if ! [[ "$value" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
@@ -607,13 +338,9 @@ hcl_string_list() {
   printf '[%s]' "$out"
 }
 
-# Map a GitHub Environment name to its Terraform environment / state container.
-# GitHub uses the long names (which is what the workflow `environment:` values —
-# and therefore the OIDC subjects — use); Terraform + state keys use the short
-# `dev`/`prod`. Federation happens on the GitHub-env name (the subject), NOT this
-# short form. MG-23: SEVERAL GitHub Environments map to the SAME Terraform
-# environment — the dev plan, apply and app-deploy identities are three different
-# trust boundaries over one `dev` stack and one `tfstate-dev` container.
+# GitHub Environment name -> Terraform environment (dev / prod). Several GitHub
+# Environments map to `dev`: separate trust boundaries over one stack and one
+# tfstate-dev container. Federation uses the GitHub name, never this.
 tf_env_for() {
   case "$1" in
     development|development-infra-apply) echo "dev" ;;
@@ -621,25 +348,17 @@ tf_env_for() {
     *) echo "$1" ;;
   esac
 }
-# ONE container per TERRAFORM environment — tfstate-dev / tfstate-prod, exactly as
-# environments/backend-{dev,prod}.hcl name them.
-#
-# LOAD-BEARING, AND EASY TO BREAK BY "SIMPLIFYING": the container loop iterates
-# STATE_ENVIRONMENTS, NOT GITHUB_ENVIRONMENTS. That separation is the only reason
-# adding or removing a GitHub Environment cannot mint a bogus container such as
-# `tfstate-development-infra-apply`. `tf_env_for development-infra-apply` -> `dev`
-# is what collapses the several dev GitHub Environments onto the single dev state
-# container. Do not fold the two lists together.
+# One container per Terraform environment, as backend-*.hcl name them. The
+# container loop iterates STATE_ENVIRONMENTS, not GITHUB_ENVIRONMENTS: folding
+# them together would mint containers such as tfstate-development-infra-apply.
 state_container_for() { echo "tfstate-$(tf_env_for "$1")"; }
 
 # --------------------------------------------------------------------------
-# V1-SAFETY GUARD (pure string logic — unit-testable without Azure)
+# V1-safety guard (pure string logic, unit-testable without Azure)
 # --------------------------------------------------------------------------
-# Refuse to operate on anything that is NOT unambiguously a V2 resource. This
-# is the last line of defense against a mistyped/overridden name pointing the
-# bootstrap at the legacy V1 shared state account or resource group.
-#
-# Returns 0 for a valid V2 name, non-zero (with a message) otherwise.
+# Refuse anything that is not unambiguously a V2 resource: the last defence
+# against a name pointing the bootstrap at the V1 shared state account or RG.
+# Returns 0 for a V2 name, non-zero with a message otherwise.
 assert_v2_name() {
   local kind="$1" value="$2"
   local lc
@@ -660,34 +379,16 @@ assert_v2_name() {
 }
 
 # --------------------------------------------------------------------------
-# FAIL-FAST TOOL PREFLIGHT — every external binary, checked BEFORE any mutation.
+# Tool preflight: every external binary, checked before the first mutation
 # --------------------------------------------------------------------------
-# This used to check `az` alone. Everything else this script shells out to was
-# discovered at the moment it was first needed, which under `set -euo pipefail`
-# means the run ABORTS AT THAT POINT — and "that point" is routinely
-# mid-mutation. The concrete case that motivated this: `stable_guid` hashes with
-# sha1, and macOS ships `shasum` but NOT `sha1sum`. Its only caller sits in
-# bootstrap_dev_api_registration, which main() invokes AFTER the state backend
-# and all three identities (every RBAC grant already live) and BEFORE
-# ensure_deployment_environment for either environment. A missing binary there
-# left the operator with every grant issued and ZERO protected environments —
-# precisely the half-provisioned state the blocking pre-activation gate exists
-# to refuse, reached by a route that never runs the gate at all.
-#
-# So: enumerate the tools, check them ALL up front, and report EVERY missing one
-# at once. An operator on a fresh workstation should learn the full list in one
-# run, not discover them one abort at a time. This list was derived by scanning
-# the external commands this script actually invokes; keep it in sync when a new
-# one is introduced.
+# Every missing tool is reported at once. A tool found missing mid-run aborts
+# with grants already issued and environments still unprotected. Keep the list in
+# step with the commands this script runs.
 REQUIRED_TOOLS="az gh jq mktemp awk sed sort tr cut grep wc paste rm head base64"
 
-# The sha1 implementation, resolved ONCE and reused. Linux coreutils provides
-# `sha1sum`; macOS provides `shasum` (and perl's `shasum -a 1`), not `sha1sum`.
-# Both emit the same lowercase hex digest, so the GUID stable_guid derives is
-# IDENTICAL across the two — which is load-bearing: stable_guid's entire
-# contract is that a re-run reuses the same delegated-permission scope id
-# instead of minting a duplicate. A hash that moved with the operator's OS would
-# silently break idempotence.
+# The sha1 command, resolved once: `sha1sum` (Linux) or `shasum` (macOS). Both
+# give the same digest, which stable_guid relies on so a re-run on either OS
+# reuses the same scope id instead of minting a duplicate.
 SHA1_CMD="${SHA1_CMD:-}"
 resolve_sha1_cmd() {
   if [ -n "${SHA1_CMD:-}" ]; then printf '%s' "$SHA1_CMD"; return 0; fi
@@ -718,29 +419,11 @@ require_tools() {
 }
 
 # --------------------------------------------------------------------------
-# The state storage account's resource id — ONE lookup, asserted non-empty.
+# The state storage account's resource id: one lookup, asserted non-empty
 # --------------------------------------------------------------------------
-# Every container-scoped blob-data grant needs this id to build its scope, and
-# three call sites each carried an identical copy of the lookup wrapped in an
-# `if [ -n "$state_sa_id" ]; then <grant> else <warn: account missing, run the
-# state bootstrap first> fi`.
-#
-# THOSE ELSE BRANCHES WERE UNREACHABLE, and their guidance was wrong. They read
-# the lookup through az_discover, whose own contract (see above) restricts it to
-# LIST-style queries whose empty result means "absent" and says explicitly: not
-# with `az … show`, which exits NON-ZERO for not-found. So on a missing account
-# az_discover DIED — it could never return the empty string the `else` was
-# written to catch — and the operator saw az_discover's "REAL Azure error"
-# text, never the "run state bootstrap first" hint.
-#
-# The absence they guarded against cannot occur anyway: bootstrap_state_backend
-# runs FIRST in main() and fails loud, so by the time any identity is
-# provisioned the account EXISTS. Absence here is therefore an ERROR, not a
-# state to warn about and continue past — continuing past it would silently skip
-# a per-identity state grant and report success.
-#
-# So this asks `az … show` DIRECTLY (the honest helper for a not-found-non-zero
-# command) and dies with an accurate message.
+# Every container-scoped blob-data grant builds its scope from it.
+# bootstrap_state_backend runs first, so absence here is an error: die rather than
+# skip a grant and report success.
 state_account_id() {
   local id status=0
   id="$(az storage account show \
@@ -752,33 +435,15 @@ state_account_id() {
   printf '%s' "$id"
 }
 
-# Idempotent role-assignment (create-if-absent), consistent with every other
-# resource here. On a modern Azure CLI `az role assignment create` returns a
-# non-zero "role assignment already exists" error for an already-present
-# (assignee, role, scope) tuple, which would break the stated safe-to-re-run
-# contract on the SECOND bootstrap run. Guard the create with a list-first
-# existence check. The list query runs through az_discover so an empty/no-match
-# result (legitimate on a first run) proceeds to create, while a REAL Azure error
-# fails loud instead of being masked as absence under `set -euo pipefail`.
+# Create-if-absent role assignment: list first (through az_discover), because
+# `az role assignment create` fails on an existing assignment and would break
+# re-runs.
 ensure_role_assignment() {
   local object_id="$1" principal_type="$2" role="$3" scope="$4"
   local existing
-  # Discovery: distinguish "no such assignment yet" (clean exit, empty → create)
-  # from a REAL Azure error (non-zero → die) instead of a blanket `|| true` that
-  # would mask the error and wrongly proceed to create.
-  # `|| exit 1`, NOT a bare assignment. az_discover / az_discover_unique report a
-  # REAL Azure error or an AMBIGUOUS >1-match by calling die — but die runs
-  # INSIDE the command-substitution SUBSHELL, so its exit kills only that
-  # subshell and the assignment merely lands non-zero. Whether that aborts the
-  # run then depends on the CALLER's errexit state: a caller that suffixed the
-  # CALL with an `|| die "…"` diagnosis — or wrapped it in an `if ! …` — puts
-  # this whole function body in a conditional context, which turns errexit OFF
-  # for every command in it. (Both shapes are now rejected by a test.)
-  # The observable failure was
-  # not a wrong diagnosis, it was FALL-THROUGH: `existing` came back empty from
-  # a discovery that had ERRORED or found MULTIPLE matches, and execution
-  # continued straight into the create below. `exit` here runs in the CURRENT
-  # shell and aborts regardless of what the caller did.
+  # `|| exit 1`, not a bare assignment: die inside `$( )` exits only the subshell,
+  # and a caller that wraps this function in `||` or `if !` turns errexit off here,
+  # so an errored or ambiguous discovery would fall through to the create below.
   existing="$(az_discover_unique "existing role assignment (${role} on ${scope})" \
     az role assignment list \
     --assignee "$object_id" \
@@ -788,12 +453,9 @@ ensure_role_assignment() {
   if [ -n "$existing" ] && [ "$existing" != "null" ]; then
     return 0
   fi
-  # The operator-facing diagnosis lives HERE, on the create, rather than at one
-  # call site. A failing create at this point is almost always the signed-in
-  # principal lacking the authority to grant — and every call site deserves that
-  # sentence, not just the one that happened to spell it out. Attaching it to
-  # the create (not to the whole function call) is also what makes it safe:
-  # wrapping the CALL in `||` is what disabled the guards above.
+  # The operator-facing diagnosis sits on the create, not on a call site: a failed
+  # create here almost always means the signed-in principal cannot grant. Wrapping
+  # the whole call in `||` instead would disable the guards above.
   az role assignment create \
     --assignee-object-id "$object_id" \
     --assignee-principal-type "$principal_type" \
@@ -804,13 +466,10 @@ ensure_role_assignment() {
 }
 
 
-# Data-plane RBAC (Storage Blob Data roles) is EVENTUALLY CONSISTENT: a freshly
-# granted role is not immediately effective for `--auth-mode login` blob calls.
-# Poll (bounded attempts + backoff) for an AAD data-plane op against the account
-# to succeed, instead of a blind fixed sleep. This waits ONLY for the verified
-# propagation condition — the grant itself already succeeded (fail-loud), so this
-# never masks an authorization error; if it never propagates within the bound we
-# fail with a clear message rather than proceeding into a confusing blob error.
+# Blob-data RBAC is eventually consistent: poll (bounded, with backoff) until an
+# AAD data-plane call succeeds, rather than a fixed sleep. The grant already
+# succeeded, so this never hides an authorization error; it dies with a clear
+# message if propagation never happens.
 wait_for_blob_data_plane() {
   local account="$1" attempt=1 max_attempts=12 delay=5
   while :; do
@@ -828,28 +487,12 @@ wait_for_blob_data_plane() {
   done
 }
 
-# Resolve the object id of the signed-in principal for the OPERATOR Storage Blob
-# Data grant — but ONLY when a per-operator grant actually applies. This exists
-# to keep two DIFFERENT cases from collapsing into the same empty→silent-skip
-# path (F4/F6, the "masked Azure error"):
-#
-#   (a) EXPECTED: the session principal is a SERVICE PRINCIPAL (CI/automation).
-#       `az ad signed-in-user show` legitimately fails for an SP (there is no
-#       interactive "signed-in user"), and the per-OPERATOR grant is simply not
-#       applicable. This is a deliberate FAIL-SOFT: emit SKIP_SP so the caller
-#       logs a clear "by design, not a failure" notice and moves on. Do NOT die.
-#
-#   (b) GENUINE FAILURE for a real USER session (Microsoft Graph down, auth/token
-#       error, network): the object-id lookup must FAIL LOUD, never be silently
-#       swallowed. Previously the whole thing hung off `… 2>/dev/null || true`,
-#       so a real user's Graph outage looked identical to an SP session and the
-#       operator's Storage-Blob-Data grant was skipped with nobody the wiser.
-#
-# Determine the principal TYPE first (az account show → user.type: `user` vs
-# `servicePrincipal`), then branch. The type query itself routes through
-# az_discover, so a REAL error fetching the type also fails loud rather than
-# being mistaken for "not an SP". Prints SKIP_SP (SP session) or the bare object
-# id (user session) on stdout; dies on a genuine user-session lookup failure.
+# Object id of the signed-in principal, for the operator's Storage Blob Data
+# grant. A service-principal session has no signed-in user and the grant does not
+# apply: print SKIP_SP, which the caller logs as by design. A user session whose
+# lookup fails (Graph down, token, network) dies, so it never reads as an SP
+# session. The principal type is read first, through az_discover, so a failure
+# there dies too. Prints SKIP_SP or the bare object id.
 operator_state_grant_oid() {
   local ptype oid
   ptype="$(az_discover "signed-in principal type" \
@@ -872,57 +515,27 @@ operator_state_grant_oid() {
 }
 
 # ===========================================================================
-# The OIDC SUBJECT PREFIX: read from GitHub, then PROVEN against GITHUB_REPO.
+# The OIDC subject prefix: read from GitHub, then proven against GITHUB_REPO
 # ===========================================================================
-# MG-42. GitHub lets a repo/org CUSTOMIZE the `sub` claim its Actions OIDC
-# tokens carry. This account does: the live customization injects the numeric
-# owner-id and repo-id, so the real presented subject is
+# GitHub lets a repository customize the `sub` claim, and this one injects the
+# numeric owner and repo ids:
 #   repo:stevebargelt@4857343/meatgeekv2@1304558512:environment:<env>
-# while this script built `repo:stevebargelt/meatgeekv2:environment:<env>`.
-# Those are different strings, so Entra matched no federated identity record and
-# EVERY azure/login failed AADSTS700213 — the dev apply loop (MG-23), the dev
-# app-deploy identity (MG-36) and the prod plan identity (MG-25) alike. The
-# prefix is therefore a FACT ABOUT THE REPO, not a constant this file may assume.
-#
-# BUT DERIVING IT WEAKENS F16, AND THAT HAS TO BE PAID FOR. F16 (see GITHUB_REPO)
-# makes the trust root a committed, non-overridable constant precisely because
-# the federated subject IS the OIDC trust binding: whatever repo it names is the
-# repo whose workflows may assume these identities. Reading part of that binding
-# from a remote API hands a say in it to whatever answers the API — a
-# compromised/typo'd token pointed at another repo, a proxy, a mis-scoped host.
-# So the derived value is NOT trusted on arrival. It is admitted only if it
-# resolves to the SAME owner/repo the committed constant names, and anything
-# else — another repository, a shape we do not recognise, a `gh` failure that is
-# not an unambiguous "no customization configured" — DIES. A fallback that
-# guessed here would either revert the (currently correct) live credentials or
-# quietly re-point trust; both are worse than refusing to run.
+# so a hard-coded `repo:<owner>/<repo>` matches no token and every azure/login
+# fails AADSTS700213. Reading part of the trust binding from an API is safe only
+# because the value is admitted when it names the same owner/repo as GITHUB_REPO,
+# and anything else, including a gh failure that is not a clear "no
+# customization", dies (ADR 0016).
 
-# Prove a candidate prefix names EXACTLY ${GITHUB_REPO}, or die.
+# Prove a candidate prefix names exactly ${GITHUB_REPO}, or die. A pure function,
+# so the trust decision is testable offline.
 #
-# Split out from the derivation on purpose: this is a PURE function of its
-# argument, so the trust decision can be exercised without a network and lives in
-# exactly one place instead of being spread through the fetch's branches.
-#
-# THE ONLY ACCEPTED SHAPES:
-#   repo:<owner>/<repo>                        (GitHub's default sub claim)
-#   repo:<owner>@<digits>/<repo>@<digits>      (this account's id injection)
-# with either @<digits> independently optional, and <owner>/<repo> equal to the
-# committed constant's two halves.
-#
-# The parse is STRUCTURAL rather than a regex over the whole string, for two
-# reasons. (1) GITHUB_REPO may legitimately contain `.`, which is a regex
-# metacharacter — building a pattern from it would make `meatgeek.v2` match
-# `meatgeekXv2`. (2) A substring/contains test would accept
-# `repo:attacker/meatgeekv2-fork`, which CONTAINS the committed repo name and is
-# a different repository. Splitting on the separators and comparing the halves
-# with `=` cannot be fooled by either.
-#
-# Extra claim segments (`repo:o/r:ref:refs/heads/main`, `repo:o/r:job_workflow_ref:…`)
-# fall out as a mismatch and die, which is correct and deliberate: this script
-# appends `:environment:<env>` itself, so a prefix that already carries claims
-# would compose a subject nobody designed. If the repo's customization ever
-# legitimately changes shape, that is a REVIEWED edit here — not something to
-# absorb silently.
+# Accepted shapes, with either @<digits> optional:
+#   repo:<owner>/<repo>                     (GitHub's default)
+#   repo:<owner>@<digits>/<repo>@<digits>   (this account's id injection)
+# The parse splits on the separators and compares the halves with `=`: a regex
+# built from GITHUB_REPO would treat `.` as a wildcard, and a contains test would
+# accept repo:attacker/meatgeekv2-fork. Extra claim segments die, because this
+# script appends :environment:<env> itself.
 #   usage: assert_oidc_subject_prefix "<prefix>" "<where it came from>"
 assert_oidc_subject_prefix() {
   local prefix="$1" origin="$2"
@@ -941,10 +554,8 @@ assert_oidc_subject_prefix() {
   got_owner="${rest%%/*}"
   got_repo="${rest#*/}"
 
-  # Strip the OPTIONAL numeric id GitHub appends to either half. `@` followed by
-  # anything that is not all digits is not an id injection — it is a shape we do
-  # not recognise, and an unrecognised shape is not something to guess at when
-  # the answer becomes a trust binding.
+  # Strip the optional numeric id on either half. `@` followed by anything but
+  # digits is an unknown shape, and an unknown shape dies.
   case "$got_owner" in
     *@*) id="${got_owner##*@}"; got_owner="${got_owner%@*}"
          case "$id" in ''|*[!0-9]*)
@@ -963,114 +574,63 @@ assert_oidc_subject_prefix() {
   fi
 }
 
-# Resolve OIDC_SUBJECT_PREFIX from the repo's LIVE sub-claim customization.
+# Resolve OIDC_SUBJECT_PREFIX from the repository's live sub-claim customization.
+# Fail closed: a wrong fallback rewrites live credentials to a subject no token
+# carries (ensure_federated_credential reconciles on subject), and an unproven
+# prefix re-points trust.
 #
-# Fail-closed in the az_discover spirit: a clean answer is used, an unambiguous
-# "there is no customization" falls back to GitHub's default prefix, and
-# everything else DIES. The distinction matters because the two failure
-# directions are not symmetric — falling back when a custom prefix IS configured
-# rewrites the (currently correct) live credentials to a subject no token
-# matches, which is exactly the MG-42 outage; and accepting an unvalidated
-# prefix re-points trust. Neither is a thing to do on a guess.
+# `sub_claim_prefix` is the authority; `use_default` does not veto it. On this
+# repository GitHub answers use_default:true together with the custom prefix:
+# use_default describes the claim-key list, not the prefix (the observed body is
+# in docs/infrastructure/mg23-live-acceptance.md).
 #
-# PRECEDENCE — `sub_claim_prefix` IS THE AUTHORITY, `use_default` DOES NOT VETO IT.
-# Read that twice, because the obvious reading of the field names is wrong on this
-# account and cost an outage. The live response from this repository, observed on
-# the host 2026-07-27 (re-confirmed 2026-07-28), is verbatim:
+#   prefix present and non-empty               -> use it
+#   no prefix, use_default = true              -> GitHub's default prefix
+#   no prefix, use_default = false             -> die: a customization exists
+#                                                 but cannot be read
+#   an exact 404, after the auth check         -> no customization: default prefix
+#   any other status, gh failure or bad body   -> die
 #
-#   {"use_default":true,"use_immutable_subject":false,
-#    "sub_claim_prefix":"repo:stevebargelt@4857343/meatgeekv2@1304558512"}
-#
-# `use_default: true` AND a custom prefix, together. They are not mutually
-# exclusive: `use_default` describes the CLAIM-KEY LIST (`include_claim_keys`) —
-# "this repo has not customized WHICH claims appear" — while the enterprise policy
-# injects the owner-id/repo-id prefix independently of it. A resolver that lets
-# `use_default: true` short-circuit to `repo:<owner>/<repo>` resolves, on this
-# repository, to the exact broken subject MG-42 exists to eliminate, and
-# ensure_federated_credential reconciles ON SUBJECT — so it would DELETE the
-# hand-corrected development-infra-apply credential and recreate it dead
-# (AADSTS700213), taking the live dev auto-apply loop down. Hence:
-#
-#   prefix present & non-empty (200)          -> USE IT, whatever use_default says
-#   prefix absent/empty + use_default = true  -> genuine default, fall back
-#   prefix absent/empty + use_default = false -> DIE (see below)
-#   an EXACT 404 status behind the auth gate  -> no customization, fall back
-#   any other status / gh failure / bad body  -> DIE
-#
-# WHY THE THIRD ROW DIES. `use_default: false` with no readable prefix is GitHub
-# POSITIVELY STATING that a customization exists while its prefix is unreadable.
-# That is epistemically identical to the 403/5xx/network cases — the response
-# says nothing usable about the subject — and every one of those aborts. Falling
-# back there writes the default subject over three live credentials on a guess.
-#
-# `use_immutable_subject` also appears in the live body. NOTHING here keys on it
-# deliberately; it is named only so a future reader knows it was seen and skipped
-# rather than missed. Unknown fields must never derail the parse.
-#
-# Sets the global, so it MUST be called unsubshelled from main().
+# `use_immutable_subject` is ignored on purpose. Sets the global, so main() must
+# call it unsubshelled.
 resolve_oidc_subject_prefix() {
   local raw body err errfile status_line http_code prefix use_default status=0 origin
 
-  # gh must be AUTHENTICATED before we read anything. The 404 branch below reads
-  # "not found" as the FACT "no customization is configured" — but an expired or
-  # mis-scoped token 404s/401s on a private repo's endpoints too, and an
-  # unauthenticated gh would therefore look exactly like a repo on the default
-  # prefix. We would then write the DEFAULT subject over the custom one and
-  # break every login. require_tools already proves the binary exists; this
-  # proves the session, and it runs before any mutation.
+  # gh must be authenticated first: an expired or mis-scoped token also 404s on a
+  # private repository, which would read as "no customization" and write the default
+  # subject over the custom one.
   command -v gh >/dev/null 2>&1 \
     || die "the GitHub CLI is required to read this repository's OIDC sub-claim customization, which decides every federated subject (MG-42). Install 'gh' and re-run — nothing has been provisioned."
   gh auth status >/dev/null 2>&1 \
     || die "the GitHub CLI is not authenticated, so this repository's OIDC sub-claim customization cannot be read (MG-42). This is NOT skippable: an unauthenticated gh is indistinguishable from 'no customization configured', and assuming the default prefix would rewrite every federated credential to a subject no GitHub token matches (AADSTS700213). Run 'gh auth login' and re-run — nothing has been provisioned."
 
-  # `-i` IS THE POINT OF THIS CALL, and it replaced a substring grep over gh's
-  # stderr (`grep -q 'HTTP 404'`) that decided the DESTRUCTIVE branch below.
-  # gh's exit status is one bit and its stderr is a human-readable DIAGNOSTIC,
-  # not a protocol fact: a captive-portal or proxy error page, a reworded gh
-  # diagnostic, or an unrelated nested 404 inside a multi-part message all
-  # CONTAIN the text "HTTP 404" while saying nothing about this endpoint. The
-  # substring match took the fallback on every one of them, and on this
-  # repository the fallback resolves `repo:stevebargelt/meatgeekv2` — a subject
-  # no token carries. Because ensure_federated_credential reconciles ON SUBJECT,
-  # that deletes and recreates all three live credentials dead (AADSTS700213),
-  # the hand-corrected development-infra-apply one included: a self-inflicted
-  # outage, no attacker required. `--include` makes gh print the RESPONSE STATUS
-  # LINE ahead of the body, which is the only authoritative statement of what
-  # THIS request returned, and it is matched anchored below.
-  #
-  # stderr still goes to a file rather than being merged into stdout — it is
-  # quoted in the abort message — but nothing DECIDES on it any more. Merging
-  # would also corrupt the status-line/body split.
+  # `-i` makes gh print the response status line before the body: the only
+  # authoritative statement of what this request returned. Deciding on gh's stderr
+  # text ("HTTP 404") took the destructive fallback on proxy pages and unrelated
+  # nested 404s. stderr goes to a file for the abort message only; nothing decides
+  # on it.
   errfile="$(mktemp)" || die "could not create a temp file to capture the 'gh api' error output."
   raw="$(gh api -i "repos/${GITHUB_REPO}/actions/oidc/customization/sub" 2>"$errfile")" || status=$?
   err="$(cat "$errfile")"
   rm -f "$errfile"
 
-  # ONLY the FIRST line is ever considered a status line (`sed -n '1p'`), and it
-  # must match ANCHORED at the start with the code delimited by end-of-line or a
-  # space. Both halves matter: a JSON body that happens to contain the text
-  # "HTTP/2.0 404 Not Found" is never on line 1, so it cannot spoof the real
-  # status; and the anchor stops "HTTP/2.0 500 …(HTTP 404 upstream)" from being
-  # read as a 404. `tr -d '\r'` rather than a sed \r class — BSD sed does not
-  # understand \r, and this script runs on operators' macOS boxes.
+  # Only line 1 can be the status line, matched anchored with the code ended by a
+  # space or end of line, so a body containing "HTTP/2.0 404" or "500 ... (HTTP 404
+  # upstream)" cannot pass as a 404. `tr -d '\r'`, not a sed \r class, which BSD
+  # sed lacks.
   status_line="$(printf '%s\n' "$raw" | sed -n '1p' | tr -d '\r')"
   http_code="$(printf '%s' "$status_line" | sed -n \
     -e 's|^HTTP/[0-9][0-9.]* \([0-9][0-9][0-9]\)$|\1|p' \
     -e 's|^HTTP/[0-9][0-9.]* \([0-9][0-9][0-9]\) .*$|\1|p')"
 
-  # No parseable status line means NO AUTHORITATIVE STATUS FOR THIS REQUEST —
-  # DNS failure, a proxy that swallowed the response, a future gh that stops
-  # honouring -i. That is epistemically identical to a 403 or a 5xx and dies for
-  # the same reason: it says nothing about the repository's configuration.
+  # No parseable status line (DNS failure, a proxy, a gh without -i) says nothing
+  # about the repository, so it dies like a 403 or a 5xx.
   [ -n "$http_code" ] \
     || die "could not read an HTTP status line from 'gh api -i repos/${GITHUB_REPO}/actions/oidc/customization/sub' (gh exited ${status}), so this request has NO authoritative status — it cannot be read as 'no customization configured'. Only an exact 404 means that, and this is not one. Guessing the default prefix here would rewrite all three live federated credentials to a subject no GitHub token matches (AADSTS700213). Aborting before anything is provisioned. First line of the response was '${status_line}'; gh said: ${err}"
 
   if [ "$http_code" = "404" ]; then
-    # An EXACT 404 on THIS endpoint is GitHub's "no sub-claim customization is
-    # configured" answer, and it is the ONLY response read as a fact rather than
-    # an outage — and only because the auth gate above has already ruled out the
-    # other thing a 404 commonly means. It is now taken from the status line, so
-    # it is a fact about this request rather than a phrase spotted in prose.
+    # An exact 404 on this endpoint, after the auth check above, is GitHub's "no
+    # customization" answer: the only response read as a fact.
     prefix="repo:${GITHUB_REPO}"
     origin="GitHub reports no sub-claim customization (HTTP 404) — using the default prefix"
     warn "No OIDC sub-claim customization is configured on ${GITHUB_REPO} (HTTP 404); federating GitHub's DEFAULT subject prefix '${prefix}'. If a workflow later fails azure/login with AADSTS700213, the customization was added after this run — re-run the bootstrap."
@@ -1080,11 +640,9 @@ resolve_oidc_subject_prefix() {
     # proceeding on the default prefix would be a guess that rewrites live trust.
     die "could not read the OIDC sub-claim customization for ${GITHUB_REPO} (HTTP ${http_code}, gh exited ${status}) — this is a REAL GitHub error (auth / permission / throttling / network), NOT 'no customization configured'; only an exact 404 means that. The response decides every federated subject, so guessing the default prefix here could rewrite the live credentials to a subject no token matches (AADSTS700213). Aborting before anything is provisioned. gh said: ${err}"
   else
-    # THE BODY, separated from the headers `-i` prepended: skip everything up to
-    # and including the first blank line. CRs are stripped first so the awk test
-    # is a plain /^$/ (portable across gawk/mawk/BWK awk). A response with no
-    # header/body separator yields an EMPTY body and dies just below — it is not
-    # silently read as "no customization".
+    # The body is everything after the first blank line (CRs stripped, so a plain
+    # /^$/ works in any awk). No separator means an empty body, which dies below
+    # rather than reading as "no customization".
     body="$(printf '%s\n' "$raw" | tr -d '\r' | awk 'seen { print; next } /^$/ { seen = 1 }')"
     [ -n "$body" ] \
       || die "the OIDC sub-claim customization endpoint for ${GITHUB_REPO} returned HTTP ${http_code} with an EMPTY body, so the subject prefix cannot be read from it — and an unreadable prefix is not 'no customization configured' (that answer is an exact 404). Aborting rather than guess. Response was: ${raw}"
@@ -1099,9 +657,7 @@ resolve_oidc_subject_prefix() {
     # `// ""` already turns a JSON null into the empty string; the literal "null"
     # test catches the other spelling, a STRING "null" someone configured by hand.
     if [ -n "$prefix" ] && [ "$prefix" != "null" ]; then
-      # THE AUTHORITY. use_default is NOT consulted — see the precedence block
-      # above; on this repository it is `true` alongside this very prefix, and
-      # letting it win here is the MG-42 outage re-caused by the MG-42 fix.
+      # The authority. use_default is not consulted: see the table above.
       origin="sub_claim_prefix read from repos/${GITHUB_REPO}/actions/oidc/customization/sub (use_default=${use_default}, which describes the claim-KEY list and does not override this prefix)"
     elif [ "$use_default" = "true" ]; then
       # The only "no customization" the 200 path recognises: GitHub says default
@@ -1121,15 +677,10 @@ resolve_oidc_subject_prefix() {
   log "OIDC subject prefix: ${OIDC_SUBJECT_PREFIX} (${origin}); every federated subject is composed from this and verified to name ${GITHUB_REPO}"
 }
 
-# Compose the federated subject for one GitHub Environment — the ONE place a
-# subject string is built, so the derived prefix cannot be bypassed by a call
-# site that goes on interpolating `repo:${GITHUB_REPO}` (which is the MG-42 bug
-# itself). ENVIRONMENT-scoped by construction: there is no ref-scoped variant
-# because trust here is gated by GitHub Environment protection rules, never by
-# which branch happened to run (see the map above).
-#
-# Dies rather than returns on an unresolved prefix or an empty environment: both
-# would compose a subject that matches nothing, or something unintended.
+# Compose the federated subject for one GitHub Environment: the one place a
+# subject string is built, so no call site can bypass the proven prefix.
+# Environment-scoped only; there is no ref-scoped variant. Dies on an unresolved
+# prefix or an empty environment.
 #   usage: subject="$(federated_environment_subject "$env")" || exit 1
 federated_environment_subject() {
   local env="$1"
@@ -1141,13 +692,10 @@ federated_environment_subject() {
 }
 
 # --------------------------------------------------------------------------
-# Reconcile a GitHub-Actions OIDC federated credential on SUBJECT, not just
-# name. The subject IS the OIDC trust binding, so a credential with the right
-# name but a stale/wrong subject (prior repo/env or subject-format change)
-# would bind federation to the WRONG trust. Create-if-absent /
-# no-op-if-subject-matches / delete+recreate-if-subject-drifts. Single helper
-# for BOTH the plan/read and app-deploy credentials so the reconciliation can
-# never drift between them again.
+# Reconcile a federated credential on SUBJECT, not just name: the subject is the
+# trust binding, so a right-named credential with a stale subject trusts the
+# wrong thing. Create if absent, no-op if the subject matches, delete and
+# recreate if it drifted. One helper for every identity.
 # --------------------------------------------------------------------------
 ensure_federated_credential() {
   local app_id="$1" cred_name="$2" subject="$3" description="$4"
@@ -1181,19 +729,12 @@ JSON
 }
 
 # --------------------------------------------------------------------------
-# Delete every federated credential on an app that is NOT in the expected set.
+# Delete every federated credential on an app that is not in the expected set
 # --------------------------------------------------------------------------
-# MG-23 F8. ensure_federated_credential is CREATE/RECONCILE-only: it fixes a
-# credential it knows the name of, and is blind to any OTHER credential on the
-# same app. That blindness is load-bearing here, because MG-23 reassigns which
-# identity owns the bare `development` environment (it is now the app-deploy
-# identity's, and no one else's). Without a prune, an identity bootstrapped under
-# an earlier revision would KEEP its old credential trusting
-# `repo:<repo>:environment:development` — so a job running in the `development`
-# environment could still assume the wrong identity, and the whole
-# one-environment-one-identity boundary this ticket builds would be decorative on
-# the very first re-run. Trust is REVOKED by deleting the credential, not by
-# ceasing to mention it.
+# ensure_federated_credential only reconciles credentials it knows by name, so an
+# identity bootstrapped under an earlier map would keep its old trust (for
+# example on `development`). Trust is revoked by deleting the credential, not by
+# no longer mentioning it.
 #
 #   usage: prune_unexpected_federated_credentials <app_id> <keep_name>...
 prune_unexpected_federated_credentials() {
@@ -1215,80 +756,35 @@ prune_unexpected_federated_credentials() {
 }
 
 # ===========================================================================
-# The RECOVERY-APPROVAL GitHub Environment — created EXPLICITLY, then VERIFIED.
+# The apply and recovery-approval GitHub Environments: created, then verified
 # ===========================================================================
-# MG-23 round-5 fix. .github/workflows/infra-apply-dev.yml's workflow_dispatch
-# RECOVERY path binds `environment: development-infra-apply-recovery` for exactly
-# one reason: to park the run on a HUMAN APPROVAL before a destructive recovery
-# apply (the path that may carry a destroy authorization).
+# GitHub auto-creates a referenced environment with no protection rules, so an
+# environment nobody created is a gate that reads like one in the YAML and stops
+# nothing. Both are created here and their protection verified;
+# DEV_TF_BACKEND_READY must not be set until both report PROTECTED
+# (docs/infrastructure/mg23-live-acceptance.md).
 #
-# THE FAILURE MODE THIS CLOSES. GitHub AUTO-CREATES an environment the first time
-# a workflow references a name that does not exist — and an auto-created
-# environment has NO protection rules at all. So a recovery dispatch would sail
-# straight through, with the workflow file still reading as though a reviewer had
-# approved it. An approval gate that silently isn't one is worse than no gate:
-# nobody goes looking for the control they can see in the YAML. Relying on the
-# operator to have created the environment by hand is the same bet.
+#   development-infra-apply            automatic reconciliation: main-only branch
+#                                      policy and NO required reviewer. A stray
+#                                      reviewer would silently stop
+#                                      reconciliation, so its absence is checked.
+#   development-infra-apply-recovery   the workflow_dispatch recovery path:
+#                                      main-only and required reviewers.
 #
-# So: create it explicitly with a required reviewer, and VERIFY the protection is
-# actually present. The verification is a BLOCKING PRE-ACTIVATION CHECK —
-# DEV_TF_BACKEND_READY must not be set true until it reports PROTECTED. See
-# docs/infrastructure/mg23-live-acceptance.md (activation order + blocking
-# checks).
-#
-# WHY THIS IS gh AND NOT az: it is a GitHub resource, and this script otherwise
-# holds only Azure credentials. When `gh` is unavailable or unauthenticated we do
-# NOT silently skip — the status is recorded as UNVERIFIED and the final summary
-# prints a blocking banner naming the exact commands to run. A silent skip here
-# would reproduce the very "gate that isn't" this function exists to prevent.
-#
-# TWO environments are managed here, and BOTH must be explicitly created and
-# verified (MG-23, re-scoped 2026-07-27):
-#
-#   development-infra-apply            automatic reconciliation. main-only
-#                                      deployment branch policy. NO required
-#                                      reviewer — the normal GitOps path is
-#                                      governed by protected-main + the CI gates
-#                                      + the destroy circuit-breaker, not by a
-#                                      human clicking approve on every merge.
-#   development-infra-apply-recovery   the branch-restricted workflow_dispatch
-#                                      RECOVERY path. main-only AND required
-#                                      reviewers.
-#
-# The apply environment was previously not created by this script at ALL — it
-# relied entirely on GitHub auto-creation, which is exactly the failure mode
-# described above, left open on the environment that actually reaches Contributor
-# on the dev resource group. That is now fixed.
-#
-# THE NEGATIVE CHECK MATTERS AS MUCH AS THE POSITIVE ONE. The apply environment
-# is verified to have NO required-reviewers rule. A stray reviewer added there
-# would silently convert automatic reconciliation into a manual one while
-# infra-apply-dev.yml still reads as automatic — reconciliation would simply stop
-# happening, and the workflow file would give a reader no clue why. "Protected"
-# here means "protected AS DESIGNED", not "has the most rules".
+# These are GitHub resources, so this uses gh. When gh is missing or
+# unauthenticated the status stays UNVERIFIED and the final summary prints a
+# blocking banner with the commands to run; it is never a silent skip.
 APPLY_ENV_STATUS="UNVERIFIED"
 RECOVERY_ENV_STATUS="UNVERIFIED"
 
 # --------------------------------------------------------------------------
-# THE BLOCKING PRE-ACTIVATION GATE — blocking, not advisory.
+# The blocking pre-activation gate
 # --------------------------------------------------------------------------
-# This check used to run as a `warn` AFTER main() had already printed
-# "Bootstrap complete", and main() then returned 0. So the single condition that
-# is supposed to stop activation — the recovery approval gate being unverified —
-# was reported as a yellow line underneath a green success summary, and the
-# script's EXIT STATUS, which is what any wrapper or operator actually keys off,
-# said everything was fine. A gate whose failure exits 0 is not a gate.
-#
-# Now: it is a FAILURE with a NON-ZERO return, main() calls it BEFORE the
-# success line, and "bootstrap exited 0" is a trustworthy signal that activation
-# is safe to proceed to. Extracted into a named function so the tests can drive
-# it directly with both statuses posed, rather than inferring it from source
-# text. Callers must propagate the non-zero status.
-#
-# NOTE: the Azure-side work is idempotent and has already completed by the time
-# this runs. The intended operator response to a non-zero exit here is to fix
-# the GitHub-side protection (commonly: `gh auth login`, then re-run) — NOT to
-# treat the Azure provisioning as suspect.
+# A failure, with a non-zero return, before main() prints its success line, so
+# "bootstrap exited 0" means activation may proceed (CODING_STANDARDS.md "Every
+# check can fail"). Callers must propagate the status. The Azure work is
+# idempotent and already done when this runs: the response to a failure is to fix
+# the GitHub-side protection (usually `gh auth login`) and re-run.
 assert_environments_protected() {
   # BOTH statuses gate activation. Reporting only one would let the other ship
   # unprotected behind a green summary.
@@ -1358,12 +854,12 @@ environment_branch_policies() {
 }
 
 # --------------------------------------------------------------------------
-# Create + VERIFY one deployment environment.
+# Create and verify one deployment environment.
 #   usage: ensure_deployment_environment <env-name> <yes|no require_reviewer>
 # --------------------------------------------------------------------------
 # Sets the matching *_ENV_STATUS to PROTECTED | UNPROTECTED | UNVERIFIED. A
-# successful PUT is NOT evidence: every property is read back from the live API
-# before a PROTECTED status is recorded.
+# successful PUT is not evidence: every property is read back before PROTECTED
+# is recorded.
 ensure_deployment_environment() {
   local env="$1" want_reviewer="$2"
   local reviewer_id body policies policy_count reviewers status_var
@@ -1383,10 +879,9 @@ ensure_deployment_environment() {
     return 0
   fi
 
-  # Body. custom_branch_policies=true is what lets us pin deployments to main
-  # below; protected_branches=false because "protected branches" is a DIFFERENT
-  # GitHub concept (it would track whatever branches happen to be protected,
-  # which is not the same as "main and only main").
+  # custom_branch_policies=true lets deployments be pinned to main below.
+  # protected_branches=false: "protected branches" would follow whichever branches
+  # are protected, not main alone.
   if [ "$want_reviewer" = "yes" ]; then
     # Reuse the reviewer resolution verbatim, including its die-on-empty
     # behaviour: an approval environment with no reviewer approves everything.
@@ -1415,11 +910,10 @@ ensure_deployment_environment() {
     | gh api --method PUT "repos/${GITHUB_REPO}/environments/${env}" --input - >/dev/null \
     || die "failed to create/update the GitHub Environment '${env}'. Do NOT set DEV_TF_BACKEND_READY=true."
 
-  # Pin deployments to main. Idempotent: POSTing an existing policy name errors,
-  # so only create it when a `main` policy is not already present. The list is
-  # captured first and searched with a here-string (HAR-125): piping it into
-  # grep -q let an early match SIGPIPE the writer and read as "no policy". A
-  # failed read still counts as "no main policy", as the pipe did under pipefail.
+  # Pin deployments to main. POSTing an existing policy name errors, so create it
+  # only when no `main` policy exists. The list is captured and searched with a
+  # here-string: under pipefail, `| grep -q` can SIGPIPE the writer and read a match
+  # as "no policy". A failed read counts as "no main policy".
   policies="$(environment_branch_policies "$env")" || policies=""
   if ! grep -qx 'main' <<<"$policies"; then
     log "Restricting '${env}' deployments to main"
@@ -1470,79 +964,35 @@ $(deployment_environment_manual_procedure "$env" "$want_reviewer")"
 }
 
 # --------------------------------------------------------------------------
-# Normalize an ABAC condition for COMPARISON only (never for authoring).
+# Normalize an ABAC condition for comparison only, never for authoring
 # --------------------------------------------------------------------------
-# Azure returns the condition it stored, not the exact bytes we sent: whitespace
-# and line breaks are not preserved verbatim, and the identifiers/GUIDs are
-# case-insensitive. Comparing raw strings would therefore report a spurious
-# mismatch on EVERY run and reconcile (delete+recreate) the RBAC-admin grant each
-# time. Collapse whitespace and lowercase, then compare.
+# Azure returns the condition it stored, not the bytes sent: whitespace differs
+# and identifiers and GUIDs are case-insensitive. A raw compare would reconcile
+# the grant on every run.
 normalize_condition() {
   printf '%s' "$1" | tr '\n\t' '  ' | tr -s ' ' | sed -e 's/^ //' -e 's/ $//' \
     | tr '[:upper:]' '[:lower:]'
 }
 
 # --------------------------------------------------------------------------
-# Idempotent CONDITIONED role assignment, reconciled on the CONDITION.
+# Idempotent conditioned role assignment, reconciled on the CONDITION
 # --------------------------------------------------------------------------
-# MG-23 F7. ensure_role_assignment (above) decides idempotence from the
-# (assignee, role, scope) TUPLE alone. For a conditioned grant that is unsafe in
-# a specific, silent way: the tuple matches on every re-run, so the FIRST
-# condition ever written is FROZEN forever. Add a role to the allowlist, re-run
-# bootstrap, and it reports success while the live condition still allowlists the
-# OLD role set — the next apply then fails mid-run with AuthorizationFailed and a
-# partially-applied stack, and the bootstrap output gave no hint.
+# Deciding idempotence from (assignee, role, scope) alone would freeze the first
+# condition ever written: add a role to the allowlist, re-run, and the live
+# condition still allowlists the old set until an apply dies mid-run with
+# AuthorizationFailed. So the live condition is read back, normalized, compared
+# and reconciled on mismatch (CODING_STANDARDS.md "Concurrent and duplicate
+# writes"; ADR 0017).
 #
-# So: read the LIVE condition back, normalize both sides, compare, and reconcile
-# on mismatch. This mirrors the discipline ensure_federated_credential already
-# uses for subjects (reconcile on the SECURITY-BEARING field, not just on
-# existence). ensure_role_assignment is deliberately left alone for
-# UNCONDITIONED grants — three small explicit helpers beat one clever one.
+# Reconciliation is an in-place `az role assignment update`, never
+# delete+create, so the grant is never absent and never unconditioned, and there
+# is no delete+create fallback on failure: the live grant keeps its stale
+# condition (still fail-closed) and bootstrap exits non-zero.
 #
-# RECONCILIATION IS AN IN-PLACE UPDATE, NEVER DELETE+CREATE.
-#
-# An earlier revision reconciled by deleting the stale assignment and creating a
-# replacement. Between those two calls the apply identity holds NO
-# RBAC-administrator grant AT ALL. `az role assignment update` instead PUTs the
-# existing assignment object with only the condition changed: ARM applies it as
-# one operation, so the grant is never absent and there is no intermediate state
-# in which it exists without a condition.
-#
-# WHAT THAT ACTUALLY BUYS — STATED NARROWLY, BECAUSE IT IS NARROW.
-#
-# In-place update removes the momentary NO-GRANT WINDOW. It does NOT make this
-# helper safe to run underneath an in-flight apply, and an earlier version of
-# this comment claimed it did. It does not, for a simple reason: NARROWING a
-# condition mid-apply denies a role write just as effectively as deleting the
-# grant would. If bootstrap reconciles the allowlist from 8 roles to 7 while a CI
-# apply is part-way through assigning the 8th, that apply hits AuthorizationFailed
-# and leaves the stack PARTIALLY APPLIED — identically to the delete+create case
-# it was supposedly fixed by. The failure mode survived the fix; only its window
-# shrank, from "between two az calls" to "any condition change at all".
-#
-# THE ACTUAL PROTECTION against a mid-apply condition change is OPERATIONAL, not
-# structural: do not run this bootstrap while an automatic apply may be in
-# flight. Nothing in this script can enforce that — it has no view of the
-# GitHub Actions queue — so it is a procedure, and it is written down as one in
-# docs/infrastructure/mg23-live-acceptance.md. In-place update is still the right
-# implementation (a strictly smaller window is strictly better, and the no-grant
-# window had failure modes of its own), but it is a mitigation, not a solution,
-# and treating it as one would put an apply at risk on the strength of a comment.
-#
-# ON FAILURE WE DIE WITHOUT MUTATING ANYTHING. There is deliberately NO
-# delete+create fallback: a fallback would reinstate the very window this exists
-# to close, and would do so on the unhappy path, where an operator is least
-# likely to be watching. The live grant keeps its STALE condition — which still
-# constrains role writes to the previously-allowlisted set, so the apply fails
-# closed on any newly-added role rather than being handed an unconditioned grant
-# — and the bootstrap exits non-zero telling the operator exactly that.
-#
-# OPERATIONAL CONSTRAINT — the load-bearing one, per the note above. This
-# bootstrap MUTATES LIVE RBAC, and a condition change lands on an in-flight apply
-# as an authorization denial regardless of how the change is written. Run it only
-# when NO automatic apply is in flight (no queued or running infra-apply-dev run).
-# See the activation and recovery procedure in
-# docs/infrastructure/mg23-live-acceptance.md.
+# In-place update does not make this safe under an in-flight apply: narrowing a
+# condition mid-apply denies a role write just as a delete would. Run bootstrap
+# only when no infra-apply-dev run is queued or running
+# (docs/infrastructure/mg23-live-acceptance.md).
 ensure_conditioned_role_assignment() {
   local object_id="$1" principal_type="$2" role="$3" scope="$4" condition="$5"
   local existing_id existing_condition existing_json updated_json assignment_file verify_condition
@@ -1550,23 +1000,10 @@ ensure_conditioned_role_assignment() {
 
   [ -n "$condition" ] || die "refusing to create an UNCONDITIONED '${role}' assignment on ${scope} — a conditioned grant with an empty condition is a full RBAC-administrator grant."
 
-  # `|| exit 1` ON EVERY DISCOVERY IN THIS FUNCTION — the IDENTICAL hardening
-  # ensure_role_assignment carries, and it matters MORE here, not less: this is
-  # the higher-privilege sibling, the one that mints the RBAC-ADMINISTRATOR
-  # grant.
-  #
-  # az_discover / az_discover_unique report a REAL Azure error or an AMBIGUOUS
-  # >1-match by calling `die` — but `die` runs INSIDE the command-substitution
-  # SUBSHELL, so its exit kills only that subshell and the assignment merely
-  # lands non-zero. Whether that aborts the run then depends on the CALLER's
-  # errexit state, and any caller that wrapped the call in `|| …` or `if ! …`
-  # turns errexit OFF for this entire function body. The observable failure is
-  # not a wrong diagnosis, it is FALL-THROUGH: `existing_id` comes back empty
-  # from a discovery that ERRORED or found MULTIPLE matches, and execution
-  # continues straight into the CREATE below — issuing a SECOND conditioned
-  # RBAC-administrator assignment on top of an ambiguous set the bootstrap just
-  # admitted it could not read. `exit` here runs in the CURRENT shell and aborts
-  # regardless of what the caller did.
+  # `|| exit 1` on every discovery here, as in ensure_role_assignment, and it
+  # matters more: this mints the RBAC-administrator grant. Without it an errored or
+  # ambiguous discovery falls through to the create and issues a second
+  # conditioned assignment.
   existing_id="$(az_discover_unique "existing role assignment (${role} on ${scope})" \
     az role assignment list \
     --assignee "$object_id" \
@@ -1586,56 +1023,28 @@ ensure_conditioned_role_assignment() {
       -o none \
       || die "failed to create the CONDITIONED '${role}' assignment on ${scope}."
 
-    # VERIFY THE CREATE LANDED — the same discipline the UPDATE path below
-    # applies, for the same reason. This branch is the FIRST-EVER bootstrap: the
-    # run that establishes the conditioned RBAC-administrator grant in the first
-    # place. It previously returned success the instant az exited 0, which says
-    # ARM ACCEPTED the request, not that the grant it stored carries the
-    # condition we sent. A create that lands WITHOUT the condition is an
-    # UNCONDITIONED RBAC-administrator grant at RG scope — the exact
-    # self-escalation primitive the condition exists to prevent — and the
-    # operator's only signal would have been a green line saying it was
-    # conditioned. The read-back is cheap; being wrong here is not.
-    #
-    # The `[].id` read goes through az_discover_unique for a SECOND reason
-    # beyond proving the create landed: it re-establishes the uniqueness
-    # precondition that the `[0].condition` read below depends on. On this
-    # branch uniqueness was NEVER proven — the pre-create read returned empty,
-    # which is what sent us here — so without this read `[0]` would be selecting
-    # from a set of unknown size.
-    #
-    # BOUNDED RETRY, AND ONLY FOR ABSENCE. ARM role-assignment create→read is
-    # eventually consistent, so an unretried read-back would intermittently
-    # abort the first-ever bootstrap immediately after the grant went live —
-    # reintroducing the mid-mutation abort class this whole pass is removing.
-    # Same shape as wait_for_blob_data_plane. A NON-EMPTY condition that DIFFERS
-    # is a real mismatch and fails IMMEDIATELY: retrying a wrong answer until it
-    # becomes a right one is how a verification turns into a formality.
-    # Bounds are overridable ONLY so the tests can exercise the retry without
-    # sleeping through it; the defaults are what every real run uses.
+    # Verify the create landed with the condition sent: a 2xx says ARM accepted the
+    # request, and a create stored without its condition is an unconditioned RBAC
+    # administrator at RG scope. The `[].id` read also proves the uniqueness the
+    # `[0].condition` read below relies on, which was never proven on this branch.
+    # Bounded retry for absence only (create-then-read is eventually consistent); a
+    # condition that differs fails at once. Bounds are overridable only for tests.
     attempt=1
     max_attempts="${COND_READBACK_ATTEMPTS:-5}"
     delay="${COND_READBACK_DELAY:-3}"
     while :; do
-      # `|| exit 1` for the same fall-through reason as the pre-create read: an
-      # AMBIGUOUS read-back here means the create landed into a set this
-      # bootstrap cannot identify, and the retry loop must NOT paper over that
-      # by re-reading until the attempt budget runs out and reporting the
-      # generic "could not read it back" message. Fail with the accurate
-      # AMBIGUOUS diagnosis instead.
+      # `|| exit 1`: an ambiguous read-back must fail as AMBIGUOUS, not be retried
+      # until the budget runs out under a generic message.
       created_id="$(az_discover_unique "created role assignment (${role} on ${scope})" \
         az role assignment list \
         --assignee "$object_id" \
         --role "$role" \
         --scope "$scope" \
         --query "[].id" -o tsv)" || exit 1
-      # Single-value read via az_discover, NEVER az_discover_unique: the real
-      # condition is multi-line (two clauses) and the line-counting uniqueness
-      # guard would read it as N matching objects and die AMBIGUOUS. Same trap
-      # as the drift read below. `|| exit 1` still applies: az_discover dies
-      # ONLY on a REAL az error, and a not-yet-propagated assignment returns
-      # cleanly empty — so the retry below still covers eventual consistency
-      # while a genuine Azure error aborts instead of being retried away.
+      # A single-value read through az_discover, never az_discover_unique: the
+      # condition spans several lines, which the line-counting uniqueness guard would
+      # read as several objects. `|| exit 1` still aborts on a real az error; an empty
+      # answer is propagation lag, which the retry covers.
       verify_condition="$(az_discover "post-create condition on ${role} @ ${scope}" \
         az role assignment list \
         --assignee "$object_id" \
@@ -1652,9 +1061,7 @@ ensure_conditioned_role_assignment() {
       sleep "$delay"
     done
 
-    # Normalized compare, matching the reconcile path: Azure does not return the
-    # exact bytes we sent (whitespace and keyword case differ), so a byte
-    # compare would fail every time.
+    # Normalized compare, as in the reconcile path below.
     if [ "$(normalize_condition "$verify_condition")" != "$(normalize_condition "$condition")" ]; then
       die "the '${role}' assignment on ${scope} was created but the condition read back afterwards DIFFERS from the one this bootstrap authored. The grant is live carrying a condition this bootstrap did not author — treat it as UNVERIFIED and do not activate the apply loop against it. Inspect the live condition with 'az role assignment list' for assignee ${object_id}, role '${role}', scope '${scope}', then re-run this bootstrap."
     fi
@@ -1663,27 +1070,11 @@ ensure_conditioned_role_assignment() {
     return 0
   fi
 
-  # Read the condition of THAT one assignment as a SINGLE VALUE — deliberately
-  # NOT through az_discover_unique.
-  #
-  # az_discover_unique decides "how many matched?" by COUNTING OUTPUT LINES. That
-  # is exactly right for an object id (one id per line, so >1 line is genuine
-  # ambiguity) and exactly WRONG for a condition, which is a multi-line string:
-  # `[].condition -o tsv` on a single assignment whose condition spans N lines
-  # emits N lines, the line-counting guard reads that as N matching objects, and
-  # every re-run after the grant exists dies with a bogus
-  # "AMBIGUOUS: N objects match" and NEVER reconciles — turning the F7 reconcile
-  # into a hard failure, which is the freeze this helper exists to prevent.
-  #
-  # Uniqueness is already PROVEN above: the `[].id` read went through
-  # az_discover_unique and died if more than one assignment matched this
-  # (assignee, role, scope). So `[0]` here selects the same single assignment,
-  # not an arbitrary one. az_discover (not _unique) still fails loud on a REAL
-  # az error rather than collapsing it to an empty string.
-  # `|| exit 1` — without it a REAL az error here collapses to the empty string,
-  # which does not match the intended condition, so the function would proceed
-  # into the in-place UPDATE path on the strength of a read it never actually
-  # got. Reconciling blind is exactly what this helper exists to prevent.
+  # The condition of that one assignment, as a single value through az_discover,
+  # not az_discover_unique: a multi-line condition would read as N matches and every
+  # re-run would die AMBIGUOUS. Uniqueness is already proven by the `[].id` read
+  # above, so `[0]` is that assignment. `|| exit 1`, so a real az error never
+  # collapses to "" and sends a blind update.
   existing_condition="$(az_discover "live condition on ${role} @ ${scope}" \
     az role assignment list \
     --assignee "$object_id" \
@@ -1698,25 +1089,14 @@ ensure_conditioned_role_assignment() {
 
   log "Reconciling the ABAC condition on ${role} @ ${scope} IN PLACE (live condition differs from the allowlist-derived one)"
 
-  # BELT AND BRACES. The AUTHORITATIVE jq check is now in require_tools, which
-  # runs as the first statement of main() — before anything is provisioned — so
-  # a missing jq can never be discovered halfway through a mutation. (This check
-  # used to be the only one, justified by exactly that reasoning; the reasoning
-  # was right and is now served by a preflight that covers every tool rather
-  # than this one.) It is kept here because it guards a hard requirement of this
-  # specific path — the in-place update PUTs the existing assignment object with
-  # exactly one field changed, and hand-editing JSON in shell is how you get a
-  # malformed PUT — and because the refusal below states a policy worth stating
-  # at the point it applies: we do NOT degrade to delete+create when jq is
-  # missing, since that would make the no-grant window reappear on precisely the
-  # machine least prepared for it.
+  # require_tools already checks jq before anything is provisioned. This repeats it
+  # where the policy applies: without jq there is no safe in-place update, and
+  # bootstrap refuses rather than fall back to delete+create.
   command -v jq >/dev/null 2>&1 \
     || die "jq is required to reconcile the ABAC condition on '${role}' @ ${scope} in place. Install jq and re-run. Refusing to fall back to delete+create: that momentarily strips the grant, and an automatic apply running in that window fails mid-write with a partially-applied stack."
 
-  # Re-read the SAME assignment as a whole object. Uniqueness was already proven
-  # by the az_discover_unique `[].id` read above, so `[0]` is that one
-  # assignment. az_discover (not _unique) because this is one JSON document, not
-  # a line-per-match list — see the note on the condition read above.
+  # Re-read the same assignment as one JSON object: uniqueness is proven above, so
+  # `[0]` is that assignment; az_discover, not _unique, for one document.
   existing_json="$(az_discover "live role assignment object (${role} @ ${scope})" \
     az role assignment list \
     --assignee "$object_id" \
@@ -1745,47 +1125,12 @@ ensure_conditioned_role_assignment() {
   fi
   rm -f "$assignment_file"
 
-  # VERIFY THE WRITE LANDED (MG-23 red). A 2xx from `az role assignment update`
-  # says ARM ACCEPTED the PUT, not that the new condition is what the service
-  # will enforce from here on. The two come apart in ways that are entirely
-  # ordinary: a partially-applied PUT, an RBAC replica that has not converged, a
-  # future az/ARM version that silently ignores a field it does not recognize,
-  # or a condition ARM normalizes into something other than what we sent.
-  #
-  # In every one of those cases the un-verified helper prints "reconciled" and
-  # exits 0 over a grant that still carries the STALE condition — which is
-  # exactly the FROZEN-CONDITION failure this whole helper exists to prevent,
-  # reintroduced one layer up. The operator's next signal would be an apply
-  # dying mid-run with AuthorizationFailed and a partially-applied stack, with a
-  # green bootstrap log behind it saying the condition was updated. A reconcile
-  # that cannot prove it reconciled is not a reconcile.
-  #
-  # So: READ THE LIVE CONDITION BACK AND ASSERT IT. Same SINGLE-VALUE query
-  # discipline as the read above — `[0].condition` through az_discover, NEVER
-  # az_discover_unique, whose line-counting uniqueness guard would read a
-  # multi-line condition (which the real one is: two clauses) as N matching
-  # objects and die AMBIGUOUS. Uniqueness was already proven by the `[].id` read
-  # at the top of this function.
-  # `|| exit 1` — a REAL az error on the verification read must abort with that
-  # error, not collapse to empty and be reported as "the condition did NOT take".
-  #
-  # BOUNDED RETRY, THE SAME ONE THE CREATE PATH USES — same COND_READBACK_*
-  # bounds, same backoff, deliberately not a second retry strategy invented for
-  # this path. ARM role-assignment write→read is eventually consistent in BOTH
-  # directions: the create path already retries for exactly this reason, and an
-  # in-place PUT is no more instantly readable than a create. A single unretried
-  # read here turns ordinary RBAC REPLICA LAG — the read landing on a replica
-  # that has not yet seen the PUT, so it still returns the STALE condition — into
-  # a hard "the condition did NOT take" verification failure, aborting a
-  # bootstrap whose update in fact succeeded.
-  #
-  # WHAT IS AND IS NOT RETRIED. The loop retries only the MISMATCH, and only
-  # within the budget: a genuine, DURABLE mismatch — ARM accepted the PUT but did
-  # not store it — never converges, so it exhausts the attempts and still fails,
-  # which is the behaviour this verification exists for. Retrying does not soften
-  # the check; it only declines to call the first read authoritative. A REAL az
-  # error is not retried at all (`|| exit 1` aborts with that error), because a
-  # broken read is not replica lag.
+  # Verify the update took: a 2xx says ARM accepted the PUT, not that the new
+  # condition is enforced, and an unverified "reconciled" over a stale condition is
+  # the frozen-condition failure again. Read the live condition back (single value,
+  # as above; `|| exit 1` on a real az error) with the create path's
+  # COND_READBACK_* retry: write-then-read is eventually consistent, so only a
+  # mismatch that outlasts the budget fails.
   attempt=1
   max_attempts="${COND_READBACK_ATTEMPTS:-5}"
   delay="${COND_READBACK_DELAY:-3}"
@@ -1797,10 +1142,7 @@ ensure_conditioned_role_assignment() {
       --scope "$scope" \
       --query "[0].condition" -o tsv)" || exit 1
 
-    # Normalized compare, matching the drift check above: Azure does not return
-    # the exact bytes we sent (whitespace and keyword case differ), so a byte
-    # compare would fail every time and turn a correct reconcile into a hard
-    # error.
+    # Normalized compare, as in the drift check above.
     if [ "$(normalize_condition "$verify_condition")" = "$(normalize_condition "$condition")" ]; then
       break
     fi
@@ -1816,14 +1158,12 @@ ensure_conditioned_role_assignment() {
 }
 
 # --------------------------------------------------------------------------
-# The Terraform-managed role allowlist (MG-23 F9/F10) — read, never inlined.
+# The Terraform-managed role allowlist: read, never inlined
 # --------------------------------------------------------------------------
-# The role NAMES live in exactly one place outside the Terraform graph:
-# tf-managed-role-allowlist.tsv. This script builds the ABAC condition FROM that
-# file and scripts/tf-static-checks.sh CHECK 13 diffs the SAME file against every
-# `role_definition_name` in the graph. Re-listing the roles here would defeat the
-# single-derivation discipline the file exists for: the CI check would then guard
-# a list this script does not use.
+# tf-managed-role-allowlist.tsv is the one list. This script builds the ABAC
+# condition from it and scripts/tf-static-checks.sh CHECK 13 diffs it against
+# every `role_definition_name` in the graph; a second list here would leave the
+# check guarding a list this script does not use.
 allowlist_role_names() {
   [ -f "$ROLE_ALLOWLIST_FILE" ] \
     || die "role allowlist not found: ${ROLE_ALLOWLIST_FILE}. It is the single source of truth for the apply identity's ABAC condition; refusing to author a condition without it (an empty allowlist would deny every Terraform-managed role grant and break every apply)."
@@ -1837,23 +1177,17 @@ allowlist_committed_guid() {
 }
 
 # --------------------------------------------------------------------------
-# Resolve every allowlisted role's definition GUID LIVE, fail-closed.
+# Resolve every allowlisted role's definition GUID live, fail-closed
 # --------------------------------------------------------------------------
-# MG-23 F10. An ABAC condition matches on the role-definition GUID, never on the
-# display name, so the GUIDs must be right or the condition silently means
-# something other than what it reads. They are resolved LIVE from the tenant —
-# NEVER from a remembered constant — and a committed GUID that DISAGREES with the
-# live one is a hard failure, not something to paper over by preferring either
-# value. Emits `role<TAB>guid` on stdout (all logging goes to stderr so the
-# caller can capture the result cleanly).
+# The ABAC condition matches GUIDs, not names, so they are resolved from the
+# tenant on every run, never remembered. Emits `role<TAB>guid` on stdout; logs go
+# to stderr.
 resolve_allowlist_role_guids() {
   local names role live committed out=""
   names="$(allowlist_role_names)"
-  # Read from a here-string, NOT `allowlist_role_names | while`: a pipeline runs
-  # the loop body in a SUBSHELL, where `die`'s exit would abort only that
-  # subshell and the caller's `$(...)` capture would proceed with a partial
-  # allowlist — i.e. a fail-closed check silently degraded into a shorter
-  # allowlist. Same shell, so a die here really aborts the bootstrap.
+  # A here-string, not `allowlist_role_names | while`: in a pipeline the loop is a
+  # subshell, and a die there would let the caller continue with a partial
+  # allowlist.
   while IFS= read -r role; do
     [ -z "$role" ] && continue
     live="$(az_discover_unique "role definition '${role}'" \
@@ -1873,36 +1207,20 @@ resolve_allowlist_role_guids() {
 }
 
 # --------------------------------------------------------------------------
-# Build the ABAC condition for the apply identity's RBAC-administrator grant.
+# The ABAC condition on the apply identity's RBAC-administrator grant (ADR 0017)
 # --------------------------------------------------------------------------
-# MG-23 F11. TWO clauses, both at condition-version 2.0:
-#
-#   WRITE  — @Request: the role being granted must be one of the allowlisted
-#            Terraform-managed definitions AND the grantee must be a
-#            ServicePrincipal. Constraining the request is what stops the apply
-#            identity granting itself (or anyone) Owner / Contributor / User
-#            Access Administrator inside the RG.
-#   DELETE — @Resource: the role being revoked must be allowlisted. This clause
-#            is NOT optional. A write-only condition leaves DELETE completely
-#            unconstrained at RG scope, which is an OUTAGE PRIMITIVE: the identity
-#            could revoke the Function App's managed-identity role assignments, or
-#            its own, and take dev down without ever escalating. PrincipalType is
-#            not asserted on the delete clause because it may not exist in the
-#            @Resource attribute set; RoleDefinitionId alone is sufficient there,
-#            since deleting an assignment cannot escalate privilege.
-#
-# EXPLICITLY NOT DONE: no `!(Exists ...) OR ...` tolerance on any attribute. That
-# shape reads as defensive but is a ONE-FIELD BYPASS — a caller that simply omits
-# the attribute satisfies the clause. If the azurerm provider turns out not to
-# send principalType (blocking check B1 in docs/infrastructure/mg23-live-acceptance.md),
-# the fix is the explicit `principal_type = "ServicePrincipal"` on every
-# azurerm_role_assignment in the graph, NOT a loosened condition.
-#
-# UNVERIFIED UNTIL THE LIVE PHASE (B3): whether GuidEquals matches when the
-# provider sends a FULL ARM roleDefinitionId path rather than a bare GUID. If it
-# does not, this condition fails SHUT (every apply denied) — loudly, not silently.
-# That is the correct failure direction, and it is a BLOCKING pre-activation
-# check, not an assumption.
+# Two clauses, condition version 2.0:
+#   WRITE   @Request: the role granted is allowlisted AND the grantee is a
+#           ServicePrincipal, so the identity cannot grant Owner, Contributor or
+#           User Access Administrator to itself or anyone.
+#   DELETE  @Resource: the role revoked is allowlisted. Without it, deletes are
+#           unconstrained at RG scope: the identity could revoke the Function
+#           App's role assignments, or its own, and take dev down.
+# No `!(Exists ...) OR ...` tolerance on any attribute: omitting the attribute
+# would satisfy the clause. If the provider does not send principalType, set
+# `principal_type = "ServicePrincipal"` on every azurerm_role_assignment instead.
+# Whether GuidEquals matches a full roleDefinitionId path is blocking check B3
+# in docs/infrastructure/mg23-live-acceptance.md; if not, it fails shut.
 build_rbac_admin_condition() {
   local resolved="$1" guids
   guids="$(printf '%s\n' "$resolved" \
@@ -1942,10 +1260,8 @@ bootstrap_state_backend() {
   sub_id="$(az account show --query id -o tsv)"
   log "Subscription: ${sub_id}"
 
-  # Derive the globally-unique state-account name from the subscription id
-  # (MG-24 item 9). ALWAYS derived — no override path — so bootstrap, the
-  # backend-*.hcl init, and the CI workflows all resolve the SAME name from the
-  # same helper and can never drift.
+  # Derived from the subscription id, never overridden, so bootstrap, the
+  # backend-*.hcl init and the workflows resolve the same name.
   STATE_STORAGE_ACCOUNT="$(state_account_name "$sub_id")" \
     || die "could not derive the state-account name from the subscription id"
   log "State storage account (subscription-derived): ${STATE_STORAGE_ACCOUNT}"
@@ -1962,10 +1278,8 @@ bootstrap_state_backend() {
     -o none
   ok "Resource group ready: ${STATE_RG}"
 
-  # Existence check via resource_absent_or_die: a genuine not-found (exit 3 /
-  # ResourceNotFound) proceeds to CREATE; a REAL error (auth / throttle / network)
-  # fails loud instead of triggering an erroneous create. Do NOT revert to a bare
-  # `if az … show; then … else create` — that treats every non-zero as absence.
+  # resource_absent_or_die: not-found creates, a real error dies. Never a bare
+  # `if az ... show`, which treats every non-zero as absence.
   if resource_absent_or_die "storage account ${STATE_STORAGE_ACCOUNT}" \
       az storage account show --name "$STATE_STORAGE_ACCOUNT" --resource-group "$STATE_RG" -o none; then
     log "Creating state storage account: ${STATE_STORAGE_ACCOUNT}"
@@ -1998,45 +1312,25 @@ bootstrap_state_backend() {
     -o none
   ok "Blob versioning + 30-day soft delete enabled on ${STATE_STORAGE_ACCOUNT}"
 
-  # Per-environment containers (create-if-absent), one per environment so state
-  # access can be RBAC-scoped per env (dev/prod isolation).
-  #
-  # #item 2 red-fix: the container create/show uses AAD data-plane auth
-  # (`--auth-mode login`), NOT `--auth-mode key --account-key <KEY>`. Passing the
-  # account key on the command line exposes a live storage credential in the child
-  # process's argv (visible in `ps` / process listings / shell traces). Instead we
-  # grant the OPERATOR a Storage Blob DATA role (below) — consistent with the
-  # per-env Storage Blob Data grants this bootstrap already issues to the CI/deploy
-  # SPs — so the container ops authenticate via the operator's AAD token and NO
-  # secret ever appears on argv. No account key is fetched at all.
+  # Per-environment containers (create-if-absent), so state access is RBAC-scoped
+  # per environment. The container calls use `--auth-mode login`, never the account
+  # key on argv (visible in process listings): the operator gets a Storage Blob Data
+  # role below instead, and no account key is fetched.
   local operator_oid state_sa_id
-  # Determine the signed-in principal TYPE first, then branch (see
-  # operator_state_grant_oid). An SP session yields SKIP_SP (deliberate
-  # fail-soft); a USER session yields the object id or DIES LOUD on a genuine
-  # Graph/auth/network failure — no blanket `|| true` masking a real error.
+  # SKIP_SP for a service-principal session; the object id, or a loud death, for a
+  # user session (see operator_state_grant_oid).
   operator_oid="$(operator_state_grant_oid)"
   state_sa_id="$(state_account_id)"
   if [ "$operator_oid" = "SKIP_SP" ]; then
-    # Legitimate FAIL-SOFT: the session is a SERVICE PRINCIPAL, so the per-operator
-    # 'Storage Blob Data Contributor' grant is NOT APPLICABLE — skip it by design
-    # (this is not a failure). Whatever principal runs `terraform init` against
-    # this backend must already hold a Storage Blob Data role on the state account;
-    # granting that to an arbitrary automation SP is intentionally out of scope
-    # here (that is what the per-env CI/deploy SP grants below cover).
+    # A service-principal session: the per-operator grant does not apply, by design.
+    # Whatever principal runs `terraform init` against this backend must already hold
+    # a Storage Blob Data role on the state account.
     log "Signed-in principal is a SERVICE PRINCIPAL — skipping the per-operator 'Storage Blob Data Contributor' grant on ${STATE_STORAGE_ACCOUNT} (not applicable to an SP session; by design, not a failure)."
   else
-    # USER session with a resolved object id. Storage Blob Data Contributor on the
-    # state account so `--auth-mode login` can create/list containers. Idempotent
-    # (create is a no-op if already held). FAIL LOUD on a genuine authorization/
-    # role-assignment failure — no blanket `|| true` that would print a false
-    # "granted". A real AuthorizationFailed (operator lacks User Access
-    # Administrator/Owner) must abort here.
-    # A BARE call, deliberately. This used to be `… || die "…"`, which put the
-    # whole function body in a `||` context and thereby suppressed errexit
-    # inside it — letting a failed/ambiguous discovery fall through to a create.
-    # The diagnosis that `die` carried now lives on the create INSIDE
-    # ensure_role_assignment, where it covers every call site. `if !` is not an
-    # alternative here: it suppresses errexit identically.
+    # A user session: Storage Blob Data Contributor on the state account, so
+    # `--auth-mode login` can create and list containers. A bare call on purpose:
+    # `|| die` or `if !` around it would turn errexit off inside
+    # ensure_role_assignment, whose create carries the diagnosis.
     ensure_role_assignment "$operator_oid" User "Storage Blob Data Contributor" "$state_sa_id"
     ok "Storage Blob Data Contributor granted to the operator on ${STATE_STORAGE_ACCOUNT}"
     # Wait (bounded poll, not a blind sleep) for the just-granted data-plane role
@@ -2044,16 +1338,12 @@ bootstrap_state_backend() {
     wait_for_blob_data_plane "$STATE_STORAGE_ACCOUNT"
   fi
 
-  # STATE_ENVIRONMENTS, not GITHUB_ENVIRONMENTS: there is one container per
-  # TERRAFORM environment (tfstate-dev / tfstate-prod). The extra MG-23 GitHub
-  # Environments federate trust; they do not own state.
+  # STATE_ENVIRONMENTS, not GITHUB_ENVIRONMENTS: one container per Terraform
+  # environment. The other GitHub Environments federate trust; they own no state.
   local env container
   for env in $STATE_ENVIRONMENTS; do
     container="$(state_container_for "$env")"
-    # Existence check via resource_absent_or_die (NOT a bare `if az … show`, which
-    # would discard stderr and treat every non-zero — auth / throttle / network —
-    # as absence): a genuine ContainerNotFound proceeds to CREATE; a REAL error
-    # fails loud rather than triggering an erroneous create.
+    # resource_absent_or_die: a genuine ContainerNotFound creates, a real error dies.
     if resource_absent_or_die "state container ${container}" \
         az storage container show \
         --name "$container" \
@@ -2072,37 +1362,29 @@ bootstrap_state_backend() {
 }
 
 # --------------------------------------------------------------------------
-# 2. Per-environment OIDC PLAN/READ identities (create-if-absent).
-#    One AAD app + SP per environment, least-privilege PLAN/READ-only (Reader),
-#    with data-plane state access scoped to that environment's container ONLY.
-#    These identities NEVER publish app code — that is the separate deployment
-#    identity below (bootstrap_deploy_identity).
+# 2. Per-environment OIDC plan/read identities (create-if-absent)
+#    One AAD app + SP per environment: Reader, plus that environment's state
+#    container only. They never publish code (see bootstrap_deploy_identity).
 # --------------------------------------------------------------------------
 bootstrap_oidc_identity() {
   local sub_id tenant_id state_sa_id
   sub_id="$(az account show --query id -o tsv)"
   tenant_id="$(az account show --query tenantId -o tsv)"
-  # Fail-loud, non-empty-asserted (see state_account_id): the account already
-  # exists from bootstrap_state_backend, so a failure here is a REAL error and
-  # must not silently skip the per-env blob-role grant.
+  # Asserted non-empty (see state_account_id): the account exists by now, so a
+  # failure is a real error, not a reason to skip the grant.
   state_sa_id="$(state_account_id)"
 
-  # PLAN_IDENTITY_ENVIRONMENTS, not GITHUB_ENVIRONMENTS (MG-23 F8): one
-  # environment, one identity, one privilege level. As of the 2026-07-27
-  # re-scope this loop runs for `production` ALONE — there is no dev plan
-  # identity, because dev PR validation is credentialless. The `development` and
-  # `development-infra-apply` environments belong to the app-deploy and
-  # infra-apply identities respectively, each provisioned by its own function.
+  # PLAN_IDENTITY_ENVIRONMENTS, not GITHUB_ENVIRONMENTS: one environment, one
+  # identity. Today that is `production` alone; the dev environments belong to the
+  # app-deploy and infra-apply identities.
   local env tfenv app_name app_id sp_id cred_name subject container container_scope
   local state_role
   for env in $PLAN_IDENTITY_ENVIRONMENTS; do
     tfenv="$(tf_env_for "$env")"
     app_name="${AAD_APP_NAME}-${tfenv}"
     container="$(state_container_for "$env")"
-    # A plain write-capable blob-data role: infra-deploy-prod.yml runs a LOCKED
-    # plan, and taking the Azure blob lease requires blob write. The round-5
-    # read-only variant applied only to the (now deleted) PR-reachable dev plan
-    # identity; see the REMOVED note near PLAN_IDENTITY_ENVIRONMENTS.
+    # Write-capable: infra-deploy-prod.yml runs a locked plan, and taking the blob
+    # lease needs blob write.
     state_role="Storage Blob Data Contributor"
 
     log "── Environment '${env}' (tf: ${tfenv}) — PLAN/READ identity ${app_name}"
@@ -2120,10 +1402,8 @@ bootstrap_oidc_identity() {
       ok "AAD application already exists: ${app_id}"
     fi
 
-    # Service principal (create-if-absent). No password/secret is ever
-    # generated — federation is the only credential. Use `sp list --filter` (not
-    # `sp show`, which returns non-zero for not-found and so can't distinguish
-    # absence from a real error) so absent = empty/exit-0.
+    # Service principal (create-if-absent), with no secret: federation is the only
+    # credential. `sp list --filter`, not `sp show`, so absent is empty with exit 0.
     sp_id="$(az_discover_unique "service principal for app ${app_id}" \
       az ad sp list --filter "appId eq '${app_id}'" --query '[].id' -o tsv)"
     if [ -z "$sp_id" ] || [ "$sp_id" = "null" ]; then
@@ -2135,57 +1415,32 @@ bootstrap_oidc_identity() {
       ok "Service principal already exists: ${sp_id}"
     fi
 
-    # ONE federated credential per environment. SUBJECT is
-    # `<derived-prefix>:environment:<env>`, so trust is bound to the GitHub
-    # Environment (and its protection rules), NOT to a branch ref, and each
-    # env's identity trusts ONLY its own environment. The prefix comes from the
-    # repo's LIVE sub-claim customization (MG-42), never from a literal — see
-    # federated_environment_subject. `|| exit 1` because that helper reports an
-    # unresolved prefix / empty environment by DYING, and a bare assignment would
-    # swallow the subshell's exit and go on to federate a bogus subject.
+    # One federated credential per environment, subject
+    # `<proven prefix>:environment:<env>` (federated_environment_subject). `|| exit 1`:
+    # that helper reports a bad prefix or environment by dying in the subshell.
     cred_name="github-${env}"
     subject="$(federated_environment_subject "$env")" || exit 1
-    # Reconcile on SUBJECT, not just name (see ensure_federated_credential): the
-    # subject IS the OIDC trust binding, so a credential with the right name but
-    # a stale subject (prior repo/env or subject-format change) would bind
-    # federation to the WRONG trust.
+    # Reconcile on subject, not just name (see ensure_federated_credential).
     ensure_federated_credential "$app_id" "$cred_name" "$subject" \
       "GitHub Actions OIDC for the '${env}' environment of ${GITHUB_REPO}"
-    # MG-23 F8: this identity trusts EXACTLY ONE environment. The dev plan
-    # identity previously carried a `github-development` credential; leaving it in
-    # place would let a job in the `development` environment (now the app-deploy
-    # identity's) still assume this one, defeating the whole split.
+    # This identity trusts exactly one environment: drop any older credential, such
+    # as one on `development`, which now belongs to the app-deploy identity.
     prune_unexpected_federated_credentials "$app_id" "$cred_name"
 
-    # Least-privilege role: Reader (plan/read) at the subscription scope so
-    # `terraform plan` can read live resource state. This role CANNOT mutate
-    # infrastructure — an accidental CI apply fails closed. Idempotent.
+    # Reader at subscription scope, so `terraform plan` can read live state. It cannot
+    # change infrastructure, so an accidental apply fails closed.
     log "Assigning ${CI_PLAN_ROLE} (plan/read-only) at subscription scope for ${env}"
     ensure_role_assignment "$sp_id" ServicePrincipal "$CI_PLAN_ROLE" "/subscriptions/${sub_id}"
     ok "${CI_PLAN_ROLE} granted to the ${env} CI identity (no write/apply role)"
 
-    # Data-plane access to THIS ENVIRONMENT'S state container ONLY — not the
-    # whole state account, and not the other environment's container. This is
-    # the per-env state isolation: the dev SP can read dev.tfstate but cannot
-    # touch prod.tfstate, and vice-versa.
-    #
+    # Data-plane access to this environment's state container only, not the whole
+    # account and not the other environment's container.
     container_scope="${state_sa_id}/blobServices/default/containers/${container}"
     ensure_role_assignment "$sp_id" ServicePrincipal "$state_role" "$container_scope"
     ok "${state_role} granted on container ${container} ONLY"
 
-    # Emit the (non-secret) coordinates the operator wires into the matching
-    # GitHub Environment. NOTE: these are identifiers, NOT secrets — OIDC issues
-    # short-lived tokens at run time, so nothing here needs guarding.
-    #
-    # ONE state posture, stated unconditionally. There used to be a second
-    # branch here describing a READ-ONLY, `-lock=false`, PR-time plan identity.
-    # That identity no longer exists — MG-23 deleted the dev plan identity along
-    # with the remote-state PR plan job, because PR validation is now
-    # credentialless. `state_role` is assigned exactly one value above, so the
-    # branch was unreachable, and it survived only to describe a posture nothing
-    # in this repo has. (It also leaked a non-`local` variable out of this
-    # function.) Deleted rather than left as documentation of a design that was
-    # removed: an unreachable branch reads as a live alternative.
+    # Emit the coordinates the operator wires into the matching GitHub Environment.
+    # They are identifiers, not secrets: OIDC issues short-lived tokens at run time.
     cat <<SUMMARY
 
 ────────────────────────────────────────────────────────────────────
@@ -2214,17 +1469,14 @@ SUMMARY
 }
 
 # --------------------------------------------------------------------------
-# Deterministic GUID (8-4-4-4-12) derived from a seed via sha1 — NO randomness,
-# so re-running the bootstrap reuses the SAME scope id (idempotent) instead of
-# minting a duplicate delegated-permission scope each run.
+# Deterministic GUID (8-4-4-4-12) derived from a seed via sha1, so a re-run
+# reuses the same delegated-permission scope id instead of minting a duplicate.
 # --------------------------------------------------------------------------
 stable_guid() {
   local h cmd
-  # Resolved, not hardcoded: `sha1sum` is coreutils (Linux), `shasum -a 1` is
-  # what macOS ships. Both produce the same digest, so the derived scope id does
-  # not move with the operator's platform. require_tools has already proven one
-  # of them exists; this second check keeps the function honest when it is
-  # sourced and called directly (as the tests do).
+  # `sha1sum` (Linux) or `shasum -a 1` (macOS): the same digest either way.
+  # require_tools already found one; this keeps the function honest when the tests
+  # source and call it directly.
   cmd="$(resolve_sha1_cmd)" \
     || die "no sha1 implementation found (need 'sha1sum' or 'shasum') — cannot derive the stable scope GUID."
   # shellcheck disable=SC2086  # $cmd is a resolved command + flags, split intentionally.
@@ -2233,12 +1485,10 @@ stable_guid() {
 }
 
 # --------------------------------------------------------------------------
-# 3. dev APP-DEPLOYMENT identity (create-if-absent) — MG-24 item 4.
-#    A SEPARATE app/SP from the plan identity, granted ONLY enough to publish
-#    the dev Function App: `Website Contributor` scoped to the dev Function App
-#    ALONE + Storage Blob Data Reader on the dev state container. Emitted as
-#    AZURE_APP_DEPLOY_CLIENT_ID for ci.yml/app-deploy. The PROD deployment
-#    identity + role is an explicit MG-25 gap — NOT created here.
+# 3. dev app-deploy identity (create-if-absent)
+#    Publishes the dev Function App only: Website Contributor on that app (granted
+#    by Terraform) + Storage Blob Data Reader on the dev state container. Emitted
+#    as AZURE_APP_DEPLOY_CLIENT_ID. This script creates no prod app-deploy identity.
 # --------------------------------------------------------------------------
 bootstrap_deploy_identity() {
   local sub_id tenant_id state_sa_id
@@ -2247,10 +1497,8 @@ bootstrap_deploy_identity() {
   # Fail-loud, non-empty-asserted — see state_account_id.
   state_sa_id="$(state_account_id)"
 
-  # DEV ONLY. Prod app-deployment identity is MG-25 (see runbook / summary).
-  # MG-23: the bare `development` GitHub Environment now belongs to THIS identity
-  # alone — the dev infra-apply identity has its own environment, and there is no
-  # dev plan identity at all (PR validation is credentialless).
+  # Dev only. The bare `development` GitHub Environment belongs to this identity
+  # alone.
   local env="$APP_DEPLOY_ENVIRONMENT" tfenv
   tfenv="$(tf_env_for "$env")"
   local app_name="${AAD_DEPLOY_APP_NAME}-${tfenv}"
@@ -2270,9 +1518,8 @@ bootstrap_deploy_identity() {
     ok "AAD application already exists: ${app_id}"
   fi
 
-  # Service principal (create-if-absent). NO password/secret — OIDC federation
-  # is the only credential for this identity too. `sp list --filter` (not
-  # `sp show`) so absent = empty/exit-0 and a real error stays non-zero.
+  # Service principal (create-if-absent), no secret. `sp list --filter`, not
+  # `sp show`, so absent is empty with exit 0.
   sp_id="$(az_discover_unique "service principal for app ${app_id}" \
     az ad sp list --filter "appId eq '${app_id}'" --query '[].id' -o tsv)"
   if [ -z "$sp_id" ] || [ "$sp_id" = "null" ]; then
@@ -2284,34 +1531,24 @@ bootstrap_deploy_identity() {
     ok "Service principal already exists: ${sp_id}"
   fi
 
-  # Federate the `development` GitHub Environment — which, post-MG-23, is THIS
-  # identity's environment and no one else's. The post-merge apply job runs in
-  # `development-infra-apply` under its own identity, and PR validation runs
-  # under no identity at all, so the privilege a job gets is now decided by the
-  # environment it declares (and that environment's protection rules) rather
-  # than by which client-id string the job happens to pass.
+  # Federate `development`, this identity's environment alone, so the privilege a
+  # job gets is decided by the environment it declares and that environment's
+  # protection rules, not by the client id it passes.
   cred_name="github-appdeploy-${env}"
   # Subject built from the LIVE sub-claim prefix (MG-42), not a literal; `|| exit 1`
   # so a die inside the command substitution cannot be swallowed.
   subject="$(federated_environment_subject "$env")" || exit 1
-  # Reconcile on SUBJECT, not just name (see ensure_federated_credential): a
-  # credential with the right name but a stale/wrong subject would bind
-  # deployment federation to the WRONG trust.
+  # Reconcile on subject, not just name (see ensure_federated_credential).
   ensure_federated_credential "$app_id" "$cred_name" "$subject" \
     "GitHub Actions OIDC (app-deploy) for the '${env}' environment of ${GITHUB_REPO}"
   prune_unexpected_federated_credentials "$app_id" "$cred_name"
 
-  # Publish role: `${DEPLOY_APP_ROLE}` (Website Contributor) scoped to the dev
-  # Function App ALONE. This role is now created by TERRAFORM in the SAME apply
-  # that creates the Function App (root azurerm_role_assignment
-  # "functions_app_deploy_publisher", guarded by var.app_deploy_principal_object_id)
-  # — NOT here. Bootstrap runs BEFORE the apply, so the FA does not exist yet;
-  # discovering it here and granting via CLI would only ever defer, and a
-  # post-apply re-run would collide with Terraform's own assignment. Instead we
-  # EMIT this identity's SP OBJECT ID below so the operator sets
-  # app_deploy_principal_object_id in dev.tfvars and the single apply grants it.
-  # The SP object id is $sp_id (resolved above via `az ad sp list --filter
-  # "appId eq <appId>" --query [0].id`). No Function-App lookup is needed here.
+  # The publish role (${DEPLOY_APP_ROLE}, Website Contributor on the dev Function
+  # App) is granted by Terraform in the apply that creates the app
+  # (azurerm_role_assignment "functions_app_deploy_publisher", guarded by
+  # var.app_deploy_principal_object_id), not here: the app does not exist before the
+  # apply, and a CLI grant afterwards would collide with Terraform's. Bootstrap
+  # emits this SP's object id ($sp_id) for dev.tfvars instead.
 
   # State read for publish (resolve outputs) — READER, not Contributor, on the
   # dev container ONLY. The deploy identity must never write state.
@@ -2349,38 +1586,27 @@ SUMMARY
 }
 
 # --------------------------------------------------------------------------
-# 3a. dev ACCEPTANCE PEER identity (create-if-absent) — HAR-61.
-#
-#     A dedicated app/SP that exists ONLY to be a second caller of the dev API:
-#     the HAR-55 live acceptance job signs in as it and proves that a user who
-#     does NOT own the simulated device receives nothing from it over SignalR.
-#
-#       WHO    One federated credential, `github-acceptance-peer-development`,
-#              on the SAME subject as the app-deploy identity
-#              (<prefix>:environment:development). That sharing is the one
-#              exception assert_federated_environment_map allows; see
-#              ACCEPTANCE_PEER_ENVIRONMENT for why it is safe.
-#       WHAT   NOTHING in Azure. No role assignment at any scope. The dev API
-#              admits it only because its appId is listed in the Function App's
-#              Easy Auth allowed client applications (a dev.tfvars change made
-#              after this run, not here).
-#       HOW    OIDC only. No client secret is ever minted.
-#
-#     ZERO ROLES IS ENFORCED, NOT ASSUMED. Every run lists the SP's role
-#     assignments across the subscription and DIES if there is even one. The
-#     shared subject is only harmless while this identity holds nothing, so a
-#     role someone added by hand must stop the bootstrap, not ride along.
-#     This function never grants a role; a test asserts it contains no grant
-#     call.
+# 3a. dev acceptance peer identity (create-if-absent)
+#     A second caller of the dev API, for the live proof that a User who does
+#     not own the simulated device receives nothing from it over SignalR.
+#       WHO    One federated credential on the app-deploy identity's subject
+#              (<prefix>:environment:development): the one exception
+#              assert_federated_environment_map allows (see
+#              ACCEPTANCE_PEER_ENVIRONMENT).
+#       WHAT   No Azure role at any scope. The dev API admits it because its
+#              appId is in the Easy Auth allowed client applications (dev.tfvars).
+#       HOW    OIDC only; no secret.
+#     Zero roles is enforced, not assumed: every run lists the SP's role
+#     assignments and dies on any, and this function never grants one (a test
+#     checks that).
 # --------------------------------------------------------------------------
 bootstrap_acceptance_peer_identity() {
   local env="$ACCEPTANCE_PEER_ENVIRONMENT"
   local app_name="$AAD_ACCEPTANCE_PEER_APP_NAME"
   local app_id sp_id roles cred_name subject
 
-  # Defence in depth: main() has already run assert_federated_environment_map,
-  # but this function must not federate any other environment even when called
-  # on its own.
+  # main() already ran assert_federated_environment_map; this holds even when the
+  # function is called on its own.
   [ -n "$env" ] && [ "$env" = "$APP_DEPLOY_ENVIRONMENT" ] \
     || die "the acceptance peer may federate ONLY '${APP_DEPLOY_ENVIRONMENT}' (the app-deploy environment), but ACCEPTANCE_PEER_ENVIRONMENT is '${env}'. Refusing to mint a federated credential anywhere else."
 
@@ -2409,10 +1635,9 @@ bootstrap_acceptance_peer_identity() {
     ok "Service principal already exists: ${sp_id}"
   fi
 
-  # ZERO ROLES, fail-closed, BEFORE the federated credential is reconciled, so a
-  # peer that has picked up a role never gains a fresh trust path on this run.
-  # az_discover (not _unique): any count above zero is the failure, and a real
-  # Azure error must die rather than read as "no assignments".
+  # Zero roles, checked before the credential is reconciled, so a peer that picked
+  # up a role gains no fresh trust path. az_discover, not _unique: any count above
+  # zero fails, and a real Azure error dies.
   roles="$(az_discover "role assignments held by the acceptance peer ${sp_id}" \
     az role assignment list --assignee "$sp_id" --all \
     --query '[].[roleDefinitionName, scope]' -o tsv)" || exit 1
@@ -2456,57 +1681,22 @@ SUMMARY
 }
 
 # --------------------------------------------------------------------------
-# 3b. dev INFRA-APPLY identity (create-if-absent) — MG-23.
-#
-#     The identity .github/workflows/infra-apply-dev.yml assumes to run the
-#     AUTOMATED dev GitOps reconciliation (CI-run apply on merge to main). This is
-#     the ONLY identity in this bootstrap that can write infrastructure, so its
-#     authority is bounded on every axis that can be bounded:
-#
-#       WHERE  Contributor scoped to /resourceGroups/meatgeek-v2-dev-rg ONLY.
-#              No subscription-scoped grant of any kind.
-#       WHAT   "Role Based Access Control Administrator" on the SAME RG, carrying
-#              an ABAC condition (v2.0) that allowlists exactly the
-#              Terraform-managed role definitions and restricts grants to
-#              ServicePrincipal principals — on BOTH write and delete.
-#       STATE  Storage Blob Data Contributor on the tfstate-dev CONTAINER ONLY
-#              (not the account, so it cannot touch prod state).
-#       WHO    One federated credential, one subject:
-#              repo:<repo>:environment:development-infra-apply.
-#       HOW    OIDC only. No client secret is ever minted.
-#
-#     THREAT MODEL PRECONDITIONS (F18) — these are LOAD-BEARING, not incidental.
-#     The escalation paths that would otherwise defeat everything above are
-#     CLOSED because:
-#       * NO Microsoft Graph permission — the identity cannot create apps, mint
-#         credentials on existing apps, or add federated credentials, so it cannot
-#         manufacture a second identity for itself.
-#       * NO subscription scope — it cannot read or write outside the dev RG,
-#         cannot enumerate the subscription, and cannot register resource
-#         providers (which is why the provider block sets
-#         resource_provider_registrations = "none" and RP registration is an
-#         operator precondition).
-#       * The Terraform STATE ACCOUNT lives in a SEPARATE resource group
-#         (meatgeek-v2-tfstate-rg), so RG-scoped Contributor on the workload RG
-#         confers NOTHING over state beyond the container-scoped data role above.
-#     Any future change that adds a Graph permission, widens a scope to the
-#     subscription, or moves the state account into the dev RG INVALIDATES this
-#     threat model and requires a fresh one — it is not a tuning knob.
-#
-#     ACCEPTED RESIDUALS (stated plainly; the condition does NOT cover them, and
-#     nothing here should be read as claiming it does) — see
-#     docs/infrastructure/mg23-live-acceptance.md:
-#       F4  the condition constrains WHICH role, never WHERE. An allowlisted role
-#           can be re-granted RG-wide -> code execution as the Function App's
-#           managed identity. That is persistence/stealth, not a boundary break:
-#           it does not exceed the identity's own Contributor. Compensating
-#           control is the Activity Log alerting on roleAssignments/write.
-#       F6  Cosmos data-plane sqlRoleAssignments are Contributor-granted, are
-#           invisible to a Microsoft.Authorization condition, and accept USER
-#           principals — the clearest gap versus "SP/MI-only". Accepted for dev.
-#       F17 PrincipalType ServicePrincipal excludes humans and groups but CANNOT
-#           exclude ordinary application service principals, and managed
-#           identities are not separable (they ARE service principals).
+# 3b. dev infra-apply identity (create-if-absent)
+#     What infra-apply-dev.yml assumes to apply dev after a green merge: the only
+#     identity here that can write infrastructure, bounded on every axis (ADR 0017):
+#       WHERE  Contributor on meatgeek-v2-dev-rg only; nothing at subscription
+#              scope.
+#       WHAT   RBAC Administrator on the same RG, with an ABAC condition that
+#              allowlists the Terraform-managed roles and ServicePrincipal
+#              grantees, on write and delete (build_rbac_admin_condition).
+#       STATE  Storage Blob Data Contributor on the tfstate-dev container only.
+#       WHO    One federated credential: <prefix>:environment:development-infra-apply.
+#       HOW    OIDC only; no secret.
+#     Threat-model preconditions (F18): no Graph permission (it cannot mint a
+#     second identity), no subscription scope (so the operator registers resource
+#     providers), and the state account in its own resource group. A change that
+#     breaks any of them INVALIDATES this threat model. Accepted residuals (F4,
+#     F6, F17) are in docs/infrastructure/mg23-live-acceptance.md.
 # --------------------------------------------------------------------------
 bootstrap_infra_apply_identity() {
   local sub_id tenant_id state_sa_id
@@ -2514,9 +1704,8 @@ bootstrap_infra_apply_identity() {
   tenant_id="$(az account show --query tenantId -o tsv)"
   state_sa_id="$(state_account_id)"
 
-  # The blast radius is a literal in this file, and it must survive the V1-safety
-  # guard before ANY grant is issued — a mistyped RG here is a Contributor grant
-  # on the wrong resource group.
+  # The blast radius is a literal, checked by the V1-safety guard before any grant:
+  # a mistyped RG here is a Contributor grant on the wrong resource group.
   assert_v2_name "resource group" "$DEV_WORKLOAD_RG" \
     || die "the dev workload resource group failed the V2 guard; refusing to grant ${INFRA_APPLY_ROLE} anywhere"
 
@@ -2541,9 +1730,8 @@ bootstrap_infra_apply_identity() {
     ok "AAD application already exists: ${app_id}"
   fi
 
-  # Service principal (create-if-absent). NO password/secret — OIDC federation is
-  # the only credential this identity will ever have. `sp list --filter` (not
-  # `sp show`) so absent = empty/exit-0 and a real error stays non-zero.
+  # Service principal (create-if-absent), no secret. `sp list --filter`, not
+  # `sp show`, so absent is empty with exit 0.
   sp_id="$(az_discover_unique "service principal for app ${app_id}" \
     az ad sp list --filter "appId eq '${app_id}'" --query '[].id' -o tsv)"
   if [ -z "$sp_id" ] || [ "$sp_id" = "null" ]; then
@@ -2555,33 +1743,27 @@ bootstrap_infra_apply_identity() {
     ok "Service principal already exists: ${sp_id}"
   fi
 
-  # ONE federated credential, ONE subject — and nothing else on this app. The
-  # `development-infra-apply` GitHub Environment carries the deployment-branch
-  # policy (main) that decides which refs may ever mint a token for this identity;
-  # an extra credential here would be a trust path outside that policy.
+  # One federated credential, one subject, nothing else on this app: the
+  # environment's main-only branch policy decides which refs can mint a token, and
+  # another credential would be a trust path outside it.
   cred_name="github-infra-apply-${env}"
-  # Subject built from the LIVE sub-claim prefix (MG-42), not a literal. THIS is
-  # the credential the hardcoded form broke hardest: it was corrected by hand on
-  # the live tenant so the dev auto-apply loop could authenticate at all, and a
-  # bootstrap re-run on the old literal reverted it every time — because
-  # ensure_federated_credential reconciles on SUBJECT and would "fix" the correct
-  # value back to the wrong one. `|| exit 1` so a die here cannot be swallowed.
+  # From the proven live prefix, never a literal: a literal subject here would be
+  # "reconciled" back onto this credential on every re-run and break the dev apply
+  # loop. `|| exit 1` so a die cannot be swallowed.
   subject="$(federated_environment_subject "$env")" || exit 1
   ensure_federated_credential "$app_id" "$cred_name" "$subject" \
     "GitHub Actions OIDC (dev infra apply, MG-23) for the '${env}' environment of ${GITHUB_REPO}"
   prune_unexpected_federated_credentials "$app_id" "$cred_name"
 
-  # WHERE: Contributor on the dev workload RG and nowhere else. Contributor
-  # cannot grant RBAC and holds no Graph permission, which is precisely why the
-  # separate CONDITIONED RBAC-admin grant below is needed — and why it is worth
-  # conditioning rather than just adding User Access Administrator.
+  # WHERE: Contributor on the dev workload RG and nowhere else. Contributor cannot
+  # grant RBAC, hence the conditioned RBAC-administrator grant below rather than
+  # User Access Administrator.
   log "Assigning ${INFRA_APPLY_ROLE} scoped ONLY to ${DEV_WORKLOAD_RG} (no subscription scope)"
   ensure_role_assignment "$sp_id" ServicePrincipal "$INFRA_APPLY_ROLE" "$rg_scope"
   ok "${INFRA_APPLY_ROLE} granted on ${DEV_WORKLOAD_RG} ONLY"
 
-  # WHAT: the conditioned RBAC-administrator grant. The condition is built FROM
-  # the allowlist file with LIVE-resolved GUIDs — never from a role list written
-  # into this script, and never from remembered GUIDs.
+  # WHAT: the conditioned RBAC-administrator grant, its condition built from the
+  # allowlist file with live-resolved GUIDs.
   resolved="$(resolve_allowlist_role_guids)" \
     || die "could not resolve the Terraform-managed role allowlist; refusing to author an RBAC-administrator condition from an incomplete list."
   condition="$(build_rbac_admin_condition "$resolved")"
@@ -2645,24 +1827,21 @@ SUMMARY
 }
 
 # The dev API's access_as_user scope id. Derived, never stored: the API step
-# defines the scope under this id and the web step (HAR-82) must reference the
-# SAME id from requiredResourceAccess and preAuthorizedApplications, so both
-# compute it here from the API's appId.
+# defines the scope under this id and the web step references the same id, so
+# both compute it from the API's appId.
 dev_api_scope_id() {
   stable_guid "meatgeek-v2-dev-api-${DEV_API_SCOPE_NAME}-$1"
 }
 
 # --------------------------------------------------------------------------
-# Pre-authorize client app ids on the dev API's scope, MERGING (HAR-82).
+# Pre-authorize client app ids on the dev API's scope, merging.
 #   usage: ensure_api_preauthorized <api-appId> <scope-id> <client-appId>...
 # --------------------------------------------------------------------------
-# Two steps write api.preAuthorizedApplications on the same app: the API step
-# (SMOKE_TEST_CLIENT_IDS) and the web step (the SPA's appId). Graph replaces the
-# whole array on PATCH, so each writer used to erase the other's entry and the
-# result depended on which ran last. This reads what is on the app, adds each
-# requested id (or adds the scope to an existing entry for it), and PATCHes only
-# if that changes anything. It never REMOVES an entry: dropping a caller is a
-# deliberate manual edit, not a side effect of re-running bootstrap.
+# The API step and the web step both write api.preAuthorizedApplications, and
+# Graph replaces the whole array on PATCH. So this reads what is there, adds each
+# id (or the scope to its existing entry), and PATCHes only on a change
+# (CODING_STANDARDS.md "Concurrent and duplicate writes"). It never removes an
+# entry: dropping a caller is a deliberate manual edit.
 ensure_api_preauthorized() {
   local api_app_id="$1" scope_id="$2"; shift 2
   local existing merged cid status=0
@@ -2700,11 +1879,10 @@ ensure_api_preauthorized() {
 }
 
 # --------------------------------------------------------------------------
-# 4. dev ENTRA API AUTH registration (create-if-absent) — MG-24 item 3.
-#    The API app the Function App's Easy Auth validates user/API tokens against.
-#    DISTINCT from every OIDC/deployment app; exposes ONE delegated scope
-#    (access_as_user); NO client secret. Emits the coordinates the operator
-#    wires into environments/dev.tfvars (functions_auth_*).
+# 4. dev API auth registration (create-if-absent)
+#    The API app Easy Auth validates tokens against: distinct from every OIDC
+#    app, one delegated scope (access_as_user), no secret. Emits what the
+#    operator wires into environments/dev.tfvars (functions_auth_*).
 # --------------------------------------------------------------------------
 bootstrap_dev_api_registration() {
   local tenant_id app_id app_uri scope_id api_body
@@ -2729,17 +1907,13 @@ bootstrap_dev_api_registration() {
   # Stable scope id (idempotent — no randomness) so re-runs reuse the scope.
   scope_id="$(dev_api_scope_id "$app_id")"
 
-  # Pre-authorize the CALLING smoke-test client app id(s) for the access_as_user
-  # scope so the MG-21 authenticated smoke test acquires a token without an
-  # interactive consent prompt. These MUST match the Function App Easy Auth
-  # allowed_applications (functions_auth_allowed_client_app_ids) — the calling
-  # client, NOT the API registration. Deduped; empty tokens skipped.
+  # Pre-authorize the calling smoke-test client ids for access_as_user, so the
+  # authenticated smoke test gets a token without a consent prompt. They must match
+  # Easy Auth's functions_auth_allowed_client_app_ids. Deduplicated; empties skipped.
   local cid seen=" " preauth_ids=""
   for cid in $SMOKE_TEST_CLIENT_IDS; do
     [ -z "$cid" ] && continue
-    # Caller-controlled id rendered verbatim into the Graph preAuthorizedApplications
-    # manifest AND the emitted functions_auth_allowed_client_app_ids HCL — validate
-    # it is a bare GUID (fail loud) before it can produce a bogus manifest / broken HCL.
+    # Rendered verbatim into the Graph manifest and the emitted HCL: a bare GUID or die.
     assert_uuid "$cid" "SMOKE_TEST_CLIENT_IDS"
     case "$seen" in *" $cid "*) continue ;; esac
     seen="${seen}${cid} "
@@ -2747,15 +1921,10 @@ bootstrap_dev_api_registration() {
     log "Pre-authorizing calling client ${cid} for ${DEV_API_SCOPE_NAME}"
   done
 
-  # Expose the delegated scope + set the App ID URI + v2 access tokens via a
-  # Microsoft Graph PATCH (idempotent — the stable scope id makes repeat PATCHes
-  # converge). NO client secret / password anywhere. This scope-defining PATCH
-  # MUST be issued BEFORE the preAuthorizedApplications PATCH below: Graph
-  # validates preAuthorizedApplications.delegatedPermissionIds against scopes
-  # that ALREADY EXIST on the app and cannot see a scope defined in the SAME
-  # request, so combining both in one atomic PATCH returns 400
-  # ('Permission Id … cannot be found in the AppPermissions sets') and the
-  # ENTIRE api block fails (no scope, no identifierUris).
+  # Scope, App ID URI and v2 access tokens in one Graph PATCH (the stable scope id
+  # makes it converge). It must land before the preAuthorizedApplications PATCH:
+  # Graph checks delegatedPermissionIds against scopes already on the app, so one
+  # combined PATCH returns 400 and sets nothing.
   api_body="$(cat <<JSON
 {
   "identifierUris": ["${app_uri}"],
@@ -2785,13 +1954,9 @@ JSON
     || die "failed to expose the delegated scope '${DEV_API_SCOPE_NAME}' on ${app_uri} (Graph PATCH 1)"
   ok "Delegated scope '${DEV_API_SCOPE_NAME}' exposed on ${app_uri} (no client secret)"
 
-  # SECOND Graph PATCH: now that the scope id is PERSISTED on the app, set
-  # api.preAuthorizedApplications referencing it. Kept separate from the first
-  # PATCH (see above) because delegatedPermissionIds only resolves against
-  # already-existing scopes. MERGED with what is already on the app (HAR-82):
-  # the dev web SPA pre-authorizes itself here too, from its own step, and a
-  # replacing PATCH from either step would drop the other's entry on a re-run.
-  # Skipped when nothing would change, including when no ids are supplied.
+  # The second PATCH, now the scope exists: preAuthorizedApplications, merged with
+  # what is on the app (the web SPA pre-authorizes itself from its own step).
+  # Skipped when nothing would change.
   if [ -n "$preauth_ids" ]; then
     # shellcheck disable=SC2086  # preauth_ids is a validated, space-separated GUID list.
     ensure_api_preauthorized "$app_id" "$scope_id" $preauth_ids
@@ -2800,10 +1965,8 @@ JSON
     log "No calling client ids supplied — skipping preAuthorizedApplications PATCH"
   fi
 
-  # Enterprise app (SP) so the API can be granted admin consent in the tenant.
-  # Guarded create-if-absent: `sp list --filter` distinguishes absent (empty,
-  # exit 0) from a REAL discovery error (non-zero → die via az_discover), and the
-  # create itself FAILS LOUD — no `|| true` that would report a phantom "created".
+  # Enterprise app (SP), so the API can get tenant-wide admin consent.
+  # Create-if-absent via `sp list --filter`; the create fails loud.
   local api_sp_id
   api_sp_id="$(az_discover_unique "service principal for the dev API registration (${app_id})" \
     az ad sp list --filter "appId eq '${app_id}'" --query '[].id' -o tsv)"
@@ -2850,27 +2013,22 @@ SUMMARY
 }
 
 # --------------------------------------------------------------------------
-# 5. dev WEB SPA registration + TOTP-enrolled acceptance test user (HAR-82).
-#
-#     WHAT     An Entra app `meatgeek-v2-dev-web` for the browser app: single
-#              tenant, platform SPA (auth-code + PKCE, no secret needed), the
-#              two exact redirect URIs, no implicit grant, NO client secret and
-#              NO certificate (verified by read-back on every run). It requests
-#              the dev API's access_as_user (pre-authorized on the API, so no
-#              consent prompt) and Graph openid/profile/offline_access
-#              (admin-consented tenant-wide by an AllPrincipals grant).
-#              A member user `meatgeek-dev-acceptance@<default domain>` that
-#              Playwright signs in as. No directory role and no Azure role,
-#              re-verified on every run after the one that creates it, like the
-#              HAR-61 peer.
-#     SECRETS  The user's password and TOTP key go to GitHub `development`
-#              environment SECRETS on stdin: never in argv, never logged. The
-#              password is generated only when the user is created, or with
-#              RESET_ACCEPTANCE_USER_PASSWORD=1. The TOTP key takes one
-#              interactive sign-in (security defaults make the user register
-#              MFA), read with `read -rs`; RESET_ACCEPTANCE_USER_TOTP=1 redoes it.
+# 5. dev web SPA registration and TOTP-enrolled acceptance test user
+#     WHAT     App `meatgeek-v2-dev-web`: single tenant, SPA platform (auth-code
+#              + PKCE), the exact redirect URIs, no implicit grant, no secret and
+#              no certificate (read back every run). It requests the dev API's
+#              access_as_user (pre-authorized) and Graph openid/profile/
+#              offline_access (admin-consented tenant-wide).
+#              User `meatgeek-dev-acceptance@<default domain>`, which Playwright
+#              signs in as: no directory role and no Azure role, re-verified on
+#              every later run.
+#     SECRETS  Its password and TOTP key go to GitHub `development` secrets on
+#              stdin, never argv or a log. The password is generated on create or
+#              with RESET_ACCEPTANCE_USER_PASSWORD=1. The TOTP key takes one
+#              interactive sign-in, read with `read -rs`;
+#              RESET_ACCEPTANCE_USER_TOTP=1 redoes it.
 #     VARS     DEV_WEB_CLIENT_ID and ACCEPTANCE_USER_UPN, as `development`
-#              environment VARIABLES (identifiers, not secrets).
+#              variables.
 # --------------------------------------------------------------------------
 
 # Send a Graph request whose body holds a SECRET (a password). The body arrives
@@ -2934,9 +2092,8 @@ ensure_acceptance_variable() {
 }
 
 # Tenant-wide (AllPrincipals) admin consent for a client's Graph scopes
-# (GRAPH_CONSENT_SCOPES), created if absent and widened if it lacks one of them.
-# Never narrowed. Shared by the dev web SPA (HAR-82) and the dev iOS app
-# (HAR-159); <label> names the client in every message.
+# (GRAPH_CONSENT_SCOPES), created if absent and widened if it lacks one. Never
+# narrowed. Shared by the web SPA and the iOS app; <label> names the client.
 #   usage: ensure_graph_admin_consent <client-sp-id> <label>
 ensure_graph_admin_consent() {
   local client_sp_id="$1" label="$2" graph_sp_id rows grant_id grant_scope s missing="" new_scope
@@ -3304,23 +2461,17 @@ SUMMARY
 }
 
 # --------------------------------------------------------------------------
-# 6. dev iOS PUBLIC-CLIENT registration (HAR-159).
-#
-#     WHAT     An Entra app `meatgeek-v2-dev-ios` for the native iOS app, which
-#              signs in with MSAL for iOS in the system browser (auth-code +
-#              PKCE): single tenant, publicClient platform ONLY with the one
-#              custom-scheme redirect in DEV_IOS_REDIRECT_URIS (spa and web
-#              emptied), implicit grant off, isFallbackPublicClient true, NO
-#              client secret and NO certificate (verified by read-back on every
-#              run). Same permissions as the web SPA: the dev API's
-#              access_as_user (pre-authorized on the API, merged) and Graph
-#              openid/profile/offline_access (admin-consented tenant-wide).
-#     VARS     DEV_IOS_CLIENT_ID, as a `development` environment VARIABLE.
-#     NOT HERE The Function App's Easy Auth allowed_applications
-#              (functions_auth_allowed_client_app_ids in environments/dev.tfvars)
-#              must also list this id; the id exists only after this runs, so a
-#              follow-up issue adds it. Until then the API rejects the app's
-#              tokens.
+# 6. dev iOS public-client registration
+#     WHAT     App `meatgeek-v2-dev-ios` for MSAL for iOS in the system browser
+#              (auth-code + PKCE): single tenant, publicClient platform only with
+#              the one redirect in DEV_IOS_REDIRECT_URIS (spa and web emptied),
+#              implicit grant off, isFallbackPublicClient true, no secret and no
+#              certificate (read back every run). The same permissions as the
+#              web SPA.
+#     VARS     DEV_IOS_CLIENT_ID, as a `development` variable.
+#     NOT HERE Easy Auth's functions_auth_allowed_client_app_ids in
+#              environments/dev.tfvars must also list this id, which exists only
+#              after this runs: a dev.tfvars edit afterwards.
 # --------------------------------------------------------------------------
 bootstrap_dev_ios_registration() {
   local api_app_id scope_id ios_app_id ios_sp_id redirects_json body
@@ -3414,34 +2565,18 @@ SUMMARY
 }
 
 # --------------------------------------------------------------------------
-# The environment/subject map is ENFORCED here, not merely described (MG-23 F8).
+# The environment/subject map, enforced before any identity is provisioned
 # --------------------------------------------------------------------------
-# F8's whole point: before MG-23, every dev identity federated the IDENTICAL
-# subject `repo:<repo>:environment:development`, and which identity a job
-# assumed was decided ONLY by the client id the job passed. A one-line client-id
-# edit merged to main therefore upgraded a read-only job to a full apply, with
-# nothing in the OIDC trust to stop it. The fix is that each identity federates
-# its OWN environment — but that fix holds only while the environments stay
-# DISTINCT, and nothing was checking.
+# Each identity federates its own environment (ADR 0016), which holds only while
+# the environments stay distinct: two identities on one environment would bring
+# back the shared-subject ambiguity, and both would bootstrap successfully. So a
+# collision dies here. The recovery environment may never be federated: it exists
+# to hold a human approval.
 #
-# So this runs BEFORE any identity is provisioned and fails closed on a
-# collision. Two identities sharing an environment is not a cosmetic duplicate:
-# it silently restores the exact ambiguity F8 removed, and it would do so
-# quietly, since both identities would bootstrap successfully.
-#
-# It also refuses to let the RECOVERY environment become federated. That
-# environment exists to hold a HUMAN approval on a destructive recovery apply;
-# minting an OIDC trust for it would turn the gate into just another machine
-# identity.
-#
-# ONE NAMED EXCEPTION (HAR-61): the zero-role acceptance peer may share
-# ${APP_DEPLOY_ENVIRONMENT} with the app-deploy identity, and only that. It is
-# safe because swapping to the peer can only REDUCE privilege, and
-# bootstrap_acceptance_peer_identity re-proves on every run that the peer holds
-# no role. The peer is therefore NOT added to the collision loop below; instead
-# it must equal APP_DEPLOY_ENVIRONMENT exactly, and any other value dies, so the
-# exception cannot be stretched to a second shared environment or used to mint
-# trust for a new one.
+# One named exception: the zero-role acceptance peer shares
+# ${APP_DEPLOY_ENVIRONMENT}, and nothing else. It is not in the collision loop;
+# it must equal APP_DEPLOY_ENVIRONMENT exactly, so the exception cannot stretch to
+# another environment.
 assert_federated_environment_map() {
   local env seen="" dupes=""
 
@@ -3450,9 +2585,8 @@ assert_federated_environment_map() {
   [ "$ACCEPTANCE_PEER_ENVIRONMENT" = "$APP_DEPLOY_ENVIRONMENT" ] \
     || die "ENVIRONMENT MAP COLLISION: the acceptance peer federates '${ACCEPTANCE_PEER_ENVIRONMENT}', but the only environment it may federate is '${APP_DEPLOY_ENVIRONMENT}' (shared with the app-deploy identity, HAR-61). That exception exists only because the peer holds no Azure role; it does not extend to any other environment."
 
-  # Every environment an identity actually federates, in the same derivation
-  # order GITHUB_ENVIRONMENTS is built from — listed WITH duplicates on purpose,
-  # because duplicates are precisely what this check is looking for.
+  # Every environment an identity federates, in GITHUB_ENVIRONMENTS's derivation
+  # order and with duplicates on purpose: duplicates are what this looks for.
   # shellcheck disable=SC2086
   for env in $PLAN_IDENTITY_ENVIRONMENTS "$APP_DEPLOY_ENVIRONMENT" "$INFRA_APPLY_ENVIRONMENT"; do
     [ -n "$env" ] || die "an identity is configured to federate an EMPTY GitHub Environment name; the resulting subject would end ':environment:' and would match nothing (or, worse, something unintended)."
@@ -3480,11 +2614,9 @@ main() {
   require_tools
   # BEFORE anything is provisioned: refuse to build a map that reintroduces F8.
   assert_federated_environment_map
-  # ...and resolve the OIDC subject prefix from the repo's LIVE sub-claim
-  # customization, PROVING it names ${GITHUB_REPO} (MG-42). Here, not lazily at
-  # the first federation call, for the same reason require_tools is here: a repo
-  # whose prefix cannot be resolved or cannot be trusted must abort while nothing
-  # has been provisioned, not half way through minting identities.
+  # ...and resolve the OIDC subject prefix, proving it names ${GITHUB_REPO}. Here,
+  # like require_tools, so an untrustworthy prefix aborts before anything is
+  # provisioned.
   resolve_oidc_subject_prefix
   bootstrap_state_backend
   bootstrap_oidc_identity        # per-env PLAN/READ identities (Reader)
@@ -3494,17 +2626,14 @@ main() {
   bootstrap_dev_api_registration # dev Entra API auth registration (access_as_user)
   bootstrap_dev_web_registration # dev web SPA + TOTP acceptance user (HAR-82)
   bootstrap_dev_ios_registration # dev iOS public client (HAR-159)
-  # GitHub-side, not Azure-side. BOTH environments must EXIST WITH THE RIGHT
-  # PROTECTION before activation, or GitHub auto-creates them unprotected on
-  # first workflow reference. Neither may be left to auto-creation: the apply
-  # environment reaches Contributor on ${DEV_WORKLOAD_RG}, and the recovery
-  # environment is the only human gate on a destructive recovery apply.
+  # Both environments must exist with the right protection before activation, or
+  # GitHub auto-creates them unprotected: the apply environment reaches Contributor
+  # on ${DEV_WORKLOAD_RG}, and the recovery one is the only human gate on a
+  # destructive recovery apply.
   ensure_deployment_environment "$INFRA_APPLY_ENVIRONMENT" no
   ensure_deployment_environment "$RECOVERY_APPROVAL_ENVIRONMENT" yes
-  # THE GATE, BEFORE THE SUCCESS LINE. If either environment is not verifiably
-  # PROTECTED this returns non-zero and "Bootstrap complete" is never printed —
-  # so a green bootstrap is the signal that activation is safe, and the absence
-  # of that line is not something a reader has to notice for themselves.
+  # The gate, before the success line: if either environment is not verifiably
+  # PROTECTED this returns non-zero and "Bootstrap complete" is never printed.
   assert_environments_protected || return 1
   ok "Bootstrap complete. Next: follow docs/infrastructure/bootstrap-runbook.md"
 }

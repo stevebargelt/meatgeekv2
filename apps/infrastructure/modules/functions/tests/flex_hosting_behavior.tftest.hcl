@@ -1,25 +1,11 @@
-# Plan-level Flex Consumption HOSTING-BEHAVIOR tests for the Functions module
-# (MG-24 verify phase — test-engineer).
-#
-# security_posture.tftest.hcl next door proves the S1/S2 SECURITY invariants
-# (secrets-out-of-state, Easy-Auth fail-closed, global uniqueness). THIS file
-# proves the operator-facing HOSTING behaviour the MG-24 Flex revision introduced
-# and that a future edit could silently regress:
-#
-#   * dev SCALE-TO-ZERO  — always_ready = 0 renders NO alwaysReady entry, so the
-#     app bills ~$0 idle (the $50-RG-budget promise).
-#   * prod ALWAYS-READY  — always_ready >= 1 renders exactly one warm "http" group
-#     at the requested instance_count (no cold starts on prod traffic).
-#   * the per-instance scale knobs (instance_memory_in_mb / maximum_instance_count)
-#     flow from the tfvars var straight onto the site's
-#     functionAppConfig.scaleAndConcurrency (azapi_resource.function_app, HAR-15).
-#   * Flex-deprecated app settings (WEBSITE_NODE_DEFAULT_VERSION / WEBSITE_CONTENT* /
-#     WEBSITE_TIME_ZONE / WEBSITE_RUN_FROM_PACKAGE) are PRUNED — Flex manages the
-#     runtime + package mount itself and rejects/ignores them.
-#   * the count/var-guarded app-deploy-principal grant materialises a Storage Blob
-#     Data Contributor role-assignment ONLY when the object id is supplied.
-#   * the Flex scale-knob variable validations reject out-of-range input at plan
-#     time (fail-closed on a mis-tuned plan rather than a bad apply).
+# Flex Consumption hosting behaviour of the Functions module, on the rendered plan
+# (security_posture.tftest.hcl covers the security invariants):
+#   * dev scales to zero: always_ready = 0 renders no alwaysReady entry.
+#   * prod keeps one warm "http" group at the requested instance_count.
+#   * the scale knobs reach functionAppConfig.scaleAndConcurrency.
+#   * Flex-forbidden app settings are absent.
+#   * the app-deploy principal's container grant exists only when its id is set.
+#   * the scale-knob validations refuse out-of-range input at plan time.
 #
 # Runs with MOCKED providers — NO live Azure, NO credentials, NO apply.
 # Run:  terraform -chdir=apps/infrastructure/modules/functions test
@@ -62,11 +48,7 @@ variables {
 }
 
 # --- dev SCALE-TO-ZERO -------------------------------------------------------
-# always_ready = 0 (dev.tfvars) must render an EMPTY alwaysReady list. The list
-# is built from `var.always_ready > 0 ? [var.always_ready] : []`, so at 0 the app
-# has zero pre-warmed instances and bills ~$0 idle. This is the exact "dev scale
-# to zero" acceptance — a regression (e.g. always keeping a warm block) would
-# silently start billing.
+# always_ready = 0 renders an empty alwaysReady list: no warm instance, ~$0 idle.
 run "dev_always_ready_zero_scales_to_zero" {
   command = plan
   variables {
@@ -90,9 +72,7 @@ run "dev_always_ready_zero_scales_to_zero" {
 }
 
 # --- prod ALWAYS-READY -------------------------------------------------------
-# always_ready >= 1 (prod.tfvars) must render exactly ONE warm group, named the
-# built-in "http" group, at the requested instance_count — a warm HTTP baseline
-# so the first post-idle request is not cold.
+# always_ready >= 1 renders exactly one warm "http" group at instance_count.
 run "prod_always_ready_warm_baseline" {
   command = plan
   variables {
@@ -131,16 +111,9 @@ run "prod_always_ready_honours_requested_count" {
 }
 
 # --- Flex-FORBIDDEN app settings PRUNED --------------------------------------
-# Flex manages the runtime version and the package mount itself; the classic
-# Consumption/Elastic app settings are deprecated-or-rejected and must NOT be set.
-# Assert the concrete keys named in the brief are absent from the app settings.
-#
-# FUNCTIONS_WORKER_RUNTIME is the load-bearing one (MG-24 apply defect): a Flex
-# site REJECTS it with 400 BadRequest ExtendedCode 51021, failing the create —
-# the worker runtime is declared in functionAppConfig.runtime, asserted below.
-#
-# HAR-15: these read the settings collection azapi_resource.function_app PUTs.
-# Setting names are matched case-insensitively, as App Service treats them.
+# Flex manages the runtime and the package mount, so the classic settings must be
+# absent; FUNCTIONS_WORKER_RUNTIME fails a Flex create with 400 (ExtendedCode
+# 51021). Names match case-insensitively, as App Service treats them.
 run "flex_deprecated_app_settings_are_pruned" {
   command = plan
   # The apply-breaking key: FUNCTIONS_WORKER_RUNTIME must NOT be an app setting.
@@ -152,27 +125,14 @@ run "flex_deprecated_app_settings_are_pruned" {
     condition     = !contains([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : lower(s.name)], "functions_extension_version")
     error_message = "FUNCTIONS_EXTENSION_VERSION is Flex-managed — must not be in the app settings"
   }
-  # HOST STORAGE (MG-58) — NARROWED, not removed. The old assertion here demanded
-  # ZERO keys starting with "AzureWebJobsStorage" on the stated premise that Flex
-  # configures the host's own storage for us. That premise was FALSE and this
-  # assertion is what froze the MG-58 defect in place as an invariant: the host
-  # had no host-storage connection at all and reported
-  # azure.functions.webjobs.storage Unhealthy/AuthenticationFailed every ~30s.
-  #
-  # What must actually hold is a PAIR: the credential-carrying connection-string
-  # form is ABSENT (that is the real secrets-out-of-state invariant), every
-  # *ServiceUri variant is ABSENT (the account is on standard Azure DNS, and the
-  # two forms are alternatives — publishing both is its own defect), and the
-  # identity-based account-name form is PRESENT (without it the host cannot
-  # authenticate to its own storage).
+  # Host storage: the connection-string form and every *ServiceUri variant are
+  # absent, and the identity-based account-name form is present (without it the
+  # host cannot reach its own storage).
   assert {
     condition     = !contains([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : lower(s.name)], "azurewebjobsstorage")
     error_message = "The bare AzureWebJobsStorage (connection-string) form must NOT be an app setting — it carries a shared key/SAS and the account sets allowSharedKeyAccess=false. Host storage authenticates by managed identity via AzureWebJobsStorage__accountName"
   }
-  # EXACTLY ONE host-storage form. Written as "the set of AzureWebJobsStorage* keys
-  # is exactly {AzureWebJobsStorage__accountName}" rather than as three separate
-  # not-contains checks, so it also rejects any OTHER variant nobody thought to
-  # name — __blobServiceUri / __queueServiceUri / __tableServiceUri included.
+  # Exactly one host-storage form, as a set equality, so an unnamed variant fails too.
   assert {
     condition     = [for n in sort([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : lower(s.name)]) : n if startswith(n, "azurewebjobsstorage")] == ["azurewebjobsstorage__accountname"]
     error_message = "Host storage must be configured by EXACTLY ONE setting — the identity-based account-name form AzureWebJobsStorage__accountName. No __blobServiceUri/__queueServiceUri/__tableServiceUri variant may be published alongside it: the account-name and service-URI forms are ALTERNATIVES (the service-URI form is for sovereign clouds / custom / private endpoints, and this account is on standard Azure DNS with no private endpoint and no VNet). Publishing both forms, or the wrong one, is its own defect (MG-58)"
@@ -209,15 +169,8 @@ run "flex_deprecated_app_settings_are_pruned" {
     condition     = azapi_resource.function_app.body.properties.functionAppConfig.runtime.name == "node" && azapi_resource.function_app.body.properties.functionAppConfig.runtime.version == "24"
     error_message = "Flex runtime must be declared node/24 via functionAppConfig.runtime (not a WEBSITE_* app setting)"
   }
-  # Positive control: pruning the Flex-FORBIDDEN keys must NOT strip the
-  # identity-based (non-secret endpoint) settings the host needs — an over-eager
-  # "prune everything" edit would silently break Cosmos/IoT/SignalR/App Insights
-  # wiring. Assert each REMAINS present in the app settings.
-  #
-  # HAR-15: the App Insights connection string is an app setting again. Under
-  # azurerm it travelled in the native site_config field (the provider turned it
-  # into this same setting on the wire); azapi sends the collection verbatim, so
-  # it is declared directly and must be present.
+  # Positive control: pruning must not strip the identity-based settings the app
+  # needs (Cosmos, IoT, SignalR, App Insights).
   assert {
     condition     = contains([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : s.name], "APPLICATIONINSIGHTS_AUTHENTICATION_STRING")
     error_message = "the AAD-identity App Insights auth setting (APPLICATIONINSIGHTS_AUTHENTICATION_STRING) must REMAIN after pruning the Flex-forbidden keys"
@@ -240,11 +193,9 @@ run "flex_deprecated_app_settings_are_pruned" {
   }
 }
 
-# --- app-deploy-principal deployment-container grant (MG-24 item 4) -----------
-# When app_deploy_principal_object_id is supplied, the module grants that SEPARATE
-# deploy identity Storage Blob Data Contributor on the deployment container alone
-# (so `func publish`/OneDeploy can write the package ZIP), targeting exactly that
-# principal — least-privilege, scoped to the container, not the whole account.
+# --- app-deploy-principal deployment-container grant -------------------------
+# With app_deploy_principal_object_id set, that principal gets Storage Blob Data
+# Contributor on the deployment container alone.
 run "deploy_principal_gets_scoped_blob_write_when_set" {
   command = plan
   variables {
@@ -306,12 +257,10 @@ run "rejects_negative_always_ready" {
   expect_failures = [var.always_ready]
 }
 
-# --- The COMPLETE settings collection (HAR-15) --------------------------------
-# A site PUT replaces the whole app settings collection, so the declared list IS
-# the deployed list. Pin it exactly: a setting added here is a deliberate edit to
-# this test, never a side effect. This is also the acceptance assertion for
-# HAR-15: AzureWebJobsStorage__accountName is present, and neither the scalar
-# AzureWebJobsStorage nor DEPLOYMENT_STORAGE_CONNECTION_STRING is, in any case.
+# --- The COMPLETE settings collection ----------------------------------------
+# A site PUT replaces the whole collection, so pin it exactly: adding a setting
+# is a deliberate edit to this test. AzureWebJobsStorage__accountName is present;
+# the scalar AzureWebJobsStorage and DEPLOYMENT_STORAGE_CONNECTION_STRING are not.
 run "app_settings_are_exactly_the_declared_collection" {
   command = plan
   assert {

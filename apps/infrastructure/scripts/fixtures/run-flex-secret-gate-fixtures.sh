@@ -1,40 +1,17 @@
 #!/usr/bin/env bash
 #
-# run-flex-secret-gate-fixtures.sh — deterministic regression harness for the
-# fail-closed plan/state secret gate (MG-24 Flex shape + MG-23 blocker 1).
+# run-flex-secret-gate-fixtures.sh: fixtures for tf-plan-secret-inspection.sh.
 #
-# Exercises scripts/tf-plan-secret-inspection.sh against the committed
-# terraform-show-json fixtures next to this script and asserts each expected exit
-# code. No Azure, no `terraform` binary, no credentials — the gate consumes a
-# `terraform show -json` document and every fixture IS one.
+# Runs the gate against the committed `terraform show -json` documents next to
+# this script and asserts pass or fail for each, under bash and sh. No Azure,
+# no terraform.
 #
-# To catch the MG-24 portable-shell regression (a gate that PASSes on bash but
-# ERRORs on dash is fail-open), each case is run under BOTH bash and sh.
+# Also pinned: a key of the wrong type (secret-gate-*-string / -object) fails; a
+# failing mktemp fails; an empty resource_changes array (a converged no-op
+# plan) passes; and the gate never prints the secret it rejects.
 #
-# MG-23 blocker 1 additions. Two vacuous-PASS holes were fixed in the gate and are
-# pinned here so they cannot reopen:
-#   * SCHEMA TYPE — a recognized key of the WRONG type (resource_changes as a
-#     string/object, planned_values as a string) used to satisfy the gate's
-#     PRESENCE probe while every collector reached in with jq's error-suppressing
-#     `?` / `// empty` and yielded nothing. The gate walked zero resources and
-#     printed PASS. Pinned by the secret-gate-*-string / -object fixtures.
-#   * TEMP-FILE FAILURE — the gate stages its collected rows through `mktemp`.
-#     Unchecked, a failing mktemp left the path EMPTY, redirected all three
-#     inspection loops to/from "", and still printed PASS. Pinned by the
-#     mktemp-failure environment case below, which needs no fixture: it forces the
-#     failure with an exported `mktemp` function shadow (bypass-proof in bash) PLUS
-#     a stub `mktemp` on PATH (for dash) — see that case for why NOT via TMPDIR and
-#     why a PATH stub ALONE broke on the current runner (MG-77).
-#   * A valid EMPTY resource_changes array must still PASS — that is a real
-#     converged no-op plan (what infra-apply-dev.yml's final drift plan emits on a
-#     healthy run), and failing it would wedge the GitOps loop. Pinned by
-#     secret-gate-empty-resource-changes.json.
-#
-# COUNTING (MG-23 blocker 1). The harness tracks checks PER SHELL and enforces a
-# floor. A harness that silently runs FEWER cases than it thinks — because a
-# fixture vanished, a shell was skipped, or a subshell swallowed the loop — is the
-# same class of fail-open as the gate holes it exists to catch. The per-shell
-# counts must each meet the floor AND be equal to each other.
+# The per-shell counts must match and reach the floor (CODING_STANDARDS.md
+# "Every check can fail").
 #
 # Exit 0 iff every case behaves as expected under every shell AND the counts hold.
 set -u
@@ -44,22 +21,16 @@ GATE="${HERE}/../tf-plan-secret-inspection.sh"
 
 [ -f "${GATE}" ] || { echo "FATAL: gate not found: ${GATE}" >&2; exit 2; }
 
-# A known-good document, reused by the environment-driven cases below: they must
-# fail for the ENVIRONMENT reason, so the input has to be one the gate would
-# otherwise happily PASS. Using a violation fixture here would make those cases
-# vacuous (nonzero for the wrong reason).
+# A document the gate passes, so the environment cases can only fail for the
+# environment.
 VALID_FIXTURE="${HERE}/flex-plan-accepted.json"
 [ -f "${VALID_FIXTURE}" ] || { echo "FATAL: baseline fixture missing: ${VALID_FIXTURE}" >&2; exit 2; }
 
-# Fixture cases: "<fixture> <expectation> <mode>" rows — POSIX-portable, no arrays.
-#   expectation: "pass" => gate must exit 0, "fail" => nonzero.
-#   mode:        "auto" => invoke the gate with the bare path, exercising its
-#                          JSON-vs-plan-binary autodetection (the MG-24 rows).
-#                "json" => force --json. Required for the MG-23 rows: without it
-#                          the deliberately INVALID fixture would be treated as a
-#                          plan binary and its exit code would then depend on
-#                          whether `terraform` happens to be on PATH, which is not
-#                          a deterministic regression test.
+# Rows: "<fixture> <expectation> <mode>".
+#   expectation: pass (exit 0) or fail (nonzero).
+#   mode: auto (bare path, exercising JSON-vs-plan-binary detection) or json
+#         (--json, so an invalid document is never treated as a plan binary,
+#         whose result would depend on terraform being on PATH).
 CASES="
 flex-plan-accepted.json pass auto
 flex-plan-reenabled-shared-key.json fail auto
@@ -82,13 +53,10 @@ secret-gate-planned-values-string.json fail json
 secret-gate-invalid.json fail json
 "
 
-# 14 fixture cases + 1 redaction case + 1 positive-control shape case + 2
-# environment cases. Raise this floor whenever a case is added, so the harness
-# cannot quietly run fewer than it advertises.
+# Raise the floor whenever a case is added.
 MIN_CHECKS_PER_SHELL=18
 
-# Resolve each shell to an ABSOLUTE path: the PATH-stripped environment case below
-# cannot rely on PATH lookup to find its own interpreter.
+# Absolute paths: the PATH-stripped case cannot look up its interpreter.
 SHELL_BINS=""
 for cand in bash sh; do
   p="$(command -v "${cand}" 2>/dev/null || true)"
@@ -102,13 +70,9 @@ CASES_FILE="${WORK}/cases"
 printf '%s\n' "${CASES}" | grep -v '^[[:space:]]*$' > "${CASES_FILE}"
 OUT="${WORK}/out"
 
-# A stub `mktemp` that always fails, for the temp-file environment case below. It
-# is prepended to PATH for that one invocation only, so the gate's own bare
-# `mktemp` resolves to this instead of the real binary — the injector for a gate
-# leg that does NOT import exported shell functions (dash). The bash legs are
-# ALSO covered by an exported `mktemp` function shadow (see that case), which
-# beats PATH/hash resolution — the MG-77 robustness fix. Shebang is /bin/sh so the
-# stub itself is interpreter-independent.
+# A `mktemp` that always fails, prepended to PATH for the mktemp case. It
+# intercepts the dash leg (dash ignores exported functions); bash is also
+# covered by an exported function shadow.
 STUB_BIN="${WORK}/stub-bin"
 mkdir -p "${STUB_BIN}"
 cat > "${STUB_BIN}/mktemp" <<'STUB'
@@ -118,10 +82,7 @@ exit 1
 STUB
 chmod +x "${STUB_BIN}/mktemp"
 
-# Report what `sh` actually resolves to. On many systems /bin/sh IS bash, in which
-# case "both shells" is bash twice and the dash-portability property is NOT being
-# tested here. That is a property of this harness's existing dual-shell contract,
-# not something this script silently launders — so it is stated in the log.
+# Report what `sh` resolves to: if it is bash, dash is not being tested.
 sh_target="$(readlink -f /bin/sh 2>/dev/null || echo unknown)"
 echo "run-flex-secret-gate-fixtures: /bin/sh resolves to ${sh_target}"
 case "${sh_target}" in
@@ -138,10 +99,7 @@ for shell_bin in ${SHELL_BINS}; do
   checks=0
   failures_before=${failures}
 
-  # Read with `< file` (not a pipe) so the loop runs in THIS shell and the
-  # `checks` / `failures` counters survive — the same dash-portable discipline the
-  # gate itself uses. A piped `while` would run in a subshell and silently discard
-  # every count, which is exactly the miscount this floor exists to detect.
+  # `< file`, not a pipe, so the counters survive under dash.
   while IFS=' ' read -r fixture expect mode; do
     [ -z "${fixture}" ] && continue
     path="${HERE}/${fixture}"
@@ -177,29 +135,12 @@ for shell_bin in ${SHELL_BINS}; do
   done < "${CASES_FILE}"
 
   # --- POSITIVE-CONTROL SHAPE case (MG-58) -----------------------------------
-  # THE ACCEPTED FIXTURE MUST ACTUALLY CARRY THE SETTING IT CLAIMS TO CLEAR.
-  #
-  # flex-plan-accepted.json is the harness's only "gate says yes" row, and every
-  # environment case above reuses it precisely because the gate PASSes it. That
-  # makes it a control, and a control that has silently drifted behind
-  # modules/functions/main.tf proves nothing: MG-58 added the identity-based host
-  # storage setting to the module while the fixture kept the pre-MG-58 app_settings
-  # map, so "the accepted shape passes" was a claim about a shape that is no longer
-  # deployed. An exit code cannot detect that — absence of a key is exactly what a
-  # PASS looks like — so the shape is asserted lexically here.
-  #
-  # The pairing is the point. This case and the flex-plan-host-storage-connstr.json
-  # row above are a MUTATION CONTROL on the one setting MG-58 introduces: the
-  # account-name form must be present in the document the gate ACCEPTS, and the
-  # credential-carrying connection-string form must be present in the document the
-  # gate REJECTS. Assert both ends, or a fixture edit that defangs either one
-  # leaves the pair green and vacuous.
-  #
-  # The *ServiceUri variants are asserted ABSENT from the accepted control too:
-  # they are ALTERNATIVES to the account-name form, not complements, and the
-  # account is on standard Azure DNS (see modules/functions/main.tf and the MG-58
-  # ADR). Publishing both forms is its own defect, so the accepted shape must not
-  # quietly grow one.
+  # flex-plan-accepted.json, the one accepted document, must carry the
+  # identity-based host-storage setting (`AzureWebJobsStorage__accountName`), and
+  # flex-plan-host-storage-connstr.json the connection-string form it rejects.
+  # Checked lexically, because an exit code cannot see a control that drifted. The
+  # *ServiceUri forms must be absent from the accepted one: they are alternatives,
+  # not complements.
   checks=$((checks + 1))
   NEG_HOST_FIXTURE="${HERE}/flex-plan-host-storage-connstr.json"
   shape_err=""
@@ -222,32 +163,12 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- REDACTION case (MG-23 red) --------------------------------------------
-  # THE GATE MUST NOT PRINT THE SECRET IT REJECTS.
-  #
-  # This gate's whole job is keeping credential VALUES out of places they can be
-  # read — and its own stdout/stderr is such a place: a retained, broadly readable
-  # CI log. An earlier revision interpolated the extracted InstrumentationKey into
-  # the foreign-conn-string rejection message, so the ONE path that fires only when
-  # a live-looking credential is provably present printed that credential. The gate
-  # leaked what it was deployed to protect, on its reject path.
-  #
-  # secret-gate-foreign-ikey-sentinel.json embeds the sentinel MGSENTINELDONOTLOG
-  # in EVERY credential value and is built to drive every reject path at once
-  # (foreign-ikey, export-surface output, generic marker, bare managed ikey, Flex
-  # storage_access_key, inherent-key data service, azapi shared-key, and — HAR-15
-  # — the azapi Function App site's app settings, deployment endpoint and
-  # connection-string deployment auth). So this is a
-  # whole-surface assertion, not a single-message one.
-  #
-  # STDOUT AND STDERR ARE CAPTURED SEPARATELY, deliberately. The fixture cases
-  # above merge them (`>"${OUT}" 2>&1`), which is fine when the assertion is an
-  # exit code — but a redaction claim merged across both streams cannot say WHICH
-  # stream leaked, and "we checked the combined blob" is a weaker statement than
-  # "neither stream contains it". Both are asserted independently here.
-  #
-  # Nonzero is asserted too: a gate that ACCEPTED this document would trivially
-  # satisfy "did not print the sentinel" while being catastrophically wrong. The
-  # redaction property is only meaningful on a run that actually rejected.
+  # secret-gate-foreign-ikey-sentinel.json puts MGSENTINELDONOTLOG in every
+  # credential value and drives every reject path (foreign ikey, output, generic
+  # marker, bare ikey, Flex storage key, data service, azapi shared key, azapi site
+  # settings, endpoint and connection-string deployment auth). The gate must reject
+  # it, and the sentinel must appear in neither stdout nor stderr, checked
+  # separately. A new reject path goes into that fixture.
   checks=$((checks + 1))
   REDACT_FIXTURE="${HERE}/secret-gate-foreign-ikey-sentinel.json"
   SENTINEL='MGSENTINELDONOTLOG'
@@ -259,8 +180,7 @@ for shell_bin in ${SHELL_BINS}; do
   else
     "${shell_bin}" "${GATE}" --json "${REDACT_FIXTURE}" >"${ROUT}" 2>"${RERR}"
     code=$?
-    # grep -c would count LINES; -o | wc -l counts OCCURRENCES, which is what a
-    # leak claim is about (one line can carry several).
+    # Count occurrences, not lines.
     hits_out="$(grep -o "${SENTINEL}" "${ROUT}" 2>/dev/null | wc -l | tr -d ' ')"
     hits_err="$(grep -o "${SENTINEL}" "${RERR}" 2>/dev/null | wc -l | tr -d ' ')"
     if [ "${code}" -eq 0 ]; then
@@ -276,55 +196,22 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- Environment-driven cases (no fixture; MG-23 blocker 1) ----------------
-  # Both assert on the REASON as well as the exit code. Nonzero alone would be a
-  # weak test: a case that fails because it could not even exec the gate proves
-  # nothing about the gate's fail-closed behaviour.
+  # Each asserts the reason as well as the exit code.
 
-  # mktemp fails -> the gate must FATAL, not stage zero rows and print PASS (the
-  # pre-fix behaviour was exit 0 with a clean PASS line).
-  #
-  # HOW THE FAILURE IS FORCED — two independent, mutually-reinforcing injectors so
-  # it fires DETERMINISTICALLY regardless of how the gate's shell resolves a bare
-  # `mktemp` (MG-77 portability, the MG-40/MG-44 class):
-  #
-  #   1. An exported shell FUNCTION `mktemp` that always fails. In bash a function
-  #      sits ABOVE builtin, hash and PATH in command lookup, so the gate's bare
-  #      `mktemp` resolves to it no matter what. This is the MG-77 fix: on the
-  #      current GitHub runner a PATH-prepended stub STOPPED intercepting the gate's
-  #      bare mktemp (the shell's resolution bypassed the prepend), so the negative
-  #      case fell fail-SAFE to exit 0 — a vacuous green on a control whose whole
-  #      job is to prove the gate fails closed. A function shadow cannot be bypassed
-  #      by PATH order or command hashing. `export -f` is bash-only; a non-bash
-  #      harness shell silently relies on injector 2. bash 3.2 and bash 5 both
-  #      honour it, and shell_bin resolves to the SAME bash the harness runs under,
-  #      so the exported-function wire format always matches.
-  #   2. The PATH stub, prepended for this one invocation. dash does NOT import
-  #      exported functions, so the sh leg is intercepted here — and dash honours
-  #      PATH reliably (the resolution that broke on the runner was bash's, not
-  #      dash's).
-  #
-  # Both injectors print the SAME marker, so the assertion below is satisfied
-  # whichever fired. The failure is INDEPENDENT of the host mktemp implementation:
-  # it never consults TMPDIR (GNU mktemp honours an unwritable TMPDIR and fails, but
-  # macOS mktemp IGNORES it and falls back to /var/folders — so TMPDIR is not a
-  # portable lever, the reason MG-40 abandoned it) and, via injector 1, does not
-  # even depend on a PATH lookup landing on the stub.
-  #
-  # A stub / function shadow can only intercept a BARE `mktemp`. If the gate ever
-  # called it by absolute path both injectors would be bypassed and this case would
-  # go green for the wrong reason, so that is checked rather than assumed.
+  # mktemp fails: the gate must FATAL, not stage zero rows and pass. Two
+  # injectors, so it fires whichever shell runs the gate:
+  #   1. an exported `mktemp` function (bash), which beats PATH and command
+  #      hashing; a PATH stub alone stopped intercepting on the runner (MG-77);
+  #   2. the PATH stub, for dash, which does not import functions.
+  # Not via TMPDIR: macOS mktemp ignores it. Both only catch a BARE `mktemp`, so
+  # that is checked.
   checks=$((checks + 1))
   if grep -q '/bin/mktemp' "${GATE}"; then
     echo "  ✗ [env] mktemp failure: the gate names mktemp by ABSOLUTE path — a PATH stub cannot intercept it, so this case would be vacuous" >&2
     failures=$((failures + 1))
   else
-    # Inject both shadows inside a subshell so the function definition and its
-    # `export -f` never leak into the harness's own environment. `export -f` is a
-    # bash extension AND a POSIX special-builtin usage error elsewhere — under dash
-    # a bad option to a special builtin ABORTS the shell before `|| true` could
-    # catch it — so it is gated to a bash harness via BASH_VERSION. When the harness
-    # itself is not bash the exported-function injector is simply skipped and the
-    # PATH stub carries the interception (dash honours PATH reliably).
+    # Inside a subshell so the shadow never leaks. `export -f` only under bash: dash
+    # aborts on it.
     (
       mktemp() { echo 'stub mktemp: refusing to create a temp file' >&2; return 1; }
       if [ -n "${BASH_VERSION:-}" ]; then export -f mktemp; fi
@@ -340,10 +227,8 @@ for shell_bin in ${SHELL_BINS}; do
     fi
   fi
 
-  # PATH stripped -> the gate's own tool preflight must FATAL. The shell is
-  # invoked by ABSOLUTE path so the failure is the gate's jq/mktemp check and not
-  # `env` being unable to find an interpreter (which would exit 127 and prove
-  # nothing).
+  # PATH stripped: the gate's own tool check must FATAL. The shell is called by
+  # absolute path, so the failure is the gate's and not a missing interpreter.
   checks=$((checks + 1))
   env PATH=/nonexistent "${shell_bin}" "${GATE}" --json "${VALID_FIXTURE}" >"${OUT}" 2>&1
   code=$?
@@ -356,10 +241,7 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   echo "  -- ${shell_bin}: ${checks} checks"
-  # Name the shell on STDERR too. Every ✗ above goes to stderr while the "running
-  # under" header goes to stdout, so a consumer that captures the streams
-  # separately (infra-security-posture.spec.ts concatenates stdout then stderr)
-  # otherwise sees a pile of failed cases with no way to attribute them to a shell.
+  # Name the shell on stderr too, where the failures go.
   if [ "${failures}" -ne "${failures_before}" ]; then
     echo "  ✗ ${shell_bin}: $((failures - failures_before)) case(s) above failed under THIS shell" >&2
   fi
@@ -374,8 +256,7 @@ done
 echo
 echo "run-flex-secret-gate-fixtures: shells_run=${shells_run}, per-shell checks:${counts}"
 
-# Every shell must have run the SAME number of checks. A shell that skipped rows
-# is as bad as one that never ran.
+# Every shell must have run the same number of checks.
 distinct="$(for c in ${counts}; do echo "${c##*=}"; done | sort -u | wc -l)"
 if [ "${shells_run}" -lt 2 ]; then
   echo "run-flex-secret-gate-fixtures: FAILED — only ${shells_run} shell(s) ran; the dual-shell contract was not exercised" >&2
@@ -390,9 +271,7 @@ if [ "${failures}" -ne 0 ]; then
   echo "run-flex-secret-gate-fixtures: FAILED — ${failures} case(s) did not behave as expected" >&2
   exit 1
 fi
-# NOTE — the phrase "all fixtures behaved as expected" is a CONTRACT, not prose.
-# infra-security-posture.spec.ts (the MG-24 fail-closed suite) matches on it to
-# confirm this harness ran green. Reword it and that suite goes red for a reason
-# that has nothing to do with the gate. Extend the line; do not rewrite it.
+# "all fixtures behaved as expected" is matched by infra-security-posture.spec.ts:
+# extend the line, do not rewrite it.
 echo "run-flex-secret-gate-fixtures: all fixtures behaved as expected under every shell."
 exit 0
