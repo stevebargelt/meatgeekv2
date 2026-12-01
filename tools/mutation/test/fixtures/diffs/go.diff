@@ -1,0 +1,54 @@
+diff --git a/apps/data-pusher/internal/wire/mapper.go b/apps/data-pusher/internal/wire/mapper.go
+index 1111111..2222222 100644
+--- a/apps/data-pusher/internal/wire/mapper.go
++++ b/apps/data-pusher/internal/wire/mapper.go
+@@ -10 +10 @@ func Map(r Reading) Message {
+-	if r.Temp > 0 {
++	if r.Temp >= 0 {
+@@ -20,0 +21,2 @@ func Map(r Reading) Message {
++	total += r.Temp
++	n++
+diff --git a/apps/data-pusher/internal/wire/mapper_test.go b/apps/data-pusher/internal/wire/mapper_test.go
+index 1111111..2222222 100644
+--- a/apps/data-pusher/internal/wire/mapper_test.go
++++ b/apps/data-pusher/internal/wire/mapper_test.go
+@@ -5 +5 @@
+-	want := 1
++	want := 2
+diff --git a/apps/data-pusher/internal/clock/clocktest/fake.go b/apps/data-pusher/internal/clock/clocktest/fake.go
+index 1111111..2222222 100644
+--- a/apps/data-pusher/internal/clock/clocktest/fake.go
++++ b/apps/data-pusher/internal/clock/clocktest/fake.go
+@@ -42 +42 @@
+-	if d < 0 {
++	if d <= 0 {
+diff --git a/apps/data-pusher/go.mod b/apps/data-pusher/go.mod
+index 1111111..2222222 100644
+--- a/apps/data-pusher/go.mod
++++ b/apps/data-pusher/go.mod
+@@ -3 +3 @@
+-go 1.24.0
++go 1.24.1
+diff --git a/apps/device-controller/test-main.go b/apps/device-controller/test-main.go
+index 1111111..2222222 100644
+--- a/apps/device-controller/test-main.go
++++ b/apps/device-controller/test-main.go
+@@ -30 +30 @@
+-	port := 3000
++	port := 3001
+diff --git a/apps/device-controller/internal/rtd/rtd.go b/apps/device-controller/internal/rtd/rtd.go
+index 1111111..2222222 100644
+--- a/apps/device-controller/internal/rtd/rtd.go
++++ b/apps/device-controller/internal/rtd/rtd.go
+@@ -50,2 +50,2 @@ func Resistance(raw uint16) float64 {
+-	return float64(raw) * 400 / 32768
+-}
++	return float64(raw) * 430 / 32768
++}
+diff --git a/apps/device-controller/internal/rtd/testdata/gen.go b/apps/device-controller/internal/rtd/testdata/gen.go
+index 1111111..2222222 100644
+--- a/apps/device-controller/internal/rtd/testdata/gen.go
++++ b/apps/device-controller/internal/rtd/testdata/gen.go
+@@ -1 +1 @@
+-package main
++package main // gen

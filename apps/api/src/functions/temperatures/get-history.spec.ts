@@ -195,7 +195,8 @@ describe('GET /temperatures/history', () => {
     expect(temperatures.queries).toHaveLength(1);
     const [pageQuery] = temperatures.queries;
     expect(pageQuery.query).toBe(
-      `SELECT * FROM c WHERE ${where} ORDER BY c.SystemProperties["iothub-enqueuedtime"] ASC`
+      `SELECT * FROM c WHERE ${where} ` +
+        'ORDER BY c.deviceId ASC, c.SystemProperties["iothub-enqueuedtime"] ASC'
     );
     expect(pageQuery.parameters).toEqual([
       { name: '@deviceId', value: DEVICE },

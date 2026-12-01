@@ -51,10 +51,22 @@ const TEMPERATURE_FIELDS = [
  */
 export const LATEST_READING_CANDIDATES = 10;
 
+/**
+ * #505 — every ORDER BY on the enqueued time leads with `c.deviceId`, so the
+ * temperatures container's (`/deviceId`, `iothub-enqueuedtime`) composite index
+ * serves it (apps/infrastructure/modules/cosmos-db/main.tf). Ordered by the
+ * enqueued time alone, Cosmos walks the single-property range index, which
+ * holds every device's readings, so a page cost grew with the readings other
+ * devices sent in the time it covers. Cosmos refuses a two-property ORDER BY
+ * with no composite index to serve it.
+ */
+const ORDER_BY_ENQUEUED_TIME = (direction: 'ASC' | 'DESC') =>
+  `ORDER BY c.deviceId ${direction}, c.SystemProperties["${ENQUEUED_TIME}"] ${direction}`;
+
 /** The newest-first query over one device's partition. */
 export const LATEST_READING_QUERY =
   `SELECT TOP ${LATEST_READING_CANDIDATES} * FROM c WHERE c.deviceId = @deviceId ` +
-  `ORDER BY c.SystemProperties["${ENQUEUED_TIME}"] DESC`;
+  ORDER_BY_ENQUEUED_TIME('DESC');
 
 /**
  * HAR-136 — {@link LATEST_READING_QUERY} bounded below by `@notBefore`
@@ -65,7 +77,7 @@ export const LATEST_READING_QUERY =
 export const LATEST_READING_NOT_BEFORE_QUERY =
   `SELECT TOP ${LATEST_READING_CANDIDATES} * FROM c WHERE c.deviceId = @deviceId ` +
   `AND c.SystemProperties["${ENQUEUED_TIME}"] >= @notBefore ` +
-  `ORDER BY c.SystemProperties["${ENQUEUED_TIME}"] DESC`;
+  ORDER_BY_ENQUEUED_TIME('DESC');
 
 /** HAR-136 — how the current-reading query is bounded. */
 export interface LatestReadingOptions {
@@ -128,11 +140,12 @@ export function historyPredicate(filter: TemperatureHistoryFilter): {
  * HAR-75 — the history query, oldest enqueued time first. There is no `OFFSET`
  * and no `LIMIT`: the page size is the SDK's `maxItemCount` and the position
  * is the SDK continuation token, so a deep page costs what the first one does.
+ * The ORDER BY is {@link ORDER_BY_ENQUEUED_TIME}'s.
  */
 export function historyPageQuery(filter: TemperatureHistoryFilter) {
   const { where, parameters } = historyPredicate(filter);
   return {
-    query: `SELECT * FROM c WHERE ${where} ORDER BY c.SystemProperties["${ENQUEUED_TIME}"] ASC`,
+    query: `SELECT * FROM c WHERE ${where} ${ORDER_BY_ENQUEUED_TIME('ASC')}`,
     parameters,
   };
 }

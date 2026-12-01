@@ -7,7 +7,14 @@
 //
 // Exit codes: 0 done (findings are not a failure), 2 a usage or input error.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { DEFAULT_CAP, planFromDiff, renderComment, reportFromStryker } from './lib.mjs';
+import {
+  COVERED_PROJECTS,
+  DEFAULT_CAP,
+  planFromDiff,
+  renderComment,
+  reportFindings,
+  toolOf,
+} from './lib.mjs';
 
 const USAGE = `usage:
   mutation.mjs plan [--diff FILE] [--project NAME]
@@ -16,8 +23,10 @@ const USAGE = `usage:
       --mutate value (comma-separated, empty when it has nothing to mutate).
   mutation.mjs report --plan FILE [--report PROJECT=FILE ...] [--cap N]
                       [--runtime-ms MS] [--summary FILE] [--findings FILE]
-      Prints the pull-request comment (Markdown) for the StrykerJS JSON report of
-      each planned project. --summary and --findings write JSON. --runtime-ms is
+      Prints the pull-request comment (Markdown) for the JSON report of each
+      planned project: StrykerJS's, or Gremlins' (-o) for a Go module, whose
+      planned files it reads (from the current directory) for the code a
+      finding shows. --summary and --findings write JSON. --runtime-ms is
       the run's measured time: StrykerJS 10's JSON report carries none.`;
 
 function fail(message) {
@@ -50,6 +59,27 @@ function readJson(file, what) {
   } catch (err) {
     fail(`cannot read ${what} ${file}: ${err.message}`);
   }
+}
+
+/**
+ * The text of each planned file of a Gremlins project, read from the current
+ * directory (the repository root): Gremlins' report carries no code. A file
+ * that cannot be read is left out; its findings then show the mutant type.
+ */
+function goSources(plan) {
+  const sources = {};
+  for (const p of plan.projects) {
+    const covered = COVERED_PROJECTS.find(c => c.name === p.project);
+    if (!covered || toolOf(covered) !== 'gremlins') continue;
+    for (const f of p.files) {
+      try {
+        sources[f.path] = readFileSync(f.path, 'utf8');
+      } catch {
+        // Not there (a fixture plan, say): the finding shows the mutant type.
+      }
+    }
+  }
+  return sources;
 }
 
 const [command, ...rest] = process.argv.slice(2);
@@ -94,7 +124,7 @@ if (command === 'plan') {
   let result = null;
   if (plan.projects.length > 0) {
     try {
-      result = reportFromStryker(plan, reports);
+      result = reportFindings(plan, reports, { sources: goSources(plan) });
     } catch (err) {
       fail(err.message);
     }

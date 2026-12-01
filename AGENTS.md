@@ -69,6 +69,11 @@ cd apps/device-controller && make build && make test && make build-arm   # make 
 cd apps/data-pusher && go test -race -run TestClaimCode_Pusher ./cmd/   # one test
 ```
 
+Go mutation testing (Gremlins 0.6, `go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0`): the changed
+lines of a branch, the way the `mutation` workflow runs it, are `git diff -U0 origin/main... > /tmp/pr.diff && node
+tools/mutation/ci.mjs pr --diff /tmp/pr.diff --base origin/main --out /tmp/mutation`. See
+[tools/mutation/README.md](tools/mutation/README.md#go-modules-gremlins).
+
 Terraform (CI's `validate-infrastructure` job; no Azure credential, no remote state):
 
 ```sh
@@ -145,7 +150,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   `api-interfaces`, both `build-typescript` and both `build-go` legs, `validate-infrastructure`, `security-scan`.
   Every other CI/CD Pipeline job, including the other `lint-and-test` legs and `web-e2e`, runs on each pull request
   without gating the merge; so does `ios.yml`, on the iOS paths only, and `mutation.yml` (a comment of surviving
-  mutants), on `apps/api/src` and `apps/web/src` changes only. `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
+  mutants), on `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
+  staged `tools/mutation/workflow/mutation.yml`). `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
 ## What a merge to `main` starts

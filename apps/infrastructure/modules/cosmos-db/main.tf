@@ -177,6 +177,21 @@ resource "azurerm_cosmosdb_sql_container" "temperatures_shared" {
       path = "/*"
     }
 
+    # Serves the history and current-reading queries' ORDER BY c.deviceId,
+    # enqueued time (temperatures-repository.ts), so a page costs what its own
+    # device's readings cost, whatever other devices sent meanwhile (#505).
+    # Read by temperatures-repository.emulator.spec.ts.
+    composite_index {
+      index {
+        path  = "/deviceId"
+        order = "ascending"
+      }
+      index {
+        path  = "/SystemProperties/\"iothub-enqueuedtime\""
+        order = "ascending"
+      }
+    }
+
     composite_index {
       index {
         path  = "/deviceId"

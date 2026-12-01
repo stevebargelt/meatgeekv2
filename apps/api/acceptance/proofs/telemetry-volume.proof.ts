@@ -25,9 +25,16 @@ import { defineProofs, ProofFailure } from '../lib/proof';
  *      shows the end of the top-up: the routing backlog it made on the shared
  *      throughput offer has drained before the measuring walk and later groups;
  *   4. the device is walked once more. That walk prints `METRIC
- *      history-ru-first-page`, `history-ru-last-page` and `history-pages`, must
+ *      history-ru-first-page`, `history-ru-last-page`, `history-pages`,
+ *      `history-readings-first-page` and `history-readings-last-page`, must
  *      count at least the target, and its last page must cost at most 1.5 × its
  *      first.
+ *
+ * The last page never holds more readings than the first, so it costs more only
+ * when reaching it does: `OFFSET` paging, or an ORDER BY that walks the range
+ * index of every device's readings instead of the (`/deviceId`, enqueued time)
+ * composite index, which makes a page cost grow with what other devices sent
+ * in the time it covers.
  *
  * The device is registered to the caller by `telemetry-roundtrip.proof.ts`,
  * which runs first (file-name order). Readings are never deleted; they expire
@@ -114,6 +121,9 @@ interface Walk {
   readonly pages: number;
   readonly firstCharge: number;
   readonly lastCharge: number;
+  /** How many readings the first and the last page held. */
+  readonly firstReadings: number;
+  readonly lastReadings: number;
   readonly last: AcceptanceResponse<TemperatureHistoryResponse>;
 }
 
@@ -125,6 +135,7 @@ interface Walk {
 async function walkHistory(api: AcceptanceApi): Promise<Walk> {
   let readings = 0;
   let firstCharge: number | undefined;
+  let firstReadings: number | undefined;
   let continuationToken: string | undefined;
   for (let pages = 1; pages <= MAX_WALK_PAGES; pages += 1) {
     const response = await api.request<TemperatureHistoryResponse>({
@@ -149,6 +160,7 @@ async function walkHistory(api: AcceptanceApi): Promise<Walk> {
     api.check(response, !('total' in body) && !('offset' in body), 'body has total or offset');
     const charge = response.requestCharge as number;
     firstCharge ??= charge;
+    firstReadings ??= body.readings.length;
     readings += body.readings.length;
 
     if (body.hasMore !== true) {
@@ -157,7 +169,15 @@ async function walkHistory(api: AcceptanceApi): Promise<Walk> {
         body.continuationToken === undefined,
         'hasMore is false but a continuationToken was returned'
       );
-      return { readings, pages, firstCharge, lastCharge: charge, last: response };
+      return {
+        readings,
+        pages,
+        firstCharge,
+        lastCharge: charge,
+        firstReadings,
+        lastReadings: body.readings.length,
+        last: response,
+      };
     }
     api.check(
       response,
@@ -301,6 +321,8 @@ export default defineProofs('telemetry volume', () => {
         api.metric('history-pages', walk.pages);
         api.metric('history-ru-first-page', walk.firstCharge);
         api.metric('history-ru-last-page', walk.lastCharge);
+        api.metric('history-readings-first-page', walk.firstReadings);
+        api.metric('history-readings-last-page', walk.lastReadings);
         api.check(
           walk.last,
           walk.readings >= VOLUME.target,
