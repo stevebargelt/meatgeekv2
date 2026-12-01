@@ -284,8 +284,7 @@ final class Proof {
         if found == "a cook left running" {
             log("Stopping a cook an earlier run left running on \(inputs.deviceID)")
             open.tap()
-            try revealStatus(of: "the leftover cook's screen")
-            try Live.waitLabel(status, "Status, Active", "the leftover cook's status", clearing: answerAlertOver)
+            _ = try waitStatus("the leftover cook's screen", ["Status, Active"])
             try stopCook()
             app.navigationBars.buttons.element(boundBy: 0).tap()
             try Live.waitFor(start, "Start cook on the device screen after stopping the leftover cook")
@@ -387,11 +386,13 @@ final class Proof {
 
     /// #461: a system alert over the app, if one is up, is named in the
     /// log and answered Allow; one with no Allow button fails the wait, naming
-    /// it. For step 4's waits from the tap on Start (`LivePoll.find`'s
-    /// `clearing`): the interruption monitor never sees an alert while the
-    /// proof only checks whether elements exist. Once it has answered one, it
-    /// looks no more (the prompt comes once; the monitor answers anything
-    /// later, at the next tap).
+    /// it. For step 4's waits from the tap on Start and for `waitStatus`, on
+    /// a cook screen just opened (`LivePoll.find`'s `clearing`): the leftover
+    /// cook's screen is the first running cook the app shows, so the prompt
+    /// can come up there (#469). The interruption monitor never sees an
+    /// alert while the proof only checks whether elements exist. Once it has
+    /// answered one, it looks no more (the prompt comes once; the monitor
+    /// answers anything later, at the next tap).
     private func answerAlertOver() throws {
         guard !promptAnswered, let alert = systemAlert else { return }
         logAlert(alert)
@@ -442,20 +443,32 @@ final class Proof {
         for line in connectionLog.label.split(separator: "\n") { log("  \(line)") }
     }
 
-    /// #469: on a cook screen just opened, waits for it to show its status or
-    /// its live panel, then swipes up to the status if the List has not built
-    /// it yet: a cook that has run a while (one an earlier run left) shows its
-    /// live panel and a long chart above it. Answers the notification prompt
-    /// if it comes up meanwhile (#461).
-    private func revealStatus(of what: String) throws {
+    /// #469: waits up to `LiveBound.app` for the open cook screen's status to
+    /// read one of `labels`, and returns the one it reads. A cook that has
+    /// run a while (one an earlier run left) shows its live panel and a long
+    /// chart above the status, and the List builds no row before it scrolls
+    /// into view: so while the live panel shows and the status does not, the
+    /// wait swipes up, at most 5 times, also when the status showed and then
+    /// left the hierarchy as the chart loaded above it. Answers the
+    /// notification prompt if it comes up meanwhile (#461).
+    private func waitStatus(_ what: String, _ labels: [String]) throws -> String {
         let badge = app.staticTexts[ID.liveBadge]
-        _ = try Live.firstOf(what, bound: LiveBound.app, [
-            ("its status", { self.status.exists }),
-            ("its live panel", { badge.exists }),
-        ], clearing: answerAlertOver)
         let status = self.status
-        let swipes = LiveScroll.reveal(limit: 5, shows: { status.exists }, swipe: { self.app.swipeUp() })
+        let (found, swipes) = try LiveScroll.find(
+            by: Date().addingTimeInterval(LiveBound.app), limit: 5, clearing: answerAlertOver,
+            scroll: { !status.exists && badge.exists }, swipe: { self.app.swipeUp() }
+        ) { () -> String? in
+            status.exists && labels.contains(status.label) ? status.label : nil
+        }
         if swipes > 0 { log("Swiped up \(swipes) time(s) to the cook's status") }
+        guard let found else {
+            let seen = status.exists ? "it reads \(status.label)" : "no status in view"
+            throw LiveFailure(
+                "\(what): the status did not read \(labels.joined(separator: " or ")) within "
+                    + "\(Int(LiveBound.app)) s (\(seen), swiped up \(swipes) time(s))"
+            )
+        }
+        return found
     }
 
     /// Stop cook, confirmed, on the open cook's screen: it shows Completed.
@@ -498,15 +511,11 @@ final class Proof {
             }
             try Live.waitFor(open, "Open cook on the device screen, to stop the cook this run left active")
             open.tap()
-            try revealStatus(of: "the cook screen this run left active")
         }
         // A stop that landed after its step gave up shows Completed: nothing
         // is left to stop.
-        let found = try Live.firstOf("the left cook's status", bound: LiveBound.app, [
-            ("active", { self.status.exists && self.status.label == "Status, Active" }),
-            ("completed", { self.status.exists && self.status.label == "Status, Completed" }),
-        ])
-        if found == "completed" {
+        let found = try waitStatus("the left cook's status", ["Status, Active", "Status, Completed"])
+        if found == "Status, Completed" {
             cookActive = false
             log("The cook this run started is already stopped")
             return

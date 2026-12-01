@@ -143,6 +143,30 @@ enum LiveScroll {
         }
         return swipes
     }
+
+    /// `LivePoll.find` that keeps scrolling while it waits: after each look
+    /// that found nothing before the deadline, `clearing` runs, then, while
+    /// `scroll` holds, `swipe`, at most `limit` times in the whole wait.
+    /// Swiping once before the wait is not enough: the status can show on a
+    /// cook screen just opened, while its chart still reads "Loading…", and
+    /// leave the hierarchy when the chart or the live panel's log grows above
+    /// it. Returns what `look` found, or nil, and how many swipes it made.
+    static func find<T>(
+        by deadline: Date, limit: Int, every: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        clearing: () throws -> Void, scroll: () -> Bool, swipe: () -> Void,
+        look: () throws -> T?
+    ) rethrows -> (found: T?, swipes: Int) {
+        var swipes = 0
+        let found = try LivePoll.find(by: deadline, every: every, now: now, sleep: sleep, clearing: {
+            try clearing()
+            if swipes < limit && scroll() {
+                swipe()
+                swipes += 1
+            }
+        }, look: look)
+        return (found, swipes)
+    }
 }
 
 @MainActor

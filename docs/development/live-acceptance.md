@@ -1337,12 +1337,16 @@ plan ever runs it).
    4. **start a cook** from the device's screen, named `acceptance ios <run
 id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
       running is stopped first, from its own screen: that screen can show its
-      live panel and a long chart above `Status`, so the proof swipes up to
-      the status and to **Stop cook**, since the list builds no row before it
-      scrolls into view, #469); its screen opens, `Status, Active`. The
-      notification permission prompt can come up before that screen shows,
-      and hides it from the step's checks, which no interruption monitor sees
-      (XCTest calls one only before a tap). So in both of the step's waits
+      live panel and a long chart above `Status`, and the list builds no row
+      before it scrolls into view, so while it waits for `Status, Active` the
+      proof swipes up whenever the live panel shows and the status does not,
+      at most 5 times, printing `Swiped up <n> time(s) to the cook's status`,
+      then swipes up to **Stop cook**, #469); its screen opens,
+      `Status, Active`. The notification permission prompt can come up
+      before that screen shows (or the leftover cook's, the first running
+      cook the app shows), and hides it from the step's checks, which no
+      interruption monitor sees (XCTest calls one only before a tap). So in
+      the wait on the leftover cook's screen and in both of the step's waits
       from the tap on **Start** (for the cook screen or a refusal, then for
       `Status, Active`), each look that finds nothing checks for a system
       alert over the app and answers it with **Allow**, printing `A system
