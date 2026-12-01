@@ -134,7 +134,9 @@ function gh(args) {
 function comment(opts) {
   if (!/^[1-9]\d*$/.test(opts.pr)) usage(`--pr must be a pull request number, got ${opts.pr}`);
   const body = path.join(opts.out, 'comment.md');
-  const { nothingToMutate, failed } = JSON.parse(readFileSync(path.join(opts.out, 'summary.json'), 'utf8'));
+  const { nothingToMutate, failed } = JSON.parse(
+    readFileSync(path.join(opts.out, 'summary.json'), 'utf8')
+  );
   // --slurp: one JSON array of pages, so the marked comment is found on any page.
   const pages = JSON.parse(
     gh(['api', '--paginate', '--slurp', `repos/${opts.repo}/issues/${opts.pr}/comments`])

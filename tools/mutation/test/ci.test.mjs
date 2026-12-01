@@ -253,12 +253,7 @@ test('comment after a failed run replaces our earlier findings but never adds a 
       FAKE_COMMENTS: JSON.stringify([[OURS]]),
     });
     assert.equal(some.status, 0, some.stderr);
-    assert.deepEqual(calls()[2].slice(0, 4), [
-      'api',
-      '-X',
-      'PATCH',
-      'repos/o/r/issues/comments/7',
-    ]);
+    assert.deepEqual(calls()[2].slice(0, 4), ['api', '-X', 'PATCH', 'repos/o/r/issues/comments/7']);
   }));
 
 test('comment fails when gh fails', () =>

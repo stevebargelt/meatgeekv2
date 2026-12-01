@@ -82,7 +82,7 @@ describe('#413: the mutation workflow', () => {
   it('comments only on pull requests from this repository, after the mutate job', () => {
     const job = wf.jobs['comment'];
     expect(job.if).toBe(
-      "!cancelled() && github.event.pull_request.head.repo.full_name == github.repository && " +
+      '!cancelled() && github.event.pull_request.head.repo.full_name == github.repository && ' +
         "(needs.pull-request.result == 'success' || needs.pull-request.result == 'failure')"
     );
     expect(job.needs).toBe('pull-request');
