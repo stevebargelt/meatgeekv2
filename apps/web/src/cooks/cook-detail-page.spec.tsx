@@ -16,7 +16,7 @@ import {
   trackGets,
   type RecordedRequest,
 } from '../test/fakes';
-import { createTestClient, renderPages } from '../test/render';
+import { afterAnswer, createTestClient, renderPages } from '../test/render';
 import { formatDateTime } from './time';
 
 const COOK = makeCook({
@@ -393,7 +393,7 @@ describe('cook detail: an answer for a cook the user has left', () => {
     endTime: STOPPED_AT,
   });
 
-  /** A link the test clicks to open another cook in the same page, as a URL change does. */
+  /** A button the test clicks to open another cook in the same page, as a URL change does. */
   function OpenCook({ id }: { id: string }) {
     const navigate = useNavigate();
     return (
@@ -425,16 +425,10 @@ describe('cook detail: an answer for a cook the user has left', () => {
       const cook = /^\/cooks\/([^/]+)$/.exec(path);
       if (req.method === 'GET' && cook) return answer(cook[1]);
       if (req.method === 'GET' && path.endsWith('/chart')) {
+        // The page's chart (src/cooks/cook-chart.spec.tsx tests it): not drawn here.
         return jsonResponse(404, { error: 'NOT_FOUND', message: 'Cook not found' });
       }
       return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
-    });
-  }
-
-  /** Waits, inside act, until the page has handled `answer` (its continuation was queued first). */
-  async function afterAnswer(answer: Promise<unknown> | undefined) {
-    await act(async () => {
-      await answer?.catch(() => undefined);
     });
   }
 

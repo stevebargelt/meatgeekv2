@@ -450,6 +450,8 @@ describe('live cook panel', () => {
   it("a backfill that answers after the panel moved to another cook's device is not shown", async () => {
     const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
     const late = deferred<Response>();
+    // GET /temperatures/current/{deviceId} (BRISKET_BOX's answers late, OFFSET
+    // has no reading yet), GET /devices/{deviceId} and POST /negotiate.
     const api = installFetch(req => {
       const path = apiPath(req);
       if (path === `/temperatures/current/${BRISKET_BOX.id}`) return late.promise;
@@ -498,12 +500,14 @@ describe('live cook panel', () => {
   });
 
   it('after unmount, messages from the fake hub reach neither the panel nor its callbacks', async () => {
+    fakeTimers();
     const api = fakeServer({ cook: COOK, device: device() });
     const hubs = createFakeHubs();
     const onReading = jest.fn();
     const onCookStopped = jest.fn();
+    const { client, gets } = trackGets(createTestClient());
     const view = render(
-      <ApiProvider client={createTestClient()}>
+      <ApiProvider client={client}>
         <HubFactoryProvider createHub={hubs.createHub}>
           <LivePanel cook={COOK} onCookStopped={onCookStopped} onReading={onReading} />
         </HubFactoryProvider>
@@ -534,7 +538,13 @@ describe('live cook panel', () => {
     expect(onReading).not.toHaveBeenCalled();
     expect(onCookStopped).not.toHaveBeenCalled();
     expect(hub.stop).toHaveBeenCalledTimes(1);
-    // reconnected would backfill and close would negotiate again: neither happened.
+    // reconnected would send a backfill GET at once, and close would set a
+    // timer to negotiate again: neither happened, even after a minute.
+    expect(gets(BACKFILL)).toHaveLength(1);
+    expect(jest.getTimerCount()).toBe(0);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
     expect(api.backfills()).toBe(1);
     expect(api.negotiations()).toBe(1);
     expect(hubs.hubs).toHaveLength(1);

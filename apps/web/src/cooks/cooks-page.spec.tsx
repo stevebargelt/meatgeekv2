@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Cook } from '../api/client';
 import {
@@ -12,7 +12,7 @@ import {
   trackGets,
   type RecordedRequest,
 } from '../test/fakes';
-import { createTestClient, renderPages } from '../test/render';
+import { afterAnswer, createTestClient, renderPages } from '../test/render';
 import { formatDateTime } from './time';
 
 const ACTIVE = makeCook({ id: 'c3', name: 'Saturday brisket', startTime: '2026-11-20T14:00:00Z' });
@@ -213,22 +213,12 @@ function cooksPage(cooks: Cook[], token?: string): Response {
   });
 }
 
-/**
- * Settles nothing itself: waits, inside act, until the page has handled the
- * answer to `answer` (its continuation was queued before the test's), so the
- * assertions after it see what the late answer did, or that it did nothing.
- */
-async function afterAnswer(answer: Promise<unknown> | undefined) {
-  await act(async () => {
-    await answer?.catch(() => undefined);
-  });
-}
-
-function names() {
+/** The cook names in the list's rows, in order. */
+function listedNames() {
   return bodyRows().map(r => within(r).getAllByRole('cell')[0].textContent);
 }
 
-describe('cooks list: failures', () => {
+describe('cooks list: failures and more pages', () => {
   it('shows the problem when the first page cannot be fetched at all', async () => {
     fakeApiAnswering(() => Promise.reject(new TypeError('Failed to fetch')));
     renderPages('/cooks');
@@ -250,7 +240,7 @@ describe('cooks list: failures', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
     expect((await screen.findByRole('alert')).textContent).toContain(text);
-    expect(names()).toEqual(['Saturday brisket']);
+    expect(listedNames()).toEqual(['Saturday brisket']);
     expect(screen.getByRole('button', { name: 'Load more' })).toHaveProperty('disabled', false);
   });
 
@@ -265,11 +255,11 @@ describe('cooks list: failures', () => {
     renderPages('/cooks');
 
     await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
-    await waitFor(() => expect(names()).toEqual(['Saturday brisket', 'Pork butt']));
+    await waitFor(() => expect(listedNames()).toEqual(['Saturday brisket', 'Pork butt']));
     const more = screen.getByRole('button', { name: 'Load more' });
     expect(more).toHaveProperty('disabled', false);
     await userEvent.click(more);
-    await waitFor(() => expect(names()).toEqual(['Saturday brisket', 'Pork butt', 'Old cook']));
+    await waitFor(() => expect(listedNames()).toEqual(['Saturday brisket', 'Pork butt', 'Old cook']));
   });
 });
 
@@ -284,11 +274,11 @@ describe('cooks list: an answer for a filter the user has left', () => {
     expect(screen.getByText('Loading cooks…')).toBeTruthy();
 
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
-    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+    await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     late.resolve(cooksPage([ACTIVE], 'tok-old'));
     await afterAnswer(gets('/cooks')[0]);
-    expect(names()).toEqual(['Pork butt']);
+    expect(listedNames()).toEqual(['Pork butt']);
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
@@ -301,12 +291,12 @@ describe('cooks list: an answer for a filter the user has left', () => {
     renderPages('/cooks', { client });
 
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
-    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+    await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     late.reject(new TypeError('Failed to fetch'));
     await afterAnswer(gets('/cooks')[0]);
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(names()).toEqual(['Pork butt']);
+    expect(listedNames()).toEqual(['Pork butt']);
   });
 
   it('a "Load more" page that lands after the filter changed is not appended to the new list', async () => {
@@ -321,11 +311,11 @@ describe('cooks list: an answer for a filter the user has left', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
     expect(screen.getByRole('button', { name: 'Loading…' })).toBeTruthy();
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
-    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+    await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     more.resolve(cooksPage([UNKNOWN_DEVICE], 'tok-2'));
     await afterAnswer(gets('/cooks')[1]);
-    expect(names()).toEqual(['Pork butt']);
+    expect(listedNames()).toEqual(['Pork butt']);
     expect(screen.queryByRole('button', { name: /Load more|Loading…/ })).toBeNull();
   });
 
@@ -340,11 +330,11 @@ describe('cooks list: an answer for a filter the user has left', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
-    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+    await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     more.reject(new TypeError('Failed to fetch'));
     await afterAnswer(gets('/cooks')[1]);
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(names()).toEqual(['Pork butt']);
+    expect(listedNames()).toEqual(['Pork butt']);
   });
 });
