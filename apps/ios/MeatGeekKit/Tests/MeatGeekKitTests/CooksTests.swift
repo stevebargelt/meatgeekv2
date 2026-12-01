@@ -659,7 +659,8 @@ struct StartCookModelTests {
     func neverAnswers() async {
         let bodies = Recorder<Components.Schemas.StartCookRequest>()
         let hang = Hang()
-        var api = Self.api(bodies: bodies) { _ in .undocumented(statusCode: 418, .init()) }
+        defer { hang.release() }
+        var api = F.api { _ in F.page([F.cook("old")]) }
         api.startCookHandler = { input in
             if case .json(let body) = input.body { bodies.record(body) }
             await hang.forever()
@@ -684,15 +685,44 @@ struct StartCookModelTests {
         #expect(bodies.all.map(\.id) == [Self.id, Self.id])
         #expect(bodies.all[0] == bodies.all[1])
         #expect(StartCookModel.attemptTimeout * StartCookModel.attempts == .seconds(20))
-        hang.release()
+    }
+
+    @Test("cancelling a start that hangs ends it at once: no resend, nothing shown")
+    func cancelledWhileHanging() async {
+        let bodies = Recorder<Components.Schemas.StartCookRequest>()
+        let hang = Hang()
+        defer { hang.release() }
+        var api = F.api { _ in F.page([F.cook("old")]) }
+        api.startCookHandler = { input in
+            if case .json(let body) = input.body { bodies.record(body) }
+            await hang.forever()
+            return .internalServerError(.init(body: .json(F.error(.internalServerError, "late"))))
+        }
+        let clock = VirtualClock()
+        let (_, form, submit) = await Self.hangingForm(api, clock: clock)
+
+        await until("the first attempt's deadline") {
+            hang.waiting == 1 && clock.pending == [StartCookModel.attemptTimeout]
+        }
+        submit.cancel()
+
+        // The clock never moves: only the cancellation can end the start.
+        await until("the cancelled start ends") { !form.sending }
+        guard !form.sending else { return }
+        #expect(await submit.value == nil)
+        #expect(!form.sending)
+        #expect(form.outcome == nil)
+        #expect(bodies.all.count == 1)
+        #expect(clock.pending.isEmpty)
     }
 
     @Test("a resend that answers starts the cook; the given-up attempt's late answer is ignored")
     func resendAnswers() async throws {
         let bodies = Recorder<Components.Schemas.StartCookRequest>()
         let hang = Hang()
+        defer { hang.release() }
         let calls = Box(0)
-        var api = Self.api(bodies: bodies) { _ in .undocumented(statusCode: 418, .init()) }
+        var api = F.api { _ in F.page([F.cook("old")]) }
         api.startCookHandler = { input in
             guard case .json(let body) = input.body else { return .undocumented(statusCode: 415, .init()) }
             bodies.record(body)
@@ -722,6 +752,7 @@ struct StartCookModelTests {
     @Test("a token that never comes (MSAL's silent token): nothing is sent, and Start ends in a problem")
     func tokenNeverAnswers() async {
         let hang = Hang()
+        defer { hang.release() }
         let transport = FakeTransport(response: .init(status: .created, body: nil))
         let client = APIClientFactory.makeClient(
             baseURL: URL(string: "https://api.example/api")!,
@@ -749,7 +780,6 @@ struct StartCookModelTests {
         #expect(await submit.value == nil)
         #expect(form.outcome == .problem(APIProblem(message: StartCookModel.noAnswerMessage)))
         #expect(await transport.requests.isEmpty)
-        hang.release()
     }
 }
 

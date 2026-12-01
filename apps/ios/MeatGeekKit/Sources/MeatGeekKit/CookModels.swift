@@ -104,6 +104,9 @@ public final class StartCookModel {
                 }
             } catch is DeadlinePassed {
                 continue
+            } catch is CancellationError {
+                // Whoever ran Start went away: no resend, nothing to show.
+                return nil
             } catch SessionError.sessionEnded {
                 return nil
             } catch {
