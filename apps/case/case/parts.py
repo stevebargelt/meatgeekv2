@@ -118,3 +118,8 @@ M3_INSERT_LENGTH = 4.0  # the heat-set inserts #534 names: M3 x 4 mm long
 
 # --- Stick-on silicone feet, #534 ---------------------------------------------------------------
 FOOT_DIAMETER = 10.0
+
+# --- The display plate's screws ---------------------------------------------------------------------
+# M3 x 6 mm socket head (ISO 4762) from inside through the 3 mm plate into the lid's 4 mm inserts, and
+# M2.5 countersunk (ISO 10642) through the plate's posts and the display board, with a nut behind it.
+PLATE_SCREW_LENGTH = 6.0

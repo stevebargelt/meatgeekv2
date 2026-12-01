@@ -27,9 +27,33 @@ MICRO_SD_POCKET_MARGIN = 2.0  # each side of the card along the edge, for the ca
 
 # The base (#537).
 # Room inside the front wall, in front of the boards: the display face leans back over it, and the
-# display's lower edge and its cable need the space. The lid (#538) sizes it for the largest profile;
-# until then it is this guess, with the two front lid screws standing in it.
+# display's lower edge needs the space; the two front lid screws stand in it. The lid's tests check
+# the largest profile (the 20x4 LCD) clears the stack with this room.
 FRONT_ROOM = 20.0
+
+# The lid (#538).
+DISPLAY_TILT_DEGREES = 40.0  # the display face leans back this far from vertical
+TOP = 2.4  # the lid's top
+# The face is thick enough to hold the plate's heat-set inserts in front of the plate: the plate
+# seats in a rebate in its inside, and the skin in front of the rebate takes a 4 mm insert with
+# plastic to spare in front of it.
+FACE_SKIN = 6.0
+PLATE_THICKNESS = 3.0
+INSERT_HOLE_DIAMETER = 4.0  # an M3 x 4 mm heat-set insert's usual hole (its knurl is about 4.6)
+INSERT_HOLE_DEPTH = 5.5  # past the insert, and past the tip of the lid screw (5 mm into the lid)
+LID_BOSS_HEIGHT = 8.0  # the bosses round the lid screws' inserts, above the split
+# The plate: as wide as the widest display board, and taller by this much above and below it, where
+# its four M3 screws go, each this far in from the plate's edges.
+PLATE_SCREW_BAND = 7.0
+PLATE_SCREW_INSET = 3.5
+PLATE_REBATE_FROM_SPLIT = 10.0  # up the face from the split: clear of the front lid screws' inserts
+PLATE_REBATE_TOP_MARGIN = 4.0  # face above the rebate, below the top
+OPENING_MARGIN = 1.0  # the lid's opening round the largest plate window, each side
+# The posts on the plate's back that hold the display board off the bezel: 5 mm stays inside the
+# board's edge round a hole 2.5 mm in.
+DISPLAY_POST_DIAMETER = 5.0
+CABLE_ROOM = 2.0  # past the display cable's plug, for the cable to turn down toward the HAT
+CABLE_DIAMETER = 2.0  # a 4-wire Dupont cable, taken as a round bundle for the path test
 # The lid screws' columns: a counterbore from below for the head, and this much plastic left on top
 # for the screw to pull on. An M3 x 8 mm screw then reaches 5 mm into the lid: past its 4 mm insert.
 LID_SCREW_WEB = 3.0

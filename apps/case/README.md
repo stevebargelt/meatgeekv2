@@ -5,20 +5,23 @@ is issue #534. The case reads the jack, button and mounting-hole positions from 
 board file, so a board change moves the openings with it, and its tests fail when an opening misses
 its part.
 
-So far it has the base, the two test-fit pieces cut from it, and the button cap:
+It has the base, the two test-fit pieces cut from it, the button cap, the lid and a front plate for
+each display profile:
 
 - The **base** (#537): a tray up to the split height (the jacks' axis, 19.6 mm above the Pi 4),
-  108 × 83 × 27.5 mm. The Pi 4 and HAT drop straight in and screw down from underneath: four bosses
+  124 × 83 × 27.5 mm, lugs included. The Pi 4 and HAT drop straight in and screw down from underneath: four bosses
   under H1–H4 with countersunk M2.5 holes, tall enough that the Pi 4's underside parts (an estimated
   3.0 mm) clear the floor by 1 mm. Its walls:
   - **back:** the jack noses sit in U-shaped half-holes, the USB-C opening takes a cable's moulded
     plug, and the micro-HDMI ports and the audio jack sit in pockets on the inside, with no hole
     through;
   - **left:** the button cap's hole on SW1's axis, and an inside pocket that clears the microSD card;
-  - **right:** closed, 3.3 mm past the Pi 4's edge: its USB-A and Ethernet stack (16.0 mm tall,
-    3.0 mm past the edge) plus the 0.3 mm clearance;
-  - **front:** 20 mm in front of the boards, room for the display's lower edge and its cable under
-    the lid's sloped face. The lid (#538) sizes it for the largest display; 20 mm is a guess until then.
+  - **right:** closed. It clears the Pi 4's USB-A and Ethernet stack (16.0 mm tall, 3.0 mm past the
+    edge) by the 0.3 mm clearance, and stands further out, 19 mm past the Pi 4's edge, because the
+    lid's walls stand on the base's and the widest display (the 20×4 LCD, with its cable's plug past
+    its board) has to fit between them;
+  - **front:** 20 mm in front of the boards, room for the display's lower edge under the lid's sloped
+    face. The lid's tests check the 20×4 LCD clears the stack with it.
 
   Four counterbored holes take M3 × 8 mm screws from underneath into the lid's heat-set inserts:
   two in columns in the front corners, and two in lugs on the outside of the side walls at the back,
@@ -30,7 +33,7 @@ So far it has the base, the two test-fit pieces cut from it, and the button cap:
   the back, across its whole width: the back wall, the bosses and countersunk M2.5 holes for H3 and
   H4, the ends of the side walls and the two back lid-screw lugs. The Pi 4 and HAT stack screws onto
   it the way it will onto the base, and one look shows whether the five jacks and the USB-C port line
-  up. It is 108 × 15 × 27.5 mm, a short print.
+  up. It is 124 × 15 × 27.5 mm, a short print.
 - The **button-wall test piece** (#536): a section of the base, its left end, from 7.5 mm in front
   of H1 to the back, and in past the first jack's hole to just short of the second's: the left wall with the button hole and
   the microSD pocket, the bosses and countersunk M2.5 holes for H1 and H3, the corner of the back
@@ -47,6 +50,35 @@ will be; the tests check each piece is exactly the base within its bounds.
   0.5 mm clear of the plunger's tip. A 1 mm press drives the plunger 0.5 mm: past the PTS645's
   worst-case travel of 0.45 mm (0.25 +0.2/−0.1 mm), and still short of the switch body. It prints
   flange down.
+- The **lid** (#538): it closes onto the base at the split, 124 × 83 × 68 mm, the base's outline
+  exactly. It carries the upper halves of the five jack holes, which make full circles with the
+  base's, and four bosses with M3 heat-set inserts over the base's lid screws: two in the front
+  corners, merged with the face, and two on the back lugs. Its front face leans back 40° from vertical
+  (`DISPLAY_TILT_DEGREES` in `case/design.py`). The face is 9 mm thick: a rebate in its inside takes
+  the front plate, and the 6 mm skin in front of the rebate has the display opening and four M3
+  heat-set inserts that hold the plate. The top is flat and has no openings.
+- A **front plate** for each display profile (`case/displays.py`): it seats in the lid's rebate from
+  inside and is held by four M3 × 6 mm screws. Its window is the display's viewing area, so it shows
+  the whole active area. The display hangs on four posts on its back, held by M2.5 countersunk screws
+  through the plate's front and nuts behind the display's board; the display's bezel lies against the
+  plate's back. Every plate has the same outline, so any plate fits the same lid.
+
+## Display profiles
+
+Each display is one entry in `case/displays.py`: its board outline and corner radius, its active
+and viewing areas and where they sit, its bezel, its mounting holes, its depth behind the board
+(its backpack or connector), where its cable's plug is and which HAT header the cable goes to. The
+lid's opening, rebate and room inside are sized for the largest profile, and the build writes a plate
+for every one, `plate-<name>`. Adding a display means adding a profile; the tests run for every
+profile.
+
+| Profile | Board | Holes | Viewing / active area | Depth behind the board | Cable to | Confirmed |
+|---|---|---|---|---|---|---|
+| `lcd-2004`: TC2004A-01 with a PCF8574 backpack | 98.0 × 60.0 | 4× Ø3.0, 93.0 × 55.0 apart | 76.0 × 26.0 / 70.4 × 20.8, centred | 2.0 of rear parts; 12.0 at the backpack | J8, straight 4-wire | Yes (#534's numbers) |
+
+For each profile the tests check that the plate's window shows its whole active area, that its
+mounting holes line up with the plate's, that the module and its cable's plug overlap neither the
+stack, the base nor the lid, and that a straight path from the plug to its header (J8 or J9) is clear.
 
 Like `apps/hat`, this is not an Nx project.
 
@@ -69,6 +101,8 @@ print orientation:
 - `back-wall-test-piece.stl`, `back-wall-test-piece.3mf`
 - `button-wall-test-piece.stl`, `button-wall-test-piece.3mf`
 - `button-cap.stl`, `button-cap.3mf`
+- `lid.stl`, `lid.3mf`
+- `plate-lcd-2004.stl`, `plate-lcd-2004.3mf`: one plate per display profile
 
 `build/` is git-ignored: print files are never committed.
 
@@ -97,7 +131,7 @@ For every part, on a Prusa MK3S+. The tests check that each part fits its 250 ×
 | Material | Red PETG |
 | Layer height | 0.2 mm |
 | Walls | 2.4 mm: six 0.4 mm perimeters |
-| Orientation | As exported: the flat face on the bed. For the base and the test pieces, the floor down; for the button cap, its flange |
+| Orientation | As exported: the flat face on the bed. For the base and the test pieces, the floor down; for the button cap, its flange; for the lid, its top (the face then rises at 40° from vertical, inside a 45° overhang); for a plate, its front |
 | Supports | None |
 
 ## Buy list
@@ -111,11 +145,14 @@ For five **Devices**; the counts per **Device** are in brackets.
 - M2.5 × 6 mm screws, from the standoff kit, for the HAT on top (4).
 - M3 heat-set inserts, M3 × 4 mm long (8: four for the lid screws, four for the display plate).
 - M3 × 8 mm socket head screws, ISO 4762 (4, for the lid).
+- M3 × 6 mm socket head screws, ISO 4762 (4, for the display plate).
+- M2.5 × 20 mm countersunk screws, ISO 10642, and M2.5 nuts (4 each, for the display): each passes
+  the plate's 3 mm, its 10.4 mm post and the display's 1.6 mm board, and leaves 5 mm for the nut.
+- A straight 10 cm 4-wire female-to-female Dupont cable (1, for the LCD on J8).
 - 10 mm stick-on silicone feet, about 2.5 mm thick (4).
 - A Pi 4 heatsink no taller than 7 mm (1, on the processor): it has to fit under the HAT.
 - Red PETG filament.
 
-The lid (#538) adds the display plate's screws and the display cable to this list.
 
 ## Assemble the base
 
@@ -132,8 +169,39 @@ The lid (#538) adds the display plate's screws and the display cable to this lis
 6. Check: each jack nose sits centred in its half-hole without touching it, a USB-C cable plugs in
    fully through its opening, and SW1 clicks when the cap is pressed.
 
-The lid goes on with the four M3 × 8 mm screws from underneath, up through the counterbores in the
-front columns and the back lugs; that's in the lid's ticket, #538.
+The lid goes on after its inserts and the display (below).
+
+## Fit the heat-set inserts
+
+The lid takes eight M3 × 4 mm inserts: four in the bosses at its split, from underneath, and four in
+the face's inside, at the corners of the rebate. Fit them before anything else goes into the lid.
+
+1. Set a soldering iron to about 220 °C (PETG softens well below its printing temperature) and fit it
+   with a heat-set tip, or a clean conical tip.
+2. Stand the lid so the hole faces straight up: upside down on its top for the four bosses at the
+   split; face down on a towel for the four in the rebate.
+3. Set an insert on its hole, knurled end down, and press it in with the iron, straight and slowly,
+   letting the heat do the work. Stop when it sits flush with the surface; don't push it past.
+4. Lift the iron straight off and, while the plastic is still soft, press the insert flush with a flat
+   piece of metal. Let it cool for a minute.
+5. Check: an M3 screw turns in by hand, straight.
+
+## Assemble the lid and the plate
+
+1. Lay the plate face down. Push four M2.5 × 20 mm countersunk screws through its front, into the
+   posts on its back; the heads sit flush in their countersinks.
+2. Lower the display onto the posts, bezel first, its holes over the screws, and fasten it with the
+   four M2.5 nuts behind its board. The bezel lies against the plate and the window shows the screen.
+3. Plug the Dupont cable onto the backpack's 4-pin I2C header.
+4. Set the plate into the rebate in the lid's face from inside, window toward the opening, and drive
+   the four M3 × 6 mm screws through its corners into the face's inserts.
+5. Plug the cable's other end onto J8, GND to GND through to SCL to SCL: a straight cable, each wire
+   to the pin of the same name. Check the labels on the backpack against J8's silkscreen before power.
+6. Lower the lid onto the base, its jack half-holes over the jack noses, and drive the four
+   M3 × 8 mm screws from underneath, up through the counterbores in the base's front columns and back
+   lugs into the lid's inserts.
+7. Check: the lid sits on the base all round with no gap, each jack nose sits centred in its full
+   round hole, and the display's whole screen shows through the window.
 
 ## Check the back-wall test piece on the soldered HAT
 
@@ -195,6 +263,8 @@ is not the 0.45 mm worst case assumed.
 | `case/base.py` | The base, built in its assembled position from the back wall's and the left wall's features, and the two test pieces as sections of it |
 | `case/backwall.py` | The back wall: where it sits, its jack half-holes, USB-C opening and pockets, and the bosses |
 | `case/buttonwall.py` | The left wall's button hole and microSD pocket, and the button cap, in their assembled positions |
+| `case/lid.py` | The lid, each display's front plate, and the display module as solids, in their assembled positions; the face's own frame (u along x, v up the slope, n out of the face) |
+| `case/displays.py` | The display profiles: each display module as one data entry, with its source and whether it's confirmed |
 | `case/stack.py` | The **Device**'s stack as boxes, for collision tests: the Pi 4 and its ports, the standoffs, the HAT and its jacks, headers and SW1, a 7 mm heatsink and a Dupont plug on J8. Grown by the clearance, it overlaps no case part |
 | `case/build.py` | Lays each part on the bed and writes its STL and 3MF |
 | `case/stl.py` | Reads an STL and finds its open edges, for the watertight test |
@@ -233,5 +303,10 @@ The official Pi 4 drawing doesn't give these; the test piece is where they get c
 - the sizes of the Pi 4's port bodies (the USB-A and Ethernet block, the back-edge receptacles), which
   the stack model boxes;
 - the processor lid's height above the Pi 4 (2.0 mm), which the stack model's heatsink sits on;
+- the LCD's bezel height (10.4 mm: the module's 14.0 mm less its 1.6 mm board and an estimated 2.0 mm
+  of rear parts), and where its viewing and active areas sit (centred on the board), which place the
+  plate's window and posts;
+- the PCF8574 backpack's size and place (41.5 × 19.3 mm along the LCD's top edge) and where its
+  I2C plug sits, which the lid's room and the cable path are checked against;
 - SW1's travel: the PTS645 series' 0.25 +0.2/−0.1 mm, taken at its 0.45 mm worst case. The
   VL31-2's own drawing wasn't checked; the button-wall test piece is where a press shows it.

@@ -21,11 +21,15 @@ from case import parts as p  # noqa: E402
 from case.backwall import covered_ports, layout  # noqa: E402
 from case.base import back_wall_test_piece  # noqa: E402
 from case.board import read_board  # noqa: E402
-from case.build import PARTS, TURN_ABOUT_Y, export, on_the_bed  # noqa: E402
+from case.build import PARTS, TURN_ABOUT_X, TURN_ABOUT_Y, export, on_the_bed  # noqa: E402
 from case.stl import open_edges, triangles  # noqa: E402
 
 EPS = 0.02  # probes stand this far inside the limit they test
 VOL = 1e-6  # mm^3: a probe "meets no material" below this
+# The share of a part's footprint its face on the bed covers, where it is less than half. The lid prints
+# on its flat top, which is a fifth of its footprint: the sloped face rises from it at 40 degrees from
+# vertical, inside the 45 degree overhang (test_lid.py checks the top's share stays at that).
+BED_SHARE = {"lid": 0.2}
 
 
 def box(x0, y0, z0, x1, y1, z1) -> cq.Shape:
@@ -185,7 +189,7 @@ class PrintTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for name, build in PARTS.items():
                 with self.subTest(part=name):
-                    part = on_the_bed(build(), TURN_ABOUT_Y.get(name, 0.0)).val()
+                    part = on_the_bed(build(), TURN_ABOUT_Y.get(name, 0.0), TURN_ABOUT_X.get(name, 0.0)).val()
                     bb = part.BoundingBox()
                     for size, bed in zip((bb.xlen, bb.ylen, bb.zlen), d.PRINT_BED, strict=True):
                         self.assertLessEqual(size, bed)
@@ -193,7 +197,9 @@ class PrintTest(unittest.TestCase):
                     # A flat face on the bed: a downward plane at z = 0 covering most of the footprint.
                     down = [f for f in part.Faces() if f.geomType() == "PLANE"
                             and f.normalAt().z < -0.999 and abs(f.Center().z) < 1e-6]
-                    self.assertGreater(sum(f.Area() for f in down), 0.5 * bb.xlen * bb.ylen, "no flat face on the bed")
+                    share = BED_SHARE.get(name, 0.5)
+                    self.assertGreater(sum(f.Area() for f in down), share * bb.xlen * bb.ylen,
+                                       "no flat face on the bed")
 
                     stl, threemf = export(name, build(), Path(tmp))
                     tris = triangles(stl)
