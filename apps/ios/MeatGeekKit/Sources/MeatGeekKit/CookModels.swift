@@ -296,6 +296,8 @@ public final class CookDetailModel {
     public private(set) var stopState: StopState = .idle
     /// The Milestones whose Acknowledge is under way.
     public private(set) var acknowledging: Set<String> = []
+    /// The Alarms whose Acknowledge is under way (#296).
+    public private(set) var acknowledgingAlarms: Set<String> = []
     /// Why the last Acknowledge failed; nil after one that worked.
     public private(set) var acknowledgeProblem: APIProblem?
     /// The live temperatures, while the cook is active and the app has live
@@ -450,6 +452,32 @@ public final class CookDetailModel {
         acknowledging.insert(milestoneID)
         defer { acknowledging.remove(milestoneID) }
         switch await MilestoneAcknowledgement.send(session: cooks.session, cookID: cookID, milestoneID: milestoneID) {
+        case .acknowledged(let cook):
+            acknowledgeProblem = nil
+            show(cook)
+            cooks.apply(cook)
+        case .notActive(let problem):
+            acknowledgeProblem = problem
+            await reload()
+        case .failed(let problem):
+            acknowledgeProblem = problem
+        case .sessionEnded:
+            break
+        }
+    }
+
+    /// The cook's open Alarms (#296), shown at the top of the screen while it runs.
+    public func openAlarms(of cook: Cook) -> [Components.Schemas.Alarm] {
+        guard cook.status == .active else { return [] }
+        return (cook.alarms ?? []).filter { $0.clearedAt == nil }
+    }
+
+    /// Acknowledge on an open Alarm (#296), as `acknowledge(milestoneID:)`.
+    public func acknowledge(alarmID: String) async {
+        guard isActive, !acknowledgingAlarms.contains(alarmID) else { return }
+        acknowledgingAlarms.insert(alarmID)
+        defer { acknowledgingAlarms.remove(alarmID) }
+        switch await AlarmAcknowledgement.send(session: cooks.session, cookID: cookID, alarmID: alarmID) {
         case .acknowledged(let cook):
             acknowledgeProblem = nil
             show(cook)
@@ -675,5 +703,63 @@ public enum MilestoneAcknowledgement {
         case .undocumented(let status, _):
             return .failed(APIProblem(status: status, body: nil))
         }
+    }
+}
+
+/// Acknowledging an open Alarm (#296), from the cook screen or the
+/// Notification's Acknowledge action:
+/// `POST /cooks/{cookId}/alarms/{alarmId}/acknowledge`. Stops the
+/// Notification repeating; the Alarm stays open until it clears.
+public enum AlarmAcknowledgement {
+    public nonisolated static let notActiveMessage = "This cook has ended, so its Alarms are cleared."
+
+    @MainActor
+    public static func send(session: SessionModel, cookID: String, alarmID: String) async -> MilestoneAcknowledgement.Outcome {
+        let output: Operations.AcknowledgeAlarm.Output
+        do {
+            output = try await session.perform { api in
+                try await api.acknowledgeAlarm(path: .init(cookId: cookID, alarmId: alarmID))
+            }
+        } catch SessionError.sessionEnded, SessionError.notSignedIn {
+            return .sessionEnded
+        } catch {
+            return .failed(APIProblem(error: error))
+        }
+        switch output {
+        case .ok(let ok):
+            guard let cook = try? ok.body.json else {
+                return .failed(APIProblem(message: "The Alarm was acknowledged, but the answer could not be read."))
+            }
+            return .acknowledged(cook)
+        case .unauthorized:
+            session.endSession()
+            return .sessionEnded
+        case .conflict(let response):
+            let body = try? response.body.json
+            return .notActive(APIProblem(status: 409, code: body?.error.rawValue, message: notActiveMessage, requestID: body?.requestId))
+        case .badRequest(let response):
+            return .failed(APIProblem(status: 400, body: try? response.body.json))
+        case .forbidden(let response):
+            return .failed(APIProblem(status: 403, body: try? response.body.json))
+        case .notFound(let response):
+            return .failed(APIProblem(status: 404, body: try? response.body.json))
+        case .internalServerError(let response):
+            return .failed(APIProblem(status: 500, body: try? response.body.json))
+        case .undocumented(let status, _):
+            return .failed(APIProblem(status: status, body: nil))
+        }
+    }
+}
+
+/// An open Alarm's text on the cook screen (#296), in the device's unit.
+public enum AlarmText {
+    /// "Smoker out of Range at 300 °F (target 225 °F)".
+    public static func title(_ alarm: Components.Schemas.Alarm, cook: Cook, unit: TemperatureUnit) -> String {
+        let what: String
+        switch alarm.kind {
+        case .smokerOutOfRange: what = "Smoker out of Range"
+        }
+        let target = cook.smokerTarget.map { " (target \(LiveText.temperature($0, unit: unit)))" } ?? ""
+        return "\(what) at \(LiveText.temperature(alarm.temperature, unit: unit))\(target)"
     }
 }

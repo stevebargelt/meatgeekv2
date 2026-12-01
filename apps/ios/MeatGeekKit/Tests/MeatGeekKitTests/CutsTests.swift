@@ -333,6 +333,115 @@ struct AcknowledgeTests {
     }
 }
 
+@Suite("Acknowledge an Alarm")
+@MainActor
+struct AlarmAcknowledgeTests {
+    typealias F = CookFixtures
+
+    nonisolated static let alarmID = "smokerOutOfRange:2026-01-01T00:00:00Z"
+
+    nonisolated static let open: Cook = {
+        var cook = CookDetailModelTests.active
+        cook.smokerTarget = 225
+        cook.alarms = [.init(id: alarmID, kind: .smokerOutOfRange, raisedAt: fixedNow, temperature: 300)]
+        return cook
+    }()
+
+    nonisolated static func acknowledged(_ cook: Cook) -> Cook {
+        var cook = cook
+        cook.alarms?[0].acknowledgedAt = fixedNow
+        return cook
+    }
+
+    static func api(
+        acknowledged ids: Recorder<String> = Recorder(),
+        answer: @escaping @Sendable () -> Operations.AcknowledgeAlarm.Output = { .ok(.init(body: .json(acknowledged(open)))) }
+    ) -> StubAPI {
+        var api = CookDetailModelTests.api(get: { _ in .ok(.init(body: .json(open))) })
+        api.acknowledgeAlarmHandler = { input in
+            ids.record("\(input.path.cookId)/\(input.path.alarmId)")
+            return answer()
+        }
+        return api
+    }
+
+    @Test("the cook screen shows an open Alarm in the device's unit, and Acknowledge shows the answer; a cleared one is not shown")
+    func fromScreen() async throws {
+        let ids = Recorder<String>()
+        let (_, _, cooks, model) = await CookDetailModelTests.detail(Self.api(acknowledged: ids))
+        let cook = try #require(model.cook)
+        let alarm = try #require(model.openAlarms(of: cook).first)
+        #expect(AlarmText.title(alarm, cook: cook, unit: .fahrenheit) == "Smoker out of Range at 300 °F (target 225 °F)")
+
+        await model.acknowledge(alarmID: alarm.id)
+
+        #expect(ids.all == ["c1/\(Self.alarmID)"])
+        #expect(model.cook == Self.acknowledged(Self.open))
+        #expect(model.acknowledgeProblem == nil)
+        #expect(model.acknowledgingAlarms.isEmpty)
+        #expect(cooks.cooks.first { $0.id == "c1" } == Self.acknowledged(Self.open))
+
+        var cleared = Self.open
+        cleared.alarms?[0].clearedAt = fixedNow
+        #expect(model.openAlarms(of: cleared).isEmpty)
+    }
+
+    @Test("409: says the cook has ended")
+    func refused() async {
+        let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(answer: {
+            .conflict(.init(body: .json(F.error(.cookNotActive, "not running", "req-409"))))
+        }))
+        await model.acknowledge(alarmID: Self.alarmID)
+        #expect(model.acknowledgeProblem == APIProblem(
+            status: 409, code: "COOK_NOT_ACTIVE", message: AlarmAcknowledgement.notActiveMessage, requestID: "req-409"
+        ))
+    }
+
+    @Test("an Alarm Notification's payload names its cook and Alarm; any other has none")
+    func payload() {
+        #expect(AlertPayload.alarm(in: ["cookId": "c1", "alarmId": "a1"]) == AlarmAlert(cookID: "c1", alarmID: "a1"))
+        #expect(AlertPayload.alarm(in: ["cookId": "c1", "milestoneId": "m1"]) == nil)
+        #expect(AlertPayload.alarm(in: ["cookId": "c1", "alarmId": ""]) == nil)
+        #expect(AlertPayload.alarmCategory == "ALARM_RAISED")
+    }
+
+    @Test("a Notification's Acknowledge action acknowledges the Alarm at the API, and the lists show the answered cook")
+    func fromNotification() async throws {
+        let ids = Recorder<String>()
+        let port = FakeNotifications(.granted)
+        let (session, _, notifications) = await NotificationFixtures.model(Self.api(acknowledged: ids), port: port)
+        let devices = DevicesModel(session: session, now: { fixedNow })
+        let cooks = CooksModel(devices: devices, now: { fixedNow }, notifications: notifications)
+        await cooks.start()
+
+        await port.chooseAlarmAcknowledge(AlarmAlert(cookID: "c1", alarmID: Self.alarmID))
+
+        #expect(ids.all == ["c1/\(Self.alarmID)"])
+        #expect(notifications.lastAlarmAcknowledgement == .acknowledged(Self.acknowledged(Self.open)))
+        #expect(cooks.cooks.first { $0.id == "c1" } == Self.acknowledged(Self.open))
+        #expect(port.alarmAcknowledgeFailures.isEmpty)
+    }
+
+    @Test("a Notification's Acknowledge that is refused, or has no session, tells the User why")
+    func fromNotificationRefused() async {
+        let port = FakeNotifications(.granted)
+        let (_, _, refused) = await NotificationFixtures.model(
+            Self.api(answer: { .conflict(.init(body: .json(F.error(.cookNotActive, "ended", "req-409")))) }),
+            port: port
+        )
+        let alert = AlarmAlert(cookID: "c1", alarmID: Self.alarmID)
+        await port.chooseAlarmAcknowledge(alert)
+        #expect(port.alarmAcknowledgeFailures.map(\.message) == [AlarmAcknowledgement.notActiveMessage])
+        #expect(refused.lastAlarmAcknowledgement != nil)
+
+        let signedOut = FakeNotifications(.granted)
+        let (_, _, noSession) = await NotificationFixtures.model(Self.api(), port: signedOut, signedIn: false)
+        await signedOut.chooseAlarmAcknowledge(alert)
+        #expect(noSession.lastAlarmAcknowledgement == .sessionEnded)
+        #expect(signedOut.alarmAcknowledgeFailures.map(\.message) == [NotificationsModel.alarmAcknowledgeSignedOutMessage])
+    }
+}
+
 @Suite("UI test mode's Milestones")
 @MainActor
 struct StubMilestonesTests {

@@ -2943,6 +2943,52 @@ components:
         acknowledgedAt:
           type: string
           format: date-time
+    AlarmKind:
+      type: string
+      description: |
+        What an Alarm is about (GLOSSARY.md). `smokerOutOfRange` (#296): the
+        Smoker Probe stayed outside Smoker Target ± Smoker Range for 2 minutes
+        after Smoker Ready.
+      enum:
+        - smokerOutOfRange
+    Alarm:
+      type: object
+      description: |
+        A condition on an Active Cook that needs the Owner (GLOSSARY.md, #296).
+        Open until `clearedAt`; its Notification repeats every 2 minutes until it
+        is acknowledged or cleared. Kept on the Cook as history. The server sets
+        every field.
+      required:
+        - id
+        - kind
+        - raisedAt
+        - temperature
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Opaque. Percent-encode it in a path.
+        kind:
+          $ref: '#/components/schemas/AlarmKind'
+        raisedAt:
+          type: string
+          format: date-time
+          description: Timestamp of the Reading that raised it (device clock).
+        temperature:
+          type: number
+          format: double
+          description: Degrees F, the Smoker Probe on that Reading.
+        acknowledgedAt:
+          type: string
+          format: date-time
+          description: When the Owner acknowledged it (server clock). Stops the repeats.
+        clearedAt:
+          type: string
+          format: date-time
+          description: |
+            When it cleared: the second Reading back inside the Smoker Range
+            (device clock), or a Smoker Target change or the Cook's stop (server
+            clock).
     Cut:
       type: object
       description: |
@@ -3161,49 +3207,7 @@ components:
             The Cook's Alarms, open and cleared, oldest first (#296). Absent when
             it has had none.
           items:
-            type: object
-            description: |
-              A condition on an Active Cook that needs the Owner (GLOSSARY.md, #296).
-              Open until `clearedAt`; its Notification repeats every 2 minutes until it
-              is acknowledged or cleared. Kept on the Cook as history. The server sets
-              every field.
-            required:
-              - id
-              - kind
-              - raisedAt
-              - temperature
-            additionalProperties: false
-            properties:
-              id:
-                type: string
-                description: Opaque. Percent-encode it in a path.
-              kind:
-                type: string
-                description: |
-                  What an Alarm is about (GLOSSARY.md). `smokerOutOfRange` (#296): the
-                  Smoker Probe stayed outside Smoker Target ± Smoker Range for 2 minutes
-                  after Smoker Ready.
-                enum:
-                  - smokerOutOfRange
-              raisedAt:
-                type: string
-                format: date-time
-                description: Timestamp of the Reading that raised it (device clock).
-              temperature:
-                type: number
-                format: double
-                description: Degrees F, the Smoker Probe on that Reading.
-              acknowledgedAt:
-                type: string
-                format: date-time
-                description: When the Owner acknowledged it (server clock). Stops the repeats.
-              clearedAt:
-                type: string
-                format: date-time
-                description: |
-                  When it cleared: the second Reading back inside the Smoker Range
-                  (device clock), or a Smoker Target change or the Cook's stop (server
-                  clock).
+            $ref: '#/components/schemas/Alarm'
         liveActivityChannelId:
           type: string
           readOnly: true

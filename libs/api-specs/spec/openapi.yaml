@@ -200,6 +200,10 @@ components:
       $ref: './components/schemas/cook.yaml#/MilestoneState'
     Milestone:
       $ref: './components/schemas/cook.yaml#/Milestone'
+    AlarmKind:
+      $ref: './components/schemas/cook.yaml#/AlarmKind'
+    Alarm:
+      $ref: './components/schemas/cook.yaml#/Alarm'
     Cut:
       $ref: './components/schemas/cook.yaml#/Cut'
     MilestoneInput:

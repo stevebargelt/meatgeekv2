@@ -48,12 +48,30 @@ public protocol NotificationsPort: AnyObject {
     /// Tells the User an alert's Acknowledge did not happen, and why. Tapping
     /// what it shows opens the alert's cook.
     func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async
+    /// The Alarm of a Notification whose Acknowledge action the User chose
+    /// (#296), as `onAcknowledgeChosen` for a Milestone.
+    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmAlert) async -> Void)
+    /// Tells the User an Alarm's Acknowledge did not happen, and why.
+    func alarmAcknowledgeFailed(_ alert: AlarmAlert, message: String) async
 }
 
 extension NotificationsPort {
     /// A port with no Acknowledge action never calls the handler.
     public func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) {}
     public func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async {}
+    public func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmAlert) async -> Void) {}
+    public func alarmAcknowledgeFailed(_ alert: AlarmAlert, message: String) async {}
+}
+
+/// An Alarm's Notification (#296): its cook and the Alarm to acknowledge.
+public struct AlarmAlert: Equatable, Sendable {
+    public let cookID: String
+    public let alarmID: String
+
+    public init(cookID: String, alarmID: String) {
+        self.cookID = cookID
+        self.alarmID = alarmID
+    }
 }
 
 /// A Milestone's alert: its cook and the Milestone to acknowledge.
@@ -81,6 +99,14 @@ public enum AlertPayload {
     /// The Acknowledge action's identifier, and its button's title.
     public static let acknowledgeAction = "ACKNOWLEDGE_MILESTONE"
     public static let acknowledgeTitle = "Acknowledge"
+    /// The payload key of an Alarm Notification's alarm id, at the top level.
+    public static let alarmIDKey = "alarmId"
+    /// An Alarm Notification's category (`ALARM_CATEGORY` in
+    /// apps/api/src/functions/cooks/alarm-rule.ts): the app registers it
+    /// with its own Acknowledge action, which stops the repeats.
+    public static let alarmCategory = "ALARM_RAISED"
+    /// The Alarm Acknowledge action's identifier.
+    public static let acknowledgeAlarmAction = "ACKNOWLEDGE_ALARM"
     /// The title of what the app shows when an alert's Acknowledge fails.
     public static let acknowledgeFailedTitle = "Not acknowledged"
 
@@ -96,6 +122,14 @@ public enum AlertPayload {
               let milestoneID = userInfo[milestoneIDKey] as? String, !milestoneID.isEmpty
         else { return nil }
         return MilestoneAlert(cookID: cookID, milestoneID: milestoneID)
+    }
+
+    /// The cook and Alarm of an Alarm Notification; nil for any other.
+    public static func alarm(in userInfo: [AnyHashable: Any]) -> AlarmAlert? {
+        guard let cookID = cookID(in: userInfo),
+              let alarmID = userInfo[alarmIDKey] as? String, !alarmID.isEmpty
+        else { return nil }
+        return AlarmAlert(cookID: cookID, alarmID: alarmID)
     }
 }
 
@@ -135,6 +169,8 @@ public final class NotificationsModel {
     public private(set) var openCookID: String?
     /// How the last Acknowledge action from an alert went; nil before one.
     public private(set) var lastAcknowledgement: MilestoneAcknowledgement.Outcome?
+    /// How the last Acknowledge action from an Alarm Notification went; nil before one.
+    public private(set) var lastAlarmAcknowledgement: MilestoneAcknowledgement.Outcome?
     /// Takes the cook an alert's Acknowledge answered with: the cooks model
     /// shows it in its lists and on the lock screen.
     @ObservationIgnored public var onAcknowledged: (@MainActor (Cook) -> Void)?
@@ -177,6 +213,7 @@ public final class NotificationsModel {
         port.onDeviceToken { [weak self] data in self?.tokenReceived(data) }
         port.onAlertTapped { [weak self] cookID in self?.openCookID = cookID }
         port.onAcknowledgeChosen { [weak self] alert in await self?.acknowledge(alert) }
+        port.onAlarmAcknowledgeChosen { [weak self] alert in await self?.acknowledge(alert) }
         session.beforeSignOut = { [weak self] in await self?.signingOut() }
     }
 
@@ -255,6 +292,31 @@ public final class NotificationsModel {
         }
         await settled()
     }
+
+    /// The Acknowledge action of an Alarm Notification (#296): acknowledges
+    /// it at the API, which stops the repeats, as `acknowledge(_:)` does a
+    /// Milestone.
+    public func acknowledge(_ alert: AlarmAlert) async {
+        enqueue { [self] in
+            await session.restoreIfNotStarted()
+            let outcome = await AlarmAcknowledgement.send(
+                session: session, cookID: alert.cookID, alarmID: alert.alarmID
+            )
+            lastAlarmAcknowledgement = outcome
+            switch outcome {
+            case .acknowledged(let cook):
+                onAcknowledged?(cook)
+            case .notActive(let problem), .failed(let problem):
+                await port.alarmAcknowledgeFailed(alert, message: problem.message)
+            case .sessionEnded:
+                await port.alarmAcknowledgeFailed(alert, message: Self.alarmAcknowledgeSignedOutMessage)
+            }
+        }
+        await settled()
+    }
+
+    /// Why an Alarm's Acknowledge failed when the session is not signed in.
+    public nonisolated static let alarmAcknowledgeSignedOutMessage = "Sign in to MeatGeek, then acknowledge the Alarm on the cook's screen."
 
     /// Why an alert's Acknowledge failed when the session is not signed in.
     public nonisolated static let acknowledgeSignedOutMessage = "Sign in to MeatGeek, then acknowledge the Milestone on the cook's screen."

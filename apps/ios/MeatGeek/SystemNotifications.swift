@@ -21,6 +21,8 @@ final class SystemNotifications: NSObject, NotificationsPort {
     /// Actions chosen before the handler was set, each with the delegate
     /// call waiting for it to be handled.
     private var pendingAcknowledges: [(MilestoneAlert, CheckedContinuation<Void, Never>)] = []
+    private var alarmAcknowledgeHandler: (@MainActor (AlarmAlert) async -> Void)?
+    private var pendingAlarmAcknowledges: [(AlarmAlert, CheckedContinuation<Void, Never>)] = []
 
     /// Becomes the notification center's delegate. Called from
     /// `application(_:didFinishLaunchingWithOptions:)`, as Apple requires
@@ -35,8 +37,16 @@ final class SystemNotifications: NSObject, NotificationsPort {
             title: AlertPayload.acknowledgeTitle,
             options: [.authenticationRequired]
         )
+        // An Alarm's Notification (#296) offers its own Acknowledge, which
+        // stops the repeats.
+        let acknowledgeAlarm = UNNotificationAction(
+            identifier: AlertPayload.acknowledgeAlarmAction,
+            title: AlertPayload.acknowledgeTitle,
+            options: [.authenticationRequired]
+        )
         center.setNotificationCategories([
-            UNNotificationCategory(identifier: AlertPayload.milestoneCategory, actions: [acknowledge], intentIdentifiers: [])
+            UNNotificationCategory(identifier: AlertPayload.milestoneCategory, actions: [acknowledge], intentIdentifiers: []),
+            UNNotificationCategory(identifier: AlertPayload.alarmCategory, actions: [acknowledgeAlarm], intentIdentifiers: []),
         ])
     }
 
@@ -93,6 +103,39 @@ final class SystemNotifications: NSObject, NotificationsPort {
                 pendingAcknowledges.append((alert, handled))
             }
         }
+    }
+
+    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmAlert) async -> Void) {
+        alarmAcknowledgeHandler = handler
+        let pending = pendingAlarmAcknowledges
+        pendingAlarmAcknowledges = []
+        for (alert, handled) in pending {
+            Task {
+                await handler(alert)
+                handled.resume()
+            }
+        }
+    }
+
+    /// As `acknowledgeChosen(_:)`, for an Alarm.
+    private func alarmAcknowledgeChosen(_ alert: AlarmAlert) async {
+        if let alarmAcknowledgeHandler {
+            await alarmAcknowledgeHandler(alert)
+        } else {
+            await withCheckedContinuation { handled in
+                pendingAlarmAcknowledges.append((alert, handled))
+            }
+        }
+    }
+
+    func alarmAcknowledgeFailed(_ alert: AlarmAlert, message: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = AlertPayload.acknowledgeFailedTitle
+        content.body = message
+        content.threadIdentifier = alert.cookID
+        content.userInfo = [AlertPayload.cookIDKey: alert.cookID]
+        let request = UNNotificationRequest(identifier: "acknowledge-failed-\(alert.alarmID)", content: content, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     /// A local notification saying why, in the alert's thread; tapping it
@@ -155,6 +198,9 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         case AlertPayload.acknowledgeAction:
             guard let alert = AlertPayload.milestone(in: userInfo) else { return }
             await self.acknowledgeChosen(alert)
+        case AlertPayload.acknowledgeAlarmAction:
+            guard let alert = AlertPayload.alarm(in: userInfo) else { return }
+            await self.alarmAcknowledgeChosen(alert)
         default:
             return
         }
