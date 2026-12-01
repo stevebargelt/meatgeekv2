@@ -13,9 +13,12 @@ import UIKit
 /// - Tokens live in MSAL's keychain cache; there is no other token store. The
 ///   cache's keychain group is the app's own bundle id, which every app may
 ///   use without a keychain-sharing entitlement (see apps/ios/README.md).
-/// - `accessToken()` is `acquireTokenSilent` (cache, then refresh token). When
-///   MSAL says the user must interact, or there is no account, it throws
-///   `TokenProviderError.signInRequired`.
+/// - `accessToken()` is `acquireTokenSilent` (cache, then refresh token),
+///   behind `SharedAccessToken` (#484): one token shared until near expiry,
+///   one call in flight at a time, a stalled call given up. When MSAL says
+///   the user must interact, or there is no account, it throws
+///   `TokenProviderError.signInRequired`. Sign-in and sign-out forget the
+///   shared token.
 ///
 /// Main-actor isolated: MSAL's application object is not thread-safe to share,
 /// and interactive sign-in presents from the key window.
@@ -23,6 +26,8 @@ import UIKit
 public final class MSALTokenProvider: TokenProvider {
     private let application: MSALPublicClientApplication
     private let scopes: [String]
+    /// #484: the cached token and the one `acquireTokenSilent` in flight.
+    private let shared: SharedAccessToken
 
     /// - Parameters:
     ///   - config: a `.ready` config (non-empty client id).
@@ -45,9 +50,16 @@ public final class MSALTokenProvider: TokenProvider {
         // The app's own keychain group: no keychain-access-groups entitlement
         // needed (MSAL's default group, com.microsoft.adalcache, needs one).
         msalConfig.cacheConfig.keychainSharingGroup = bundleIdentifier
-        application = try MSALPublicClientApplication(configuration: msalConfig)
+        let application = try MSALPublicClientApplication(configuration: msalConfig)
+        self.application = application
         // MSAL adds openid, profile and offline_access itself.
-        scopes = [config.apiScope]
+        let scopes = [config.apiScope]
+        self.scopes = scopes
+        shared = SharedAccessToken(
+            fetch: { try await Self.silentToken(application: application, scopes: scopes) },
+            now: { Date() },
+            sleep: LiveServices.realSleep
+        )
     }
 
     /// `msauth.<bundle id>://auth`, the registration's redirect URI.
@@ -71,6 +83,8 @@ public final class MSALTokenProvider: TokenProvider {
         webview.webviewType = .authenticationSession
         let parameters = MSALInteractiveTokenParameters(scopes: scopes, webviewParameters: webview)
         parameters.promptType = .selectAccount
+        // #484: the account may change; the next call asks MSAL for its token.
+        shared.clear()
         let result = try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<SignedInAccount, any Error>) in
             application.acquireToken(with: parameters) { result, error in
@@ -85,6 +99,8 @@ public final class MSALTokenProvider: TokenProvider {
     }
 
     public func signOut() async throws {
+        // #484: no token outlives the account it was issued to.
+        shared.clear()
         do {
             for account in try application.allAccounts() {
                 try application.remove(account)
@@ -94,14 +110,32 @@ public final class MSALTokenProvider: TokenProvider {
         }
     }
 
+    /// #484: through `SharedAccessToken`, so callers share one cached token
+    /// and at most one `acquireTokenSilent` is in flight.
     public func accessToken() async throws -> String {
-        guard let account = cachedAccount() else { throw TokenProviderError.signInRequired }
+        try await shared.token()
+    }
+
+    /// #484: each token step, for the live proof's connection log.
+    public var onTokenEvent: (@MainActor (TokenEvent) -> Void)? {
+        get { shared.onEvent }
+        set { shared.onEvent = newValue }
+    }
+
+    /// MSAL's `acquireTokenSilent`: from its keychain cache, or refreshed.
+    private static func silentToken(
+        application: MSALPublicClientApplication, scopes: [String]
+    ) async throws -> ExpiringToken {
+        guard let account = (try? application.allAccounts())?.first else { throw TokenProviderError.signInRequired }
         let parameters = MSALSilentTokenParameters(scopes: scopes, account: account)
         return try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<String, any Error>) in
+            (continuation: CheckedContinuation<ExpiringToken, any Error>) in
             application.acquireTokenSilent(with: parameters) { result, error in
                 if let result {
-                    continuation.resume(returning: result.accessToken)
+                    // MSAL always sets expiresOn on an access token; without
+                    // one the token is used once and not cached.
+                    let expiresOn = result.expiresOn ?? .distantPast
+                    continuation.resume(returning: ExpiringToken(value: result.accessToken, expiresOn: expiresOn))
                 } else {
                     continuation.resume(throwing: Self.map(error))
                 }

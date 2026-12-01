@@ -83,7 +83,16 @@ public final class SignalRLiveHub: LiveHub {
         let wasOpen = phase == .starting || phase == .started
         phase = .stopped
         finishStart(throwing: CancellationError())
-        if wasOpen { connection?.stop() }
+        guard wasOpen, let connection else { return }
+        // #484: never on the main thread. SignalR-Client-Swift's
+        // `HttpConnection.stop` blocks on `startDispatchGroup.wait()` until a
+        // start in flight ends, and a WebSocket that answers nothing ends only
+        // when URLSession gives up, 60 s after the start. On the main thread
+        // that froze the whole app for 41 s after the live proof's cook screen
+        // gave up an attempt, with every MSAL callback (delivered on the main
+        // queue) and every connection's retry stuck behind it.
+        let stopping = UncheckedConnection(connection)
+        DispatchQueue.global(qos: .utility).async { stopping.connection.stop() }
     }
 
     /// Registers `handler` for `target`, decoding its one argument as `type`.
@@ -163,6 +172,17 @@ public final class SignalRLiveHub: LiveHub {
         func connectionDidClose(error: (any Error)?) { hub?.didClose(error) }
         func connectionWillReconnect(error: any Error) { hub?.willReconnect() }
         func connectionDidReconnect() { hub?.didReconnect() }
+    }
+}
+
+/// Carries the hub connection to the queue that stops it. SignalR-Client-Swift
+/// guards its own state with locks and dispatch queues and calls back on the
+/// callback queue (main), so `stop()` may be called from any thread.
+private struct UncheckedConnection: @unchecked Sendable {
+    let connection: HubConnection
+
+    init(_ connection: HubConnection) {
+        self.connection = connection
     }
 }
 

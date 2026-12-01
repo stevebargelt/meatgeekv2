@@ -29,11 +29,20 @@ public final class LiveConnectionLog {
     }
 
     public func append(_ source: String, _ event: LiveConnectionEvent) {
+        append(line: "\(source): \(event)")
+    }
+
+    /// #484: an access-token step.
+    public func append(_ source: String, _ event: TokenEvent) {
+        append(line: "\(source): \(event)")
+    }
+
+    private func append(line: String) {
         let at = now()
         let start = first ?? at
         first = start
         let seconds = at.timeIntervalSince(start)
-        lines.append(String(format: "+%.1f s ", seconds) + "\(source): \(event)")
+        lines.append(String(format: "+%.1f s ", seconds) + line)
         if lines.count > Self.capacity { lines.removeFirst(lines.count - Self.capacity) }
     }
 

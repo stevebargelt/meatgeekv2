@@ -1363,7 +1363,9 @@ id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
       `MEATGEEK_LIVE_LOG=1`, so the cook screen shows its connection log
       (`LiveConnectionLog`): one timed line per negotiate, hub start, close
       and retry of the cook screen's connection and of the lock screen's
-      (`CookActivityTracker`) (#401). Whether the step passes or fails, the
+      (`CookActivityTracker`) (#401), and one line per access-token step
+      that reaches MSAL, as `token: asked MSAL`, `joined the call in flight`,
+      `MSAL answered` or `MSAL failed: <reason>` (#484). Whether the step passes or fails, the
       proof prints that log and any system alert over the app (the
       notification prompt) into the raw log. A run that gave up an attempt
       and then recovered within 90 s still shows it. A start error is
