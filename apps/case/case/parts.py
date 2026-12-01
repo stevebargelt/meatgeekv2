@@ -52,6 +52,17 @@ PI_MICRO_SD_PAST_EDGE = 2.27
 MICRO_SD_CARD_WIDTH = 11.0
 PI_MICRO_SD_CENTRE_Y_ESTIMATE = 28.0  # about the middle of the 56 mm edge
 PI_PROCESSOR_LID = ((21.75, 16.0), (36.75, 31.0))  # (x0, y0), (x1, y1)
+# The processor's metal lid stands about this far above the Pi 4's top; the heatsink sits on it.
+PI_PROCESSOR_LID_HEIGHT_ESTIMATE = 2.0
+# The right-end ports' centres along the edge, from the drawing: USB-A pairs at y 9.0 and 27.0,
+# Ethernet at y 45.75. Their bodies' widths and lengths are not in it; the stack model takes them as
+# one block (case.stack), from the estimates below.
+PI_RIGHT_PORTS_Y_ESTIMATE = (1.5, 54.0)  # 9.0 - 7.5 to 45.75 + 8.25: each body about 15 to 16.5 mm wide
+PI_RIGHT_PORTS_LENGTH_ESTIMATE = 21.5  # the Ethernet jack, the longest, from its face back over the board
+# The back-edge ports' bodies reach this far in over the board from their faces (USB-C and
+# micro-HDMI receptacles about 7.5 mm deep; the audio jack about 14 mm long).
+PI_BACK_PORT_DEPTH_ESTIMATE = 7.5
+PI_AUDIO_BODY_LENGTH_ESTIMATE = 14.0
 
 # Not in the official drawing (#534 names these two as estimates):
 PI_PCB_THICKNESS_ESTIMATE = 1.5
@@ -75,12 +86,35 @@ STANDOFF_HEIGHT = 11.0
 HAT_THICKNESS = 1.6  # the HAT's board file, (general (thickness 1.6)); tests/test_board.py checks they agree
 HAT_UNDERSIDE_Z = STANDOFF_HEIGHT  # 11.0
 HAT_TOP_Z = HAT_UNDERSIDE_Z + HAT_THICKNESS  # 12.6
-# Pin height above the HAT's top: #534's stack numbers, which name no datasheet for it. Used by no part yet.
+# Pin height above the HAT's top: #534's stack numbers, which name no datasheet for it. The stack model
+# (case.stack) stands J8 and J9 this tall.
 HEADER_PINS_ABOVE_HAT = 8.34
 JACK_AXIS_Z = HAT_TOP_Z + JACK_AXIS_ABOVE_HAT  # 19.6: the base/lid split
 PI_UNDERSIDE_Z = -PI_PCB_THICKNESS_ESTIMATE  # -1.5
 PI_UNDERSIDE_PARTS_Z = PI_UNDERSIDE_Z - PI_UNDERSIDE_PARTS_ESTIMATE  # -4.5
 
+# An M2.5 standoff is a hex 5 mm across flats; the stack model takes the box round its corners.
+STANDOFF_ACROSS_CORNERS = 5.8
+# The 2.54 mm pin headers on the HAT (J8, J9): a standard header's plastic is 2.5 mm tall, and a
+# standard female Dupont housing is 14 mm long. #534 has a plug on J8 for the display cable.
+PIN_HEADER_PLASTIC_HEIGHT = 2.5
+DUPONT_HOUSING_LENGTH = 14.0
+DUPONT_HOUSING_WIDTH = 2.54  # one row
+# The Pi 4 heatsink on the processor lid: #534's limit, the one the README's buy list names.
+HEATSINK_MAX_HEIGHT = 7.0
+
 # --- M2.5 countersunk screw (ISO 10642) up through the base into the standoffs ------------------
 M25_CLEARANCE_DIAMETER = 2.9  # ISO 273 medium fit
 M25_HEAD_DIAMETER = 5.0  # ISO 10642 dk max, 90 degree head
+# Its length, head included (ISO 10642). It passes the base's floor and boss and the Pi 4's board,
+# then reaches into the standoff no further than halfway, leaving the top half for the HAT's screw.
+M25_SCREW_LENGTH = 12.0
+
+# --- M3 x 8 mm socket head screw (ISO 4762) up through the base into the lid's heat-set inserts ---
+M3_CLEARANCE_DIAMETER = 3.4  # ISO 273 medium fit
+M3_HEAD_DIAMETER = 5.5  # ISO 4762 dk max
+LID_SCREW_LENGTH = 8.0  # under the head, #534
+M3_INSERT_LENGTH = 4.0  # the heat-set inserts #534 names: M3 x 4 mm long
+
+# --- Stick-on silicone feet, #534 ---------------------------------------------------------------
+FOOT_DIAMETER = 10.0

@@ -5,18 +5,42 @@ is issue #534. The case reads the jack, button and mounting-hole positions from 
 board file, so a board change moves the openings with it, and its tests fail when an opening misses
 its part.
 
-So far it has the two test-fit pieces and the button cap:
+So far it has the base, the two test-fit pieces cut from it, and the button cap:
 
-- The **back-wall test piece** (#535): the base's back wall across the case's full width, up to the
-  split height (the jacks' axis, 19.6 mm above the Pi 4). It stands on a short floor strip with the
-  bosses and countersunk M2.5 holes for H3 and H4. The Pi 4 and HAT stack screws onto it the way it
-  will onto the base, and one look shows whether the five jacks and the USB-C port line up. It is
-  96 × 15 × 28 mm, a short print.
-- The **button-wall test piece** (#536): the base's left wall, the microSD and button end, up to the
-  split height, on a floor strip with the bosses and countersunk M2.5 holes for H1 and H3. Its outer
-  face lines up with the back wall's end. Inside, it stands in to 0.65 mm from the boards' edge, so
-  the button cap's flange rests on it; a pocket keeps the microSD card clear and leaves 2.4 mm of wall
-  in front of it. It is 16 × 64 × 28 mm.
+- The **base** (#537): a tray up to the split height (the jacks' axis, 19.6 mm above the Pi 4),
+  108 × 83 × 27.5 mm. The Pi 4 and HAT drop straight in and screw down from underneath: four bosses
+  under H1–H4 with countersunk M2.5 holes, tall enough that the Pi 4's underside parts (an estimated
+  3.0 mm) clear the floor by 1 mm. Its walls:
+  - **back:** the jack noses sit in U-shaped half-holes, the USB-C opening takes a cable's moulded
+    plug, and the micro-HDMI ports and the audio jack sit in pockets on the inside, with no hole
+    through;
+  - **left:** the button cap's hole on SW1's axis, and an inside pocket that clears the microSD card;
+  - **right:** closed, 3.3 mm past the Pi 4's edge: its USB-A and Ethernet stack (16.0 mm tall,
+    3.0 mm past the edge) plus the 0.3 mm clearance;
+  - **front:** 20 mm in front of the boards, room for the display's lower edge and its cable under
+    the lid's sloped face. The lid (#538) sizes it for the largest display; 20 mm is a guess until then.
+
+  Four counterbored holes take M3 × 8 mm screws from underneath into the lid's heat-set inserts:
+  two in columns in the front corners, and two in lugs on the outside of the side walls at the back,
+  where the boards leave no room inside. Each screw goes through 3 mm of plastic at the top of its
+  column, so it reaches 5 mm into the lid, past the 4 mm insert. Four 1 mm recesses in the bottom
+  take 10 mm silicone feet. Nothing in the stack touches the base but the bosses, which hold the Pi 4
+  on its keep-out pads.
+- The **back-wall test piece** (#535): a section of the base, from 7.5 mm in front of H3 and H4 to
+  the back, across its whole width: the back wall, the bosses and countersunk M2.5 holes for H3 and
+  H4, the ends of the side walls and the two back lid-screw lugs. The Pi 4 and HAT stack screws onto
+  it the way it will onto the base, and one look shows whether the five jacks and the USB-C port line
+  up. It is 108 × 15 × 27.5 mm, a short print.
+- The **button-wall test piece** (#536): a section of the base, its left end, from 7.5 mm in front
+  of H1 to the back, and in past the first jack's hole to just short of the second's: the left wall with the button hole and
+  the microSD pocket, the bosses and countersunk M2.5 holes for H1 and H3, the corner of the back
+  wall with the USB-C opening and the SMOKER jack's half-hole, and the left back lug. Inside, the
+  wall stands in to 0.65 mm from the boards' edge, so the button cap's flange rests on it; the
+  pocket keeps the microSD card clear and leaves 2.4 mm of wall in front of it. It is 29 × 64 ×
+  27.5 mm.
+
+Because the test pieces are sections of the base, what they show on the printer is what the base
+will be; the tests check each piece is exactly the base within its bounds.
 - The **button cap** (#536): a Ø3.8 mm shaft in the wall's Ø4.2 mm hole on SW1's plunger axis (y 20.0,
   4.05 mm above the HAT's top), and a Ø6.4 × 1 mm flange inside the wall. At rest the flange lies on
   the wall's inner face, the cap's outer face 1 mm below the wall's outer surface and its inner face
@@ -41,6 +65,7 @@ bash apps/case/build.sh   # the print files
 `build.sh` writes one STL and one 3MF per part into `apps/case/build/`, laid flat on the bed in its
 print orientation:
 
+- `base.stl`, `base.3mf`
 - `back-wall-test-piece.stl`, `back-wall-test-piece.3mf`
 - `button-wall-test-piece.stl`, `button-wall-test-piece.3mf`
 - `button-cap.stl`, `button-cap.3mf`
@@ -72,8 +97,43 @@ For every part, on a Prusa MK3S+. The tests check that each part fits its 250 ×
 | Material | Red PETG |
 | Layer height | 0.2 mm |
 | Walls | 2.4 mm: six 0.4 mm perimeters |
-| Orientation | As exported: the flat face on the bed. For the test pieces, the floor strip down; for the button cap, its flange |
+| Orientation | As exported: the flat face on the bed. For the base and the test pieces, the floor down; for the button cap, its flange |
 | Supports | None |
+
+## Buy list
+
+For five **Devices**; the counts per **Device** are in brackets.
+
+- 11 mm M2.5 female–female standoffs (4).
+- M2.5 × 12 mm countersunk screws, ISO 10642, length head included (4). Each passes 6.4 mm of base
+  and the Pi 4's 1.5 mm board, then reaches about 4 mm into its standoff. A standoff kit's usual
+  M2.5 × 6 mm screws don't reach.
+- M2.5 × 6 mm screws, from the standoff kit, for the HAT on top (4).
+- M3 heat-set inserts, M3 × 4 mm long (8: four for the lid screws, four for the display plate).
+- M3 × 8 mm socket head screws, ISO 4762 (4, for the lid).
+- 10 mm stick-on silicone feet, about 2.5 mm thick (4).
+- A Pi 4 heatsink no taller than 7 mm (1, on the processor): it has to fit under the HAT.
+- Red PETG filament.
+
+The lid (#538) adds the display plate's screws and the display cable to this list.
+
+## Assemble the base
+
+1. Stick a foot into each of the four round recesses in the bottom.
+2. Stick the heatsink on the Pi 4's processor.
+3. Fit the button cap in the left wall (below), then lower the Pi 4 into the base, jack edge to the
+   back: its USB-A and Ethernet end goes to the closed right end, its microSD end to the button wall.
+   It sits on the four bosses.
+4. Stand an 11 mm standoff on each of the Pi 4's four holes. Holding them, turn the base over and
+   drive the four M2.5 × 12 mm countersunk screws up through the bosses and the Pi 4 into the standoffs. The
+   heads sit flush in their countersinks.
+5. Lower the HAT onto the Pi 4's GPIO header and the standoffs, its jack noses into the back wall's
+   half-holes, and screw it down from the top with the four M2.5 × 6 mm screws.
+6. Check: each jack nose sits centred in its half-hole without touching it, a USB-C cable plugs in
+   fully through its opening, and SW1 clicks when the cap is pressed.
+
+The lid goes on with the four M3 × 8 mm screws from underneath, up through the counterbores in the
+front columns and the back lugs; that's in the lid's ticket, #538.
 
 ## Check the back-wall test piece on the soldered HAT
 
@@ -129,11 +189,13 @@ is not the 0.45 mm worst case assumed.
 
 | Path | What it is |
 |---|---|
-| `case/board.py` | Reads the HAT's board file with the HAT's own s-expression reader (`apps/hat/hat/sexpr.py`; no KiCad needed): the outline, H1–H4, J2–J6, SW1, J8, J9 and D6, in the HAT board frame |
-| `case/parts.py` | Every number the board file doesn't hold, each with its source (a datasheet, a standard, or #534 where it names none): the jack nose, the button plunger, the Pi 4's ports and the stack heights. Numbers no official source gives are named `*_ESTIMATE` |
-| `case/design.py` | The case's own defaults: 2.4 mm walls, 0.3 mm clearance, 0.6 mm lettering, 45° overhangs, the print bed |
-| `case/backwall.py` | The back-wall test piece, built in its assembled position |
-| `case/buttonwall.py` | The button-wall test piece and the button cap, built in their assembled positions |
+| `case/board.py` | Reads the HAT's board file with the HAT's own s-expression reader (`apps/hat/hat/sexpr.py`; no KiCad needed): the outline, H1–H4, J1–J6, SW1, J8, J9 and D6, in the HAT board frame |
+| `case/parts.py` | Every number the board file doesn't hold, each with its source (a datasheet, a standard, or #534 where it names none): the jack nose, the button plunger, the Pi 4's ports, the stack heights, the screws, inserts and feet. Numbers no official source gives are named `*_ESTIMATE` |
+| `case/design.py` | The case's own defaults: 2.4 mm walls, 0.3 mm clearance, 0.6 mm lettering, 45° overhangs, the front room, the lid screws' columns, the feet's recesses, the print bed |
+| `case/base.py` | The base, built in its assembled position from the back wall's and the left wall's features, and the two test pieces as sections of it |
+| `case/backwall.py` | The back wall: where it sits, its jack half-holes, USB-C opening and pockets, and the bosses |
+| `case/buttonwall.py` | The left wall's button hole and microSD pocket, and the button cap, in their assembled positions |
+| `case/stack.py` | The **Device**'s stack as boxes, for collision tests: the Pi 4 and its ports, the standoffs, the HAT and its jacks, headers and SW1, a 7 mm heatsink and a Dupont plug on J8. Grown by the clearance, it overlaps no case part |
 | `case/build.py` | Lays each part on the bed and writes its STL and 3MF |
 | `case/stl.py` | Reads an STL and finds its open edges, for the watertight test |
 | `tests/` | `unittest`, against the board file as committed, like the HAT's board tests |
@@ -168,5 +230,8 @@ The official Pi 4 drawing doesn't give these; the test piece is where they get c
 - the micro-HDMI receptacles' height (3.5 mm), and the audio jack nose's diameter (6.0 mm) and axis
   height (3.0 mm), which size the inside pockets;
 - the microSD card's place along the Pi 4's left edge (centred at y 28.0), which places its pocket;
+- the sizes of the Pi 4's port bodies (the USB-A and Ethernet block, the back-edge receptacles), which
+  the stack model boxes;
+- the processor lid's height above the Pi 4 (2.0 mm), which the stack model's heatsink sits on;
 - SW1's travel: the PTS645 series' 0.25 +0.2/−0.1 mm, taken at its 0.45 mm worst case. The
   VL31-2's own drawing wasn't checked; the button-wall test piece is where a press shows it.

@@ -21,7 +21,7 @@ from hat.sexpr import child, children, parse, value  # noqa: E402
 
 HOLES = ("H1", "H2", "H3", "H4")
 JACKS = ("J2", "J3", "J4", "J5", "J6")
-PARTS = ("SW1", "J8", "J9", "D6")
+PARTS = ("SW1", "J1", "J8", "J9", "D6")
 
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1
 
@@ -159,5 +159,5 @@ def read_board(path: Path = BOARD_FILE) -> HatBoard:
         thickness=float(value(child(r.tree, "general"), "thickness")),
         holes=holes,
         jacks={ref: r.jack(ref) for ref in JACKS},
-        parts={ref: r.footprint(ref) for ref in PARTS},
+        parts={ref: r.footprint(ref) for ref in PARTS + JACKS},
     )

@@ -25,4 +25,17 @@ BUTTON_REST_GAP = 0.5  # at rest, from the cap to the plunger's tip
 BUTTON_CAP_RECESS = 1.0  # the cap's outer face below the wall's outer surface: no press by brushing past
 MICRO_SD_POCKET_MARGIN = 2.0  # each side of the card along the edge, for the card's estimated place
 
+# The base (#537).
+# Room inside the front wall, in front of the boards: the display face leans back over it, and the
+# display's lower edge and its cable need the space. The lid (#538) sizes it for the largest profile;
+# until then it is this guess, with the two front lid screws standing in it.
+FRONT_ROOM = 20.0
+# The lid screws' columns: a counterbore from below for the head, and this much plastic left on top
+# for the screw to pull on. An M3 x 8 mm screw then reaches 5 mm into the lid: past its 4 mm insert.
+LID_SCREW_WEB = 3.0
+LID_SCREW_SKIN = 1.2  # plastic between a counterbore and the inside of the case: three perimeters
+FOOT_RECESS_DEPTH = 1.0  # locates each 10 mm foot; a foot is about 2.5 mm thick, so it still stands proud
+FOOT_INSET = 8.0  # each foot's centre, in from the front or back face
+FOOT_GAP = 0.5  # from a foot's recess to the nearest screw hole on the bottom
+
 PRINT_BED = (250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z

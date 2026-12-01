@@ -1,14 +1,15 @@
-"""The button-wall test piece and the captive button cap (#536).
+"""The base's left wall, the microSD and button end (#536), and the captive button cap.
 
-The piece is the base's left wall, the microSD and button end, up to the split, on a floor strip
-with the bosses for H1 and H3. Its outer face is where the back wall's ends are (`case.backwall`); it
-stands in to the boards' clearance, so it is thicker than 2.4 mm, with a pocket that keeps 2.4 mm of
-wall in front of the microSD card. The cap sits in a round hole on SW1's plunger axis. It goes in from
-inside, before the stack; its inner flange, wider than the hole, rests on the wall's inner face and
-keeps it from falling out. At rest it is 0.5 mm clear of the plunger's tip, its outer face 1 mm below
-the wall's outer surface.
+The left wall's outer face is where the back wall's ends are (`case.backwall`); it stands in to the
+boards' clearance, so it is thicker than 2.4 mm, with a pocket that keeps 2.4 mm of wall in front of
+the microSD card. The cap sits in a round hole on SW1's plunger axis. It goes in from inside, before
+the stack; its inner flange, wider than the hole, rests on the wall's inner face and keeps it from
+falling out. At rest it is 0.5 mm clear of the plunger's tip, its outer face 1 mm below the wall's
+outer surface.
 
-Both are built in their assembled positions in the HAT board frame (see `case.board`).
+`case.base` builds the base with this wall; the button-wall test piece is a section of that base.
+Both the wall and the cap are placed in their assembled positions in the HAT board frame (see
+`case.board`).
 """
 
 from __future__ import annotations
@@ -19,10 +20,8 @@ import cadquery as cq
 
 from case import design as d
 from case import parts as p
-from case.backwall import box, layout, with_bosses
+from case.backwall import BackWall, box, layout
 from case.board import HatBoard, read_board
-
-FLOOR_STRIP_BEYOND_HOLES = 7.5  # the strip runs this far past H1 and H3, in x and in y
 
 
 @dataclass(frozen=True)
@@ -53,29 +52,15 @@ def _x_cylinder(y, z, radius, x0, x1) -> cq.Workplane:
     return cq.Workplane(cq.Solid.makeCylinder(radius, x1 - x0, cq.Vector(x0, y, z), cq.Vector(1, 0, 0)))
 
 
-def button_wall_test_piece(board: HatBoard | None = None) -> cq.Workplane:
-    board = board or read_board()
-    w = layout(board)
-    s = seat(board)
-    if s.inner_x > -d.CLEARANCE:
-        raise ValueError(f"the wall's inner face, x {s.inner_x:.2f}, would not clear the boards' edge")
-    holes = [board.holes[h] for h in ("H1", "H3")]
-    y0 = min(y for _, y in holes) - FLOOR_STRIP_BEYOND_HOLES
-    y1 = max(y for _, y in holes) + FLOOR_STRIP_BEYOND_HOLES
-    x1 = max(x for x, _ in holes) + FLOOR_STRIP_BEYOND_HOLES
-
-    wall = box(s.outer_x, y0, w.floor_bottom_z, s.inner_x, y1, w.split_z)
-    floor = box(s.outer_x, y0, w.floor_bottom_z, x1, y1, w.floor_top_z)
-    piece = with_bosses(wall.union(floor), board, w, ("H1", "H3"))
-
+def cut_button_wall(piece: cq.Workplane, w: BackWall, s: Seat) -> cq.Workplane:
+    """The piece with the left wall's microSD pocket and button hole cut into it."""
     # The microSD card, under the Pi 4: a pocket in the inside face that leaves the wall's 2.4 mm skin.
+    # The card's top is the Pi 4's underside; the pocket clears it by the clearance, like every side.
     half = p.MICRO_SD_CARD_WIDTH / 2 + d.MICRO_SD_POCKET_MARGIN
     cy = p.PI_MICRO_SD_CENTRE_Y_ESTIMATE
     piece = piece.cut(box(s.outer_x + d.WALL, cy - half, w.floor_top_z, s.inner_x + 1, cy + half,
-                          p.PI_UNDERSIDE_Z))
-
-    piece = piece.cut(_x_cylinder(s.axis_y, s.axis_z, d.BUTTON_HOLE_DIAMETER / 2, s.outer_x - 1, s.inner_x + 1))
-    return piece
+                          p.PI_UNDERSIDE_Z + d.CLEARANCE))
+    return piece.cut(_x_cylinder(s.axis_y, s.axis_z, d.BUTTON_HOLE_DIAMETER / 2, s.outer_x - 1, s.inner_x + 1))
 
 
 def button_cap(board: HatBoard | None = None) -> cq.Workplane:

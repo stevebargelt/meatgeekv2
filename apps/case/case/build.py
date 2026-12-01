@@ -8,8 +8,8 @@ from pathlib import Path
 
 import cadquery as cq
 
-from case.backwall import back_wall_test_piece
-from case.buttonwall import button_cap, button_wall_test_piece
+from case.base import back_wall_test_piece, base, button_wall_test_piece
+from case.buttonwall import button_cap
 
 # STL tessellation: fine enough that a 6.6 mm jack hole prints round.
 LINEAR_TOLERANCE = 0.01
@@ -17,6 +17,7 @@ ANGULAR_TOLERANCE = 0.1
 
 # Each part's name (its file name) and how to build it in its assembled position.
 PARTS: dict[str, Callable[[], cq.Workplane]] = {
+    "base": base,
     "back-wall-test-piece": back_wall_test_piece,
     "button-wall-test-piece": button_wall_test_piece,
     "button-cap": button_cap,

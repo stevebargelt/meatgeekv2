@@ -18,8 +18,9 @@ import cadquery as cq  # noqa: E402
 
 from case import design as d  # noqa: E402
 from case import parts as p  # noqa: E402
+from case.base import button_wall_test_piece  # noqa: E402
 from case.board import BOARD_FILE, _Reader, read_board  # noqa: E402
-from case.buttonwall import button_cap, button_wall_test_piece, seat  # noqa: E402
+from case.buttonwall import button_cap, seat  # noqa: E402
 
 EPS = 0.02
 VOL = 1e-6
@@ -95,7 +96,12 @@ class ButtonWallTest(unittest.TestCase):
     def test_at_rest_the_outer_face_is_1_mm_below_the_wall_and_the_cap_is_clear_of_the_plunger(self):
         bb = self.cap.BoundingBox()
         self.assertAlmostEqual(bb.xmin, self.seat.outer_x + d.BUTTON_CAP_RECESS, delta=1e-6)
-        self.assertAlmostEqual(self.piece.BoundingBox().xmin, self.seat.outer_x, delta=1e-6)
+        # The wall's outer face round the hole is at outer_x: material just inside it, none outside.
+        y, z = self.axis_y, self.axis_z
+        self.assertGreater(overlap(self.piece, box(self.seat.outer_x, y - 4, z - 4, self.seat.outer_x + EPS,
+                                                   y + 4, z - 2.5)), VOL, "no wall face at outer_x")
+        self.assertLess(overlap(self.piece, box(self.seat.outer_x - 5, y - 10, -10, self.seat.outer_x - EPS,
+                                                y + 10, 30)), VOL, "material outside the wall by the button")
         self.assertLess(overlap(self.cap, self.plunger), VOL, "the cap presses the button at rest")
         # Just clear: the gap to the plunger's tip is no more than the rest gap.
         self.assertAlmostEqual(self.tip_x - bb.xmax, d.BUTTON_REST_GAP, delta=1e-6)
