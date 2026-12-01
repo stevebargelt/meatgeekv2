@@ -11,6 +11,7 @@ import type { SignalROutputMessage } from '../signalr/envelope';
 import { toCook, type StartCookResult } from '../../shared/cosmos/cooks-repository';
 import type { PrincipalResult } from '../../shared/auth/principal';
 import type { DeviceOwnership } from '../../shared/cosmos/devices-repository';
+import { CUT_ACCEPTED, CUT_REJECTIONS } from './cut-requests.testing';
 
 const INVOCATION_ID = 'inv-42';
 
@@ -1516,28 +1517,6 @@ describe('startCookHandler', () => {
       ['smokerTarget null', { smokerTarget: null }, /^smokerTarget /],
       ['targetTemps (gone since #362)', { targetTemps: { grill: 250 } }, /^targetTemps /],
       ['meatType (now on each Cut)', { meatType: 'brisket' }, /^meatType /],
-      ['cuts not a list', { cuts: {} }, /^cuts /],
-      ['cuts with an unknown Cut field', { cuts: [{ ...CUTS[0], colour: 'red' }] }, /^cuts: colour /],
-      [
-        'cuts with a Cut on Food Port 5',
-        { cuts: [{ ...CUTS[0], foodPort: 5 }] },
-        /^cuts: A Cut Food Port/,
-      ],
-      [
-        'cuts with two Cuts on one Food Port',
-        { cuts: [CUTS[0], { ...CUTS[0], id: 'cut-2', milestones: [] }] },
-        /^cuts: Food Port 1 has more than one Cut/,
-      ],
-      [
-        'cuts with a Milestone without an action',
-        { cuts: [{ ...CUTS[0], milestones: [{ id: 'm', temperature: 165, action: ' ' }] }] },
-        /^cuts: Each Milestone needs an action/,
-      ],
-      [
-        'cuts with a Cut weight over 1000',
-        { cuts: [{ ...CUTS[0], weight: 1000.5 }] },
-        /^cuts: a Cut weight/,
-      ],
       ['notes not a string', { notes: ['a'] }, /^notes /],
       ['notes of 2001 characters', { notes: 'x'.repeat(2001) }, /^notes /],
     ];
@@ -1552,6 +1531,26 @@ describe('startCookHandler', () => {
         rawRequest(async () => JSON.parse(JSON.stringify(body))),
         message
       );
+    });
+
+    // #517: every Cut and Milestone rule, with its exact message (the table is
+    // shared with the Cut edit, PUT /cooks/{cookId}/targets).
+    it.each(CUT_REJECTIONS)('400 when the cuts have %s', async (_label, cuts, message) => {
+      await expect400(
+        rawRequest(async () => JSON.parse(JSON.stringify({ ...validBody, cuts }))),
+        message
+      );
+    });
+
+    it.each(CUT_ACCEPTED)('accepts cuts with %s', async (_label, cuts) => {
+      const { deps, writes } = authedDeps();
+      const res = await startCookHandler(
+        rawRequest(async () => JSON.parse(JSON.stringify({ ...validBody, cuts }))),
+        mockContext().ctx,
+        deps
+      );
+      expect(res.status).toBe(201);
+      expect(writes).toHaveLength(1);
     });
 
     it('accepts every field at its bounds and stores the names trimmed and the Cuts pending', async () => {

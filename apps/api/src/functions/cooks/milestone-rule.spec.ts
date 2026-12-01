@@ -290,6 +290,17 @@ describe('milestone rule (#294)', () => {
       expect(invalidCuts([brisket, ribs])).toBeUndefined();
     });
 
+    // #517: request validation (cook-requests.ts) refuses these two shapes with
+    // its own message before it calls invalidCuts, so only a direct call reaches
+    // them. Every other rule is tested through both requests, with its message,
+    // from ./cut-requests.testing.ts.
+    it('refuses Cuts that are not a list, and a Cut without a list of Milestones', () => {
+      expect(invalidCuts({} as never)).toBe('Cuts must be a list');
+      expect(invalidCuts([{ ...ribs, milestones: undefined as never }])).toBe(
+        'Each Cut needs a list of Milestones'
+      );
+    });
+
     it('refuses two Cuts on one Food Port', () => {
       expect(invalidCuts([brisket, { ...ribs, foodPort: 1 }])).toMatch(/Food Port 1/);
     });
