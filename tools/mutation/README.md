@@ -134,7 +134,8 @@ node tools/mutation/ci.mjs pr --diff /tmp/pr.diff --base origin/main --out /tmp/
 For each Go module the plan has, `ci.mjs pr` runs, in the module root:
 
 ```sh
-GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
+GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
+  GIT_CONFIG_KEY_1=diff.context GIT_CONFIG_VALUE_1=0 \
   gremlins unleash --diff <base> [--tags testserver] \
   --exclude-files '_test\.go$' --exclude-files '(^|/)[a-z0-9_]+test/' \
   --exclude-files '(^|/)(testdata|vendor)/' [--exclude-files '^test-main\.go$'] \
@@ -145,9 +146,15 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
   marks every mutant outside those lines `SKIPPED`. It matches the diff's file
   names against module-relative ones, but git prints repo-relative names;
   `diff.relative=true` (for this command only) makes git print, and keep to,
-  the module's own. Without it every mutant is skipped. A `SKIPPED` mutant on
-  a planned line is therefore an error, never "no mutants": the two diffs
-  disagree.
+  the module's own. Without it every mutant is skipped. Gremlins also reads
+  each hunk as one range starting after its leading context and spanning its
+  added lines (`internal/diff/diff.go`), which is right only for hunks with no
+  context: `diff.context=0` makes git print those. Without it, two changed
+  lines within 6 of each other share a hunk, and the second one's mutants are
+  skipped. Both settings are appended to any `GIT_CONFIG_*` the caller has.
+  A `SKIPPED` mutant on a planned line is therefore an error, never "no
+  mutants": the two diffs disagree. Plan from committed changes only: Gremlins
+  diffs the working tree, so an uncommitted edit makes them disagree too.
 - **`--tags testserver`** for `device-controller`, whose tests need it (the
   same tag `make test` passes).
 - **What is not mutated:** `_test.go`, test-helper packages (a directory
@@ -183,8 +190,8 @@ the mutant. Its statuses, under StrykerJS's names in findings:
 Gremlins has no suppression comment. An equivalent Go mutant is named, with
 the reason, in the review.
 
-Baseline, whole module, with the exclusions above, on a 4-core Linux runner
-(#417). Efficacy is killed / (killed + lived); mutant coverage is (killed +
+Baseline, whole module, on a 4-core Linux runner (#417); the counts leave out
+the files excluded above. Efficacy is killed / (killed + lived); mutant coverage is (killed +
 lived) / (killed + lived + not covered), both as Gremlins reports them.
 
 | Module              | Mutants | Killed | Lived | Not covered | Efficacy | Mutant coverage | Runtime |

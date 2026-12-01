@@ -35,11 +35,13 @@ let args = process.argv.slice(2);
 if (path.basename(process.argv[1]) === 'gremlins') {
   // Where it ran and the git setting it ran with, then its arguments.
   // As git itself sees it, the way Gremlins' own \`git diff\` will.
-  const r = require('child_process').spawnSync('git', ['config', '--get', 'diff.relative'], {
-    encoding: 'utf8',
+  const git = (cfg.GIT_KEYS || ['diff.relative', 'diff.context']).map(key => {
+    const r = require('child_process').spawnSync('git', ['config', '--get', key], {
+      encoding: 'utf8',
+    });
+    return key + '=' + (r.stdout || '').trim();
   });
-  const git = 'diff.relative=' + (r.stdout || '').trim();
-  args = ['gremlins', path.relative(cfg.ROOT, process.cwd()), git, ...args];
+  args = ['gremlins', path.relative(cfg.ROOT, process.cwd()), ...git, ...args];
 }
 fs.appendFileSync(cfg.LOG, JSON.stringify(args) + '\\n');
 if (cfg.EXIT) process.exit(Number(cfg.EXIT));
@@ -75,14 +77,14 @@ function withRepo(fn) {
       mkdirSync(path.join(dir, 'apps', m), { recursive: true });
     }
     const log = path.join(dir, 'calls.log');
-    const run = (args, fake = {}) => {
+    const run = (args, fake = {}, env = {}) => {
       const cfg = { LOG: log, ROOT: dir };
       for (const [k, v] of Object.entries(fake)) cfg[k.replace(/^FAKE_/, '')] = v;
       writeFileSync(path.join(bin, 'fake.json'), JSON.stringify(cfg));
       return spawnSync(process.execPath, [CI, ...args], {
         cwd: dir,
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+        env: { ...process.env, ...env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
       });
     };
     const calls = () =>
@@ -146,12 +148,14 @@ test('pr runs Gremlins in each planned Go module, in diff mode, with its tags an
         'gremlins',
         path.join('apps', 'data-pusher'),
         'diff.relative=true',
+        'diff.context=0',
         ...['unleash', '--diff', 'origin/main', ...helpers, ...report('data-pusher'), '.'],
       ],
       [
         'gremlins',
         path.join('apps', 'device-controller'),
         'diff.relative=true',
+        'diff.context=0',
         ...['unleash', '--diff', 'origin/main', '--tags', 'testserver', ...helpers],
         ...['--exclude-files', '^test-main\\.go$', ...report('device-controller'), '.'],
       ],
@@ -170,8 +174,28 @@ test('pr defaults the Gremlins base to HEAD^1, and a failed Gremlins run fails t
       FAKE_EXIT: '3',
     });
     assert.equal(r.status, 1);
-    assert.deepEqual(calls()[0].slice(3, 6), ['unleash', '--diff', 'HEAD^1']);
+    assert.deepEqual(calls()[0].slice(4, 7), ['unleash', '--diff', 'HEAD^1']);
     assertFailedRun(dir, /gremlins in apps\/data-pusher exited 3/);
+  }));
+
+// Gremlins' git settings go after the caller's GIT_CONFIG_* entries, never
+// over them.
+test('pr appends the Gremlins git settings to GIT_CONFIG_* the caller already set', () =>
+  withRepo(({ dir, run, calls }) => {
+    const r = run(
+      ['pr', '--diff', path.join(DIFFS, 'go.diff'), '--out', path.join(dir, 'out')],
+      {
+        FAKE_GO_REPORT: path.join(REPORTS, 'gremlins-mixed.json'),
+        FAKE_GIT_KEYS: ['caller.kept', 'diff.relative', 'diff.context'],
+      },
+      { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'caller.kept', GIT_CONFIG_VALUE_0: 'yes' }
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(calls()[0].slice(2, 5), [
+      'caller.kept=yes',
+      'diff.relative=true',
+      'diff.context=0',
+    ]);
   }));
 
 test('pr fails when Gremlins wrote no report, never reading one an earlier run left', () =>

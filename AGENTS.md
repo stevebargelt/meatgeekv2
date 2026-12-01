@@ -150,7 +150,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   `api-interfaces`, both `build-typescript` and both `build-go` legs, `validate-infrastructure`, `security-scan`.
   Every other CI/CD Pipeline job, including the other `lint-and-test` legs and `web-e2e`, runs on each pull request
   without gating the merge; so does `ios.yml`, on the iOS paths only, and `mutation.yml` (a comment of surviving
-  mutants), on `apps/api/src`, `apps/web/src` and Go module changes only. `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
+  mutants), on `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
+  staged `tools/mutation/workflow/mutation.yml`). `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
 ## What a merge to `main` starts

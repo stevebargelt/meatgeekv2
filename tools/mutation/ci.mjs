@@ -45,7 +45,7 @@ function parseArgs(argv, known, optional = {}) {
   const opts = {};
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i].startsWith('--') ? argv[i].slice(2) : null;
-    if (!name || !(known.includes(name) || name in optional)) {
+    if (!name || !(known.includes(name) || Object.hasOwn(optional, name))) {
       usage(`unexpected argument ${argv[i]}`);
     }
     if (argv[i + 1] === undefined) usage(`${argv[i]} needs a value`);
@@ -95,13 +95,32 @@ function gremlinsCommand(covered, base, report) {
     path.resolve(report),
     '.',
   ];
-  const env = {
-    ...process.env,
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'diff.relative',
-    GIT_CONFIG_VALUE_0: 'true',
-  };
-  return { args, env };
+  return { args, env: withGitConfig(process.env, GREMLINS_GIT_CONFIG) };
+}
+
+/**
+ * Git settings for Gremlins' own `git diff`:
+ * - `diff.relative`: module-relative file names (see gremlinsCommand).
+ * - `diff.context=0`: Gremlins 0.6.0 reads each hunk as one range, from
+ *   `NewPosition + LeadingContext` over `LinesAdded` lines
+ *   (`internal/diff/diff.go`). That is right only for hunks with no context:
+ *   with git's default 3 lines, two changed lines within 6 of each other share
+ *   a hunk, and the second is SKIPPED while an unchanged line is mutated.
+ */
+const GREMLINS_GIT_CONFIG = [
+  ['diff.relative', 'true'],
+  ['diff.context', '0'],
+];
+
+/** `env` with `pairs` appended to any GIT_CONFIG_* entries it already has. */
+function withGitConfig(env, pairs) {
+  const start = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10) || 0;
+  const out = { ...env, GIT_CONFIG_COUNT: String(start + pairs.length) };
+  pairs.forEach(([key, value], i) => {
+    out[`GIT_CONFIG_KEY_${start + i}`] = key;
+    out[`GIT_CONFIG_VALUE_${start + i}`] = value;
+  });
+  return out;
 }
 
 /**
