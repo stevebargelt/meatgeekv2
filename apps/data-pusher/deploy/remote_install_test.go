@@ -620,7 +620,8 @@ func TestRemoteInstallI2CConfigWithoutTrailingNewline(t *testing.T) {
 // $FAKE_DIR/nm_retries_<uuid> (default -1, NetworkManager's default) and a
 // modify stores them in $FAKE_STATE. With $FAKE_DIR/nm_down it answers as
 // nmcli does when NetworkManager is not running (exit 8); with
-// FAKE_NM_MODIFY_RC a modify fails with that code. An unknown uuid is exit
+// FAKE_NM_LIST_RC the list fails with that code (3 is nmcli's timeout), and
+// with FAKE_NM_MODIFY_RC a modify fails with that code. An unknown uuid is exit
 // 10, as in nmcli; any other call is exit 64.
 const fakeNmcli = `#!/usr/bin/env bash
 set -u
@@ -637,6 +638,10 @@ retries() {
 }
 case "$*" in
   "-g UUID,TYPE,NAME connection show")
+    if [[ -n "${FAKE_NM_LIST_RC:-}" ]]; then
+      echo "Error: Timeout expired (3 seconds)" >&2
+      exit "$FAKE_NM_LIST_RC"
+    fi
     cat "$FAKE_DIR/nm_connections" 2>/dev/null
     exit 0 ;;
   "-g connection.autoconnect-retries connection show uuid "*)
@@ -850,6 +855,30 @@ func TestRemoteInstallWifiRetriesModifyFails(t *testing.T) {
 	}
 	if got := e.nmRetries(homeUUID); got != "0" {
 		t.Errorf("after the second run retries %s, want 0", got)
+	}
+}
+
+// Only nmcli's exit 8 means NetworkManager is not running. A list that fails
+// any other way (a timeout, here) is a failure, never "left alone".
+func TestRemoteInstallWifiRetriesListFails(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	e.withNetworkManager(homeUUID + ":802-11-wireless:Home")
+	r := e.install("FAKE_NM_LIST_RC=3")
+	if r.code != 1 {
+		t.Fatalf("exit %d, want 1\nstderr:\n%s", r.code, r.stderr)
+	}
+	want := "could not list NetworkManager's connections (nmcli exit 3); run: sudo nmcli -g UUID,TYPE,NAME connection show"
+	if !strings.Contains(r.stderr, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, r.stderr)
+	}
+	for _, bad := range []string{"is not running", "installed; the controller is running"} {
+		if strings.Contains(r.stderr, bad) {
+			t.Errorf("stderr says %q:\n%s", bad, r.stderr)
+		}
+	}
+	if got := nmModifies(r.calls); len(got) != 0 {
+		t.Errorf("modified: %v", got)
 	}
 }
 

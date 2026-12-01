@@ -200,10 +200,14 @@ ensure_wifi_retries() {
   fi
   local list rc=0
   list=$(nmcli -g UUID,TYPE,NAME connection show 2>/dev/null) || rc=$?
-  if [[ $rc -ne 0 ]]; then
-    log "NetworkManager is not running (nmcli exit $rc); Wi-Fi retries left as they are"
+  # Only exit 8 means NetworkManager is not running; any other failure is a
+  # list we could not read, not a Pi without NetworkManager.
+  if [[ $rc -eq 8 ]]; then
+    log "NetworkManager is not running (nmcli exit 8); Wi-Fi retries left as they are"
     return
   fi
+  [[ $rc -eq 0 ]] ||
+    die 1 "could not list NetworkManager's connections (nmcli exit $rc); run: sudo nmcli -g UUID,TYPE,NAME connection show"
 
   # -g joins the fields with ':' and escapes a ':' inside one as '\:'. A UUID
   # and a type hold no ':'; only the name, which is just for the log, may.
