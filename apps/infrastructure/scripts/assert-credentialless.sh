@@ -1,59 +1,28 @@
 #!/usr/bin/env sh
 #
-# assert-credentialless.sh — prove, at RUNTIME, that the job running this script
-# cannot reach Azure (MG-23).
+# assert-credentialless.sh: proves at runtime that this job cannot reach Azure.
 #
-# WHY THIS EXISTS. MG-23 re-scoped PR validation to be CREDENTIALLESS: a pull
-# request touching apps/infrastructure/** runs `terraform init -backend=false`
-# -> `validate` -> `test` and nothing else. There is no Azure identity, no
-# protected environment, and no federated token anywhere on the PR path. That is
-# a strong claim, and the ONLY thing that made it true was the ABSENCE of a few
-# lines of YAML — an absence that a one-line edit restores without any test
-# going red. This script converts that absence into a POSITIVE, executable
-# assertion that fails the job the moment the property stops holding.
+# Pull requests validate infrastructure with no Azure identity
+# (docs/adr/0015-ci-applies-dev-infrastructure-after-merge.md). That holds only
+# while a few lines of YAML stay absent, so this turns the absence into a check.
+# It inspects what the process inherited, not what the YAML says, so a
+# credential arriving through an action or a runner login is caught too. Run it
+# before any terraform step.
 #
-# It is deliberately a RUNTIME check rather than a YAML lint. A YAML lint proves
-# what the workflow file says; this proves what the process actually inherited —
-# which also catches a credential arriving via a composite action, a `uses:` step
-# that exports one, or a self-hosted runner with an ambient login.
+# Asserts:
+#   1. No ARM_* or AZURE_* credential variable is set and non-empty.
+#   2. ACTIONS_ID_TOKEN_REQUEST_URL and ..._TOKEN are not set at all. GitHub
+#      injects them only into jobs with `id-token: write`, so their absence
+#      proves the job cannot mint an OIDC token. The most important check: do
+#      not weaken it to a non-empty test.
+#   3. No cached `az login` (azureProfile.json with subscriptions).
+#   4. At least one *.tftest.hcl exists (found relative to this script), so the
+#      credential-less run tests something (CODING_STANDARDS.md "Every check can
+#      fail").
 #
-# WHAT IT ASSERTS (all must hold; any failure exits nonzero)
-#   1. NO Azure credential material in the environment — neither the Terraform
-#      azurerm provider's ARM_* family nor the Azure CLI / azure-login AZURE_*
-#      family is present and non-empty.
-#   2. NO OIDC MINTING CAPABILITY. ACTIONS_ID_TOKEN_REQUEST_URL and
-#      ACTIONS_ID_TOKEN_REQUEST_TOKEN must not be set AT ALL.
-#      *** THIS IS THE MOST LOAD-BEARING ASSERTION IN THE FILE. *** GitHub
-#      injects those two variables into a job IF AND ONLY IF that job holds
-#      `id-token: write`. Their absence is therefore a DIRECT, unforgeable proof
-#      that the job cannot mint an OIDC token — i.e. that it cannot authenticate
-#      to Azure even if a client-id, tenant-id and subscription-id were somehow
-#      supplied to it. Every other check here narrows the blast radius; this one
-#      closes the door. Do not weaken it to a non-empty test: a declared-but-
-#      empty value still signals a permission grant worth failing on.
-#   3. NO CACHED `az login` on the runner — no azureProfile.json carrying a
-#      non-empty subscriptions array.
-#   4. NON-VACUITY. The credentialless sequence is only meaningful if it actually
-#      runs tests. If zero `*.tftest.hcl` files are discoverable, this gate is
-#      certifying an empty test set, which is fail-open — so zero is a FAILURE.
-#      The discovered count is printed so the CI log shows what was covered.
+# Portability: plain POSIX sh.
 #
-# Run it BEFORE any terraform step, so a credential is caught before anything
-# can use one.
-#
-# PORTABILITY — a security property, not a style note, and the same contract the
-# other gates in this directory carry. Strict POSIX sh: no bash-4 case
-# modification, no arrays, no `[[`, no here-strings, no process substitution. A
-# gate that raises a syntax error on the shell that actually runs it, while the
-# caller still reaches a PASS, is fail-OPEN.
-#
-# USAGE
-#   apps/infrastructure/scripts/assert-credentialless.sh
-#
-# Test discovery resolves relative to THIS SCRIPT'S OWN LOCATION, not the current
-# working directory, so the gate reports on the tree it ships in no matter where
-# it is invoked from.
-#
+# Usage: apps/infrastructure/scripts/assert-credentialless.sh
 set -u
 
 PROG="assert-credentialless"
@@ -67,22 +36,18 @@ fail() {
 }
 
 # --- 0. Tools this gate needs ------------------------------------------------
-# Fail closed if a tool the gate depends on is missing: an assertion that cannot
-# run must never report success.
 command -v find >/dev/null 2>&1 || die "find is required but not on PATH"
 
 # --- 1. No Azure credential material in the environment ----------------------
-# Both families matter. ARM_* is what the azurerm Terraform provider reads
-# directly; AZURE_* is what azure/login and the Azure CLI populate. Either one
-# present on a PR-reachable job means the credentialless property is broken.
+# ARM_* is what the azurerm provider reads; AZURE_* is what azure/login and the
+# CLI set.
 CRED_VARS="ARM_CLIENT_ID ARM_CLIENT_SECRET ARM_CLIENT_CERTIFICATE_PATH \
 ARM_TENANT_ID ARM_SUBSCRIPTION_ID ARM_OIDC_TOKEN ARM_OIDC_REQUEST_URL \
 AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID \
 AZURE_CREDENTIALS AZURE_FEDERATED_TOKEN_FILE"
 
 for _v in ${CRED_VARS}; do
-  # POSIX indirect expansion. The names come from the fixed list above, never
-  # from input, so there is nothing here for a caller to inject.
+  # Indirect expansion over the fixed list above; no caller input.
   eval "_val=\${${_v}:-}"
   if [ -n "${_val}" ]; then
     fail "Azure credential material present in the environment: ${_v} is set and non-empty."
@@ -90,8 +55,7 @@ for _v in ${CRED_VARS}; do
 done
 
 # --- 2. No OIDC minting capability (see the header — most load-bearing) ------
-# `${VAR+x}` tests SET-NESS, not emptiness, on purpose: GitHub injects these two
-# only into jobs holding `id-token: write`, so their mere presence is the signal.
+# `${VAR+x}` tests set-ness, not emptiness: presence alone is the signal.
 for _v in ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN; do
   eval "_set=\${${_v}+x}"
   if [ -n "${_set:-}" ]; then
@@ -100,10 +64,8 @@ for _v in ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN; do
 done
 
 # --- 3. No cached `az login` on the runner -----------------------------------
-# A pre-authenticated CLI profile would let a terraform run authenticate with no
-# environment variable at all. Only a profile with a NON-EMPTY subscriptions
-# array counts: the CLI writes a skeleton file on first use that authenticates
-# nobody.
+# Only a profile with subscriptions counts; the CLI writes an empty skeleton on
+# first use.
 _az_cfg_dir="${AZURE_CONFIG_DIR:-${HOME:-}/.azure}"
 _az_profile="${_az_cfg_dir}/azureProfile.json"
 if [ -f "${_az_profile}" ]; then
@@ -123,8 +85,7 @@ fi
 _script_dir="$(cd "$(dirname "$0")" && pwd)" || die "cannot resolve script directory"
 _infra_root="$(cd "${_script_dir}/.." && pwd)" || die "cannot resolve infrastructure root"
 
-# Prune generated/vendored trees: .nx and node_modules carry unrelated fixtures,
-# and .terraform holds copies of module sources that would double-count.
+# .nx and node_modules carry unrelated fixtures; .terraform holds module copies.
 _tests="$(find "${_infra_root}" \
   \( -name .nx -o -name .terraform -o -name node_modules -o -name .git \) -prune \
   -o -name '*.tftest.hcl' -print 2>/dev/null || true)"

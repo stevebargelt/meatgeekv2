@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# run-iothub-cosmos-partition-key-fixtures.sh — mutation coverage for the MG-73
-# IoT Hub Cosmos partition-identity contract in tf-static-checks.sh (check 20).
+# run-iothub-cosmos-partition-key-fixtures.sh: mutation cases for
+# tf-static-checks.sh check 20 (docs/adr/0007).
 #
-# Each case copies the Terraform inputs into an isolated tree, mutates one
-# contract term, then runs the real credentialless checker. This proves the
-# gate rejects missing endpoint attributes, endpoint/container drift, non-exact
-# identity templates, and attempted payload references without Azure access.
+# Each case copies the Terraform inputs into an isolated tree, changes one term
+# of the contract, and runs the real checker: missing endpoint attributes,
+# endpoint/container drift, inexact templates, payload references, and every
+# unresolvable hop of the wiring must fail.
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -38,11 +38,8 @@ make_tree() {
   cp -R "${INFRA_SOURCE}/bootstrap" "${fixture_dir}/bootstrap" || return 1
 }
 
-# Count occurrences of a literal, but only inside ONE resource block selected by
-# its full label (type + name). MG-53 added a second _shared container to the
-# cosmos-db module whose partition_key_paths line is byte-identical to the source
-# container's, so a whole-file literal now matches two places; scoping to the
-# resource label keeps the mutation aimed at exactly the resource the case intends.
+# Count a literal inside ONE resource block, chosen by full label: identical
+# lines appear in more than one container.
 count_occurrences_in_resource() {
   RES_TYPE="$1" RES_NAME="$2" OLD_TEXT="$3" perl -0777 -ne '
     my $blk = "";
@@ -52,10 +49,7 @@ count_occurrences_in_resource() {
   ' "$4"
 }
 
-# Replace exactly one literal, scoped to a single resource block chosen by label.
-# The mutation is deterministic: a future resource that happens to share the same
-# term cannot silently become the target, and a zero/multiple match in the
-# addressed block is a loud fixture error rather than a misleading result.
+# Replace exactly one literal inside one labelled resource block.
 replace_once_in_resource() {
   target_file="$1"
   resource_type="$2"
@@ -67,19 +61,15 @@ replace_once_in_resource() {
     echo "run-iothub-cosmos-partition-key-fixtures: FATAL: expected one mutation target in resource ${resource_type}.${resource_name} of ${target_file}, found ${occurrences}" >&2
     return 1
   fi
-  # The block is anchored to this label's header, and the non-greedy .*? stops at
-  # the FIRST occurrence of old_text after it — which the count above proved is
-  # the only one in this block.
+  # Anchored to the label's header; the non-greedy .*? stops at the first match,
+  # which the count above proved is the only one.
   RES_TYPE="${resource_type}" RES_NAME="${resource_name}" OLD_TEXT="${old_text}" NEW_TEXT="${new_text}" perl -0777 -i -pe '
     s/(resource\s+"\Q$ENV{RES_TYPE}\E"\s+"\Q$ENV{RES_NAME}\E"\s*\{.*?)\Q$ENV{OLD_TEXT}\E/"$1$ENV{NEW_TEXT}"/se;
   ' "${target_file}"
 }
 
-# Replace exactly one whole-file literal, count-guarded. Used for the resolution
-# wiring the re-keyed check 20 follows (a module input in the ROOT main.tf and an
-# output declaration in the cosmos-db module), which live in module/output blocks
-# rather than resource blocks and so cannot be targeted by the label-scoped
-# replacer above. A zero/multiple match is a loud fixture error, not a silent skip.
+# Replace exactly one whole-file literal: the wiring lives in module and output
+# blocks, which the label-scoped replacer cannot target.
 replace_once_in_file() {
   target_file="$1"
   old_text="$2"
@@ -100,46 +90,26 @@ mutate_case() {
   root_file="$2/main.tf"
   case "${case_name}" in
     clean) ;;
-    # The six IoT Hub cases target the single cosmos endpoint by label. They match
-    # once today, but a second azurerm_iothub_endpoint_cosmosdb_account would make a
-    # whole-file replace ambiguous the same way MG-53's second container did to
-    # container-drift below — scope every case so no future addition can silently
-    # move the target.
+    # Scoped by label, so a second Cosmos endpoint could not move the target.
     missing-name) replace_once_in_resource "${iothub_file}" azurerm_iothub_endpoint_cosmosdb_account cosmos_storage $'  partition_key_name     = "deviceId"\n' '' ;;
     missing-template) replace_once_in_resource "${iothub_file}" azurerm_iothub_endpoint_cosmosdb_account cosmos_storage $'  partition_key_template = "{deviceid}"\n' '' ;;
     endpoint-container-drift) replace_once_in_resource "${iothub_file}" azurerm_iothub_endpoint_cosmosdb_account cosmos_storage 'partition_key_name     = "deviceId"' 'partition_key_name     = "tenantId"' ;;
     literal-prefix) replace_once_in_resource "${iothub_file}" azurerm_iothub_endpoint_cosmosdb_account cosmos_storage 'partition_key_template = "{deviceid}"' 'partition_key_template = "dev-{deviceid}"' ;;
     wrong-token) replace_once_in_resource "${iothub_file}" azurerm_iothub_endpoint_cosmosdb_account cosmos_storage 'partition_key_template = "{deviceid}"' 'partition_key_template = "{iothub}"' ;;
     body-derived-template) replace_once_in_resource "${iothub_file}" azurerm_iothub_endpoint_cosmosdb_account cosmos_storage 'partition_key_template = "{deviceid}"' 'partition_key_template = "{Body.deviceId}"' ;;
-    # After the MG-62 repoint, check 20 no longer keys on the SOURCE container.
-    # It RESOLVES the endpoint's target through the root wiring to the DESTINATION
-    # container azurerm_cosmosdb_sql_container.temperatures_shared. These cases
-    # prove the re-keyed check follows the wiring and stays anti-vacuous:
-    #
-    # resolved-container-drift: mutate the RESOLVED destination container's
-    # partition key. This case was UNREACHABLE while the check pinned the source
-    # label — the endpoint addresses temperatures_shared, so drifting it must now
-    # be caught (agreement mismatch against the endpoint's partition_key_name).
+    # Check 20 resolves the target container from the root wiring
+    # (temperatures_shared); these cases prove it follows the wiring.
+    # resolved-container-drift: change the resolved container's partition key.
     resolved-container-drift) replace_once_in_resource "${cosmos_file}" azurerm_cosmosdb_sql_container temperatures_shared 'partition_key_paths   = ["/deviceId"]' 'partition_key_paths   = ["/tenantId"]' ;;
-    # nonliteral-target-paths: the resolved container declares a non-literal
-    # partition_key_paths; the check cannot compare it and must FAIL, not skip.
+    # nonliteral-target-paths: a non-literal partition_key_paths must fail.
     nonliteral-target-paths) replace_once_in_resource "${cosmos_file}" azurerm_cosmosdb_sql_container temperatures_shared 'partition_key_paths   = ["/deviceId"]' 'partition_key_paths   = [var.temperatures_partition_path]' ;;
-    # missing-container-wiring: break the root module input the check resolves
-    # from, so hop 1 (module.iot_hub cosmos_container_id -> module output) yields
-    # a non-module reference. The check must FAIL, never fall back to a guess.
+    # missing-container-wiring: break the root module input (hop 1).
     missing-container-wiring) replace_once_in_file "${root_file}" '= module.cosmos_db.destination_container_ids.temperatures' '= local.orphaned_container_id' ;;
-    # renamed-output: rename the destination_container_ids output the wiring names,
-    # so hop 3 (module output -> container resource) cannot resolve. FAIL, not skip.
+    # renamed-output: rename the output the wiring names (hop 3).
     renamed-output) replace_once_in_file "${cosmos_outputs_file}" 'output "destination_container_ids"' 'output "destination_container_ids_renamed"' ;;
-    # unrelated-module-same-label: prove check 20 is SCOPED to the resolved module.
-    # Rename the real destination container away from the wired label so it no longer
-    # answers in its own module, then plant a same-labeled container carrying the
-    # CORRECT /deviceId in an UNRELATED module. The root wiring still resolves to
-    # azurerm_cosmosdb_sql_container.temperatures_shared (the outputs.tf reference is
-    # untouched). Before the cw_mod_dir scoping fix, the whole-INFRA_DIR scan let that
-    # foreign block satisfy the check vacuously (exit 0); the scoped check must FAIL —
-    # the wired target is absent from its own module and a same-labeled block in an
-    # unrelated module does not substitute for it.
+    # unrelated-module-same-label: rename the real container away and plant a
+    # correct same-labelled one in an unrelated module. Only the resolved module's
+    # directory counts, so this must fail.
     unrelated-module-same-label)
       replace_once_in_file "${cosmos_file}" \
         'resource "azurerm_cosmosdb_sql_container" "temperatures_shared" {' \
@@ -180,9 +150,7 @@ run_case() {
 }
 
 echo "run-iothub-cosmos-partition-key-fixtures: exercising ${CHECKER} with isolated INFRA_DIR copies"
-# The clean case proves the re-keyed check RESOLVED the endpoint through the root
-# wiring to the DESTINATION container temperatures_shared under the shared-db
-# resource, rather than passing vacuously against the source temperatures label.
+# The clean case resolved through the wiring to temperatures_shared.
 run_case clean 'endpoint resolved via root wiring to container azurerm_cosmosdb_sql_container.temperatures_shared (database azurerm_cosmosdb_sql_database.meatgeek_shared)'
 run_case missing-name 'is missing partition_key_name'
 run_case missing-template 'is missing partition_key_template'
@@ -190,15 +158,14 @@ run_case endpoint-container-drift 'partition_key_name "tenantId" does not match'
 run_case literal-prefix 'partition_key_template must be exactly "{deviceid}"'
 run_case wrong-token 'partition_key_template must be exactly "{deviceid}"'
 run_case body-derived-template 'must not reference Body or a payload-derived value'
-# Re-keyed target: mutating the RESOLVED destination container is rejected, and the
-# diagnostic names temperatures_shared — proving the check followed the repoint.
+# Changing the resolved container is rejected, and the message names
+# temperatures_shared.
 run_case resolved-container-drift "does not match azurerm_cosmosdb_sql_container.temperatures_shared's /tenantId partition property"
-# Anti-vacuity across the new resolution chain: each unresolvable target FAILS.
+# Each unresolvable hop fails.
 run_case nonliteral-target-paths 'must declare one literal partition_key_paths value'
 run_case missing-container-wiring 'cannot resolve module.iot_hub cosmos_container_id'
 run_case renamed-output 'does not expose key "temperatures" as a <type>.<name>.id container reference'
-# Scope regression (RF-3): a same-labeled container in an UNRELATED module must not
-# satisfy check 20 — the resolved target is looked up only in its own module dir.
+# A same-labelled container in an unrelated module does not satisfy check 20.
 run_case unrelated-module-same-label 'nor be satisfied by a same-labeled container in an unrelated module'
 
 if [ "${checks}" -ne 12 ] || [ "${failures}" -ne 0 ]; then

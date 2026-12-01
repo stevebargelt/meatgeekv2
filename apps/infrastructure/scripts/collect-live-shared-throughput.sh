@@ -1,111 +1,52 @@
 #!/usr/bin/env bash
 #
-# collect-live-shared-throughput.sh — the LIVE COLLECTOR half of the MG-53
-# post-create assertion. It runs the `az cosmosdb sql ...` read-backs against the
-# freshly-created destination and assembles the SINGLE "read-back bundle" JSON
-# document that scripts/assert-live-shared-throughput.sh consumes on stdin.
+# collect-live-shared-throughput.sh: the live half of the shared-throughput
+# check. Runs the `az cosmosdb sql ...` read-backs and writes the one bundle
+# assert-live-shared-throughput.sh reads (see that file for the shape). The
+# apply job pipes it straight into the gate.
 #
-# WHY THIS EXISTS — read this before changing anything here.
-# assert-live-shared-throughput.sh is authored fail-closed and portable, but it
-# consumes a pre-assembled bundle and asserts nothing on its own: it must be RUN,
-# against the live destination, with the bundle actually populated from Azure. A
-# fail-closed gate that is never executed is fail-OPEN — the degenerate case of the
-# very invariant MG-53 protects ("an assertion that could not run is never a
-# PASS"). This script is the missing collector: the apply job (infra-apply-dev.yml)
-# runs it after the create and pipes its stdout straight into the gate. It mirrors
-# the MG-58 precedent, where the live `az functionapp config appsettings list`
-# read-back is piped into scripts/assert-live-host-storage.sh.
+# The seam is deliberate: the gate is a pure function of the bundle (no az, no
+# credentials), so its fixtures run credential-less in CI; this script holds all
+# the Azure calls, and its own fixtures replace az through AZ_BIN.
 #
-# THE COLLECTOR/GATE SEAM IS DELIBERATE AND MUST BE KEPT. The gate is a pure
-# function of a bundle: no Azure, no `az`, no credentials — which is exactly what
-# lets run-assert-live-shared-throughput-fixtures.sh regression-test it credential-
-# less in CI. This collector holds ALL the live coupling. Do NOT fold the az calls
-# into the gate; do NOT teach the gate to reach the network. The seam is what makes
-# the gate testable, and run-collect-live-shared-throughput-fixtures.sh in turn
-# tests THIS collector credential-less by overriding AZ_BIN with a fake `az`.
+# Collects:
+#   (a) the database offer (`az cosmosdb sql database throughput show`);
+#   (b) each container's offer (`... container throughput show`);
+#   (c) each container's definition (`... container show`), which must succeed.
+# A missing offer makes `throughput show` exit nonzero, so the outcome is
+# recorded as queryOk/offerFound. offerFound=false requires an offer-absence
+# marker in stderr AND no target-absence marker (ResourceNotFound,
+# ResourceGroupNotFound, "could not be found"): a probe aimed at the wrong
+# account or group must not read as "shares the offer". Any other failure, or an
+# exit-0 database probe without a numeric `.resource.throughput`, is
+# queryOk=false, which the gate fails on.
 #
-# WHAT IT COLLECTS, into the bundle shape the gate documents (see that file's INPUT
-# section — this is the producer of exactly that document):
-#   (a) DATABASE OFFER — `az cosmosdb sql database throughput show` on the
-#       destination database. The OUTCOME is the assertion: a database with NO
-#       shared offer makes this command EXIT NONZERO rather than return JSON, so
-#       the outcome is carried explicitly as offerProbe.{queryOk,offerFound} and,
-#       when found, the full read-back as offerProbe.document.
-#   (b) PER-CONTAINER OFFER — `az cosmosdb sql container throughput show` for each
-#       of the seven destination containers. Same outcome encoding: a container with
-#       NO dedicated offer (the healthy shared case) exits nonzero, recorded as
-#       throughputProbe.{queryOk:true, offerFound:false}.
-#   (c) DEFINITIONS — `az cosmosdb sql container show` for each container against
-#       the destination database (definition). These MUST succeed and return a
-#       `.resource` object; a container-show that cannot be read is an operational
-#       failure here (the gate cannot assert a partition key it never received), so
-#       this collector FAILS CLOSED on it rather than emitting a bundle the gate
-#       would have to reject as malformed.
+# Writes only the bundle to stdout (schema and RU/s, no credentials); progress
+# goes to stderr.
 #
-#   The collector reads the DESTINATION database only. It once also read each
-#   container's SOURCE definition (sourceDefinition) for a definition-parity check;
-#   MG-54 deleted the source database, so that read — and the bundle field — were
-#   retired (HAR-10).
+# Portability: plain POSIX sh, identical under macOS bash 3.2, bash 5 and dash.
 #
-# QUERYOK/OFFERFOUND CLASSIFICATION IS FAIL-CLOSED. The gate's contract is that
-# "could not tell" (queryOk=false) is NEVER "nothing wrong". A throughput-show that
-# exits nonzero is classified offerFound=false ONLY when its stderr carries a
-# recognised OFFER-absence marker (the real no-offer case) AND carries NO
-# target-existence marker. The distinction is load-bearing: a probe aimed at the
-# wrong account, resource group, subscription or resource returns an ARM
-# not-found ("ResourceNotFound", "ResourceGroupNotFound", "could not be found",
-# "the Resource ... was not found") whose tokens overlap a bare "not found" — and
-# reading THAT as an absent offer would turn "we could not look at the right
-# target" into the strongest success claim ("we looked and it shares the offer").
-# So a target-existence not-found, like any other nonzero exit — not logged in,
-# network, throttled, a 5xx — is classified queryOk=false, which the gate then
-# fails closed on. Unrecognised is never read as "no offer", and neither is a
-# mistargeted probe. An exit-0 database probe that does not carry a numeric
-# `.resource.throughput` is likewise queryOk=false: a success we cannot interpret
-# is not an interpretation.
+# Exit codes:
+#   0  the bundle was written. Not a verdict: the gate decides.
+#   1  could not collect: a missing argument, no jq, an unreadable
+#      container-show, a bundle that could not be built. Nothing on stdout.
 #
-# OUTPUT — NAMES, SCHEMA AND RU/s NUMBERS, NEVER SECRETS. A container-show document
-# and a throughput offer carry schema and RU/s integers, not credentials or
-# connection strings (the destination account has local auth disabled, MG-24). The
-# assembled bundle is the same class of content the gate already prints on a diff,
-# so it is safe to pipe through a retained CI log — same rule as MG-58, where the
-# app-settings document (which DOES carry values) is piped straight into the gate's
-# stdin and never written to disk. This collector emits ONLY the bundle on stdout;
-# all progress goes to stderr and names containers/fields only.
-#
-# PORTABILITY. Written to run identically under macOS's default /bin/bash 3.2.57,
-# modern bash 5 and dash: no bash-4 case modification, no associative arrays, no
-# `mapfile`, no `${!arr[@]}`, no here-strings, no process substitution, no `[[ ]]`.
-# The container set is iterated by VALUE from a fixed space-separated list.
-#
-# EXIT CODES
-#   0  the bundle was assembled and written to stdout. This is NOT a verdict on the
-#      destination — the gate renders that. It only means collection succeeded.
-#   1  OPERATIONAL FAILURE / FAIL-CLOSED: missing/empty required argument, no jq, a
-#      container-show that could not be read, or a bundle that could not be
-#      assembled. Nothing is written to stdout on this path.
-#
-# USAGE
+# Usage:
 #   collect-live-shared-throughput.sh \
 #       --account-name <cosmos-account> --resource-group <rg> \
 #       --database-name <destination-db> \
 #       [--containers "cooks users recipes temperatures devices temperature-rollups leases"]
 #   AZ_BIN=/path/to/fake-az collect-live-shared-throughput.sh ...   # testing seam
-#
 set -u
 
 PROG="collect-live-shared-throughput"
 
 EX_OP=1
 
-# The `az` binary, overridable so the fixture harness can inject a fake that
-# returns canned read-backs and exit codes — the same seam that keeps this
-# collector testable without Azure or credentials.
+# The az binary; the fixtures replace it with a fake.
 AZ_BIN="${AZ_BIN:-az}"
 
-# The seven destination containers, spelled out ONCE and iterated by VALUE. This is
-# the SAME set the gate validates the bundle carries exactly; keep them in sync.
-# temperature-rollups and leases are the cook chart read model (HAR-74).
+# The seven containers, iterated by value; the same set the gate requires.
 DEFAULT_CONTAINERS="cooks users recipes temperatures devices temperature-rollups leases"
 
 die() { echo "${PROG}: FATAL: $*" >&2; exit "${EX_OP}"; }
@@ -148,35 +89,22 @@ trap 'rm -rf "${WORK}"' EXIT INT TERM
 
 echo "${PROG}: collecting the LIVE MG-53 destination read-backs (account=${ACCOUNT_NAME} rg=${RESOURCE_GROUP} dest-db=${DATABASE_NAME})" >&2
 
-# target_absent_marker <stderr-file> — 0 iff the captured az stderr indicates the
-# TARGET ITSELF (the account, resource group, subscription, or the ARM resource the
-# probe was aimed at) could not be resolved, as opposed to a throughput offer that
-# legitimately does not exist. These are ARM/management-plane not-found signals
-# (ResourceNotFound, ResourceGroupNotFound, "could not be found", "the Resource ...
-# was not found") and they mean we probed the WRONG place — never that the offer is
-# absent. Kept separate from the offer signal precisely so a mistargeted probe fails
-# closed instead of being read as a healthy shared container.
+# target_absent_marker <stderr-file>: 0 when az could not resolve the TARGET
+# (account, resource group, subscription, resource): the probe looked in the
+# wrong place.
 target_absent_marker() {
   grep -iE 'resourcenotfound|resource not found|resourcegroupnotfound|subscriptionnotfound|databaseaccountnotfound|the resource .* was not found|resource group .* (could not be found|not found|was not found)|could not be found' "$1" >/dev/null 2>&1
 }
 
-# offer_absent_marker <stderr-file> — 0 iff the captured az stderr carries the
-# specific "the throughput OFFER does not exist" signal (the real no-offer case): a
-# container/database that SHARES throughput rather than holding its own offer makes
-# `az ... throughput show` 404 the offer entity. This is the DocumentDB data-plane
-# "Entity with the specified id does not exist" 404, distinct from the ARM
-# target-existence errors above.
+# offer_absent_marker <stderr-file>: 0 when the throughput OFFER does not exist
+# (the data-plane "Entity with the specified id does not exist" 404), which is
+# how a container that shares throughput looks.
 offer_absent_marker() {
   grep -iE 'entity with the specified id does not exist|throughput is not defined|no throughput|the offer .* (does not exist|not found|was not found)|throughput .* (does not exist|not found)' "$1" >/dev/null 2>&1
 }
 
-# notfound_marker <stderr-file> — 0 iff this is a GENUINE absent-offer outcome: an
-# offer-absence signal AND NO target-existence signal. A broad "not found" that names
-# an absent account/resource-group/subscription/resource is NOT "no offer" — we could
-# not read the intended target, so it fails closed (queryOk=false), which is exactly
-# what the contract requires ("could not tell" is never "nothing wrong"). Narrow and
-# explicit on both sides: an UNRECOGNISED failure is never classified as "no offer",
-# and neither is a mistargeted probe that happens to carry a not-found token.
+# notfound_marker <stderr-file>: a genuine absent offer, meaning the offer
+# signal and no target signal.
 notfound_marker() {
   if target_absent_marker "$1"; then
     return 1
@@ -193,7 +121,7 @@ DB_ERR="${WORK}/db-offer.err"
 db_rc=$?
 
 if [ "${db_rc}" -eq 0 ]; then
-  # Success — it must carry a numeric .resource.throughput to be interpretable.
+  # Success must carry a numeric .resource.throughput.
   if jq -e '(.resource.throughput | type) == "number"' "${DB_OUT}" >/dev/null 2>&1; then
     DB_JSON="$(jq -n --arg name "${DATABASE_NAME}" --slurpfile doc "${DB_OUT}" \
       '{name:$name, offerProbe:{queryOk:true, offerFound:true, document:$doc[0]}}')" \
@@ -242,9 +170,7 @@ for name in ${CONTAINERS}; do
     echo "${PROG}: container '${name}': throughput probe did not run to a definite answer (queryOk=false) — the gate fails closed on this" >&2
   fi
 
-  # (c) definition — destination container-show. It MUST succeed and carry a
-  # .resource object; a definition the gate never received is an operational
-  # failure, not a healthy container.
+  # (c) The definition must succeed and carry a .resource object.
   DEF="${WORK}/${name}-dst.json"
   "${AZ_BIN}" cosmosdb sql container show \
     --account-name "${ACCOUNT_NAME}" --resource-group "${RESOURCE_GROUP}" \

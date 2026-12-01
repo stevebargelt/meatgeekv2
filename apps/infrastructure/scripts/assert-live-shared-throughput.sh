@@ -1,156 +1,69 @@
 #!/usr/bin/env bash
 #
-# assert-live-shared-throughput.sh — FAIL-CLOSED post-create assertion that the
-# MG-53 DESTINATION shared-throughput Cosmos database was materialised exactly as
-# intended: a SINGLE 400 RU/s offer at the DATABASE level, seven containers that
-# hold NO dedicated offer of their own, and the temperatures container partitioned
-# on /deviceId. It asserts the acceptance of MG-53 against LIVE Azure read-backs, in
-# the same fail-closed style as scripts/assert-live-host-storage.sh (MG-58).
+# assert-live-shared-throughput.sh: fail-closed check that the live shared
+# Cosmos database is built as intended (docs/adr/0006):
+#   (a) one MANUAL database-level offer at the expected RU/s (default 400);
+#   (b) none of the seven containers holds a dedicated offer;
+#   (c) temperatures is partitioned on exactly ["/deviceId"] (docs/adr/0007).
+# Each is invisible to the config-surface gates, and (c) cannot be repaired
+# after creation. tf-static-checks.sh check 20 checks the routing endpoint
+# against the container in HCL; this checks the live container.
 #
-# WHY THIS GATE EXISTS — read this before changing anything here.
-# MG-53 corrects a wrong mental model: the V2 dev Cosmos database carries NO
-# database-level offer, so each of its five containers silently received its own
-# 400 RU/s minimum manual offer (~2000 RU/s total) instead of the single shared
-# 400 RU/s the code intended. Cosmos provides NO mechanism for one container to
-# draw on a sibling's throughput; sharing requires ONE offer on the DATABASE. And
-# Azure cannot convert a dedicated-throughput container to shared in place, so the
-# fix is a NEWLY CREATED shared-throughput database. A destination that is built
-# wrong — a missing database-level offer, a container that kept a dedicated offer,
-# or a temperatures container that drifted off /deviceId — is not a valid
-# destination, and every one of those failures is INVISIBLE to the config-surface
-# gates. The live destination is the only surface these defects exist on, so
-# this gate reads live read-backs and asserts against them.
+# Every assertion sets a "ran" marker only on a recognised verdict, and PASS
+# needs all three markers and zero violations. Anything that stops an assertion
+# running exits before the verdict (CODING_STANDARDS.md "Every check can fail").
 #
-# AUTHORITY SPLIT — THIS SCRIPT OWNS THE DESTINATION'S CREATE-ONLY PARTITION KEY.
-# scripts/tf-static-checks.sh check 20 asserts the agreement between the IoT Hub
-# Cosmos routing endpoint's partition_key_name = "deviceId" and the SOURCE
-# temperatures container's partition_key_paths = ["/deviceId"]. Check 20 keys on
-# the SOURCE container label (azurerm_cosmosdb_sql_container.temperatures) and is
-# STRUCTURALLY BLIND to the differently-labeled destination container
-# (azurerm_cosmosdb_sql_container.temperatures_shared). Check 20 therefore covers
-# the SOURCE contract ONLY. THIS gate is authoritative for the DESTINATION's
-# create-only partition key: a container's partition key path cannot be repaired
-# after creation, and MG-73 proved the routed deviceId is derived from the
-# authenticated connection identity, so a destination temperatures container that
-# is NOT on /deviceId is an unrepairable mis-partition of a trust boundary. The
-# module tftest (MG-53 step 2) is the in-container plan-time net for the same
-# property; this gate is the live post-create net. Do NOT extend check 20 to the
-# destination label to "cover" this — that is not what check 20 is for.
-#
-# WHAT IT ASSERTS, against a single "read-back bundle" document (see INPUT below):
-#   (a) DATABASE-LEVEL OFFER EXISTS AT 400 RU/s. The destination database carries
-#       a shared-throughput offer (from `az cosmosdb sql database throughput
-#       show`) whose MANUAL throughput equals the expected value (default 400). An
-#       autoscale offer is NOT the intended manual shared offer and is a violation.
-#   (b) NO DESTINATION CONTAINER HOLDS A DEDICATED OFFER. For each of the seven
-#       containers (the five MG-53 entity containers plus HAR-74's
-#       temperature-rollups and leases), the per-container throughput probe (`az cosmosdb sql container
-#       throughput show`) must show NO offer. A probe that RETURNS an offer is a
-#       VIOLATION. A probe that could not RUN (auth/network/throttle) is a FATAL,
-#       never a pass — "no offer" and "could not tell" are different states and
-#       are carried distinctly in the bundle (see INPUT).
-#   (c) TEMPERATURES IS ON /deviceId. The destination temperatures container's
-#       partition key paths (from `az cosmosdb sql container show`) equal exactly
-#       ["/deviceId"]. This gate is authoritative for this create-only property.
-#
-#   RETIRED: SOURCE DEFINITION PARITY. This gate once had a fourth assertion that
-#   compared each destination container's definition against its SOURCE twin. MG-54
-#   deleted the source database, so there is no twin left to compare against, and
-#   that assertion was removed (HAR-10). The bundle no longer carries a
-#   sourceDefinition; one that still does is ignored, never consumed. The three
-#   destination assertions above are exactly as strict as before.
-#
-# NEVER A PASS ON AN ASSERTION THAT DID NOT RUN. Every one of the three assertions
-# above sets a "provably ran" marker only after it reaches a recognised verdict,
-# and the final PASS is re-derived from all three markers AND a zero violation
-# count — it cannot be reached by decrementing a counter or by an assertion that
-# silently skipped. Every operational failure (missing/empty/malformed/unreadable
-# input, a probe that could not run) is a FATAL that exits before the verdict. "Cannot tell" is NEVER "nothing wrong".
-#
-# INPUT — a single JSON "read-back bundle" the OPERATOR assembles from the live az
-# read-backs, passed as a file argument or on stdin (exactly one document, like
-# assert-live-host-storage.sh). The bundle carries the read-backs AND the OUTCOME
-# of each throughput probe, because a container/database with NO offer makes
-# `az ... throughput show` EXIT NONZERO rather than return JSON — that outcome is
-# the assertion, so it must be represented, not inferred from a missing file.
+# Input: one JSON read-back bundle, assembled by
+# collect-live-shared-throughput.sh, as a file or on stdin. It records each
+# throughput probe's OUTCOME, because `az ... throughput show` exits nonzero
+# when there is no offer:
 #
 #   {
 #     "database": {
 #       "name": "meatgeek-v2-dev-shared-db",
 #       "offerProbe": {
-#         "queryOk": true,          // did `az cosmosdb sql database throughput
-#                                   //   show` RUN to a definite answer? false =>
-#                                   //   auth/network/throttle => FATAL, never a pass
-#         "offerFound": true,       // did it return a database-level offer?
-#                                   //   false => NO shared offer => VIOLATION
-#         "document": { ... }       // the full read-back when offerFound; its
-#                                   //   .resource.throughput must equal expected
+#         "queryOk": true,     // the probe reached a definite answer; false => FATAL
+#         "offerFound": true,  // a database-level offer exists; false => VIOLATION
+#         "document": { ... }  // when offerFound: .resource.throughput must match
 #       }
 #     },
 #     "containers": [
 #       {
 #         "name": "temperatures",
 #         "throughputProbe": {
-#           "queryOk": true,        // did `az cosmosdb sql container throughput
-#                                   //   show` RUN to a definite answer? false => FATAL
-#           "offerFound": false     // did it return a dedicated offer?
-#                                   //   true => VIOLATION (container has its own offer)
+#           "queryOk": true,     // false => FATAL
+#           "offerFound": false  // true => VIOLATION (a dedicated offer)
 #         },
-#         "definition": { ... }   // destination `az cosmosdb sql container show`
+#         "definition": { ... }  // `az cosmosdb sql container show`
 #       },
-#       ... exactly the seven containers: cooks, users, recipes, temperatures,
-#           devices, temperature-rollups, leases
+#       ... exactly the seven: cooks, users, recipes, temperatures, devices,
+#           temperature-rollups, leases
 #     ]
 #   }
 #
-#   HOW THE OPERATOR FILLS queryOk / offerFound (documented so the classification
-#   is explicit and testable, never a brittle parse of az error text inside this
-#   gate): run the throughput-show; if it SUCCEEDS and returns an offer, set
-#   queryOk=true, offerFound=true (and include the document for the database).
-#   If it FAILS with the specific "offer/throughput not found" result (the shared
-#   container / no-offer database case), set queryOk=true, offerFound=false. If it
-#   fails for ANY OTHER reason (not logged in, network, throttled, wrong name),
-#   set queryOk=false — this gate then fails closed on it.
+#   queryOk=true, offerFound=false means the probe failed with "offer not
+#   found"; any other failure is queryOk=false. A leftover sourceDefinition (the
+#   retired source-parity input) is ignored.
 #
-# OUTPUT CONTRACT — NAMES AND REASONS, NEVER SECRETS. A container-show document and
-# a throughput offer carry schema and RU/s numbers, not credentials or connection
-# strings (the destination account has local auth disabled, MG-24). This gate
-# prints container names, field names, fixed reasons, RU/s integers, and the
-# temperatures partition-key paths. It is safe in a
-# retained CI log, same rule as assert-live-host-storage.sh.
+# Prints names, field names, fixed reasons, RU/s numbers and partition paths:
+# no credentials (local auth is off on the account).
 #
-# PORTABILITY IS A SECURITY PROPERTY HERE, NOT A STYLE NOTE. Written to run
-# IDENTICALLY under macOS's default /bin/bash 3.2.57, modern bash 5 and dash. No
-# bash-4 case modification (${v,,}/${v^^}), no associative arrays, no `mapfile`,
-# no `${!arr[@]}` index expansion, no here-strings (<<<), no process substitution,
-# no `[[ ]]`. A gate that ERRORS on one shell while still reaching a PASS on
-# another is FAIL-OPEN, and this repo has shipped exactly that bug once (a
-# bash-4-only ${1,,} let a foreign connection string through). Container names are
-# iterated by VALUE from a fixed space-separated list, never by index.
+# Portability: plain POSIX sh, identical under macOS bash 3.2, bash 5 and dash
+# (no arrays: containers are iterated by value from a fixed list).
 #
-# EXIT CODES — a caller depends on the distinction between "the destination is
-# provably wrong" and "I could not tell".
-#   0  PASS: (a) a 400 RU/s database-level offer exists, (b) zero containers hold a
-#      dedicated offer, and (c) temperatures is on /deviceId — all three
-#      assertions provably ran.
-#   3  VIOLATION: at least one assertion RAN and FAILED — no database-level offer,
-#      a container holding a dedicated offer, or temperatures off /deviceId. A real, provable defect in the destination; the failing
-#      assertion(s) are named. Distinct from operational failure so a caller can
-#      tell a genuine defect apart from an environment problem.
-#   1  OPERATIONAL FAILURE / FAIL-CLOSED: anything that prevented an assertion from
-#      provably running — no jq, a missing/unreadable/empty input, invalid JSON,
-#      a bundle that is not the expected shape (wrong top-level type, wrong
-#      container set, a probe that could not run).
+# Exit codes:
+#   0  all three assertions ran and passed.
+#   3  an assertion ran and failed: a real defect in the database.
+#   1  an assertion could not run: no jq, bad or empty input, the wrong shape
+#      or container set, a probe that did not run.
 #
-# USAGE
+# Usage:
 #   assert-live-shared-throughput.sh [--expected-throughput 400] \
 #       [--database-name <name>] <bundle.json>
 #   assert-live-shared-throughput.sh --expected-throughput 400 -   # explicit stdin
-#
 set -u
-# pipefail is a bash/ksh feature; dash lacks it and would print an error and skew
-# the exit code. Enable it only where supported — every pipeline below begins with
-# printf, which cannot fail, so correctness never DEPENDS on it (defense in depth).
+# pipefail only where the shell has it (dash does not); every pipeline starts
+# with printf, so correctness does not depend on it.
 if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 
 PROG="assert-live-shared-throughput"
@@ -159,13 +72,10 @@ PROG="assert-live-shared-throughput"
 EX_VIOLATION=3
 EX_OP=1
 
-# The seven destination containers, spelled out ONCE and iterated by VALUE (never
-# by index, which would need bash-4 ${!arr[@]}). This IS the required set: a bundle
-# that does not carry exactly these seven names is malformed and fails closed.
-# temperature-rollups and leases are the cook chart read model (HAR-74).
+# The seven containers, iterated by value. A bundle without exactly these is
+# malformed. temperature-rollups and leases are the chart read model.
 EXPECTED_CONTAINERS="cooks users recipes temperatures devices temperature-rollups leases"
-# The one container whose create-only partition key this gate owns, and the path
-# it must carry (agreeing with the IoT Hub endpoint's partition_key_name).
+# The container whose create-only partition key this gate checks, and its path.
 TEMPERATURES="temperatures"
 DEVICEID_PATH="/deviceId"
 
@@ -209,9 +119,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-# The expected throughput must be a positive integer. A missing/garbage expectation
-# is the vacuous-PASS class this file exists to close: a gate that "passes" because
-# it had no number to compare against is not asserting anything.
+# The expected throughput must be a positive integer, or there is nothing to
+# compare against.
 case "${EXPECTED_THROUGHPUT}" in
   ''|*[!0-9]*) usage; die "--expected-throughput must be a positive integer (got '${EXPECTED_THROUGHPUT}')" ;;
 esac
@@ -230,16 +139,14 @@ else
   JSON="$(cat)" || die "could not read the read-back bundle from stdin"
 fi
 
-# An empty read is NOT "nothing wrong". It is an assembly step that produced
-# nothing — a failed login, a swallowed error, a wrong path. Fail closed.
+# An empty read is a failed assembly step, not "nothing wrong".
 [ -n "${JSON}" ] || die "no input (empty ${SRC}) — an unreadable read-back bundle is NOT a healthy destination; refusing to report PASS on assertions that never ran"
 
 printf '%s\n' "${JSON}" | jq -e . >/dev/null 2>&1 || \
   die "input is not valid JSON (${SRC}) — refusing to report PASS on a bundle that could not be parsed"
 
-# jqp <filter> — echo the jq result over the bundle, or the literal __PROBE_ERROR__
-# if jq itself failed. Every structural probe below routes through this so a jq
-# error is a FATAL, never a silently-empty value that could trip a vacuous PASS.
+# jqp <filter>: the jq result, or __PROBE_ERROR__ if jq failed, so a jq error is
+# fatal rather than an empty value.
 jqp() {
   printf '%s\n' "${JSON}" | jq -r "$1" 2>/dev/null || printf '%s\n' '__PROBE_ERROR__'
 }
@@ -266,10 +173,8 @@ containers_type="$(jqp '(.containers | type) // "null"')"
 [ "${containers_type}" = "__PROBE_ERROR__" ] && die "the .containers probe failed on ${SRC}"
 [ "${containers_type}" = "array" ] || die "the bundle (${SRC}) has no '.containers' array (got '${containers_type}'). Fail-closed"
 
-# The container SET must be EXACTLY the seven expected names — no more, no fewer, no
-# duplicates. A bundle that silently omits a container would let (b)/(c) "pass" by
-# never running for it; a bundle with a duplicate name makes per-name lookup
-# ambiguous. Both are the vacuous-PASS class. Compare canonical sorted name lists.
+# Exactly the seven names, no more, no fewer, no duplicates: an omitted container
+# would never be asserted.
 got_names="$(jqpc '[ .containers[]? | .name ] | sort')"
 case "${got_names}" in *__PROBE_ERROR__*) die "the container-name probe failed on ${SRC}" ;; esac
 want_names="$(printf '%s\n' "${EXPECTED_CONTAINERS}" | tr ' ' '\n' | jq -R . | jq -c -s 'sort' 2>/dev/null || printf '%s\n' '__PROBE_ERROR__')"
@@ -277,10 +182,8 @@ case "${want_names}" in *__PROBE_ERROR__*) die "internal error building the expe
 [ "${got_names}" = "${want_names}" ] || \
   die "the bundle (${SRC}) does not carry EXACTLY the seven expected destination containers. expected=${want_names} got=${got_names} — a bundle missing/duplicating a container cannot be asserted (an omitted container would silently skip its offer/partition checks). Fail-closed"
 
-# Every container entry must be an object carrying a string name, a throughputProbe
-# object, and a definition object. The per-container assertions ARE those fields;
-# a malformed entry cannot be asserted against. A leftover sourceDefinition (the
-# retired parity input) is neither required nor read.
+# Every container entry: a string name, a throughputProbe object, a definition
+# object.
 malformed="$(jqp '
   [ .containers[]
     | if type != "object" then 1
@@ -298,10 +201,8 @@ esac
 [ "${malformed}" -eq 0 ] || \
   die "${malformed} container entr(y/ies) in ${SRC} are malformed (not an object with a string name, a throughputProbe{queryOk:bool,offerFound:bool}, and a definition object). Fail-closed"
 
-# The database offer probe must likewise carry boolean queryOk/offerFound. Read
-# each with an explicit type test, NEVER the jq `//` alternative operator: `false
-# // x` yields x in jq (false is treated as empty), so `//` would misread the
-# healthy offerFound=false case as a bad value. Fail-open by construction — avoided.
+# Booleans are read with an explicit type test, never jq `//`: `false // x`
+# yields x, which would misread the healthy offerFound=false.
 db_query_ok="$(jqp '.database.offerProbe | if (.queryOk | type) == "boolean" then (.queryOk | tostring) else "__BAD__" end')"
 [ "${db_query_ok}" = "__PROBE_ERROR__" ] && die "the database queryOk probe failed on ${SRC}"
 [ "${db_query_ok}" = "__BAD__" ] && die "the bundle (${SRC}) '.database.offerProbe.queryOk' is missing or not a boolean — the database offer outcome cannot be classified. Fail-closed"
@@ -317,9 +218,7 @@ echo "${PROG}: asserting the LIVE MG-53 destination shared-throughput database (
 echo "${PROG}: expected database-level offer: ${EXPECTED_THROUGHPUT} RU/s (manual); expected containers: ${EXPECTED_CONTAINERS}"
 echo
 
-# Optional cross-check of the database name against a caller-supplied expectation
-# (mirrors assert-live-host-storage.sh's --account-name: compares LIVE against
-# DESIRED). Only enforced when the caller passes --database-name.
+# Optional: the database name against the caller's expectation (--database-name).
 if [ -n "${DATABASE_NAME}" ]; then
   [ "${db_name}" = "${DATABASE_NAME}" ] || \
     die "the bundle's database name ('${db_name}') does not equal the expected --database-name ('${DATABASE_NAME}') — this bundle is not describing the database this run intended to assert. Fail-closed"
@@ -327,14 +226,13 @@ fi
 
 # --- verdict accounting -----------------------------------------------------
 violations=0
-# Each assertion sets its marker to 1 ONLY after it reaches a recognised verdict.
-# The final PASS requires all three markers AND zero violations, so no accept path
-# is reachable by an assertion that did not provably run.
+# Each marker is set only on a recognised verdict; PASS needs all three and zero
+# violations.
 ran_db_offer=0
 ran_container_offers=0
 ran_partition_key=0
 
-# report <subject> <reason> — a NAME/subject and a fixed reason. Never a secret.
+# report <subject> <reason>: a name and a fixed reason.
 report() {
   echo "  ✗ VIOLATION [${1}]" >&2
   echo "        reason: ${2}" >&2
@@ -342,13 +240,12 @@ report() {
 }
 
 # --- 3. Assertion (a): the database-level offer at EXPECTED_THROUGHPUT RU/s ---
-# The database offer probe must have RUN (queryOk). A probe that could not run is
-# a FATAL — "could not tell whether a shared offer exists" is never "it exists".
+# The probe must have run; "could not tell" is never "it exists".
 [ "${db_query_ok}" = "true" ] || \
   die "the database-level offer probe did not run to a definite answer (queryOk=false) — this is an operational failure (auth/network/throttle/wrong name), NOT an absent offer. Fail-closed"
 
 if [ "${db_offer_found}" = "true" ]; then
-  # An offer exists — now it must be a MANUAL offer at exactly EXPECTED_THROUGHPUT.
+  # An offer exists: it must be manual and exactly EXPECTED_THROUGHPUT.
   db_autoscale="$(jqp '((.database.offerProbe.document.resource.autoscaleSettings // null) != null) | tostring')"
   [ "${db_autoscale}" = "__PROBE_ERROR__" ] && die "the database autoscale probe failed on ${SRC}"
   db_ru="$(jqp '(.database.offerProbe.document.resource.throughput // null) | if type == "number" then tostring else "__BAD__" end')"
@@ -363,21 +260,16 @@ if [ "${db_offer_found}" = "true" ]; then
     echo "  · database-offer: a manual database-level offer exists at ${db_ru} RU/s (expected ${EXPECTED_THROUGHPUT}) — shared throughput is configured at the DATABASE level"
   fi
 else
-  # offerFound=false with queryOk=true: the probe RAN and found NO database-level
-  # offer. This is the core MG-53 defect (containers then each get their own offer).
+  # The probe ran and found no database-level offer: each container then gets its
+  # own.
   report "database-offer" "NO database-level shared-throughput offer exists on the destination database. Without a database-level offer, Cosmos gives each container its own 400 RU/s minimum offer (~2000 RU/s total) instead of the single shared ${EXPECTED_THROUGHPUT} RU/s the code intends — this is exactly the defect MG-53 exists to correct"
 fi
 ran_db_offer=1
 
 # --- 4. Assertion (b): NO destination container holds a dedicated offer -------
-# Iterate the fixed name list by VALUE. For each, the probe must have RUN; a probe
-# that returns an offer is a VIOLATION; a probe that could not run is a FATAL.
+# Each probe must have run; an offer is a violation.
 for name in ${EXPECTED_CONTAINERS}; do
-  # Read each boolean with an explicit type test, NOT the jq `//` operator (see the
-  # database probe above: `false // x` yields x, which would misread the healthy
-  # offerFound=false case). select() yields nothing on a name miss, so wrap in an
-  # array and require exactly one match — a defence even though the name set is
-  # already validated to be exactly the seven expected.
+  # Explicit type tests, not `//` (see above). Exactly one entry per name.
   c_query_ok="$(printf '%s\n' "${JSON}" | jq -r --arg n "${name}" '
     [ .containers[] | select(.name == $n) ] as $m
     | if ($m | length) != 1 then "__BAD__"
@@ -407,9 +299,6 @@ done
 ran_container_offers=1
 
 # --- 5. Assertion (c): temperatures partitions on /deviceId ------------------
-# THIS gate is authoritative for the destination's create-only partition key (see
-# the AUTHORITY SPLIT header). Read the destination temperatures container-show
-# partition key paths and require them to equal exactly ["/deviceId"].
 temp_pk="$(printf '%s\n' "${JSON}" | jq -c --arg n "${TEMPERATURES}" '
   (.containers[] | select(.name == $n) | .definition.resource.partitionKey.paths) // null' 2>/dev/null || printf '%s\n' '__PROBE_ERROR__')"
 case "${temp_pk}" in
@@ -427,11 +316,8 @@ fi
 ran_partition_key=1
 
 # --- 6. Verdict -------------------------------------------------------------
-# PASS is re-derived from all three assertions having provably RUN and the
-# violation count being exactly zero. No future edit can reach PASS by
-# decrementing a counter: each ran_* marker is set only after its assertion
-# reached a recognised verdict, and every operational failure above already
-# die()d with exit 1 before this point.
+# PASS needs all three ran_* markers and zero violations; operational failures
+# already exited 1.
 echo
 if [ "${ran_db_offer}" -ne 1 ] || [ "${ran_container_offers}" -ne 1 ] || [ "${ran_partition_key}" -ne 1 ]; then
   die "not all three assertions provably ran (db_offer=${ran_db_offer} container_offers=${ran_container_offers} partition_key=${ran_partition_key}) — refusing to report a verdict on an incomplete assertion. This is a bug in this gate, and it fails closed by design"
