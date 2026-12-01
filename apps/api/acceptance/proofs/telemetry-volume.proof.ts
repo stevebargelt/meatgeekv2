@@ -31,15 +31,10 @@ import { defineProofs, ProofFailure } from '../lib/proof';
  *      first.
  *
  * The last page never holds more readings than the first, so it costs more only
- * when reaching it does. Two causes have failed the ratio: `OFFSET` paging
- * (HAR-75), and #505, a query ordered by the enqueued time alone. That one
- * walked the range index of every device's readings, so a page cost about
- * 0.6 RU more per 1,000 readings other devices sent in the time it covers. The
- * simulated device's top-up lands in a few minutes, but its newest readings
- * (the last page) are spread over the days since, so the last page rose from
- * 68 RU to 131 RU in three days while a full middle page stayed at 47 RU. The
- * queries now order by `c.deviceId` first and use the (`/deviceId`, enqueued
- * time) composite index.
+ * when reaching it does: `OFFSET` paging, or an ORDER BY that walks the range
+ * index of every device's readings instead of the (`/deviceId`, enqueued time)
+ * composite index, which makes a page cost grow with what other devices sent
+ * in the time it covers.
  *
  * The device is registered to the caller by `telemetry-roundtrip.proof.ts`,
  * which runs first (file-name order). Readings are never deleted; they expire
