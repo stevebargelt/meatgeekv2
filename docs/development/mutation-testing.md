@@ -98,6 +98,65 @@ not a pass for that file.
 The review agent treats each finding the same way and lists every suppression it added or found in its review, so the
 owner reads each reason.
 
+## Go modules: record an equivalent mutant
+
+Gremlins (the Go modules' tool; see [tools/mutation](../../tools/mutation/README.md#go-modules-gremlins)) has no
+comment that suppresses one line's mutant. An equivalent Go mutant is recorded here instead, in the table for its
+package: file and line, the mutator (as `gremlins unleash` prints it), and a one-line reason. A finding on a line
+listed here with the same mutator is already handled, and the review checks it against this table instead of asking
+for a test. When the line moves, update its number in the same pull request. Steps 1 and 2 above still come first:
+a mutant goes in a table only when no input can tell it apart.
+
+To see one package's mutants, from the module root (`GOTOOLCHAIN=local`, an installed Go at least as new as `go.mod`):
+
+```sh
+gremlins unleash --exclude-files '_test\.go$' ./internal/queue
+```
+
+Some survivors below are not equivalent but cannot be seen by a test that keeps off real time and the real disk's
+durability (an `fsync`, a file left open, the background flush's ticker). They are marked *not observable*, with what
+would observe them.
+
+### `apps/data-pusher/internal/queue` (#515)
+
+| File:line | Mutator | Why it is equivalent |
+|---|---|---|
+| `queue.go:62` | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | *Not observable*: the interval only changes when the background flush ticks, which needs real time. |
+| `queue.go:171` | `CONDITIONALS_BOUNDARY` | Truncating a segment to the size it already has changes nothing. |
+| `queue.go:184` | `CONDITIONALS_BOUNDARY` | At equality the head is set to the value it already has. |
+| `queue.go:188` | `CONDITIONALS_BOUNDARY` | At equality the head is set to the value it already has. |
+| `queue.go:199` | `CONDITIONALS_BOUNDARY` | Reopening appends to an exactly full segment, but `Enqueue` (L249) rotates before it writes to a full segment. |
+| `queue.go:284` | `CONDITIONALS_BOUNDARY` | With head equal to next id no record has that id, so the scan below finds none and returns not ok too. |
+| `queue.go:295` | `INVERT_NEGATIVES`, `ARITHMETIC_BASE` | The loop always overwrites `segIdx`: the head is never below the first segment's first id (L184). |
+| `queue.go:315` | `CONDITIONALS_BOUNDARY` | Reading at the segment's end returns end of file, which returns not ok as leaving the loop does. |
+| `queue.go:371` | `CONDITIONALS_BOUNDARY` | At equality the eviction loop below does not run and nothing is logged. |
+| `queue.go:380` | `CONDITIONALS_BOUNDARY` | At equality `firstUnacked` is set to the value it already has. |
+| `queue.go:383` | `CONDITIONALS_BOUNDARY` | At equality the difference added to `dropped` is 0. |
+| `queue.go:391` | `CONDITIONALS_BOUNDARY` | At equality the head is set to the value it already has. |
+| `queue.go:437` | `CONDITIONALS_NEGATION` | *Not observable*: `Close` would leave the segment file open; only counting the process's file descriptors would see it. |
+| `queue.go:438` | `CONDITIONALS_NEGATION` (both) | Differs only when closing the segment file fails, which a test cannot cause on a file it just wrote. |
+| `queue.go:457` | `CONDITIONALS_NEGATION` | *Not observable*: skips the `fsync`; the bytes are in the file either way until power is lost. |
+| `queue.go:470` | `CONDITIONALS_NEGATION` | Both paths return nil when the flush succeeds. |
+| `queue.go:499` | `CONDITIONALS_BOUNDARY` | The interval is never 0 or less after the defaults, so neither comparison is true. |
+| `queue.go:499` | `CONDITIONALS_NEGATION` | *Not observable*: the background flush stops at once, which only a ticking clock shows. |
+| `queue.go:510` | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | *Not observable*: runs only when the background flush ticks. |
+| `segment.go:74` | `CONDITIONALS_BOUNDARY` | No two segments share a first id, so the sort order is the same. |
+| `segment.go:87` | `CONDITIONALS_BOUNDARY` | Writing an empty payload writes nothing. |
+| `segment.go:101` | `CONDITIONALS_NEGATION` (both) | Both branches return `io.EOF`. |
+| `segment.go:110` | `CONDITIONALS_BOUNDARY` | Reading 0 bytes succeeds and leaves the empty payload as it is. |
+| `segment.go:135` | `CONDITIONALS_BOUNDARY` | Reading at the file's end returns end of file, which returns the same values as leaving the loop. |
+
+Gremlins also reports `queue.go:26`, `27` and `29` (the default sizes, constant expressions) and the background
+flush's `queue.go:511` and `513` as not covered: no test reaches them without real time or 4 MB of writes per default.
+
+### `apps/device-controller/internal/rtd`
+
+| File:line | Mutator | Why it is equivalent |
+|---|---|---|
+| `divider.go:67` | `CONDITIONALS_BOUNDARY` | `c <= 0 \|\| c >= FullScale`: a count of 0 or 1023 already gives no reading, through the zero or out-of-range resistance it gives. |
+| `divider.go:85` | `CONDITIONALS_BOUNDARY` | `port >= Ports`: callers only pass ports 0 to 4. |
+| `rtd.go:67`, `rtd.go:73` | `CONDITIONALS_BOUNDARY` | A resistance or temperature exactly on its limit does not occur from a 10-bit count. |
+
 ## What is held for the owner
 
 The StrykerJS configs (`apps/*/stryker.config.json`, `apps/web/stryker.jest.*`) and `tools/mutation/` decide which
