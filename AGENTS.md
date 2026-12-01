@@ -17,6 +17,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `apps/web-e2e` | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`) | Playwright; Jest for helpers |
 | `apps/ios` | Native iPhone client. Not an Nx project | Swift, Xcode 26, SwiftPM |
 | `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 10 |
+| `apps/case` | The Device's 3D-printed case, as code: parts placed from the HAT's board file, tests, STL and 3MF. Not an Nx project; `apps/case/check.sh`, `apps/case/build.sh` (need `uv`) | Python 3.13, CadQuery |
 | `apps/data-pusher` | Device service that sends readings to IoT Hub; `cmd/simdevice` is the dev device | Go, Make |
 | `apps/device-controller` | Raspberry Pi temperature controller | Go, Make |
 | `apps/infrastructure` | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures | Terraform ~1.9, bash, Node |

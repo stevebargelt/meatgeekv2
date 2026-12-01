@@ -1,0 +1,86 @@
+"""Every number the case needs that the HAT's board file does not hold, each with its source (#534).
+
+All lengths are millimetres in the HAT board frame (see `case.board`): z is measured up from the
+Pi 4's top surface. A number no official source gives is named `*_ESTIMATE` and says so.
+"""
+
+from __future__ import annotations
+
+# --- Same Sky (CUI) SJ1-3533NG 3.5 mm jack, datasheet rev 1.06 ----------------------------------
+# https://www.sameskydevices.com/product/resource/sj1-353xng.pdf
+JACK_NOSE_DIAMETER = 6.00
+JACK_NOSE_LENGTH = 4.00
+JACK_NOSE_PAST_HAT_EDGE = 3.88  # its tip, past the HAT's jack edge (the board file draws the same)
+JACK_AXIS_ABOVE_HAT = 7.00  # barrel axis above the HAT's top surface
+JACK_BODY_TOP_ABOVE_HAT = 12.50
+
+# --- C&K PTS645VL31-2 right-angle button ----------------------------------------------------
+# C&K PTS645 series datasheet (the VL31-2 right-angle variant)
+BUTTON_PLUNGER_DIAMETER = 3.5
+BUTTON_AXIS_ABOVE_HAT = 4.05
+BUTTON_TIP_INSIDE_LEFT_EDGE = 0.85  # the board file's Fab drawing; at y = 20.0
+# The plunger stands this far proud of the switch body: the footprint's Fab drawing has the tip at
+# x 0.85 and the body's front face at x 1.41 (tests/test_button_wall.py reads both off the board).
+BUTTON_PLUNGER_PROUD = 0.56
+# Travel: the PTS645 series' 0.25 +0.2/-0.1 mm. The VL31's own drawing could not be fetched for #536,
+# so the case takes the series' worst case and the test piece confirms it (README).
+BUTTON_TRAVEL = 0.25
+BUTTON_TRAVEL_MAX = 0.45
+
+# --- Raspberry Pi 4 Model B, official mechanical drawing -------------------------------------
+# https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.pdf (and its DXF)
+PI_LENGTH = 85.0  # x 0 to 85: 20 mm past the HAT's right edge
+PI_WIDTH = 56.0  # y 0 to 56: the HAT is 0.5 mm longer at the jack edge
+PI_CORNER_RADIUS = 3.0
+# Back edge (y = 56), the jack side:
+PI_USB_C_X = (6.88, 15.53)
+PI_USB_C_HEIGHT = 3.2
+PI_USB_C_PAST_EDGE = 1.25
+PI_MICRO_HDMI_X = ((22.4, 29.6), (35.9, 43.1))
+PI_MICRO_HDMI_PAST_EDGE = 1.43
+PI_AUDIO_X = 54.0  # the audio jack's axis: 3.5 + 7.7 + 14.8 + 13.5 + 7.0 + 7.5 along the edge
+PI_AUDIO_PAST_EDGE = 2.5  # the audio jack's nose
+# Right end (x = 85): USB-A pairs and Ethernet.
+PI_USB_A_HEIGHT = 16.0
+PI_ETHERNET_HEIGHT = 13.5
+PI_RIGHT_PORTS_PAST_EDGE = 3.0
+# Left end (x = 0):
+PI_MICRO_SD_PAST_EDGE = 2.27
+# The card is under the Pi 4's PCB, among its underside parts. A microSD card is 11 mm wide (SD
+# Association physical spec); the drawing doesn't place it along the edge, so its centre is an estimate
+# and the pocket around it is generous (case.design.MICRO_SD_POCKET_MARGIN).
+MICRO_SD_CARD_WIDTH = 11.0
+PI_MICRO_SD_CENTRE_Y_ESTIMATE = 28.0  # about the middle of the 56 mm edge
+PI_PROCESSOR_LID = ((21.75, 16.0), (36.75, 31.0))  # (x0, y0), (x1, y1)
+
+# Not in the official drawing (#534 names these two as estimates):
+PI_PCB_THICKNESS_ESTIMATE = 1.5
+PI_UNDERSIDE_PARTS_ESTIMATE = 3.0  # tallest part under the Pi 4, below its PCB
+
+# Not in the official drawing either; read off the parts' own datasheets and photos, to be checked on
+# the printed test piece. Each only sizes an inside pocket, never a hole through the wall.
+PI_MICRO_HDMI_HEIGHT_ESTIMATE = 3.5  # a micro-HDMI (type D) receptacle is about 3.5 mm tall
+PI_AUDIO_NOSE_DIAMETER_ESTIMATE = 6.0
+PI_AUDIO_AXIS_ABOVE_PI_ESTIMATE = 3.0
+
+# --- USB-C cable plug ---------------------------------------------------------------------------
+# USB Type-C Cable and Connector Specification (rev 2.x), the plug overmould's recommended maximum:
+# 12.35 x 6.50 mm. The opening takes that, so a cable's moulded plug seats fully, not only its metal shell.
+USB_C_OVERMOULD = (12.35, 6.50)  # width (x), height (z)
+
+# --- The stack: Pi 4, 11 mm standoffs, HAT ------------------------------------------------------
+# Raspberry Pi HAT mechanical drawing, https://github.com/raspberrypi/hats/blob/master/hat-board-mechanical.pdf:
+# the 11 mm stack between the Pi and the HAT (apps/hat/README.md's standoffs).
+STANDOFF_HEIGHT = 11.0
+HAT_THICKNESS = 1.6  # the HAT's board file, (general (thickness 1.6)); tests/test_board.py checks they agree
+HAT_UNDERSIDE_Z = STANDOFF_HEIGHT  # 11.0
+HAT_TOP_Z = HAT_UNDERSIDE_Z + HAT_THICKNESS  # 12.6
+# Pin height above the HAT's top: #534's stack numbers, which name no datasheet for it. Used by no part yet.
+HEADER_PINS_ABOVE_HAT = 8.34
+JACK_AXIS_Z = HAT_TOP_Z + JACK_AXIS_ABOVE_HAT  # 19.6: the base/lid split
+PI_UNDERSIDE_Z = -PI_PCB_THICKNESS_ESTIMATE  # -1.5
+PI_UNDERSIDE_PARTS_Z = PI_UNDERSIDE_Z - PI_UNDERSIDE_PARTS_ESTIMATE  # -4.5
+
+# --- M2.5 countersunk screw (ISO 10642) up through the base into the standoffs ------------------
+M25_CLEARANCE_DIAMETER = 2.9  # ISO 273 medium fit
+M25_HEAD_DIAMETER = 5.0  # ISO 10642 dk max, 90 degree head

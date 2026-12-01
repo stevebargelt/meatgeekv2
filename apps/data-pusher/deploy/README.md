@@ -284,6 +284,12 @@ the owner types the password once per phase. No sudoers change is made.
     changes nothing. A list, read or modify that fails any other way exits 1
     with the command to run by hand; the controller is already running, and
     a second run retries.
+  - **Wi-Fi watchdog (#554):** it installs `meatgeek-wifi-watchdog.sh` as
+    `/usr/local/sbin/meatgeek-wifi-watchdog` (`0755`) and
+    `meatgeek-wifi-watchdog.service` and `.timer` in `/etc/systemd/system`,
+    then enables and starts the timer. It restarts the timer only when one of
+    the two units changed; a new script needs no restart, because the timer
+    starts it afresh each minute.
 - **`start`:**
   - It writes `/etc/meatgeek-pusher/env` (`0640`, `root:meatgeek`) with the
     ID scope, the device id, the state dir and `DEVICE_URL`. It holds no
@@ -299,6 +305,41 @@ the owner types the password once per phase. No sudoers change is made.
   - It always removes `/tmp/meatgeek-onboard`.
 
 `MEATGEEK_ROOT` prefixes every path, for the tests.
+
+## `meatgeek-wifi-watchdog.sh`
+
+A Raspberry Pi 4's Wi-Fi chip (BCM4345/6, `brcmfmac`) can stay stuck after an
+access point rejects it: NetworkManager retries forever and every attempt
+fails until the chip is reset (#554). The watchdog resets it. It is POSIX
+`sh`, runs as root, and `meatgeek-wifi-watchdog.timer` starts it 2 minutes
+after boot and then once a minute (`meatgeek-wifi-watchdog.service`,
+`Type=oneshot`).
+
+- **Online** means the first default route's gateway answers `ping -c 3 -W 2`.
+  An online run deletes the outage, and logs how long it lasted.
+- **Offline** (no default route, or no answer): the first offline run writes
+  the time to `/run/meatgeek-wifi-watchdog`. Later runs take at most one step
+  each, and each step once per outage:
+
+  | Offline for | Step |
+  | --- | --- |
+  | 3 minutes | `systemctl restart NetworkManager` |
+  | 6 minutes | `modprobe -r brcmfmac_wcc brcmfmac` (or `modprobe -r brcmfmac` when the kernel has no `brcmfmac_wcc`), then `modprobe brcmfmac` |
+  | 15 minutes | `systemctl reboot`, at most once an hour |
+
+- **Reboots** are recorded in `/var/lib/meatgeek-wifi-watchdog.last-reboot`.
+  Within an hour of the last, the reboot is put off, logged once, and taken
+  when the hour has passed if the Pi is still offline. A clock behind the
+  recorded reboot counts as within the hour, so a wrong clock never reboots in
+  a loop. The outage is in `/run`, so a reboot starts a new one.
+
+A run whose `date +%s` gives no time does nothing, and an outage whose start
+can't be read starts over from that run, so a bad time never takes every step
+at once.
+
+Every message goes to the journal with the tag `wifi-watchdog`:
+`journalctl -t wifi-watchdog`. `MEATGEEK_ROOT` prefixes both state paths, for
+the tests.
 
 ## Exit codes
 
@@ -345,7 +386,19 @@ URL or a command's arguments.
 - the I2C line is added once;
 - the wait in `start` passes an expired code and times out with exit 5.
 
-The fake `sleep` counts polls and never sleeps.
+The fake `sleep` counts polls and never sleeps. The remote-install tests also
+check that the watchdog is installed and its timer enabled and started, and that a changed
+watchdog unit restarts the timer.
+
+`watchdog_test.go` runs `meatgeek-wifi-watchdog.sh` under `dash` and under
+`bash` against a temporary root, with fake `ip`, `ping`, `systemctl`,
+`modprobe`, `logger` and `date`. The fake `date` is the clock: each run reads
+the time the test set. It checks that an online run clears the outage; that
+3, 6 and 15 minutes offline each take their step once, and not a second
+early, one step per run; that no default route is offline; that a new outage
+starts over; that an unreadable outage start or a `date` with no time takes
+no step; and that a reboot within the hour of the last is put off until the
+hour has passed.
 
 They run under `npx nx test data-pusher`:
 

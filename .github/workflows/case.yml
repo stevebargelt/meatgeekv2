@@ -1,0 +1,55 @@
+# The Device case (apps/case): runs its tests against the HAT's board file (apps/case/check.sh),
+# builds the print files (apps/case/build.sh) and uploads them as the `case-print-files` artifact.
+# Runs when the case, the HAT's board file or this workflow changes. Not a required check.
+name: Case
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/case/**'
+      - 'apps/hat/kicad/meatgeek-hat.kicad_pcb'
+      - 'apps/hat/hat/sexpr.py'
+      - '.github/workflows/case.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/case/**'
+      - 'apps/hat/kicad/meatgeek-hat.kicad_pcb'
+      - 'apps/hat/hat/sexpr.py'
+      - '.github/workflows/case.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  case:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # check.sh and build.sh make their own Python 3.13 venv with the pinned CadQuery through uv.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: '0.13.11'
+          enable-cache: false
+
+      - name: Check the case
+        run: bash apps/case/check.sh
+
+      - name: Build the print files
+        run: bash apps/case/build.sh
+
+      - name: Upload the print files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: case-print-files
+          path: |
+            apps/case/build/*.stl
+            apps/case/build/*.3mf
+          if-no-files-found: error

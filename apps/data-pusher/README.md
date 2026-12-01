@@ -402,8 +402,12 @@ these files from `deploy/`:
 | `meatgeek-controller.service` | `/etc/systemd/system/meatgeek-controller.service` |
 | `meatgeek-pusher.service`     | `/etc/systemd/system/meatgeek-pusher.service`     |
 | `99-meatgeek.rules`           | `/etc/udev/rules.d/99-meatgeek.rules`             |
+| `meatgeek-wifi-watchdog.sh`   | `/usr/local/sbin/meatgeek-wifi-watchdog`          |
+| `meatgeek-wifi-watchdog.service` | `/etc/systemd/system/meatgeek-wifi-watchdog.service` |
+| `meatgeek-wifi-watchdog.timer`   | `/etc/systemd/system/meatgeek-wifi-watchdog.timer`   |
 
-Both units run as the system user `meatgeek` with `Restart=on-failure`. The
+The controller's and the pusher's units run as the system user `meatgeek` with `Restart=on-failure`.
+The Wi-Fi watchdog runs as root once a minute; `deploy/README.md` describes it. The
 pusher's unit is `After=` and `Wants=` the controller. It gets
 `/var/lib/meatgeek-pusher` (mode `0700`) from `StateDirectory=`. It reads
 `/etc/meatgeek-pusher/env` (mode `0640`, `root:meatgeek`), which holds
