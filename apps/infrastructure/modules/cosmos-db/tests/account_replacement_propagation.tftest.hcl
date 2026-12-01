@@ -1,158 +1,19 @@
-# Account/child replacement-pairing test for the cosmos-db module (MG-48).
+# Cosmos account and children: the premise of their replacement triggers.
 #
-# Runs the module as the config-under-test with a MOCKED azurerm provider — NO
-# live Azure, NO credentials, NO apply.
+# Mocked provider, plan only. A plan-only test starts from empty state, so it
+# cannot see a replacement, and replace_triggered_by never appears in plan JSON:
+# tf-static-checks.sh check 18 is the guard for the triggers themselves (read its
+# exclusion boundary before concluding a reference is covered). See
+# docs/adr/0014-replacement-triggers-name-the-parents-id.md.
 #
-# WHAT THIS FILE DOES NOT DO — read before trusting it as the regression guard.
-# It does NOT prove that replacing azurerm_cosmosdb_account.main plans the SQL
-# database and its seven containers for replacement. That property is a state
-# DIFF: a resource can only be "replaced" relative to a prior state. A
-# `terraform test` run block with `command = plan` always starts from EMPTY
-# state, and static check 15 forbids `command = apply` because the PR gate is
-# credentialless — so a tftest that satisfies check 15 has no prior state and
-# can never observe a replacement. `plan_options { replace = [...] }` does not
-# help either: with nothing in state it is a no-op. And `replace_triggered_by`
-# is a lifecycle meta-argument that never appears in `terraform show -json`, so
-# the plan JSON cannot be inspected for it either.
-#
-# The same blindness applies to the trigger FORM discussed below: nothing in a
-# plan-only, credentialless test can see whether a trigger names a parent or that
-# parent's `.id`. Both limits land in the same place.
-#
-# No Terraform-native test can observe this property. STATIC CHECK 18 in
-# apps/infrastructure/scripts/tf-static-checks.sh is the real guard: it scans the
-# committed HCL for every child that reaches a parent by the parent's configured
-# name and requires that child to carry a matching lifecycle.replace_triggered_by
-# naming that parent's `.id`. It is DISCOVERY-DRIVEN rather than an allowlist,
-# which makes it complete over the reference SHAPES its scan recognizes — a new
-# resource of a type nobody anticipated is covered the day it is written. That is
-# NOT the same as being enumeration-complete, and an earlier revision of this
-# preamble claimed it was. The correction matters, so it is stated rather than
-# quietly dropped: a lexical scan can only match shapes it was taught, every
-# unmatched shape is an unguarded pairing, and check 18's own exclusion boundary
-# is the authoritative list of what it does not see. Read that boundary, not this
-# file, before concluding a reference is covered.
-#
-# A second limit, stated plainly: the assertions below compare VALUES, and value
-# equality cannot distinguish "the child references the parent" from "the child
-# happens to restate the same literal". Only check 18's lexical scan sees the
-# reference itself. What value equality DOES catch is the failure mode that would
-# invalidate the fix — see below.
-#
-# What this file DOES pin is the premise the fix rests on. Each child reaches its
-# parent through the parent's CONFIGURED `name` (`account_name` on the database
-# and on all seven containers; `database_name` on the seven containers), and every
-# one of those names is a pure function of input variables — a static literal,
-# identical before and after a replacement. That is exactly why those references
-# propagate ORDERING but not REPLACEMENT, and therefore why each of the eight
-# children needs its own `replace_triggered_by` lifecycle block in main.tf.
-# (Arguments are named rather than line numbers, which rot — an earlier revision
-# of this preamble cited six line numbers and every one of them was already
-# stale by the time it was read.)
-#
-# The concrete failure this premise explains: `free_tier_enabled` is create-only,
-# so claiming the free tier REPLACED the dev account. Azure destroyed the account
-# and, with it, meatgeek-v2-dev-db and all five containers — but Terraform had
-# never planned those six for replacement, so state went on listing them as
-# existing. The IoT Hub Cosmos endpoint create then failed with Azure IH400142
-# "Database does not exist. DatabaseName: meatgeek-v2-dev-db".
-#
-# THE TRIGGER MUST NAME THE PARENT'S `.id`, NOT THE PARENT (MG-48 re-dispatch,
-# finding F4). Every lifecycle block in main.tf must read
-# `replace_triggered_by = [azurerm_cosmosdb_account.main.id]` — an ATTRIBUTE
-# reference. The bare whole-resource form,
-# `replace_triggered_by = [azurerm_cosmosdb_account.main]`, is a different and
-# far more dangerous thing, and the first revision of this fix shipped it:
-#
-#   - A whole-resource reference fires when the parent is planned for an in-place
-#     UPDATE as well as for replacement. That is not a guess; it was MEASURED on a
-#     synthetic terraform_data graph (Terraform 1.9.8, real apply, no credentials
-#     — transcripts in the MG-48 step-4 result notes), and the measurement is what
-#     makes the hazard concrete rather than theoretical.
-#   - An attribute reference fires only when that attribute's VALUE changes. A
-#     parent planned for replacement has all of its computed attributes marked
-#     unknown ("known after apply"), so `.id` is unknown and the trigger fires.
-#     A parent planned for an in-place update keeps its `.id` from state, so it
-#     does not. That is exactly the intended semantics — and, unlike
-#     update-also-fires, it is a documented property of Terraform rather than an
-#     observed one, which is the safer thing for a data-loss guard to rest on.
-#
-# What the bare form would have cost HERE, on this account, today: `tags`,
-# `consistency_policy.consistency_level` and `backup.interval_in_minutes` are all ordinary
-# variable-driven arguments of azurerm_cosmosdb_account.main that Azure updates
-# IN PLACE. Under a bare trigger, adding a cost-centre tag would have destroyed
-# and recreated meatgeek-v2-dev-db and all five containers, losing every stored
-# document — a routine edit turned into total data loss, strictly worse than the
-# ghost-state bug this ticket exists to fix. The run block
-# `account_carries_in_place_updatable_arguments` below pins that premise: it
-# asserts those three arguments really are configured, variable-driven values, so
-# that if someone ever proposes the bare form again the hazard is not hypothetical
-# and does not have to be re-derived.
-#
-# The database is the same shape one level down, latent rather than live: it has
-# no in-place-updatable argument today, but the moment anyone adds `throughput`
-# or `autoscale_settings` to it a bare trigger would recreate all seven containers
-# on a throughput tweak. Its trigger must be `.id` for that reason too, not only
-# for symmetry.
-#
-# Note the boundary of what `.id` buys: it stops OVER-triggering on in-place
-# updates. It does not weaken under-triggering coverage, because the case that
-# matters — the parent planned for replacement — is precisely the case where the
-# id goes unknown. And a parent planned for CREATE does not fire either form
-# (also measured), which is why none of these blocks add a token to the MG-48
-# repair plan and CREATES-ONLY survives.
-#
-# If anyone ever makes a child reach its parent through a COMPUTED attribute in a
-# real ARGUMENT (`.id`, or a name Azure hands back), the assertions below fail —
-# under the mocked provider a computed attribute is UNKNOWN at plan time, so the
-# condition cannot be evaluated — and the lifecycle blocks should be revisited: a
-# reference to a computed attribute carries replacement on its own. This is about
-# ARGUMENTS only. The `.id` references inside the lifecycle blocks do not make
-# anything below unknown: `replace_triggered_by` is a meta-argument that feeds no
-# attribute of the resource that carries it.
-#
-# REFERENCE AUDIT OF THIS MODULE, and a correction to an earlier revision of this
-# file. The MG-48 re-dispatch found that the sibling iot-hub module carried a
-# whole class of parent reference nobody had enumerated: values that reach a
-# parent by configured name WITHOUT being a bare `<type>.<label>.name` — an
-# `entity_path` whose field name does not end in `_name`, and a parent name
-# interpolated inside a larger string. Both are invisible to a scan keyed on the
-# argument's name or on a bare reference. So this module was re-scanned for every
-# managed-resource reference of any shape, not just the ones check 18 matches:
-#
-#   grep -nE '(^|[^A-Za-z0-9_.])azurerm_[a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+' main.tf
-#   grep -nE '"\$\{[^}]*azurerm_' main.tf
-#
-# Result inside `resource` blocks: 17 managed-resource references in ARGUMENTS,
-# and ZERO interpolated ones — the shape that broke iot-hub does not occur in this
-# module. The 17 fall into exactly three attribute shapes, all configured, all
-# therefore ordering-only:
-#
-#   account_name        = azurerm_cosmosdb_account.main.name           (6: db + 5 containers)
-#   database_name       = azurerm_cosmosdb_sql_database.meatgeek_shared.name  (5: containers)
-#   resource_group_name = azurerm_cosmosdb_account.main.resource_group_name (6)
-#
-# (The `.id` references introduced by F4 are lifecycle triggers, not arguments,
-# and are deliberately excluded from that count — they are the remedy, not
-# instances of the class.)
-#
-# That third shape is the correction. An earlier revision of this preamble
-# declined to assert `resource_group_name` "for the same reason check 18 excludes
-# it — it is not a Cosmos-account pairing." That is FALSE HERE, and a reader who
-# believed it would mis-enumerate the module. These lines do not reach a resource
-# group at all: they reach `azurerm_cosmosdb_account.main`, the very parent this
-# file is about, through a configured attribute that simply is not called `name`.
-# They are Cosmos-account pairings. Check 18 skips them TWICE — once because the
-# field is `resource_group_name`, once because the value's trailing attribute is
-# not `.name` — so nothing but this file pins them.
-#
-# They are not a defect: the same
-# `replace_triggered_by = [azurerm_cosmosdb_account.main.id]` that covers the
-# `account_name` reference covers this one, because it names the parent, not the
-# attribute the child happens to read. The point is that the coverage is a
-# coincidence of the two shapes sharing a parent, not something either scan
-# verified — so the shape is asserted below rather than excluded on a rationale
-# that does not hold.
+# What this file pins: every child reaches its parent through CONFIGURED values
+# (account_name, database_name, and resource_group_name, which check 18 does not
+# scan), each a pure function of input variables, so the references order but
+# never replace, and each child needs its own `.id` trigger. And the account has
+# arguments Azure updates in place, which is why the trigger must be `.id` and
+# never the bare resource. If a child ever reaches a parent through a computed
+# attribute, these assertions fail (unknown at plan time) and the triggers should
+# be revisited.
 #
 # Run:  terraform -chdir=apps/infrastructure/modules/cosmos-db test
 # (init the module dir with `terraform init -backend=false` first).
@@ -167,10 +28,8 @@ variables {
   location            = "westus2"
 }
 
-# The three parent names the whole graph hangs off. Each must be derivable from
-# input variables ALONE: a value Terraform computes from config survives a
-# replacement byte-for-byte, which is the entire reason the children below cannot
-# see their parent go away.
+# The three parent names, each derivable from input variables alone, so each
+# survives a replacement unchanged.
 run "parent_names_are_configured_values_that_survive_replacement" {
   command = plan
 
@@ -190,20 +49,10 @@ run "parent_names_are_configured_values_that_survive_replacement" {
   }
 }
 
-# THE PREMISE BEHIND THE `.id` TRIGGER FORM (MG-48 finding F4).
-#
-# Every lifecycle block in main.tf triggers on `<parent>.id`, never on the bare
-# `<parent>` address, because a whole-resource reference fires on the parent's
-# in-place UPDATE as well as its replacement (measured — see the preamble). That
-# distinction only matters if this account actually HAS arguments Azure updates in
-# place, driven by values a maintainer would plausibly change. It does, and this
-# run block pins that: the three assertions below are the concrete edits that a
-# bare trigger would have turned into destroy-and-recreate of the SQL database and
-# all seven containers.
-#
-# The run-level variables deliberately differ from the module defaults, so each
-# assertion demonstrates the value FLOWING from a variable into the account rather
-# than two defaults agreeing by accident.
+# The account has arguments Azure updates in place (tags, consistency level,
+# backup interval), driven by variables: under a bare trigger, each edit would
+# recreate the database and every container. The run variables differ from the
+# defaults so each value is shown flowing from its variable.
 run "account_carries_in_place_updatable_arguments" {
   command = plan
 
@@ -229,9 +78,8 @@ run "account_carries_in_place_updatable_arguments" {
   }
 }
 
-# The database reaches its account by the account's CONFIGURED name, not by its
-# id. Ordering only. azurerm_cosmosdb_sql_database.meatgeek_shared therefore needs
-# lifecycle.replace_triggered_by = [azurerm_cosmosdb_account.main.id].
+# The database reaches its account by configured name: ordering only, so it needs
+# a trigger on the account's `.id`.
 run "database_reaches_its_account_through_the_accounts_configured_name" {
   command = plan
 
@@ -241,17 +89,9 @@ run "database_reaches_its_account_through_the_accounts_configured_name" {
   }
 }
 
-# THE THIRD SHAPE, asserted because no static scan sees it. Every one of the eight
-# children also reaches azurerm_cosmosdb_account.main through the account's
-# CONFIGURED `resource_group_name` attribute. It is a reference to the ACCOUNT —
-# not to a resource group — and it is exactly as ordering-only as `account_name`,
-# for exactly the same reason: the value is var.resource_group_name passed
-# through, byte-identical before and after the account is replaced.
-#
-# The first assertion is the load-bearing one: it pins that the attribute really
-# is a pure function of the input variable. If the account's resource_group_name
-# ever became computed, this reference would start carrying replacement on its
-# own and the lifecycle blocks would no longer be the thing doing the work.
+# Every child also reaches the account through its configured resource_group_name
+# (a reference to the account, not to a resource group), which no static scan
+# sees. If that attribute ever became computed, it would carry replacement itself.
 run "children_reach_the_account_through_its_configured_resource_group_name" {
   command = plan
 
@@ -279,12 +119,8 @@ run "children_reach_the_account_through_its_configured_resource_group_name" {
   }
 }
 
-# All seven destination containers reach the account AND the shared database by
-# configured name. Each therefore needs replace_triggered_by naming BOTH parents'
-# ids: the account because Azure destroys the container with it, and the database
-# because a replaced database is a new, empty database that the old container is
-# not in. (MG-54 deleted the five source containers; the *_shared destination
-# twins carry identical replace_triggered_by blocks, so the contract lives on.)
+# Each container reaches the account and the shared database by configured name,
+# so it needs triggers on both parents' ids: a replaced database is a new, empty one.
 run "containers_reach_their_parents_through_configured_names" {
   command = plan
 
