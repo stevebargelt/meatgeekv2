@@ -53,7 +53,8 @@ npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
   go to the untracked `reports/stryker/api/`. `npx nx run web:mutate` does the same for `web`: it skips spec files,
   `src/test/` and the two entry points (`src/main.tsx`, `src/silent-renew/main.ts`), runs `nx test web`'s suite
   through `apps/web/stryker.jest.config.ts` (the same config with the test environment wrapped for Stryker), and
-  writes to `reports/stryker/web/`.
+  writes to `reports/stryker/web/`. Reading and fixing the mutation comment's findings, and suppressing an
+  equivalent mutant: [mutation testing](docs/development/mutation-testing.md).
 - Browser tests (CI's `web-e2e` job): `npx playwright install chromium`, then `npx nx e2e web-e2e`.
 - Needs a Cosmos DB emulator: `npx nx run api:test-emulator` runs the `*.emulator.spec.ts` files against
   `COSMOS_EMULATOR_ENDPOINT`. CI runs it on `windows-2025`; see [the emulator tier](docs/development/ci-cd.md#cosmos-emulator-tier-har-12).
