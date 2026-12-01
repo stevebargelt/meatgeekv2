@@ -17,6 +17,7 @@ import {
   ACTIVITY_CHANNEL_CALL,
   ACTIVITY_CHANNEL_FAILED,
   ACTIVITY_UPDATE_FAILED,
+  channelCallMessage,
   endCookActivity,
   updateCookActivity,
   watchChannels,
@@ -344,6 +345,11 @@ describe('each channel call is one info line', () => {
     expect(messages).toEqual([]);
     expect(lines.join('\n')).not.toContain('channel-new');
     expect(lines.join('\n')).not.toContain(PROVIDER_TOKEN);
+  });
+
+  it('the lines start with the words the App Insights queries match', () => {
+    expect(channelCallMessage('delete', 'c', 204, '')).toBe('activity channel call op=delete cookId=c status=204');
+    expect(ACTIVITY_UPDATE_FAILED).toBe('activity update failed');
   });
 
   it('a refused update is logged and warned', async () => {
