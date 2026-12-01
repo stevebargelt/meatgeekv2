@@ -92,7 +92,7 @@ func TestCreatesFileWithContentAndNoTempLeft(t *testing.T) {
 	}
 }
 
-// The process umask (0022 on most systems) would narrow 0o666 to 0o644 if the
+// The test sets the umask to 0o077, which would narrow 0o666 to 0o600 if the
 // mode came from the create; the target gets exactly the requested mode.
 func TestModeIsExactlyPermNotNarrowedByUmask(t *testing.T) {
 	old := syscall.Umask(0o077)
@@ -139,14 +139,17 @@ func TestWriteSwapsTheFileRatherThanWritingInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer before.Close()
+	t.Cleanup(func() { _ = before.Close() })
 
 	if err := Write(path, []byte("new"), 0o600); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
 	buf := make([]byte, 16)
-	n, _ := before.Read(buf)
+	n, err := before.Read(buf)
+	if err != nil {
+		t.Fatalf("read through the reader opened before the write: %v", err)
+	}
 	if string(buf[:n]) != "old" {
 		t.Fatalf("reader opened before the write read %q, want %q", buf[:n], "old")
 	}
@@ -187,10 +190,56 @@ func TestUnwritableDirectoryFailsAndLeavesTargetUnchanged(t *testing.T) {
 			if !errors.Is(err, os.ErrPermission) {
 				t.Fatalf("%s into a read-only dir: err = %v, want one matching os.ErrPermission", w.name, err)
 			}
+			// The temp file is never created here, so this proves only that
+			// the target is unchanged; TestFailedWriteRemovesTheTempFile
+			// fails after the temp file exists.
 			assertFile(t, path, "old", 0o600)
 			assertOnly(t, dir, "claim.json")
 		})
 	}
+}
+
+// The temp file is created, but writing the data to it fails (the file size
+// limit is below the data's length): the temp file is removed and the target
+// stays as it was. Go ignores SIGXFSZ, so the write returns EFBIG.
+func TestFailedWriteRemovesTheTempFile(t *testing.T) {
+	for _, w := range writers {
+		t.Run(w.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "device.key")
+			if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			limitFileSize(t, 4)
+
+			err := w.write(path, []byte("a key longer than four bytes"), 0o600)
+
+			if !errors.Is(err, syscall.EFBIG) {
+				t.Fatalf("%s over the file size limit: err = %v, want one matching EFBIG", w.name, err)
+			}
+			assertFile(t, path, "old", 0o600)
+			assertOnly(t, dir, "device.key")
+		})
+	}
+}
+
+// limitFileSize lowers the process's soft file size limit to n bytes until
+// the test ends. The limit is process-wide, so no test here runs in parallel.
+func limitFileSize(t *testing.T, n uint64) {
+	t.Helper()
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatalf("getrlimit: %v", err)
+	}
+	limited := syscall.Rlimit{Cur: n, Max: old.Max}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limited); err != nil {
+		t.Fatalf("setrlimit: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+			t.Errorf("restore file size limit: %v", err)
+		}
+	})
 }
 
 func TestMissingDirectoryFails(t *testing.T) {
