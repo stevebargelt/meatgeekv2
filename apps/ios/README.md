@@ -376,9 +376,11 @@ devices in memory:
 
 Claiming `sim-device-3` with code `ABCD-EFGH-JKLM` (any case, spaces or
 hyphens) adds it, connected and last heard 3 s before the clock; any other
-device or code is 403. Every device starts in °F, polling every 30 s (the
-API's default configuration); a `PATCH` merges `configuration` field by field
-over it. Rename, a unit change and release change the list. The clock is
+device or code is 403. The two seeded devices are in °F, polling every 30 s
+(the API's default configuration); a claimed device has no configuration
+unless the claim sends one, as in the API. A `PATCH` merges `configuration`
+field by field, filling a field neither side has from that default, and a
+polling interval outside 1-3600 s is a 400. Rename, a unit change and release change the list. The clock is
 injected: in UI test mode both the stubs and the screens read
 `UITestMode.fixedNow` (2026-11-22T18:00:00Z), so "last heard" and elapsed
 text are the same on every run.

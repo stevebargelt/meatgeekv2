@@ -64,11 +64,15 @@ public actor StubDevices {
         if devices.contains(where: { $0.name == name }) {
             return .conflict(.init(body: .json(error(.deviceConflict, "You already have a device with this name."))))
         }
+        if let problem = Self.invalid(request.configuration) {
+            return .badRequest(.init(body: .json(error(.validationError, problem))))
+        }
         let at = now()
+        // claim-device.ts stores a configuration only when the claim sends one.
         let device = Device(
             id: request.deviceId, userId: Self.userID, name: name, model: request.model ?? "MeatGeek",
             location: request.location, isActive: true,
-            configuration: Self.merged(Self.defaultConfiguration, request.configuration), claimedAt: at,
+            configuration: request.configuration.map { Self.merged(nil, $0) }, claimedAt: at,
             connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-3))
         )
         devices.append(device)
@@ -79,6 +83,9 @@ public actor StubDevices {
     /// by field over the stored one.
     public func update(_ input: Operations.UpdateDevice.Input) -> Operations.UpdateDevice.Output {
         guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }
+        if let problem = Self.invalid(request.configuration) {
+            return .badRequest(.init(body: .json(error(.validationError, problem))))
+        }
         guard let index = devices.firstIndex(where: { $0.id == input.path.id }) else {
             return .notFound(.init(body: .json(error(.deviceNotFound, "Device not found"))))
         }
@@ -114,15 +121,24 @@ public actor StubDevices {
         temperatureUnit: .fahrenheit, pollingInterval: 30
     )
 
-    /// `patch` over `stored`: each field sent replaces only that field.
+    /// `patch` over `stored`: each field sent replaces only that field, and a
+    /// field neither has takes the default, as the API's
+    /// `mergeDeviceConfiguration` (shared/cosmos/devices-repository.ts) does.
     static func merged(
         _ stored: Components.Schemas.DeviceConfiguration?,
         _ patch: Components.Schemas.DeviceConfigurationPatch?
     ) -> Components.Schemas.DeviceConfiguration {
         Components.Schemas.DeviceConfiguration(
-            temperatureUnit: patch?.temperatureUnit ?? stored?.temperatureUnit,
-            pollingInterval: patch?.pollingInterval ?? stored?.pollingInterval
+            temperatureUnit: patch?.temperatureUnit ?? stored?.temperatureUnit ?? defaultConfiguration.temperatureUnit,
+            pollingInterval: patch?.pollingInterval ?? stored?.pollingInterval ?? defaultConfiguration.pollingInterval
         )
+    }
+
+    /// The 400 message the API's `configurationPatch` (device-requests.ts)
+    /// gives a polling interval outside 1-3600 s, or nil when `patch` is valid.
+    static func invalid(_ patch: Components.Schemas.DeviceConfigurationPatch?) -> String? {
+        guard let interval = patch?.pollingInterval, !(1...3600).contains(interval) else { return nil }
+        return "configuration.pollingInterval must be an integer from 1 to 3600"
     }
 
     private func normalized(_ code: String) -> String {

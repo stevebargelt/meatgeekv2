@@ -771,6 +771,35 @@ struct TemperatureUnitModelTests {
         #expect(model.device(id: "box")?.configuration?.temperatureUnit == .fahrenheit)
     }
 
+    nonisolated static let failures: [(Int, Operations.UpdateDevice.Output, APIProblem)] = [
+        (400, .badRequest(.init(body: .json(F.error(
+            .validationError, "configuration.temperatureUnit must be fahrenheit or celsius", "req-400"
+        )))), APIProblem(status: 400, body: F.error(
+            .validationError, "configuration.temperatureUnit must be fahrenheit or celsius", "req-400"
+        ))),
+        (500, .internalServerError(.init(body: .json(F.error(.internalServerError, "Cosmos is down", "req-500")))),
+         APIProblem(status: 500, body: F.error(.internalServerError, "Cosmos is down", "req-500"))),
+        (502, .undocumented(statusCode: 502, .init()),
+         APIProblem(status: 502, message: "The request failed with HTTP 502.")),
+    ]
+
+    @Test("a 400, a 500 or an undocumented status shows its reason, and the previous unit stays selected",
+          arguments: failures)
+    func failed(status: Int, answer: Operations.UpdateDevice.Output, problem: APIProblem) async {
+        var api = F.api(calls: Calls(), devices: { [Self.box] })
+        api.updateDeviceHandler = { _ in answer }
+        let (_, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        await unit.choose(.celsius)
+
+        #expect(unit.selected == .fahrenheit)
+        #expect(unit.problem == problem)
+        #expect(unit.problem?.status == status)
+        #expect(unit.saving == false)
+        #expect(model.device(id: "box")?.configuration?.temperatureUnit == .fahrenheit)
+    }
+
     @Test("a save that could not be sent says why; the next good save clears it")
     func thrown() async {
         let fail = DeviceList([])
@@ -1062,7 +1091,7 @@ struct StubDevicesTests {
         #expect(await model.release(deviceID: StubDevices.claimableID) == .deviceGone)
     }
 
-    @Test("every device starts in °F polling every 30 s; a unit change keeps the polling interval")
+    @Test("seeded devices are in °F polling every 30 s; a unit change keeps the polling interval")
     func temperatureUnit() async throws {
         let session = UITestMode.makeSession(environment: ["MEATGEEK_UI_TEST": "1"])
         await session.restore()
@@ -1085,7 +1114,42 @@ struct StubDevicesTests {
         claim.claimCode = StubDevices.claimCode
         claim.name = "Pork Shed"
         let claimed = try #require(await claim.submit())
-        #expect(claimed.configuration == fahrenheit)
+        // claim-device.ts stores no configuration when the claim sends none.
+        #expect(claimed.configuration == nil)
+        let claimedUnit = TemperatureUnitModel(deviceID: StubDevices.claimableID, devices: model)
+        #expect(claimedUnit.selected == .fahrenheit)
+        await claimedUnit.choose(.celsius)
+        #expect(claimedUnit.problem == nil)
+        // mergeDeviceConfiguration fills the polling interval from the default.
+        #expect(
+            model.device(id: StubDevices.claimableID)?.configuration == .init(temperatureUnit: .celsius, pollingInterval: 30)
+        )
+    }
+
+    @Test("the stub refuses a polling interval outside 1-3600 s with a 400, as the API does")
+    func pollingIntervalValidated() async {
+        let stub = StubDevices(now: { fixedNow })
+        for interval in [0, 3601] {
+            let output = await stub.update(.init(
+                path: .init(id: StubDevices.connectedID),
+                body: .json(.init(configuration: .init(pollingInterval: interval)))
+            ))
+            guard case .badRequest = output else {
+                Issue.record("pollingInterval \(interval) gave \(output), not a 400")
+                continue
+            }
+        }
+        for interval in [1, 3600] {
+            let output = await stub.update(.init(
+                path: .init(id: StubDevices.connectedID),
+                body: .json(.init(configuration: .init(pollingInterval: interval)))
+            ))
+            guard case .ok(let ok) = output, case .json(let device) = ok.body else {
+                Issue.record("pollingInterval \(interval) gave \(output), not a 200")
+                continue
+            }
+            #expect(device.configuration?.pollingInterval == interval)
+        }
     }
 
     @Test("UI test mode's clock is fixed; the app's own is the device's")
