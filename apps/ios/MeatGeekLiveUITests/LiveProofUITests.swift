@@ -320,7 +320,12 @@ final class Proof {
             cookActive = app.buttons[ID.startOpenSaved].exists
             throw LiveFailure("starting the cook was refused: \(problem.label)")
         }
-        try Live.waitLabel(status, "Status, Active", "the new cook's status", clearing: answerAlertOver)
+        // The status shows as the cook screen opens, then the List drops its row
+        // as the chart above it loads: waitStatus swipes to it (#469).
+        _ = try waitStatus("the new cook's status", ["Status, Active"])
+        // Step 5 reads the live panel at the top: back up to it.
+        let badge = app.staticTexts[ID.liveBadge]
+        _ = LiveScroll.reveal(limit: 5, shows: { badge.exists }, swipe: { app.swipeDown() })
         log("Started cook \"\(cookName)\" on \(inputs.deviceID)")
         return startedAt
     }
