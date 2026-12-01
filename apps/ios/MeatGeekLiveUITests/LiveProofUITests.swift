@@ -140,6 +140,11 @@ final class Proof {
 
     private var row: XCUIElement { app.buttons[ID.deviceRow(inputs.deviceID)] }
     private var status: XCUIElement { app.staticTexts[ID.cookStatus] }
+    /// The cook's status label, or nil when the row is not in the hierarchy.
+    /// A snapshot, not `status.label`: the List rebuilds the row as the chart
+    /// above it loads, and `.label` on a row that left between `exists` and
+    /// the read fails the test outright ("Failed to get matching snapshot").
+    private var statusLabel: String? { try? status.snapshot().label }
 
     func run() throws {
         try steps.run("1. sign in on the real Microsoft pages") { try signIn() }
@@ -458,11 +463,11 @@ final class Proof {
             by: Date().addingTimeInterval(LiveBound.app), limit: 5, clearing: answerAlertOver,
             scroll: { !status.exists && badge.exists }, swipe: { self.app.swipeUp() }
         ) { () -> String? in
-            status.exists && labels.contains(status.label) ? status.label : nil
+            self.statusLabel.flatMap { labels.contains($0) ? $0 : nil }
         }
         if swipes > 0 { log("Swiped up \(swipes) time(s) to the cook's status") }
         guard let found else {
-            let seen = status.exists ? "it reads \(status.label)" : "no status in view"
+            let seen = statusLabel.map { "it reads \($0)" } ?? "no status in view"
             throw LiveFailure(
                 "\(what): the status did not read \(labels.joined(separator: " or ")) within "
                     + "\(Int(LiveBound.app)) s (\(seen), swiped up \(swipes) time(s))"
@@ -483,7 +488,7 @@ final class Proof {
         confirm.tap()
         let problem = app.staticTexts[ID.cookStopProblem]
         let outcome = try Live.firstOf("stop", bound: LiveBound.app, [
-            ("completed", { self.status.exists && self.status.label == "Status, Completed" }),
+            ("completed", { self.statusLabel == "Status, Completed" }),
             ("refused", { problem.exists }),
         ])
         if outcome == "refused" {
