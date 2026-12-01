@@ -51,7 +51,8 @@ A test, gate, alert or health check is shown failing at least once: break the th
 
 Every uncovered or surviving mutant the mutation comment lists on a changed line is a finding. Fix it with a test that
 fails on that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input),
-with `// Stryker disable next-line <Mutator>: <why it is equivalent>`; never `all`, never file-wide. The review names
+with `// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on
+the line, so each must be equivalent; never `all`, never file-wide. The review names
 every suppression. See [mutation testing](docs/development/mutation-testing.md).
 
 ## State survives the app's lifecycle

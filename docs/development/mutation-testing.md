@@ -73,15 +73,23 @@ not a pass for that file.
 1. **Add a test that fails on the mutant.** Make the mutated change by hand, write the test, watch it fail, undo the
    change, watch it pass. For the row above: a reading exactly on `low` is in range. Then run `nx run
    <project>:mutate --mutate <file>:<line>-<line>` to see it killed.
-2. **Uncovered**: a test that runs the line at all. A line no test can reach is often dead code; delete it instead.
-3. **Equivalent mutant**, one that behaves exactly like the original for every input (say, `i < xs.length` and
-   `i !== xs.length` in a loop that steps by one): no test can kill it. Suppress it on the line above, with the
-   mutator's name (from `findings.json` or the HTML report) and the reason:
+2. **Uncovered**: the same as step 1. A test that only runs the line turns `uncovered` into `survived`; it must also
+   fail on the mutant. A line no test can reach is often dead code; delete it instead.
+3. **Equivalent mutant**, one that behaves exactly like the original for every input: no test can kill it. Here
+   `BlockStatement` empties the early return's block, and the `map` below returns `[]` for an empty list too.
+   Suppress it on the line above, with the mutator's name (from `findings.json` or the HTML report) and the reason:
 
    ```ts
-   // Stryker disable next-line EqualityOperator: i only steps by one, so < and !== stop at the same index
-   for (let i = 0; i < xs.length; i++) {
+   // Stryker disable next-line BlockStatement: with the block empty, the map below returns [] for an empty list too
+   if (readings.length === 0) {
+     return [];
+   }
+   return readings.map(toPoint);
    ```
+
+   The comment ignores every mutant the named mutator makes on that line, so each of them must be equivalent. The
+   same line's `ConditionalExpression` mutants show why: `if (false)` is equivalent, but `if (true)` returns `[]` for
+   every list, and a test with one reading kills it. Naming `ConditionalExpression` would hide that one too.
 
    `next-line` and one named mutator, never `all` or a file-wide `// Stryker disable` without a
    `// Stryker restore`: those hide the next real finding too. A suppressed mutant is reported as `Ignored` and
