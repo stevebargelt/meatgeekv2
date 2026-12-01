@@ -3124,6 +3124,7 @@ else bad "HAR-82: an existing user without a fresh password must get the reset h
 # --- preAuthorizedApplications survives either step order ---------------------
 h82_api_step() {
   H82_RC=0
+  # shellcheck disable=SC2034  # read by bootstrap_dev_api_registration
   ( SMOKE_TEST_CLIENT_IDS="${AZURE_CLI_PUBLIC_CLIENT_ID} ${H82_SMOKE_2}"; bootstrap_dev_api_registration ) \
     < /dev/null > "$H82/out" 2>&1 || H82_RC=$?
 }

@@ -175,6 +175,7 @@ mg42_run() {
     }
 
     if [ -n "${MG42_POSE_PREFIX+x}" ]; then
+      # shellcheck disable=SC2034  # read by the sourced bootstrap functions
       OIDC_SUBJECT_PREFIX="$MG42_POSE_PREFIX"
     else
       resolve_oidc_subject_prefix
@@ -382,6 +383,7 @@ for mg42_pair in "bootstrap_deploy_identity APP_DEPLOY_ENVIRONMENT" \
                  "bootstrap_infra_apply_identity INFRA_APPLY_ENVIRONMENT"; do
   set -- $mg42_pair
   mg42_fn="$1"; mg42_var="$2"
+  # shellcheck disable=SC2034  # restored by the eval below
   mg42_saved="$(eval "printf '%s' \"\$${mg42_var}\"")"
   mg42_reset
   MG42_POSE_PREFIX="$CUSTOM_PREFIX"

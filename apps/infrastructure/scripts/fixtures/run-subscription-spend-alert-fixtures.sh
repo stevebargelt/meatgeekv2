@@ -15,6 +15,7 @@
 #     `az account show`'s cached state, and exits 3 on anything but Enabled.
 #
 # Exit 0 iff every check passes.
+# shellcheck disable=SC2034  # check() evals its assertions, which read AG, BUDGET_URL, out and rc
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

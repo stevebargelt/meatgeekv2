@@ -98,6 +98,9 @@ is that, locally):
 
 ```sh
 node tools/no-real-time/check.mjs                      # no-real-time-guard job
+bash tools/shell-checks/shellcheck.sh                  # shellcheck job; tools: tools/shell-checks/install-tools.sh DIR
+bash tools/shell-checks/workflows.sh                   # workflow-lint job (actionlint, zizmor)
+bash tools/shell-checks/portability.sh run /bin/bash   # shell-portability job (macOS bash 3.2, dash)
 npm ci --prefix docs/architecture/likec4 && npm --prefix docs/architecture/likec4 run check   # architecture-model
 node tools/test-repeat/test-repeat.mjs run utils --runs 20
 ```
