@@ -21,7 +21,7 @@ import type {
   TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
 
-import type { Alarm, AlarmRuleStored } from '../../functions/cooks/alarm-rule';
+import type { AlarmRuleStored } from '../../functions/cooks/alarm-rule';
 import { alarmsOnStop } from '../../functions/cooks/cook-alarms';
 import { milestoneStateOf } from '../../functions/cooks/cook-milestones';
 import { smokerStateOf } from '../../functions/cooks/cook-smoker';
@@ -55,6 +55,7 @@ const COOK_FIELDS = [
   'smokerRange',
   'smokerReady',
   'cuts',
+  'alarms',
   'liveActivityChannelId',
   'notes',
   'photos',
@@ -105,8 +106,6 @@ export interface StoredCookDocument extends Cook {
   smokerReadyStored?: SmokerReadyStored;
   /** #368: the `readyAt` whose Smoker Ready Notification every phone answered. */
   smokerReadyAlerted?: string;
-  /** #296: the Cook's Alarms, open and cleared (functions/cooks/cook-alarms.ts). Not returned yet. */
-  alarms?: Alarm[];
   /** #296: the Alarm rule's excursion, clear-run, newest-seen and Notification times. */
   alarmsStored?: AlarmRuleStored;
   /** #250: when the lock-screen activity's last update was accepted by Apple. */
@@ -758,6 +757,34 @@ export class CooksRepository {
         throw error;
       }
     }
+  }
+
+  /**
+   * #296: the running cooks with an open, unacknowledged Alarm, across every
+   * owner, for the Alarm Notification timer. Cross-partition like
+   * {@link listActivityRestartsDue}, and like it reads only ids, owners and
+   * devices; whether a Notification is due is decided on the cook read again.
+   */
+  async listCooksWithUnacknowledgedAlarms(
+    maxItemCount = MAX_PAGE_SIZE
+  ): Promise<Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>> {
+    const iterator = this.container.items.query<
+      Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>
+    >(
+      {
+        query:
+          "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)" +
+          ' AND EXISTS(SELECT VALUE a FROM a IN c.alarms' +
+          ' WHERE NOT IS_DEFINED(a.clearedAt) AND NOT IS_DEFINED(a.acknowledgedAt))',
+      },
+      { maxItemCount }
+    );
+    const due: Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>> = [];
+    while (due.length < maxItemCount && iterator.hasMoreResults()) {
+      const response = await iterator.fetchNext();
+      due.push(...response.resources);
+    }
+    return due.slice(0, maxItemCount);
   }
 
   /**

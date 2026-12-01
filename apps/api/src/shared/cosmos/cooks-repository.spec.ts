@@ -867,11 +867,25 @@ describe('MG-59 cooks repository', () => {
             milestones: [{ id: 'pull', temperature: 203, action: 'Pull', state: 'pending' }],
           },
         ],
+        alarms: [
+          {
+            id: 'smokerOutOfRange:2026-08-24T16:00:00Z',
+            kind: 'smokerOutOfRange',
+            raisedAt: '2026-08-24T16:00:00Z',
+            temperature: 290,
+            acknowledgedAt: '2026-08-24T16:01:00Z',
+          },
+        ],
         notes: 'wrapped at 165',
         photos: ['p1.jpg'],
         rating: 5,
       };
-      const stored = { ...storedCook(), ...full } as Cook;
+      // #296: the Alarm rule's own state is stored, never returned.
+      const stored = {
+        ...storedCook(),
+        ...full,
+        alarmsStored: { seen: '2026-08-24T16:00:00Z' },
+      } as Cook;
 
       expect(mod.toCook(stored)).toEqual(full);
       // #362: the stored smoker target and reach, and the pre-Cuts fields, stay inside.

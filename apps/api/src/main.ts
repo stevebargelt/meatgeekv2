@@ -20,6 +20,11 @@ import { ACTIVITY_RESTART_SCHEDULE } from './functions/cooks/cook-activity-resta
 import { restartCookActivitiesHandler } from './functions/cooks/restart-cook-activities';
 import { updateCookTargetsHandler } from './functions/cooks/update-cook-targets';
 import { acknowledgeMilestoneHandler } from './functions/cooks/acknowledge-milestone';
+import { acknowledgeAlarmHandler } from './functions/cooks/acknowledge-alarm';
+import {
+  ALARM_NOTIFICATIONS_SCHEDULE,
+  alarmNotificationsHandler,
+} from './functions/cooks/alarm-notifications';
 import {
   updateSmokerRangeHandler,
   updateSmokerTargetHandler,
@@ -120,6 +125,14 @@ app.http('acknowledgeMilestone', {
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/milestones/{milestoneId}/acknowledge',
   handler: acknowledgeMilestoneHandler,
+});
+
+// #296: the Owner acknowledges an Alarm, which stops its Notification repeating.
+app.http('acknowledgeAlarm', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'cooks/{cookId}/alarms/{alarmId}/acknowledge',
+  handler: acknowledgeAlarmHandler,
 });
 
 // #369: the Owner changes the Smoker Target (it joins the history and makes
@@ -405,6 +418,13 @@ app.timer('deviceSilence', {
 app.timer('restartCookActivities', {
   schedule: ACTIVITY_RESTART_SCHEDULE,
   handler: restartCookActivitiesHandler,
+});
+
+// #296: sends each open Alarm's Notification and repeats it every 2 minutes
+// until it is acknowledged or cleared, on a timer so no Reading is needed.
+app.timer('alarmNotifications', {
+  schedule: ALARM_NOTIFICATIONS_SCHEDULE,
+  handler: alarmNotificationsHandler,
 });
 
 console.log('MeatGeek V2 API Functions registered successfully');
