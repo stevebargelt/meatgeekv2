@@ -253,10 +253,10 @@ ceiling) to the account as an in-place update — see the mandatory two-phase
 apply runbook in
 [COSMOS-COST-STRATEGY.md](../../apps/infrastructure/COSMOS-COST-STRATEGY.md#mg-54-cleanup-mandatory-two-phase-apply-delete-before-limit).
 The destination twins and every `destination_*` output are untouched. See the
-[MG-53 shared-throughput destination ADR](../../learnings/decisions/mg-53-cosmos-shared-throughput-destination.md)
+[MG-53 shared-throughput destination ADR](../../docs/adr/0006-every-container-shares-one-400-rus-offer.md)
 for the create-only partition-key reasoning for `temperatures_shared` and the
 live post-create gate that proves the destination once it exists, and the
-[MG-62 cutover ADR](../../learnings/decisions/mg-62-cosmos-dev-telemetry-cutover.md)
+[MG-62 cutover ADR](../../docs/adr/0006-every-container-shares-one-400-rus-offer.md)
 for the repoint itself and the accompanying `tf-static-checks` check 20
 re-keying.
 
@@ -563,7 +563,7 @@ and authenticated-smoke-test procedure.
 > the IoT ingest path cannot drift onto two different names (**MG-51**). Both
 > consumers were repointed from the source database onto the MG-53
 > shared-throughput destination as a matched pair by the **MG-62** cutover —
-> see the [MG-62 cutover ADR](../../learnings/decisions/mg-62-cosmos-dev-telemetry-cutover.md).
+> see the [MG-62 cutover ADR](../../docs/adr/0006-every-container-shares-one-400-rus-offer.md).
 >
 > The cooks **container** name travels the same way, as its own plain app
 > setting, `COSMOSDB_COOKS_CONTAINER_NAME` (**MG-59**): required with no
@@ -613,7 +613,7 @@ and authenticated-smoke-test procedure.
 > Hub the SOLE documented exception** (device SAS auth kept; restricted state
 > access as the mitigation). The coupling is enforced by the fail-closed
 > `scripts/tf-plan-secret-inspection.sh` gate. See
-> [ADR: data-service keys in Terraform state](../../learnings/decisions/mg-24-appinsights-key-in-terraform-state.md)
+> [ADR: data-service keys in Terraform state](../../docs/adr/0005-data-service-keys-in-state-are-inert.md)
 > and
 > [Azure Functions API → Application Settings](../api/azure-functions.md#application-settings).
 

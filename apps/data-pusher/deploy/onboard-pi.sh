@@ -18,6 +18,7 @@
 
 set -euo pipefail
 
+# shellcheck disable=SC2034  # read by device-common.sh, sourced below
 PROG=onboard-pi.sh
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=device-common.sh

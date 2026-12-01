@@ -140,9 +140,9 @@ test:
 	go test -v ./...
 	go test -v ./goqueue
 
-# Development with mock sensors
+# Development server: the mock controller API (no hardware)
 dev:
-	go run main.go --mock-sensors=true --debug=true
+	go run -tags testserver test-main.go
 
 # Format code
 format:

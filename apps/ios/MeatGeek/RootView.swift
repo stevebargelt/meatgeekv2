@@ -114,6 +114,7 @@ enum AccessibilityID {
     static func liveChannel(_ channel: String) -> String { "live.channel.\(channel)" }
     static func liveTarget(_ channel: String) -> String { "live.target.\(channel)" }
     static let liveReadingTime = "live.readingTime"
+    static let liveConnectionLog = "live.connectionLog"
     static let liveWaiting = "live.waiting"
     static let liveSignedOut = "live.signedOut"
     static let liveTestMenu = "live.test.menu"
@@ -128,6 +129,7 @@ enum AccessibilityID {
     static let startCancel = "startCook.cancel"
     static let startProblem = "startCook.problem"
     static let startOpenActive = "startCook.openActive"
+    static let startOpenSaved = "startCook.openSaved"
     // Cuts and Milestones (#357). `form` is "startCook" or "editTargets";
     // a Cut and a Milestone are numbered from 0 in the form's order.
     static func addCut(_ form: String) -> String { "\(form).addCut" }

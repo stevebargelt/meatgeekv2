@@ -37,11 +37,11 @@ This **replaces** the collector's former `azuremonitor` (Breeze) exporter. That
 exporter authenticated with an App Insights **connection string** (local /
 instrumentation-key auth), which `azurerm_application_insights.main`'s
 **`local_authentication_enabled = false`** (see
-[`learnings/decisions/mg-24-appinsights-key-in-terraform-state.md`](../../../learnings/decisions/mg-24-appinsights-key-in-terraform-state.md))
+[`docs/adr/0005-data-service-keys-in-state-are-inert.md`](../../../docs/adr/0005-data-service-keys-in-state-are-inert.md))
 **rejects** — and the community `azuremonitor` exporter has **no Entra auth
 path**, so it was non-functional in this stack. The native-OTLP rewrite is
 recorded in
-[`learnings/decisions/mg-33-native-azure-monitor-otlp-ingestion.md`](../../../learnings/decisions/mg-33-native-azure-monitor-otlp-ingestion.md).
+[`docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md`](../../../docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md).
 
 - **Receiver:** OTLP over gRPC (`127.0.0.1:4317`) and HTTP (`127.0.0.1:4318`),
   **loopback only** (fail-closed — see below).

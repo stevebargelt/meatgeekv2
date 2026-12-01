@@ -35,7 +35,6 @@ locals {
   )
 }
 
-# Action Group for alerts
 resource "azurerm_monitor_action_group" "main" {
   name                = "${var.resource_prefix}-alerts"
   resource_group_name = var.resource_group_name
@@ -49,7 +48,6 @@ resource "azurerm_monitor_action_group" "main" {
   tags = var.tags
 }
 
-# Budget alert for cost monitoring (resource-group scope, primary)
 resource "azurerm_consumption_budget_resource_group" "main" {
   name = "${var.resource_prefix}-budget"
   # Use the RG id the module already receives (azurerm_resource_group.main.id),
@@ -89,7 +87,6 @@ resource "azurerm_consumption_budget_resource_group" "main" {
   }
 }
 
-# Data source for current client config
 data "azurerm_client_config" "current" {}
 
 # -----------------------------------------------------------------------------

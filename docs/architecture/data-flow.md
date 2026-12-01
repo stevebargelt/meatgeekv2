@@ -243,7 +243,7 @@ For an owned device the API marks the cook completed, clears the device twin's d
 - **Source**: the IoT Hub device twin's desired properties, read on every connect and patched on change (HAR-58); the device reports what it applied
 - **Recovery**: `cooksession.json` caches the last applied cook across a restart; the twin read on the next connect overwrites it
 
-**Implementation**: `apps/data-pusher/internal/iothub/twin.go` applies the twin to `internal/cooksession` (`cooksession.Store`), and `cmd/main.go` stamps each reading with the cook id and correlation id from one `cooksession` snapshot. The decision and its alternatives are recorded in [`learnings/decisions/har-55-device-twin-cook-state-and-signalr-push.md`](../../learnings/decisions/har-55-device-twin-cook-state-and-signalr-push.md).
+**Implementation**: `apps/data-pusher/internal/iothub/twin.go` applies the twin to `internal/cooksession` (`cooksession.Store`), and `cmd/main.go` stamps each reading with the cook id and correlation id from one `cooksession` snapshot. The decision and its alternatives are recorded in [`docs/adr/0009-the-active-cook-reaches-the-device-through-its-twin.md`](../../docs/adr/0009-the-active-cook-reaches-the-device-through-its-twin.md).
 
 ### Alternative Approaches (Not Chosen)
 

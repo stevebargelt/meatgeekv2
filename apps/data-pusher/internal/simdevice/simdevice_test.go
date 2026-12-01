@@ -31,7 +31,6 @@ const (
 // validEnv configures the DPS-mode device sim-device-1.
 var validEnv = map[string]string{dpsmode.EnvIDScope: "0ne00ABCDEF", dpsmode.EnvDeviceID: "sim-device-1"}
 
-// fixedClient is a ClientFactory that returns c.
 func fixedClient(c Client) ClientFactory {
 	return func(dpsmode.Config, clock.Clock, ...iothub.Option) (Client, error) { return c, nil }
 }

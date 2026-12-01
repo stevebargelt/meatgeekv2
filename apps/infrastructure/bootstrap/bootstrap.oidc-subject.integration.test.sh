@@ -175,6 +175,7 @@ mg42_run() {
     }
 
     if [ -n "${MG42_POSE_PREFIX+x}" ]; then
+      # shellcheck disable=SC2034  # read by the sourced bootstrap functions
       OIDC_SUBJECT_PREFIX="$MG42_POSE_PREFIX"
     else
       resolve_oidc_subject_prefix
@@ -253,7 +254,6 @@ for mg42_row in $MG42_IDENTITIES; do
     "${DEFAULT_PREFIX}:"*) t_bad "${mg42_fn}: federated the HARDCODED default prefix while a custom one is live — this IS the MG-42 outage (AADSTS700213)" ;;
     *) t_ok "${mg42_fn}: never federates the hardcoded default prefix when a custom one is live" ;;
   esac
-  # Exactly one credential is minted, and nothing is deleted on a clean app.
   [ "$(printf '%s\n' "$MG42_MUTATIONS" | grep -c '^CREATE' || true)" -eq 1 ] \
     && t_ok "${mg42_fn}: mints exactly ONE federated credential" \
     || t_bad "${mg42_fn}: must mint exactly one federated credential (did: ${MG42_MUTATIONS})"
@@ -383,6 +383,7 @@ for mg42_pair in "bootstrap_deploy_identity APP_DEPLOY_ENVIRONMENT" \
                  "bootstrap_infra_apply_identity INFRA_APPLY_ENVIRONMENT"; do
   set -- $mg42_pair
   mg42_fn="$1"; mg42_var="$2"
+  # shellcheck disable=SC2034  # read by the eval that restores mg42_var below
   mg42_saved="$(eval "printf '%s' \"\$${mg42_var}\"")"
   mg42_reset
   MG42_POSE_PREFIX="$CUSTOM_PREFIX"

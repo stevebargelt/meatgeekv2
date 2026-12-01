@@ -151,7 +151,7 @@ instead.
   earlier than the first whole minute at or after its `claimedAt`.
 
 `deleteDevice` releases a device (HAR-85, made a release by HAR-136; see
-[the HAR-130 decision](../../learnings/decisions/har-130-device-provisioning-and-claim.md)).
+[the HAR-130 decision](../../docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md)).
 In order:
 
 - `403 DEVICE_NOT_OWNED`: someone else owns it; `404 DEVICE_NOT_FOUND`: no
@@ -497,7 +497,7 @@ on Cosmos / SignalR / Storage / Event Hubs namespace / App Insights, a coupling
 **fail-closed enforced** by the pre-apply `tf-plan-secret-inspection.sh` gate
 (which also accepts the IoT Hub keys with a printed note as the acknowledged
 exception). See
-[ADR: Data-service keys in Terraform state](../../learnings/decisions/mg-24-appinsights-key-in-terraform-state.md).
+[ADR: Data-service keys in Terraform state](../../docs/adr/0005-data-service-keys-in-state-are-inert.md).
 
 These are exactly the settings Terraform configures on the Function App:
 
@@ -648,7 +648,7 @@ MEATGEEK_ENVIRONMENT=<dev|prod>
 > non-credential** telemetry-destination identifier — an accepted residual that
 > is safe **only while local auth stays disabled**, a coupling enforced by the
 > pre-apply secret-inspection gate. See
-> [ADR: App Insights instrumentation key remains in Terraform state](../../learnings/decisions/mg-24-appinsights-key-in-terraform-state.md).
+> [ADR: App Insights instrumentation key remains in Terraform state](../../docs/adr/0005-data-service-keys-in-state-are-inert.md).
 >
 > Only the Functions **host** reads `APPLICATIONINSIGHTS_AUTHENTICATION_STRING`.
 > The Node worker's Azure Monitor distro does not; it authenticates only when

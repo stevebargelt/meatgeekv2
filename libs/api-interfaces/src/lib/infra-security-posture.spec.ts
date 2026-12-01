@@ -37,7 +37,7 @@
  *   conn string is wired WITHOUT local_authentication_enabled=false, and still
  *   FAIL on any OTHER service's secret VALUE (a connection string / key) reaching
  *   an app_settings map OR an output. See the "operator-accepted residual"
- *   describe blocks below and the MG-24 ADR.
+ *   describe blocks below and ADR 0005 (docs/adr/0005-data-service-keys-in-state-are-inert.md).
  * S2 (Function App HTTP posture):
  *   - No wildcard CORS anywhere; allowed origins are environment-specific.
  *   - App Service Authentication is FAIL-CLOSED / default-DENY: the module
@@ -2245,7 +2245,7 @@ describe('MG-58 guard 4: the live host-storage gate (assert-live-host-storage.sh
  * The pinned azurerm Flex resource wrote a scalar `AzureWebJobsStorage`
  * connection string (empty AccountKey) into the site's settings on every create
  * and update, whatever storage_authentication_type said, and hid it on read
- * (MG-58 ADR). HAR-15 removes the cause: azapi_resource.function_app PUTs the
+ * (ADR 0004). HAR-15 removes the cause: azapi_resource.function_app PUTs the
  * COMPLETE settings collection and azapi_resource.function_app_auth owns
  * config/authsettingsV2. These specs pin the three things that make that safe:
  * one writer, no scalar key in the declared collection, and a migration that

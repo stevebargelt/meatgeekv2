@@ -641,6 +641,181 @@ struct StartCookModelTests {
         #expect(session.state == DeviceFixtures.ended)
         #expect(form.outcome == nil)
     }
+
+    // #480: Start sat at "Starting…" with no request at the API.
+
+    /// A form on `clock` over `api`, its first submit running in a task.
+    static func hangingForm(
+        _ api: StubAPI, clock: VirtualClock
+    ) async -> (CooksModel, StartCookModel, Task<Cook?, Never>) {
+        let (_, _, cooks) = await F.models(api)
+        await cooks.start()
+        let form = StartCookModel(device: DeviceFixtures.box, cooks: cooks, makeID: { Self.id }, sleep: clock.sleep)
+        form.input = StartCookInput(name: "a", smokerTarget: "225")
+        return (cooks, form, Task { await form.submit() })
+    }
+
+    @Test("a start that never answers is sent once more with the same id, then says so, within the bound")
+    func neverAnswers() async {
+        let bodies = Recorder<Components.Schemas.StartCookRequest>()
+        let hang = Hang()
+        defer { hang.release() }
+        var api = F.api { _ in F.page([F.cook("old")]) }
+        api.startCookHandler = { input in
+            if case .json(let body) = input.body { bodies.record(body) }
+            await hang.forever()
+            return .internalServerError(.init(body: .json(F.error(.internalServerError, "late"))))
+        }
+        let clock = VirtualClock()
+        let (_, form, submit) = await Self.hangingForm(api, clock: clock)
+
+        await until("the first attempt's deadline") { clock.pending == [StartCookModel.attemptTimeout] }
+        #expect(form.sending)
+        clock.advance(by: StartCookModel.attemptTimeout)
+        await until("the second attempt's deadline") {
+            bodies.all.count == 2 && clock.pending == [StartCookModel.attemptTimeout]
+        }
+        #expect(form.sending)
+        #expect(form.outcome == nil)
+        clock.advance(by: StartCookModel.attemptTimeout)
+
+        #expect(await submit.value == nil)
+        #expect(!form.sending)
+        #expect(form.outcome == .problem(APIProblem(message: StartCookModel.noAnswerMessage)))
+        #expect(bodies.all.map(\.id) == [Self.id, Self.id])
+        #expect(bodies.all[0] == bodies.all[1])
+        #expect(StartCookModel.attemptTimeout * StartCookModel.attempts == .seconds(20))
+    }
+
+    @Test("cancelling a start that hangs ends it at once: no resend, nothing shown")
+    func cancelledWhileHanging() async {
+        let bodies = Recorder<Components.Schemas.StartCookRequest>()
+        let hang = Hang()
+        defer { hang.release() }
+        var api = F.api { _ in F.page([F.cook("old")]) }
+        api.startCookHandler = { input in
+            if case .json(let body) = input.body { bodies.record(body) }
+            await hang.forever()
+            return .internalServerError(.init(body: .json(F.error(.internalServerError, "late"))))
+        }
+        let clock = VirtualClock()
+        let (_, form, submit) = await Self.hangingForm(api, clock: clock)
+
+        await until("the first attempt's deadline") {
+            hang.waiting == 1 && clock.pending == [StartCookModel.attemptTimeout]
+        }
+        submit.cancel()
+
+        // The clock never moves: only the cancellation can end the start.
+        await until("the cancelled start ends") { !form.sending }
+        guard !form.sending else { return }
+        #expect(await submit.value == nil)
+        #expect(!form.sending)
+        #expect(form.outcome == nil)
+        #expect(bodies.all.count == 1)
+        #expect(clock.pending.isEmpty)
+    }
+
+    @Test("a resend that answers starts the cook; the given-up attempt's late answer is ignored")
+    func resendAnswers() async throws {
+        let bodies = Recorder<Components.Schemas.StartCookRequest>()
+        let hang = Hang()
+        defer { hang.release() }
+        let calls = Box(0)
+        var api = F.api { _ in F.page([F.cook("old")]) }
+        api.startCookHandler = { input in
+            guard case .json(let body) = input.body else { return .undocumented(statusCode: 415, .init()) }
+            bodies.record(body)
+            calls.value += 1
+            if calls.value == 1 {
+                await hang.forever()
+                return .internalServerError(.init(body: .json(F.error(.internalServerError, "late"))))
+            }
+            return .ok(.init(body: .json(Self.created(body))))
+        }
+        let clock = VirtualClock()
+        let (cooks, form, submit) = await Self.hangingForm(api, clock: clock)
+
+        await until("the first attempt's deadline") { clock.pending == [StartCookModel.attemptTimeout] }
+        clock.advance(by: StartCookModel.attemptTimeout)
+
+        let cook = try #require(await submit.value)
+        #expect(cook.id == Self.id)
+        #expect(form.outcome == nil)
+        #expect(clock.pending.isEmpty)
+        hang.release()
+        await until("the late answer") { hang.returned == 1 }
+        #expect(form.outcome == nil)
+        #expect(cooks.cooks.first?.id == Self.id)
+    }
+
+    @Test("a token that never comes (MSAL's silent token): nothing is sent, and Start ends in a problem")
+    func tokenNeverAnswers() async {
+        let hang = Hang()
+        defer { hang.release() }
+        let transport = FakeTransport(response: .init(status: .created, body: nil))
+        let client = APIClientFactory.makeClient(
+            baseURL: URL(string: "https://api.example/api")!,
+            accessToken: {
+                await hang.forever()
+                throw TokenUnavailable()
+            },
+            transport: transport
+        )
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: client)
+        await session.restore()
+        let cooks = CooksModel(devices: DevicesModel(session: session, now: { fixedNow }), now: { fixedNow })
+        let clock = VirtualClock()
+        let form = StartCookModel(device: DeviceFixtures.box, cooks: cooks, makeID: { Self.id }, sleep: clock.sleep)
+        form.input = StartCookInput(name: "a")
+        let submit = Task { await form.submit() }
+
+        for attempt in 1...StartCookModel.attempts {
+            await until("attempt \(attempt)'s deadline") {
+                hang.waiting == attempt && clock.pending == [StartCookModel.attemptTimeout]
+            }
+            clock.advance(by: StartCookModel.attemptTimeout)
+        }
+
+        #expect(await submit.value == nil)
+        #expect(form.outcome == .problem(APIProblem(message: StartCookModel.noAnswerMessage)))
+        #expect(await transport.requests.isEmpty)
+    }
+}
+
+/// A step that never answers, and ignores cancellation, as a callback that
+/// is never called back does (MSAL's `acquireTokenSilent`, a lost
+/// connection's request): `forever()` returns only on `release()`, which a
+/// test calls at its end so no continuation leaks.
+final class Hang: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [CheckedContinuation<Void, Never>] = []
+    private var entered = 0
+    private var finished = 0
+
+    /// How many calls have entered `forever()`.
+    var waiting: Int { lock.withLock { entered } }
+    /// How many calls have come back out of it.
+    var returned: Int { lock.withLock { finished } }
+
+    func forever() async {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                entered += 1
+                held.append(continuation)
+            }
+        }
+        lock.withLock { finished += 1 }
+    }
+
+    func release() {
+        let all = lock.withLock {
+            let all = held
+            held = []
+            return all
+        }
+        for continuation in all { continuation.resume() }
+    }
 }
 
 // MARK: - CookDetailModel

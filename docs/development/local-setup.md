@@ -154,8 +154,8 @@ nx build device-controller       # Calls: make build
 # Cross-compile for Raspberry Pi deployment (ARM64)
 nx build-arm device-controller   # Calls: make build-arm
 
-# Development with mock sensors
-nx serve device-controller       # Calls: make dev (runs with --mock-sensors=true)
+# Development with the mock controller API (no hardware)
+nx serve device-controller       # Calls: make dev (go run -tags testserver test-main.go)
 
 # Alternative: Direct Make commands for debugging
 cd apps/device-controller
@@ -180,7 +180,6 @@ meatgeekv2/
 ├── libs/                      # Shared libraries
 │   ├── api-interfaces/       # TypeScript types
 │   ├── ui-components/        # React components
-│   ├── data-models/          # Business logic
 │   └── ...
 └── tools/                    # Build and deployment scripts
 ```
@@ -226,7 +225,6 @@ meatgeekv2/
 # Run all tests
 nx test api
 nx test ui-components
-nx test data-models
 
 # Run tests in watch mode
 nx test api --watch
@@ -259,12 +257,12 @@ nx e2e web-e2e
 
 ### Device Controller Debugging
 ```bash
-# Local testing with mock sensors
-nx serve device-controller       # Starts with --mock-sensors=true --debug=true
+# Local testing with the mock controller API
+nx serve device-controller       # Runs test-main.go, the mock API on :3000
 
 # Direct Make for debugging builds
 cd apps/device-controller
-make dev                         # Run with debug flags
+make dev                         # The same mock API
 make build                       # Build with debug symbols
 
 # Remote debugging on Raspberry Pi (onboarded with apps/data-pusher/deploy/onboard-pi.sh)

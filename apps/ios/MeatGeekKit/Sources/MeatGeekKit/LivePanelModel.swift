@@ -123,8 +123,10 @@ public struct LivePanelDisplay: Equatable, Sendable {
 /// of apps/web/src/live/live-panel.tsx.
 ///
 /// Owns one `LiveConnection` while the cook screen is on screen and the app
-/// is active: `appear()`/`disappear()` follow the screen, `setAppActive(_:)`
-/// the scene phase. Leaving the foreground stops the connection; coming back
+/// is in the foreground: `appear()`/`disappear()` follow the screen,
+/// `setScenePhase(_:)` the scene phase. A system alert over the app
+/// (inactive) keeps the connection (#434). Going to the background stops
+/// the connection; coming back
 /// opens a new one (negotiate again) and backfills, so a trip to the
 /// background leaves neither a dead socket nor two connections.
 ///
@@ -167,7 +169,7 @@ public final class LivePanelModel {
     @ObservationIgnored private let onReading: @MainActor (TemperatureMessage) -> Void
     @ObservationIgnored private var connection: LiveConnection?
     @ObservationIgnored private var visible = false
-    @ObservationIgnored private var appActive = true
+    @ObservationIgnored private var inForeground = true
     /// Opened connections, for tests: one per foreground stretch on screen.
     @ObservationIgnored public private(set) var connectionsOpened = 0
     /// Backfills that have answered and been applied (or dropped), for tests.
@@ -216,9 +218,10 @@ public final class LivePanelModel {
         update()
     }
 
-    /// The scene phase: active, or not (inactive or background).
-    public func setAppActive(_ active: Bool) {
-        appActive = active
+    /// The scene phase. #434: only the background closes the connection; a
+    /// system alert over the app (inactive) leaves it open.
+    public func setScenePhase(_ phase: AppScenePhase) {
+        inForeground = phase.keepsLiveConnection
         update()
     }
 
@@ -240,8 +243,14 @@ public final class LivePanelModel {
     /// Whether a connection is open (or retrying).
     public var isConnected: Bool { connection != nil }
 
+    /// The panel's connection's name in the connection log.
+    public nonisolated static let logSource = "cook screen"
+
+    /// #401: the app's connection log, when the launch turned it on.
+    public var connectionLog: LiveConnectionLog? { services.log }
+
     private func update() {
-        let wanted = visible && appActive && stoppedCook == nil
+        let wanted = visible && inForeground && stoppedCook == nil
         if wanted, connection == nil {
             open()
         } else if !wanted, let connection {
@@ -274,7 +283,8 @@ public final class LivePanelModel {
                     self.stoppedCook = message.payload
                     self.update()
                     self.onCookStopped(message.payload)
-                }
+                },
+                onEvent: { [log = services.log] event in log?.append(Self.logSource, event) }
             )
         )
         self.connection = connection

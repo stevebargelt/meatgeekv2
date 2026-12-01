@@ -85,12 +85,16 @@ The temperature the **Owner** has set the **Smoker** to. A **Cook** has one at a
 _Avoid_: Grill target, setpoint, pit temp
 
 **Smoker Ready**:
-The moment a **Cook**'s **Smoker Probe** first reads inside its **Smoker Range** on two **Readings** in a row, sent to the **Owner** as a **Notification**. Changing the **Smoker Target** makes it pending again. The **Smoker** cannot be out of its **Smoker Range** before **Smoker Ready**, so warming up never raises an **Alarm**.
+The moment a **Cook**'s **Smoker Probe** first reads inside its **Smoker Range** on two **Readings** in a row, sent to the **Owner** as a **Notification**. Changing the **Smoker Target** makes it pending again; changing only the **Smoker Range** does not. The **Smoker** cannot be out of its **Smoker Range** before **Smoker Ready**, so warming up never raises an **Alarm**.
 _Avoid_: Up to temp, preheated, grill ready
 
 **Milestone**:
-A **Food Probe** temperature for one **Cut** that calls for an action, such as wrapping it, raising the **Smoker Target** or pulling it. A **Cut** has zero or more; reaching one prompts the **Owner**, who decides what to do.
+A **Food Probe** temperature for one **Cut** that calls for an action, such as wrapping it, raising the **Smoker Target** or pulling it. A **Cut** has zero or more. A **Milestone** is reached when its **Food Probe** reads at or above it on two **Readings** in a row, and stays reached as the **Cut** cools; reaching one prompts the **Owner**, who decides what to do.
 _Avoid_: Done temp, target temp, alarm
+
+**Acknowledge**:
+The **Owner** marking a reached **Milestone** handled. A **Milestone** that carries a **Smoker Target** applies it to the **Cook** then.
+_Avoid_: Dismiss, clear, complete
 
 **Rest**:
 The optional end of a **Cook** after the **Cuts** are pulled, with **Food Probes** still in them. The **Cook** stays **Active** while it lasts. Not built.
@@ -113,7 +117,7 @@ _Avoid_: Aborted, failed
 A **Cook** is never paused: a stop and restart within one smoke is still one **Active** **Cook**.
 
 **Reading**:
-The temperatures of all of a **Device**'s **Probes** at one moment. A **Reading** taken while no **Cook** is **Active** belongs to no **Cook** and is only for checking that the **Device** is connected and working.
+The temperatures of all of a **Device**'s **Probes** at one moment. A **Reading** belongs to the **Cook** that was **Active** on its **Device** when it was taken. A **Reading** taken while no **Cook** is **Active** belongs to no **Cook** and is only for checking that the **Device** is connected and working.
 _Avoid_: Telemetry, sample, data point
 
 **Recipe**:
@@ -157,3 +161,7 @@ _Avoid_: Device offline, disconnected, stale
 **Notification**:
 How a **Milestone** or an **Alarm** reaches a **User**, such as a push, a sound or an email. A **Watcher** can choose to get **Milestones** but never gets **Alarms**. The **Owner** gets every **Milestone** and **Alarm** of their **Cook**, even in quiet hours; quiet hours hold back only a **Watcher**'s **Milestones**.
 _Avoid_: Alert, message
+
+**Lock-screen Activity**:
+An **Active** **Cook**'s temperatures and **Milestones** on the **Owner**'s iPhone lock screen and Dynamic Island.
+_Avoid_: Live Activity, widget

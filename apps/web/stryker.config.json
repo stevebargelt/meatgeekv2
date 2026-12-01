@@ -1,0 +1,27 @@
+{
+  "$schema": "../../node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "jest",
+  "jest": {
+    "projectType": "custom",
+    "configFile": "apps/web/stryker.jest.config.ts"
+  },
+  "mutate": [
+    "apps/web/src/**/*.{ts,tsx}",
+    "!apps/web/src/**/*.{spec,test}.{ts,tsx}",
+    "!apps/web/src/test/**",
+    "!apps/web/src/main.tsx",
+    "!apps/web/src/silent-renew/main.ts"
+  ],
+  "checkers": ["typescript"],
+  "tsconfigFile": "apps/web/tsconfig.app.json",
+  "coverageAnalysis": "perTest",
+  "dryRunTimeoutMinutes": 30,
+  "ignoreStatic": true,
+  "incremental": true,
+  "incrementalFile": "reports/stryker/web/incremental.json",
+  "reporters": ["clear-text", "html", "json", "progress"],
+  "htmlReporter": { "fileName": "reports/stryker/web/mutation.html" },
+  "jsonReporter": { "fileName": "reports/stryker/web/mutation.json" },
+  "thresholds": { "high": 80, "low": 60, "break": null },
+  "tempDirName": ".stryker-tmp"
+}

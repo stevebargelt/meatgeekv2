@@ -1549,7 +1549,7 @@ describe('MG-23: infra-apply-dev.yml — automated dev GitOps reconciliation', (
       // hunting for a human edit or drift that does not exist.
       expect(keyFoundBranch).toMatch(/azurerm/i);
       expect(keyFoundBranch).toMatch(
-        /learnings\/decisions\/mg-58-host-storage-managed-identity\.md/
+        /docs\/adr\/0004-azapi-is-the-only-writer-of-the-function-app\.md/
       );
       expect(keyFoundBranch).toMatch(/docs\/infrastructure\/mg58-host-storage-verification\.md/);
     });

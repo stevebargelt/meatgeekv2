@@ -1,3 +1,5 @@
+import { InteractionRedirectError } from '../auth/token';
+
 /**
  * What the UI shows when a call fails. The API's error bodies are flat,
  * `{error, message, requestId}` (the 401 variant carries `reason` in place of
@@ -8,6 +10,8 @@ export interface ApiProblem {
   code?: string;
   message: string;
   requestId?: string;
+  /** The call stopped because the page is leaving for sign-in: not a failure to show. */
+  redirecting?: true;
 }
 
 /** Builds an ApiProblem from an openapi-fetch `error` body and its response. */
@@ -31,6 +35,9 @@ export function problemFromResponse(body: unknown, response: Response): ApiProbl
 
 /** Builds an ApiProblem from a thrown error (network failure, token failure). */
 export function problemFromError(err: unknown): ApiProblem {
+  if (err instanceof InteractionRedirectError) {
+    return { message: err.message, redirecting: true };
+  }
   return { message: err instanceof Error ? err.message : String(err) };
 }
 

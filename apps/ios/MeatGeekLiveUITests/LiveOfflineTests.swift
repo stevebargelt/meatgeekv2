@@ -116,6 +116,82 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertFalse(already.runID.isEmpty)
     }
 
+    /// #469: an element already on screen takes no swipe.
+    func testRevealSwipesNotAtAllWhenTheElementShows() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 5, shows: { true }, swipe: { swipes += 1 }), 0)
+        XCTAssertEqual(swipes, 0)
+    }
+
+    /// #469: a leftover cook's status, below its live panel and chart, shows
+    /// after two swipes: it stops there and says how many it made.
+    func testRevealSwipesUntilTheElementShows() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 5, shows: { swipes >= 2 }, swipe: { swipes += 1 }), 2)
+        XCTAssertEqual(swipes, 2)
+    }
+
+    /// One that never shows takes `limit` swipes and no more.
+    func testRevealStopsAtTheLimit() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 3, shows: { false }, swipe: { swipes += 1 }), 3)
+        XCTAssertEqual(swipes, 3)
+    }
+
+    /// #469: the leftover cook's status showed on the first look, then left
+    /// the hierarchy as the chart loaded above it. The wait swipes up while
+    /// it is gone and finds it again, after the alert check of each look.
+    func testAScrollingWaitSwipesBackToARowThatLeftTheHierarchy() {
+        let clock = FakeClock()
+        var events: [String] = []
+        var inView = false
+        var looks = 0
+        let (found, swipes) = LiveScroll.find(
+            by: Date(timeIntervalSince1970: 30), limit: 5, now: { clock.now }, sleep: clock.advance,
+            clearing: { events.append("clear") }, scroll: { !inView },
+            swipe: {
+                events.append("swipe")
+                inView = events.filter { $0 == "swipe" }.count == 2
+            }
+        ) { () -> String? in
+            looks += 1
+            return inView ? "Status, Active" : nil
+        }
+        XCTAssertEqual(found, "Status, Active")
+        XCTAssertEqual(swipes, 2)
+        XCTAssertEqual(events, ["clear", "swipe", "clear", "swipe"])
+        XCTAssertEqual(looks, 3)
+    }
+
+    /// A screen with nothing to scroll past (no live panel) is never swiped:
+    /// the wait runs to its deadline and finds nothing.
+    func testAScrollingWaitSwipesNotWhileScrollDoesNotHold() {
+        let clock = FakeClock()
+        var swiped = 0
+        let (found, swipes): (Int?, Int) = LiveScroll.find(
+            by: Date(timeIntervalSince1970: 1), limit: 5, now: { clock.now }, sleep: clock.advance,
+            clearing: {}, scroll: { false }, swipe: { swiped += 1 }
+        ) { nil }
+        XCTAssertNil(found)
+        XCTAssertEqual(swipes, 0)
+        XCTAssertEqual(swiped, 0)
+    }
+
+    /// A row that never shows takes `limit` swipes in the whole wait, then
+    /// the wait goes on looking to its deadline without swiping.
+    func testAScrollingWaitSwipesAtMostItsLimit() {
+        let clock = FakeClock()
+        var swiped = 0
+        let (found, swipes): (Int?, Int) = LiveScroll.find(
+            by: Date(timeIntervalSince1970: 30), limit: 3, now: { clock.now }, sleep: clock.advance,
+            clearing: {}, scroll: { true }, swipe: { swiped += 1 }
+        ) { nil }
+        XCTAssertNil(found)
+        XCTAssertEqual(swipes, 3)
+        XCTAssertEqual(swiped, 3)
+        XCTAssertEqual(clock.seconds, 30, "it looked on to the deadline")
+    }
+
     /// A fake clock for `LivePoll`: time moves only when a look or a sleep
     /// moves it.
     final class FakeClock {
@@ -164,6 +240,64 @@ final class LiveOfflineTests: XCTestCase {
         }
         XCTAssertFalse(held)
         XCTAssertEqual(fastLooks, [0, 0.25, 0.5, 0.75, 1], "every 0.25 s, the last at the deadline")
+    }
+
+    /// #461: the notification prompt came up right after Start, over the
+    /// cook screen step 4 waited for, and the step failed at 30 s. A look
+    /// that finds nothing now clears what is over the app and the wait goes
+    /// on to the same deadline.
+    func testAPollClearsAnInterruptionAndKeepsLookingToTheSameDeadline() {
+        let clock = FakeClock()
+        var looks: [TimeInterval] = []
+        var cleared: [TimeInterval] = []
+        var alertUp = false
+        let found = LivePoll.find(
+            by: Date(timeIntervalSince1970: 30), now: { clock.now }, sleep: clock.advance,
+            clearing: {
+                guard alertUp else { return }
+                cleared.append(clock.seconds)
+                alertUp = false
+            }
+        ) { () -> String? in
+            looks.append(clock.seconds)
+            if looks.count == 2 { alertUp = true }
+            return alertUp || looks.count < 4 ? nil : "the cook screen"
+        }
+        XCTAssertEqual(found, "the cook screen")
+        XCTAssertEqual(looks, [0, 0.25, 0.5, 0.75])
+        XCTAssertEqual(cleared, [0.25], "cleared once, after the look it hid")
+
+        let late = FakeClock()
+        var clears = 0
+        let none: Int? = LivePoll.find(
+            by: Date(timeIntervalSince1970: 1), now: { late.now }, sleep: late.advance, clearing: { clears += 1 }
+        ) { nil }
+        XCTAssertNil(none, "clearing does not move the deadline")
+        XCTAssertEqual(clears, 4, "after each look but the one at the deadline")
+    }
+
+    /// A look that finds its outcome returns it without clearing, and an
+    /// interruption that cannot be cleared ends the wait with its error.
+    func testAPollClearsOnlyAfterALookFoundNothingAndStopsWhenClearingFails() throws {
+        let clock = FakeClock()
+        var clears = 0
+        let found = LivePoll.find(
+            by: Date(timeIntervalSince1970: 30), now: { clock.now }, sleep: clock.advance, clearing: { clears += 1 }
+        ) { "the cook screen" }
+        XCTAssertEqual(found, "the cook screen")
+        XCTAssertEqual(clears, 0)
+
+        var looks = 0
+        XCTAssertThrowsError(
+            try LivePoll.find(
+                by: Date(timeIntervalSince1970: 30), now: { clock.now }, sleep: clock.advance,
+                clearing: { throw LiveFailure("a system alert with no Allow button") }
+            ) { () -> Int? in
+                looks += 1
+                return nil
+            }
+        ) { XCTAssertEqual("\($0)", "a system alert with no Allow button") }
+        XCTAssertEqual(looks, 1)
     }
 
     func testAPollReturnsAtTheFirstLookThatFindsWithoutSleeping() {
@@ -217,4 +351,46 @@ final class LiveOfflineTests: XCTestCase {
         "MEATGEEK_LIVE_CLAIM_CODE": "ABCD-EFGH-JKMN",
         "MEATGEEK_LIVE_RUN_ID": "42",
     ]
+}
+
+/// #365: a run that fails after it started its cook stops that cook before it
+/// fails; one that never started a cook, or stopped it, leaves the device be.
+@MainActor
+final class LiveCleanupOfflineTests: XCTestCase {
+    struct Boom: Error, CustomStringConvertible { let description: String }
+
+    func testAFailureAfterStartStopsTheCookAndStillFailsWithTheStepsError() {
+        var stops = 0
+        var notes: [String] = []
+        XCTAssertThrowsError(
+            try LiveCleanup.run({ throw Boom(description: "no pushed reading") }, cookActive: { true },
+                                stop: { stops += 1 }, note: { notes.append($0) })
+        ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
+        XCTAssertEqual(stops, 1)
+        XCTAssertEqual(notes, ["PASS cleanup. stop the cook this run left active"])
+    }
+
+    func testAFailedCleanupIsReportedAndTheStepsErrorIsKept() {
+        var notes: [String] = []
+        XCTAssertThrowsError(
+            try LiveCleanup.run({ throw Boom(description: "no pushed reading") }, cookActive: { true },
+                                stop: { throw Boom(description: "no Stop cook") }, note: { notes.append($0) })
+        ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
+        XCTAssertEqual(notes, ["FAIL cleanup. stop the cook this run left active: no Stop cook"])
+    }
+
+    func testAFailureBeforeStartStopsNothing() {
+        var stops = 0
+        XCTAssertThrowsError(
+            try LiveCleanup.run({ throw Boom(description: "sign-in") }, cookActive: { false },
+                                stop: { stops += 1 }, note: { _ in })
+        )
+        XCTAssertEqual(stops, 0)
+    }
+
+    func testAPassingRunStopsNothingMore() throws {
+        var stops = 0
+        try LiveCleanup.run({}, cookActive: { true }, stop: { stops += 1 }, note: { _ in })
+        XCTAssertEqual(stops, 0)
+    }
 }

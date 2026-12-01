@@ -1,0 +1,38 @@
+# The Device HAT (apps/hat): regenerates the schematic and netlist, runs the
+# netlist, board and CPL tests, the KiCad round trip and the electrical rules check, and writes the JLCPCB BOM
+# (apps/hat/check.sh). Runs only when apps/hat changes. Not a required check.
+#
+# Added after #395: its CI was green while nothing ran apps/hat/check.sh.
+name: HAT
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/hat/**'
+      - '.github/workflows/hat.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/hat/**'
+      - '.github/workflows/hat.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  hat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # KiCad 10.0.8, as apps/hat/README.md asks (pinned: roundtrip.py compares bytes); the image carries kicad-cli and python3 with pcbnew.
+    # It runs as the non-root user kicad, which cannot write the runner's file
+    # commands (actions/checkout failed with EACCES), so the job runs as root.
+    container:
+      image: kicad/kicad:10.0.8
+      options: --user root
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check the HAT
+        run: bash apps/hat/check.sh

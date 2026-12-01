@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Parses under bash 4+ and fails under bash 3.2 (macOS /bin/bash): an unquoted
+# "$( )" holding a case whose pattern ends in ")". portability.sh's parse step
+# must reject this file; ci.yml's shell-portability job checks that it does.
+kind=$(case "$1" in
+  plan) echo plan ;;
+  *) echo other ;;
+esac)
+echo "$kind"

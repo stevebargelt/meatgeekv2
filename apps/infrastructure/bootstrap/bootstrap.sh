@@ -645,7 +645,6 @@ assert_v2_name() {
   local lc
   lc="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
 
-  # Must be positively identified as V2.
   case "$lc" in
     *meatgeek-v2-*|meatgeekv2*) : ;;
     *) echo "refusing ${kind} '${value}': not an unambiguous meatgeek-v2 name" >&2; return 1 ;;

@@ -1,6 +1,5 @@
 # CosmosDB Module Outputs
 
-# V2-owned CosmosDB Account Information
 output "cosmos_account_id" {
   description = "ID of the V2-owned CosmosDB account"
   value       = azurerm_cosmosdb_account.main.id
@@ -103,7 +102,6 @@ output "destination_partition_keys" {
   }
 }
 
-# Environment Information
 output "environment_info" {
   description = "Environment-specific information"
   value = {

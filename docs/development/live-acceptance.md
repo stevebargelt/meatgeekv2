@@ -774,10 +774,10 @@ waits for the same thing.
 
 | Where (file:symbol)                                                        | What it waits for                                                                                                                                                                                                                                                    | Bound                                         | Why that long                                                                                                                                                                                                                                                                                                                                          |
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Live.xctestplan` (`defaultTestExecutionTimeAllowance`, `maximum…`)        | the whole test: XCTest's hang guard                                                                                                                                                                                                                                  | 900 s                                         | The sum of the bounds below on the slowest path is about 7 min. Under the job's 45 min, which also holds the app's build (most of the job)                                                                                                                                                                                                             |
+| `Live.xctestplan` (`defaultTestExecutionTimeAllowance`, `maximum…`)        | the whole test: XCTest's hang guard                                                                                                                                                                                                                                  | 900 s                                         | The sum of the bounds below on the slowest path is about 8 min. Under the job's 45 min, which also holds the app's build (most of the job)                                                                                                                                                                                                             |
 | `LiveBound.app` (launch `firstOf`)                                         | the app's first screen: Sign in with Microsoft, the signed-in tabs (an account left from an earlier run), or the app's sign-in error                                                                                                                                 | 30 s                                          | The app's own launch, with no network call before it. Measured: 2.8 s, launch included                                                                                                                                                                                                                                                                 |
 | `LiveBound.app` (`MicrosoftSignIn.openSheet`, sign-in start)               | after **Sign in with Microsoft**, the tap taken: the app's "Signing in…" (MSAL starting), or already the system alert, Microsoft's UPN page or the app's sign-in error                                                                                               | 30 s                                          | One app screen change. Measured: "Signing in…" at the first look after the tap                                                                                                                                                                                                                                                                         |
-| `LiveBound.consent` (`MicrosoftSignIn.openSheet`, `firstOf`)               | once the app says "Signing in…", MSAL's own outcome: the system "“MeatGeek” Wants to Use “login.microsoftonline.com” to Sign In" alert, Microsoft's UPN page, the app's sign-in error, or its signed-out screen again (MSAL reported the sign-in cancelled)          | 30 s                                          | Each outcome ends the wait, so a failure is never a window running out over an app that already said why. On a timeout it names what is on screen (`SignInScreen`: the app's state, any system alert, whether the sheet has a text field) and keeps a `failure` screenshot. Measured (locally, 7 fresh simulators): the alert 1.2–2.5 s after the tap  |
+| `LiveBound.consent` (`MicrosoftSignIn.openSheet`, `firstOf`)               | once the app says "Signing in…", MSAL's own outcome: the system "“MeatGeek” Wants to Use “login.microsoftonline.com” to Sign In" alert, Microsoft's UPN page, the app's sign-in error, or its signed-out screen again (MSAL reported the sign-in cancelled)          | 90 s                                          | Each outcome ends the wait, so a failure is never a window running out over an app that already said why. On a timeout it names what is on screen (`SignInScreen`: the app's state, any system alert, whether the sheet has a text field) and keeps a `failure` screenshot. Measured (locally, 7 fresh simulators): the alert 1.2–2.5 s after the tap. On CI (#450): 2.5–7 s in 6 runs, 29.2 s in 46499943897, and over 30 s in 45973011832, 46525346752 and 46527623895, which failed at the old 30 s bound |
 | `LiveBound.signInStep` (`MicrosoftSignIn.openSheet`, after **Continue**)   | Microsoft's UPN page (its text field), the app's sign-in error, or its signed-out screen                                                                                                                                                                             | 30 s                                          | Microsoft's first page load. Measured: the UPN page 3.7–4.1 s after **Continue**                                                                                                                                                                                                                                                                       |
 | `LiveBound.signInStep` (`firstOf`, each)                                   | the password page (or Microsoft's error on the UPN page); the second factor, "Stay signed in?" or the app; the code's result; the app back after Microsoft's last page                                                                                               | 30 s each                                     | As the web proof's `STEP_TIMEOUT_MS`: its UPN and password pages took 1.6–3.7 s together over 18 passing runs. Measured here: Microsoft's answer to an unknown UPN in 14.6 s from launch, alert and page load included                                                                                                                                 |
 | `LiveBound.pasteMenu`, `pasteRetap` (`Live.paste`)                         | the edit menu's **Paste** after a tap on a field, tapping again every 2 s                                                                                                                                                                                            | 10 s, re-tapped every 2 s                     | Measured: it shows after the first or second tap, within 4 s, on Microsoft's fields and the app's claim code field; on CI (45413956495) at the second look, 31 s after the first, as each look there took up to 17 s. One look is: Paste there, or a tap and up to 2 s for it; as every wait, it fails only after a look started at or after the bound |
@@ -1316,7 +1316,8 @@ plan ever runs it).
    reading reads differently on screen.
 5. **The test** (`xcodebuild test-without-building -testPlan Live`). The
    plan's offline tests run first (`LiveOfflineTests`: the TOTP port against
-   RFC 6238's vectors, the input check), then the proof, which prints one
+   RFC 6238's vectors, the input check; `LiveCleanupOfflineTests`: the
+   cleanup after a failed step), then the proof, which prints one
    `PASS`, `FAIL` or `SKIP` line per step: 0. **inputs**: every missing one is named, and the test fails (it never
    skips);
    1. **sign in** with **Sign in with Microsoft**: the system "wants to use
@@ -1335,19 +1336,70 @@ plan ever runs it).
       `iOS acceptance smoker`; the device is listed;
    4. **start a cook** from the device's screen, named `acceptance ios <run
 id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
-      running is stopped first); its screen opens, `Status, Active`;
+      running is stopped first, from its own screen: that screen can show its
+      live panel and a long chart above `Status`, and the list builds no row
+      before it scrolls into view, so while it waits for `Status, Active` the
+      proof swipes up whenever the live panel shows and the status does not,
+      at most 5 times, printing `Swiped up <n> time(s) to the cook's status`,
+      then swipes up to **Stop cook**, #469); its screen opens,
+      `Status, Active`. The notification permission prompt can come up
+      before that screen shows (or the leftover cook's, the first running
+      cook the app shows), and hides it from the step's checks, which no
+      interruption monitor sees (XCTest calls one only before a tap). So in
+      the wait on the leftover cook's screen and in both of the step's waits
+      from the tap on **Start** (for the cook screen or a refusal, then for
+      `Status, Active`), each look that finds nothing checks for a system
+      alert over the app and answers it with **Allow**, printing `A system
+      alert is over the app: "<its text>"` and `Answered it: Allow`, and the
+      wait goes on to the same 30 s bound. It answers one alert at most and
+      then stops checking; an alert with no Allow button fails the step,
+      naming it (#461);
    5. **a pushed reading**: within 90 s of **Start**, the live panel's badge is
       `live`, the Smoker Probe is not "—", and it then shows a reading newer than the
       first it showed. The panel reads `GET /temperatures/current` once, when
       it connects, so a newer reading on the open screen is one SignalR
       pushed. The time from the tap on Start to that reading is
-      `METRIC ios-push-ms <n>`;
+      `METRIC ios-push-ms <n>`. The proof launches the app with
+      `MEATGEEK_LIVE_LOG=1`, so the cook screen shows its connection log
+      (`LiveConnectionLog`): one timed line per negotiate, hub start, close
+      and retry of the cook screen's connection and of the lock screen's
+      (`CookActivityTracker`) (#401). Whether the step passes or fails, the
+      proof prints that log and any system alert over the app (the
+      notification prompt) into the raw log. A run that gave up an attempt
+      and then recovered within 90 s still shows it. A start error is
+      logged as its domain and code only, never with its URL. A connection
+      its owner closes (the cook screen going away, the background, the
+      last lock-screen activity ending, sign-out) logs `stopped` (#434). Before it polls, the step
+      prints `Step 4 answered a system alert with Allow: not waiting for the
+      notification prompt` when step 4 answered one; otherwise it waits up to 5 s (`LiveBound.alert`) for the notification permission
+      prompt the cook screen asks for, answers **Allow** and prints `A system
+      alert is over the app: "<its text>"` and `Answered it: Allow`, or `No
+      system alert came up within 5 s of the cook screen`. An alert that
+      query missed blocks the tap on the cook's status that follows (a tap
+      at its coordinate, made even when the label is not hittable), and the
+      proof's interruption monitor answers and names it the same way (the
+      monitor is registered once step 1 has passed and stays for the rest of
+      the run, the cleanup included, so sign-in's system alert never meets
+      it, #450). The
+      prompt makes the app inactive, which since #434 leaves both live
+      connections open: only the background closes them;
    6. **stop** the cook, confirmed: `Status, Completed`;
    7. **release** the device from its screen, confirmed: it leaves the list.
 
 So every run that passes leaves the device unclaimed with no active cook. A
-run that fails part way can leave the device claimed, or a cook running; the
-next run's steps 2 and 4 take it from there.
+run that fails part way can leave the device claimed; the next run's steps 2
+and 4 take it from there. It does not leave a cook running (#365): once
+**Start** is tapped, a failed step is followed by the proof's cleanup
+(`LiveCleanup` in `LiveDriver.swift`), which stops the cook from its screen,
+from the start form when the cook was saved but its twin update failed, or
+from the device's screen, and prints `PASS cleanup. stop the cook this run
+left active` (or `FAIL cleanup. …`, with the step's own failure kept). An
+active cook on the iOS device counts as a silent device for the dev
+`device-silent-during-cook` alert, and Deploy Dev App's acceptance sweep
+cannot stop it: the cook is the TOTP user's. Step 4 still stops a cook a
+killed run left. A **scheduled** run that fails opens an issue titled
+`ios-live-proof: the scheduled live iOS proof failed on main`, labelled
+`needs-triage`, or comments on the open one (the workflow's `report` job).
 
 ### Inputs
 

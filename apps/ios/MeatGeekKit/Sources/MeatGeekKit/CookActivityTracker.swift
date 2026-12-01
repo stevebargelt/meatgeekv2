@@ -14,8 +14,8 @@ import MeatGeekAPI
 ///   followed, a stopped or missing cook's is ended. So an activity from an
 ///   earlier launch keeps up, and a cook stopped elsewhere while the app was
 ///   in the background ends.
-/// - While any activity is tracked and the app is active, it holds its own
-///   live connection (`LiveConnection`, as the cook screen's panel does), and
+/// - While any activity is tracked and the app is in the foreground (active
+///   or inactive, #434), it holds its own live connection (`LiveConnection`, as the cook screen's panel does), and
 ///   each `temperature` message from a tracked cook's device updates that
 ///   cook's activity; `cook_stopped` ends it and goes to `onCookStopped`.
 ///   With no live services (UI test mode) activities are started and ended
@@ -38,7 +38,7 @@ public final class CookActivityTracker {
     private let now: @Sendable () -> Date
     private var tracked: [String: Tracked] = [:]
     private var connection: LiveConnection?
-    private var appActive = true
+    private var inForeground = true
     /// The check of the shown activities in progress, if any.
     private var reconciling: Task<Void, Never>?
     /// The app became active again while a check was out.
@@ -71,11 +71,13 @@ public final class CookActivityTracker {
         self.unit = unit
     }
 
-    /// The ids of the cooks with an activity.
     public var trackedCookIDs: Set<String> { Set(tracked.keys) }
 
     /// Whether the tracker's own live connection is open (or retrying).
     public var isConnected: Bool { connection != nil }
+
+    /// The tracker's connection's name in the connection log (#401).
+    public nonisolated static let logSource = "lock screen"
 
     /// Whether the check of the shown activities is still out (after
     /// `stop()`, until its dropped read has come back).
@@ -121,14 +123,15 @@ public final class CookActivityTracker {
         activities.update(current.activityID, content(current))
     }
 
-    /// The scene phase: active, or not. Readings are followed only while
-    /// active. Each time the app becomes active, every activity the system
-    /// shows is checked against its cook (see `reconcile()`).
-    public func setAppActive(_ active: Bool) {
+    /// The scene phase. Readings are followed only in the foreground: #434,
+    /// a system alert over the app (inactive) keeps the connection. Each
+    /// time the app becomes active, every activity the system shows is
+    /// checked against its cook (see `reconcile()`).
+    public func setScenePhase(_ phase: AppScenePhase) {
         guard !stopped else { return }
-        appActive = active
+        inForeground = phase.keepsLiveConnection
         updateConnection()
-        if active { reconcile() }
+        if phase == .active { reconcile() }
     }
 
     /// Checks every activity the system shows, including any from an earlier
@@ -332,7 +335,7 @@ public final class CookActivityTracker {
     }
 
     private func updateConnection() {
-        let wanted = live != nil && appActive && !tracked.isEmpty
+        let wanted = live != nil && inForeground && !tracked.isEmpty
         if wanted, connection == nil {
             open()
         } else if !wanted {
@@ -353,7 +356,8 @@ public final class CookActivityTracker {
                     guard let self, self.tracked[message.payload.id] != nil else { return }
                     self.cookChanged(message.payload)
                     self.onCookStopped(message.payload)
-                }
+                },
+                onEvent: { [log = live.log] event in log?.append(Self.logSource, event) }
             )
         )
         self.connection = connection

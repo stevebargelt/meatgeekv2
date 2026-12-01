@@ -17,9 +17,7 @@ meatgeekv2/
 │   └── web-e2e/                   # Playwright browser tests of the web app
 ├── libs/                          # Shared libraries and utilities
 │   ├── api-interfaces/           # TypeScript types and interfaces
-│   ├── api-specs/                # OpenAPI 3.0 specification and generated types
-│   ├── data-models/              # Domain models and business logic
-│   └── utils/                    # Common utilities
+│   └── api-specs/                # OpenAPI 3.0 specification and generated types
 ├── docs/architecture/likec4/      # The LikeC4 architecture model
 ├── tools/                         # Repository tooling
 │   ├── test-repeat/              # Runs each test suite N times in a row and with K parallel copies
@@ -209,9 +207,9 @@ clean:
 	rm -rf dist/
 	go clean
 
-# Development server with mock sensors
+# Development server: the mock controller API (no hardware)
 dev:
-	go run main.go --mock-sensors=true --debug=true
+	go run -tags testserver test-main.go
 ```
 
 **Similar Makefile for Data Pusher** (`apps/data-pusher/Makefile`):
@@ -372,33 +370,7 @@ export interface Cook {
 }
 ```
 
-#### 2. Data Models (`libs/data-models/`)
-**Purpose**: Business logic and domain models  
-
-```typescript
-// Example business logic
-export class CookManager {
-  static async startCook(request: StartCookRequest): Promise<Cook> {
-    // Validation, business rules, cook creation logic
-  }
-  
-  static calculateCookProgress(cook: Cook, temps: TemperatureReading[]): number {
-    // Cook completion percentage based on target temps
-  }
-}
-
-export class TemperatureCalculator {
-  static getResistanceFromADC(adcValue: number): number {
-    // RTD resistance calculation
-  }
-  
-  static getFahrenheitFromResistance(resistance: number): number {
-    // Temperature conversion with calibration
-  }
-}
-```
-
-#### 3. OpenAPI Specifications (`libs/api-specs/`)
+#### 2. OpenAPI Specifications (`libs/api-specs/`)
 **Purpose**: The API contract the clients share: every HTTP route `apps/api` serves and every SignalR message it sends. `npx nx test api` fails when the spec and `apps/api/src/main.ts` disagree (see `libs/api-specs/README.md`).
 
 ```
@@ -414,7 +386,7 @@ libs/api-specs/
 
 ### Buildable Library Pattern
 
-Libraries that are compiled into a dependent app's build — the API dependency chain `api-interfaces`, `utils`, and `data-models` — each carry a minimal `package.json` whose `name` matches the library's `@meatgeekv2/*` alias in `tsconfig.base.json`:
+Libraries that are compiled into a dependent app's build — `api-interfaces`, which the API depends on — carry a minimal `package.json` whose `name` matches the library's `@meatgeekv2/*` alias in `tsconfig.base.json`:
 
 ```json
 // libs/api-interfaces/package.json
@@ -492,11 +464,7 @@ The monorepo dependency graph flows from shared libraries to applications:
 ```
                     apps/api
                        ↑
-libs/api-interfaces ───┤
-                       ↑
-libs/data-models ──────┤
-                       ↑
-libs/utils ────────────┘
+libs/api-interfaces ───┘
 
 libs/api-specs (generated types) ──→ apps/web
 ```

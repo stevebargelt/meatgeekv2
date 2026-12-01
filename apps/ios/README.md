@@ -478,7 +478,13 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   `COOK_ALREADY_ACTIVE` says "This device already has an active cook." with a
   button that opens it; a 503 `DEVICE_TWIN_UPDATE_FAILED` says the cook was
   saved but the device was not told, with Retry (same id and body) and Open
-  the cook. Other refusals keep the API's message.
+  the cook. Other refusals keep the API's message. #480: an attempt (the
+  access token, then `POST /cooks`) that has not answered after 10 s is given
+  up, its late answer dropped (`Deadline`), and the same body sent once more;
+  a second that does not answer either says "Starting the cook got no
+  answer…", so the sheet leaves "Starting…" within 20 s. Neither MSAL's
+  silent token nor URLSession (60 s per request) has a shorter bound of its
+  own, and the live proof waits 30 s.
 - **Detail** (`CookDetailModel`): status, device, start, end (or the
   elapsed time while active, `H:MM:SS` on the injected clock), the Smoker
   Target, notes, then the Cuts in Food Port order with each Milestone's state
@@ -537,7 +543,15 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   negotiate stops it ("Sign in again") and, as for any API call, ends the
   session. Callbacks from a replaced or stopped connection are ignored. Each
   retry wait is a `Task` on an injected sleeper (`LiveSleep`); stopping
-  cancels it.
+  cancels it. An attempt whose negotiate and hub start have not both finished
+  20 s after negotiate began (`LiveConnection.startTimeout`) is stopped and
+  retried like a failed start (#401): SignalR-Client-Swift retries a failed
+  first start by itself (0, 2, 10, 30 s) before it reports anything, so without
+  the deadline the badge could stay at "Connecting…" for minutes. With
+  `MEATGEEK_LIVE_LOG=1` in the launch environment (the live proof sets it),
+  every connection writes its steps to a `LiveConnectionLog` that the cook
+  screen shows. A Foundation start error (a `URLError`) is logged as its domain
+  and code only, so the log carries no URL (`LiveConnectionEvent.reason`).
 - **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Smoker and
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
@@ -568,8 +582,13 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   re-read, which the next pushed reading starts. 409 `COOK_NOT_ACTIVE` says
   the cook has ended and reads it again. An ended cook offers no editing.
 - **Foreground and background**: the panel is connected only while the cook
-  screen shows and the scene is active. Leaving `.active` stops the
-  connection; coming back negotiates again, starts a new one and backfills.
+  screen shows and the app is in the foreground. Going to `.background`
+  stops the connection; coming back negotiates again, starts a new one and
+  backfills. `.inactive` (a system alert such as the notification permission
+  prompt, Control Center, the app switcher) keeps it open, and so does the
+  lock screen's connection (#434): before, the prompt the cook screen asks
+  for stopped both silently, and they stayed at `Connecting…` until it was
+  answered.
 
 The logic is unit tested in `LiveTests.swift` (MeatGeekKitTests) with a fake
 hub, a fake negotiate and a virtual clock, so no test waits for the retry

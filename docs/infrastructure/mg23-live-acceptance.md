@@ -3098,5 +3098,5 @@ Recovery is an **operator action**:
   layout and the required pre-apply gate.
 - [`tf-managed-role-allowlist.tsv`](../../apps/infrastructure/bootstrap/tf-managed-role-allowlist.tsv)
   — the allowlist and why it, not the HCL, is authoritative.
-- [MG-24 Flex Consumption ADR](../../learnings/decisions/mg-24-flex-consumption-hosting-model.md)
-- [MG-24 App Insights key-in-state ADR](../../learnings/decisions/mg-24-appinsights-key-in-terraform-state.md)
+- [MG-24 Flex Consumption ADR](../../docs/adr/0003-functions-run-on-flex-consumption-in-west-us-2.md)
+- [MG-24 App Insights key-in-state ADR](../../docs/adr/0005-data-service-keys-in-state-are-inert.md)

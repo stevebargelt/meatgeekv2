@@ -22,7 +22,7 @@ import {
 /**
  * HAR-136 (goal HAR-130) — DELETE /devices/{id} releases one of the caller's
  * devices, so it can be claimed again, but only with a fresh claim code
- * (learnings/decisions/har-130-device-provisioning-and-claim.md, Decision 3).
+ * (docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md, "Release").
  *
  *  1. Authenticate, then one point read for ownership: 404 DEVICE_NOT_FOUND
  *     for an unknown id, 403 DEVICE_NOT_OWNED for someone else's device.

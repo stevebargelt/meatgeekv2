@@ -1,13 +1,11 @@
 # MeatGeek V2 Infrastructure Variables
 
-# Azure Subscription
 variable "subscription_id" {
   description = "Azure subscription ID for the V2 stack. Leave null (the default) to resolve it from the authenticated environment (ARM_SUBSCRIPTION_ID / OIDC federated credential). Set explicitly only for local operator runs."
   type        = string
   default     = null
 }
 
-# Environment Configuration
 variable "environment" {
   description = "Environment name (dev, prod)"
   type        = string
@@ -23,21 +21,18 @@ variable "location" {
   default     = "North Central US"
 }
 
-# Application Insights Configuration
 variable "appinsights_retention_days" {
   description = "Retention period in days for Application Insights data"
   type        = number
   default     = 90
 }
 
-# Log Analytics Configuration
 variable "log_retention_days" {
   description = "Retention period in days for Log Analytics data"
   type        = number
   default     = 30
 }
 
-# IoT Hub Configuration
 variable "iot_hub_sku_name" {
   description = "SKU name for IoT Hub"
   type        = string
@@ -111,7 +106,6 @@ variable "always_ready" {
   }
 }
 
-# SignalR Configuration
 variable "signalr_sku_name" {
   description = "SKU name for SignalR Service"
   type        = string
@@ -128,7 +122,6 @@ variable "signalr_sku_capacity" {
   default     = 1
 }
 
-# Device Configuration
 variable "device_count" {
   description = "Expected number of devices to provision for"
   type        = number
@@ -209,7 +202,6 @@ variable "allowed_ip_ranges" {
   default     = ["0.0.0.0/0"] # Default allows all - should be restricted in production
 }
 
-# Backup and Disaster Recovery
 variable "enable_backup" {
   description = "Enable automated backups for applicable resources"
   type        = bool
@@ -278,7 +270,6 @@ variable "manage_subscription_budget" {
   default     = false
 }
 
-# Observability / Azure Monitor cost control
 variable "ingestion_cap_gb" {
   description = "Daily ingestion cap (GB/day) on the Log Analytics workspace. Hard guardrail against runaway Azure Monitor cost."
   type        = number
@@ -313,7 +304,6 @@ variable "otlp_collector_storage_name" {
   default     = ""
 }
 
-# Admin Configuration
 variable "admin_email" {
   description = "Admin email address for alerts and notifications"
   type        = string

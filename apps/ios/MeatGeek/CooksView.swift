@@ -231,7 +231,7 @@ struct CookDetailView: View {
         // the foreground; a trip to the background closes it.
         .onAppear { model.appear() }
         .onDisappear { model.disappear() }
-        .onChange(of: scenePhase, initial: true) { _, phase in model.setAppActive(phase == .active) }
+        .onChange(of: scenePhase, initial: true) { _, phase in model.setScenePhase(AppScenePhase(phase)) }
         .confirmationDialog(
             CookDetailModel.stopConfirmTitle(name: model.cook?.name ?? "this cook"),
             isPresented: $confirmingStop,
@@ -470,6 +470,7 @@ struct StartCookView: View {
                 }
                 .disabled(model.sending)
                 Button("Open the cook") { onOpen(cookID) }
+                    .accessibilityIdentifier(AccessibilityID.startOpenSaved)
             }
         }
     }

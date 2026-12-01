@@ -404,6 +404,179 @@ describe('startCookHandler', () => {
         ]);
       }
     });
+
+    describe('#334: a start that creates no cook deletes the channel it made', () => {
+      /** An ApnsClient on a fake transport: creates answer `channel-<n>`,
+       *  deletes answer `deleteStatus`. `calls` records each in order. */
+      function fakeApns(deleteStatus = 204) {
+        const { ApnsClient } = require('../../shared/apns/apns-client') as typeof import('../../shared/apns/apns-client');
+        const { activityChannelCreator, activityChannelDeleter } =
+          require('./start-cook') as typeof import('./start-cook');
+        const calls: string[] = [];
+        let created = 0;
+        const apns = new ApnsClient({
+          transport: {
+            send: async request => {
+              if (request.method === 'DELETE') {
+                calls.push(`delete ${request.headers['apns-channel-id']}`);
+                return { status: deleteStatus, body: '' };
+              }
+              created += 1;
+              calls.push(`create channel-${created}`);
+              return { status: 201, body: '', channelId: `channel-${created}` };
+            },
+          },
+          tokens: { get: async () => 'provider-token' },
+          host: 'api.sandbox.push.apple.com',
+          bundleId: 'com.meatgeek.ios',
+        });
+        return {
+          calls,
+          channelDeps: {
+            createActivityChannel: activityChannelCreator(() => apns),
+            deleteActivityChannel: activityChannelDeleter(() => apns),
+          },
+        };
+      }
+
+      it('a created cook keeps its channel: one create, no delete', async () => {
+        const { ctx } = mockContext();
+        const { deps, writes } = authedDeps();
+        const apns = fakeApns();
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          ...apns.channelDeps,
+        });
+
+        expect(res.status).toBe(201);
+        expect(writes[0].liveActivityChannelId).toBe('channel-1');
+        expect(apns.calls).toEqual(['create channel-1']);
+      });
+
+      it('409 COOK_ALREADY_ACTIVE: one create, then one delete of that channel', async () => {
+        const { ctx } = mockContext();
+        const repo = fakeRepository();
+        repo.seedActive({ ...validBody, id: OTHER_COOK_ID, userId: PRINCIPAL_USER_ID } as Cook);
+        const { deps } = authedDeps(repo);
+        const apns = fakeApns();
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          ...apns.channelDeps,
+        });
+
+        expect(res.status).toBe(409);
+        expect(apns.calls).toEqual(['create channel-1', 'delete channel-1']);
+      });
+
+      it('a replay keeps the stored cook\'s channel and deletes the one it made', async () => {
+        const repo = fakeRepository();
+        const { deps } = authedDeps(repo);
+        const apns = fakeApns();
+
+        await startCookHandler(mockRequest(validBody), mockContext().ctx, {
+          ...deps,
+          ...apns.channelDeps,
+        });
+        const replay = await startCookHandler(mockRequest(validBody), mockContext().ctx, {
+          ...deps,
+          ...apns.channelDeps,
+        });
+
+        expect(replay.status).toBe(200);
+        expect((replay.jsonBody as Cook).liveActivityChannelId).toBe('channel-1');
+        expect(apns.calls).toEqual(['create channel-1', 'create channel-2', 'delete channel-2']);
+      });
+
+      it('422 COOK_ID_REUSED deletes the channel it made', async () => {
+        const repo = fakeRepository();
+        const { deps } = authedDeps(repo);
+        const apns = fakeApns();
+
+        await startCookHandler(mockRequest(validBody), mockContext().ctx, deps);
+        const reused = await startCookHandler(
+          mockRequest({ ...validBody, name: 'Something else' }),
+          mockContext().ctx,
+          { ...deps, ...apns.channelDeps }
+        );
+
+        expect(reused.status).toBe(422);
+        expect(apns.calls).toEqual(['create channel-1', 'delete channel-1']);
+      });
+
+      it('a write that throws keeps the channel (it may have committed), and is still a 500', async () => {
+        const { deps } = authedDeps();
+        const apns = fakeApns();
+
+        const res = await startCookHandler(mockRequest(validBody), mockContext().ctx, {
+          ...deps,
+          getRepository: () => ({
+            startCook: async () => {
+              throw Object.assign(new Error('boom'), { statusCode: 503 });
+            },
+          }),
+          ...apns.channelDeps,
+        });
+
+        expect(res.status).toBe(500);
+        expect(apns.calls).toEqual(['create channel-1']);
+      });
+
+      it('no channel made, nothing deleted', async () => {
+        const repo = fakeRepository();
+        const { deps } = authedDeps(repo);
+        let deletes = 0;
+
+        await startCookHandler(mockRequest(validBody), mockContext().ctx, deps);
+        const replay = await startCookHandler(mockRequest(validBody), mockContext().ctx, {
+          ...deps,
+          createActivityChannel: async () => undefined,
+          deleteActivityChannel: async () => void (deletes += 1),
+        });
+
+        expect(replay.status).toBe(200);
+        expect(deletes).toBe(0);
+      });
+
+      it('a refused delete is one warning and does not change the answer', async () => {
+        const { ctx, warnings } = mockContext();
+        const repo = fakeRepository();
+        repo.seedActive({ ...validBody, id: OTHER_COOK_ID, userId: PRINCIPAL_USER_ID } as Cook);
+        const { deps } = authedDeps(repo);
+        const apns = fakeApns(500);
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          ...apns.channelDeps,
+        });
+
+        expect(res.status).toBe(409);
+        expect(warnings).toEqual([
+          `activity channel call failed op=delete cookId=${validBody.id} status=500 reason=none`,
+        ]);
+      });
+
+      it('a delete that throws does not change the answer', async () => {
+        const { ctx } = mockContext();
+        const repo = fakeRepository();
+        repo.seedActive({ ...validBody, id: OTHER_COOK_ID, userId: PRINCIPAL_USER_ID } as Cook);
+        const { deps } = authedDeps(repo);
+        const deleted: string[] = [];
+
+        const res = await startCookHandler(mockRequest(validBody), ctx, {
+          ...deps,
+          createActivityChannel: async () => 'channel-abc',
+          deleteActivityChannel: async channelId => {
+            deleted.push(channelId);
+            throw new Error('apns_unreachable');
+          },
+        });
+
+        expect(deleted).toEqual(['channel-abc']);
+        expect(res.status).toBe(409);
+      });
+    });
   });
 
   describe('#251: the cook is started on the lock screen of the owner\'s phones', () => {

@@ -109,7 +109,6 @@ nx run-many --target=serve --all --parallel
 # Run tests for specific projects
 nx test api                     # API unit tests
 nx test ui-components          # Component tests
-nx test data-models           # Business logic tests
 nx test device-controller     # Go unit tests
 
 # Test with options
@@ -173,7 +172,7 @@ nx format:write
 nx format:check
 
 # Format specific files
-nx format:write --files="apps/api/src/main.ts,libs/utils/src/index.ts"
+nx format:write --files="apps/api/src/main.ts,libs/api-interfaces/src/index.ts"
 
 # Format Go code
 nx run device-controller:format  # Uses gofmt
@@ -292,7 +291,6 @@ nx generate @nx/angular:library data-access --directory=libs
 
 # Generate specific components
 nx generate @nx/react:component Button --project=ui-components
-nx generate @nx/js:lib temperature-utils --project=data-models
 ```
 
 > **After generating a new project**, add two things the generators don't scaffold for this workspace:
