@@ -21,10 +21,13 @@ const USAGE = `usage:
   ci.mjs pr --diff FILE --out DIR
       Plans FILE (git diff -U0), runs \`npx nx run <project>:mutate --mutate <ranges>\`
       for each planned project, and writes plan.json, comment.md, summary.json and
-      findings.json to DIR. With nothing to mutate, runs no StrykerJS.
+      findings.json to DIR. With nothing to mutate, runs no StrykerJS. When a
+      target or the report fails, writes a comment.md and summary.json that say
+      so, and exits 1.
   ci.mjs comment --repo OWNER/NAME --pr N --out DIR
       Updates the workflow's marked comment on pull request N with DIR/comment.md,
-      or creates it. With nothing to mutate (DIR/summary.json), only updates.`;
+      or creates it. With nothing to mutate or a failed run (DIR/summary.json),
+      only updates.`;
 
 function usage(message) {
   console.error(`ci: ${message}`);
@@ -56,9 +59,36 @@ function reportPath(project) {
   return config.jsonReporter.fileName;
 }
 
+/**
+ * A failed run replaces the marked comment's findings: an earlier push's
+ * comment must not read as this push's result. `comment` only updates with it.
+ */
+function failRun(out, reason) {
+  writeFileSync(
+    path.join(out, 'comment.md'),
+    [
+      COMMENT_MARKER,
+      '## Mutation testing: changed lines',
+      '',
+      `The run on the latest push failed: ${reason}. No findings are listed, and those of an ` +
+        'earlier push no longer apply. See the `mutation pull request` job log.',
+      '',
+    ].join('\n')
+  );
+  writeFileSync(
+    path.join(out, 'summary.json'),
+    JSON.stringify({ nothingToMutate: false, failed: true, reason }, null, 2) + '\n'
+  );
+  die(reason);
+}
+
 function pr(opts) {
   const plan = planFromDiff(readFileSync(opts.diff, 'utf8'));
   mkdirSync(opts.out, { recursive: true });
+  // Written only on success; a failed run writes its own (failRun).
+  for (const f of ['comment.md', 'summary.json', 'findings.json']) {
+    rmSync(path.join(opts.out, f), { force: true });
+  }
   const planFile = path.join(opts.out, 'plan.json');
   writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n');
 
@@ -66,15 +96,15 @@ function pr(opts) {
   const started = Date.now();
   for (const { project, mutate } of plan.projects) {
     const report = reportPath(project);
-    // A report from an earlier run (or a restored cache) must not stand in for this one.
+    // A report an earlier run left in the workspace must not stand in for this one.
     rmSync(report, { force: true });
     const target = `${project}:mutate`;
     console.log(`ci: npx nx run ${target} --mutate ${mutate.join(',')}`);
     const r = spawnSync('npx', ['nx', 'run', target, '--mutate', mutate.join(',')], {
       stdio: 'inherit',
     });
-    if (r.status !== 0) die(`${target} exited ${r.status ?? r.signal}`);
-    if (!existsSync(report)) die(`${target} wrote no StrykerJS report at ${report}`);
+    if (r.status !== 0) failRun(opts.out, `${target} exited ${r.status ?? r.signal}`);
+    if (!existsSync(report)) failRun(opts.out, `${target} wrote no StrykerJS report at ${report}`);
     reportArgs.push('--report', `${project}=${report}`);
   }
   const runtimeMs = Date.now() - started;
@@ -91,7 +121,7 @@ function pr(opts) {
     ],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }
   );
-  if (r.status !== 0) die(`the report failed (exit ${r.status})`);
+  if (r.status !== 0) failRun(opts.out, `the report failed (exit ${r.status})`);
   writeFileSync(path.join(opts.out, 'comment.md'), r.stdout);
 }
 
@@ -104,7 +134,7 @@ function gh(args) {
 function comment(opts) {
   if (!/^[1-9]\d*$/.test(opts.pr)) usage(`--pr must be a pull request number, got ${opts.pr}`);
   const body = path.join(opts.out, 'comment.md');
-  const { nothingToMutate } = JSON.parse(readFileSync(path.join(opts.out, 'summary.json'), 'utf8'));
+  const { nothingToMutate, failed } = JSON.parse(readFileSync(path.join(opts.out, 'summary.json'), 'utf8'));
   // --slurp: one JSON array of pages, so the marked comment is found on any page.
   const pages = JSON.parse(
     gh(['api', '--paginate', '--slurp', `repos/${opts.repo}/issues/${opts.pr}/comments`])
@@ -123,9 +153,12 @@ function comment(opts) {
       `body=@${body}`,
     ]);
     console.log(`ci: updated comment ${existing.id}`);
-  } else if (nothingToMutate) {
-    // A pull request that changed only tests gets no new comment saying so.
-    console.log('ci: nothing to mutate and no earlier comment; not commenting');
+  } else if (nothingToMutate || failed) {
+    // A pull request that changed only tests gets no new comment saying so,
+    // and a failed run is red already: it only replaces an earlier result.
+    console.log(
+      `ci: ${failed ? 'the run failed' : 'nothing to mutate'} and no earlier comment; not commenting`
+    );
   } else {
     gh([
       'api',

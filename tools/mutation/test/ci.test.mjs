@@ -118,6 +118,7 @@ test('pr deletes a report left from an earlier run before StrykerJS runs', () =>
     const r = run(['pr', '--diff', path.join(DIFFS, 'changed.diff'), '--out', 'out']);
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /no StrykerJS report/);
+    assertFailedRun(dir, /no StrykerJS report/);
   }));
 
 test('pr with nothing to mutate runs no StrykerJS and says so', () =>
@@ -130,21 +131,56 @@ test('pr with nothing to mutate runs no StrykerJS and says so', () =>
     assert.ok(readFileSync(path.join(dir, 'out', 'comment.md'), 'utf8').startsWith(COMMENT_MARKER));
   }));
 
-test('pr fails when a mutate target fails, and writes no comment', () =>
+// A failed run must not leave an earlier push's findings reading as current:
+// it writes a marked comment that says it failed, and no findings.
+function assertFailedRun(dir, reason) {
+  const out = path.join(dir, 'out');
+  const comment = readFileSync(path.join(out, 'comment.md'), 'utf8');
+  assert.ok(comment.startsWith(COMMENT_MARKER), comment);
+  assert.match(comment, /failed/);
+  assert.doesNotMatch(comment, /body from an earlier run/);
+  const summary = JSON.parse(readFileSync(path.join(out, 'summary.json'), 'utf8'));
+  assert.equal(summary.failed, true);
+  assert.match(summary.reason, reason);
+  assert.equal(existsSync(path.join(out, 'findings.json')), false);
+}
+
+// What an earlier run left in the out directory.
+function staleOut(dir) {
+  const out = path.join(dir, 'out');
+  mkdirSync(out, { recursive: true });
+  writeFileSync(path.join(out, 'comment.md'), `${COMMENT_MARKER}\nbody from an earlier run\n`);
+  writeFileSync(path.join(out, 'findings.json'), '[]');
+}
+
+test('pr fails when a mutate target fails, and writes a comment saying so', () =>
   withRepo(({ dir, run }) => {
+    staleOut(dir);
     const r = run(['pr', '--diff', path.join(DIFFS, 'changed.diff'), '--out', 'out'], {
       FAKE_EXIT: '1',
     });
-    assert.notEqual(r.status, 0);
+    assert.equal(r.status, 1);
     assert.match(r.stderr, /api:mutate exited 1/);
-    assert.equal(existsSync(path.join(dir, 'out', 'comment.md')), false);
+    assertFailedRun(dir, /api:mutate exited 1/);
   }));
 
-function writeOut(dir, { nothingToMutate }) {
+test('pr fails when the report fails, and writes a comment saying so', () =>
+  withRepo(({ dir, run }) => {
+    staleOut(dir);
+    const bad = path.join(dir, 'bad.json');
+    writeFileSync(bad, 'not json');
+    const r = run(['pr', '--diff', path.join(DIFFS, 'changed.diff'), '--out', 'out'], {
+      FAKE_REPORT: bad,
+    });
+    assert.equal(r.status, 1);
+    assertFailedRun(dir, /the report failed/);
+  }));
+
+function writeOut(dir, { nothingToMutate, failed }) {
   const out = path.join(dir, 'out');
   mkdirSync(out, { recursive: true });
   writeFileSync(path.join(out, 'comment.md'), `${COMMENT_MARKER}\nbody\n`);
-  writeFileSync(path.join(out, 'summary.json'), JSON.stringify({ nothingToMutate }));
+  writeFileSync(path.join(out, 'summary.json'), JSON.stringify({ nothingToMutate, failed }));
   return out;
 }
 
@@ -203,6 +239,26 @@ test('comment with nothing to mutate updates an existing comment but never adds 
     });
     assert.equal(some.status, 0, some.stderr);
     assert.equal(calls()[2][2], 'PATCH');
+  }));
+
+test('comment after a failed run replaces our earlier findings but never adds a comment', () =>
+  withRepo(({ dir, run, calls }) => {
+    const out = writeOut(dir, { nothingToMutate: false, failed: true });
+    const none = run(['comment', '--repo', 'o/r', '--pr', '12', '--out', out], {
+      FAKE_COMMENTS: JSON.stringify([[OTHER]]),
+    });
+    assert.equal(none.status, 0, none.stderr);
+    assert.equal(calls().length, 1);
+    const some = run(['comment', '--repo', 'o/r', '--pr', '12', '--out', out], {
+      FAKE_COMMENTS: JSON.stringify([[OURS]]),
+    });
+    assert.equal(some.status, 0, some.stderr);
+    assert.deepEqual(calls()[2].slice(0, 4), [
+      'api',
+      '-X',
+      'PATCH',
+      'repos/o/r/issues/comments/7',
+    ]);
   }));
 
 test('comment fails when gh fails', () =>

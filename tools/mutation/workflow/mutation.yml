@@ -89,10 +89,20 @@ jobs:
           git diff -U0 HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
           node tools/mutation/ci.mjs pr --diff "$RUNNER_TEMP/pr.diff" --out "$RUNNER_TEMP/mutation"
 
+      # A failed `ci.mjs pr` still writes comment.md, saying the run failed, so
+      # the next job replaces an earlier push's findings instead of leaving
+      # them to read as this push's.
       - name: Job summary
-        run: cat "$RUNNER_TEMP/mutation/comment.md" >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/mutation/comment.md" ]; then
+            cat "$RUNNER_TEMP/mutation/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Mutation testing failed before it wrote a comment; see the log." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload the comment
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mutation-comment
@@ -114,8 +124,14 @@ jobs:
     name: mutation comment
     needs: pull-request
     # Never for a fork's pull request: its token cannot write, and the comment
-    # would carry a fork's text under this repository's bot.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # would carry a fork's text under this repository's bot. Also after a
+    # failed mutate job, to replace the earlier findings with the failure; not
+    # after a cancelled one (a newer push's run follows). `!cancelled()` drops
+    # the implied success(), which would skip it after a failure.
+    if: >-
+      !cancelled() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.pull-request.result == 'success' || needs.pull-request.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

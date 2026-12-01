@@ -18,6 +18,7 @@ const STAGED = 'tools/mutation/workflow/mutation.yml';
 
 interface Step {
   name?: string;
+  if?: string;
   run?: string;
   uses?: string;
   with?: Record<string, unknown>;
@@ -80,7 +81,10 @@ describe('#413: the mutation workflow', () => {
 
   it('comments only on pull requests from this repository, after the mutate job', () => {
     const job = wf.jobs['comment'];
-    expect(job.if).toBe('github.event.pull_request.head.repo.full_name == github.repository');
+    expect(job.if).toBe(
+      "!cancelled() && github.event.pull_request.head.repo.full_name == github.repository && " +
+        "(needs.pull-request.result == 'success' || needs.pull-request.result == 'failure')"
+    );
     expect(job.needs).toBe('pull-request');
     // With a write token it runs no code from the pull request: the base
     // branch's tool, and no install.
@@ -90,6 +94,18 @@ describe('#413: the mutation workflow', () => {
     expect(checkouts.map(s => s.with?.['ref'])).toEqual([
       '${{ github.event.pull_request.base.sha }}',
     ]);
+  });
+
+  it('summarises and hands over the comment even when the mutate step failed', () => {
+    // ci.mjs pr writes a "the run failed" comment before it exits 1; these
+    // steps must still run so the comment job replaces earlier findings.
+    const steps = wf.jobs['pull-request'].steps ?? [];
+    for (const name of ['Job summary', 'Upload the comment']) {
+      expect({ name, if: steps.find(s => s.name === name)?.if }).toEqual({
+        name,
+        if: '${{ !cancelled() }}',
+      });
+    }
   });
 
   it('turns off with the MUTATION_TESTING_DISABLED repository variable', () => {

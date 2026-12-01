@@ -134,10 +134,16 @@ branch-protection check. The repository variable
   `ci.mjs pr` on the diff between the merge commit and the base branch
   (`git diff -U0 HEAD^1 HEAD`), adds the comment to the job summary, and
   uploads it (`mutation-comment`) and the HTML and JSON reports
-  (`mutation-reports`). Its token reads only. Job `mutation comment` then runs
+  (`mutation-reports`). It first restores each project's incremental file
+  from the Actions cache (the last nightly run's), so StrykerJS reuses
+  results for mutants on unchanged code and tests. Its token reads only. Job `mutation comment` then runs
   the base branch's `ci.mjs comment` with `pull-requests: write`, only for a
   pull request from this repository, never a fork's. So a change to
-  `ci.mjs comment` takes effect on the pull requests after it merges.
+  `ci.mjs comment` takes effect on the pull requests after it merges. It also
+  runs when the mutate job failed (not when it was cancelled by a newer push),
+  so the failure replaces an earlier push's findings. If that job failed
+  before `ci.mjs pr` wrote a comment (an `npm ci` failure, say), there is no
+  `mutation-comment` artifact and the comment job fails too.
 - **Nightly** (06:47 UTC) **and by hand:** job `mutation nightly <project>`
   runs `npx nx run <project>:mutate` on the whole of `api` and of `web`,
   incremental: the incremental file comes from the Actions cache and is saved
@@ -154,12 +160,16 @@ node tools/mutation/ci.mjs comment --repo OWNER/NAME --pr 123 --out /tmp/mutatio
 `jsonReporter.fileName` of its `stryker.config.json`), measures the time and
 writes `plan.json`, `comment.md`, `summary.json` and `findings.json` to the
 out directory. With nothing to mutate it runs no StrykerJS. A failed mutate
-target or a missing report exits 1.
+target, a missing report or a failed report writes a `comment.md` that says
+the run failed (no findings), a `summary.json` with `failed: true` and the
+reason, and exits 1.
 
 `comment` finds the comment that `github-actions[bot]` wrote starting with the
-marker (on any page) and updates it, or creates one. With nothing to mutate
-it only updates, so a pull request that changes only tests gets no new
-comment. A person's comment that quotes the marker is left alone.
+marker (on any page) and updates it, or creates one. With nothing to mutate,
+or after a failed run, it only updates: a pull request that changes only
+tests gets no new comment, and a failure replaces earlier findings rather
+than adding a comment to a run that is red already. A person's comment that
+quotes the marker is left alone.
 
 ## Files
 

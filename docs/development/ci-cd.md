@@ -62,7 +62,7 @@ Each selected suite runs **50 times in a row** (Go with `-race`), with the slow 
 
 `.github/workflows/mutation.yml` runs StrykerJS as a review signal, not a gate: its own workflow, never a required check.
 
-- **Pull request** that changes `apps/api/src/**/*.ts` or `apps/web/src/**/*.{ts,tsx}`: mutates only the changed source lines and posts or updates one comment listing the uncovered and surviving mutants (`mutation pull request`, then `mutation comment`). A pull request from a fork gets the job summary and the report artifacts, no comment. A docs-only pull request does not start it.
+- **Pull request** that changes `apps/api/src/**/*.ts` or `apps/web/src/**/*.{ts,tsx}`: mutates only the changed source lines and posts or updates one comment listing the uncovered and surviving mutants (`mutation pull request`, then `mutation comment`). It starts from the last nightly run's incremental file, restored from the Actions cache. When the mutate run fails, the comment is rewritten to say so, so an earlier push's findings never read as current. A pull request from a fork gets the job summary and the report artifacts, no comment. A docs-only pull request does not start it.
 - **Nightly** (06:47 UTC) **and by hand**: the whole of `api` and `web`, incremental (the incremental file is kept in the Actions cache); reports uploaded as `mutation-nightly-<project>`.
 
 `contents: read`, plus `pull-requests: write` in the comment job only, which installs nothing and runs the base branch's `tools/mutation`, no code from the pull request. The repository variable `MUTATION_TESTING_DISABLED=true` turns it off. See [tools/mutation/README.md](../../tools/mutation/README.md#the-workflow-mutationyml).
