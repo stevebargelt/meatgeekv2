@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+// #413 (part of #409) — the mutation workflow's two pull-request steps. See README.md.
+//
+//   node tools/mutation/ci.mjs pr --diff FILE --out DIR
+//   node tools/mutation/ci.mjs comment --repo OWNER/NAME --pr N --out DIR
+//
+// Run from the repository root. Exit codes: 0 done (findings are not a
+// failure), 1 a mutate target, StrykerJS report or gh call failed, 2 a usage
+// error.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { COMMENT_MARKER, COVERED_PROJECTS, planFromDiff } from './lib.mjs';
+
+const MUTATION_CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mutation.mjs');
+/** The login of the token a workflow's GITHUB_TOKEN comments as. */
+const WORKFLOW_BOT = 'github-actions[bot]';
+
+const USAGE = `usage:
+  ci.mjs pr --diff FILE --out DIR
+      Plans FILE (git diff -U0), runs \`npx nx run <project>:mutate --mutate <ranges>\`
+      for each planned project, and writes plan.json, comment.md, summary.json and
+      findings.json to DIR. With nothing to mutate, runs no StrykerJS.
+  ci.mjs comment --repo OWNER/NAME --pr N --out DIR
+      Updates the workflow's marked comment on pull request N with DIR/comment.md,
+      or creates it. With nothing to mutate (DIR/summary.json), only updates.`;
+
+function usage(message) {
+  console.error(`ci: ${message}`);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+function die(message) {
+  console.error(`ci: ${message}`);
+  process.exit(1);
+}
+
+function parseArgs(argv, known) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    const name = argv[i].startsWith('--') ? argv[i].slice(2) : null;
+    if (!name || !known.includes(name)) usage(`unexpected argument ${argv[i]}`);
+    if (argv[i + 1] === undefined) usage(`${argv[i]} needs a value`);
+    opts[name] = argv[i + 1];
+  }
+  for (const k of known) if (opts[k] === undefined) usage(`needs --${k}`);
+  return opts;
+}
+
+/** The project's StrykerJS JSON report path, from its stryker.config.json. */
+function reportPath(project) {
+  const root = COVERED_PROJECTS.find(p => p.name === project).root;
+  const config = JSON.parse(readFileSync(path.join(root, 'stryker.config.json'), 'utf8'));
+  return config.jsonReporter.fileName;
+}
+
+function pr(opts) {
+  const plan = planFromDiff(readFileSync(opts.diff, 'utf8'));
+  mkdirSync(opts.out, { recursive: true });
+  const planFile = path.join(opts.out, 'plan.json');
+  writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n');
+
+  const reportArgs = [];
+  const started = Date.now();
+  for (const { project, mutate } of plan.projects) {
+    const report = reportPath(project);
+    // A report from an earlier run (or a restored cache) must not stand in for this one.
+    rmSync(report, { force: true });
+    const target = `${project}:mutate`;
+    console.log(`ci: npx nx run ${target} --mutate ${mutate.join(',')}`);
+    const r = spawnSync('npx', ['nx', 'run', target, '--mutate', mutate.join(',')], {
+      stdio: 'inherit',
+    });
+    if (r.status !== 0) die(`${target} exited ${r.status ?? r.signal}`);
+    if (!existsSync(report)) die(`${target} wrote no StrykerJS report at ${report}`);
+    reportArgs.push('--report', `${project}=${report}`);
+  }
+  const runtimeMs = Date.now() - started;
+
+  const r = spawnSync(
+    process.execPath,
+    [
+      MUTATION_CLI,
+      'report',
+      ...['--plan', planFile, ...reportArgs],
+      ...['--summary', path.join(opts.out, 'summary.json')],
+      ...['--findings', path.join(opts.out, 'findings.json')],
+      ...(plan.projects.length ? ['--runtime-ms', String(runtimeMs)] : []),
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }
+  );
+  if (r.status !== 0) die(`the report failed (exit ${r.status})`);
+  writeFileSync(path.join(opts.out, 'comment.md'), r.stdout);
+}
+
+function gh(args) {
+  const r = spawnSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  if (r.status !== 0) die(`gh ${args.join(' ')} exited ${r.status ?? r.signal}`);
+  return r.stdout;
+}
+
+function comment(opts) {
+  if (!/^[1-9]\d*$/.test(opts.pr)) usage(`--pr must be a pull request number, got ${opts.pr}`);
+  const body = path.join(opts.out, 'comment.md');
+  const { nothingToMutate } = JSON.parse(readFileSync(path.join(opts.out, 'summary.json'), 'utf8'));
+  // --slurp: one JSON array of pages, so the marked comment is found on any page.
+  const pages = JSON.parse(
+    gh(['api', '--paginate', '--slurp', `repos/${opts.repo}/issues/${opts.pr}/comments`])
+  );
+  // Ours only: a person quoting the marker keeps their comment.
+  const existing = pages
+    .flat()
+    .find(c => c.user?.login === WORKFLOW_BOT && c.body?.startsWith(COMMENT_MARKER));
+  if (existing) {
+    gh([
+      'api',
+      '-X',
+      'PATCH',
+      `repos/${opts.repo}/issues/comments/${existing.id}`,
+      '-F',
+      `body=@${body}`,
+    ]);
+    console.log(`ci: updated comment ${existing.id}`);
+  } else if (nothingToMutate) {
+    // A pull request that changed only tests gets no new comment saying so.
+    console.log('ci: nothing to mutate and no earlier comment; not commenting');
+  } else {
+    gh([
+      'api',
+      '-X',
+      'POST',
+      `repos/${opts.repo}/issues/${opts.pr}/comments`,
+      '-F',
+      `body=@${body}`,
+    ]);
+    console.log('ci: created the comment');
+  }
+}
+
+const [command, ...rest] = process.argv.slice(2);
+if (command === 'pr') pr(parseArgs(rest, ['diff', 'out']));
+else if (command === 'comment') comment(parseArgs(rest, ['repo', 'pr', 'out']));
+else usage(command ? `unknown command ${command}` : 'no command');

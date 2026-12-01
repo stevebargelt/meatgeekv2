@@ -143,7 +143,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
 - Checks required to merge (branch protection on `main`): `setup`, `lint-and-test` for `api`, `web` and
   `api-interfaces`, both `build-typescript` and both `build-go` legs, `validate-infrastructure`, `security-scan`.
   Every other CI/CD Pipeline job, including the other `lint-and-test` legs and `web-e2e`, runs on each pull request
-  without gating the merge; so does `ios.yml`, on the iOS paths only. `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
+  without gating the merge; so does `ios.yml`, on the iOS paths only, and `mutation.yml` (a comment of surviving
+  mutants), on `apps/api/src` and `apps/web/src` changes only. `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
 ## What a merge to `main` starts
@@ -161,7 +162,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it.
 
-Not started by a merge: `infra-deploy-prod.yml` (manual, plan only), `ios-live-proof.yml` (daily at 09:17 UTC and on
+Not started by a merge: `infra-deploy-prod.yml` (manual, plan only), `mutation.yml`'s whole-project run (nightly at
+06:47 UTC and on demand; uploads the StrykerJS reports), `ios-live-proof.yml` (daily at 09:17 UTC and on
 demand), `test-repeat.yml` (nightly at 07:17 UTC on what changed since its last run, every suite on Sundays, and on
 demand; a failing suite opens a `needs-triage` issue), `infra-dev-apply-watch.yml` (every 6 hours and on demand; goes
 red when a green `main` SHA has been left unapplied to dev for over 2 hours; see [MG-38](docs/infrastructure/mg23-live-acceptance.md#mg-38--a-superseded-skip-behind-a-red-ci-stalls-reconciliation-silently)).
