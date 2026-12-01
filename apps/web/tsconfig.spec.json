@@ -7,7 +7,7 @@
   },
   "include": [
     "jest.config.ts",
-    "jest.stryker.config.ts",
+    "stryker.jest.config.ts",
     "src/**/*.test.ts",
     "src/**/*.spec.ts",
     "src/**/*.test.tsx",

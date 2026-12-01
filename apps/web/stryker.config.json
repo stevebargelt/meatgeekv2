@@ -3,7 +3,7 @@
   "testRunner": "jest",
   "jest": {
     "projectType": "custom",
-    "configFile": "apps/web/jest.stryker.config.ts"
+    "configFile": "apps/web/stryker.jest.config.ts"
   },
   "mutate": [
     "apps/web/src/**/*.{ts,tsx}",
