@@ -53,6 +53,7 @@ final class LiveProofUITests: XCTestCase {
         static let confirmStop = "stop.confirm"
         static let liveBadge = "live.badge"
         static func liveChannel(_ channel: String) -> String { "live.channel.\(channel)" }
+        static let liveConnectionLog = "live.connectionLog"
     }
 
     static let deviceName = "iOS acceptance smoker"
@@ -68,7 +69,23 @@ final class LiveProofUITests: XCTestCase {
             try LiveInputs.read(ProcessInfo.processInfo.environment).get()
         }
         let app = XCUIApplication()
+        // #401: the cook screen shows what its live connections did.
+        app.launchEnvironment["MEATGEEK_LIVE_LOG"] = "1"
         let proof = Proof(app: app, inputs: inputs, steps: steps)
+        // #434: once signed in, and for the rest of the run (the #365
+        // cleanup included), a system alert that blocks a tap (the
+        // notification permission prompt the cook screen asks for) is
+        // answered and named in the run's log, not dismissed silently.
+        // #450: not before, so sign-in's system "wants to use … to sign in"
+        // alert is never handed to a monitor.
+        proof.watchAlerts = { [unowned self, unowned proof] in
+            _ = addUIInterruptionMonitor(withDescription: "a system alert") { alert in
+                MainActor.assumeIsolated {
+                    proof.logAlert(alert)
+                    return proof.answer(alert)
+                }
+            }
+        }
         // #365: whatever step fails, a cook this run started is stopped
         // before the run ends (after the failure screenshot, which shows
         // where it stopped).
@@ -105,6 +122,12 @@ final class Proof {
     /// From the tap on Start until the cook screen shows it Completed: a
     /// cook this run started may be active (#365).
     private(set) var cookActive = false
+    /// #461: step 4 answered a system alert with Allow (taken to be the
+    /// notification prompt), so step 5 does not wait for the prompt.
+    private var promptAnswered = false
+    /// Called once, when step 1 (sign-in) has passed: the test case registers
+    /// its interruption monitor for the rest of the run (#434, #450).
+    var watchAlerts: () -> Void = {}
 
     init(app: XCUIApplication, inputs: LiveInputs, steps: LiveSteps) {
         self.app = app
@@ -117,9 +140,15 @@ final class Proof {
 
     private var row: XCUIElement { app.buttons[ID.deviceRow(inputs.deviceID)] }
     private var status: XCUIElement { app.staticTexts[ID.cookStatus] }
+    /// The cook's status label, or nil when the row is not in the hierarchy.
+    /// A snapshot, not `status.label`: the List rebuilds the row as the chart
+    /// above it loads, and `.label` on a row that left between `exists` and
+    /// the read fails the test outright ("Failed to get matching snapshot").
+    private var statusLabel: String? { try? status.snapshot().label }
 
     func run() throws {
         try steps.run("1. sign in on the real Microsoft pages") { try signIn() }
+        watchAlerts()
         let listed = try steps.run("2. the Devices tab lists the acceptance user's devices") { try openDevices() }
         if listed {
             print("SKIP 3. claim the device with its code: \(inputs.deviceID) is already the acceptance user's")
@@ -260,7 +289,7 @@ final class Proof {
         if found == "a cook left running" {
             log("Stopping a cook an earlier run left running on \(inputs.deviceID)")
             open.tap()
-            try Live.waitLabel(status, "Status, Active", "the leftover cook's status")
+            _ = try waitStatus("the leftover cook's screen", ["Status, Active"])
             try stopCook()
             app.navigationBars.buttons.element(boundBy: 0).tap()
             try Live.waitFor(start, "Start cook on the device screen after stopping the leftover cook")
@@ -278,10 +307,12 @@ final class Proof {
         app.buttons[ID.startSubmit].tap()
         cookActive = true
         let problem = app.staticTexts[ID.startProblem]
+        // #461: the notification prompt can come up before the cook screen
+        // shows, and hides it from these checks: answered as it comes.
         let outcome = try Live.firstOf("start", bound: LiveBound.app, [
             ("the cook screen", { self.status.exists }),
             ("refused", { problem.exists }),
-        ])
+        ], clearing: answerAlertOver)
         if outcome == "refused" {
             // A twin update that failed still saved the cook (503
             // DEVICE_TWIN_UPDATE_FAILED, whose form offers Open the cook):
@@ -289,7 +320,12 @@ final class Proof {
             cookActive = app.buttons[ID.startOpenSaved].exists
             throw LiveFailure("starting the cook was refused: \(problem.label)")
         }
-        try Live.waitLabel(status, "Status, Active", "the new cook's status")
+        // The status shows as the cook screen opens, then the List drops its row
+        // as the chart above it loads: waitStatus swipes to it (#469).
+        _ = try waitStatus("the new cook's status", ["Status, Active"])
+        // Step 5 reads the live panel at the top: back up to it.
+        let badge = app.staticTexts[ID.liveBadge]
+        _ = LiveScroll.reveal(limit: 5, shows: { badge.exists }, swipe: { app.swipeDown() })
         log("Started cook \"\(cookName)\" on \(inputs.deviceID)")
         return startedAt
     }
@@ -301,6 +337,7 @@ final class Proof {
     /// synthetic probe 1 climbs 0.5 °F a reading, so every reading reads
     /// differently.
     private func pushedReading(since startedAt: Date) throws {
+        answerNotificationPrompt()
         let badge = app.staticTexts[ID.liveBadge]
         let smoker = app.staticTexts[ID.liveChannel("smoker")]
         let food1 = app.staticTexts[ID.liveChannel("food1")]
@@ -320,6 +357,7 @@ final class Proof {
             return Int(Date().timeIntervalSince(startedAt) * 1000)
         }
         guard let ms = pushed else {
+            logConnection()
             let state = badge.exists ? "\(badge.label) (\(badge.value as? String ?? "?"))" : "no live panel"
             let seen = smoker.exists ? smoker.label : "no smoker"
             throw LiveFailure(
@@ -330,16 +368,123 @@ final class Proof {
         }
         log("METRIC ios-push-ms \(ms)")
         Live.screenshot(app, "2-cook-pushed-reading")
+        // #401: after a pass too, so a run that gave up an attempt and then
+        // recovered within the bound still shows which call hung.
+        logConnection(scrollBack: true)
+    }
+
+    /// #434: the cook screen asks for notification permission the first time
+    /// it shows a running cook, so the system's prompt comes up just after
+    /// Start. Unless step 4 already answered an alert with Allow (#461), when
+    /// it only says so, waits up to `LiveBound.alert` for it, over the app as
+    /// SpringBoard's or the app's own alert, and answers Allow, naming it in
+    /// the log. Then taps the cook's status, which does nothing on its own:
+    /// an alert neither query found blocks that tap, and the interruption
+    /// monitor answers and names it. The tap is at the label's coordinate, so
+    /// it happens even when that alert makes the label not hittable.
+    private func answerNotificationPrompt() {
+        if promptAnswered {
+            log("Step 4 answered a system alert with Allow: not waiting for the notification prompt")
+        } else if let alert = LivePoll.find(by: Date().addingTimeInterval(LiveBound.alert), look: { systemAlert }) {
+            logAlert(alert)
+            if !answer(alert) { log("It has no Allow button: left it up") }
+        } else {
+            log("No system alert came up within \(Int(LiveBound.alert)) s of the cook screen")
+        }
+        if status.exists { status.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    }
+
+    /// #461: a system alert over the app, if one is up, is named in the
+    /// log and answered Allow; one with no Allow button fails the wait, naming
+    /// it. For step 4's waits from the tap on Start and for `waitStatus`, on
+    /// a cook screen just opened (`LivePoll.find`'s `clearing`): the leftover
+    /// cook's screen is the first running cook the app shows, so the prompt
+    /// can come up there (#469). The interruption monitor never sees an
+    /// alert while the proof only checks whether elements exist. Once it has
+    /// answered one, it looks no more (the prompt comes once; the monitor
+    /// answers anything later, at the next tap).
+    private func answerAlertOver() throws {
+        guard !promptAnswered, let alert = systemAlert else { return }
+        logAlert(alert)
+        guard answer(alert) else {
+            throw LiveFailure("a system alert with no Allow button is over the app: \"\(alert.label)\"")
+        }
+        promptAnswered = true
+    }
+
+    /// A system alert over the app, as SpringBoard's or the app's own, if any.
+    private var systemAlert: XCUIElement? {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        return [springboard.alerts.firstMatch, app.alerts.firstMatch].first { $0.exists }
+    }
+
+    /// Names a system alert over the app in the run's log.
+    func logAlert(_ alert: XCUIElement) {
+        log("A system alert is over the app: \"\(alert.label)\"")
+    }
+
+    /// Taps Allow on a system alert that offers it (the notification
+    /// permission prompt). Whether it did.
+    func answer(_ alert: XCUIElement) -> Bool {
+        let allow = alert.buttons["Allow"]
+        guard allow.exists else { return false }
+        allow.tap()
+        log("Answered it: Allow")
+        return true
+    }
+
+    /// #401: into the run's log, the app's connection log (one line per
+    /// negotiate and hub start of the cook screen's and the lock screen's
+    /// connections, with times) and any system alert over the app, such as
+    /// the notification permission prompt. `scrollBack` swipes the cook
+    /// screen back down as far as it swiped up, for the steps after it.
+    private func logConnection(scrollBack: Bool = false) {
+        if let alert = systemAlert { logAlert(alert) } else { log("No system alert is over the app") }
+        let connectionLog = app.staticTexts[ID.liveConnectionLog]
+        let swipes = LiveScroll.reveal(limit: 3, shows: { connectionLog.exists }, swipe: { app.swipeUp() })
+        defer {
+            if scrollBack { for _ in 0..<swipes { app.swipeDown() } }
+        }
+        guard connectionLog.exists else {
+            log("No connection log on the cook screen")
+            return
+        }
+        log("The app's connection log:")
+        for line in connectionLog.label.split(separator: "\n") { log("  \(line)") }
+    }
+
+    /// #469: waits up to `LiveBound.app` for the open cook screen's status to
+    /// read one of `labels`, and returns the one it reads. A cook that has
+    /// run a while (one an earlier run left) shows its live panel and a long
+    /// chart above the status, and the List builds no row before it scrolls
+    /// into view: so while the live panel shows and the status does not, the
+    /// wait swipes up, at most 5 times, also when the status showed and then
+    /// left the hierarchy as the chart loaded above it. Answers the
+    /// notification prompt if it comes up meanwhile (#461).
+    private func waitStatus(_ what: String, _ labels: [String]) throws -> String {
+        let badge = app.staticTexts[ID.liveBadge]
+        let status = self.status
+        let (found, swipes) = try LiveScroll.find(
+            by: Date().addingTimeInterval(LiveBound.app), limit: 5, clearing: answerAlertOver,
+            scroll: { !status.exists && badge.exists }, swipe: { self.app.swipeUp() }
+        ) { () -> String? in
+            self.statusLabel.flatMap { labels.contains($0) ? $0 : nil }
+        }
+        if swipes > 0 { log("Swiped up \(swipes) time(s) to the cook's status") }
+        guard let found else {
+            let seen = statusLabel.map { "it reads \($0)" } ?? "no status in view"
+            throw LiveFailure(
+                "\(what): the status did not read \(labels.joined(separator: " or ")) within "
+                    + "\(Int(LiveBound.app)) s (\(seen), swiped up \(swipes) time(s))"
+            )
+        }
+        return found
     }
 
     /// Stop cook, confirmed, on the open cook's screen: it shows Completed.
     func stopCook() throws {
         let stop = app.buttons[ID.cookStop]
-        var swipes = 0
-        while !stop.exists && swipes < 5 {
-            app.swipeUp()
-            swipes += 1
-        }
+        _ = LiveScroll.reveal(limit: 5, shows: { stop.exists }, swipe: { app.swipeUp() })
         try Live.waitFor(stop, "Stop cook on the cook screen")
         stop.tap()
         // iOS lists a confirmation dialog's button twice; either confirms.
@@ -348,7 +493,7 @@ final class Proof {
         confirm.tap()
         let problem = app.staticTexts[ID.cookStopProblem]
         let outcome = try Live.firstOf("stop", bound: LiveBound.app, [
-            ("completed", { self.status.exists && self.status.label == "Status, Completed" }),
+            ("completed", { self.statusLabel == "Status, Completed" }),
             ("refused", { problem.exists }),
         ])
         if outcome == "refused" {
@@ -379,11 +524,8 @@ final class Proof {
         }
         // A stop that landed after its step gave up shows Completed: nothing
         // is left to stop.
-        let found = try Live.firstOf("the left cook's status", bound: LiveBound.app, [
-            ("active", { self.status.exists && self.status.label == "Status, Active" }),
-            ("completed", { self.status.exists && self.status.label == "Status, Completed" }),
-        ])
-        if found == "completed" {
+        let found = try waitStatus("the left cook's status", ["Status, Active", "Status, Completed"])
+        if found == "Status, Completed" {
             cookActive = false
             log("The cook this run started is already stopped")
             return

@@ -29,7 +29,7 @@
 # never prune it either. The DEPLOYED SITE is the only surface on which this
 # defect exists, so this gate reads the live settings document and nothing else.
 #
-# Authority splits, deliberately (see the MG-58 ADR):
+# Authority splits, deliberately (see ADR 0004):
 #   * the desired state (modules/functions/main.tf + its tftest guards) stays
 #     authoritative for the identity form's PRESENCE;
 #   * THIS gate becomes authoritative for the scalar form's ABSENCE.
@@ -368,7 +368,7 @@ if [ "${scalar_count}" -gt 0 ]; then
     echo "  NOTE: the live site spells this key differently from the canonical form. App Service app-setting names are CASE-INSENSITIVE, so this IS the forbidden scalar setting and the host resolves it exactly as it would the canonical spelling. Observed:"
     printf '%s\n' "${scalar_names}" | sed 's/^/          /'
   fi
-  report "${SCALAR_KEY}" "the credential-carrying scalar host-storage connection string is PRESENT on the live site. The Functions host resolves this form BEFORE ${IDENTITY_KEY}, so it authenticates with the empty AccountKey this value carries against an account with allowSharedKeyAccess=false, and host storage is dead (no host lock lease, no timer schedule status, 'Process reporting unhealthy' every ~30s). CAUSE: hashicorp/azurerm v4.81.0 composes and writes this key on every Function App create AND Update, and hides it on read by routing it into storage_access_key — it is NOT drift and NOT a human edit, and it is absent from HCL, from the plan and from state by construction. FIX: delete exactly this one setting on this one app, then restart the host. See learnings/decisions/mg-58-host-storage-managed-identity.md and docs/infrastructure/mg58-host-storage-verification.md"
+  report "${SCALAR_KEY}" "the credential-carrying scalar host-storage connection string is PRESENT on the live site. The Functions host resolves this form BEFORE ${IDENTITY_KEY}, so it authenticates with the empty AccountKey this value carries against an account with allowSharedKeyAccess=false, and host storage is dead (no host lock lease, no timer schedule status, 'Process reporting unhealthy' every ~30s). CAUSE: hashicorp/azurerm v4.81.0 composes and writes this key on every Function App create AND Update, and hides it on read by routing it into storage_access_key — it is NOT drift and NOT a human edit, and it is absent from HCL, from the plan and from state by construction. FIX: delete exactly this one setting on this one app, then restart the host. See docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md and docs/infrastructure/mg58-host-storage-verification.md"
 fi
 
 case "${acct_state}" in

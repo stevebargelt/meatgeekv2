@@ -118,12 +118,25 @@ final class FakeHub: LiveHub {
 
     struct StartFailed: Error {}
 
+    /// `start()` never answers until `stop()`, which makes it throw, as
+    /// `SignalRLiveHub.stop()` does (#401: SignalR-Client-Swift retries a
+    /// first start that fails without reporting it).
+    var hangStart = false
+    private var hung: CheckedContinuation<Void, any Error>?
+
     func start() async throws {
         starts += 1
         if failStart { throw StartFailed() }
+        if hangStart {
+            try await withCheckedThrowingContinuation { hung = $0 }
+        }
     }
 
-    func stop() { stops += 1 }
+    func stop() {
+        stops += 1
+        hung?.resume(throwing: CancellationError())
+        hung = nil
+    }
 
     func emit(_ message: TemperatureMessage) { temperature.forEach { $0(message) } }
     func emit(_ message: CookStoppedMessage) { cookStopped.forEach { $0(message) } }
@@ -138,6 +151,8 @@ final class FakeHubs {
     private(set) var hubs: [FakeHub] = []
     /// Set on the next hub built.
     var failNextStart = false
+    /// Set on the next hub built: its start never answers.
+    var hangNextStart = false
 
     var latest: FakeHub? { hubs.last }
 
@@ -145,7 +160,9 @@ final class FakeHubs {
         { [self] info in
             let hub = FakeHub(info: info)
             hub.failStart = failNextStart
+            hub.hangStart = hangNextStart
             failNextStart = false
+            hangNextStart = false
             hubs.append(hub)
             return hub
         }
@@ -225,6 +242,7 @@ final class ConnectionHarness {
     private(set) var connected = 0
     private(set) var temperatures: [TemperatureMessage] = []
     private(set) var cookStops: [CookStoppedMessage] = []
+    private(set) var events: [LiveConnectionEvent] = []
     private(set) var connection: LiveConnection!
 
     init(_ answers: [NegotiateResult] = []) {
@@ -237,7 +255,8 @@ final class ConnectionHarness {
                 onStatus: { [unowned self] in self.statuses.append($0) },
                 onConnected: { [unowned self] in self.connected += 1 },
                 onTemperature: { [unowned self] in self.temperatures.append($0) },
-                onCookStopped: { [unowned self] in self.cookStops.append($0) }
+                onCookStopped: { [unowned self] in self.cookStops.append($0) },
+                onEvent: { [unowned self] in self.events.append($0) }
             )
         )
     }
@@ -424,6 +443,11 @@ struct LiveConnectionTests {
         #expect(c.temperatures.isEmpty)
         #expect(c.clock.pending.isEmpty)
         #expect(c.statuses == [.connecting, .connected])
+        // #434: a stop is in the log, once, so a log that ends never hides one.
+        c.connection.stop()
+        #expect(c.events.last == .stopped)
+        #expect(c.events.filter { $0 == .stopped }.count == 1)
+        #expect(LiveConnectionEvent.stopped.description == "stopped")
 
         let d = ConnectionHarness([.failed(status: 503)])
         d.connection.start()
@@ -470,9 +494,137 @@ struct LiveConnectionTests {
         c.connection.stop()
     }
 
+    @Test("#401: a hub start that never answers is given up 20 s after negotiate began, and a new connection follows")
+    func hungStart() async throws {
+        let c = ConnectionHarness()
+        c.hubs.hangNextStart = true
+        c.connection.start()
+        await until("the start in flight") { c.hubs.latest?.starts == 1 }
+        await until("the start deadline") { c.clock.pending == [LiveConnection.startTimeout] }
+        c.clock.advance(by: LiveConnection.startTimeout - .milliseconds(1))
+        #expect(c.status == .connecting)
+
+        c.clock.advance(by: .milliseconds(1))
+        await until("given up") { c.status == .reconnecting }
+        let first = try #require(c.hubs.latest)
+        #expect(first.stops == 1)
+        await c.retry(after: .seconds(2), thenCalls: 2)
+        await until("connected") { c.status == .connected }
+        #expect(c.hubs.hubs.count == 2)
+        #expect(c.hubs.latest?.info.accessToken == "tok-2")
+        #expect(c.statuses == [.connecting, .reconnecting, .connected])
+        #expect(c.connected == 1)
+        #expect(c.clock.pending.isEmpty)
+
+        // The abandoned hub's late callbacks change nothing.
+        first.emit(LiveFixtures.temperature())
+        first.close()
+        #expect(c.temperatures.isEmpty)
+        #expect(c.status == .connected)
+        #expect(c.events == [
+            .negotiating, .negotiated, .starting, .gaveUp(after: LiveConnection.startTimeout),
+            .retrying(after: .seconds(2)), .negotiating, .negotiated, .starting, .started,
+        ])
+        c.connection.stop()
+    }
+
+    @Test("#401: a negotiate that never answers is given up 20 s after it began, and negotiate runs again")
+    func hungNegotiate() async throws {
+        let c = ConnectionHarness()
+        c.negotiate.hold = true
+        c.connection.start()
+        await until("negotiate in flight") { c.negotiate.isHeld }
+        await until("the start deadline") { c.clock.pending == [LiveConnection.startTimeout] }
+        c.clock.advance(by: LiveConnection.startTimeout)
+        await until("given up") { c.status == .reconnecting }
+        await c.retry(after: .seconds(2), thenCalls: 2)
+        await until("connected") { c.status == .connected }
+        #expect(c.hubs.hubs.count == 1)
+        #expect(c.hubs.latest?.info.accessToken == "tok-2")
+
+        // The first negotiate answering late builds no hub.
+        c.negotiate.release()
+        await until("the late answer") { c.negotiate.answered >= 2 }
+        #expect(c.hubs.hubs.count == 1)
+        #expect(c.status == .connected)
+        #expect(c.clock.pending.isEmpty)
+        c.connection.stop()
+    }
+
+    @Test("#401: reports each step of a failed attempt and its retry")
+    func events() async throws {
+        let c = ConnectionHarness([.failed(status: 503)])
+        c.connection.start()
+        await c.retry(after: .seconds(2), thenCalls: 2)
+        await until("connected") { c.status == .connected }
+        try #require(c.hubs.latest).close()
+        await c.retry(after: .seconds(2), thenCalls: 3)
+        await until("connected again") { c.connected >= 2 }
+        #expect(c.events == [
+            .negotiating, .negotiateFailed(status: 503), .retrying(after: .seconds(2)),
+            .negotiating, .negotiated, .starting, .started,
+            .closed, .retrying(after: .seconds(2)),
+            .negotiating, .negotiated, .starting, .started,
+        ])
+        #expect(LiveConnectionEvent.negotiateFailed(status: nil).description == "negotiate failed: no answer")
+        #expect(LiveConnectionEvent.gaveUp(after: .seconds(20)).description
+            == "no connection 20 s after negotiate began: stopped it")
+        c.connection.stop()
+    }
+
+    @Test("#401: a start error is logged without the URL a URLError carries")
+    func startErrorReason() {
+        let url = URL(string: "https://example.service.signalr.net/client/?hub=cooks&id=secret-connection-id")!
+        let error = URLError(.timedOut, userInfo: [NSURLErrorFailingURLErrorKey: url, NSURLErrorFailingURLStringErrorKey: url.absoluteString])
+        let reason = LiveConnectionEvent.reason(error)
+        #expect(reason == "\(NSURLErrorDomain) \(URLError.Code.timedOut.rawValue)")
+        #expect(!reason.contains("signalr.net"))
+        #expect(!reason.contains("secret-connection-id"))
+        #expect(LiveConnectionEvent.reason(FakeHub.StartFailed()) == "StartFailed()")
+    }
+
     @Test("the retry delays are RETRY_DELAYS_MS")
     func delays() {
         #expect(LiveConnection.retryDelays == [.seconds(2), .seconds(5), .seconds(10), .seconds(30)])
+    }
+}
+
+// MARK: - Connection log
+
+@Suite("LiveConnectionLog")
+@MainActor
+struct LiveConnectionLogTests {
+    @Test("#401: on only when the launch sets MEATGEEK_LIVE_LOG=1")
+    func environment() {
+        #expect(LiveConnectionLog.from(environment: ["MEATGEEK_LIVE_LOG": "1"], now: { fixedNow }) != nil)
+        #expect(LiveConnectionLog.from(environment: ["MEATGEEK_LIVE_LOG": "0"], now: { fixedNow }) == nil)
+        #expect(LiveConnectionLog.from(environment: [:], now: { fixedNow }) == nil)
+    }
+
+    @Test("#401: each line has its time since the first line and its source; the oldest lines go past the capacity")
+    func lines() {
+        let now = Box(fixedNow)
+        let log = LiveConnectionLog(now: { now.value })
+        log.append("cook screen", .negotiating)
+        now.value = fixedNow.addingTimeInterval(1.5)
+        log.append("lock screen", .negotiateFailed(status: 503))
+        #expect(log.text == "+0.0 s cook screen: negotiate\n+1.5 s lock screen: negotiate failed: HTTP 503")
+
+        for _ in 0..<LiveConnectionLog.capacity { log.append("cook screen", .started) }
+        #expect(log.lines.count == LiveConnectionLog.capacity)
+        #expect(log.lines.allSatisfy { $0.hasSuffix("cook screen: hub started") })
+    }
+
+    @Test("#401: the cook screen's connection writes its steps to the log")
+    func panel() async {
+        let p = PanelHarness()
+        p.log = LiveConnectionLog(now: { fixedNow })
+        await p.open()
+        #expect(p.model.connectionLog?.lines == [
+            "+0.0 s cook screen: negotiate", "+0.0 s cook screen: negotiate answered",
+            "+0.0 s cook screen: hub start", "+0.0 s cook screen: hub started",
+        ])
+        p.model.disappear()
     }
 }
 
@@ -529,6 +681,8 @@ final class PanelHarness {
     private(set) var stoppedCooks: [Cook] = []
     private(set) var session: SessionModel!
     private(set) var model: LivePanelModel!
+    /// #401: the connection log the services carry; nil, as in the real app.
+    var log: LiveConnectionLog?
 
     init(cook: Cook = CookFixtures.cook("cook-1", device: "box", status: .active), configuration: Components.Schemas.DeviceConfiguration? = nil) {
         self.cook = cook
@@ -565,6 +719,14 @@ final class PanelHarness {
     /// Signs in, makes the model, shows the screen, and waits until its first
     /// hub has started and the first backfill has answered.
     func open() async {
+        await signIn()
+        model.appear()
+        await until("connected and backfilled") { model.status == .connected && model.backfillsAnswered >= 1 }
+        #expect(model.backfillsAnswered == 1)
+    }
+
+    /// Signs in and makes the model; the screen is not shown yet.
+    func signIn() async {
         session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: api())
         await session.restore()
         let now = self.now
@@ -572,13 +734,10 @@ final class PanelHarness {
             cook: cook,
             session: session,
             device: { [unowned self] in self.device },
-            services: LiveServices(createHub: hubs.factory, sleep: clock.sleep),
+            services: LiveServices(createHub: hubs.factory, sleep: clock.sleep, log: log),
             now: { now.value },
             onCookStopped: { [unowned self] in self.stoppedCooks.append($0) }
         )
-        model.appear()
-        await until("connected and backfilled") { model.status == .connected && model.backfillsAnswered >= 1 }
-        #expect(model.backfillsAnswered == 1)
     }
 
     var hub: FakeHub { hubs.latest! }
@@ -845,14 +1004,14 @@ struct LivePanelModelTests {
         let first = p.hub
         p.hub.emit(LiveFixtures.temperature(smoker: 225))
 
-        p.model.setAppActive(false)
+        p.model.setScenePhase(.background)
         #expect(first.stops == 1)
         #expect(!p.model.isConnected)
         first.emit(LiveFixtures.temperature(at: 1, smoker: 999))
         #expect(p.channel(.smoker) == "225 °F")
 
         p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(2), smokerTemp: 230)
-        p.model.setAppActive(true)
+        p.model.setScenePhase(.active)
         #expect(p.model.status == .connecting)
         await until("the new connection, backfilled") { p.model.status == .connected && p.model.backfillsAnswered >= 2 }
         #expect(p.model.backfillsAnswered == 2)
@@ -863,7 +1022,7 @@ struct LivePanelModelTests {
         #expect(p.hub.info.accessToken == "tok-2")
 
         // A second activation while connected opens nothing more.
-        p.model.setAppActive(true)
+        p.model.setScenePhase(.active)
         #expect(p.model.connectionsOpened == 2)
         p.model.disappear()
         #expect(p.hub.stops == 1)
@@ -875,12 +1034,54 @@ struct LivePanelModelTests {
         await p.open()
         p.model.disappear()
         #expect(p.hub.stops == 1)
-        p.model.setAppActive(false)
-        p.model.setAppActive(true)
+        p.model.setScenePhase(.background)
+        p.model.setScenePhase(.active)
         #expect(p.model.connectionsOpened == 1)
         p.model.appear()
         #expect(p.model.connectionsOpened == 2)
         p.model.disappear()
+    }
+
+    @Test("#434: a system alert over the app (inactive) keeps the connection; a hung start is still given up and retried")
+    func inactiveKeepsTheConnection() async throws {
+        let p = PanelHarness()
+        p.log = LiveConnectionLog(now: { fixedNow })
+        p.hubs.hangNextStart = true
+        await p.signIn()
+        p.model.appear()
+        await until("the start in flight") { p.hubs.latest?.starts == 1 }
+        await until("the start deadline") { p.clock.pending == [LiveConnection.startTimeout] }
+        let first = p.hub
+
+        // The notification permission prompt comes up: the scene goes inactive.
+        p.model.setScenePhase(.inactive)
+        #expect(first.stops == 0)
+        #expect(p.model.isConnected)
+        #expect(p.model.connectionsOpened == 1)
+
+        p.clock.advance(by: LiveConnection.startTimeout)
+        await until("given up") { p.model.status == .reconnecting }
+        #expect(first.stops == 1)
+        await until("the retry wait") { p.clock.pending == [.seconds(2)] }
+        p.clock.advance(by: .seconds(2))
+        await until("connected") { p.model.status == .connected }
+        #expect(p.hubs.hubs.count == 2)
+        #expect(p.model.connectionsOpened == 1)
+        #expect(p.model.connectionLog?.lines == [
+            "+0.0 s cook screen: negotiate", "+0.0 s cook screen: negotiate answered", "+0.0 s cook screen: hub start",
+            "+0.0 s cook screen: no connection 20 s after negotiate began: stopped it",
+            "+0.0 s cook screen: negotiate again in 2 s",
+            "+0.0 s cook screen: negotiate", "+0.0 s cook screen: negotiate answered", "+0.0 s cook screen: hub start",
+            "+0.0 s cook screen: hub started",
+        ])
+
+        // Back to active: the same connection carries on.
+        p.model.setScenePhase(.active)
+        #expect(p.model.connectionsOpened == 1)
+        // The background stops it, and says so in the log.
+        p.model.setScenePhase(.background)
+        #expect(p.hub.stops == 1)
+        #expect(p.model.connectionLog?.lines.last == "+0.0 s cook screen: stopped")
     }
 }
 
@@ -1146,13 +1347,13 @@ struct CookDetailLiveTests {
     func backgroundBeforeLoad() async throws {
         let active = CookFixtures.cook("c1", device: "box", status: .active)
         let (_, detail, hubs) = await Self.models(active: active)
-        detail.setAppActive(false)
+        detail.setScenePhase(.background)
         detail.appear()
         await detail.start()
         let live = try #require(detail.live)
         #expect(!live.isConnected)
         #expect(hubs.hubs.isEmpty)
-        detail.setAppActive(true)
+        detail.setScenePhase(.active)
         await until("connected") { live.status == .connected }
         detail.disappear()
         #expect(try #require(hubs.latest).stops == 1)

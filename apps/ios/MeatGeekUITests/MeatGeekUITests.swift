@@ -216,7 +216,6 @@ final class MeatGeekUITests: XCTestCase {
         swipeUntilExists(element, what, file: file, line: line) { app.swipeDown() }
     }
 
-    /// Opens a tab by its title.
     @MainActor
     func openTab(_ app: XCUIApplication, _ title: String) {
         let tab = app.tabBars.buttons[title]

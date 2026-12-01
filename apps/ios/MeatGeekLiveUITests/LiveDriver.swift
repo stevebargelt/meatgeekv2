@@ -13,8 +13,9 @@ enum LiveBound {
     /// MSAL's outcome once the app shows "Signing in…" after the tap on Sign
     /// in with Microsoft: the system "wants to use … to sign in" alert,
     /// Microsoft's first page, the app's sign-in error or its signed-out
-    /// screen. (The tap itself being taken is `app`.)
-    static let consent: TimeInterval = 30
+    /// screen. (The tap itself being taken is `app`.) #450: on CI the alert
+    /// came 2.5–7 s after the tap, once 29.2 s, and three runs failed at 30 s.
+    static let consent: TimeInterval = 90
     /// The edit menu's Paste item, after a tap on a field (re-tapped every
     /// `pasteRetap`).
     static let pasteMenu: TimeInterval = 10
@@ -25,6 +26,10 @@ enum LiveBound {
     static let pasted: TimeInterval = 20
     /// From the tap on Start to the cook screen showing a pushed reading.
     static let push: TimeInterval = 90
+    /// #434: from the cook screen showing a new cook to the notification
+    /// permission prompt over it (only on a run whose simulator has not
+    /// answered it yet). Counts against `push`.
+    static let alert: TimeInterval = 5
     /// A code typed with less than this left in its window can expire before
     /// Microsoft checks it: wait for the next window instead (at most
     /// `totpMargin` + `totpSlack`).
@@ -89,10 +94,26 @@ enum LivePoll {
         now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
         look: () throws -> T?
     ) rethrows -> T? {
+        try find(by: deadline, every: every, now: now, sleep: sleep, clearing: {}, look: look)
+    }
+
+    /// `find`, and after each look that found nothing before the deadline,
+    /// `clearing` runs (#461): the live proof's step 4 answers a system alert
+    /// over the app there, which hides the app's elements from an existence
+    /// check and which no interruption monitor sees (XCTest calls one only
+    /// before a tap). The deadline does not move. A `clearing` that throws
+    /// ends the wait with its error.
+    static func find<T>(
+        by deadline: Date, every: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        clearing: () throws -> Void,
+        look: () throws -> T?
+    ) rethrows -> T? {
         while true {
             let started = now()
             if let found = try look() { return found }
             if started >= deadline { return nil }
+            try clearing()
             sleep(every)
         }
     }
@@ -104,6 +125,47 @@ enum LivePoll {
         _ holds: () throws -> Bool
     ) rethrows -> Bool {
         try find(by: deadline, every: every, now: now, sleep: sleep) { try holds() ? true : nil } ?? false
+    }
+}
+
+/// #469: the cook screen is a SwiftUI `List`, which builds a row only once it
+/// scrolls into view. A row below the live panel and a long cook's chart (the
+/// status, Stop cook, the connection log) is not in the hierarchy, so no
+/// query finds it, until the screen is swiped to it.
+enum LiveScroll {
+    /// Calls `swipe` until `shows` holds, at most `limit` times. Returns how
+    /// many swipes it made, so a caller can swipe back as far.
+    static func reveal(limit: Int, shows: () -> Bool, swipe: () -> Void) -> Int {
+        var swipes = 0
+        while !shows() && swipes < limit {
+            swipe()
+            swipes += 1
+        }
+        return swipes
+    }
+
+    /// `LivePoll.find` that keeps scrolling while it waits: after each look
+    /// that found nothing before the deadline, `clearing` runs, then, while
+    /// `scroll` holds, `swipe`, at most `limit` times in the whole wait.
+    /// Swiping once before the wait is not enough: the status can show on a
+    /// cook screen just opened, while its chart still reads "Loading…", and
+    /// leave the hierarchy when the chart or the live panel's log grows above
+    /// it. Returns what `look` found, or nil, and how many swipes it made.
+    static func find<T>(
+        by deadline: Date, limit: Int, every: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        clearing: () throws -> Void, scroll: () -> Bool, swipe: () -> Void,
+        look: () throws -> T?
+    ) rethrows -> (found: T?, swipes: Int) {
+        var swipes = 0
+        let found = try LivePoll.find(by: deadline, every: every, now: now, sleep: sleep, clearing: {
+            try clearing()
+            if swipes < limit && scroll() {
+                swipe()
+                swipes += 1
+            }
+        }, look: look)
+        return (found, swipes)
     }
 }
 
@@ -125,9 +187,19 @@ enum Live {
 
     /// Waits up to `bound` for `element`'s label to be `label`. Only for
     /// elements that hold no secret: a failure quotes the label it saw.
-    static func waitLabel(_ element: XCUIElement, _ label: String, _ what: String, bound: TimeInterval = LiveBound.app) throws {
-        guard LivePoll.holds(by: Date().addingTimeInterval(bound), { element.exists && element.label == label }) else {
-            let seen = element.exists ? "\"\(element.label)\"" : "nothing"
+    /// `clearing` as in `LivePoll.find`.
+    static func waitLabel(
+        _ element: XCUIElement, _ label: String, _ what: String, bound: TimeInterval = LiveBound.app,
+        clearing: () throws -> Void = {}
+    ) throws {
+        // A snapshot, not `element.label`: an element that leaves the hierarchy
+        // between `exists` and the read fails the test outright.
+        let read = { (try? element.snapshot())?.label }
+        let held = try LivePoll.find(by: Date().addingTimeInterval(bound), clearing: clearing) {
+            read() == label ? true : nil
+        }
+        guard held != nil else {
+            let seen = read().map { "\"\($0)\"" } ?? "nothing"
             throw LiveFailure("\(what) did not become \"\(label)\" within \(Int(bound)) s (it shows \(seen))")
         }
     }
@@ -135,11 +207,12 @@ enum Live {
     /// Looks at `outcomes` in order every `LiveBound.poll` until one holds,
     /// for `bound` (`LivePoll`), and returns its key. Throws naming `step` and
     /// every key, and what `onScreen` says is on screen (only where nothing on
-    /// screen can be an input).
+    /// screen can be an input). `clearing` as in `LivePoll.find`.
     static func firstOf<K: Sendable>(
-        _ step: String, bound: TimeInterval, _ outcomes: [(K, () -> Bool)], onScreen: (() -> String)? = nil
+        _ step: String, bound: TimeInterval, _ outcomes: [(K, () -> Bool)], onScreen: (() -> String)? = nil,
+        clearing: () throws -> Void = {}
     ) throws -> K {
-        let found = LivePoll.find(by: Date().addingTimeInterval(bound)) {
+        let found = try LivePoll.find(by: Date().addingTimeInterval(bound), clearing: clearing) {
             outcomes.first { $0.1() }?.0
         }
         guard let found else {

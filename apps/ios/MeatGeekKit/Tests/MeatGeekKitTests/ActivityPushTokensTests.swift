@@ -108,7 +108,6 @@ struct ActivityPushTokensTests {
     }
 }
 
-/// A clock the test sets.
 final class SettableClock: @unchecked Sendable {
     private let lock = NSLock()
     private var current = fixedNow

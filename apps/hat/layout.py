@@ -8,7 +8,7 @@ netlist. It never overwrites a board a person has worked on unless given --force
 
 What it places (issue #387): the 65 x 56.5 mm outline, the four M2.5 Pi 4 holes, the 2x20 socket on
 the underside where it mates with the Pi, the five jacks on the far long edge with silkscreen labels,
-the button and status LED on the right-hand edge, and a keep-out with vent slots over the Pi 4's SoC.
+the button and status LED on the left-hand (microSD) edge, and a keep-out with vent slots over the Pi 4's SoC.
 Every other part waits beside the board, grouped, with its connections unrouted. It also writes
 JLCPCB's 2-layer design rules and the Power and Analog net classes into kicad/meatgeek-hat.kicad_pro.
 """
@@ -16,6 +16,7 @@ JLCPCB's 2-layer design rules and the Power and Analog net classes into kicad/me
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -37,16 +38,27 @@ HOLES = [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)]
 PIN1 = (32.5 - 9.5 * 2.54, 3.5 + 1.27)  # J1 pin 1: inner row, left; pin 2 is by the edge
 PIN2 = (32.5 - 9.5 * 2.54, 3.5 - 1.27)
 PORTS = ["SMOKER", "FOOD 1", "FOOD 2", "FOOD 3", "FOOD 4"]
-# The SJ1-3523N footprint carries its own Edge.Cuts line 4.5 mm in front of its origin, spanning
-# +/- 6.5 mm with a notch for the nose. At a 13 mm pitch the five lines tile the 65 mm edge exactly.
-# That also means the end jacks overlap the corner holes: see the README's "Open problem".
-JACK_PITCH = 13.0
-JACK_EDGE = 4.5
-JACK_HALF = 6.5
-# The Pi 4's SoC: an estimate from the Pi 4 board (centre about 26, 32 from the header-side
-# corner); the keep-out is larger than the 15 mm lid to allow for that.
-SOC_KEEPOUT = (17.0, 23.0, 35.0, 41.0)
-VENT_SLOTS = [(x, 26.0, x + 1.5, 38.0) for x in (20.0, 24.0, 28.0, 32.0)]
+# The CUI SJ1-3533NG (9.3 mm wide). In its footprint the barrel points to -y, centred 0.9 mm right
+# of the origin, and the body's front face is 1.32 mm in front of the origin. Turned 180 degrees,
+# the body's face sits on the far edge and the barrel stands out past it. At a 10 mm pitch the
+# end jacks clear the corner holes.
+JACK_PITCH = 10.0
+JACK_BARREL_X = 0.9
+JACK_FACE = 1.32
+# SW1, the PTS645 right-angle switch: its plunger points to -y, tip at y = -3.15, centred at
+# x = 2.25. Turned 90 degrees it points at the left (microSD) edge, away from the Pi 4's USB and
+# Ethernet ports, which stand beside the right-hand edge at the HAT's height.
+SW_PLUNGER_TIP, SW_CENTRE, SW_RECESS, SW_Y = 3.15, 2.25, 0.85, 20.0
+# The Pi 4's SoC lid spans x 21.75-36.75, y 16.0-31.0 in board coordinates (centre 29.25, 23.5), from
+# the Pi 4 mechanical drawing and its DXF:
+#   https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.pdf
+#   https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.dxf
+# The keep-out is the lid and 1.5 mm round it; four 1.5 mm slots, 4 mm apart, cover the lid's middle
+# 13.5 x 13 mm (#457).
+SOC_LID = (21.75, 16.0, 36.75, 31.0)
+SOC_KEEPOUT = (20.25, 14.5, 38.25, 32.5)
+VENT_SLOTS = [(x, 17.0, x + 1.5, 30.0) for x in (22.5, 26.5, 30.5, 34.5)]
+CORNER_RADIUS = 3.0  # the Raspberry Pi HAT mechanical drawing's corner radius
 
 # JLCPCB 2-layer, 1.6 mm, 1 oz: their published minimums, rounded up a little.
 RULES = {
@@ -75,9 +87,13 @@ NETCLASSES = [
      "priority": 0},
     {"name": "Analog", "clearance": 0.3, "track_width": 0.3, "via_diameter": 0.6, "via_drill": 0.3,
      "priority": 1},
+    # the SPI clock keeps 0.3 mm from every other net, not only from the Analog class (#457). 0.5 mm
+    # left Freerouting's and route.py's tracks short of it in 43 places.
+    {"name": "Clock", "clearance": 0.3, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3,
+     "priority": 2},
 ]
 PATTERNS = [("Power", n) for n in ("GND", "+3V3", "+5V", "DISP_VCC")] + \
-    [("Analog", n) for n in ("+3V3A", "*_NODE", "*_ADC", "ADC_CH*")]
+    [("Analog", n) for n in ("+3V3A", "*_NODE", "*_ADC", "ADC_CH*")] + [("Clock", "SPI0_SCLK")]
 
 
 def mm(x, y):
@@ -105,7 +121,10 @@ def read_netlist():
             fields[value(f, "name")] = f[2] if len(f) > 2 else ""
         parts.append({"ref": value(comp, "ref"), "value": value(comp, "value"),
                       "footprint": value(comp, "footprint"), "fields": fields,
-                      "dnp": "dnp" in props})
+                      "dnp": "dnp" in props,
+                      # in_bom=False in hat/circuit.py: a hand-soldered part (#387) that JLCPCB
+                      # neither supplies nor places, so it stays out of the CPL and its BOM
+                      "hand_soldered": "exclude_from_bom" in props})
     pins = {}
     for net in children(child(tree, "nets"), "net"):
         for node in children(net, "node"):
@@ -119,6 +138,22 @@ def load(libs: Path, lib_id: str):
     if fp is None:
         sys.exit(f"footprint {lib_id} not found in {libs}")
     fp.SetFPID(pcbnew.LIB_ID(lib, name))
+    return fp
+
+
+def new_footprint(libs, part):
+    """part's footprint with its reference, value, BOM fields and DNP, BOM and placement flags."""
+    fp = load(libs, part["footprint"])
+    fp.SetReference(part["ref"])
+    fp.SetValue(part["value"])
+    for k, v in part["fields"].items():
+        if k not in ("Footprint", "Datasheet", "Description") and v:
+            fp.SetField(k, v)
+            fp.GetField(k).SetVisible(False)  # data for the BOM, not silkscreen
+    fp.SetDNP(part["dnp"])
+    # as the symbol says, so schematic parity agrees (#457); fab.sh's exports leave DNP parts out
+    fp.SetExcludedFromBOM(part["hand_soldered"])
+    fp.SetExcludedFromPosFiles(part["dnp"] or part["hand_soldered"])
     return fp
 
 
@@ -151,6 +186,28 @@ def add_line(board, a, b, layer=pcbnew.Edge_Cuts):
     board.Add(s)
 
 
+def add_arc(board, start, mid, end):
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_ARC)
+    s.SetArcGeometry(mm(*start), mm(*mid), mm(*end))
+    s.SetLayer(pcbnew.Edge_Cuts)
+    s.SetWidth(pcbnew.FromMM(0.05))
+    board.Add(s)
+
+
+def add_outline(board):
+    """The W x H outline with CORNER_RADIUS corners, and the vent slots."""
+    r = CORNER_RADIUS
+    for a, b in (((0, H - r), (0, r)), ((r, 0), (W - r, 0)), ((W, r), (W, H - r)), ((W - r, H), (r, H))):
+        add_line(board, a, b)
+    d = r * (1 - math.sqrt(0.5))
+    for (cx, cy), (sx, sy) in (((r, r), (-1, -1)), ((W - r, r), (1, -1)), ((W - r, H - r), (1, 1)),
+                               ((r, H - r), (-1, 1))):
+        add_arc(board, (cx + sx * r, cy), (cx + sx * (r - d), cy + sy * (r - d)), (cx, cy + sy * r))
+    for slot in VENT_SLOTS:
+        add_rect(board, *slot)
+
+
 def add_rect(board, x0, y0, x1, y1):
     s = pcbnew.PCB_SHAPE(board)
     s.SetShape(pcbnew.SHAPE_T_RECT)
@@ -171,6 +228,9 @@ def add_text(board, text, x, y, size=1.0):
     board.Add(t)
 
 
+VENT_KEEPOUT = "SoC vent: no parts, no copper"
+
+
 def add_keepout(board):
     x0, y0, x1, y1 = SOC_KEEPOUT
     z = pcbnew.ZONE(board)
@@ -181,7 +241,7 @@ def add_keepout(board):
     z.SetDoNotAllowPads(True)
     z.SetDoNotAllowZoneFills(True)
     z.SetLayerSet(pcbnew.LSET.AllCuMask())
-    z.SetZoneName("SoC vent: no parts, no copper")
+    z.SetZoneName(VENT_KEEPOUT)
     outline = z.Outline()
     outline.NewOutline()
     for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
@@ -213,15 +273,7 @@ def main():
     jacks = {}
     staged = []
     for part in parts:
-        fp = load(libs, part["footprint"])
-        fp.SetReference(part["ref"])
-        fp.SetValue(part["value"])
-        for k, v in part["fields"].items():
-            if k not in ("Footprint", "Datasheet", "Description") and v:
-                fp.SetField(k, v)
-        fp.SetDNP(part["dnp"])
-        fp.SetExcludedFromBOM(part["dnp"])
-        fp.SetExcludedFromPosFiles(part["dnp"])
+        fp = new_footprint(libs, part)
         board.Add(fp)
         for pad in fp.Pads():
             net = pins.get((part["ref"], pad.GetNumber()))
@@ -232,30 +284,27 @@ def main():
         elif part["value"] in PORTS:
             jacks[part["value"]] = fp
         elif part["ref"] == "SW1":
-            # side-push: the plunger (+y in the footprint) faces the right-hand edge, 1 mm back
+            # side-push: the plunger faces the left-hand edge, its tip SW_RECESS back from it
             fp.SetOrientationDegrees(90)
-            fp.SetPosition(mm(W - 2.345 - 1.0, 28.0))
+            fp.SetPosition(mm(SW_RECESS + SW_PLUNGER_TIP, SW_Y + SW_CENTRE))
         elif part["ref"] == "D6":
             fp.SetOrientationDegrees(90)
-            fp.SetPosition(mm(W - 2.5, 35.0))
+            fp.SetPosition(mm(2.5, 28.0))
         else:
             staged.append(fp)
 
-    # The five jacks, nose out over the far long edge; their footprints carry that stretch of
-    # the outline, and the lines below join them up.
+    # The five jacks, barrel out over the far long edge, body face on the edge.
     xs = [W / 2 + (i - 2) * JACK_PITCH for i in range(5)]
     for x, label in zip(xs, PORTS):
-        jacks[label].SetPosition(mm(x, H - JACK_EDGE))
-        add_text(board, label, x, H - 14.5)  # above the jack's courtyard and its reference
-    add_text(board, "BTN", W - 3.0, 23.5, 0.8)
-    add_text(board, "LED", W - 2.5, 38.5, 0.8)
+        fp = jacks[label]
+        fp.SetOrientationDegrees(180)
+        fp.SetPosition(mm(x + JACK_BARREL_X, H - JACK_FACE))
+        fp.Reference().SetPosition(mm(x, H - 4.0))  # on the jack's body, inside the board
+        add_text(board, label, x, H - 16.0)  # above the jack's courtyard
+    add_text(board, "BTN", 4.5, 13.5, 0.8)
+    add_text(board, "LED", 2.5, 31.0, 0.8)
 
-    # The jacks' own outline lines tile the whole far edge, so only three sides are drawn here.
-    assert abs(xs[0] - JACK_HALF) < 1e-6 and abs(xs[-1] + JACK_HALF - W) < 1e-6
-    for a, b in (((0, H), (0, 0)), ((0, 0), (W, 0)), ((W, 0), (W, H))):
-        add_line(board, a, b)
-    for slot in VENT_SLOTS:
-        add_rect(board, *slot)
+    add_outline(board)
     add_keepout(board)
 
     for i, (x, y) in enumerate(HOLES):

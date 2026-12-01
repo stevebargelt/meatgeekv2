@@ -70,7 +70,11 @@ enum AppComposition {
             )
         }
         let session = makeSession(bundle: bundle)
-        let live = LiveServices(createHub: SignalRLiveHub.factory)
+        // #401: the live proof turns on the connection log.
+        let live = LiveServices(
+            createHub: SignalRLiveHub.factory,
+            log: LiveConnectionLog.from(environment: environment, now: { Date() })
+        )
         let activities = ActivityKitLiveActivities()
         let notifications = NotificationsModel(port: SystemNotifications.shared, session: session, defaults: .standard)
         // #251: the push-to-start token goes to the API with the device token.

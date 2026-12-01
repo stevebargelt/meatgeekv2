@@ -36,15 +36,15 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # The runner image pins the emulator; fail loudly if an image update moves it
-# to a build nobody has re-verified this tier on. GitHub rolls a new runner
-# image out over days, so while it does both builds are live: win25-vs2026
-# 20261116.315.1 ships 2.14.28.0 and 20261123.321.1 ships 2.14.29.0 (HAR-185).
-# 2.14.28.0 has passed test-repeat's repeat-emulator job in full: 50 runs in a
-# row and 8 concurrent copies (HAR-113, HAR-185). 2.14.29.0 passed both on
-# HAR-190's PR at 7eec29e (jobs 139565515749 and 139565515731), but this
-# script as merged (f98ff70) has so far started only on 2.14.28.0. HAR-186
-# re-proves 2.14.29.0 with it and drops 2.14.28.0 once no runner reports it.
-$PinnedVersions = @('2.14.28.0', '2.14.29.0')
+# to a build nobody has re-verified this tier on. CI runs 2.14.29.0, which
+# win25-vs2026 20261123.321.1 ships (HAR-185), and it is fully proven: with
+# this script, on main, it passed test-repeat's repeat-emulator job, 50 runs
+# in a row, three nights running (jobs 140904638742, 141266574910 and
+# 141696543387, 2026-11-28 to 11-30), and 8 concurrent copies (job
+# 142142323256, run 46501998489 at 0b2e46a, 2026-11-30). 2.14.28.0, from the
+# older image, is no longer accepted (#220): every api-cosmos-emulator run on
+# main since 2026-11-29 reports 2.14.29.0.
+$PinnedVersions = @('2.14.29.0')
 # One partition per Terraform container the tier creates (7, in one shared
 # database) plus headroom. Each container gets one partition, as a container in
 # the deployed 400 RU/s shared database has one physical partition.

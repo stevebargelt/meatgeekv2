@@ -1,6 +1,3 @@
-/**
- * User account information
- */
 export interface User {
   id: string;
   email: string;
@@ -16,9 +13,6 @@ export interface User {
   };
 }
 
-/**
- * User preferences and settings
- */
 export interface UserPreferences {
   temperatureUnit: 'fahrenheit' | 'celsius';
   timeZone: string;
@@ -49,9 +43,6 @@ interface TargetTemps {
   meat: number;
 }
 
-/**
- * Notification preferences
- */
 export interface NotificationPreferences {
   tempAlerts: boolean;
   pushNotifications: {
@@ -85,33 +76,6 @@ export interface RegisterUserRequest {
 }
 
 /**
- * User login request
- */
-export interface LoginRequest {
-  email: string;
-  password: string;
-  rememberMe?: boolean;
-}
-
-/**
- * User authentication response
- */
-export interface AuthResponse {
-  user: User;
-  accessToken: string;
-  refreshToken: string;
-  expiresAt: string;
-}
-
-/**
- * Update user profile request
- */
-export interface UpdateUserRequest {
-  name?: string;
-  preferences?: Partial<UserPreferences>;
-}
-
-/**
  * PUT /users/me body (HAR-27 / MG-81): create or replace the caller's profile.
  * Identity is never part of the body: the profile's id is the authenticated
  * principal's `"<tid>:<oid>"`, so a body carrying `id` or `userId` is rejected.
@@ -122,19 +86,4 @@ export interface PutUserProfileRequest {
   name: string;
   email: string;
   preferences?: Partial<UserPreferences>;
-}
-
-/**
- * Change password request
- */
-export interface ChangePasswordRequest {
-  currentPassword: string;
-  newPassword: string;
-}
-
-/**
- * Password reset request
- */
-export interface ResetPasswordRequest {
-  email: string;
 }

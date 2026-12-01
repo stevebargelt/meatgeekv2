@@ -7,7 +7,6 @@
 # *_connection_string / *_key / environment_config / device_configuration
 # secret outputs were removed.
 
-# Resource Group
 output "resource_group_name" {
   description = "Name of the main resource group"
   value       = azurerm_resource_group.main.name
@@ -71,7 +70,6 @@ output "leases_container_name" {
   value       = module.cosmos_db.destination_container_names.leases
 }
 
-# Azure Functions Outputs
 output "function_app_name" {
   description = "Name of the Azure Function App"
   value       = module.azure_functions.function_app_name

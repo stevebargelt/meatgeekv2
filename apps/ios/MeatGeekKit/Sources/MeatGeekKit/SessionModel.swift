@@ -32,7 +32,6 @@ public final class SessionModel {
     /// How many times the session has become signed in. Tells one sign-in
     /// from the next, even for the same account.
     @ObservationIgnored public private(set) var signIns = 0
-    /// Whether `restore()` has been called.
     @ObservationIgnored private var restoreStarted = false
 
     @ObservationIgnored private let tokenProvider: (any TokenProvider)?

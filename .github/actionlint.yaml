@@ -1,0 +1,10 @@
+# actionlint configuration, read by tools/shell-checks/workflows.sh and ci.yml's
+# workflow-lint job. See docs/development/ci-cd.md#shell-and-workflow-checks.
+self-hosted-runner:
+  labels: []
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      # anthropics/claude-code-action@v1 declares restrict_untrusted_prs in its
+      # action.yml; actionlint's bundled copy of that action's inputs predates it.
+      - 'input "restrict_untrusted_prs" is not defined in action "anthropics/claude-code-action@v1"'

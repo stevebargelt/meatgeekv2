@@ -193,22 +193,6 @@ export const suites = [
     needs: ['npm'],
     timeoutSec: 600,
   },
-  {
-    id: 'data-models',
-    ...JEST_LOAD,
-    command: jest('libs/data-models/jest.config.ts'),
-    paths: ['libs/data-models/**', 'libs/api-interfaces/**', 'libs/utils/**', ...JS_ROOT],
-    needs: ['npm'],
-    timeoutSec: 600,
-  },
-  {
-    id: 'utils',
-    ...JEST_LOAD,
-    command: jest('libs/utils/jest.config.ts'),
-    paths: ['libs/utils/**', ...JS_ROOT],
-    needs: ['npm'],
-    timeoutSec: 600,
-  },
 
   // --- Shell --------------------------------------------------------------
   // Exactly as ci.yml's validate-infrastructure runs them: through
@@ -349,6 +333,8 @@ export const suites = [
  * to a suite's passEnv if a run needs it, or here, with the reason, if not.
  */
 export const droppedEnv = {
-  // None today. An entry looks like
+  // An entry looks like
   //   NAME: 'why no run needs it, e.g. "a deployed app setting; the specs set their own"',
+  STRYKER_MUTATOR_WORKER:
+    "set only by Stryker's own workers under `nx run api:mutate`; a repeat run is plain Jest, where it is unset and contract.spec.ts runs its source-text scan",
 };

@@ -65,10 +65,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # HAR-107: data-models, utils, api-specs and web-e2e (its Jest tier,
-        # apps/web-e2e/live/*.test.ts) ran in no workflow before; every Jest
-        # project in the repo is now linted and tested here.
-        project: ['api', 'web', 'api-interfaces', 'data-models', 'utils', 'api-specs', 'web-e2e']
+        # Every Jest project in the repo is linted and tested here, web-e2e's
+        # Jest tier (apps/web-e2e/live/*.test.ts) included.
+        project: ['api', 'web', 'api-interfaces', 'api-specs', 'web-e2e']
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -108,13 +107,12 @@ jobs:
   # that lives in the spec file. This job reads no repository secret, requests
   # no OIDC token permission, and binds no GitHub Environment.
   #
-  # Engine: the CLASSIC Linux emulator, pinned by digest. The lighter
-  # `vnext-preview` image was evaluated first and rejected: it ignores the page
-  # size on a single-partition ORDER BY query (one page, no continuation token)
-  # and reports requestCharge 0 for every operation inside a transactional batch
-  # — both used by apps/api/src/shared/cosmos/cooks-repository.ts. The classic
-  # engine serves HTTPS with a self-signed certificate; the job trusts that
-  # certificate via NODE_EXTRA_CA_CERTS instead of disabling TLS.
+  # Engine: the Windows-native emulator (see below). The `vnext-preview` image
+  # was rejected: it ignores the page size on a single-partition ORDER BY query
+  # and reports requestCharge 0 inside a transactional batch, both of which
+  # apps/api/src/shared/cosmos/cooks-repository.ts relies on. The emulator serves
+  # HTTPS with a self-signed certificate; the job trusts it via
+  # NODE_EXTRA_CA_CERTS instead of disabling TLS.
   api-cosmos-emulator:
     # HAR-113: the Windows-native emulator that ships on windows-2025, started
     # and measured by .github/scripts/cosmos-emulator.ps1, as test-repeat.yml's
@@ -563,34 +561,12 @@ jobs:
         run: bash apps/infrastructure/scripts/fixtures/run-iothub-cosmos-partition-key-fixtures.sh
 
       - name: Live host-storage gate fixtures (MG-58)
-        # The post-apply live host-storage gate is the ONLY gate in this system
-        # that can OBSERVE the MG-58 defect class. The pinned azurerm provider
-        # (v4.81.0) composes and writes the scalar `AzureWebJobsStorage`
-        # connection string on every Function App create AND update, then routes
-        # it out of `app_settings` on read — so the key is absent from HCL, from
-        # `terraform show -json` and from state by construction. Every
-        # config-surface check in this job was green while the live dev site
-        # carried the key and host storage was dead. The live gate is therefore
-        # load-bearing, and this harness is what proves it still rejects the
-        # documents it is supposed to reject.
-        #
-        # It belongs in THIS job for the same reason the two harnesses above do:
-        # every fixture IS the document the gate consumes, so it needs no Azure,
-        # no credentials, no `az` and no `terraform` binary, and it cannot weaken
-        # the credentialless posture assert-credentialless.sh proves at runtime.
-        # The gate itself CANNOT run here — asserting against the deployed site
-        # requires an Azure identity, and giving this PR-reachable job one would
-        # trade a load-bearing invariant for a gate that has a correct home in
-        # the post-merge apply job. That split is deliberate; see
-        # apps/infrastructure/README.md.
-        #
-        # Exit codes are asserted EXACTLY, under both bash and dash: the apply
-        # job's bounded remediation keys off 3 ("the scalar key is present —
-        # delete that one setting on that one app and re-assert") versus 1
-        # ("every other violation and every operational failure"). A harness that
-        # accepted any nonzero would let those two swap silently, and the
-        # workflow would then either stop remediating a remediable defect or
-        # start deleting settings in response to an unreadable document.
+        # Fixtures for the post-apply live host-storage gate (infra-apply-dev.yml
+        # step 12): every fixture is a settings document, so no Azure and no
+        # credential. The gate itself needs an Azure identity and runs only after
+        # merge. Exit codes are asserted exactly, under bash and dash: the apply
+        # job deletes the key on 3 and only on 3, so a harness that accepted any
+        # nonzero would let "key present" and "unreadable document" swap.
         run: bash apps/infrastructure/scripts/fixtures/run-live-host-storage-fixtures.sh
 
       - name: Shared-throughput post-create assertion fixtures (MG-53)
@@ -843,3 +819,111 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+
+      - name: test-repeat's suites match the code
+        # The harness self-tests, including the registry check that every
+        # variable a suite reads is passed, set or dropped in suites.mjs. Plain
+        # Node, no install. Without this a spec change broke only the nightly
+        # test-repeat run (#439 and STRYKER_MUTATOR_WORKER).
+        run: node tools/test-repeat/run-tests.mjs
+
+  # Shell and workflow checks (#464). Credential-less: contents: read, no
+  # secret, no Azure identity. Not required checks yet. Tool versions and
+  # checksums live in tools/shell-checks/install-tools.sh. See
+  # docs/development/ci-cd.md#shell-and-workflow-checks.
+  shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned shellcheck
+        run: |
+          bash tools/shell-checks/install-tools.sh "$RUNNER_TEMP/shell-tools"
+          echo "$RUNNER_TEMP/shell-tools" >> "$GITHUB_PATH"
+
+      - name: shellcheck every tracked *.sh
+        run: bash tools/shell-checks/shellcheck.sh
+
+      - name: Vercel ignore-build step
+        # vercel.json's ignoreCommand: previews build only for web changes,
+        # production always builds. Throwaway git repositories, no network.
+        run: bash tools/vercel/ignore-build.test.sh
+
+  workflow-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned actionlint, zizmor and shellcheck
+        run: |
+          bash tools/shell-checks/install-tools.sh "$RUNNER_TEMP/shell-tools"
+          echo "$RUNNER_TEMP/shell-tools" >> "$GITHUB_PATH"
+
+      - name: actionlint and zizmor on .github/workflows
+        run: bash tools/shell-checks/workflows.sh
+
+  shell-portability:
+    # macOS's /bin/bash is 3.2, which operators run the scripts with. The
+    # scripts' own Linux jobs only ever see bash 5.
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Same disarming as validate-infrastructure: the bootstrap suites run
+      # terraform, which must never find a credential to use.
+      ARM_USE_OIDC: 'false'
+      ARM_USE_CLI: 'false'
+      ARM_USE_MSI: 'false'
+      ARM_USE_AKS_WORKLOAD_IDENTITY: 'false'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+          terraform_wrapper: false
+
+      - name: Install dash
+        run: |
+          brew install dash
+          command -v dash jq
+
+      - name: The parse check catches bash 3.2's case-in-$( ) bug
+        run: |
+          /bin/bash --version | head -n 1
+          fixture=tools/shell-checks/fixtures/case-in-command-substitution.bash.txt
+          test -f "$fixture"
+          rc=0
+          /bin/bash tools/shell-checks/portability.sh parse /bin/bash "$fixture" \
+            2> "$RUNNER_TEMP/parse.err" || rc=$?
+          cat "$RUNNER_TEMP/parse.err"
+          # 1 is parse_with's "does not parse"; 0 means bash accepted it, 2 a usage error.
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::portability.sh parse did not reject the fixture as unparseable (exit $rc, want 1)"
+            exit 1
+          fi
+
+      - name: Script suites under bash 3.2 and dash
+        run: /bin/bash tools/shell-checks/portability.sh run /bin/bash

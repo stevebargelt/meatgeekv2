@@ -45,9 +45,6 @@ concurrency:
 
 jobs:
   deploy-api:
-    # Deploy only when the triggering CI run: succeeded, was a push (not a PR),
-    # targeted main, AND the operator has flipped the PROD_DEPLOY_ENABLED switch.
-    #
     # MG-25 PREREQUISITE (must exist BEFORE PROD_DEPLOY_ENABLED is set to 'true'):
     # this job authenticates as the PROD app-deployment identity
     # (vars.AZURE_APP_DEPLOY_CLIENT_ID for the production environment) with its

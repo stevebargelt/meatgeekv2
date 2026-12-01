@@ -301,7 +301,7 @@ ai_ikeys="$(printf '%s\n' "${ai_ikeys}" | sort -u)"
 #     azurerm_application_insights -> local_authentication_enabled  == false
 # IoT Hub is the acknowledged EXCEPTION (devices/data-pusher/device-controller
 # authenticate with SAS keys, so key auth must stay on): its key attributes are
-# accepted WITH A NOTE, mitigated by restricted state access (MG-24 ADR).
+# accepted WITH A NOTE, mitigated by restricted state access (ADR 0005).
 # We emit one row per DISTINCT resource address: <type>\t<address>\t<disabled>.
 # group_by/any UNIONs the planned_values and resource_changes sources so a flag
 # known in either proves the residual safe. A null/unknown flag yields

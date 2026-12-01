@@ -175,7 +175,6 @@ struct ProfileModelTests {
     static let account = SignedInAccount(displayName: "Account Name")
     static let ended = SessionModel.State.signedOut(message: "Your session ended. Sign in again.")
 
-    /// A signed-in session over `api`.
     static func signedIn(
         api: any APIProtocol,
         provider: FakeTokenProvider = FakeTokenProvider(account: account)

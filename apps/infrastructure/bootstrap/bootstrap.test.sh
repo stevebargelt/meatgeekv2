@@ -47,7 +47,6 @@ for name in \
   else ok "rejects non-V2/legacy name: '$name'"; fi
 done
 
-# A legacy identifier that also contains 'v2' must still be rejected.
 if assert_v2_name "test" "meatgeek-v2-meatgeekterraformstate" 2>/dev/null; then
   bad "should REJECT name containing a legacy V1 identifier"
 else ok "rejects V2-looking name that embeds a legacy V1 identifier"; fi
@@ -75,18 +74,15 @@ else ok "no Owner / User Access Administrator grant anywhere in bootstrap.sh"; f
 if grep -q 'CI_PLAN_ROLE:-Reader' "$BOOT"; then ok "CI plan role defaults to Reader"
 else bad "CI plan role should default to Reader"; fi
 
-# The apply identity's write role is stock Contributor, scoped to the dev RG.
 [ "${INFRA_APPLY_ROLE:-}" = "Contributor" ] \
   && ok "infra-apply role is stock Contributor (not Owner, not a custom superset)" \
   || bad "INFRA_APPLY_ROLE must be Contributor (got '${INFRA_APPLY_ROLE:-}')"
 [ "${DEV_WORKLOAD_RG:-}" = "meatgeek-v2-dev-rg" ] \
   && ok "infra-apply blast radius is meatgeek-v2-dev-rg" \
   || bad "DEV_WORKLOAD_RG must be meatgeek-v2-dev-rg (got '${DEV_WORKLOAD_RG:-}')"
-# The blast-radius literal must itself survive the V1-safety guard.
 if assert_v2_name "resource group" "${DEV_WORKLOAD_RG:-}" 2>/dev/null; then
   ok "the infra-apply workload RG passes assert_v2_name (V1-safety guard)"
 else bad "DEV_WORKLOAD_RG must pass assert_v2_name"; fi
-# The Contributor grant is scoped to the RG — NEVER to a subscription.
 if grep -Eq 'rg_scope="/subscriptions/\$\{sub_id\}/resourceGroups/\$\{DEV_WORKLOAD_RG\}"' "$BOOT" \
    && grep -Eq 'ensure_role_assignment[[:space:]]+"\$sp_id"[[:space:]]+ServicePrincipal[[:space:]]+"\$INFRA_APPLY_ROLE"[[:space:]]+"\$rg_scope"' "$BOOT"; then
   ok "Contributor is granted ONLY at the dev resource-group scope"
@@ -234,7 +230,6 @@ d7_in_fn="$(printf '%s\n' "$d7_cond_fn" | grep -cE -- "--query [\"'][[]0[]]" || 
 if [ "$d7_total" -eq "$d7_in_fn" ]; then
   ok "D7: all ${d7_total} first-element projections sit inside ensure_conditioned_role_assignment (where uniqueness is proven)"
 else bad "D7: a first-element projection escaped ensure_conditioned_role_assignment — ${d7_total} in the file but only ${d7_in_fn} in the function, so at least one has no uniqueness proof above it"; fi
-# BEHAVIOURAL: two matches must DIE, not silently select one.
 UNIQ_LOG="$(mktemp)"
 az() { printf 'id-one\nid-two\n'; }
 if ( az_discover_unique "duplicate test app" az ad app list --display-name X --query '[].appId' -o tsv ) >"$UNIQ_LOG" 2>&1; then
@@ -250,7 +245,6 @@ az() { printf ''; }
 if [ -z "$(az_discover_unique "absent test app" az ad app list --display-name X --query '[].appId' -o tsv)" ]; then
   ok "D7: az_discover_unique returns empty for zero matches (absent -> caller creates)"
 else bad "D7: zero matches must return empty, not an error"; fi
-# ...and exactly one match returns that value.
 az() { printf 'only-one\n'; }
 if [ "$(az_discover_unique "single test app" az ad app list --display-name X --query '[].appId' -o tsv)" = "only-one" ]; then
   ok "D7: az_discover_unique returns the single match unchanged"
@@ -358,7 +352,6 @@ if grep -Eq 'ensure_conditioned_role_assignment[[:space:]]+"\$sp_id"[[:space:]]+
    && grep -Eq '"\$INFRA_APPLY_RBAC_ROLE"[[:space:]]+"\$rg_scope"[[:space:]]+"\$condition"' "$BOOT"; then
   ok "RBAC-admin is granted via ensure_conditioned_role_assignment with a condition"
 else bad "the RBAC-admin grant must go through ensure_conditioned_role_assignment with a condition argument"; fi
-# It must NEVER be granted through the UNCONDITIONED helper.
 if sed -e ':a' -e '/\\$/N; s/\\\n/ /; ta' "$BOOT" \
    | grep -E '^[[:space:]]*ensure_role_assignment[[:space:]]' | matches 'INFRA_APPLY_RBAC_ROLE'; then
   bad "the RBAC-admin role must never be granted via the UNCONDITIONED ensure_role_assignment"
@@ -1026,7 +1019,6 @@ else bad "terraform-setup.sh must direct to -backend-config init"; fi
 if grep -q 'bootstrap.sh' "$SETUP" && grep -q 'bootstrap-runbook.md' "$SETUP"; then
   ok "terraform-setup.sh points at bootstrap.sh + the runbook"
 else bad "terraform-setup.sh must point at bootstrap.sh + the runbook"; fi
-# Reject the OLD bare 'terraform init' (no backend-config) recommendation.
 if grep -Eq '(Run|run):[[:space:]]*terraform init[[:space:]]*$' "$SETUP"; then
   bad "terraform-setup.sh still recommends a bare 'terraform init'"
 else ok "no bare 'terraform init' recommendation in terraform-setup.sh"; fi
@@ -1137,7 +1129,6 @@ else bad "Terraform must grant Website Contributor scoped to module.azure_functi
 if grep -A6 'functions_app_deploy_publisher' "$ROOT_MAIN" | matches 'count .*app_deploy_principal_object_id != ""'; then
   ok "Terraform publish assignment guarded by app_deploy_principal_object_id (empty → skipped)"
 else bad "Terraform publish assignment must be guarded (count) on app_deploy_principal_object_id being non-empty"; fi
-# The publish role must NOT be granted at a /subscriptions/ scope anywhere.
 if grep -A6 'functions_app_deploy_publisher' "$ROOT_MAIN" | matches '/subscriptions/'; then
   bad "publish role must not be scoped to a subscription"
 else ok "no subscription-scoped grant for the deploy publish role"; fi
@@ -1152,7 +1143,6 @@ else bad "app_deploy_principal_object_id variable must exist with an empty defau
 if grep -Eq 'ensure_role_assignment[[:space:]]+"\$sp_id"[[:space:]]+ServicePrincipal[[:space:]]+"Storage Blob Data Reader"[[:space:]]+"\$container_scope"' "$BOOT"; then
   ok "deploy identity gets Storage Blob Data READER on state (read-only, container-scoped)"
 else bad "deploy identity must get read-only state access (Storage Blob Data Reader) via ensure_role_assignment, container-scoped"; fi
-# Emits the client id the app-deploy job consumes.
 if grep -q 'AZURE_APP_DEPLOY_CLIENT_ID' "$BOOT"; then
   ok "bootstrap emits AZURE_APP_DEPLOY_CLIENT_ID for the app-deploy job"
 else bad "bootstrap must emit AZURE_APP_DEPLOY_CLIENT_ID"; fi
@@ -1177,19 +1167,15 @@ else bad "dev API registration must expose access_as_user"; fi
 if grep -q 'oauth2PermissionScopes' "$BOOT" && grep -q '"value": "${DEV_API_SCOPE_NAME}"' "$BOOT"; then
   ok "delegated scope is written into the Graph application manifest"
 else bad "dev API registration must write the delegated scope into the app manifest"; fi
-# SEPARATE from the OIDC/deployment apps.
 if [ "${DEV_API_APP_NAME:-}" != "${AAD_APP_NAME:-}" ] && [ "${DEV_API_APP_NAME:-}" != "${AAD_DEPLOY_APP_NAME:-}" ] && [ -n "${DEV_API_APP_NAME:-}" ]; then
   ok "dev API registration is a separate app from the OIDC/deployment apps"
 else bad "dev API registration must be separate from the OIDC/deployment apps"; fi
-# NO client secret / password on ANY az ad app create (OIDC + Easy Auth only).
 if grep -E 'az ad app create' "$BOOT" | matches -- '--password'; then
   bad "no az ad app create may mint a client secret (--password)"
 else ok "no --password on any az ad app create (no client secret minted)"; fi
-# Single-tenant API (not multi-tenant).
 if grep -q -- '--sign-in-audience AzureADMyOrg' "$BOOT"; then
   ok "dev API registration is single-tenant (AzureADMyOrg)"
 else bad "dev API registration must be single-tenant (AzureADMyOrg)"; fi
-# The Graph write for the API scope must not smuggle in a passwordCredential.
 if grep -q 'passwordCredential' "$BOOT"; then
   bad "dev API registration Graph manifest must not include a passwordCredential"
 else ok "no passwordCredential in the dev API registration manifest"; fi
@@ -1269,7 +1255,6 @@ else ok "hcl_string_list rejects a token containing an embedded quote"; fi
 if (hcl_string_list "04b07795-8ddb-461a-bbee-02f9e1bf7b46 not a uuid" X >/dev/null 2>&1); then
   bad "hcl_string_list must REJECT a space-split non-UUID token"
 else ok "hcl_string_list rejects a space-embedded non-UUID token"; fi
-# The happy path (valid GUIDs) still renders a quoted HCL list.
 if [ "$(hcl_string_list '04b07795-8ddb-461a-bbee-02f9e1bf7b46')" = '["04b07795-8ddb-461a-bbee-02f9e1bf7b46"]' ]; then
   ok "hcl_string_list still renders valid GUIDs as a quoted HCL list"
 else bad "hcl_string_list must still render valid GUIDs"; fi
@@ -1291,7 +1276,6 @@ else bad "assert_uuid must accept a bare GUID"; fi
 if grep -q '^az_discover()' "$BOOT"; then
   ok "az_discover helper exists (distinguishes absent from real error)"
 else bad "bootstrap must define an az_discover helper (distinguish absent from error)"; fi
-# az_discover behaves: clean exit passes stdout through; non-zero exit dies.
 if [ "$(az_discover "clean" printf 'hello')" = "hello" ]; then
   ok "az_discover passes through stdout on a clean exit"
 else bad "az_discover must pass through stdout on a clean (exit-0) discovery"; fi
@@ -1352,11 +1336,9 @@ if grep -q '^resource_absent_or_die()' "$BOOT"; then
   ok "resource_absent_or_die helper exists (distinguishes not-found from a real 'show' error)"
 else bad "bootstrap must define resource_absent_or_die for 'az … show' existence checks"; fi
 
-# BEHAVIOUR: exit 0 -> PRESENT (return non-zero, caller skips create).
 if resource_absent_or_die "present" true; then
   bad "resource_absent_or_die must report PRESENT (non-absent) on a clean exit-0 show"
 else ok "resource_absent_or_die reports present on exit-0 (caller skips create)"; fi
-# az CLI not-found exit code 3 -> ABSENT (return 0, caller creates).
 if resource_absent_or_die "absent-exit3" bash -c 'exit 3'; then
   ok "resource_absent_or_die reports ABSENT on az not-found exit 3 (caller creates)"
 else bad "resource_absent_or_die must report absent on a not-found exit 3"; fi
@@ -1364,7 +1346,6 @@ else bad "resource_absent_or_die must report absent on a not-found exit 3"; fi
 if resource_absent_or_die "absent-marker" bash -c 'echo "ErrorCode:ContainerNotFound" >&2; exit 1'; then
   ok "resource_absent_or_die treats a ContainerNotFound marker (exit 1) as ABSENT"
 else bad "resource_absent_or_die must treat a not-found marker as absent even on a non-3 exit"; fi
-# A ResourceNotFound marker (storage account show) -> ABSENT.
 if resource_absent_or_die "absent-rnf" bash -c 'echo "(ResourceNotFound) not found" >&2; exit 1'; then
   ok "resource_absent_or_die treats a ResourceNotFound marker as ABSENT"
 else bad "resource_absent_or_die must treat a ResourceNotFound marker as absent"; fi
@@ -1373,7 +1354,6 @@ else bad "resource_absent_or_die must treat a ResourceNotFound marker as absent"
 if (resource_absent_or_die "authfail" bash -c 'echo "(AuthorizationFailed) forbidden" >&2; exit 1' >/dev/null 2>&1); then
   bad "resource_absent_or_die must DIE on a real auth error, not treat it as absent"
 else ok "resource_absent_or_die dies on a real auth error (not mistaken for absence)"; fi
-# An unrecognized non-zero (e.g. a network exit 4, no marker) -> DIE.
 if (resource_absent_or_die "netfail" bash -c 'exit 4' >/dev/null 2>&1); then
   bad "resource_absent_or_die must DIE on an unrecognized non-zero exit (real error)"
 else ok "resource_absent_or_die dies on an unrecognized non-zero exit (real error)"; fi
@@ -1388,7 +1368,6 @@ if grep -Eq 'resource_absent_or_die "state container' "$BOOT" \
    && grep -A3 'resource_absent_or_die "state container' "$BOOT" | matches 'az storage container show'; then
   ok "state-container existence check routes through resource_absent_or_die"
 else bad "state-container create-vs-skip must route through resource_absent_or_die"; fi
-# No bare `if az storage … show` create-decider (treats every non-zero as absent).
 if grep -Eq 'if az storage (account|container) show' "$BOOT"; then
   bad "a bare 'if az storage … show' create-decider remains (treats every non-zero as absent)"
 else ok "no bare 'if az storage … show' create-decider (all route through resource_absent_or_die)"; fi
@@ -1407,26 +1386,21 @@ else ok "no bare 'if az storage … show' create-decider (all route through reso
 # branches: SP → skip (log, no die); user → resolve WITHOUT the mask, DIE LOUD on
 # a genuine failure. Tests stub `az` (no real Azure), exercising the new branch.
 
-# The helper exists.
 if grep -q '^operator_state_grant_oid()' "$BOOT"; then
   ok "operator_state_grant_oid helper exists (branches SP-skip vs user-fail-loud)"
 else bad "bootstrap must define operator_state_grant_oid (branch SP-skip vs user-fail-loud)"; fi
 
-# The principal TYPE is detected (az account show → user.type) before branching.
 if grep -q 'az account show --query user.type' "$BOOT"; then
   ok "bootstrap detects the signed-in principal type (user vs servicePrincipal) before the operator grant"
 else bad "bootstrap must detect the principal type (az account show --query user.type) to branch SP vs user"; fi
 
-# The signed-in-user object-id lookup is no longer masked by `|| true`.
 if grep -Eq 'signed-in-user show[^\n]*\|\| true' "$BOOT"; then
   bad "the signed-in-user object-id lookup must NOT be masked by '|| true' (collapses SP-skip and a real Graph/auth failure)"
 else ok "no '|| true' masking on the signed-in-user object-id lookup (F4 fixed)"; fi
-# ...and the exact old masked collapse is gone.
 if grep -q 'signed-in-user show --query id -o tsv 2>/dev/null || true' "$BOOT"; then
   bad "the old masked 'signed-in-user … 2>/dev/null || true' resolution is still present"
 else ok "old masked signed-in-user resolution removed"; fi
 
-# The SP branch LOGS a clear, explicit by-design skip (not a silent drop).
 if grep -Eiq 'SERVICE PRINCIPAL.*skipping.*Storage Blob Data' "$BOOT"; then
   ok "SP session logs a clear 'skipping the per-operator Storage Blob Data grant (by design)' message"
 else bad "SP session must LOG a clear by-design skip of the operator Storage Blob Data grant"; fi
@@ -1703,14 +1677,12 @@ if [ "${patch_n:-0}" -eq 2 ]; then
   ok "dev API registration issues exactly TWO sequential Graph PATCHes (scope, then preauth)"
 else bad "dev API registration must issue exactly two PATCHes (scope + preauth); got ${patch_n:-0}"; fi
 
-# First PATCH = scope definition: has oauth2PermissionScopes, NOT preAuthorizedApplications.
 if [ -f "$PATCH_DIR/patch-1.json" ] \
    && grep -q 'oauth2PermissionScopes' "$PATCH_DIR/patch-1.json" \
    && ! grep -q 'preAuthorizedApplications' "$PATCH_DIR/patch-1.json"; then
   ok "PATCH 1 defines oauth2PermissionScopes and carries NO preAuthorizedApplications (scope-first)"
 else bad "PATCH 1 must define oauth2PermissionScopes without preAuthorizedApplications"; fi
 
-# Second PATCH = preauth: has preAuthorizedApplications, NOT oauth2PermissionScopes.
 if [ -f "$PATCH_DIR/patch-2.json" ] \
    && grep -q 'preAuthorizedApplications' "$PATCH_DIR/patch-2.json" \
    && ! grep -q 'oauth2PermissionScopes' "$PATCH_DIR/patch-2.json"; then
@@ -1795,11 +1767,9 @@ if [ -f "$ALLOWLIST" ]; then
 else
   bad "missing $ALLOWLIST — bootstrap builds the ABAC condition from it"
 fi
-# bootstrap reads the FILE; it does not carry its own copy of the role list.
 if grep -q 'ROLE_ALLOWLIST_FILE=' "$BOOT" && grep -q 'allowlist_role_names()' "$BOOT"; then
   ok "bootstrap reads the role allowlist from the committed file"
 else bad "bootstrap must read the role allowlist from tf-managed-role-allowlist.tsv"; fi
-# GUIDs are resolved LIVE, never remembered.
 if grep -q 'az role definition list --name' "$BOOT"; then
   ok "role-definition GUIDs are resolved LIVE from the tenant"
 else bad "bootstrap must resolve role-definition GUIDs live (az role definition list --name)"; fi
@@ -1845,12 +1815,10 @@ fi
 sample_resolved="$(printf 'Role A\t11111111-1111-1111-1111-111111111111\nRole B\t22222222-2222-2222-2222-222222222222\n')"
 emitted_condition="$(build_rbac_admin_condition "$sample_resolved")"
 
-# WRITE clause: allowlisted role definitions via @Request...
 if printf '%s' "$emitted_condition" | matches "roleAssignments/write" \
    && printf '%s' "$emitted_condition" | matches "@Request\[Microsoft.Authorization/roleAssignments:RoleDefinitionId\]"; then
   ok "condition constrains roleAssignments/WRITE on @Request RoleDefinitionId"
 else bad "condition must constrain roleAssignments/write via @Request RoleDefinitionId"; fi
-# ...and PrincipalType ServicePrincipal on the write clause.
 if printf '%s' "$emitted_condition" | matches "PrincipalType\] ForAnyOfAnyValues:StringEqualsIgnoreCase{'ServicePrincipal'}"; then
   ok "write clause requires PrincipalType ServicePrincipal"
 else bad "the write clause must require PrincipalType ServicePrincipal"; fi
@@ -1861,7 +1829,6 @@ if printf '%s' "$emitted_condition" | matches "roleAssignments/delete" \
    && printf '%s' "$emitted_condition" | matches "@Resource\[Microsoft.Authorization/roleAssignments:RoleDefinitionId\]"; then
   ok "condition ALSO constrains roleAssignments/DELETE on @Resource RoleDefinitionId (not write-only)"
 else bad "condition must constrain DELETE too — a write-only condition leaves delete unconstrained at RG scope (outage primitive)"; fi
-# Both sample GUIDs appear in the allowlist braces.
 if printf '%s' "$emitted_condition" | matches '11111111-1111-1111-1111-111111111111' \
    && printf '%s' "$emitted_condition" | matches '22222222-2222-2222-2222-222222222222'; then
   ok "the emitted condition allowlists the resolved role-definition GUIDs"
@@ -2375,7 +2342,6 @@ prune_unexpected_federated_credentials app-1 "github-development-infra-apply" >/
 if grep -q 'github-legacy-sandbox' "$PRUNE_LOG" && ! grep -q 'github-development-infra-apply' "$PRUNE_LOG"; then
   ok "prune DELETES the unexpected stale credential and KEEPS the expected one"
 else bad "prune must delete only unexpected credentials (log: $(cat "$PRUNE_LOG"))"; fi
-# Nothing is deleted when the live set already matches.
 : > "$PRUNE_LOG"; FED_LIST="github-development-infra-apply"
 prune_unexpected_federated_credentials app-1 "github-development-infra-apply" >/dev/null 2>&1
 [ ! -s "$PRUNE_LOG" ] && ok "prune is a no-op when the live credential set already matches" \
@@ -2395,14 +2361,12 @@ prune_sites="$(grep -c 'prune_unexpected_federated_credentials "\$app_id"' "$BOO
 if grep -q '^bootstrap_infra_apply_identity()' "$BOOT"; then
   ok "bootstrap_infra_apply_identity exists"
 else bad "bootstrap must provision the dev infra-apply identity"; fi
-# A FOURTH distinct AAD app — never a reuse of the plan or app-deploy app.
 if [ -n "${AAD_INFRA_APPLY_APP_NAME:-}" ] \
    && [ "${AAD_INFRA_APPLY_APP_NAME:-}" != "${AAD_APP_NAME:-}" ] \
    && [ "${AAD_INFRA_APPLY_APP_NAME:-}" != "${AAD_DEPLOY_APP_NAME:-}" ] \
    && [ "${AAD_INFRA_APPLY_APP_NAME:-}" != "${DEV_API_APP_NAME:-}" ]; then
   ok "the infra-apply identity is a SEPARATE AAD app from plan / app-deploy / API"
 else bad "AAD_INFRA_APPLY_APP_NAME must be distinct from every other app name"; fi
-# It emits the client id the apply workflow consumes, distinct from the others.
 if grep -q 'AZURE_INFRA_APPLY_CLIENT_ID' "$BOOT"; then
   ok "bootstrap emits AZURE_INFRA_APPLY_CLIENT_ID for the apply workflow"
 else bad "bootstrap must emit AZURE_INFRA_APPLY_CLIENT_ID"; fi
@@ -2490,7 +2454,6 @@ if [ -z "$req_missing" ]; then
   ok "T1: the tool preflight enumerates every external binary bootstrap.sh needs (incl. gh, jq and a sha1 tool)"
 else bad "T1: require_tools must check these tools before any mutation, missing: ${req_missing}"; fi
 
-# The hard `sha1sum` dependency is gone — it is resolved, not assumed.
 if grep -q '| sha1sum' "$BOOT"; then
   bad "T1: bootstrap.sh must not pipe to a bare 'sha1sum' (macOS ships 'shasum', not 'sha1sum')"
 else ok "T1: no bare '| sha1sum' — the sha1 implementation is resolved (sha1sum OR shasum)"; fi
@@ -2852,7 +2815,6 @@ if [ "$HAR61_RC" -ne 0 ] && printf '%s' "$HAR61_OUT" | matches 'discovery failed
   ok "HAR-61: a FAILED role listing is not read as zero roles (dies, federates nothing)"
 else bad "HAR-61: a failed role listing must die before federating (rc=${HAR61_RC}, log: $(cat "$HAR61_LOG"), out: ${HAR61_OUT})"; fi
 
-# Two apps with the peer's display name: refuse to guess.
 har61_reset
 HAR61_APP="$(printf '77777777-7777-7777-7777-777777777777\n99999999-9999-9999-9999-999999999999')"
 har61_run
@@ -3162,6 +3124,7 @@ else bad "HAR-82: an existing user without a fresh password must get the reset h
 # --- preAuthorizedApplications survives either step order ---------------------
 h82_api_step() {
   H82_RC=0
+  # shellcheck disable=SC2034  # read by bootstrap_dev_api_registration
   ( SMOKE_TEST_CLIENT_IDS="${AZURE_CLI_PUBLIC_CLIENT_ID} ${H82_SMOKE_2}"; bootstrap_dev_api_registration ) \
     < /dev/null > "$H82/out" 2>&1 || H82_RC=$?
 }
@@ -3180,7 +3143,6 @@ h82_run; h82_rc1="$H82_RC"; h82_api_step
 if [ "$h82_rc1" -eq 0 ] && [ "$H82_RC" -eq 0 ] && h82_preauth_ok; then
   ok "HAR-82: web step then API step leaves the SPA AND every SMOKE_TEST_CLIENT_IDS entry pre-authorized"
 else bad "HAR-82: web→API lost a pre-authorization (rc=${h82_rc1}/${H82_RC}, preauth: $(cat "$H82/preauth.json"))"; fi
-# An entry neither step manages is kept, not dropped.
 h82_reset; printf 'ACCEPTANCE_USER_TOTP_SECRET\n' > "$H82/secrets"
 printf '[{"appId":"ffffffff-0000-4000-8000-000000000008","delegatedPermissionIds":["%s"]}]' "$H82_SCOPE" > "$H82/preauth.json"
 h82_api_step; h82_run
@@ -3413,7 +3375,6 @@ if [ "${h125_ps[2]}" -eq 0 ] && [ "${h125_ps[1]}" -ne 0 ]; then
   ok "HAR-125: the old command-producer form reads a match as a failure (cut exit ${h125_ps[1]}, grep exit ${h125_ps[2]})"
 else bad "HAR-125: the old 'producer | cut | grep -q' form was expected to fail (statuses ${h125_ps[*]})"; fi
 
-# The NEW forms pass the same input.
 if grep -qx 'main' <<<"$h125_big"; then
   ok "HAR-125: the here-string form finds the match in the same input"
 else bad "HAR-125: the here-string form must find 'main' on line 1"; fi

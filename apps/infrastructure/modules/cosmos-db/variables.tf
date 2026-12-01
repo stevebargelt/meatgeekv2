@@ -22,7 +22,6 @@ variable "location" {
   type        = string
 }
 
-# Consistency configuration
 variable "consistency_level" {
   description = "CosmosDB consistency level"
   type        = string
@@ -62,7 +61,6 @@ variable "enable_free_tier" {
   default     = false
 }
 
-# Container-specific configurations
 variable "enable_container_auto_scale" {
   description = "Enable auto-scaling for containers"
   type        = bool
@@ -79,7 +77,6 @@ variable "indexing_mode" {
   }
 }
 
-# Backup configuration
 variable "backup_policy" {
   description = "Backup policy configuration"
   type = object({
@@ -94,7 +91,6 @@ variable "backup_policy" {
   }
 }
 
-# Multi-region settings (for production)
 variable "enable_multiple_write_locations" {
   description = "Enable multiple write locations for CosmosDB"
   type        = bool
@@ -111,7 +107,6 @@ variable "failover_locations" {
   default = []
 }
 
-# Environment-specific settings
 variable "environment" {
   description = "Environment name (dev, prod)"
   type        = string

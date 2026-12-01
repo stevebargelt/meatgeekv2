@@ -3,6 +3,10 @@
 The judgement calls a reviewer checks on every pull request. Each comes from a bug class the review agent kept
 finding after CI was green. Mechanical rules live in lint, tests and CI, not here.
 
+A rule earns a place with at least two review findings or one incident that shipped. The file holds about ten; adding
+one means merging or retiring another. Code comments cite a rule by its heading, so a renamed heading means fixing
+its citations (`git grep`).
+
 ## Stored shapes and cooks in flight
 
 A change to what a stored document holds (a cook, a device, a user) says what happens to documents written before
@@ -31,3 +35,31 @@ cannot pass against behaviour the API does not have.
 
 A temperature shown to a person uses the Device's unit; a stored or wire temperature is the unit its schema names.
 No code assumes °F.
+
+## Partial failure, order and retry
+
+A change with more than one side effect (a write and a push, a delete and a create, a cook and its channel) says what
+state is left when it fails after any step, in what order the steps run, and what a retry does. A throw is not proof
+that nothing happened. A test fails it after each step and retries.
+
+## Every check can fail
+
+A test, gate, alert or health check is shown failing at least once: break the thing it guards and watch it go red.
+"Could not look", "skipped" and "found nothing" are failures, never a pass. An exit code means one thing.
+
+## State survives the app's lifecycle
+
+State that must outlive a relaunch, a sign-out or the app going to the background (a push token, a registered channel,
+a running activity) is stored, not held in memory. Sign-out ends everything the session started, and a stopped
+component stays stopped. A test relaunches, signs out and backgrounds.
+
+## Concurrent and duplicate writes
+
+A read-modify-write assumes another writer: it writes against what it read (ETag, If-Match) or merges, never replaces
+the whole document blind. A value that must be unique is enforced where it is stored, not assumed. A security-bearing
+write is read back and compared.
+
+## Read every page
+
+Anything that lists (Cosmos queries, GitHub API, Graph, `az` lists) follows the continuation until it ends, or says
+why the first page is enough. An empty page does not mean the end while more is reported.

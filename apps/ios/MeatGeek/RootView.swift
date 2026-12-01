@@ -114,6 +114,7 @@ enum AccessibilityID {
     static func liveChannel(_ channel: String) -> String { "live.channel.\(channel)" }
     static func liveTarget(_ channel: String) -> String { "live.target.\(channel)" }
     static let liveReadingTime = "live.readingTime"
+    static let liveConnectionLog = "live.connectionLog"
     static let liveWaiting = "live.waiting"
     static let liveSignedOut = "live.signedOut"
     static let liveTestMenu = "live.test.menu"

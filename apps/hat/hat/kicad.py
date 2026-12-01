@@ -1,6 +1,6 @@
 """Writes a circuit described in `circuit.py` as a KiCad 9 symbol library and schematic.
 
-Every pin is joined to its net by a local label placed exactly on the pin's end, so the drawing is
+Every pin is joined to its net by a global label placed exactly on the pin's end, so the drawing is
 plain but the connectivity KiCad reads is exactly the one the code declares. Unused pins get a
 no-connect flag. UUIDs derive from names, so regenerating an unchanged circuit gives identical files.
 """
@@ -63,6 +63,7 @@ class Part:
     nets: dict[str, str]  # pin number -> net name; pins left out get a no-connect flag
     fields: dict[str, str] = field(default_factory=dict)
     dnp: bool = False
+    in_bom: bool = True  # False for a part bought and soldered by hand, outside JLCPCB's BOM
 
 
 def _u(*names) -> str:
@@ -171,7 +172,7 @@ def _instance(project, root, lib, part: Part):
         props.append(_prop(k, v, x0, y0, hide=True))
     pins = "\n  ".join(f"(pin {_q(p.number)} (uuid \"{_u(project, part.ref, 'pin', p.number)}\"))" for p in sym.pins) \
         if not sym.power_flag else f"(pin \"1\" (uuid \"{_u(project, part.ref, 'pin', '1')}\"))"
-    in_bom = "no" if sym.power_flag else "yes"
+    in_bom = "yes" if part.in_bom and not sym.power_flag else "no"
     out = [f"""(symbol (lib_id {_q(lib + ':' + sym.name)}) (at {_f(x0)} {_f(y0)} 0) (unit 1)
   (exclude_from_sim no) (in_bom {in_bom}) (on_board yes) (dnp {"yes" if part.dnp else "no"})
   (uuid "{_u(project, part.ref)}")
@@ -199,5 +200,6 @@ def _instance(project, root, lib, part: Part):
 
 def _label(project, ref, pin, net, x, y, angle):
     justify = {0: "left bottom", 180: "right bottom", 270: "right bottom", 90: "left bottom"}[angle]
-    return (f"(label {_q(net)} (at {_f(x)} {_f(y)} {angle}) (fields_autoplaced yes) "
+    # global: the net is named NET, as on the board, not /NET (#457: schematic parity)
+    return (f"(global_label {_q(net)} (shape passive) (at {_f(x)} {_f(y)} {angle}) (fields_autoplaced yes) "
             f"{_effects(justify=justify)} (uuid \"{_u(project, ref, 'label', pin)}\"))")

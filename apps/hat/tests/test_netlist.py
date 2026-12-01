@@ -252,8 +252,10 @@ class NetlistTest(unittest.TestCase):
                 self.assertEqual(qpin, Q_S, "the Pi side is the MOSFET's source")
 
     def test_pin_map_button_and_led(self):
-        sw = self.by_footprint("SW_", "SW")
-        self.assertEqual(self.members("J1", PI_BUTTON), {("J1", PI_BUTTON), (sw, "1")})  # GPIO5
+        # GPIO5 reaches the switch only through its 1k series resistor (#457)
+        button = self.members("J1", PI_BUTTON) - {("J1", PI_BUTTON)}
+        self.assertEqual(len(button), 1, button)
+        self.assertTrue(next(iter(button))[0].startswith("R"), "GPIO5 meets the button's series resistor")
         led_net = self.members("J1", PI_LED) - {("J1", PI_LED)}  # GPIO6
         self.assertEqual(len(led_net), 1, led_net)
         self.assertTrue(next(iter(led_net))[0].startswith("R"), "GPIO6 drives the LED's series resistor")
@@ -408,11 +410,15 @@ class NetlistTest(unittest.TestCase):
 
     def test_button_is_a_right_angle_switch_from_gpio5_to_ground(self):
         sw = self.by_footprint("SW_", "SW")
-        self.assertIn("Horizontal", self.nl.parts[sw]["footprint"], "right-angle (side push)")
-        self.assertEqual(self.nl.net(sw, "1"), self.pi(PI_BUTTON))
+        self.assertRegex(self.nl.parts[sw]["footprint"], "Horizontal|Angled", "right-angle (side push)")
         self.assertEqual(self.nl.net(sw, "2"), self.gnd)
-        # no external pull-up: GPIO5 touches nothing but the switch (asserted in the pin map too)
-        self.assertEqual({r for r, _ in self.members("J1", PI_BUTTON)}, {"J1", sw})
+        # a 1k series resistor between GPIO5 and the switch, so a press cannot short the pin if
+        # software ever drives it high (#457); no external pull-up: GPIO5 touches nothing else
+        (r, rpin), = self.members("J1", PI_BUTTON) - {("J1", PI_BUTTON)}
+        self.assertEqual(self.nl.parts[r]["value"], "1k")
+        self.assertEqual(self.nl.parts[r]["fields"].get("LCSC"), "C21190", "the Basic 1k, as R2")
+        other = self.nl.net(r, "2" if rpin == "1" else "1")
+        self.assertEqual(self.nl.members[other], {(r, "2" if rpin == "1" else "1"), (sw, "1")})
 
     def test_status_led_is_active_high_on_gpio6_with_a_series_resistor(self):
         (r, rpin), = self.members("J1", PI_LED) - {("J1", PI_LED)}
@@ -455,13 +461,37 @@ class NetlistTest(unittest.TestCase):
 
     # --- BOM -------------------------------------------------------------------------------
 
-    def test_every_part_has_a_footprint_an_lcsc_number_and_class(self):
+    def hand_soldered(self):
+        """The jacks and the button: soldered by hand, bought from DigiKey or Mouser (#387)."""
+        return {self.by_value(label) for label, _ in PORTS} | {self.by_footprint("SW_", "SW")}
+
+    def test_every_jlcpcb_part_has_a_footprint_an_lcsc_number_and_class(self):
+        hand = self.hand_soldered()
         for ref, part in self.nl.parts.items():
             f = {**part["props"], **part["fields"]}
             with self.subTest(ref=ref):
                 self.assertRegex(part["footprint"] or "", r"^[A-Za-z_0-9.]+:\S+$")
+                if ref in hand:
+                    continue
                 self.assertRegex(f.get("LCSC", ""), r"^C\d+$")
                 self.assertIn(f.get("JLC Class"), ("Basic", "Extended"))
+
+    def test_hand_soldered_parts_name_a_part_and_a_source_and_stay_out_of_the_bom(self):
+        for ref in self.hand_soldered():
+            part = self.nl.parts[ref]
+            f = {**part["props"], **part["fields"]}
+            with self.subTest(ref=ref):
+                self.assertTrue(f.get("MPN"), "a manufacturer part number")
+                self.assertIn("DigiKey", f.get("Source", ""))
+                self.assertFalse(f.get("LCSC"), "JLCPCB does not supply or place it")
+                self.assertIn("exclude_from_bom", part["props"], "kept out of JLCPCB's BOM")
+
+    def test_ports_use_the_9_3mm_cui_sj1_3533ng(self):
+        for label, _ in PORTS:
+            with self.subTest(port=label):
+                part = self.nl.parts[self.by_value(label)]
+                self.assertEqual(part["footprint"], "Connector_Audio:Jack_3.5mm_CUI_SJ1-3533NG_Horizontal")
+                self.assertEqual(part["fields"].get("MPN"), "SJ1-3533NG")
 
 
 if __name__ == "__main__":

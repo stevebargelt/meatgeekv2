@@ -53,7 +53,7 @@ func TestQueueEnqueuePeekAckRoundTrip(t *testing.T) {
 		[]byte("first"),
 		[]byte("second"),
 		[]byte("third with embedded \x00 nulls"),
-		make([]byte, 0), // empty payload
+		make([]byte, 0),
 	}
 	for i, p := range payloads {
 		if err := q.Enqueue(p); err != nil {
@@ -71,7 +71,6 @@ func TestQueueEnqueuePeekAckRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Now empty.
 	if _, _, ok := q.Peek(); ok {
 		t.Error("expected Peek to return ok=false after draining")
 	}
@@ -207,7 +206,6 @@ func TestQueueMaxBytesDropsOldestAndWarns(t *testing.T) {
 		t.Errorf("expected eviction warnings to report a non-zero 'dropped' count, entries=%+v", warnings)
 	}
 
-	// Some records survived; we should be able to peek something.
 	if _, _, ok := q.Peek(); !ok {
 		t.Error("expected at least one record to remain after eviction")
 	}
@@ -418,7 +416,6 @@ func TestQueueClosedRejects(t *testing.T) {
 	if err := q.Ack(1); err != ErrClosed {
 		t.Errorf("Ack after Close: got %v, want ErrClosed", err)
 	}
-	// Close again is a no-op.
 	if err := q.Close(); err != nil {
 		t.Errorf("Close (idempotent): %v", err)
 	}

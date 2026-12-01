@@ -12,7 +12,6 @@ terraform {
   }
 }
 
-# SignalR Service
 resource "azurerm_signalr_service" "main" {
   name                = "${var.resource_prefix}-signalr-${var.global_suffix}"
   resource_group_name = var.resource_group_name
@@ -30,7 +29,7 @@ resource "azurerm_signalr_service" "main" {
   # `AzureSignalRConnectionString__serviceUri` setting and holds the "SignalR
   # Service Owner" role (root module), which keeps working with local auth off.
   # This makes the in-state key a present-but-non-authenticating residual
-  # (MG-24 ADR). The pre-apply secret-inspection gate rejects this service if
+  # (ADR 0005). The pre-apply secret-inspection gate rejects this service if
   # this flag is ever flipped back to true.
   local_auth_enabled = false
 

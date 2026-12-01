@@ -62,7 +62,7 @@ viable on the pinned `azurerm` v4.81.0 — **no** provider upgrade — and resol
 the Y1 MI-storage apply failure because Flex deploys from an **MI-authenticated
 BLOB container**, not an Azure Files content share that requires a shared key.
 The full decision record is the
-[Flex Consumption ADR](../../learnings/decisions/mg-24-flex-consumption-hosting-model.md).
+[Flex Consumption ADR](../../docs/adr/0003-functions-run-on-flex-consumption-in-west-us-2.md).
 
 What this changes for an operator:
 
@@ -1542,7 +1542,7 @@ Publisher` + `APPLICATIONINSIGHTS_AUTHENTICATION_STRING=Authorization=AAD`).
   ONLY while local auth is disabled — a coupled invariant enforced by
   `tf-static-checks.sh` check 9 and the fail-closed
   `scripts/tf-plan-secret-inspection.sh` gate. See the
-  [ADR](../../learnings/decisions/mg-24-appinsights-key-in-terraform-state.md).
+  [ADR](../../docs/adr/0005-data-service-keys-in-state-are-inert.md).
 
 ---
 

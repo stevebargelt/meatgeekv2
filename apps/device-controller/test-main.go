@@ -30,7 +30,6 @@ func main() {
 	fmt.Printf("Version: %s\n", getVersion())
 	fmt.Printf("Build Time: %s\n", getBuildTime())
 
-	// Start mock API server
 	http.HandleFunc("/api/robots/MeatGeekBot/commands/get_status", getStatusHandler)
 	http.HandleFunc("/api/robots/MeatGeekBot/commands/get_temps", getTempsHandler)
 	http.HandleFunc("/health", healthHandler)
@@ -47,7 +46,6 @@ func main() {
 func getStatusHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	// Generate mock temperature data
 	smokerTemp := 225.0 + (float64(time.Now().Unix()%20) - 10) // 215-235°F
 	food1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5)   // 160-170°F
 	food2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)    // 141-149°F
@@ -70,7 +68,6 @@ func getStatusHandler(w http.ResponseWriter, r *http.Request) {
 func getTempsHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	// Generate mock temperature data (temps only)
 	smokerTemp := 225.0 + (float64(time.Now().Unix()%20) - 10)
 	food1Temp := 165.0 + (float64(time.Now().Unix()%10) - 5)
 	food2Temp := 145.0 + (float64(time.Now().Unix()%8) - 4)

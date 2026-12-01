@@ -2,8 +2,8 @@ import type { Device } from '@meatgeekv2/api-interfaces';
 
 /**
  * HAR-136 (goal HAR-130) — an owner sees a device's readings only from their
- * claim onward (learnings/decisions/har-130-device-provisioning-and-claim.md,
- * Decision 5). Readings from before `claimedAt`, while the device was unclaimed
+ * claim onward (docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md,
+ * "Readings across owners"). Readings from before `claimedAt`, while the device was unclaimed
  * or belonged to someone else, never reach them.
  *
  * Every route that returns readings bounds its query below by

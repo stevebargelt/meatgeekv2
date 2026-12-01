@@ -16,13 +16,12 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `apps/web` | Web client; Vercel builds and serves it | React 18, Vite, Jest |
 | `apps/web-e2e` | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`) | Playwright; Jest for helpers |
 | `apps/ios` | Native iPhone client. Not an Nx project | Swift, Xcode 26, SwiftPM |
-| `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 9+ |
+| `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 10 |
 | `apps/data-pusher` | Device service that sends readings to IoT Hub; `cmd/simdevice` is the dev device | Go, Make |
 | `apps/device-controller` | Raspberry Pi temperature controller | Go, Make |
 | `apps/infrastructure` | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures | Terraform ~1.9, bash, Node |
 | `libs/api-specs` | OpenAPI 3.0 contract: the only thing API, web and iOS share | YAML, TypeScript |
 | `libs/api-interfaces` | Shared TypeScript types (`@meatgeekv2/api-interfaces`) | TypeScript |
-| `libs/data-models`, `libs/utils` | Cook and temperature domain logic; date utilities | TypeScript |
 | `docs/architecture/likec4` | Architecture model; its own npm package, outside the workspaces | LikeC4 |
 | `tools/no-real-time`, `tools/test-repeat` | Guard against real time in tests; runner that repeats suites | Node |
 
@@ -33,19 +32,28 @@ Run from the repository root. Install: `corepack npm ci`.
 Before every push: `bash tools/agent-precheck.sh` (lint, test, typecheck and build for each Nx project the branch
 changes, and the no-real-time guard). Go, Terraform and iOS checks are below.
 
-TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`, `data-models`, `utils`). CI's
-`lint-and-test` job runs these two per project; the third line runs them for all seven:
+TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`). CI's
+`lint-and-test` job runs these two per project; the third line runs them for all five:
 
 ```sh
 npx nx lint <project>
 npx nx test <project> --coverage
-npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs data-models utils
+npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
 ```
 
 - Build: `npx nx build api` and `npx nx build web` (CI's `build-typescript` job builds these two).
 - Type-check: `npx nx typecheck web` and `npx nx typecheck web-e2e`. `web:build` and `web:test` depend on
   `web:typecheck`. The other projects have no `typecheck` target; their build and ts-jest catch type errors.
 - One test file: `npx nx test api --testFile=apps/api/src/functions/health/cosmos-health.spec.ts`.
+- Mutation testing (StrykerJS, `api` and `web`, not in CI): `npx nx run api:mutate` mutates the whole project. Add
+  `--mutate apps/api/src/<path>.ts:<start>-<end>` to mutate only those lines (60 lines of one file: about a minute).
+  The whole-project run skips spec files, `*.testing.ts` fakes and `src/main.ts` (route registration); `--mutate`
+  replaces that list, so pass only source files. It runs `nx test api`'s suite minus `apps/api/acceptance/`, and
+  skips the tests that read source text (Stryker sets `STRYKER_MUTATOR_WORKER`). Reports and the incremental file
+  go to the untracked `reports/stryker/api/`. `npx nx run web:mutate` does the same for `web`: it skips spec files,
+  `src/test/` and the two entry points (`src/main.tsx`, `src/silent-renew/main.ts`), runs `nx test web`'s suite
+  through `apps/web/stryker.jest.config.ts` (the same config with the test environment wrapped for Stryker), and
+  writes to `reports/stryker/web/`.
 - Browser tests (CI's `web-e2e` job): `npx playwright install chromium`, then `npx nx e2e web-e2e`.
 - Needs a Cosmos DB emulator: `npx nx run api:test-emulator` runs the `*.emulator.spec.ts` files against
   `COSMOS_EMULATOR_ENDPOINT`. CI runs it on `windows-2025`; see [the emulator tier](docs/development/ci-cd.md#cosmos-emulator-tier-har-12).
@@ -93,6 +101,9 @@ is that, locally):
 
 ```sh
 node tools/no-real-time/check.mjs                      # no-real-time-guard job
+bash tools/shell-checks/shellcheck.sh                  # shellcheck job; tools: tools/shell-checks/install-tools.sh DIR
+bash tools/shell-checks/workflows.sh                   # workflow-lint job (actionlint, zizmor)
+bash tools/shell-checks/portability.sh run /bin/bash   # shell-portability job (macOS bash 3.2, dash)
 npm ci --prefix docs/architecture/likec4 && npm --prefix docs/architecture/likec4 run check   # architecture-model
 node tools/test-repeat/test-repeat.mjs run utils --runs 20
 ```

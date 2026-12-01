@@ -30,7 +30,6 @@ locals {
   readings_default_ttl_seconds = 604800
 }
 
-# V2-owned CosmosDB account
 resource "azurerm_cosmosdb_account" "main" {
   name                = local.cosmos_account_name
   resource_group_name = var.resource_group_name
@@ -48,7 +47,7 @@ resource "azurerm_cosmosdb_account" "main" {
   # and the IoT Hub identity each hold "Cosmos DB Built-in Data Contributor"
   # (data-plane SQL role assignments in the root module), which keep working with
   # local auth off. This makes the in-state key a present-but-non-authenticating
-  # residual, mirroring the App Insights posture (MG-24 ADR). The pre-apply
+  # residual, mirroring the App Insights posture (ADR 0005). The pre-apply
   # secret-inspection gate rejects this account if this flag is ever removed.
   local_authentication_enabled = false
 
@@ -81,19 +80,9 @@ resource "azurerm_cosmosdb_account" "main" {
     retention_in_hours  = var.backup_policy.type == "Periodic" ? var.backup_policy.retention_in_hours : null
   }
 
-  # MG-54: free-tier account throughput ceiling. Cap total provisioned throughput
-  # for the WHOLE account at 1000 RU/s — the free-tier grant (dev has
-  # free_tier_enabled = true). This is an IN-PLACE account update, not ForceNew:
-  # total_throughput_limit is updatable, so adding it plans as a '~ update' on
-  # azurerm_cosmosdb_account.main and never destroys/recreates the account or the
-  # destination twins beneath it.
-  #
-  # ORDERING (MG-54): this 1000 RU/s ceiling is BELOW the throughput provisioned
-  # while the deleted source container offers still exist, so Azure rejects it if it
-  # lands first. A single `terraform apply` gives no edge ordering this in-place
-  # account update AFTER the source child destroys, so delete-before-limit is
-  # guaranteed by the documented TWO-PHASE apply, not by one plan. See the runbook
-  # in apps/infrastructure/COSMOS-COST-STRATEGY.md.
+  # Free-tier ceiling: total provisioned throughput for the whole account is
+  # capped at 1000 RU/s, the free-tier grant. total_throughput_limit updates the
+  # account in place; it never replaces it.
   capacity {
     total_throughput_limit = 1000
   }
@@ -114,62 +103,39 @@ resource "azurerm_cosmosdb_account" "main" {
 }
 
 # =============================================================================
-# MG-53 DESTINATION — shared-throughput database (CREATE ONLY)
+# meatgeek_shared — the shared-throughput database
 # =============================================================================
 #
-# Everything above this banner is the SOURCE and is left as it was (only the two
-# false throughput comments on the source database and source devices container
-# were corrected). Everything below is a NEW, parallel destination that provisions
-# throughput the way the code always intended: a SINGLE 400 RU/s offer at the
-# DATABASE level, shared by every container in it (the five below, plus the two
-# HAR-74 read-model containers at the end of this file), none of which declares its
-# own throughput.
+# One 400 RU/s offer at the DATABASE level, shared by every container in it (the
+# five below and the two read-model containers at the end of this file); no
+# container declares its own throughput. Azure cannot convert a dedicated
+# container to shared throughput, and a database created without a shared offer
+# cannot acquire one later, so the offer is fixed at creation.
+# scripts/assert-live-shared-throughput.sh checks the offers and the
+# temperatures partition key after each apply.
 #
-# Why a whole new database rather than an edit to the source: Azure cannot convert
-# an existing dedicated-throughput container to shared throughput, and a database
-# created without a shared offer cannot acquire one later. The offer cannot be
-# moved from container to database in place. So the correct destination MUST be
-# newly created. This is strictly ADDITIVE — no source resource is replaced,
-# renamed, or repointed; the applied plan is creates-only.
-#
-# The five container definitions below are reproduced FAITHFULLY from their source
-# siblings (partition_key_paths, partition_key_version, indexing_policy including
-# included/excluded/composite, default_ttl, unique_key) so the destination is a
-# definition-faithful twin. The ONLY intended differences are (1) no per-container
-# throughput and (2) the database-level offer. Definition parity against the live
-# source was checked at MG-53 time; that check was retired once MG-54 deleted the
-# source (HAR-10). The post-create assertion scripts/assert-live-shared-throughput.sh
-# still checks the destination's offers and the temperatures partition key.
-#
-# The composite indexes are copied verbatim from the source and are deliberately
-# NOT redesigned here (recorded for MG-59): they may not serve the routed
-# envelope's fields, but they are not wrong in themselves.
-#
-# Consumers (the IoT Hub Cosmos endpoint, the Function App database-name setting)
-# still address the SOURCE at the end of this work — the repoint is MG-62. The
-# destination outputs in outputs.tf are published but intentionally unwired.
+# The composite indexes were copied from the V1 containers and have not been
+# redesigned for the routed envelope's fields.
 
 resource "azurerm_cosmosdb_sql_database" "meatgeek_shared" {
   name                = "${var.resource_prefix}-shared-db"
   resource_group_name = azurerm_cosmosdb_account.main.resource_group_name
   account_name        = azurerm_cosmosdb_account.main.name
 
-  # The fix: a SINGLE database-level shared-throughput offer. Up to 25 containers
-  # under this database share this 400 RU/s pool, so the seven destination
-  # containers below carry NO throughput of their own.
+  # One database-level offer: up to 25 containers share this 400 RU/s pool, so
+  # the seven containers below carry no throughput of their own.
   throughput = 400
 
-  # Same reasoning as the source database's lifecycle block above: this child
-  # reaches azurerm_cosmosdb_account.main through the account's CONFIGURED name
-  # (ordering only), so it needs an explicit replace_triggered_by on the account's
-  # `.id` to be replaced along with a replaced account. `.id`, not the bare
+  # This child reaches azurerm_cosmosdb_account.main through the account's
+  # CONFIGURED name (ordering only), so it needs an explicit replace_triggered_by
+  # on the account's `.id` to be replaced along with a replaced account. `.id`, not the bare
   # resource, to avoid firing on the account's in-place updates (MG-48 F4).
   lifecycle {
     replace_triggered_by = [azurerm_cosmosdb_account.main.id]
   }
 }
 
-# Destination container: devices (faithful twin of azurerm_cosmosdb_sql_container.devices)
+# Destination container: devices
 resource "azurerm_cosmosdb_sql_container" "devices_shared" {
   name                = "devices"
   resource_group_name = azurerm_cosmosdb_account.main.resource_group_name
@@ -208,7 +174,7 @@ resource "azurerm_cosmosdb_sql_container" "devices_shared" {
   }
 }
 
-# Destination container: temperatures (faithful twin of azurerm_cosmosdb_sql_container.temperatures)
+# Destination container: temperatures
 #
 # CREATE-ONLY PARTITION KEY (MG-73). partition_key_paths MUST stay ["/deviceId"] to
 # match the IoT Hub Cosmos routing endpoint's partition_key_name = "deviceId"; a
@@ -271,7 +237,7 @@ resource "azurerm_cosmosdb_sql_container" "temperatures_shared" {
   }
 }
 
-# Destination container: cooks (faithful twin of azurerm_cosmosdb_sql_container.cooks)
+# Destination container: cooks
 resource "azurerm_cosmosdb_sql_container" "cooks_shared" {
   name                = "cooks"
   resource_group_name = azurerm_cosmosdb_account.main.resource_group_name
@@ -321,7 +287,7 @@ resource "azurerm_cosmosdb_sql_container" "cooks_shared" {
   }
 }
 
-# Destination container: users (faithful twin of azurerm_cosmosdb_sql_container.users)
+# Destination container: users
 resource "azurerm_cosmosdb_sql_container" "users_shared" {
   name                = "users"
   resource_group_name = azurerm_cosmosdb_account.main.resource_group_name
@@ -349,7 +315,7 @@ resource "azurerm_cosmosdb_sql_container" "users_shared" {
   }
 }
 
-# Destination container: recipes (faithful twin of azurerm_cosmosdb_sql_container.recipes)
+# Destination container: recipes
 resource "azurerm_cosmosdb_sql_container" "recipes_shared" {
   name                = "recipes"
   resource_group_name = azurerm_cosmosdb_account.main.resource_group_name
@@ -384,10 +350,10 @@ resource "azurerm_cosmosdb_sql_container" "recipes_shared" {
 # (scripts/assert-live-shared-throughput.sh) asserts neither holds an offer of its
 # own.
 #
-# Nothing reads or writes them yet. A Cosmos DB change-feed trigger in the API (a
-# later issue) folds each reading in `temperatures` into per-device, per-hour
-# bucket documents in `temperature-rollups`, and the whole-cook chart reads about
-# 13 of those for a 12-hour cook instead of ~8,640 raw readings.
+# The API's change-feed trigger (`rollupTemperatures`, apps/api/src/main.ts) folds
+# each reading in `temperatures` into per-device, per-hour bucket documents in
+# `temperature-rollups`, and the whole-cook chart reads about 13 of those for a
+# 12-hour cook instead of ~8,640 raw readings.
 
 # Per-device, per-hour temperature rollup buckets.
 #

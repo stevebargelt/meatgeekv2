@@ -21,7 +21,6 @@ terraform {
   backend "azurerm" {}
 }
 
-# Configure the Microsoft Azure Provider
 provider "azurerm" {
   # No hardcoded subscription. The subscription is resolved from the authenticated
   # environment (ARM_SUBSCRIPTION_ID / OIDC federated credential) or, for local
@@ -63,8 +62,8 @@ provider "azurerm" {
   # NO storage_use_azuread and NO pre-apply data-plane grant for the apply or CI
   # identities, and avoids the provider-wide data-plane side effects the architect
   # flagged. The Function App still reads its package over its OWN managed identity
-  # at runtime (that is the app's identity, not the Terraform provider's). See the
-  # MG-24 ADR.
+  # at runtime (that is the app's identity, not the Terraform provider's). See
+  # ADR 0004.
 
   features {
     resource_group {
@@ -82,7 +81,6 @@ provider "azapi" {
   # Configuration options
 }
 
-# Local values for resource naming and tagging
 locals {
   # V2 resource naming convention: meatgeek-v2-{environment}-{service}
   # `v2` makes every resource unambiguously the V2 stack so it can never be
@@ -149,15 +147,12 @@ locals {
   # pre-apply secret-inspection gate (scripts/tf-plan-secret-inspection.sh)
   # enforces that coupling. nonsensitive() is intentional: with local auth
   # disabled the string is not a credential, and keeping it un-redacted lets the
-  # fail-closed gate inspect the accepted residual. See the MG-24 ADR.
+  # fail-closed gate inspect the accepted residual. See ADR 0005.
   appinsights_connection_string = nonsensitive(azurerm_application_insights.main.connection_string)
 }
 
-# Data sources for existing resources (if any)
 data "azurerm_client_config" "current" {}
 
-# Resource Group
-#
 # MG-23 RECOVERY LIMIT — READ BEFORE ASSUMING CI CAN REBUILD DEV.
 # The MG-23 apply identity is Contributor scoped ONLY to this resource group, so
 # from CI Terraform can only ADOPT an ALREADY-EXISTING meatgeek-v2-<env>-rg (a
@@ -175,7 +170,6 @@ resource "azurerm_resource_group" "main" {
   tags     = local.common_tags
 }
 
-# Log Analytics Workspace for centralized logging
 # Daily ingestion cap (daily_quota_gb) is the hard guardrail against runaway Azure Monitor cost.
 resource "azurerm_log_analytics_workspace" "main" {
   name                = "${local.resource_prefix}-logs"
@@ -205,7 +199,7 @@ resource "azurerm_application_insights" "main" {
   # the connection string a non-credential — it cannot authenticate ingestion.
   # The Function App publishes via its managed identity + the Monitoring Metrics
   # Publisher role assignment below. Do not re-enable without revisiting the
-  # secret-in-state posture (MG-24 ADR + tf-plan-secret-inspection.sh gate).
+  # secret-in-state posture (ADR 0005 + tf-plan-secret-inspection.sh gate).
   local_authentication_enabled = false
 
   tags = merge(local.common_tags, {
@@ -213,7 +207,6 @@ resource "azurerm_application_insights" "main" {
   })
 }
 
-# IoT Hub Module
 module "iot_hub" {
   source = "./modules/iot-hub"
 
@@ -316,7 +309,6 @@ module "cosmos_db" {
   tags = local.common_tags
 }
 
-# Azure Functions Module
 module "azure_functions" {
   source = "./modules/functions"
 
@@ -435,7 +427,7 @@ module "azure_functions" {
 #
 # The site used to be the azurerm Flex Function App resource (`main`) inside
 # module.azure_functions. That provider resource injects a scalar
-# AzureWebJobsStorage connection string on every create and update (MG-58 ADR),
+# AzureWebJobsStorage connection string on every create and update (ADR 0004),
 # so the module now manages the site and its Easy Auth config as azapi
 # resources. The change of owner must NOT recreate the site: a new site would
 # get a new system-assigned identity, and every role assignment granted to the
@@ -537,7 +529,7 @@ resource "azurerm_role_assignment" "functions_signalr" {
 # it is NON-AUTHENTICATING: local_authentication_enabled=false on the AI resource
 # forces Entra-only ingestion, so the ikey cannot ingest. This residual is safe
 # ONLY while local auth stays disabled — enforced by the pre-apply secret-
-# inspection gate (MG-24 S1). See the MG-24 ADR.
+# inspection gate (MG-24 S1). See ADR 0005.
 resource "azurerm_role_assignment" "functions_appinsights_publisher" {
   scope                = azurerm_application_insights.main.id
   role_definition_name = "Monitoring Metrics Publisher"
@@ -667,7 +659,6 @@ module "apns_key_vault" {
   tags = local.common_tags
 }
 
-# SignalR Module
 module "signalr" {
   source = "./modules/signalr"
 
@@ -727,7 +718,6 @@ module "native_otlp" {
   tags = local.common_tags
 }
 
-# Monitoring Module (additional monitoring beyond App Insights)
 module "monitoring" {
   source = "./modules/monitoring"
 

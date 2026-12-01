@@ -46,9 +46,6 @@ export interface DeviceConnection {
   lastActivityAt: string | null;
 }
 
-/**
- * Device configuration settings
- */
 export interface DeviceConfiguration {
   temperatureUnit: 'fahrenheit' | 'celsius';
   pollingInterval: number; // seconds
@@ -69,9 +66,6 @@ export interface ClaimDeviceRequest {
   configuration?: Partial<DeviceConfiguration>;
 }
 
-/**
- * Device update request
- */
 export interface UpdateDeviceRequest {
   name?: string;
   location?: string;
@@ -97,29 +91,6 @@ export interface DeviceStatus {
     diskUsage: number;
     networkStatus: 'connected' | 'disconnected';
   };
-}
-
-/**
- * Device command for remote control
- */
-export interface DeviceCommand {
-  commandId: string;
-  deviceId: string;
-  command: 'start_cook' | 'stop_cook' | 'set_temperature' | 'update_config' | 'restart';
-  parameters?: Record<string, unknown>;
-  timestamp: string;
-  expiresAt?: string;
-}
-
-/**
- * Device command response
- */
-export interface DeviceCommandResponse {
-  commandId: string;
-  status: 'success' | 'error' | 'timeout';
-  message?: string;
-  result?: Record<string, unknown>;
-  timestamp: string;
 }
 
 /**

@@ -117,6 +117,15 @@ export interface StartCookDeps {
     cookId: string,
     warn: (message: string) => void
   ) => Promise<string | undefined>;
+  /** #334: deletes a channel `createActivityChannel` made for a start that
+   *  stored no cook (409, a replay or 422), so it does not
+   *  count against Apple's per-app channel limit. A refused or unanswered
+   *  call is warned through `warn`; a throw is ignored. */
+  deleteActivityChannel?: (
+    channelId: string,
+    cookId: string,
+    warn: (message: string) => void
+  ) => Promise<void>;
   /** #368: the Owner's default Smoker Range (`preferences.defaultSmokerRange`),
    *  or `undefined` when they set none. Absent, throwing, or answering a value
    *  that is not a Smoker Range: the Cook starts with ±25 °F. */
@@ -170,11 +179,29 @@ export function activityChannelCreator(
   };
 }
 
-const createActivityChannel = activityChannelCreator(() =>
+/**
+ * #334: deletes the channel; any failure (missing settings included) is
+ * swallowed. A call Apple refused or did not answer is one warning.
+ */
+export function activityChannelDeleter(
+  getChannels: () => ActivityChannels
+): NonNullable<StartCookDeps['deleteActivityChannel']> {
+  return async (channelId, cookId, warn) => {
+    try {
+      await watchChannels(getChannels(), cookId, warn).deleteChannel(channelId);
+    } catch {
+      // The channel is left; nothing else depends on it.
+    }
+  };
+}
+
+const sharedChannels = (): ActivityChannels =>
   (
     require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client')
-  ).getSharedApnsClient()
-);
+  ).getSharedApnsClient();
+
+const createActivityChannel = activityChannelCreator(sharedChannels);
+const deleteActivityChannel = activityChannelDeleter(sharedChannels);
 
 /**
  * Resolve the adapter-backed cooks repository at INVOCATION time rather than at
@@ -227,6 +254,7 @@ const defaultDeps: StartCookDeps = {
   getDeviceOwnership,
   syncDeviceTwin,
   createActivityChannel,
+  deleteActivityChannel,
   startActivities,
   ownerDefaultSmokerRange,
 };
@@ -394,7 +422,24 @@ export async function startCookHandler(
     // SignalR envelope is a post-commit side effect, so a write failure below
     // throws to the catch and NO envelope is ever set. The cook and its device
     // lock are written in one transactional batch (see CooksRepository.startCook).
+    //
+    // #334: the channel made above belongs to this cook only if this call
+    // created it. On 409, a replay (whose stored cook keeps its own channel)
+    // or 422 it is deleted, or it would leak against Apple's per-app channel
+    // limit. A write that throws keeps it: the batch may still have committed,
+    // and a retry's replay would then hand the client a deleted channel. A
+    // throw that did not commit leaks that one channel.
     const result = await deps.getRepository().startCook(newCook);
+    const madeChannel = newCook.liveActivityChannelId;
+    if (result.outcome !== 'created' && madeChannel !== undefined && deps.deleteActivityChannel) {
+      try {
+        await deps.deleteActivityChannel(madeChannel, newCook.id, message =>
+          context.warn(message)
+        );
+      } catch {
+        // Cleanup never changes the answer.
+      }
+    }
     let requestCharge = spent + result.requestCharge;
 
     // RU charge is a bare number — safe to log for the shared-throughput budget.

@@ -5,10 +5,8 @@ import type { TargetTemperatures } from './cook';
  * container, partitioned on `/userId`.
  */
 
-/** The kinds of meat a recipe is for. */
 export type RecipeMeatType = 'beef' | 'pork' | 'chicken' | 'fish' | 'vegetarian' | 'other';
 
-/** How a recipe cooks. */
 export type RecipeCookMethod = 'smoke' | 'grill' | 'roast' | 'braise';
 
 export interface Recipe {

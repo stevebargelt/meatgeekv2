@@ -13,6 +13,12 @@ import * as path from 'path';
 
 const DEV_ENV_FILE = path.join(__dirname, 'environment.development.ts');
 
+// #416: under `nx run api:mutate` Stryker instruments this file in its sandbox
+// (every string becomes `stryMutAct_9fa48("15") ? "" : …`), so the source-text
+// test below would fail for reasons unrelated to the mutant. Stryker's core sets
+// STRYKER_MUTATOR_WORKER in each worker; `nx test api` still runs the test.
+const itOnSourceText = process.env['STRYKER_MUTATOR_WORKER'] ? it.skip : it;
+
 function loadDevEnvironment(databaseName?: string) {
   jest.resetModules();
   if (databaseName === undefined) {
@@ -50,7 +56,7 @@ describe('MG-51: the dev API refuses to guess its Cosmos database', () => {
     expect(migrated.cosmosDb.databaseName).toBe('some-other-db');
   });
 
-  it('spells no database name of its own', () => {
+  itOnSourceText('spells no database name of its own', () => {
     // Only the databaseName assignment is in question — the file legitimately
     // carries `meatgeek-dev-iothub` in an unrelated local fallback, and the
     // block comment above it quotes the removed default by name.
