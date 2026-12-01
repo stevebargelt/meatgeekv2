@@ -124,4 +124,104 @@ describe('buildChartSeries', () => {
       food1: { avg: 0, lo: 0, hi: 0 },
     });
   });
+
+  describe('Smoker Target steps', () => {
+    const HALF_HOUR_MS = HOUR_MS / 2;
+    const THREE_HOURS = makeChart([
+      { t: iso(T0), smoker: { min: 1, max: 3, avg: 2 } },
+      { t: iso(T0 + HOUR_MS), smoker: { min: 1, max: 3, avg: 2 } },
+      { t: iso(T0 + 2 * HOUR_MS), smoker: { min: 1, max: 3, avg: 2 } },
+    ]);
+    const RAISED = {
+      smokerTarget: 275,
+      smokerTargets: [
+        { temperature: 225, setAt: iso(T0 + HALF_HOUR_MS) },
+        { temperature: 275, setAt: iso(T0 + HOUR_MS) },
+      ],
+    };
+
+    it('gives each row the Smoker Target in effect at its time, none before the first', () => {
+      const pushed = [makeTemperature({ timestamp: iso(T0 + 3 * HOUR_MS), smokerTemp: 270 })];
+      const { rows, hasSmokerTarget } = buildChartSeries(THREE_HOURS, pushed, 'fahrenheit', RAISED);
+      expect(rows.map(row => row.smokerTarget)).toEqual([undefined, 275, 275, 275]);
+      expect(rows[0]).not.toHaveProperty('smokerTarget');
+      expect(hasSmokerTarget).toBe(true);
+    });
+
+    it('steps at the first row at or after a change', () => {
+      const smoker = {
+        smokerTarget: 250,
+        smokerTargets: [
+          { temperature: 225, setAt: iso(T0) },
+          { temperature: 250, setAt: iso(T0 + HOUR_MS + 1) },
+        ],
+      };
+      const { rows } = buildChartSeries(THREE_HOURS, [], 'fahrenheit', smoker);
+      expect(rows.map(row => row.smokerTarget)).toEqual([225, 225, 250]);
+    });
+
+    it('converts the Smoker Target to celsius', () => {
+      const { rows } = buildChartSeries(THREE_HOURS, [], 'celsius', RAISED);
+      // 275 °F = 135 °C.
+      expect(rows[2].smokerTarget).toBe(135);
+    });
+
+    it('does not draw a cleared Smoker Target past its change, since when it was cleared is unknown', () => {
+      const cleared = { smokerTargets: RAISED.smokerTargets };
+      const pushed = [makeTemperature({ timestamp: iso(T0 + 3 * HOUR_MS) })];
+      const { rows, hasSmokerTarget } = buildChartSeries(
+        THREE_HOURS,
+        pushed,
+        'fahrenheit',
+        cleared
+      );
+      expect(rows.map(row => row.smokerTarget)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      expect(hasSmokerTarget).toBe(false);
+
+      const earlier = {
+        smokerTargets: [
+          { temperature: 225, setAt: iso(T0) },
+          { temperature: 275, setAt: iso(T0 + 2 * HOUR_MS) },
+        ],
+      };
+      const steps = buildChartSeries(THREE_HOURS, [], 'fahrenheit', earlier).rows;
+      expect(steps.map(row => row.smokerTarget)).toEqual([225, 225, undefined]);
+    });
+
+    it('draws a Smoker Target cleared and set again from its new change on', () => {
+      // 225 at T0, cleared, then 275 set again at T0 + 1 h and later cleared and
+      // set to 275 once more at T0 + 2 h: the API appends each set, even an
+      // equal one, and keeps the history on a clear (cook-smoker.ts).
+      const history = [
+        { temperature: 225, setAt: iso(T0) },
+        { temperature: 275, setAt: iso(T0 + HOUR_MS) },
+        { temperature: 275, setAt: iso(T0 + 2 * HOUR_MS) },
+      ];
+      const cleared = buildChartSeries(THREE_HOURS, [], 'fahrenheit', { smokerTargets: history });
+      expect(cleared.rows.map(row => row.smokerTarget)).toEqual([225, 275, undefined]);
+
+      // Set again: drawn at its change. When it was cleared is not in the
+      // history, so the earlier 275 runs on through the cleared span.
+      const setAgain = buildChartSeries(THREE_HOURS, [], 'fahrenheit', {
+        smokerTarget: 275,
+        smokerTargets: history,
+      });
+      expect(setAgain.rows.map(row => row.smokerTarget)).toEqual([225, 275, 275]);
+      expect(setAgain.hasSmokerTarget).toBe(true);
+    });
+
+    it('has no Smoker Target line for a cook that never had one', () => {
+      const { rows, hasSmokerTarget } = buildChartSeries(THREE_HOURS, [], 'fahrenheit', {
+        smokerTargets: [],
+      });
+      expect(rows.every(row => !('smokerTarget' in row))).toBe(true);
+      expect(hasSmokerTarget).toBe(false);
+      expect(buildChartSeries(THREE_HOURS, [], 'fahrenheit').hasSmokerTarget).toBe(false);
+    });
+  });
 });

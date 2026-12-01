@@ -14,7 +14,21 @@ export function formatTemperature(fahrenheit: number | undefined, unit: Temperat
 
 /** A °F value as a number in the device's unit, rounded to one decimal (formatTemperature's rule). */
 export function toDisplayUnit(fahrenheit: number, unit: TemperatureUnit): number {
-  const value = unit === 'celsius' ? ((fahrenheit - 32) * 5) / 9 : fahrenheit;
+  return toOneDecimal(unit === 'celsius' ? ((fahrenheit - 32) * 5) / 9 : fahrenheit);
+}
+
+/**
+ * A temperature difference in °F, such as the Smoker Range, as "± 25 °F" in
+ * the device's unit: a celsius device's is scaled by 5/9, with no offset.
+ * Rounded to one decimal, as toDisplayUnit.
+ */
+export function formatTemperatureSpread(fahrenheit: number, unit: TemperatureUnit): string {
+  const value = toOneDecimal(unit === 'celsius' ? (fahrenheit * 5) / 9 : fahrenheit);
+  return `± ${value} ${unitSymbol(unit)}`;
+}
+
+/** Rounded to one decimal, never -0. */
+function toOneDecimal(value: number): number {
   const rounded = Math.round(value * 10) / 10;
   return Object.is(rounded, -0) ? 0 : rounded;
 }

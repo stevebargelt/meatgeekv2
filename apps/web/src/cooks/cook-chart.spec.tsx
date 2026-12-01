@@ -106,6 +106,41 @@ describe('cook chart', () => {
     expect(api.chartCalls()).toBe(1);
   });
 
+  it('draws the Smoker Target history as a step line after the Smoker line in the legend', async () => {
+    const cook: Cook = {
+      ...COMPLETED,
+      smokerTarget: 275,
+      smokerTargets: [
+        { temperature: 225, setAt: '2026-11-20T14:00:00.000Z' },
+        { temperature: 275, setAt: '2026-11-20T14:40:00.000Z' },
+      ],
+    };
+    fakeServer({ cook, chart: () => jsonResponse(200, CHART) });
+    renderPages('/cooks/cook-1');
+
+    await waitFor(() =>
+      expect(chartSection().querySelector('.chart-line-smoker-target path')).not.toBeNull()
+    );
+    const step = chartSection().querySelector(
+      '.chart-line-smoker-target path.recharts-line-curve'
+    ) as SVGPathElement;
+    // stepAfter: from the first row a horizontal segment, then a vertical one at the second.
+    expect(step.getAttribute('d')).toMatch(/^M([^,]+),([^L]+)L[^,]+,\2L\S+$/);
+    expect(step.getAttribute('stroke-dasharray')).toBe('6 4');
+    const legend = chartSection().querySelector('.recharts-legend-wrapper');
+    expect(legend?.textContent).toBe('SmokerSmoker targetFood 1');
+  });
+
+  it('draws no Smoker Target line for a cook without one', async () => {
+    fakeServer({
+      cook: { ...COMPLETED, smokerTargets: [] },
+      chart: () => jsonResponse(200, CHART),
+    });
+    renderPages('/cooks/cook-1');
+    await waitFor(() => expect(avgLines()).toHaveLength(2));
+    expect(chartSection().querySelector('.chart-line-smoker-target')).toBeNull();
+  });
+
   it('shows "Chart not available" on 404', async () => {
     fakeServer({
       cook: COMPLETED,
