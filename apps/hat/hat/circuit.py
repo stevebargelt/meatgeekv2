@@ -22,7 +22,7 @@ MOSI, MISO, SCLK, CE0, CE1 = "SPI0_MOSI", "SPI0_MISO", "SPI0_SCLK", "SPI0_CE0", 
 EINK_DC, EINK_RST, EINK_BUSY = "EINK_DC", "EINK_RST", "EINK_BUSY"
 PI_SDA, PI_SCL = "I2C1_SDA", "I2C1_SCL"  # the Pi side of the level shifters
 DISP_SDA, DISP_SCL, DISP_VCC = "DISP_SDA", "DISP_SCL", "DISP_VCC"  # the display side
-BUTTON, LED, LED_A = "BUTTON", "STATUS_LED", "STATUS_LED_A"
+BUTTON, BUTTON_SW, LED, LED_A = "BUTTON", "BUTTON_SW", "STATUS_LED", "STATUS_LED_A"
 ID_SD, ID_SC, EE_WP = "ID_SD", "ID_SC", "EEPROM_WP"
 SPARE = {5: "ADC_CH5", 6: "ADC_CH6", 7: "ADC_CH7"}
 
@@ -207,11 +207,14 @@ PARTS = [
     Part("J9", HDR8, "E-INK", FP_HDR.format(8), (40.64, 228.6),
          {"1": V3V3, "2": GND, "3": MOSI, "4": SCLK, "5": CE1, "6": EINK_DC, "7": EINK_RST, "8": EINK_BUSY},
          lcsc("C32713274", "Extended", "HX PZ2.54-1x8P ZZ")),
-    # Button: right-angle (side-push) through-hole tactile switch from GPIO5 to ground. The Pi's
-    # internal pull-up; none here. Its pegs are plated pads with no net, so no copper sits near a
-    # bare hole (JLCPCB's 0.2 mm rule). Soldered by hand.
+    # Button: right-angle (side-push) through-hole tactile switch from GPIO5 to ground, through a 1k
+    # series resistor so a press cannot short the pin if software ever drives it high (#457). The
+    # Pi's internal pull-up; none here.
+    Part("R17", R, "1k", FP_R0603, (101.6, 205.74), {"1": BUTTON, "2": BUTTON_SW}, R1K),
+    # The switch's pegs are plated pads with no net, so no copper sits near a bare hole (JLCPCB's
+    # 0.2 mm rule). Soldered by hand.
     Part("SW1", SWITCH, "BUTTON", "Button_Switch_THT:SW_Tactile_SPST_Angled_PTS645Vx31-2LFS",
-         (101.6, 215.9), {"1": BUTTON, "2": GND}, hand("PTS645VL31-2 LFS", "C&K"), in_bom=False),
+         (101.6, 215.9), {"1": BUTTON_SW, "2": GND}, hand("PTS645VL31-2 LFS", "C&K"), in_bom=False),
     # Status LED: active high on GPIO6, through a series resistor, cathode to ground.
     Part("R13", R, "470R", FP_R0603, (101.6, 236.22), {"1": LED, "2": LED_A},
          lcsc("C23179", "Basic", "0603WAF4700T5E")),

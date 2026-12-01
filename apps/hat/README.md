@@ -55,7 +55,8 @@ change to `hat/circuit.py`. To run only the tests against an existing netlist:
 `layout.py` wrote the starting board, `kicad/meatgeek-hat.kicad_pcb`, from the exported netlist with
 KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it)):
 
-- Outline 65 × 56.5 mm; board origin for fab files at its bottom-left corner.
+- Outline 65 × 56.5 mm with 3 mm corners (the Raspberry Pi HAT mechanical drawing); board origin for
+  fab files at its bottom-left corner.
 - H1–H4: M2.5 holes on the Pi 4's 58 × 49 mm pattern, board-only parts: at x 3.5 and 61.5 mm (3.5 mm in
   from each short edge) and y 3.5 and 52.5 mm (3.5 mm from the header edge, 4.0 mm from the jack edge).
 - J1, the 2×20 socket, on the underside, pin 1 at (8.37, 4.77) from the top-left corner: it mates with the
@@ -69,33 +70,39 @@ KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it
   rest. Not the right-hand edge either: it faces the Pi's USB and Ethernet ports, which stand at the
   HAT's height.
   SW1's plunger faces the edge, its tip 0.85 mm back from it, so it is recessed.
-- A rule area over the Pi 4's SoC (17–35 mm across, 23–41 mm down: no parts, tracks, vias or copper) with
-  four 1.5 × 12 mm vent slots. The SoC position is an estimate from the Pi 4 board, so the area is
-  larger than the SoC's 15 mm lid.
+- A rule area over the Pi 4's SoC (no parts, tracks, vias or copper) with four 1.5 × 13 mm vent slots,
+  both centred on the SoC's 15 mm lid, which spans 21.75–36.75 mm across and 16–31 mm down (the
+  [Pi 4 mechanical drawing](https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.pdf)
+  and its DXF). The area is the lid and 1.5 mm round it; the slots span 22.5–36 mm by 17–30 mm.
 - JLCPCB 2-layer 1.6 mm rules in the project: 0.127 mm track and clearance, 0.5 mm via with 0.13 mm ring,
   0.3 mm holes, 0.3 mm copper to edge. Net classes: **Power** (`GND`, `+3V3`, `+5V`, `DISP_VCC`; 0.5 mm
   tracks) and **Analog** (`+3V3A`, each Port's `*_NODE` and `*_ADC`, `ADC_CH5`–`ADC_CH7`; 0.3 mm tracks,
-  0.3 mm clearance). Everything else is **Default** (0.25 mm).
+  0.3 mm clearance), and **Clock** (`SPI0_SCLK`; 0.3 mm clearance from every other net, as the analog
+  nets keep). Everything else is **Default** (0.25 mm).
 - `place.py` places every other part (#388), all surface-mount parts on the top side:
   - Each **Port**'s TVS diode, divider, series resistor and filter cap in a 2 × 2 block just behind its
     jack, above the jack's label and below U1. The block's own references are not printed, so the label
     (SMOKER, FOOD 1–4) overlaps no text or pad. FOOD 1 and FOOD 2's jacks sit right behind the vent, so
     their blocks sit beside it: FOOD 1's left of it next to SMOKER's, FOOD 2's right of it.
   - U1 right of the vent, turned so CH0–CH7 face the Port blocks and the SPI pins face J1; C3 and C4 on
-    its VDD and VREF pins, FB1, C1 and C2 (the `+3V3A` filter) beside it.
+    its VDD and VREF pins, FB1, C1 and C2 (the `+3V3A` filter) between it and the vent. Rule areas keep
+    every track out from under U1's body (MCP3008 datasheet §6.4): none between its pad rows on `F.Cu`,
+    none in its courtyard on `B.Cu`.
   - The display parts by J1's I2C pins in the top-left corner: Q1, Q2, R11, R12. JP1 (the display's
     supply) on the left edge just below J1's 5V pins (2, 4), its pin 1 (`+5V`) nearest them. J8 (I2C) on
-    the left edge below the LED. J9 (e-ink) and J7 (spare ADC) on the right-hand edge.
+    the left edge below the LED. J9 (e-ink) and J7 (spare ADC) on the right-hand edge, J9's pin 1 at
+    y 15 so its body keeps more than 1.5 mm from the Pi's PoE header J14 (x 59–64, y 7.14–12.14).
   - Silkscreen legends name every header pin: J8 **GND VCC SDA SCL**, J9 **VCC GND DIN CLK CS DC RST
     BUSY**, J7 **CH5 CH6 CH7 3V3 GND**, and JP1's ends **5V** (pin 1) and **3V3** (pin 3). Every legend
     and reference sits on the board, and KiCad's silkscreen checks report none of them.
-  - R13 beside D6; the DNP EEPROM parts (U2, R14–R16, C10) by J1's ID pins (27, 28).
+  - R13 beside D6, R17 (the button's 1 kΩ series resistor) beside SW1; the DNP EEPROM parts (U2, R14–R16, C10) by J1's ID pins (27, 28).
   - A rule area around each M2.5 hole: no tracks, vias or pour within 3 mm of the hole's edge. J1's end
     pins (1, 2 by H1; 39, 40 by H2) sit inside that ring, where the Pi puts them, so the ring stops short of
     them.
 - Freerouting routes every net. `route.py` then adds GND stitching vias (a row along each edge and a
   grid across the board every 6 mm, no two closer than 5 mm, wherever one clears other copper, the
-  assembled parts and the rule areas), pours GND over the whole board on both `F.Cu` and `B.Cu`, and joins any copper still left
+  assembled parts and the rule areas), pours GND over the whole board on both `F.Cu` and `B.Cu` (thermal reliefs on through-hole pads, so
+  a normal iron solders them; surface-mount pads joined solid), and joins any copper still left
   apart (a connection Freerouting left, or GND cut off between J1's pins) with tracks it finds on a
   0.1 mm grid. The design rule check reports 0 errors and 0 unconnected items.
 
@@ -132,7 +139,9 @@ apps/hat/fab.sh
 ```
 
 It runs the design rule check (with schematic parity) and stops on any error, an unrouted connection
-included. Then it writes `build/fab/`: `meatgeek-hat-gerbers.zip` (Gerbers for both copper, mask, paste
+included, then runs schematic parity again at every severity and stops on any item at all: the
+schematic's global labels name each net as the board does, `place.py` gives every pad its net and
+every footprint the symbol's BOM flag, so the board matches the schematic exactly (#457). Then it writes `build/fab/`: `meatgeek-hat-gerbers.zip` (Gerbers for both copper, mask, paste
 and silkscreen layers and the outline, the Excellon drill file and its map), `meatgeek-hat-cpl.csv`
 (`Designator,Mid X,Mid Y,Layer,Rotation`, millimetres from the board's bottom-left corner) and
 `meatgeek-hat-bom.csv`. JLCPCB assembles surface-mount parts on the top side only (#383), so both list
@@ -179,7 +188,7 @@ Pin map, as built (Pi 4 header, J1). The netlist test asserts every row.
 | e-ink BUSY | 24 | 18 | J9 pin 8 |
 | I2C1 SDA | 2 | 3 | Q1 source; Q1 drain to display SDA (J8 pin 3) |
 | I2C1 SCL | 3 | 5 | Q2 source; Q2 drain to display SCL (J8 pin 4) |
-| Button | 5 | 29 | SW1 to GND; the Pi's internal pull-up, active low |
+| Button | 5 | 29 | R17 (1 kΩ) to SW1 to GND; the Pi's internal pull-up, active low |
 | Status LED | 6 | 31 | R13 470Ω, D6 anode; D6 cathode to GND; active high |
 | ID_SD / ID_SC | 0 / 1 | 27 / 28 | U2 SDA / SCL (not populated) |
 | 3.3V | | 1, 17 | FB1 to the analog rail; BSS138 gates; jumper JP1 pin 3; e-ink VCC; EEPROM |
@@ -212,8 +221,9 @@ Every other header pin (7, 8, 10, 12, 13, 15, 16, 32, 33, 35–38, 40) is no-con
   10kΩ to the selected VCC. A 5V backpack never puts 5V on the Pi's pins.
 - E-ink header J9 (1x8), Waveshare's order: 1 VCC (the Pi's 3.3V), 2 GND, 3 DIN, 4 CLK, 5 CS (CE1),
   6 DC, 7 RST, 8 BUSY.
-- Button SW1: a side-push (right-angle) through-hole tactile switch from GPIO5 to ground. The layout
-  sets it back from the board edge so it is recessed.
+- Button SW1: a side-push (right-angle) through-hole tactile switch from GPIO5 to ground, through R17
+  (1 kΩ, C21190), so a press cannot short the pin if software ever drives it high. The layout sets it
+  back from the board edge so it is recessed.
 - Status LED D6 (red, 0603): GPIO6 → R13 470Ω → anode; cathode to ground. About 3mA at 3.3V.
 - HAT ID EEPROM U2 (24C32, SOIC-8), address 0x50 (A0–A2 to ground), VCC on the Pi's 3.3V with C10
   100nF. R14 and R15 (3.9kΩ) pull ID_SD and ID_SC up; R16 (10kΩ) pulls WP up, so the EEPROM is
@@ -225,7 +235,7 @@ Every other header pin (7, 8, 10, 12, 13, 15, 16, 32, 33, 35–38, 40) is no-con
 Every part JLCPCB supplies has an LCSC number and its JLCPCB class in the schematic's `LCSC` and
 `JLC Class` fields, the not-populated EEPROM parts included, so a later revision can just populate them. The numbers were
 checked against JLCPCB's parts search on 2026-11-30. Basic parts: C1 (C15850), C2–C10 (C14663), FB1
-(C1002), R2, R4, R6, R8, R10 (C21190), R11, R12, R16 (C25804), R13 (C23179), R14, R15 (C23018) and
+(C1002), R2, R4, R6, R8, R10, R17 (C21190), R11, R12, R16 (C25804), R13 (C23179), R14, R15 (C23018) and
 D6 (C2286). Extended parts, and why:
 
 | Ref | Part | LCSC | Why Extended |

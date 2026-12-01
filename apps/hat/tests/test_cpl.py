@@ -98,7 +98,7 @@ class CplTest(unittest.TestCase):
 
     def test_jlcpcb_footprint_at_the_cpl_rotation_matches_every_pad(self):
         parts = assembled_parts()
-        self.assertEqual(len(parts), 32, "the board's assembled parts changed; check the CPL")
+        self.assertEqual(len(parts), 33, "the board's assembled parts changed; check the CPL")
         for ref, package, lcsc, rot, pads in parts:
             with self.subTest(ref=ref, package=package, lcsc=lcsc):
                 self.assertIn(lcsc, EASYEDA, f"no JLCPCB footprint recorded for {lcsc}")

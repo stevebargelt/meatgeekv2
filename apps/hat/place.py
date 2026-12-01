@@ -5,9 +5,14 @@ Run it with KiCad's Python (it needs `pcbnew`), from any directory; route.sh run
   macOS:  /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3 place.py
   Ubuntu: python3 place.py
 
-It moves only the parts in PLACEMENT; the outline, H1-H4, J1, the jacks, SW1, D6 and the vent stay where
-layout.py put them. It removes every track, via and GND zone, so route.sh can route the board afresh,
-and adds a rule area around each M2.5 hole: no tracks, vias or copper pour within 3 mm of its edge.
+It first brings the board up to the schematic (build/meatgeek-hat.net, which check.sh exports): it adds
+any part the board lacks, gives every pad its schematic net (an unconnected pin's own net included)
+and its footprint the symbol's BOM flag, so schematic parity finds nothing. It redraws the outline
+(3 mm corners), the vent slots and the vent's keep-out from layout.py's numbers, and writes the net
+classes into the project. It moves only the parts in PLACEMENT; H1-H4, J1, the jacks, SW1 and D6 stay
+where layout.py put them. It removes every track, via and GND zone, so route.sh can route the board
+afresh, and adds a rule area around each M2.5 hole: no tracks, vias or copper pour within 3 mm of its
+edge. It adds rule areas that keep tracks out from under U1 (#457), and lays +5V's tracks itself.
 It also prints the legends that name each header's pins and JP1's two positions on the silkscreen.
 Coordinates are board millimetres from the outline's top-left corner, y down, as in layout.py.
 
@@ -26,6 +31,9 @@ from pathlib import Path
 import pcbnew
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import layout  # noqa: E402
+
 BOARD = HERE / "kicad" / "meatgeek-hat.kicad_pcb"
 OX, OY = 100.0, 60.0  # layout.py's board origin on the sheet
 HOLES = [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)]
@@ -48,13 +56,16 @@ PORT_BLOCKS = {  # jack: (divider, series, cap, TVS, left column x)
 }
 COLUMN = 1.8
 
+J9_PIN1_Y, J7_PIN1_Y = 15.0, 36.5  # J7's courtyard starts 0.1 mm below J9's
+
 # ref: (x, y, rotation in degrees) of the footprint's origin. A pin header's origin is pin 1; at 0
 # degrees its pins run down, at 90 to the right. Every other footprint's origin is its centre.
 PLACEMENT = {
     # U1 turned so CH0-CH7 (pins 1-8) face the Ports, left to right, and the SPI pins face J1
     "U1": (46.0, 25.5, 90),
     "C3": (41.8, 19.6, 90), "C4": (43.6, 19.6, 90),  # VDD and VREF decoupling, by pins 16 and 15
-    "FB1": (37.6, 21.0, 90), "C1": (37.6, 25.2, 90), "C2": (37.6, 29.2, 90),  # the +3V3A filter
+    # the +3V3A filter, between the vent's keep-out (x 38.25) and U1's courtyard (x 40.75)
+    "FB1": (39.5, 21.0, 90), "C1": (39.5, 25.2, 90), "C2": (39.5, 29.2, 90),
     # display: level shifters and pull-ups by J1's SDA/SCL (pins 3, 5); the supply jumper on the left
     # edge just below J1's 5V pins (2, 4), pin 1 (+5V) nearest them, its pins running left; the I2C
     # header on the same edge below the LED
@@ -63,9 +74,12 @@ PLACEMENT = {
     "Q1": (13.5, 9.8, 0), "Q2": (17.5, 9.8, 0),
     "R11": (13.5, 13.6, 0), "R12": (17.5, 13.6, 0),
     "R13": (5.0, 28.0, 90),  # beside D6
-    # headers on the right-hand edge: e-ink by J1's SPI end, the spare ADC channels by U1
-    "J9": (62.5, 10.0, 0),
-    "J7": (62.5, 32.0, 0),
+    "R17": (10.0, 20.0, 90),  # the button's series resistor, beside SW1 (#457)
+    # headers on the right-hand edge: e-ink by J1's SPI end, the spare ADC channels by U1. The Pi's PoE
+    # header J14 stands under the HAT at x 59-64, y 7.14-12.14 (Pi 4 DXF); J9's body (1.27 mm above
+    # pin 1) starts 1.59 mm below it, its courtyard 1.05 mm (#457).
+    "J9": (62.5, J9_PIN1_Y, 0),
+    "J7": (62.5, J7_PIN1_Y, 0),
     # DNP HAT ID EEPROM, by J1's ID_SD and ID_SC (pins 27, 28)
     "U2": (51.0, 11.5, 0), "C10": (51.0, 15.8, 0),
     "R14": (43.6, 10.5, 90), "R15": (45.4, 10.5, 90), "R16": (44.5, 14.0, 0),
@@ -79,7 +93,7 @@ for _jack, (_div, _ser, _cap, _tvs, _x) in PORT_BLOCKS.items():
 # too close for a readable reference, and the jack's label names the block.
 HIDDEN_REFERENCES = {r for _div, _ser, _cap, _tvs, _x in PORT_BLOCKS.values() for r in (_div, _ser, _cap, _tvs)}
 # ref: (x, y) of the printed reference, where the footprint's default runs off the board or onto a label
-REFERENCE_AT = {"JP1": (5.66, 7.3), "J8": (2.0, 43.6), "J7": (62.5, 44.4)}
+REFERENCE_AT = {"JP1": (5.66, 7.3), "J8": (2.0, 43.6), "J7": (62.5, J7_PIN1_Y + 4 * 2.54 + 2.2)}
 
 # Silkscreen legends that name the header pins and the jumper's positions: (text, x, y, justify).
 # justify: -1 left (the text starts at x), 0 centred, 1 right (it ends at x).
@@ -91,8 +105,8 @@ PITCH = 2.54
 LEGENDS = (
     [("5V", 8.2, 7.3, 0), ("3V3", 3.12, 7.3, 0)]  # JP1's pin 1 (+5V) and pin 3 (+3V3)
     + [(t, 3.7, 33.5 + i * PITCH, -1) for i, t in enumerate(J8_PINS)]
-    + [(t, 60.7, 10.0 + i * PITCH, 1) for i, t in enumerate(J9_PINS)]
-    + [(t, 60.7, 32.0 + i * PITCH, 1) for i, t in enumerate(J7_PINS)]
+    + [(t, 60.7, J9_PIN1_Y + i * PITCH, 1) for i, t in enumerate(J9_PINS)]
+    + [(t, 60.7, J7_PIN1_Y + i * PITCH, 1) for i, t in enumerate(J7_PINS)]
 )
 # layout.py's own silkscreen text; place.py replaces every other board text on F.SilkS
 LAYOUT_TEXTS = {"LED", "BTN", "SMOKER", "FOOD 1", "FOOD 2", "FOOD 3", "FOOD 4"}
@@ -112,6 +126,78 @@ def add_legend(board, text, x, y, justify):
                        1: pcbnew.GR_TEXT_H_ALIGN_RIGHT}[justify])
     t.SetPosition(mm(x, y))
     board.Add(t)
+
+
+# U1's courtyard, as placed at (46.0, 25.5) turned 90: x 40.75-51.25, y 21.75-29.25. No track runs
+# under its body (MCP3008 datasheet 6.4): on F.Cu none between its pad rows (the pads' inner ends sit
+# 1.5 mm either side of its centre line), on B.Cu none in its courtyard (#457).
+U1_PREFIX = "U1"
+U1_BODY = {pcbnew.F_Cu: (40.75, 24.3, 51.25, 26.7), pcbnew.B_Cu: (40.75, 21.75, 51.25, 29.25)}
+
+# +5V, laid here at the Power class's 0.5 mm, since Freerouting left it to route.py's 0.2 mm joins
+# (#457): J1 pin 2 to pin 4 along the edge row, then from pin 4 between pins 1 and 3 to JP1 pin 1.
+# Between those pins (1.7 mm pads at a 2.54 mm pitch) 0.84 mm is left: a 0.4 mm neck keeps 0.2 mm
+# from each.
+V5_TRACKS = [  # (start, end, width), on B.Cu
+    ((8.37, 2.23), (10.91, 2.23), 0.5),
+    ((10.91, 2.23), (9.64, 3.5), 0.5),
+    ((9.64, 3.5), (9.64, 6.04), 0.4),
+    ((9.64, 6.04), (8.2, 9.8), 0.5),
+]
+
+
+def add_track(board, net, start, end, width, layer=pcbnew.B_Cu):
+    t = pcbnew.PCB_TRACK(board)
+    t.SetStart(mm(*start))
+    t.SetEnd(mm(*end))
+    t.SetWidth(pcbnew.FromMM(width))
+    t.SetLayer(layer)
+    t.SetNet(net)
+    t.SetLocked(True)  # Freerouting keeps it
+    board.Add(t)
+
+
+def add_rule_area(board, name, layer, box):
+    x0, y0, x1, y1 = box
+    z = pcbnew.ZONE(board)
+    z.SetIsRuleArea(True)
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowVias(True)
+    z.SetDoNotAllowZoneFills(False)
+    z.SetDoNotAllowPads(False)
+    z.SetDoNotAllowFootprints(False)
+    z.SetLayer(layer)
+    z.SetZoneName(name)
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        z.AppendCorner(mm(x, y), -1)
+    board.Add(z)
+
+
+def sync_with_schematic(board):
+    """Adds the parts the board lacks and gives every pad its schematic net and every footprint the
+    symbol's BOM flag."""
+    parts, pins = layout.read_netlist()
+    fps = {fp.GetReference(): fp for fp in board.GetFootprints()}
+    libs = None
+    for part in parts:
+        fp = fps.get(part["ref"])
+        if fp is None:
+            libs = libs or layout.footprint_dirs()
+            fp = layout.new_footprint(libs, part)
+            fp.SetPosition(mm(80.0, 0.0))  # beside the board until PLACEMENT moves it
+            board.Add(fp)
+            fps[part["ref"]] = fp
+        fp.SetExcludedFromBOM(part["hand_soldered"])
+        for pad in fp.Pads():
+            name = pins.get((part["ref"], pad.GetNumber()))
+            if not name:
+                continue
+            net = board.FindNet(name)
+            if net is None:
+                net = pcbnew.NETINFO_ITEM(board, name)
+                board.Add(net)
+            pad.SetNet(net)
+    return fps
 
 
 def add_standoff_keepout(board, i, x, y):
@@ -139,7 +225,7 @@ def add_standoff_keepout(board, i, x, y):
 
 def main():
     board = pcbnew.LoadBoard(str(BOARD))
-    fps = {fp.GetReference(): fp for fp in board.GetFootprints()}
+    fps = sync_with_schematic(board)
     missing = sorted(set(PLACEMENT) - set(fps))
     if missing:
         sys.exit(f"not on the board: {', '.join(missing)}")
@@ -162,15 +248,26 @@ def main():
     stale = list(board.GetTracks())
     stale += [z for z in board.Zones()
               if z.GetNetname() == "GND" or z.GetZoneName().startswith(KEEPOUT_PREFIX)]
+    stale += [z for z in board.Zones() if z.GetZoneName() == layout.VENT_KEEPOUT
+              or z.GetZoneName().startswith(U1_PREFIX)]
     stale += [d for d in board.GetDrawings() if isinstance(d, pcbnew.PCB_TEXT)
               and d.GetLayer() == pcbnew.F_SilkS and d.GetText() not in LAYOUT_TEXTS]
+    stale += [d for d in board.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]
     for item in stale:
         board.Remove(item)
+    layout.add_outline(board)
+    layout.add_keepout(board)
+    for layer, box in U1_BODY.items():
+        add_rule_area(board, f"{U1_PREFIX} body: no tracks on {board.GetLayerName(layer)}", layer, box)
+    v5 = board.FindNet("+5V")
+    for start, end, width in V5_TRACKS:
+        add_track(board, v5, start, end, width)
     for legend in LEGENDS:
         add_legend(board, *legend)
     for i, (x, y) in enumerate(HOLES):
         add_standoff_keepout(board, i, x, y)
     pcbnew.SaveBoard(str(BOARD), board)
+    layout.write_project()
     print(f"placed {len(PLACEMENT)} parts in {BOARD.relative_to(HERE)}")
 
 
