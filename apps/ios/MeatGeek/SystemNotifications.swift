@@ -163,6 +163,7 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
             action: response.actionIdentifier,
             userInfo: response.notification.request.content.userInfo
         )
+        // iOS calls its handler once; the hop only moves it to the main thread.
         nonisolated(unsafe) let completionHandler = completionHandler
         NotificationDelivery.onMain({
             switch chosen {
