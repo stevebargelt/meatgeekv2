@@ -52,6 +52,7 @@ class Jack:
 class HatBoard:
     width: float
     height: float
+    thickness: float  # the board file's (general (thickness ...))
     holes: dict[str, tuple[float, float]]
     jacks: dict[str, Jack]
     parts: dict[str, Footprint]
@@ -155,6 +156,7 @@ def read_board(path: Path = BOARD_FILE) -> HatBoard:
     return HatBoard(
         width=r.size[0],
         height=r.size[1],
+        thickness=float(value(child(r.tree, "general"), "thickness")),
         holes=holes,
         jacks={ref: r.jack(ref) for ref in JACKS},
         parts={ref: r.footprint(ref) for ref in PARTS},

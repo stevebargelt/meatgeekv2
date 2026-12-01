@@ -36,7 +36,8 @@ print orientation:
 ### Download them from CI
 
 The `Case` workflow (`.github/workflows/case.yml`) runs `check.sh` and `build.sh` on every pull request
-and push to `main` that touches `apps/case`, the HAT's board file or the workflow. It isn't a required
+and push to `main` that touches `apps/case`, the HAT's board file, the HAT's s-expression reader
+(`apps/hat/hat/sexpr.py`, which `case/board.py` imports) or the workflow. It isn't a required
 check. To download the files:
 
 1. Open the pull request's **Checks** tab, or the run under **Actions → Case**.
@@ -84,7 +85,7 @@ Write down any jack or port that misses, by how much and which way, and correct 
 | Path | What it is |
 |---|---|
 | `case/board.py` | Reads the HAT's board file with the HAT's own s-expression reader (`apps/hat/hat/sexpr.py`; no KiCad needed): the outline, H1–H4, J2–J6, SW1, J8, J9 and D6, in the HAT board frame |
-| `case/parts.py` | Every number the board file doesn't hold, each with its datasheet source: the jack nose, the button plunger, the Pi 4's ports and the stack heights. Numbers no official source gives are named `*_ESTIMATE` |
+| `case/parts.py` | Every number the board file doesn't hold, each with its source (a datasheet, a standard, or #534 where it names none): the jack nose, the button plunger, the Pi 4's ports and the stack heights. Numbers no official source gives are named `*_ESTIMATE` |
 | `case/design.py` | The case's own defaults: 2.4 mm walls, 0.3 mm clearance, 0.6 mm lettering, 45° overhangs, the print bed |
 | `case/backwall.py` | The back-wall test piece, built in its assembled position |
 | `case/build.py` | Lays each part on the bed and writes its STL and 3MF |
@@ -107,6 +108,12 @@ Every part is modelled in the HAT board frame, so the board file's numbers need 
 
 The Pi 4 and the HAT share x and y. The HAT is 0.5 mm longer at the jack edge, and the Pi 4 carries
 on 20 mm past the HAT's right edge (x 65 to 85).
+
+This frame is left-handed (seen from above, y runs down the screen as KiCad draws it), and CadQuery's
+is right-handed, so a model in the board frame is the real part's mirror image. `case/build.py`
+mirrors each part in y as it lays it on the bed, so the print files are the real parts;
+`tests/test_back_wall.py` checks the print's handedness. Read the model itself, in the board frame,
+with that in mind: its USB-C opening sits at the other end from the real one.
 
 ## Estimates to check on the first print
 

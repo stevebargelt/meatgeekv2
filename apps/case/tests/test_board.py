@@ -49,6 +49,8 @@ class BoardFrameTest(unittest.TestCase):
         self.assertGreater(parts["J9"].x, 55.0, "J9 on the right edge")
 
     def test_the_stack_puts_the_jack_axis_at_the_split_height(self):
+        # The HAT's thickness in case.parts is the board file's own.
+        self.assertAlmostEqual(self.board.thickness, p.HAT_THICKNESS, delta=TOL)
         self.assertAlmostEqual(p.HAT_TOP_Z, 12.6, delta=TOL)
         self.assertAlmostEqual(p.JACK_AXIS_Z, 19.6, delta=TOL)
 

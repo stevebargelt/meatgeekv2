@@ -57,10 +57,13 @@ PI_AUDIO_AXIS_ABOVE_PI_ESTIMATE = 3.0
 USB_C_OVERMOULD = (12.35, 6.50)  # width (x), height (z)
 
 # --- The stack: Pi 4, 11 mm standoffs, HAT ------------------------------------------------------
+# Raspberry Pi HAT mechanical drawing, https://github.com/raspberrypi/hats/blob/master/hat-board-mechanical.pdf:
+# the 11 mm stack between the Pi and the HAT (apps/hat/README.md's standoffs).
 STANDOFF_HEIGHT = 11.0
-HAT_THICKNESS = 1.6
+HAT_THICKNESS = 1.6  # the HAT's board file, (general (thickness 1.6)); tests/test_board.py checks they agree
 HAT_UNDERSIDE_Z = STANDOFF_HEIGHT  # 11.0
 HAT_TOP_Z = HAT_UNDERSIDE_Z + HAT_THICKNESS  # 12.6
+# Pin height above the HAT's top: #534's stack numbers, which name no datasheet for it. Used by no part yet.
 HEADER_PINS_ABOVE_HAT = 8.34
 JACK_AXIS_Z = HAT_TOP_Z + JACK_AXIS_ABOVE_HAT  # 19.6: the base/lid split
 PI_UNDERSIDE_Z = -PI_PCB_THICKNESS_ESTIMATE  # -1.5

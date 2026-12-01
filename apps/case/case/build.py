@@ -23,10 +23,13 @@ PARTS: dict[str, Callable[[], cq.Workplane]] = {
 def on_the_bed(part: cq.Workplane) -> cq.Workplane:
     """The part as it prints: its flat face on z = 0, its footprint at the origin's corner.
 
-    Every part so far prints in its assembled orientation, floor down.
+    Parts are modelled in the HAT board frame, which is left-handed (seen from above, x runs right and
+    y runs down toward the jack edge, with z up), so the real part is the model mirrored in y. Every part
+    so far prints in its assembled orientation, floor down.
     """
-    bb = part.val().BoundingBox()
-    return part.translate((-bb.xmin, -bb.ymin, -bb.zmin))
+    real = part.mirror("XZ")
+    bb = real.val().BoundingBox()
+    return real.translate((-bb.xmin, -bb.ymin, -bb.zmin))
 
 
 def export(name: str, part: cq.Workplane, out: Path) -> list[Path]:

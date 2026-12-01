@@ -65,7 +65,7 @@ def jack_hole_radius() -> float:
     return p.JACK_NOSE_DIAMETER / 2 + d.CLEARANCE
 
 
-def usb_c_opening(w: BackWall):
+def usb_c_opening():
     """(x0, z0, x1, z1) of the USB-C opening: a plug's overmould, centred on the Pi 4's receptacle."""
     cx = sum(p.PI_USB_C_X) / 2
     cz = p.PI_USB_C_HEIGHT / 2
@@ -121,7 +121,7 @@ def back_wall_test_piece(board: HatBoard | None = None) -> cq.Workplane:
     for jack in board.jacks.values():
         piece = piece.cut(_y_cylinder(jack.axis_x, w.split_z, jack_hole_radius(), w.inner_y - 1, w.outer_y + 1))
 
-    x0, z0, x1, z1 = usb_c_opening(w)
+    x0, z0, x1, z1 = usb_c_opening()
     piece = piece.cut(_box(x0, w.inner_y - 1, z0, x1, w.outer_y + 1, z1))
 
     for _name, x0, z0, x1, z1, reach_y in covered_ports():

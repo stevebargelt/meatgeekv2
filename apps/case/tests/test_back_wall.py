@@ -138,7 +138,8 @@ class BackWallTest(unittest.TestCase):
             x, y = self.board.holes[ref]
             with self.subTest(hole=ref):
                 self.assertClear(z_cylinder(x, y, r - EPS, bb.zmin - 1, bb.zmax + 1), "the hole is blocked")
-                self.assertHits(z_cylinder(x, y, r + 0.3, bb.zmin, p.PI_UNDERSIDE_Z), "the hole is oversized")
+                self.assertHits(z_cylinder(x, y, r + 0.2, bb.zmin, p.PI_UNDERSIDE_Z),
+                                "the hole is more than 0.2 mm oversized")
                 # The countersink opens on the underside: a screw head fits flush.
                 head = cq.Solid.makeCone(p.M25_HEAD_DIAMETER / 2 - EPS, 0, p.M25_HEAD_DIAMETER / 2 - EPS,
                                          cq.Vector(x, y, bb.zmin))
@@ -162,6 +163,23 @@ class BackWallTest(unittest.TestCase):
 
 
 class PrintTest(unittest.TestCase):
+    def test_the_print_is_the_real_stack_not_its_mirror_image(self):
+        # The HAT board frame, seen from above as KiCad draws it, has x to the right and y down the
+        # screen toward the jack edge, with z up out of the screen: a left-handed frame. A slicer's
+        # frame is right-handed, so the printed part must be the board-frame model mirrored, or the
+        # USB-C opening and the pockets land at the wrong end of the wall.
+        # Four marker cubes of different sizes: the origin, +x, +y (toward the jack edge) and +z.
+        markers = [((0, 0, 0), 1.0), ((20, 0, 0), 2.0), ((0, 20, 0), 3.0), ((0, 0, 20), 4.0)]
+        solids = [cq.Solid.makeBox(s, s, s, cq.Vector(x - s / 2, y - s / 2, z - s / 2)) for (x, y, z), s in markers]
+        placed = on_the_bed(cq.Workplane().add(cq.Compound.makeCompound(solids))).val().Solids()
+        by_size = sorted(placed, key=lambda s: s.Volume())
+        o, x, y, z = (s.Center() for s in by_size)
+        handedness = (x - o).cross(y - o).dot(z - o)
+        self.assertLess(handedness, 0, "the print is the mirror image of the board")
+        # Mirrored, not squashed: the distances between the markers are kept.
+        self.assertAlmostEqual((y - o).Length, 20.0, delta=1e-6)
+
+
     def test_every_part_fits_the_bed_flat_face_down_and_its_stl_is_watertight(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name, build in PARTS.items():

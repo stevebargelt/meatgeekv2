@@ -11,7 +11,10 @@ command -v uv >/dev/null 2>&1 || {
   exit 2
 }
 have=""
-[ -x .venv/bin/python ] && have=$(.venv/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+# A .venv whose Python no longer runs (its uv-managed interpreter was removed) is rebuilt, not fatal.
+if [ -x .venv/bin/python ]; then
+  have=$(.venv/bin/python -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null) || have=""
+fi
 if [ "$have" != "$PYTHON_VERSION" ]; then
   rm -rf .venv
   uv venv --quiet --python "$PYTHON_VERSION" .venv
