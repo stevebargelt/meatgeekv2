@@ -77,6 +77,8 @@ CookActivityContentState:
         first reading.
     targetsReached:
       $ref: '#/CookActivityTargetsReached'
+    cutNames:
+      $ref: '#/CookActivityCutNames'
     updatedAt:
       type: string
       description: |
@@ -121,3 +123,30 @@ CookActivityTargetsReached:
     probe4:
       type: string
       description: When Food 4 reached its target.
+
+CookActivityCutNames:
+  type: object
+  description: |
+    The name of the Cut on each Food Port (#380). The activity labels a
+    probe with it, and "Food N" when its Food Port has none here or a
+    blank one. The compact Dynamic Island keeps "F1". Absent with no Cuts.
+    A cook running when this shipped carries none in its last stored
+    content until its next update. An iOS build from before #380 cannot
+    read a content state that has this field: `CookActivityContentState`
+    allows no other properties, so its generated decoder throws, and the
+    phone drops every push for a cook with Cuts (updates, the end and
+    push-to-start) until the app is updated.
+  additionalProperties: false
+  properties:
+    probe1:
+      type: string
+      description: The name of the Cut on Food Port 1.
+    probe2:
+      type: string
+      description: The name of the Cut on Food Port 2.
+    probe3:
+      type: string
+      description: The name of the Cut on Food Port 3.
+    probe4:
+      type: string
+      description: The name of the Cut on Food Port 4.

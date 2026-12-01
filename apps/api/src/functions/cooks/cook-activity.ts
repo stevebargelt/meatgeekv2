@@ -4,7 +4,7 @@ import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client
 import { ApnsTransportError } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { TemperatureUnit } from './target-alerts';
-import { milestoneStateOf, nextPendingTargets, probesReachedOf } from './cook-milestones';
+import { cutNamesOf, milestoneStateOf, nextPendingTargets, probesReachedOf } from './cook-milestones';
 
 /**
  * #250 — the server keeps each running cook's lock-screen activity current
@@ -59,6 +59,8 @@ export interface CookActivityContentState {
   temperatureUnit: TemperatureUnit;
   readingTime?: string;
   targetsReached?: { probe1?: string; probe2?: string; probe3?: string; probe4?: string };
+  /** #380: the name of the Cut on each Food Port, shown in place of "Food N". */
+  cutNames?: { probe1?: string; probe2?: string; probe3?: string; probe4?: string };
   updatedAt?: string;
   ended?: boolean;
   endedAt?: string;
@@ -75,7 +77,8 @@ const TEMPS = ['smokerTemp', 'food1Temp', 'food2Temp', 'food3Temp', 'food4Temp']
  * (#355): `targetTemps.probeN` is the next pending Milestone of the Cut on
  * Food Port N (its reached one when none is pending, since the widget marks a
  * reach only next to a target), `targetsReached.probeN` the `reachedAt` of its reached,
- * unacknowledged Milestone.
+ * unacknowledged Milestone. `cutNames.probeN` is the name of the Cut on Food
+ * Port N (#380).
  */
 export function activityContentState(
   cook: StoredCookDocument,
@@ -114,6 +117,10 @@ export function activityContentState(
   }
   if (Object.keys(reached).length > 0) {
     state.targetsReached = reached;
+  }
+  const names = cutNamesOf(cuts);
+  if (Object.keys(names).length > 0) {
+    state.cutNames = names;
   }
   state.updatedAt = now.toISOString();
   return state;

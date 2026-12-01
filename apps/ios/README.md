@@ -650,19 +650,26 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
   content state (the latest reading's smoker and probes in °F, the cook's
   targets, the device's unit, the reading's time, the probes' reached times
-  (`targetsReached`), the update's send time (`updatedAt`), `ended` and the
-  cook's end (`endedAt`)) are the spec's
+  (`targetsReached`), each Food Port's Cut name (`cutNames`, #380), the
+  update's send time (`updatedAt`), `ended` and the cook's end (`endedAt`))
+  are the spec's
   `CookActivityAttributes` and `CookActivityContentState`
   (`libs/api-specs/spec/components/schemas/live-activity.yaml`), generated
   into `MeatGeekAPI` like every other type. `MeatGeekActivity` makes the
   generated attributes ActivityKit's `ActivityAttributes`, so a push and the
   app carry the same JSON. Dates in them are ISO strings, not `date-time`:
-  ActivityKit decodes a push with a default `JSONDecoder`.
+  ActivityKit decodes a push with a default `JSONDecoder`. The content state
+  allows no other properties, so a build decodes only the fields it was
+  built with: once the server sends a new field (`cutNames`, #380), an older
+  build drops those pushes and its activity stops updating until the app is
+  updated.
 - **What it shows** (`CookActivityPresenter`, MeatGeekKit): the cook's name;
   the elapsed time, ticking from the cook's start; the smoker as reading
   against target (`224° / 225°`, `224°` with no target, `—` with no reading);
   and each probe that has a reading next to its target (`187° → 203°`). A
-  probe with no reading is left out. A reached probe shows the mark and the
+  probe with no reading is left out. A probe is labelled with its Cut's name
+  (`Brisket point`), `Food 1` when its Food Port has none; the compact Dynamic
+  Island keeps `F1`. A reached probe shows the mark and the
   local time it was reached (`204° · 203° ✓ 3:42 PM`) until it re-arms; the
   smoker never shows a mark. Whole degrees in the device's unit, converted
   from °F as the live panel converts.
