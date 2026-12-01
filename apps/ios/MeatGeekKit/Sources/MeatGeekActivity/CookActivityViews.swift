@@ -62,7 +62,8 @@ struct CookActivityReadingsView: View {
     }
 }
 
-/// One channel: its label over its text.
+/// One channel: its label over its text. The label is a Cut's name (#380),
+/// up to 100 characters, so it keeps one line and truncates at the tail.
 struct CookActivityReadingView: View {
     let label: String
     let text: String
@@ -72,6 +73,8 @@ struct CookActivityReadingView: View {
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
             Text(text)
                 .font(.callout.monospacedDigit().weight(.semibold))
                 .lineLimit(1)

@@ -297,6 +297,19 @@ struct CookActivityStatesTests {
         #expect(shown.island == .init(label: "Brisket point", shortLabel: "F1", text: "187° → 203°"))
     }
 
+    @Test("#380: the content state decodes only its own fields, so an older build drops a push with a field added after it")
+    func decodesOnlyKnownFields() throws {
+        let known = Data(#"{"temperatureUnit":"fahrenheit","cutNames":{"probe1":"Brisket point"}}"#.utf8)
+        let state = try JSONDecoder().decode(Components.Schemas.CookActivityContentState.self, from: known)
+        #expect(state.cutNames == .init(probe1: "Brisket point"))
+
+        // What a build from before #380 sees in `cutNames`: a field it was not built with.
+        let added = Data(#"{"temperatureUnit":"fahrenheit","addedLater":{"probe1":"Brisket point"}}"#.utf8)
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(Components.Schemas.CookActivityContentState.self, from: added)
+        }
+    }
+
     @Test("a probe that re-armed (no longer reached) loses the mark; a reached probe with no target shows none")
     func reArmed() {
         #expect(Self.present(Self.state(food1: 185, targets: .init(probe1: 203))).probes.first?.text == "185° → 203°")

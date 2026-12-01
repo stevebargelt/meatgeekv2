@@ -646,7 +646,11 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   into `MeatGeekAPI` like every other type. `MeatGeekActivity` makes the
   generated attributes ActivityKit's `ActivityAttributes`, so a push and the
   app carry the same JSON. Dates in them are ISO strings, not `date-time`:
-  ActivityKit decodes a push with a default `JSONDecoder`.
+  ActivityKit decodes a push with a default `JSONDecoder`. The content state
+  allows no other properties, so a build decodes only the fields it was
+  built with: once the server sends a new field (`cutNames`, #380), an older
+  build drops those pushes and its activity stops updating until the app is
+  updated.
 - **What it shows** (`CookActivityPresenter`, MeatGeekKit): the cook's name;
   the elapsed time, ticking from the cook's start; the smoker as reading
   against target (`224° / 225°`, `224°` with no target, `—` with no reading);
