@@ -11,14 +11,14 @@ import {
   formatRuntime,
   planFromDiff,
   renderComment,
-  reportFromStryker,
+  reportFindings,
 } from '../lib.mjs';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const plan = planFromDiff(readFileSync(path.join(FIXTURES, 'diffs', 'changed.diff'), 'utf8'));
 const report = name =>
   JSON.parse(readFileSync(path.join(FIXTURES, 'reports', `${name}.json`), 'utf8'));
-const run = name => reportFromStryker(plan, { api: report(name) });
+const run = name => reportFindings(plan, { api: report(name) });
 
 const FILE = 'apps/api/src/lib/validation.ts';
 
@@ -189,14 +189,14 @@ test('nothing to mutate: an empty plan has its own comment', () => {
   assert.equal(
     comment,
     `${COMMENT_MARKER}\n## Mutation testing: changed lines\n\n` +
-      'Nothing to mutate: this pull request changes no non-test source in a covered project (`apps/api`, `apps/web`).\n'
+      'Nothing to mutate: this pull request changes no non-test source in a covered project (`apps/api`, `apps/web`, `apps/data-pusher`, `apps/device-controller`).\n'
   );
 });
 
 test('a planned project with no report is an error, and so is a report with no files', () => {
-  assert.throws(() => reportFromStryker(plan, {}), /no report for planned project api/);
+  assert.throws(() => reportFindings(plan, {}), /no report for planned project api/);
   assert.throws(
-    () => reportFromStryker(plan, { api: { schemaVersion: '2' } }),
+    () => reportFindings(plan, { api: { schemaVersion: '2' } }),
     /not a StrykerJS JSON report/
   );
 });
@@ -204,7 +204,7 @@ test('a planned project with no report is an error, and so is a report with no f
 test('a planned file the report has no entry for is named, never read as a clean pass', () => {
   // StrykerJS leaves a file out when it made no mutants in it or the run did
   // not match it (wrong --mutate paths): the comment names it either way.
-  const result = reportFromStryker(plan, {
+  const result = reportFindings(plan, {
     api: { files: { 'apps/api/src/other.ts': { source: '', mutants: [] } } },
   });
   assert.deepEqual(result.summary.missing, [FILE]);

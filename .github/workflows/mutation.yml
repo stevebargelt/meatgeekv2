@@ -1,16 +1,18 @@
 name: mutation
 
-# #413 (part of #409). StrykerJS mutation testing as a review signal, never a
-# gate: a separate workflow from the CI/CD Pipeline, and no branch-protection
-# check. See tools/mutation/README.md.
+# #413, #417 (part of #409). Mutation testing (StrykerJS for TypeScript,
+# Gremlins for Go) as a review signal, never a gate: a separate workflow from
+# the CI/CD Pipeline, and no branch-protection check. See
+# tools/mutation/README.md.
 #
 #   - pull request: mutates only the source lines the pull request changes in
-#     a covered project (tools/mutation/lib.mjs COVERED_PROJECTS: api, web),
-#     and posts or updates one comment listing the uncovered and surviving
-#     mutants. Pull requests from forks get the job summary and the reports,
-#     never a comment.
-#   - nightly on main, and by hand: each whole project, incremental, reusing
-#     the incremental file from the last run through the Actions cache.
+#     a covered project (tools/mutation/lib.mjs COVERED_PROJECTS: api, web,
+#     data-pusher, device-controller), and posts or updates one comment
+#     listing the uncovered and surviving mutants. Pull requests from forks
+#     get the job summary and the reports, never a comment.
+#   - nightly on main, and by hand: each whole TypeScript project,
+#     incremental, reusing the incremental file from the last run through the
+#     Actions cache. The Go modules have no nightly run yet.
 #
 # Set the repository variable MUTATION_TESTING_DISABLED to `true` to turn the
 # whole workflow off.
@@ -21,6 +23,8 @@ on:
       - 'apps/api/src/**/*.ts'
       - 'apps/web/src/**/*.ts'
       - 'apps/web/src/**/*.tsx'
+      - 'apps/data-pusher/**/*.go'
+      - 'apps/device-controller/**/*.go'
   schedule:
     - cron: '47 6 * * *'
   workflow_dispatch:
@@ -84,10 +88,33 @@ jobs:
           key: stryker-incremental-web-${{ github.sha }}
           restore-keys: stryker-incremental-web-
 
+      # #417: the Go modules. go-version-file names the newer of the two
+      # modules' go lines; the other builds with it.
+      - name: Setup Go
+        uses: actions/setup-go@7b8cf10d4e4a01d4992d18a89f4d7dc5a3e6d6f4 # v4.3.0
+        with:
+          go-version-file: apps/device-controller/go.mod
+          cache-dependency-path: apps/*/go.sum
+
+      # A pinned release, checked against the Go checksum database. setup-go
+      # puts $(go env GOPATH)/bin on PATH.
+      - name: Install Gremlins
+        run: |
+          go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+          command -v gremlins
+
+      # ci.mjs runs `gremlins unleash --diff HEAD^1` (plus `--tags testserver`
+      # for device-controller) in each Go module the diff changes, and
+      # `nx run <project>:mutate` for each TypeScript project.
+      # GOTOOLCHAIN=local: a go.mod newer than setup-go's Go fails here instead
+      # of auto-downloading a toolchain, whose missing `covdata` tool breaks
+      # Gremlins' coverage run (`go: no such tool "covdata"`).
       - name: Mutate the changed lines
+        env:
+          GOTOOLCHAIN: local
         run: |
           git diff -U0 HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
-          node tools/mutation/ci.mjs pr --diff "$RUNNER_TEMP/pr.diff" --out "$RUNNER_TEMP/mutation"
+          node tools/mutation/ci.mjs pr --diff "$RUNNER_TEMP/pr.diff" --base HEAD^1 --out "$RUNNER_TEMP/mutation"
 
       # A failed `ci.mjs pr` still writes comment.md, saying the run failed, so
       # the next job replaces an earlier push's findings instead of leaving
@@ -109,7 +136,7 @@ jobs:
           path: ${{ runner.temp }}/mutation/
           retention-days: 7
 
-      - name: Upload the StrykerJS reports
+      - name: Upload the StrykerJS and Gremlins reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -117,6 +144,7 @@ jobs:
           path: |
             reports/stryker/*/mutation.html
             reports/stryker/*/mutation.json
+            reports/gremlins/*/gremlins.json
           if-no-files-found: ignore
           retention-days: 14
 

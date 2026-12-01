@@ -4,9 +4,11 @@
  * A repo-tooling invariant that lives here for the same reason as
  * ci-toolchain-pin.spec.ts: api-interfaces runs in CI's lint-and-test matrix.
  *
- * The workflow is written at tools/mutation/workflow/mutation.yml until the
- * owner moves it to .github/workflows/mutation.yml (an agent's token cannot
- * push workflow files). Exactly one of the two exists; this reads that one.
+ * An agent's token cannot push workflow files, so a change to the workflow is
+ * written at tools/mutation/workflow/mutation.yml until the owner moves it
+ * over .github/workflows/mutation.yml (`git mv -f`). While the staged copy
+ * exists it is the workflow's next version, and this reads it; otherwise
+ * this reads the installed one. #417 staged the Go modules' steps.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -22,6 +24,7 @@ interface Step {
   run?: string;
   uses?: string;
   with?: Record<string, unknown>;
+  env?: Record<string, unknown>;
 }
 interface Job {
   if?: string;
@@ -41,7 +44,7 @@ interface Workflow {
   jobs: Record<string, Job>;
 }
 
-const present = [INSTALLED, STAGED].filter(p => fs.existsSync(path.join(REPO_ROOT, p)));
+const present = [STAGED, INSTALLED].filter(p => fs.existsSync(path.join(REPO_ROOT, p)));
 const load = (p: string) => yaml.load(fs.readFileSync(path.join(REPO_ROOT, p), 'utf8'));
 const wf = load(present[0] ?? STAGED) as Workflow;
 const ci = load('.github/workflows/ci.yml') as Workflow;
@@ -50,22 +53,41 @@ const runIndex = (steps: Step[], needle: string) =>
   steps.findIndex(s => typeof s.run === 'string' && s.run.includes(needle));
 
 describe('#413: the mutation workflow', () => {
-  it('lives in exactly one place: staged, or moved into .github/workflows', () => {
-    expect(present).toHaveLength(1);
+  it('exists: installed in .github/workflows, staged as its next version, or both', () => {
+    expect(present.length).toBeGreaterThan(0);
   });
 
   it('is not part of the CI/CD Pipeline', () => {
-    expect(JSON.stringify(ci)).not.toMatch(/stryker|:mutate|tools\/mutation/);
+    expect(JSON.stringify(ci)).not.toMatch(/stryker|gremlins|:mutate|tools\/mutation/);
   });
 
-  it('runs on pull requests that change covered TypeScript source, nightly, and by hand', () => {
+  it('runs on pull requests that change covered TypeScript or Go source, nightly, and by hand', () => {
     expect(wf.on.pull_request?.paths).toEqual([
       'apps/api/src/**/*.ts',
       'apps/web/src/**/*.ts',
       'apps/web/src/**/*.tsx',
+      'apps/data-pusher/**/*.go',
+      'apps/device-controller/**/*.go',
     ]);
     expect(wf.on.schedule).toHaveLength(1);
     expect(wf.on).toHaveProperty('workflow_dispatch');
+  });
+
+  it('#417: sets up Go and installs a pinned Gremlins before it mutates, and uploads its reports', () => {
+    const steps = wf.jobs['pull-request'].steps ?? [];
+    const setupGo = steps.findIndex(s => s.uses?.startsWith('actions/setup-go@'));
+    const install = runIndex(steps, 'go install github.com/go-gremlins/gremlins/cmd/gremlins@');
+    const mutate = runIndex(steps, 'ci.mjs pr');
+    expect({ setupGo: setupGo >= 0, install: install > setupGo, mutate: mutate > install }).toEqual(
+      { setupGo: true, install: true, mutate: true }
+    );
+    // A release tag, never @latest or a branch.
+    expect(steps[install].run).toMatch(/gremlins@v\d+\.\d+\.\d+\s/);
+    expect(steps[mutate].run).toContain('--base HEAD^1');
+    // An auto-downloaded toolchain has no `covdata`: Gremlins' coverage run fails.
+    expect(steps[mutate].env?.['GOTOOLCHAIN']).toBe('local');
+    const upload = steps.find(s => s.with?.['name'] === 'mutation-reports');
+    expect(String(upload?.with?.['path'])).toContain('reports/gremlins/*/gremlins.json');
   });
 
   it('reads contents only, except the comment job, which writes pull-request comments', () => {
