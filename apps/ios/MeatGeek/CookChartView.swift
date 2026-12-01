@@ -26,7 +26,7 @@ struct CookChartSection: View {
                     .accessibilityIdentifier(AccessibilityID.chartRetry)
             case .loaded:
                 if let series = model.series, !series.rows.isEmpty {
-                    CookChartView(series: series, unit: model.unit)
+                    CookChartView(series: series, unit: model.unit, smokerSteps: model.smokerTargetSteps)
                 } else {
                     Text(CookChartModel.emptyText)
                         .foregroundStyle(.secondary)
@@ -45,6 +45,8 @@ struct CookChartSection: View {
 struct CookChartView: View {
     let series: ChartSeries
     let unit: TemperatureUnit
+    /// The Smoker Target's step line (#371); empty: none drawn.
+    var smokerSteps: [SmokerTargetStep] = []
 
     static let height: CGFloat = 300
 
@@ -84,6 +86,17 @@ struct CookChartView: View {
                 y: .value("Temperature", \.avg)
             )
             .foregroundStyle(by: .value("Probe Line", \.label))
+
+            ForEach(Array(smokerSteps.enumerated()), id: \.offset) { _, step in
+                LineMark(
+                    x: .value("Time", step.t),
+                    y: .value("Temperature", step.value),
+                    series: .value("Run", "smoker-target")
+                )
+                .interpolationMethod(.stepEnd)
+                .foregroundStyle(ProbeLine.smoker.chartColor.opacity(0.6))
+                .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            }
 
             if let selectedRow {
                 RuleMark(x: .value("Selected", selectedRow.t))

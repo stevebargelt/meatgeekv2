@@ -187,3 +187,35 @@ public struct ChartSeries: Equatable, Sendable {
         "\(CookText.number(value)) \(LiveText.symbol(unit))"
     }
 }
+
+/// One step of the Smoker Target's line on the cook chart (#371): from `t`
+/// the Smoker Target is `value`, in the device's unit.
+public struct SmokerTargetStep: Equatable, Sendable {
+    public let t: Date
+    public let value: Double
+
+    public init(t: Date, value: Double) {
+        self.t = t
+        self.value = value
+    }
+}
+
+extension ChartSeries {
+    /// The Smoker Target as a step line: one step per change, oldest first,
+    /// and, while a Smoker Target is current, the last one held to the
+    /// chart's last row. A cleared Smoker Target ends the line at its last
+    /// change. Values arrive in °F and are converted as the Probe Lines are.
+    public func smokerTargetSteps(
+        _ changes: [Components.Schemas.SmokerTargetChange],
+        current: Double?,
+        unit: TemperatureUnit
+    ) -> [SmokerTargetStep] {
+        var steps = changes
+            .sorted { $0.setAt < $1.setAt }
+            .map { SmokerTargetStep(t: $0.setAt, value: LiveText.displayValue($0.temperature, unit: unit)) }
+        if current != nil, let last = steps.last, let end = rows.last?.t, end > last.t {
+            steps.append(SmokerTargetStep(t: end, value: last.value))
+        }
+        return steps
+    }
+}

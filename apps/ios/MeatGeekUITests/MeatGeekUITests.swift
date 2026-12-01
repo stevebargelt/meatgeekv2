@@ -39,6 +39,11 @@ final class MeatGeekUITests: XCTestCase {
         static let cookDetailOpenSettings = "cookDetail.openSettings"
         static func editTarget(_ key: String) -> String { "editTargets.target.\(key)" }
         static let editTargetsSave = "editTargets.save"
+        static let cookDetailEditSmoker = "cookDetail.editSmoker"
+        static let cookDetailSmokerRange = "cookDetail.smokerRange"
+        static let editSmokerTarget = "editSmoker.target"
+        static let editSmokerRange = "editSmoker.range"
+        static let editSmokerSave = "editSmoker.save"
         static let chart = "chart.chart"
         static let chartNotAvailable = "chart.notAvailable"
         static let chartError = "chart.error"
@@ -536,6 +541,27 @@ final class MeatGeekUITests: XCTestCase {
         let changedTarget = app.staticTexts[ID.liveTarget("smoker")]
         scrollDownUntilExists(app, changedTarget, "the Smoker Target on the live screen")
         waitUntilLabel(changedTarget, "Smoker, Target 250 °F", "the changed target on the live screen")
+
+        // Change smoker (#371): a new Smoker Target and Smoker Range, through
+        // their own routes; the screen shows both once the sheet closes.
+        scrollUntilExists(app, app.buttons[ID.cookDetailEditSmoker], "Change smoker")
+        app.buttons[ID.cookDetailEditSmoker].tap()
+        let newSmokerTarget = app.textFields[ID.editSmokerTarget]
+        waitUntilExists(newSmokerTarget, "the change smoker form")
+        XCTAssertEqual(newSmokerTarget.value as? String, "250")
+        let smokerRange = app.textFields[ID.editSmokerRange]
+        XCTAssertEqual(smokerRange.value as? String, "25")
+        newSmokerTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        newSmokerTarget.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "260")
+        smokerRange.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        smokerRange.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15")
+        screenshot(app, "10b-change-smoker")
+        app.buttons[ID.editSmokerSave].tap()
+        let range = app.staticTexts[ID.cookDetailSmokerRange]
+        scrollDownUntilExists(app, range, "the Smoker Range on the cook screen")
+        waitUntilLabel(range, "Smoker range, ± 15 °F", "the changed range")
+        scrollDownUntilExists(app, changedTarget, "the Smoker Target on the live screen")
+        waitUntilLabel(changedTarget, "Smoker, Target 260 °F", "the target changed from Change smoker")
 
         // Stop, with confirmation: below the chart and the fields.
         scrollUntilExists(app, app.buttons[ID.cookDetailStop], "Stop cook")

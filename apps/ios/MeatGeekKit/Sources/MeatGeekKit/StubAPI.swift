@@ -240,6 +240,8 @@ extension StubAPI {
         api.stopCookHandler = { input in await cooks.stop(input) }
         api.updateCookTargetsHandler = { input in await cooks.updateTargets(input) }
         api.acknowledgeMilestoneHandler = { input in await cooks.acknowledge(input) }
+        api.updateSmokerTargetHandler = { input in await cooks.updateSmokerTarget(input) }
+        api.updateSmokerRangeHandler = { input in await cooks.updateSmokerRange(input) }
         api.getCookChartHandler = { input in await cooks.chart(input) }
         let pushTokens = StubPushTokens(now: now)
         api.listPushTokensHandler = { _ in await pushTokens.list() }

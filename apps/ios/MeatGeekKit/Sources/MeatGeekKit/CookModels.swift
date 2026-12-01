@@ -414,6 +414,18 @@ public final class CookDetailModel {
         )
     }
 
+    /// Smoker Target and Smoker Range editing for a running cook (#371); nil
+    /// for an ended one. A save shows the saved cook here and in the lists.
+    public func editSmoker() -> EditSmokerModel? {
+        guard let cook, cook.status == .active else { return nil }
+        return EditSmokerModel(
+            cook: cook,
+            session: cooks.session,
+            onSaved: { [weak self] saved in self?.targetsSaved(saved) },
+            onNotActive: { [weak self] in await self?.reload() }
+        )
+    }
+
     /// Acknowledge on the cook screen (#357):
     /// `POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge`. The
     /// answered cook (the Milestone acknowledged, its Smoker Target applied)
@@ -475,6 +487,7 @@ public final class CookDetailModel {
                 devices.device(id: deviceID)?.configuration?.temperatureUnit ?? .fahrenheit
             }
         }
+        chart?.cookSmoker(cook)
         chart?.cookStatus(cook.status)
         if cook.status == .active {
             // The first time a running cook shows (also right after starting
@@ -582,6 +595,12 @@ public final class CookDetailModel {
     /// The cook's Smoker Target as "225 °F"; nil when it has none.
     public func smokerTarget(of cook: Cook) -> String? {
         cook.smokerTarget.map(CookText.temperature)
+    }
+
+    /// The unit of the cook's device, for its Smoker Target, Smoker Range
+    /// and Smoker Ready; °F when the device is not one of the caller's.
+    public func unit(of cook: Cook) -> TemperatureUnit {
+        cooks.devices.device(id: cook.deviceId)?.configuration?.temperatureUnit ?? .fahrenheit
     }
 
     /// An active cook's elapsed time on the injected clock, `H:MM:SS`.
