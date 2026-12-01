@@ -531,8 +531,9 @@ cook-targets:
           edit no longer counts. A Milestone the Cut has already passed is
           reached on the next two Readings. Editing only the action label or
           a Milestone's Smoker Target keeps its state; a save that changes
-          nothing writes nothing. A new Smoker Target re-arms the smoker's
-          reach.
+          nothing writes nothing. A new Smoker Target joins `smokerTargets`
+          and makes `smokerReady` pending again; one left out clears
+          `smokerTarget` and keeps the history.
         - The cook is point-read in the caller's partition: absent there
           (never started, or another user's) is 404 NOT_FOUND. A cook that is
           not `active` is 409 COOK_NOT_ACTIVE. Its device must be registered
@@ -612,6 +613,186 @@ cook-targets:
       '500':
         $ref: '#/shared/cook-server-error'
 
+cook-smoker-target:
+  put:
+    operationId: updateSmokerTarget
+    summary: Change a running cook's Smoker Target
+    description: |
+      The Owner sets the Smoker Target of their running cook `{cookId}`
+      (#369) and gets the cook back directly (NOT wrapped in ApiResponse).
+      Mirrors apps/api/src/functions/cooks/update-cook-smoker.ts:
+        - The value joins `smokerTargets` with `setAt` (server clock),
+          becomes `smokerTarget`, and `smokerReady` is pending again. The
+          Cuts and Milestones are untouched.
+        - Sending the current Smoker Target changes nothing and writes
+          nothing. Sending a value after the Smoker Target was cleared sets
+          it, even the last value.
+        - The cook is point-read in the caller's partition: absent there
+          (never started, or another user's) is 404 NOT_FOUND. A cook that is
+          not `active` is 409 COOK_NOT_ACTIVE. Its device must be registered
+          to the caller, else 403 DEVICE_NOT_OWNED. None of these write.
+        - The write is conditional on the version read, so it never undoes a
+          concurrent stop (409) or the Smoker Ready rule's own write.
+        - No SignalR message is sent and the device twin is not touched.
+    tags: [cooks]
+    parameters:
+      - name: cookId
+        in: path
+        required: true
+        description: Id of the cook. An id that is only whitespace is 400.
+        schema:
+          type: string
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas/cook.yaml#/UpdateSmokerTargetRequest'
+    responses:
+      '200':
+        description: The cook with its new Smoker Target (or unchanged, when it was already that).
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/cook.yaml#/Cook'
+      '400':
+        description: |
+          VALIDATION_ERROR: the body is not a JSON object, lacks `smokerTarget`,
+          has another field, or `smokerTarget` breaks its rule; `message` names
+          it. Or `{cookId}` is blank. No Cosmos call is made, so there is no
+          x-meatgeek-request-charge.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthenticated'
+      '403':
+        $ref: '#/shared/device-not-owned'
+      '404':
+        description: NOT_FOUND. No cook with this id in the caller's partition.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '409':
+        description: |
+          COOK_NOT_ACTIVE. The cook is not running (it has ended, or was stopped
+          while the request was made). Nothing was written.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '500':
+        $ref: '#/shared/cook-server-error'
+
+cook-smoker-range:
+  put:
+    operationId: updateSmokerRange
+    summary: Change a running cook's Smoker Range
+    description: |
+      The Owner sets the Smoker Range of their running cook `{cookId}`
+      (#369) and gets the cook back directly (NOT wrapped in ApiResponse).
+      Mirrors apps/api/src/functions/cooks/update-cook-smoker.ts:
+        - The value becomes `smokerRange` from now on. `smokerReady` is kept
+          as it is, and the Smoker Target history is untouched.
+        - Sending the current Smoker Range changes nothing and writes
+          nothing.
+        - The cook is point-read in the caller's partition: absent there
+          (never started, or another user's) is 404 NOT_FOUND. A cook that is
+          not `active` is 409 COOK_NOT_ACTIVE. Its device must be registered
+          to the caller, else 403 DEVICE_NOT_OWNED. None of these write.
+        - The write is conditional on the version read, so it never undoes a
+          concurrent stop (409) or the Smoker Ready rule's own write.
+        - No SignalR message is sent and the device twin is not touched.
+    tags: [cooks]
+    parameters:
+      - name: cookId
+        in: path
+        required: true
+        description: Id of the cook. An id that is only whitespace is 400.
+        schema:
+          type: string
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas/cook.yaml#/UpdateSmokerRangeRequest'
+    responses:
+      '200':
+        description: The cook with its new Smoker Range (or unchanged, when it was already that).
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/cook.yaml#/Cook'
+      '400':
+        description: |
+          VALIDATION_ERROR: the body is not a JSON object, lacks `smokerRange`,
+          has another field, or `smokerRange` breaks its rule; `message` names
+          it. Or `{cookId}` is blank. No Cosmos call is made, so there is no
+          x-meatgeek-request-charge.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthenticated'
+      '403':
+        $ref: '#/shared/device-not-owned'
+      '404':
+        description: NOT_FOUND. No cook with this id in the caller's partition.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '409':
+        description: |
+          COOK_NOT_ACTIVE. The cook is not running (it has ended, or was stopped
+          while the request was made). Nothing was written.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '500':
+        $ref: '#/shared/cook-server-error'
+
 milestone-acknowledge:
   post:
     operationId: acknowledgeMilestone
@@ -622,7 +803,8 @@ milestone-acknowledge:
       ApiResponse). Mirrors apps/api/src/functions/cooks/acknowledge-milestone.ts:
         - A reached Milestone becomes `acknowledged` with `acknowledgedAt`
           (server clock). When it carries a `smokerTarget`, that becomes the
-          cook's `smokerTarget`.
+          cook's `smokerTarget` and joins `smokerTargets`, and `smokerReady`
+          is pending again when it changed.
         - Acknowledging a Milestone that is already acknowledged, or still
           pending, changes nothing and returns the cook (200), so a retried
           notification action is safe.
@@ -702,8 +884,8 @@ milestone-acknowledge:
         $ref: '#/shared/cook-server-error'
 
 # Pieces the operations above share. Not path items: openapi.yaml references
-# only cooks-collection, cook-item, cook-chart, cook-stop, cook-targets and
-# milestone-acknowledge.
+# only cooks-collection, cook-item, cook-chart, cook-stop, cook-targets,
+# cook-smoker-target, cook-smoker-range and milestone-acknowledge.
 shared:
   device-not-owned:
     description: |

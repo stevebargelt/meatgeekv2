@@ -266,10 +266,13 @@ describe('startCookHandler: Smoker Target, Smoker Range and Smoker Ready (#368)'
     const stored = writes[0] as Stored;
     expect(stored['smokerRange']).toBe(15);
     expect(stored['smokerTargets']).toEqual([]);
-    // Stored only: the contract is unchanged.
-    expect(res.jsonBody).not.toHaveProperty('smokerRange');
-    expect(res.jsonBody).not.toHaveProperty('smokerTargets');
-    expect(res.jsonBody).not.toHaveProperty('smokerReady');
+    // #369: returned on the Cook; the rule's own state is not.
+    expect(res.jsonBody).toMatchObject({
+      smokerRange: 15,
+      smokerTargets: [],
+      smokerReady: { state: 'pending' },
+    });
+    expect(res.jsonBody).not.toHaveProperty('smokerReadyStored');
   });
 
   it.each([

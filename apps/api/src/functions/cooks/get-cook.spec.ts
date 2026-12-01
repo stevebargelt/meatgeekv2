@@ -73,6 +73,9 @@ function cook(overrides: Partial<Cook> = {}): Cook {
     status: 'active',
     startTime: '2026-11-20T06:00:00.000Z',
     smokerTarget: 250,
+    smokerTargets: [{ temperature: 250, setAt: '2026-11-20T06:00:00.000Z' }],
+    smokerRange: 25,
+    smokerReady: { state: 'pending' },
     ...overrides,
   };
 }

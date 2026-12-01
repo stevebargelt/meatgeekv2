@@ -35,6 +35,7 @@ import { CosmosClient, type Container } from '@azure/cosmos';
 import type { TokenCredential } from '@azure/core-auth';
 import type { Cook } from '@meatgeekv2/api-interfaces';
 
+import { DEFAULT_SMOKER_RANGE } from '../../functions/cooks/smoker-rule';
 import { CosmosAdapter } from './cosmos-adapter';
 import {
   closeEmulatorTier,
@@ -115,6 +116,20 @@ const START_TIME = '2026-03-01T12:00:00.000Z';
 const STOP_TIME = '2026-03-01T14:00:00.000Z';
 const stopAt = (minutesAfterStop: number) =>
   new Date(Date.parse(STOP_TIME) + minutesAfterStop * 60_000).toISOString();
+
+/**
+ * #369: the cook as the repository returns it. {@link newCook} sets no Smoker
+ * Target, so the history is empty, the range is the default and Smoker Ready
+ * is pending (cook-smoker.ts `smokerStateOf`).
+ */
+function returned(cook: Cook): Cook {
+  return {
+    ...cook,
+    smokerTargets: [],
+    smokerRange: DEFAULT_SMOKER_RANGE,
+    smokerReady: { state: 'pending' },
+  };
+}
 
 function newCook(userId: string, overrides: Partial<Cook> = {}): Cook {
   return {
@@ -223,12 +238,12 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
     expect(started.outcome).toBe('created');
     expectPositiveCharge(started.requestCharge);
     if (started.outcome !== 'created') return;
-    expect(started.cook).toEqual(cook);
+    expect(started.cook).toEqual(returned(cook));
     expect(systemKeys(started.cook)).toEqual([]);
 
     const read = await repository.getCook(userId, cook.id);
     expectPositiveCharge(read.requestCharge);
-    expect(read.cook).toEqual(cook);
+    expect(read.cook).toEqual(returned(cook));
     expect(systemKeys(read.cook)).toEqual([]);
 
     // The device lock was committed in the same batch, in the same partition.
@@ -256,7 +271,7 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
     expect(retry.outcome).toBe('replayed');
     expectPositiveCharge(retry.requestCharge);
     if (retry.outcome !== 'replayed') return;
-    expect(retry.cook).toEqual(cook);
+    expect(retry.cook).toEqual(returned(cook));
 
     // Concurrent duplicates collapse the same way: Cosmos' (partition, id)
     // uniqueness lets exactly one create win.
@@ -321,12 +336,12 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
     const stopped = await repository.stopCook(userId, cook.id, endTime);
     expect(stopped.transitioned).toBe(true);
     expectPositiveCharge(stopped.requestCharge);
-    expect(stopped.cook).toEqual({ ...cook, status: 'completed', endTime });
+    expect(stopped.cook).toEqual({ ...returned(cook), status: 'completed', endTime });
     expect(systemKeys(stopped.cook)).toEqual([]);
 
     const read = await repository.getCook(userId, cook.id);
     expectPositiveCharge(read.requestCharge);
-    expect(read.cook).toEqual({ ...cook, status: 'completed', endTime });
+    expect(read.cook).toEqual({ ...returned(cook), status: 'completed', endTime });
 
     // The stop released the device lock in the same batch.
     const docs = await partitionDocuments(container, userId);
@@ -335,7 +350,7 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
     // A repeated stop returns the persisted final state and writes nothing.
     const again = await repository.stopCook(userId, cook.id, STOP_TIME);
     expect(again.transitioned).toBe(false);
-    expect(again.cook).toEqual({ ...cook, status: 'completed', endTime });
+    expect(again.cook).toEqual({ ...returned(cook), status: 'completed', endTime });
     expectPositiveCharge(again.requestCharge);
 
     // Stopping a cook that is not in the caller's partition is a miss.

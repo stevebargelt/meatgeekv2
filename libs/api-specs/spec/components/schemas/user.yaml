@@ -78,6 +78,19 @@ UserPreferences:
             type: number
           meat:
             type: number
+    defaultSmokerRange:
+      type: number
+      format: double
+      minimum: 0
+      # Above 0. Spelled as minimum + not-0 rather than OpenAPI 3.0's boolean
+      # exclusiveMinimum, which the draft-07 Ajv validator rejects.
+      not:
+        enum: [0]
+      maximum: 200
+      description: |
+        The Owner's default Smoker Range, ± degrees F, above 0 and at most
+        200 (#295). A Cook starts with it; absent means 25. PUT /users/me
+        refuses any other value with 400 VALIDATION_ERROR.
     privacy:
       type: object
       required: [shareData, publicProfile, allowAnalytics]
