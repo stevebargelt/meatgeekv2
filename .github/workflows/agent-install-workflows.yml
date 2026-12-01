@@ -1,0 +1,93 @@
+# The owner's one click for a workflow change an agent cannot push. GitHub refuses the Claude App
+# anything under .github/workflows/, so an agent stages the whole file at
+# .github/staged-workflows/<name>.yml instead. The owner reads it in the pull request's diff and
+# adds the install-workflows label. This workflow then:
+#   1. moves every staged file into .github/workflows/, replacing any file of the same name;
+#   2. pushes the move to the pull request's branch with the owner's WORKFLOW_INSTALL_TOKEN;
+#   3. removes needs-owner and the label, and turns on auto-merge, so the pull request merges
+#      itself once the required checks pass. A draft is left for the owner to merge.
+#
+# It runs main's copy of this file (pull_request_target), so a pull request cannot change what
+# the label does. It runs none of the pull request's code: it checks the branch out, moves files
+# with git and pushes. It refuses a fork, and anyone but the repository's owner.
+#
+# WORKFLOW_INSTALL_TOKEN: a fine-grained personal access token of the owner's with read and write
+# access to Contents, Workflows, Pull requests and Issues on this repository. A push or merge
+# made with it starts CI, which one made with the built-in token would not.
+name: Agent install workflows
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] runs main's copy, never the PR's code; owner only
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: agent-install-workflows-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  install:
+    if: github.event.label.name == 'install-workflows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      SENDER: ${{ github.event.sender.login }}
+      OWNER: ${{ github.repository_owner }}
+      DRAFT: ${{ github.event.pull_request.draft }}
+    steps:
+      - name: Check who asked, and where
+        run: |
+          set -euo pipefail
+          [[ "$SENDER" == "$OWNER" ]] || { echo "::error::only $OWNER can install workflows; $SENDER added the label"; exit 1; }
+          [[ "$HEAD_REPO" == "$REPO" ]] || { echo "::error::the pull request comes from a fork ($HEAD_REPO)"; exit 1; }
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::the WORKFLOW_INSTALL_TOKEN secret is not set"; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Move the staged workflows into place
+        id: move
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          staged=(.github/staged-workflows/*.yml .github/staged-workflows/*.yaml)
+          if [[ ${#staged[@]} -eq 0 ]]; then
+            gh pr comment "$PR" --repo "$REPO" --body "Nothing to install: this pull request has no files under \`.github/staged-workflows/\`."
+            gh pr edit "$PR" --repo "$REPO" --remove-label install-workflows >/dev/null || true
+            exit 1
+          fi
+          mkdir -p .github/workflows
+          names=()
+          for f in "${staged[@]}"; do
+            name=$(basename "$f")
+            git mv -f "$f" ".github/workflows/$name"
+            names+=("$name")
+          done
+          list=$(printf '%s, ' "${names[@]}"); list=${list%, }
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          git -c user.name="$OWNER" -c user.email="$OWNER@users.noreply.github.com" \
+            commit -q -m "ci: install the staged workflows ($list)"
+          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${HEAD_REF}"
+
+      - name: Release the hold
+        env:
+          LIST: ${{ steps.move.outputs.list }}
+        run: |
+          set -euo pipefail
+          gh pr edit "$PR" --repo "$REPO" --remove-label install-workflows --remove-label needs-owner >/dev/null || true
+          if [[ "$DRAFT" == true ]]; then
+            note="It is still a draft, so it waits for you to mark it ready and merge it."
+          elif gh pr merge "$PR" --repo "$REPO" --auto --squash; then
+            note="Auto-merge is on: it merges itself once the required checks pass."
+          else
+            note="Auto-merge could not be turned on, so it waits for you to merge it."
+          fi
+          gh pr comment "$PR" --repo "$REPO" --body "Installed into \`.github/workflows/\`: $LIST. $note"
