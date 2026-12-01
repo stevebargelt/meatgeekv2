@@ -24,6 +24,19 @@ public final class StartCookModel {
     public nonisolated static let alreadyActiveMessage = "This device already has an active cook."
     public nonisolated static let twinFailedMessage =
         "The cook was saved, but the device was not told about it. Retry to tell the device."
+    public nonisolated static let noAnswerMessage =
+        "Starting the cook got no answer. It may have started: tap Start again to check, which cannot start it twice."
+
+    /// #480: how long one attempt (the access token, then `POST /cooks`) may
+    /// take before it is given up and the same request sent again. Neither
+    /// step has a bound of its own short enough: MSAL's silent token is a
+    /// callback with none, and URLSession waits 60 s for a request that went
+    /// out on a connection that answers nothing.
+    public nonisolated static let attemptTimeout: Duration = .seconds(10)
+    /// Attempts per tap, each with the same id, so a resend after one that
+    /// did reach the API replays that cook (200) instead of starting another.
+    /// Start ends within `attemptTimeout * attempts`.
+    public nonisolated static let attempts = 2
 
     public let deviceID: String
     public let deviceName: String
@@ -36,14 +49,22 @@ public final class StartCookModel {
     public private(set) var sending = false
 
     @ObservationIgnored private let cooks: CooksModel
+    /// What `attemptTimeout` is measured with.
+    @ObservationIgnored private let sleep: LiveSleep
     /// The body last sent, for Retry after a 503.
     @ObservationIgnored private var sent: Components.Schemas.StartCookRequest?
 
-    public init(device: Device, cooks: CooksModel, makeID: () -> String = { UUID().uuidString.lowercased() }) {
+    public init(
+        device: Device,
+        cooks: CooksModel,
+        makeID: () -> String = { UUID().uuidString.lowercased() },
+        sleep: @escaping LiveSleep = LiveServices.realSleep
+    ) {
         self.deviceID = device.id
         self.deviceName = device.name
         self.cookID = makeID()
         self.cooks = cooks
+        self.sleep = sleep
     }
 
     /// Checks the fields, then starts the cook. Returns it once started
@@ -67,18 +88,31 @@ public final class StartCookModel {
         sending = true
         defer { sending = false }
         sent = body
-        let output: Operations.StartCook.Output
-        do {
-            // #251: names this phone, so the server does not start a second
-            // activity here for the cook this phone starts itself.
-            let phone = cooks.notifications?.registeredTokenID
-            output = try await cooks.session.perform { api in
-                try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+        // #251: names this phone, so the server does not start a second
+        // activity here for the cook this phone starts itself.
+        let phone = cooks.notifications?.registeredTokenID
+        let session = cooks.session
+        var answer: Operations.StartCook.Output?
+        // #480: an attempt that has not answered by its deadline is given up
+        // (its late answer is dropped) and the same body sent again.
+        for _ in 0..<Self.attempts where answer == nil {
+            do {
+                answer = try await Deadline.within(Self.attemptTimeout, sleep: sleep) {
+                    try await session.perform { api in
+                        try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+                    }
+                }
+            } catch is DeadlinePassed {
+                continue
+            } catch SessionError.sessionEnded {
+                return nil
+            } catch {
+                outcome = .problem(APIProblem(error: error))
+                return nil
             }
-        } catch SessionError.sessionEnded {
-            return nil
-        } catch {
-            outcome = .problem(APIProblem(error: error))
+        }
+        guard let output = answer else {
+            outcome = .problem(APIProblem(message: Self.noAnswerMessage))
             return nil
         }
         switch output {
