@@ -12,8 +12,8 @@ public struct ExpiringToken: Sendable, Equatable {
 }
 
 /// One step of `SharedAccessToken`, for the connection log (#484): the live
-/// proof shows whether each API call's token came from the cache, from a
-/// call already in flight, or from MSAL, and whether MSAL answered.
+/// proof shows each token that came from a call already in flight or from
+/// MSAL, and whether MSAL answered. The app leaves `.cached` out of the log.
 public enum TokenEvent: Equatable, Sendable, CustomStringConvertible {
     /// A cached token that is not near expiry was handed out.
     case cached
@@ -39,11 +39,11 @@ public enum TokenEvent: Equatable, Sendable, CustomStringConvertible {
 
 /// The access token every API call shares (#484).
 ///
-/// MSAL's `acquireTokenSilent`, asked by several callers at once (the Start
-/// sheet, the lock-screen connection and the cook-screen connection each ask
-/// at about the same moment), sometimes never calls back, and the request it
-/// was for is never sent. So the identity provider is asked as little as
-/// possible:
+/// #484's hypothesis, not yet proven: MSAL's `acquireTokenSilent`, asked by
+/// several callers at once (the Start sheet, the lock-screen connection and
+/// the cook-screen connection each ask at about the same moment), may never
+/// call back, and then the request it was for is never sent. So the identity
+/// provider is asked as little as possible:
 ///
 /// - a token is cached and handed out until `refreshMargin` before it expires;
 /// - while one call is in flight, every other caller waits for that call

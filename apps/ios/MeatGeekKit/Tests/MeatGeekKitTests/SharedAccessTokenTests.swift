@@ -61,10 +61,11 @@ struct SharedAccessTokenTests {
 
     @Test("many callers at once share one identity-provider call, and every caller gets its token")
     func concurrentCallersShareOneCall() async throws {
-        let shared = make()
+        var joined = 0
+        let shared = make { if $0 == .joined { joined += 1 } }
         let callers = (0..<8).map { _ in Task { try await shared.token() } }
-        await until("the first caller asks the identity provider") { identity.pending == 1 }
-        for _ in 0..<5 { await Task.yield() }
+        await until("the other seven callers join the call in flight") { joined >= 7 }
+        #expect(joined == 7)
         #expect(identity.calls == 1)
 
         identity.answer(token(expiringIn: 3600))
@@ -123,7 +124,8 @@ struct SharedAccessTokenTests {
         await #expect(throws: DeadlinePassed(after: SharedAccessToken.stallLimit)) { try await stuck.value }
 
         let next = Task { try await shared.token() }
-        await until("a fresh call reaches the identity provider") { identity.calls == 2 }
+        await until("a fresh call reaches the identity provider") { identity.calls >= 2 }
+        #expect(identity.calls == 2)
         identity.answer(token(expiringIn: 3600, "token-2"))
         #expect(try await next.value == "token-2")
     }
@@ -166,17 +168,34 @@ struct SharedAccessTokenTests {
         let first = Task { try await shared.token() }
         await until("the call reaches the identity provider") { identity.pending == 1 }
         let joined = Task { try await shared.token() }
-        await until("the second caller joins") { events.count == 2 }
+        await until("the second caller joins") { events.count >= 2 }
         identity.answer(token(expiringIn: 3600))
         _ = try await first.value
         _ = try await joined.value
         _ = try await shared.token()
+
+        now.value = now.value.addingTimeInterval(3600)
+        let stuck = Task { try await shared.token() }
+        await until("the expired token's refresh is armed") { clock.pending == [SharedAccessToken.stallLimit] }
+        clock.advance(by: SharedAccessToken.stallLimit)
+        _ = try? await stuck.value
 
         #expect(events == [
             "asked MSAL",
             "joined the call in flight",
             "MSAL answered",
             "from cache",
+            "asked MSAL",
+            "MSAL failed: no answer in 5 s",
         ])
+    }
+
+    @Test("a token step is written to the connection log as a timed line")
+    func tokenStepIsLogged() {
+        let log = LiveConnectionLog(now: { [now] in now.value })
+        log.append("token", TokenEvent.asked)
+        now.value = now.value.addingTimeInterval(1.5)
+        log.append("token", TokenEvent.failed("no answer in 5 s"))
+        #expect(log.lines == ["+0.0 s token: asked MSAL", "+1.5 s token: MSAL failed: no answer in 5 s"])
     }
 }

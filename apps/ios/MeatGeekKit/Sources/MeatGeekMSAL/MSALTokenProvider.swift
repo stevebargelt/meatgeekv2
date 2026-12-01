@@ -84,7 +84,10 @@ public final class MSALTokenProvider: TokenProvider {
         let parameters = MSALInteractiveTokenParameters(scopes: scopes, webviewParameters: webview)
         parameters.promptType = .selectAccount
         // #484: the account may change; the next call asks MSAL for its token.
+        // Cleared again once the sheet is done: a call made while it was up
+        // asked for the previous account, and its answer must not be cached.
         shared.clear()
+        defer { shared.clear() }
         let result = try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<SignedInAccount, any Error>) in
             application.acquireToken(with: parameters) { result, error in
@@ -111,7 +114,8 @@ public final class MSALTokenProvider: TokenProvider {
     }
 
     /// #484: through `SharedAccessToken`, so callers share one cached token
-    /// and at most one `acquireTokenSilent` is in flight.
+    /// and at most one `acquireTokenSilent` that has not been given up is in
+    /// flight (a stalled one is abandoned, not cancelled: MSAL has no cancel).
     public func accessToken() async throws -> String {
         try await shared.token()
     }
