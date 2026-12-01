@@ -98,11 +98,11 @@ enum LivePoll {
     }
 
     /// `find`, and after each look that found nothing before the deadline,
-    /// `clearing` runs (#461): it answers a system alert over the app, which
-    /// hides the app's elements from an existence check and which no
-    /// interruption monitor sees (XCTest calls one only before a tap). The
-    /// deadline does not move. An alert it cannot answer ends the wait with
-    /// its error.
+    /// `clearing` runs (#461): the live proof's step 4 answers a system alert
+    /// over the app there, which hides the app's elements from an existence
+    /// check and which no interruption monitor sees (XCTest calls one only
+    /// before a tap). The deadline does not move. A `clearing` that throws
+    /// ends the wait with its error.
     static func find<T>(
         by deadline: Date, every: TimeInterval = LiveBound.poll,
         now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },

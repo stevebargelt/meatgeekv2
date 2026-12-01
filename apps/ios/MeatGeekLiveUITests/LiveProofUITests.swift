@@ -122,8 +122,8 @@ final class Proof {
     /// From the tap on Start until the cook screen shows it Completed: a
     /// cook this run started may be active (#365).
     private(set) var cookActive = false
-    /// #461: step 4 answered the notification prompt, so step 5 does not
-    /// wait for it.
+    /// #461: step 4 answered a system alert with Allow (taken to be the
+    /// notification prompt), so step 5 does not wait for the prompt.
     private var promptAnswered = false
     /// Called once, when step 1 (sign-in) has passed: the test case registers
     /// its interruption monitor for the rest of the run (#434, #450).
@@ -365,7 +365,8 @@ final class Proof {
 
     /// #434: the cook screen asks for notification permission the first time
     /// it shows a running cook, so the system's prompt comes up just after
-    /// Start. Waits up to `LiveBound.alert` for it, over the app as
+    /// Start. Unless step 4 already answered an alert with Allow (#461), when
+    /// it only says so, waits up to `LiveBound.alert` for it, over the app as
     /// SpringBoard's or the app's own alert, and answers Allow, naming it in
     /// the log. Then taps the cook's status, which does nothing on its own:
     /// an alert neither query found blocks that tap, and the interruption
@@ -373,7 +374,7 @@ final class Proof {
     /// it happens even when that alert makes the label not hittable.
     private func answerNotificationPrompt() {
         if promptAnswered {
-            log("The notification prompt was answered in step 4: not waiting for it")
+            log("Step 4 answered a system alert with Allow: not waiting for the notification prompt")
         } else if let alert = LivePoll.find(by: Date().addingTimeInterval(LiveBound.alert), look: { systemAlert }) {
             logAlert(alert)
             if !answer(alert) { log("It has no Allow button: left it up") }
