@@ -1,32 +1,20 @@
 name: test-repeat
 
-# HAR-107 (goal HAR-106: every test in MeatGeek is deterministic). Runs test
-# suites 50 times in a row, with the race detector on the Go suites, and reports
-# one table in the job summary. A suite that fails once in 50 runs is flaky, and
-# this is where that shows.
+# Runs test suites 50 times in a row (Go with the race detector) and reports one
+# table in the job summary: a suite that fails once in 50 is flaky. On main only,
+# never on pull requests:
 #
-# It runs on main, not on pull requests: it never gated a merge, and at 18 to 28
-# minutes it was the longest wait on a pull request.
+#   - nightly: the suites affected by what changed since the last successful
+#     nightly run (all of them when there is none);
+#   - weekly (Sunday): every suite, so a flake from a dependency or runner image
+#     shows in code nobody touched;
+#   - by hand: `all` runs every suite, `load` adds the 8-copy pass.
 #
-#   - nightly: the suites affected by what changed on main since the last
-#     successful nightly run (all of them when there is none);
-#   - weekly (Sunday): every suite, so a flake brought in by a dependency or a
-#     runner image change shows even in code nobody touched;
-#   - by hand (workflow_dispatch): `all` runs every suite, `load` adds the
-#     8-copy pass.
-#
-# Selection is tools/test-repeat/suites.mjs's path globs matched against the
-# changed files (`git diff --name-only <base>...HEAD`). A change to the harness
-# (tools/test-repeat/** or this file) runs every suite ONCE, proving each
-# command still works in CI without putting not-yet-fixed suites through 50
-# runs.
-#
-# A failed run opens an issue labelled needs-triage for each failing suite, or
-# comments on that suite's open one. It never fails main or blocks a merge.
-#
-# No secret, no environment, no OIDC permission. The token is `contents: read`,
-# plus `actions: read` in select (to find the last nightly run) and
-# `issues: write` in report.
+# Selection matches tools/test-repeat/suites.mjs's path globs against
+# `git diff --name-only <base>...HEAD`. A change to the harness runs every suite
+# once. A failure opens (or comments on) a needs-triage issue per suite; it never
+# fails main. Token: contents: read, plus actions: read in select and
+# issues: write in report.
 on:
   schedule:
     - cron: '17 7 * * 1-6' # nightly: what changed since the last nightly run

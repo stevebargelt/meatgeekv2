@@ -1,36 +1,20 @@
 name: Deploy Dev App
 
-# MG-36 / HAR-13 — deploy every green main commit to the DEV Function App, then
-# prove the deployed API works with the live acceptance suite.
+# Deploys every green main commit to the dev Function App, then proves it live:
 #
 #   CI/CD Pipeline (push to main, green)
-#     -> Apply Dev Infrastructure (workflow_run; applies the same commit)
-#       -> Deploy Dev App (this file; workflow_run)
-#            deploy      publish the API to the dev Function App
-#            acceptance  `nx run api:acceptance` against it, as the same identity
-#            web-acceptance  (HAR-101, in parallel with acceptance) the live
-#                        browser proof, `nx e2e-live web-e2e`: the PRODUCTION web
-#                        app (Vercel builds main on its own), signed in as the
-#                        TOTP acceptance user, sees a reading pushed by
-#                        simdevice as <simulated_device_id>-web. The app-publish
-#                        login only manages that device in IoT Hub.
+#     -> Apply Dev Infrastructure (same commit)
+#       -> Deploy Dev App (this file)
+#            deploy          publish the API
+#            acceptance      `nx run api:acceptance` against it
+#            web-acceptance  the live browser proof against the production web app
 #
-# The live iOS proof (HAR-169) is NOT a job here (HAR-170): it is its own
-# workflow, ios-live-proof.yml, run daily and on demand, and its result never
-# blocks a deploy. It signs in as the same TOTP user as web-acceptance, so the
-# two share the job-level concurrency group `acceptance-user-totp`.
-#
-# Chaining after the infra apply, not after CI, means the infrastructure for a
-# commit (including the Easy Auth caller list the acceptance job depends on) is
-# applied before the API for that commit is published and tested.
-#
-# CREDENTIALS NEVER MEET UNMERGED CODE. The only triggers are workflow_run and
-# workflow_dispatch (main only). `workflow_run` always executes the workflow file
-# from the default branch, and every job checks out a commit that is on main and
-# has a green CI/CD Pipeline push run (verified below, on every trigger).
-#
-# Docs: docs/development/ci-cd.md (Dev app deploy) and
-#       docs/development/live-acceptance.md (the suite and the browser proof).
+# After the infra apply, so a commit's infrastructure (the Easy Auth caller list
+# among it) is in place before its API is tested. The live iOS proof is
+# ios-live-proof.yml, never a gate here. Credentials never meet unmerged code:
+# workflow_run runs the default-branch file, and every job checks out a main
+# commit with a green CI push run. See docs/development/ci-cd.md (Dev app
+# deploy) and docs/development/live-acceptance.md.
 on:
   workflow_run:
     workflows: ['Apply Dev Infrastructure']
@@ -39,12 +23,9 @@ on:
   # than main and any commit without a successful CI/CD Pipeline push run.
   workflow_dispatch:
 
-# id-token: write  — azure/login and terraform mint an OIDC token for the dev
-#                    app-publish identity (development environment, in every
-#                    job); the acceptance suite step mints one more for
-#                    the zero-role acceptance peer identity (HAR-61/HAR-65).
-# contents: read   — checkout and the main-tip lookups.
-# actions: read    — look up the commit's CI/CD Pipeline runs.
+# id-token: write - OIDC for the dev app-publish identity, and once more for the
+#                   zero-role acceptance peer. contents: read - checkout and tip
+#                   lookups. actions: read - the commit's CI runs.
 permissions:
   contents: read
   id-token: write
@@ -122,12 +103,9 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "Target commit: $SHA"
 
-      # The commit must have a successful CI/CD Pipeline run for a push to main.
-      # This is checked on BOTH triggers: an `Apply Dev Infrastructure` run that
-      # skipped as superseded reports main's tip as its head_sha, and that tip's
-      # own CI may have failed or still be running. Dispatch refuses (red);
-      # workflow_run skips (green, nothing deployed) because that commit's own
-      # CI result is what decides whether it ships.
+      # The commit needs a green CI push run, on both triggers: a superseded infra
+      # apply reports main's tip, whose CI may be red or running. Dispatch fails;
+      # workflow_run skips.
       - name: Require a green CI/CD Pipeline push run for the commit
         id: ci
         env:
@@ -227,10 +205,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      # Never hard-code the Function App or the hub: read the app's name, host,
-      # the API audience, the IoT Hub name and hostname, the standing
-      # simulated device id, and (HAR-139) the DPS name and ID scope the
-      # simulated devices enrol and register with, from the dev Terraform state.
+      # Every name and id comes from dev Terraform state, never a literal.
       - name: Resolve Function App, API audience, IoT Hub, DPS and simulated device (Terraform outputs)
         id: tfout
         if: steps.freshness.outputs.fresh == 'true'
@@ -322,11 +297,9 @@ jobs:
           go-version-file: apps/data-pusher/go.mod
           cache: false
 
-      # HAR-176: the Go module cache ci.yml's `build-go (data-pusher)` saved on
-      # main for this go.mod/go.sum. On a hit the build never contacts the
-      # module proxy, so a proxy error cannot fail the job. Path list and
-      # action must match ci.yml's "Cache Go modules" step exactly. Exact key
-      # only: a near match would hold another go.sum's modules.
+      # The Go module cache ci.yml's build-go (data-pusher) saved on main, by
+      # exact key, so a module-proxy error cannot fail the job. Path list and
+      # action must match ci.yml's "Cache Go modules" step.
       - name: Restore the Go module cache (from CI on main)
         id: go-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -358,33 +331,17 @@ jobs:
       - name: Install the azure-iot CLI extension
         run: az extension add --name azure-iot --version 1.0.0 --yes
 
-      # HAR-139: each simulated device gets its identity the way the owner's Pi
-      # does. The standing simulated device (HAR-39) and, HAR-84, the chart
-      # device <simulated_device_id>-chart, for the cook-chart RU proof
-      # (HAR-71), which keeps one active cook on it across runs.
-      #
-      # 1. Migration, once: a hub identity left from the SAS era is deleted so
-      #    DPS creates an X.509 one when the device registers. One with any
-      #    other authentication type, or none at all, is left alone. Only
-      #    `--query authentication.type` is read, so no key is printed. Only
-      #    "device not found" (ResourceNotFoundError, az exit 3) counts as no
-      #    identity; any other error fails the step.
-      # 2. The device makes its own key in a fresh state dir under
-      #    $RUNNER_TEMP (`simdevice identity init`, which prints only the
-      #    certificate), so every run has a new key and, from the second run
-      #    on, enrol-device.sh replaces the enrollment's certificate: the
-      #    re-imaged-Pi path. The key goes with the runner.
-      # 3. enrol-device.sh enrols that certificate in DPS and prints its one
-      #    result line. Any non-zero exit fails the step.
-      # 4. The device registers with DPS (`simdevice --twin --count 0`), so
-      #    its hub identity exists before the suite writes its twin.
-      #
-      # `--auth-type login` makes az use this identity's Entra roles (IoT Hub
-      # Registry Contributor, HAR-42; Device Provisioning Service Data
-      # Contributor, HAR-137), not keys it cannot list. Both are data-plane
-      # roles, with no ARM read, so the hub and the DPS are named by HOST
-      # NAME: azure-iot then goes straight to the data plane, and
-      # enrol-device.sh makes no ARM call (its host-name mode).
+      # Each simulated device gets its identity the way the owner's Pi does:
+      # 1. A hub identity left from the SAS era is deleted, once, so DPS creates
+      #    an X.509 one. Only "device not found" (az exit 3) means no identity;
+      #    any other error fails.
+      # 2. The device makes its own key in a fresh state dir under $RUNNER_TEMP,
+      #    so every run re-enrols a new certificate (the re-imaged-Pi path).
+      # 3. enrol-device.sh enrols the certificate in DPS.
+      # 4. The device registers, so its hub identity exists before the suite
+      #    writes its twin.
+      # `--auth-type login` and host names, because this identity holds only
+      # data-plane roles (IoT Hub Registry Contributor, DPS Data Contributor).
       - name: Enrol the simulated devices through DPS
         env:
           HUB: ${{ needs.deploy.outputs.iot_hub_hostname }}
@@ -418,13 +375,9 @@ jobs:
               --certificate "$dir.pem" --auth-type login \
               --dps "$DPS_HOST" --hub "$HUB"
           }
-          # Register with DPS now, so the device's hub identity exists before
-          # the suite writes its twin. Without this, the first POST /cooks
-          # after a migration (or for a new device id) wrote
-          # desired.activeCookId to a device the hub did not have, and the
-          # device's first registration then made a fresh identity with an
-          # empty twin (run 45080482155). --twin --count 0 registers, reads
-          # and reports the twin, and sends no reading.
+          # Register now, so the hub identity and its twin exist before the
+          # suite's first POST /cooks writes desired.activeCookId. --twin
+          # --count 0 registers and reports the twin and sends no reading.
           register() {
             local id="$1" dir="$RUNNER_TEMP/devices/$1" log="$RUNNER_TEMP/devices/$1.register.log"
             if MEATGEEK_DEVICE_ID="$id" MEATGEEK_STATE_DIR="$dir" \
@@ -442,13 +395,9 @@ jobs:
             register "$id"
           done
 
-      # The two bearer tokens (app-publish, and the acceptance peer's) are
-      # each fetched, masked and used inside this one step, so neither ever
-      # reaches $GITHUB_ENV, a step output, or another step's process.
-      # HAR-139: the devices hold no credential the runner hands over. Each
-      # simdevice run is in DPS mode, with the state dir the step above made
-      # (its own key and certificate) and the DPS ID scope, which is not a
-      # secret.
+      # Both bearer tokens are fetched, masked and used inside this step only,
+      # never in $GITHUB_ENV or a step output. The devices run in DPS mode with
+      # their own keys; the ID scope is not a secret.
       - name: Run the live acceptance suite
         env:
           ACCEPTANCE_BASE_URL: https://${{ needs.deploy.outputs.hostname }}/api
@@ -479,16 +428,10 @@ jobs:
           fi
           export ACCEPTANCE_BEARER_TOKEN
 
-          # HAR-65: a second caller's token, for the HAR-55 cross-user proof.
-          # The acceptance peer holds no Azure roles and federates the same
-          # development subject as app-publish (HAR-61). It signs in from its
-          # own throwaway AZURE_CONFIG_DIR, so the app-publish login above is
-          # never touched. The JWT payload is decoded only to compare its
-          # appid/azp claim; no claim value is printed.
-          # HAR-118: telemetry is off for the peer's az calls. With it on,
-          # each az command forks a detached uploader that keeps writing
-          # under $PEER_AZ/telemetry/ after az returns, and the rm -rf below
-          # raced it ("Directory not empty", run 44960958060).
+          # A second caller's token, for the cross-user proof. The peer holds no
+          # Azure roles and signs in from its own AZURE_CONFIG_DIR; only its
+          # appid/azp claim is compared, never printed. az telemetry is off, or
+          # its detached uploader races the rm -rf below.
           echo "acceptance peer token: minting"
           if [ -z "$PEER_CLIENT_ID" ]; then
             echo "vars.AZURE_ACCEPTANCE_PEER_CLIENT_ID is empty on the development environment (bootstrap sets it, HAR-61)." >&2
@@ -582,21 +525,16 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # HAR-101 (goal HAR-71): the live browser proof (HAR-99). On the PRODUCTION
-  # web app, which Vercel builds from main on its own, the acceptance user
-  # signs in through Microsoft's real pages with a TOTP code, starts a cook on
-  # the web device, sees a reading simdevice pushes, and stops the cook. In
-  # parallel with `acceptance`: it sends as its own device, and its first step
-  # waits up to 15 min for Vercel to serve this commit anyway.
+  # The live browser proof on the production web app (Vercel builds main): the
+  # acceptance user signs in with a TOTP code, starts a cook on the web device,
+  # sees a reading simdevice pushes, and stops it. It waits up to 15 min for
+  # Vercel to serve this commit.
   web-acceptance:
     needs: deploy
     # Skipped when the deploy job published nothing, as `acceptance` is.
     if: needs.deploy.outputs.deployed == 'true'
-    # Never alongside ios-live-proof.yml's ios-acceptance job: both sign in as
-    # the acceptance user with a TOTP code, and Microsoft refuses a code that
-    # was already used. Each waits while the other runs; neither is cancelled
-    # (see ios-live-proof.yml's header for why the group never holds two
-    # pending jobs).
+    # Never alongside ios-live-proof.yml's ios-acceptance: both sign in as the
+    # TOTP user, and Microsoft refuses a reused code. Neither is cancelled.
     concurrency:
       group: acceptance-user-totp
       cancel-in-progress: false
@@ -613,12 +551,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # When production already serves a main commit newer than this checkout,
-      # the proof runs `git fetch origin <sha> <sha>` (isAncestorCommit in
-      # apps/web-e2e/live/helpers.ts). The checkout keeps no token, so prove
-      # here, before the proof's 15 min wait, that origin answers a fetch
-      # without one (the repository is public), and that the commit the proof
-      # will wait for is a full 40-character sha.
+      # The proof may `git fetch origin <sha> <sha>` with no token kept, so
+      # prove first that origin answers without one and the sha is full.
       - name: Check origin answers a fetch without a token
         env:
           SHA: ${{ needs.deploy.outputs.sha }}
@@ -665,11 +599,7 @@ jobs:
           go-version-file: apps/data-pusher/go.mod
           cache: false
 
-      # HAR-176: the Go module cache ci.yml's `build-go (data-pusher)` saved on
-      # main for this go.mod/go.sum. On a hit the build never contacts the
-      # module proxy, so a proxy error cannot fail the job. Path list and
-      # action must match ci.yml's "Cache Go modules" step exactly. Exact key
-      # only: a near match would hold another go.sum's modules.
+      # The Go module cache, as in the acceptance job above.
       - name: Restore the Go module cache (from CI on main)
         id: go-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -720,11 +650,8 @@ jobs:
       - name: Install the azure-iot CLI extension
         run: az extension add --name azure-iot --version 1.0.0 --yes
 
-      # The third standing device, <simulated_device_id>-web, the proof's own:
-      # the same migration, `identity init` and enrol-device.sh, with the same
-      # flags and reasons, as the `acceptance` job's step for its two devices
-      # (HAR-139). The proof registers it with the API as the acceptance user;
-      # this only gives it its identity.
+      # The proof's own device, <simulated_device_id>-web, enrolled exactly as
+      # the acceptance job's devices are.
       - name: Enrol the web device through DPS
         env:
           HUB: ${{ needs.deploy.outputs.iot_hub_hostname }}
@@ -811,19 +738,11 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # The HAR-44-style leak check (.github/scripts/web-acceptance-leak-check.cjs),
-      # over this job's raw proof output (the file tee wrote, before GitHub's
-      # masking, so a masked secret is still caught) and every sign-in
-      # diagnostic the proof wrote (HAR-121): no connection-string key field,
-      # no password, no TOTP secret, no TOTP code from any 30 s window the
-      # job can have run in (the 30 min timeout, plus a margin), no claim
-      # code (HAR-138), and no PEM private key block or JSON claim-code value
-      # (HAR-139). Line numbers
-      # only; nothing found is printed. HAR-126: it runs BEFORE the upload
-      # below and deletes every diagnostic with a finding, so the upload
-      # cannot include one. Exit 0 is clean, 1 is a finding (handled), 2 is a
-      # check that could not finish or delete; `checked` is set only on 0 or
-      # 1, and the upload needs it.
+      # Leak check over the raw proof output (before GitHub's masking) and every
+      # sign-in diagnostic: connection-string keys, password, TOTP secret and
+      # codes, claim codes, PEM keys. Prints line numbers only, and deletes any
+      # diagnostic with a finding before the upload. Exit 0 clean, 1 finding
+      # (handled), 2 could not finish; the upload needs `checked`.
       - name: Check the proof's output and sign-in diagnostics for leaked secrets
         id: leak-check
         if: always()
@@ -841,15 +760,9 @@ jobs:
           fi
           exit "$rc"
 
-      # On failure: the proof's own failure screenshot, taken only after
-      # sign-in (the sign-in pages show the UPN and what was typed), and the
-      # sign-in diagnostic, which names which of Microsoft's selectors were on
-      # the page and holds no typed value, cookie or query string. Trace,
-      # video and Playwright's failure screenshot and page snapshot are off
-      # (playwright.live.config.ts); the globs keep this to those two even
-      # so. Only after the leak check above finished: a diagnostic it found
-      # anything in is already deleted, and if it could not finish nothing is
-      # uploaded.
+      # On failure: the proof's screenshot (taken only after sign-in) and the
+      # sign-in diagnostic, which holds no typed value, cookie or query string.
+      # Only after the leak check finished.
       - name: Upload the proof's failure screenshots and sign-in diagnostics
         if: failure() && steps.leak-check.outputs.checked == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

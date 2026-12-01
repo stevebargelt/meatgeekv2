@@ -47,21 +47,12 @@ jobs:
         if: hashFiles('apps/ios/scripts/test/**/*.test.mjs') != ''
         run: node --test 'apps/ios/scripts/test/**/*.test.mjs'
 
-  # HAR-160 (goal HAR-157) — builds the iOS app (apps/ios, HAR-158) and runs
-  # its shared `MeatGeek` scheme's tests in the simulator. No signing, no
-  # secret, no OIDC, no environment, `contents: read` only, so it runs on fork
-  # pull requests too.
-  #
-  # HAR-160 ran it on every pull request, without a path filter. It now runs
-  # only on the paths above: at about 20 minutes it was the longest wait on
-  # every pull request, most of which change nothing the app is built from. A
-  # workflow its path filter skips reports no check at all, so nothing shows
-  # green in its place.
-  #
-  # macos-26 is the arm64 image. Its Xcodes and simulators are listed in
-  # https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md;
-  # when that list drops XCODE_APP or IOS_SIMULATOR, change both here and in
-  # apps/ios/README.md.
+  # Builds the iOS app and runs the `MeatGeek` scheme's tests in the simulator.
+  # No signing, no secret, no OIDC, so it runs on fork pull requests. Path
+  # filtered: a skipped workflow reports no check at all, so nothing shows green
+  # in its place. macos-26 is arm64; when its image drops XCODE_APP or
+  # IOS_SIMULATOR (see the runner-images macos-26-arm64 readme), change both here
+  # and in apps/ios/README.md.
   ios:
     runs-on: macos-26
     timeout-minutes: 30

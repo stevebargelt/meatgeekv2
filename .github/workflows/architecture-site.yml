@@ -1,20 +1,12 @@
-# Publish Architecture Site (HAR-52)
+# Publish Architecture Site
 #
-# Every merge to main builds the LikeC4 architecture model in
-# docs/architecture/likec4 and publishes it to GitHub Pages at
-# https://stevebargelt.github.io/meatgeekv2/. No path filter: every merge
-# publishes, so the site always matches main.
+# Every merge to main checks and builds the LikeC4 model in docs/architecture/likec4
+# and publishes it to https://stevebargelt.github.io/meatgeekv2/. A model that fails
+# its `check` is never published. --use-hash-history, because GitHub Pages has no
+# SPA fallback and /view/<id> paths would 404 on reload.
 #
-# The model's `check` script runs before the build, so a model that fails its
-# checks is never published. The site is built with --use-hash-history because
-# GitHub Pages has no SPA fallback: /view/<id> paths would 404 on reload, while
-# hash links (https://stevebargelt.github.io/meatgeekv2/#/view/index/) always
-# resolve.
-#
-# Credentials: none. `id-token: write` exists only so actions/deploy-pages can
-# mint the token the Pages deployment API requires; nothing here logs in to
-# Azure or reads a secret. Because the workflow holds `id-token: write`, every
-# `uses:` is pinned to a full commit SHA (MG-39).
+# No Azure login and no secret. `id-token: write` is only for actions/deploy-pages,
+# and because it is held, every `uses:` is pinned to a full commit SHA.
 
 name: Publish Architecture Site
 
