@@ -94,6 +94,37 @@ describe('cook detail', () => {
     expect(screen.queryByText('Ended', { selector: 'dt' })).toBeNull();
   });
 
+  it('shows the current Smoker Target and the Smoker Range, read-only', async () => {
+    fakeApi({
+      ...COOK,
+      smokerTarget: 275,
+      smokerTargets: [
+        { temperature: 225, setAt: COOK.startTime },
+        { temperature: 275, setAt: '2026-11-20T18:00:00.000Z' },
+      ],
+      smokerRange: 20,
+    });
+    renderPages('/cooks/cook-1');
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    await waitFor(() => expect(field('Device')).toBe('Brisket Box'));
+    expect(field('Smoker target')).toBe('275 °F');
+    expect(field('Smoker range')).toBe('± 20 °F');
+    expect(screen.queryByRole('spinbutton')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it("shows the Smoker Target and Smoker Range in a celsius device's unit", async () => {
+    fakeApi({ ...COOK, smokerRange: 25 }, undefined, {
+      ...BRISKET_BOX,
+      configuration: { temperatureUnit: 'celsius' },
+    });
+    renderPages('/cooks/cook-1');
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    // 225 °F = 107.2 °C; a range of 25 °F is 13.9 °C wide.
+    await waitFor(() => expect(field('Smoker target')).toBe('107.2 °C'));
+    expect(field('Smoker range')).toBe('± 13.9 °C');
+  });
+
   it('has the live panel and chart region for an active cook, and no live panel once completed', async () => {
     fakeApi(COOK);
     const { unmount } = renderPages('/cooks/cook-1');
@@ -116,7 +147,7 @@ describe('cook detail', () => {
     fakeApi(makeCook({ id: 'cook-1', status: 'completed' }));
     renderPages('/cooks/cook-1');
     await screen.findByRole('heading', { name: 'Saturday brisket' });
-    for (const label of ['Smoker target', 'Notes']) {
+    for (const label of ['Smoker target', 'Smoker range', 'Notes']) {
       expect(field(label)).toBe('—');
     }
   });

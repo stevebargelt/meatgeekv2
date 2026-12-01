@@ -32,6 +32,10 @@ public struct StubAPI: APIProtocol {
         = { _ in throw NotStubbed(operationID: "updateCookTargets") }
     public var acknowledgeMilestoneHandler: @Sendable (Operations.AcknowledgeMilestone.Input) async throws -> Operations.AcknowledgeMilestone.Output
         = { _ in throw NotStubbed(operationID: "acknowledgeMilestone") }
+    public var updateSmokerTargetHandler: @Sendable (Operations.UpdateSmokerTarget.Input) async throws -> Operations.UpdateSmokerTarget.Output
+        = { _ in throw NotStubbed(operationID: "updateSmokerTarget") }
+    public var updateSmokerRangeHandler: @Sendable (Operations.UpdateSmokerRange.Input) async throws -> Operations.UpdateSmokerRange.Output
+        = { _ in throw NotStubbed(operationID: "updateSmokerRange") }
     public var negotiateHandler: @Sendable (Operations.Negotiate.Input) async throws -> Operations.Negotiate.Output
         = { _ in throw NotStubbed(operationID: "negotiate") }
     public var getCurrentTemperaturesHandler: @Sendable (Operations.GetCurrentTemperatures.Input) async throws -> Operations.GetCurrentTemperatures.Output
@@ -101,6 +105,14 @@ extension StubAPI {
 
     public func acknowledgeMilestone(_ input: Operations.AcknowledgeMilestone.Input) async throws -> Operations.AcknowledgeMilestone.Output {
         try await acknowledgeMilestoneHandler(input)
+    }
+
+    public func updateSmokerTarget(_ input: Operations.UpdateSmokerTarget.Input) async throws -> Operations.UpdateSmokerTarget.Output {
+        try await updateSmokerTargetHandler(input)
+    }
+
+    public func updateSmokerRange(_ input: Operations.UpdateSmokerRange.Input) async throws -> Operations.UpdateSmokerRange.Output {
+        try await updateSmokerRangeHandler(input)
     }
 
     public func negotiate(_ input: Operations.Negotiate.Input) async throws -> Operations.Negotiate.Output {
@@ -215,7 +227,6 @@ extension StubAPI {
 
     private static func uiTestParts(now: @escaping @Sendable () -> Date) -> (api: StubAPI, cooks: StubCooks) {
         var api = StubAPI()
-        api.getUserProfileHandler = { _ in .ok(.init(body: .json(try user(name: uiTestUserName)))) }
         let devices = StubDevices(now: now)
         api.getDevicesHandler = { _ in await devices.list() }
         api.claimDeviceHandler = { input in await devices.claim(input) }
@@ -228,7 +239,16 @@ extension StubAPI {
         api.stopCookHandler = { input in await cooks.stop(input) }
         api.updateCookTargetsHandler = { input in await cooks.updateTargets(input) }
         api.acknowledgeMilestoneHandler = { input in await cooks.acknowledge(input) }
+        api.updateSmokerTargetHandler = { input in await cooks.updateSmokerTarget(input) }
+        api.updateSmokerRangeHandler = { input in await cooks.updateSmokerRange(input) }
         api.getCookChartHandler = { input in await cooks.chart(input) }
+        // The fixed user decodes from a literal, so it never fails.
+        // swiftlint:disable:next force_try
+        let profile = StubProfile(user: try! user(name: uiTestUserName)) { range in
+            await cooks.setOwnerDefaultSmokerRange(range)
+        }
+        api.getUserProfileHandler = { _ in await profile.get() }
+        api.putUserProfileHandler = { input in await profile.put(input) }
         let pushTokens = StubPushTokens(now: now)
         api.listPushTokensHandler = { _ in await pushTokens.list() }
         api.registerPushTokenHandler = { input in await pushTokens.register(input) }

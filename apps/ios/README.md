@@ -478,7 +478,13 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   `COOK_ALREADY_ACTIVE` says "This device already has an active cook." with a
   button that opens it; a 503 `DEVICE_TWIN_UPDATE_FAILED` says the cook was
   saved but the device was not told, with Retry (same id and body) and Open
-  the cook. Other refusals keep the API's message.
+  the cook. Other refusals keep the API's message. #480: an attempt (the
+  access token, then `POST /cooks`) that has not answered after 10 s is given
+  up, its late answer dropped (`Deadline`), and the same body sent once more;
+  a second that does not answer either says "Starting the cook got no
+  answer…", so the sheet leaves "Starting…" within 20 s. Neither MSAL's
+  silent token nor URLSession (60 s per request) has a shorter bound of its
+  own, and the live proof waits 30 s.
 - **Detail** (`CookDetailModel`): status, device, start, end (or the
   elapsed time while active, `H:MM:SS` on the injected clock), the Smoker
   Target, notes, then the Cuts in Food Port order with each Milestone's state
@@ -546,6 +552,18 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   every connection writes its steps to a `LiveConnectionLog` that the cook
   screen shows. A Foundation start error (a `URLError`) is logged as its domain
   and code only, so the log carries no URL (`LiveConnectionEvent.reason`).
+  The log also shows each access-token step except a cache hit (#484, below).
+  Stopping a hub never runs on the main thread: SignalR-Client-Swift's stop
+  waits for a start in flight to end, up to URLSession's 60 s (#484).
+- **Access token** (`SharedAccessToken`, #484): every API call's bearer token
+  comes from one shared token, cached until 5 minutes before it expires. While
+  one `acquireTokenSilent` is in flight every other caller waits for it, and
+  one that has not answered in 5 s (`SharedAccessToken.stallLimit`) is given
+  up so the next caller asks afresh. The suspicion (#484, not yet proven) is
+  that several silent-token calls at once (the Start sheet and two live
+  connections) sometimes never call back, so the request each was for is
+  never sent. Sign-in (before and after the sheet) and sign-out forget the
+  token.
 - **Panel** (`LivePanelModel`, view `MeatGeek/LivePanelView.swift`): Smoker and
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
@@ -631,27 +649,40 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 
 - **Data.** The activity's attributes (`cookId`, `cookName`, `startTime`) and
   content state (the latest reading's smoker and probes in °F, the cook's
-  targets, the device's unit, the reading's time, the probes' reached times
-  (`targetsReached`), the update's send time (`updatedAt`), `ended` and the
-  cook's end (`endedAt`)) are the spec's
+  targets, the Smoker Range with a Smoker Target (`smokerRange`, ± °F,
+  #371), the device's unit, the reading's time, the probes' reached times
+  (`targetsReached`), each Food Port's Cut name (`cutNames`, #380), the
+  update's send time (`updatedAt`), `ended` and the cook's end (`endedAt`))
+  are the spec's
   `CookActivityAttributes` and `CookActivityContentState`
   (`libs/api-specs/spec/components/schemas/live-activity.yaml`), generated
   into `MeatGeekAPI` like every other type. `MeatGeekActivity` makes the
   generated attributes ActivityKit's `ActivityAttributes`, so a push and the
   app carry the same JSON. Dates in them are ISO strings, not `date-time`:
-  ActivityKit decodes a push with a default `JSONDecoder`.
+  ActivityKit decodes a push with a default `JSONDecoder`. The content state
+  allows no other properties, so a build decodes only the fields it was
+  built with: once the server sends a new field (`cutNames`, #380;
+  `smokerRange`, #371), an older
+  build drops those pushes and its activity stops updating until the app is
+  updated.
 - **What it shows** (`CookActivityPresenter`, MeatGeekKit): the cook's name;
   the elapsed time, ticking from the cook's start; the smoker as reading
-  against target (`224° / 225°`, `224°` with no target, `—` with no reading);
+  against target and Smoker Range (`224° / 225° ±25°`; the range converts as
+  a difference to one decimal, as the cook screen shows it, so ±25 °F is
+  `±13.9°` in celsius; `224°` with no target, `—`
+  with no reading);
   and each probe that has a reading next to its target (`187° → 203°`). A
-  probe with no reading is left out. A reached probe shows the mark and the
+  probe with no reading is left out. A probe is labelled with its Cut's name
+  (`Brisket point`), `Food 1` when its Food Port has none; the compact Dynamic
+  Island keeps `F1`. A reached probe shows the mark and the
   local time it was reached (`204° · 203° ✓ 3:42 PM`) until it re-arms; the
   smoker never shows a mark. Whole degrees in the device's unit, converted
   from °F as the live panel converts.
   - The **Dynamic Island** shows the probe closest to a target it has not
     reached (a tie goes to the lower probe); when every shown probe with a
     target has reached it, the most recently reached one with the mark and
-    no time (`204° ✓`); with no probe target, the smoker.
+    no time (`204° ✓`); with no probe target, the smoker, without its range
+    (`224° / 225°`).
   - **Stale**: each update's stale date is three minutes after its
     `updatedAt` (`CookActivityPresenter.staleDate`). When the system says it
     has passed (`context.isStale`), the activity shows `as of 3:42 PM`, the

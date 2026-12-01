@@ -14,6 +14,9 @@ So every child that reaches a parent by name carries `lifecycle { replace_trigge
 ## Consequences
 
 - `tf-static-checks.sh` check 18 derives every name reference from the code and fails when its child has no matching `.id` trigger. Hand-maintained lists of these pairs are not needed.
-- Adding or rewriting a trigger on a resource already in state plans as "No changes".
+- Adding or rewriting a trigger on a resource already in state plans as "No changes": a lifecycle block is not part of resource state.
+- A trigger whose parent is planned for create does not fire, under either form, so adding a trigger next to a new parent adds no replacement to that plan.
+- `terraform_data` keeps its `id` across an in-place update and regenerates it only on replacement, which is why a handle carries its payload in `triggers_replace`.
+- `replace_triggered_by` cannot reach across a module boundary, and an `output` block cannot carry a `lifecycle` block; check 18's header lists those exclusions.
 
 History: MG-48.

@@ -37,7 +37,8 @@ public struct CookActivityPresentation: Equatable, Sendable {
     /// The elapsed time ticks from here; nil when the start time does not
     /// parse, and once the cook has ended (nothing ticks then).
     public let startedAt: Date?
-    /// "224° / 225°": the smoker's reading against its target; "224°" with no
+    /// "224° / 225° ±25°": the smoker's reading against its target and the
+    /// Smoker Range (#371; "224° / 225°" with no range); "224°" with no
     /// target, "—" with no reading. Never a reached mark.
     public let smoker: String
     /// Each probe that has a reading, in order: "187° → 203°", "187°" with
@@ -57,13 +58,17 @@ public struct CookActivityPresentation: Equatable, Sendable {
     public let url: URL
 
     public struct Probe: Equatable, Sendable, Identifiable {
+        /// Its Cut's name (#380); "Food 1" when it has none.
         public let label: String
         public let text: String
-        public var id: String { label }
+        /// The Food Port's own label ("Food 1"): two Cuts may share a name.
+        public let id: String
 
-        public init(label: String, text: String) {
+        /// `id` defaults to `label`, as it is for a probe with no Cut name.
+        public init(label: String, text: String, id: String? = nil) {
             self.label = label
             self.text = text
+            self.id = id ?? label
         }
     }
 
@@ -152,9 +157,11 @@ public enum CookActivityPresenter {
             food3Temp: reading?.food3,
             food4Temp: reading?.food4,
             targetTemps: targets(cook),
+            smokerRange: cook.smokerTarget == nil ? nil : cook.smokerRange,
             temperatureUnit: unit,
             readingTime: reading?.timestamp,
             targetsReached: reached(cook),
+            cutNames: cutNames(cook),
             updatedAt: iso(now),
             ended: cook.status == .active ? nil : true,
             endedAt: cook.status == .active ? nil : cook.endTime.map(iso)
@@ -215,18 +222,24 @@ public enum CookActivityPresenter {
     ) -> CookActivityPresentation {
         let unit = state.temperatureUnit
         let smoker = row(state.smokerTemp, target: state.targetTemps?.grill, unit: unit, separator: " / ")
+        // The range as the cook screen shows it (SmokerText.range): a
+        // difference, to one decimal, so a small range never reads "±0°".
+        let smokerWithRange = smokerRange(state).map {
+            smoker + " ±" + CookText.number(SmokerText.difference($0, unit: unit)) + "°"
+        } ?? smoker
         let shown = probeChannels.compactMap { channel -> ShownProbe? in
             guard let value = value(channel, in: state) else { return nil }
             let target = channel.targetKey.value(in: state.targetTemps)
             let reachedAt = target == nil ? nil : date(reachedTime(channel, in: state.targetsReached))
-            return ShownProbe(channel: channel, value: value, target: target, reachedAt: reachedAt)
+            let label = cutName(channel, in: state.cutNames) ?? channel.label
+            return ShownProbe(channel: channel, label: label, value: value, target: target, reachedAt: reachedAt)
         }
         let probes = shown.map { probe -> CookActivityPresentation.Probe in
             var text = row(probe.value, target: probe.target, unit: unit, separator: probe.reachedAt == nil ? " → " : " · ")
             if let at = probe.reachedAt {
                 text += " ✓ " + LiveText.time(at, locale: locale, timeZone: timeZone)
             }
-            return .init(label: probe.channel.label, text: text)
+            return .init(label: probe.label, text: text, id: probe.channel.label)
         }
         let status: CookActivityPresentation.Status
         if state.replaced == true {
@@ -258,7 +271,7 @@ public enum CookActivityPresenter {
         return CookActivityPresentation(
             cookName: attributes.cookName,
             startedAt: status == .ended || status == .replaced ? nil : date(attributes.startTime),
-            smoker: smoker,
+            smoker: smokerWithRange,
             probes: probes,
             island: chosen.island,
             islandTrailing: trailing,
@@ -270,6 +283,8 @@ public enum CookActivityPresenter {
 
     private struct ShownProbe {
         let channel: LiveChannel
+        /// Its Cut's name, or the channel's label ("Food 1") with none.
+        let label: String
         let value: Double
         let target: Double?
         let reachedAt: Date?
@@ -298,7 +313,7 @@ public enum CookActivityPresenter {
     private static func island(
         _ probe: ShownProbe, text: String, unit: TemperatureUnit
     ) -> (island: CookActivityPresentation.Island, reading: String) {
-        (.init(label: probe.channel.label, shortLabel: "F" + probe.channel.label.suffix(1), text: text), degrees(probe.value, unit: unit))
+        (.init(label: probe.label, shortLabel: "F" + probe.channel.label.suffix(1), text: text), degrees(probe.value, unit: unit))
     }
 
     private static func distance(_ probe: ShownProbe) -> Double {
@@ -313,6 +328,11 @@ public enum CookActivityPresenter {
         // Half up, as the live panel rounds; never "-0°".
         let whole = Int((value + 0.5).rounded(.down))
         return "\(whole)°"
+    }
+
+    /// The Smoker Range to show: only with a Smoker Target (#371).
+    private static func smokerRange(_ state: CookActivityContentState) -> Double? {
+        state.targetTemps?.grill == nil ? nil : state.smokerRange
     }
 
     private static func row(_ value: Double?, target: Double?, unit: TemperatureUnit, separator: String) -> String {
@@ -361,6 +381,28 @@ public enum CookActivityPresenter {
         milestones
             .filter { $0.state == .reached && $0.reachedAt != nil }
             .max { $0.reachedAt! < $1.reachedAt! }
+    }
+
+    /// The name of the Cut on the channel's Food Port; nil with none, or a blank one.
+    private static func cutName(_ channel: LiveChannel, in names: Components.Schemas.CookActivityCutNames?) -> String? {
+        let name: String? = switch channel {
+        case .smoker: nil
+        case .food1: names?.probe1
+        case .food2: names?.probe2
+        case .food3: names?.probe3
+        case .food4: names?.probe4
+        }
+        guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return name
+    }
+
+    /// Per Food Port, the name of its Cut, as the server fills them.
+    private static func cutNames(_ cook: Cook) -> Components.Schemas.CookActivityCutNames? {
+        func name(_ port: Components.Schemas.FoodPort) -> String? { cut(on: port, in: cook)?.name }
+        let result = Components.Schemas.CookActivityCutNames(
+            probe1: name(._1), probe2: name(._2), probe3: name(._3), probe4: name(._4)
+        )
+        return result == .init() ? nil : result
     }
 
     private static func reachedTime(_ channel: LiveChannel, in reached: Components.Schemas.CookActivityTargetsReached?) -> String? {

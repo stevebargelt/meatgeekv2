@@ -13,7 +13,6 @@ import type {
   Cut,
   MilestonesPending,
   MilestonesSeen,
-  SmokerReady,
   SmokerReadyStored,
   SmokerTargetChange,
   TargetsAlerted,
@@ -22,7 +21,10 @@ import type {
   TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
 
+import type { Alarm, AlarmRuleStored } from '../../functions/cooks/alarm-rule';
+import { alarmsOnStop } from '../../functions/cooks/cook-alarms';
 import { milestoneStateOf } from '../../functions/cooks/cook-milestones';
+import { smokerStateOf } from '../../functions/cooks/cook-smoker';
 import { getCosmosAdapter } from './cosmos-adapter';
 
 /**
@@ -49,6 +51,9 @@ const COOK_FIELDS = [
   'startTime',
   'endTime',
   'smokerTarget',
+  'smokerTargets',
+  'smokerRange',
+  'smokerReady',
   'cuts',
   'liveActivityChannelId',
   'notes',
@@ -67,7 +72,7 @@ void cookFieldsAreExhaustive;
 type StoredCook = Cook;
 
 /** A stored cook with the fields that are stored but never returned: the
- *  Smoker Target history, Smoker Range and Smoker Ready state (#368, see
+ *  Smoker Ready rule's own state (#368, see
  *  apps/api/src/functions/cooks/cook-smoker.ts); the Cook's Cuts and the Milestone rule's state (#355, see
  *  apps/api/src/functions/cooks/cook-milestones.ts); and the `reachedAt` whose
  *  alert Apple accepted, for the smoker and per Milestone (#244, see
@@ -94,16 +99,16 @@ export interface StoredCookDocument extends Cook {
   /** #355: per Milestone id, the `reachedAt` whose alert every phone answered. */
   milestonesAlerted?: Record<string, string>;
   /** #368: every Smoker Target the Owner set, with when; the last is current
-   *  and equals `targetTemps.grill` while the Cook has one. */
+   *  and equals `targetTemps.grill` while the Cook has one. Returned (#369). */
   smokerTargets?: SmokerTargetChange[];
-  /** #368: ±°F around the Smoker Target. */
-  smokerRange?: number;
-  /** #368: Smoker Ready for the current Smoker Target. */
-  smokerReady?: SmokerReady;
   /** #368: the Smoker Ready rule's pending and newest-seen Reading times. */
   smokerReadyStored?: SmokerReadyStored;
   /** #368: the `readyAt` whose Smoker Ready Notification every phone answered. */
   smokerReadyAlerted?: string;
+  /** #296: the Cook's Alarms, open and cleared (functions/cooks/cook-alarms.ts). Not returned yet. */
+  alarms?: Alarm[];
+  /** #296: the Alarm rule's excursion, clear-run, newest-seen and Notification times. */
+  alarmsStored?: AlarmRuleStored;
   /** #250: when the lock-screen activity's last update was accepted by Apple. */
   activityUpdatedAt?: string;
   /** #250: the content state of that update, so the end carries the last temperatures. */
@@ -156,6 +161,14 @@ export function toCook(document: StoredCook): Cook {
   if (cook['smokerTarget'] === undefined && typeof grill === 'number') {
     cook['smokerTarget'] = grill;
   }
+  // #369: the Smoker Target history, Smoker Range and Smoker Ready, always.
+  // A cook stored before #368 has none of them stored: its history is its
+  // start's Smoker Target, its range the default and Smoker Ready as #237's
+  // reach left it (./cook-smoker.ts `smokerStateOf`).
+  const smoker = smokerStateOf(document as StoredCookDocument);
+  cook['smokerTargets'] = smoker.smokerTargets.map(change => ({ ...change }));
+  cook['smokerRange'] = smoker.smokerRange;
+  cook['smokerReady'] = { ...smoker.smokerReady };
   // A cook stored before Cuts has probe targets instead: return the Cuts the
   // Milestone rule runs on for it (./cook-milestones.ts `milestoneStateOf`, the
   // #355 bridge), so its Milestones can be seen and acknowledged.
@@ -634,10 +647,13 @@ export class CooksRepository {
 
       // Replace the WHOLE stored document (unmodelled stored fields survive the
       // write); only the value returned to the caller is projected to Cook.
-      const stopped: StoredCook = {
-        ...existing.document,
+      const document: StoredCookDocument = existing.document;
+      const stopped: StoredCookDocument = {
+        ...document,
         status: 'completed',
         endTime,
+        // #296: stopping clears the open Alarm, so nothing is sent for it again.
+        ...(document.alarms === undefined ? {} : alarmsOnStop(document, endTime)),
       };
 
       // MG-84: if this cook holds its device lock, release the lock in the same

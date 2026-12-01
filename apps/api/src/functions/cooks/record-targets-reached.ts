@@ -24,7 +24,14 @@ import {
 } from './target-alerts';
 import { updateCookActivity } from './cook-activity';
 import { milestoneFields, milestoneStateOf } from './cook-milestones';
-import { smokerAfterReadings, smokerFields, smokerReachDropped, smokerStateOf } from './cook-smoker';
+import { alarmFields, alarmsAfterReadings, alarmStateOf } from './cook-alarms';
+import {
+  hasSmokerTarget,
+  smokerAfterReadings,
+  smokerFields,
+  smokerReachDropped,
+  smokerStateOf,
+} from './cook-smoker';
 import { applyMilestoneReadings } from './milestone-rule';
 
 /**
@@ -324,15 +331,28 @@ export async function recordTargetsReachedHandler(
           const smokerAfter = smokerAfterReadings(cook, smokerBefore, group.readings);
           const milestonesBefore = milestoneStateOf(cook);
           const milestonesAfter = applyMilestoneReadings(milestonesBefore, group.readings);
+          // #296: Smoker out of Range, judged against the Smoker after these Readings.
+          const alarmsBefore = alarmStateOf(cook);
+          const alarmsAfter = alarmsAfterReadings(
+            alarmsBefore,
+            smokerAfter,
+            hasSmokerTarget(cook),
+            group.readings
+          );
           // A cook stored before #355 has no Cuts yet: they are written with
           // its first change.
-          if (smokerAfter === smokerBefore && milestonesAfter === milestonesBefore) {
+          if (
+            smokerAfter === smokerBefore &&
+            milestonesAfter === milestonesBefore &&
+            alarmsAfter === alarmsBefore
+          ) {
             return undefined;
           }
           // #237's smoker reach is gone: Smoker Ready replaces it.
           return {
             ...milestoneFields(milestonesAfter),
             ...smokerFields(smokerAfter),
+            ...alarmFields(alarmsAfter),
             ...smokerReachDropped(cook),
           };
         });

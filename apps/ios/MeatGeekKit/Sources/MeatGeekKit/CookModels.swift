@@ -24,6 +24,19 @@ public final class StartCookModel {
     public nonisolated static let alreadyActiveMessage = "This device already has an active cook."
     public nonisolated static let twinFailedMessage =
         "The cook was saved, but the device was not told about it. Retry to tell the device."
+    public nonisolated static let noAnswerMessage =
+        "Starting the cook got no answer. It may have started: tap Start again to check, which cannot start it twice."
+
+    /// #480: how long one attempt (the access token, then `POST /cooks`) may
+    /// take before it is given up and the same request sent again. Neither
+    /// step has a bound of its own short enough: MSAL's silent token is a
+    /// callback with none, and URLSession waits 60 s for a request that went
+    /// out on a connection that answers nothing.
+    public nonisolated static let attemptTimeout: Duration = .seconds(10)
+    /// Attempts per tap, each with the same id, so a resend after one that
+    /// did reach the API replays that cook (200) instead of starting another.
+    /// Start ends within `attemptTimeout * attempts`.
+    public nonisolated static let attempts = 2
 
     public let deviceID: String
     public let deviceName: String
@@ -36,14 +49,22 @@ public final class StartCookModel {
     public private(set) var sending = false
 
     @ObservationIgnored private let cooks: CooksModel
+    /// What `attemptTimeout` is measured with.
+    @ObservationIgnored private let sleep: LiveSleep
     /// The body last sent, for Retry after a 503.
     @ObservationIgnored private var sent: Components.Schemas.StartCookRequest?
 
-    public init(device: Device, cooks: CooksModel, makeID: () -> String = { UUID().uuidString.lowercased() }) {
+    public init(
+        device: Device,
+        cooks: CooksModel,
+        makeID: () -> String = { UUID().uuidString.lowercased() },
+        sleep: @escaping LiveSleep = LiveServices.realSleep
+    ) {
         self.deviceID = device.id
         self.deviceName = device.name
         self.cookID = makeID()
         self.cooks = cooks
+        self.sleep = sleep
     }
 
     /// Checks the fields, then starts the cook. Returns it once started
@@ -67,18 +88,40 @@ public final class StartCookModel {
         sending = true
         defer { sending = false }
         sent = body
-        let output: Operations.StartCook.Output
-        do {
-            // #251: names this phone, so the server does not start a second
-            // activity here for the cook this phone starts itself.
-            let phone = cooks.notifications?.registeredTokenID
-            output = try await cooks.session.perform { api in
-                try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+        // #251: names this phone, so the server does not start a second
+        // activity here for the cook this phone starts itself.
+        let phone = cooks.notifications?.registeredTokenID
+        let session = cooks.session
+        var answer: Operations.StartCook.Output?
+        // #480: an attempt that has not answered by its deadline is given up
+        // (its late answer is dropped) and the same body sent again.
+        for _ in 0..<Self.attempts where answer == nil {
+            do {
+                answer = try await Deadline.within(Self.attemptTimeout, sleep: sleep) {
+                    try await session.perform { api in
+                        try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+                    }
+                }
+            } catch is DeadlinePassed {
+                continue
+            } catch is CancellationError {
+                // Whoever ran Start went away: no resend, nothing to show.
+                // A request URLSession cancelled while Start's caller is
+                // still here is no answer, and the cook may exist: say so,
+                // as the screen did before #492 (in other words).
+                if !Task.isCancelled {
+                    outcome = .problem(APIProblem(message: SessionModel.interruptedMessage))
+                }
+                return nil
+            } catch SessionError.sessionEnded {
+                return nil
+            } catch {
+                outcome = .problem(APIProblem(error: error))
+                return nil
             }
-        } catch SessionError.sessionEnded {
-            return nil
-        } catch {
-            outcome = .problem(APIProblem(error: error))
+        }
+        guard let output = answer else {
+            outcome = .problem(APIProblem(message: Self.noAnswerMessage))
             return nil
         }
         switch output {
@@ -265,7 +308,7 @@ public final class CookDetailModel {
     public private(set) var chart: CookChartModel?
 
     @ObservationIgnored private let cooks: CooksModel
-    @ObservationIgnored private var started = false
+    @ObservationIgnored private let firstLoad = FirstLoad()
     /// Whether the screen is showing, and the scene phase: passed on to the live
     /// panel, including one made after the cook loads.
     @ObservationIgnored private var visible = false
@@ -284,16 +327,21 @@ public final class CookDetailModel {
     }
 
     /// The first time the screen shows: `GET /cooks/{cookId}`. Later calls
-    /// do nothing; `reload()` reads it again.
+    /// wait for it and read nothing more; `reload()` reads it again. A caller
+    /// that goes away does not stop it (`FirstLoad`).
     public func start() async {
-        guard !started else { return }
-        started = true
-        await reload()
+        await firstLoad.run { [self] in await read() }
     }
 
     /// `GET /cooks/{cookId}`. A re-read keeps the cook on screen until it
-    /// answers.
+    /// answers; a cancelled one changes nothing (#492).
     public func reload() async {
+        await read()
+    }
+
+    /// Returns false when the request was cancelled.
+    @discardableResult
+    private func read() async -> Bool {
         let id = cookID
         do {
             let output = try await cooks.session.perform { api in try await api.getCook(path: .init(cookId: id)) }
@@ -313,9 +361,12 @@ public final class CookDetailModel {
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
+        } catch is CancellationError {
+            return false
         } catch {
             state = .failed(APIProblem(error: error))
         }
+        return true
     }
 
     /// `POST /cooks/{cookId}/stop`, after the screen has asked. The stopped
@@ -371,6 +422,19 @@ public final class CookDetailModel {
         guard let cook, cook.status == .active else { return nil }
         return EditTargetsModel(
             cook: cook,
+            session: cooks.session,
+            onSaved: { [weak self] saved in self?.targetsSaved(saved) },
+            onNotActive: { [weak self] in await self?.reload() }
+        )
+    }
+
+    /// Smoker Target and Smoker Range editing for a running cook (#371); nil
+    /// for an ended one. A save shows the saved cook here and in the lists.
+    public func editSmoker() -> EditSmokerModel? {
+        guard let cook, cook.status == .active else { return nil }
+        return EditSmokerModel(
+            cook: cook,
+            unit: unit(of: cook),
             session: cooks.session,
             onSaved: { [weak self] saved in self?.targetsSaved(saved) },
             onNotActive: { [weak self] in await self?.reload() }
@@ -438,6 +502,7 @@ public final class CookDetailModel {
                 devices.device(id: deviceID)?.configuration?.temperatureUnit ?? .fahrenheit
             }
         }
+        chart?.cookSmoker(cook)
         chart?.cookStatus(cook.status)
         if cook.status == .active {
             // The first time a running cook shows (also right after starting
@@ -542,9 +607,16 @@ public final class CookDetailModel {
         cooks.deviceName(for: cook.deviceId)
     }
 
-    /// The cook's Smoker Target as "225 °F"; nil when it has none.
+    /// The cook's Smoker Target in its device's unit, "225 °F" or "107.2 °C"
+    /// (as its Smoker Range and Smoker Ready); nil when it has none.
     public func smokerTarget(of cook: Cook) -> String? {
-        cook.smokerTarget.map(CookText.temperature)
+        SmokerText.target(cook, unit: unit(of: cook))
+    }
+
+    /// The unit of the cook's device, for its Smoker Target, Smoker Range
+    /// and Smoker Ready; °F when the device is not one of the caller's.
+    public func unit(of cook: Cook) -> TemperatureUnit {
+        cooks.devices.device(id: cook.deviceId)?.configuration?.temperatureUnit ?? .fahrenheit
     }
 
     /// An active cook's elapsed time on the injected clock, `H:MM:SS`.

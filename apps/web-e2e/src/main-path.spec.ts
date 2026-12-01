@@ -1,5 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
-import { CHART_BUCKETS, FakeApi, type Cut, type Device } from './fakes/api';
+import {
+  BUCKET_SECONDS,
+  CHART_BUCKETS,
+  FakeApi,
+  type Cut,
+  type Device,
+  type SmokerTargetChange,
+} from './fakes/api';
 import { freezeClock, frozenIso } from './fakes/clock';
 import { FakeEntra } from './fakes/entra';
 import { FakeSignalRHub } from './fakes/signalr-hub';
@@ -75,6 +82,16 @@ const CUTS: Cut[] = [
   },
 ];
 
+/**
+ * The Owner's change to the started cook's Smoker Target on iOS (#372): the
+ * 225 °F the form sends at the start, raised to 275 °F during the second
+ * bucket, so the chart's step line rises at the third.
+ */
+function smokerTargetChanges(startTime: string): SmokerTargetChange[] {
+  const start = Date.parse(startTime);
+  return [{ temperature: 275, setAt: new Date(start + 1.5 * BUCKET_SECONDS * 1000).toISOString() }];
+}
+
 /** The code the fake device shows; the spec's example, not a real device's. */
 const CLAIM_CODE = '7K3M-9QXR-2HTV';
 
@@ -92,6 +109,7 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
     negotiate: hub.connectionInfo,
     claimCode: CLAIM_CODE,
     cuts: CUTS,
+    smokerTargetChanges,
   });
 
   await blockTheInternet(page, appOrigin, escaped);
@@ -145,6 +163,12 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
   expect(cookId).toMatch(UUID);
   await expect(page.getByRole('heading', { name: 'Saturday brisket' })).toBeVisible();
 
+  // The current Smoker Target and the Smoker Range, read-only.
+  const field = (label: string) =>
+    page.locator('.cook-fields dt', { hasText: new RegExp(`^${label}$`) }).locator('+ dd');
+  await expect(field('Smoker target')).toHaveText('275 °F');
+  await expect(field('Smoker range')).toHaveText('± 25 °F');
+
   // Cuts by Food Port, each Milestone with its state (read-only).
   const cuts = page.getByRole('region', { name: 'Cuts' });
   const flat = cuts.getByRole('listitem', { name: 'Food 1: Brisket flat' });
@@ -192,6 +216,20 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
     vertices
   );
   await expect(chart.locator('.chart-line-food1 path.recharts-line-curve')).toHaveCount(1);
+  // The Smoker Target step line: 225 for the first two buckets, then 275 from
+  // the third to the pushed reading. Its path's heights, run together, are two
+  // levels, the second higher (a smaller y), and it rises straight up.
+  const step = chart.locator('.chart-line-smoker-target path.recharts-line-curve');
+  await expect(step).toHaveAttribute('stroke-dasharray', '6 4');
+  const stepVertices = ((await step.getAttribute('d')) ?? '')
+    .split(/[ML]/)
+    .filter(Boolean)
+    .map(pair => pair.split(',').map(Number));
+  const levels = stepVertices.map(([, y]) => y).filter((y, i, ys) => i === 0 || y !== ys[i - 1]);
+  expect(levels).toHaveLength(2);
+  expect(levels[1]).toBeLessThan(levels[0]);
+  const rise = stepVertices.findIndex(([, y]) => y === levels[1]);
+  expect(stepVertices[rise][0]).toBe(stepVertices[rise - 1][0]);
 
   // Stop, with the confirm step.
   await page.getByRole('button', { name: 'Stop cook' }).click();

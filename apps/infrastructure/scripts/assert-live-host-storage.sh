@@ -1,139 +1,57 @@
 #!/usr/bin/env bash
 #
-# assert-live-host-storage.sh — FAIL-CLOSED assertion that the DEPLOYED Function
-# App's host-storage configuration is identity-based and un-shadowed (MG-58,
-# guard 4).
+# assert-live-host-storage.sh: fail-closed check that the DEPLOYED Function
+# App's host storage is identity-based and not shadowed.
 #
-# WHY THIS GATE EXISTS AT ALL — read this before changing anything here.
-# Every pre-existing guard in this repo asserts that the credential-carrying
-# scalar app setting `AzureWebJobsStorage` is absent from the CONFIGURATION:
-#   * modules/functions/tests/security_posture.tftest.hcl  (declared app_settings)
-#   * modules/functions/tests/flex_hosting_behavior.tftest.hcl (declared app_settings)
-#   * scripts/tf-plan-secret-inspection.sh + the flex-plan-* fixtures (plan/state)
-#   * scripts/tf-static-checks.sh (lexical HCL scan)
-# All of them PASS, and all of them always did — the scalar key appears in ZERO
-# .tf files (grep and see). Yet the live dev Function App carried BOTH the scalar
-# connection-string form (with an EMPTY AccountKey, against an account whose
-# shared keys are disabled) AND the identity form `AzureWebJobsStorage__accountName`
-# at the same time. The host resolves the connection-string form FIRST and never
-# reaches the identity form, so it authenticated with an unusable key: the setting
-# that shipped in PR #42 was correct and simply SHADOWED. Config-clean and
-# site-dirty coexisted behind eleven green checks.
+# The Functions host reads a scalar `AzureWebJobsStorage` setting before the
+# identity form `AzureWebJobsStorage__accountName`; with shared keys off, host
+# storage then fails. The scalar key used to be injected by the azurerm provider
+# without ever appearing in HCL, plan or state, so only the live settings show
+# it. azapi has owned the site since HAR-15 (docs/adr/0004), so this is a
+# regression fence. Desired state owns the identity form's presence; this gate
+# owns the scalar form's absence.
 #
-# The reason no config-surface gate can ever see this: hashicorp/azurerm v4.81.0
-# (pinned in apps/infrastructure/.terraform.lock.hcl) COMPOSES and WRITES the
-# scalar key itself on create and on every Update, and on READ routes it out of
-# app_settings into the `storage_access_key` attribute. So the key is structurally
-# absent from HCL, from the plan document, and from post-apply state — it is not
-# representable on any surface Terraform exposes, and the provider can therefore
-# never prune it either. The DEPLOYED SITE is the only surface on which this
-# defect exists, so this gate reads the live settings document and nothing else.
+# Asserts, against an `az functionapp config appsettings list` document:
+#   1. `AzureWebJobsStorage` is absent, in any capitalisation.
+#   2. `AzureWebJobsStorage__accountName` is present once and equals
+#      --account-name (which the caller reads from `terraform output`).
+#   3. Prints every setting NAME, for diagnosis.
 #
-# Authority splits, deliberately (see ADR 0004):
-#   * the desired state (modules/functions/main.tf + its tftest guards) stays
-#     authoritative for the identity form's PRESENCE;
-#   * THIS gate becomes authoritative for the scalar form's ABSENCE.
+# Keys match whole-key, never by prefix (or the two forms would be confused),
+# and case-insensitively, because App Service setting names are: a site
+# carrying `AZUREWEBJOBSSTORAGE` has the forbidden setting. The lowercased forms
+# still differ. The account-name VALUE is compared exactly.
 #
-# WHAT IT ASSERTS, against an `az functionapp config appsettings list` document:
-#   1. The scalar key `AzureWebJobsStorage` is ABSENT, in ANY capitalisation.
-#   2. The key `AzureWebJobsStorage__accountName` is PRESENT exactly once
-#      and its value EQUALS the `--account-name` the caller passed (which the
-#      caller resolves from `terraform output`, i.e. from the desired state — so
-#      this compares LIVE against DESIRED, not live against itself).
-#   3. It prints the FULL list of setting NAMES for operator diagnosis, including
-#      any stray deployment-storage connection-string setting the provider's
-#      Update path injects (whose presence is itself evidence that an UPDATE, not
-#      a create and not `func publish`, was the injector).
+# Prints names, fixed reasons and caller-supplied values only, never a value
+# read from the document; a mismatched value is [REDACTED]. The job log is
+# retained and widely read.
 #
-# KEY MATCHING IS WHOLE-KEY IN BOTH DIRECTIONS, and CASE-INSENSITIVE. Both
-# properties are load-bearing, and they are independent — do not collapse them.
+# Portability: plain POSIX sh, identical under macOS bash 3.2, bash 5 and dash.
 #
-#   * WHOLE-KEY, never a prefix. A PREFIX match would conflate the two forms and
-#     make this gate either permanently RED (`AzureWebJobsStorage__accountName`
-#     read as the scalar form) or permanently VACUOUS (a document carrying ONLY
-#     the scalar form read as satisfying the account-name requirement). Both
-#     comparisons below are jq `==` on the WHOLE string. No prefix, glob or
-#     substring test is used anywhere.
+# Exit codes (the calling workflow depends on them):
+#   0  scalar key absent and the account-name form present and equal.
+#   3  the scalar key is present: remediable by deleting that one key. Also
+#      announced as `SCALAR_KEY_PRESENT=AzureWebJobsStorage` on stdout. Never a
+#      success.
+#   1  anything else: another violation, or any reason the check could not run
+#      (CODING_STANDARDS.md "Every check can fail").
 #
-#   * CASE-INSENSITIVE, because APP SERVICE APP-SETTING NAMES ARE. This is not a
-#     stylistic loosening of the point above; it closes a demonstrated FAIL-OPEN.
-#     A site carrying `AZUREWEBJOBSSTORAGE` (or any other capitalisation) with
-#     the empty-AccountKey connection string is carrying THE FORBIDDEN SETTING —
-#     the Functions host resolves it exactly as it resolves the canonical
-#     spelling, because the platform folds case on setting names. A
-#     case-SENSITIVE comparison returned PASS on that document, so the workflow
-#     took its clean branch and never remediated: the one gate in this system
-#     authoritative for this defect class was blind to a spelling of the very
-#     key it exists to keep off the site.
-#
-# The two properties HOLD AT ONCE, which is why case-folding costs nothing here:
-# whole-key equality is evaluated on the lowercased key, and the lowercased
-# identity form (`azurewebjobsstorage__accountname`) is still a DIFFERENT STRING
-# from the lowercased scalar form (`azurewebjobsstorage`). Neither can be
-# mistaken for the other, in either direction, in any capitalisation.
-#
-# Only the KEY is folded. The account-name VALUE is compared with exact `==`:
-# storage account names are lowercase by Azure's own naming rule, so folding the
-# value would buy nothing and would silently accept a value the platform cannot
-# actually have issued.
-#
-# OUTPUT CONTRACT — NAMES AND REASONS, NEVER VALUES.
-# The document this gate consumes carries app setting VALUES, and among them
-# connection strings. This gate runs in a CI job whose log is retained and
-# broadly readable, so its own stdout/stderr is a place a credential must not
-# reach. Every line it prints is a setting NAME, a fixed reason, or a scalar the
-# CALLER supplied (`--account-name`) — never a value read out of the document.
-# On the account-name MISMATCH path in particular the observed value is withheld
-# and printed as [REDACTED]: the operator has the setting name and the expected
-# value, which is all they need to go look at the live site directly. Same rule
-# as scripts/tf-plan-secret-inspection.sh, and for the same reason.
-#
-# PORTABILITY IS A SECURITY PROPERTY HERE, NOT A STYLE NOTE.
-# Written to strict POSIX sh so it behaves IDENTICALLY under macOS's default
-# bash 3.2, modern bash 5, and dash. No bash-4 case modification (${v,,}/${v^^}),
-# no associative arrays, no here-strings (<<<), no process substitution, no
-# [[ ]]. A gate that ERRORS on one shell while still reaching a PASS is
-# FAIL-OPEN, and this repo has already shipped exactly that bug once (the
-# bash-4-only ${1,,} in tf-plan-secret-inspection.sh let a foreign connection
-# string through). Every accept path below is reachable ONLY after both
-# comparisons provably ran and returned a recognized verdict.
-#
-# EXIT CODES — the workflow that calls this depends on the distinction.
-#   0  PASS: scalar key absent AND account-name form present and equal.
-#   3  The scalar key `AzureWebJobsStorage` is PRESENT on the live site. This is
-#      the REMEDIABLE defect: deleting that one key on that one app fixes it.
-#      A caller may act on 3 by deleting exactly that key and re-running this
-#      gate — it must NOT treat 3 as success, and must not leave its run green.
-#      Presence is also announced on stdout as a stable machine-readable marker
-#      line, `SCALAR_KEY_PRESENT=AzureWebJobsStorage`, so a caller can key off
-#      either. (A name is not a secret; that line carries no value.)
-#   1  Everything else: any other violation, and every operational failure —
-#      no jq, no input, unreadable file, invalid JSON, wrong top-level type,
-#      malformed entries, an empty document, a missing/empty --account-name, or
-#      a probe that itself errored. FAIL-CLOSED: an assertion that could not run
-#      is never a PASS, and "cannot tell" is never "nothing to see".
-#
-# USAGE
+# Usage:
 #   assert-live-host-storage.sh --account-name <name> [--names-out <file>] <settings.json>
 #   az functionapp config appsettings list -g RG -n APP -o json \
 #     | assert-live-host-storage.sh --account-name <name>
 #   assert-live-host-storage.sh --account-name <name> -      # explicit stdin
 #
-# Pipe the az output STRAIGHT into this gate. Do not `tee` it, redirect it to a
-# file, echo it, or upload it as an artifact: that document carries values.
-#
+# Pipe the az output straight in. Never tee, save, echo or upload it: it
+# carries values.
 set -u
-# pipefail is a bash/ksh feature; dash lacks it and would print
-# "Illegal option -o pipefail" and skew the exit code. Enable it only when the
-# running shell supports it. Correctness never DEPENDS on it here — every
-# pipeline below begins with printf, which cannot fail — so this is defense in
-# depth, not a load-bearing option (and probing it in a subshell keeps dash
-# silent and clean).
+# pipefail only where the shell has it (dash does not); every pipeline starts
+# with printf, so correctness does not depend on it.
 if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi
 
 PROG="assert-live-host-storage"
 
-# The two keys, spelled out ONCE and compared with jq `==` everywhere below.
+# The two keys, compared with jq `==` everywhere below.
 SCALAR_KEY="AzureWebJobsStorage"
 IDENTITY_KEY="AzureWebJobsStorage__accountName"
 
@@ -147,9 +65,7 @@ usage() {
 command -v jq >/dev/null 2>&1 || die "jq is required but not on PATH"
 
 # --- 1. Arguments -----------------------------------------------------------
-# --account-name is REQUIRED and must be non-empty. Without it there is nothing
-# to compare the live value AGAINST, and a gate that "passes" because it had no
-# expectation is the vacuous-PASS class this whole file exists to close.
+# --account-name is required: without it there is nothing to compare against.
 ACCOUNT_NAME=""
 INPUT=""
 NAMES_OUT=""
@@ -212,31 +128,23 @@ else
   JSON="$(cat)" || die "could not read the settings document from stdin"
 fi
 
-# An empty read is NOT "no findings". It is an `az` invocation that produced
-# nothing — a wrong app name, a failed login, a swallowed error. Fail closed.
+# An empty read is a failed `az` call, not "no findings".
 [ -n "${JSON}" ] || die "no input (empty ${SRC}) — an unreadable live settings document is NOT an absent scalar key; refusing to report PASS on an assertion that never ran"
 
 printf '%s\n' "${JSON}" | jq -e . >/dev/null 2>&1 || \
   die "input is not valid JSON (${SRC}) — refusing to report PASS on a document that could not be parsed. (The document is NOT echoed here: it carries app setting values.)"
 
 # --- 2b. Fail-closed STRUCTURAL validation ----------------------------------
-# Valid JSON is not enough. `{}`, `"nope"`, `123` and `{"value":[]}` all parse;
-# every one of them would yield zero settings from the collectors below and trip
-# a vacuous PASS. `az functionapp config appsettings list` emits a JSON ARRAY of
-# `{"name": ..., "slotSetting": ..., "value": ...}` objects and nothing else, so
-# require exactly that shape before trusting anything.
+# Valid JSON is not enough: require an array of objects with a string "name",
+# which is what `az functionapp config appsettings list` emits.
 top_type="$(printf '%s\n' "${JSON}" | jq -r 'type' 2>/dev/null || echo "__PROBE_ERROR__")"
 [ "${top_type}" = "__PROBE_ERROR__" ] && \
   die "the top-level type probe itself failed on ${SRC} — refusing to report PASS on a document whose structure could not be validated"
 [ "${top_type}" = "array" ] || \
   die "unexpected document shape (${SRC}): top-level is '${top_type}', expected the JSON 'array' that 'az functionapp config appsettings list' emits. An object/string/number here is not a settings document; refusing to inspect it"
 
-# An empty array is a FATAL, not a PASS. A live Function App always carries
-# settings (the platform injects several before anything of ours is applied), so
-# `[]` means the query did not reach the app it was meant to: wrong name, wrong
-# resource group, or an identity that can read the resource but returned nothing.
-# Reporting "no scalar key found" from a document with no settings in it would be
-# true and completely worthless.
+# An empty array is fatal: a live Function App always has settings, so `[]` means
+# the query missed the app.
 entry_count="$(printf '%s\n' "${JSON}" | jq -r 'length' 2>/dev/null || echo "__PROBE_ERROR__")"
 case "${entry_count}" in
   ''|*[!0-9]*) die "the entry-count probe returned a non-numeric result on ${SRC} — refusing to report PASS on a document that could not be counted" ;;
@@ -244,9 +152,7 @@ esac
 [ "${entry_count}" -gt 0 ] || \
   die "the settings document (${SRC}) is an EMPTY array — a live Function App always carries settings, so this is a query that did not reach the intended app (wrong app/resource-group, or an error swallowed upstream), NOT a clean site. Fail-closed"
 
-# Every entry must be an OBJECT carrying a STRING "name". Anything else is a
-# malformed document: the name comparisons below are the entire assertion, and a
-# document whose entries cannot be named reliably cannot be asserted against.
+# Every entry must be an object with a string "name".
 malformed="$(printf '%s\n' "${JSON}" | jq -r '
   [ .[]
     | if type != "object" then 1
@@ -262,11 +168,7 @@ esac
   die "${malformed} of ${entry_count} entries in ${SRC} are not objects with a string 'name' — a malformed settings document cannot be asserted against, since the key comparisons ARE the assertion. Fail-closed"
 
 # --- 3. Diagnosis: the full list of setting NAMES ---------------------------
-# NAMES ONLY — never values. This is the operator's diagnostic surface: it is how
-# a stray deployment-storage connection-string setting (which the provider's
-# Update path injects, and whose presence is itself evidence the injector was an
-# UPDATE rather than a create or a `func publish`) becomes visible without anyone
-# having to dump the document somewhere it can be read.
+# NAMES only, never values.
 names="$(printf '%s\n' "${JSON}" | jq -r '.[].name' 2>/dev/null || echo "__PROBE_ERROR__")"
 [ "${names}" = "__PROBE_ERROR__" ] && \
   die "failed to collect the setting NAME list from ${SRC} — refusing to report PASS on an assertion whose inputs could not be enumerated"
@@ -277,37 +179,18 @@ printf '%s\n' "${names}" | sed 's/^/      /'
 echo
 
 # --- 3b. Optional NAME-SET export -------------------------------------------
-# `--names-out <file>` writes the setting NAME list, one per line, verbatim and
-# unsorted, to a caller-supplied path. It exists so the apply job can compare the
-# name set BEFORE its one-key deletion against the set AFTER, and fail if the two
-# differ by anything other than that one key.
-#
-# WHY THE GATE WRITES THIS AND NOT THE CALLER. `az functionapp config appsettings
-# list` returns VALUES. The invariant that makes this whole step safe is that the
-# settings document reaches THIS SCRIPT'S STDIN AND NOWHERE ELSE — no file, no
-# tee, no artifact, no command substitution. A caller that captured names for
-# itself would have to run a second `az ... list` and pipe it somewhere other
-# than here, which is precisely the shape that invariant forbids and which a
-# later edit could widen from `.[].name` to `.[].value`. Exporting from inside
-# the gate keeps the document's only exit a set of NAMES this script chose to
-# emit — the same class of output it already prints to stdout.
-#
-# Fail-closed: a --names-out that cannot be written is a FATAL, because the
-# caller's collateral-loss detection would otherwise silently compare against an
-# empty or stale set and conclude "nothing else was lost".
+# `--names-out <file>` writes the NAME list, one per line, unsorted. The apply
+# job compares the set before its one-key delete with the set after. The gate
+# writes it so the settings document reaches only this script's stdin; a caller
+# capturing names itself would need a second `az ... list`. A file that cannot
+# be written is fatal, or the comparison would run against an empty set.
 if [ -n "${NAMES_OUT}" ]; then
   printf '%s\n' "${names}" > "${NAMES_OUT}" 2>/dev/null || \
     die "could not write the setting NAME list to --names-out path '${NAMES_OUT}' — refusing to continue, because a caller relying on this file for collateral-loss detection would compare against nothing and conclude nothing was lost"
 fi
 
 # --- 4. The two comparisons -------------------------------------------------
-# WHOLE-KEY equality on the LOWERCASED key, both directions, via jq `==` — see
-# the header. No prefix/substring test appears anywhere:
-# `AzureWebJobsStorage__accountName` must never satisfy or trip the scalar
-# check, and the scalar form must never satisfy the account-name requirement.
-# Case is folded with jq's `ascii_downcase`, NOT with a shell case-modification
-# expansion: `${v,,}` is bash 4+ only and this gate must behave identically
-# under bash 3.2, bash 5 and dash.
+# Whole-key equality on the lowercased key (jq ascii_downcase, not ${v,,}).
 scalar_count="$(printf '%s\n' "${JSON}" | jq -r --arg k "${SCALAR_KEY}" '
   ($k | ascii_downcase) as $want
   | [ .[] | select((.name | ascii_downcase) == $want) ] | length
@@ -316,13 +199,8 @@ case "${scalar_count}" in
   ''|*[!0-9]*) die "the scalar-key probe itself failed on ${SRC} (key ${SCALAR_KEY}) — refusing to report PASS on a comparison that did not provably run" ;;
 esac
 
-# The spelling(s) the site ACTUALLY carries, for the operator. A NAME, so this
-# leaks nothing — and it is the difference between "delete AzureWebJobsStorage"
-# and knowing the site spells it `AZUREWEBJOBSSTORAGE`. (The one-key delete does
-# not need this: the management plane folds case on setting names, so deleting
-# the canonical spelling removes whichever capitalisation is present. It is
-# printed so a human reading the log is not told something that contradicts what
-# they see in the portal.)
+# The spelling the site actually carries, for the log. The delete does not need
+# it: the management plane folds case on setting names.
 scalar_names="$(printf '%s\n' "${JSON}" | jq -r --arg k "${SCALAR_KEY}" '
   ($k | ascii_downcase) as $want
   | .[].name | select((. | ascii_downcase) == $want)
@@ -330,9 +208,8 @@ scalar_names="$(printf '%s\n' "${JSON}" | jq -r --arg k "${SCALAR_KEY}" '
 [ "${scalar_names}" = "__PROBE_ERROR__" ] && \
   die "the scalar-key spelling probe itself failed on ${SRC} — refusing to report PASS on a partially-run comparison"
 
-# The account-name verdict is a NAMED STATE, not a boolean, so that "the
-# comparison ran and disagreed" can never be confused with "the comparison did
-# not run". Any value other than the five recognized states is a fatal.
+# A named state, so "disagreed" cannot be confused with "did not run". Anything
+# but the five recognized states is fatal.
 acct_state="$(printf '%s\n' "${JSON}" | jq -r --arg k "${IDENTITY_KEY}" --arg want "${ACCOUNT_NAME}" '
   ($k | ascii_downcase) as $wantkey
   | [ .[] | select((.name | ascii_downcase) == $wantkey) ] as $m
@@ -355,15 +232,11 @@ report() {
 
 if [ "${scalar_count}" -gt 0 ]; then
   scalar_present=1
-  # Machine-readable marker for the calling workflow's bounded remediation. A
-  # setting NAME, so this leaks nothing; it exists so the caller never has to
-  # parse prose to decide whether the one-key delete applies.
+  # Machine-readable marker for the workflow's one-key delete (a name, not a
+  # value).
   echo "SCALAR_KEY_PRESENT=${SCALAR_KEY}"
-  # The marker is always the CANONICAL spelling: it is a contract with the apply
-  # workflow's one-key delete, and the management plane folds case, so the
-  # canonical name removes whichever capitalisation is live. The OBSERVED
-  # spelling is reported separately when it differs, so the log never tells an
-  # operator something the portal contradicts.
+  # Always the canonical spelling (the management plane folds case); a differing
+  # observed spelling is reported separately.
   if [ "${scalar_names}" != "${SCALAR_KEY}" ]; then
     echo "  NOTE: the live site spells this key differently from the canonical form. App Service app-setting names are CASE-INSENSITIVE, so this IS the forbidden scalar setting and the host resolves it exactly as it would the canonical spelling. Observed:"
     printf '%s\n' "${scalar_names}" | sed 's/^/          /'
@@ -385,9 +258,7 @@ case "${acct_state}" in
     report "${IDENTITY_KEY}" "the live setting exists but its value is not a JSON string (null or a non-string type), so it cannot equal the expected account name. Fail-closed"
     ;;
   MISMATCH)
-    # The observed value is WITHHELD on purpose. The expected name came from the
-    # caller (terraform output), so echoing it back is safe; the observed one was
-    # read out of the live document, and this gate does not print values.
+    # The observed value is withheld; the expected one came from the caller.
     report "${IDENTITY_KEY}" "the live value does NOT equal the expected storage account name. expected='${ACCOUNT_NAME}' observed=[REDACTED] — the host would authenticate against the wrong account, or against nothing. Inspect the live setting directly rather than in this log"
     ;;
   __PROBE_ERROR__)
@@ -399,13 +270,9 @@ case "${acct_state}" in
 esac
 
 # --- 5. Non-fatal operator NOTES --------------------------------------------
-# Reported, never enforced. These are names worth an operator's attention that
-# are NOT part of guard 4's contract: turning them into failures here would make
-# this gate red for reasons the ticket did not scope, and a gate that cries wolf
-# gets disabled. NAMES only, as everywhere else.
-# Case-folded on the same rule as the two comparisons above, so a case-variant
-# of either exact key is NOT double-reported here as an "additional variant" —
-# it has already been handled as the key it actually is.
+# Reported, never enforced: names worth a look that are not this gate's
+# contract. Case-folded like the comparisons, so a variant of either key is not
+# reported twice.
 other_hoststorage="$(printf '%s\n' "${JSON}" | jq -r --arg s "${SCALAR_KEY}" --arg i "${IDENTITY_KEY}" '
   ($s | ascii_downcase) as $sl
   | ($i | ascii_downcase) as $il
@@ -430,10 +297,8 @@ if [ -n "${deploy_connstr}" ]; then
 fi
 
 # --- 6. Verdict -------------------------------------------------------------
-# The PASS below is re-derived from the two comparisons rather than from the
-# violation counter alone, so no future edit can reach it by decrementing a
-# counter: it requires the scalar count to have been read as exactly 0 AND the
-# account-name verdict to have been read as exactly MATCH.
+# PASS is re-derived from the two comparisons (scalar count exactly 0, verdict
+# exactly MATCH), not from the violation counter.
 echo
 if [ "${violations}" -ne 0 ] || [ "${scalar_count}" -ne 0 ] || [ "${acct_state}" != "MATCH" ]; then
   if [ "${scalar_present}" -eq 1 ]; then

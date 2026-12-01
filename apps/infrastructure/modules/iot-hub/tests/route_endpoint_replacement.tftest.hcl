@@ -1,56 +1,17 @@
-# Route/endpoint replacement-pairing test for the IoT Hub module (MG-48).
+# Routes and endpoints in the IoT Hub module: the premise of their replacement
+# triggers.
 #
-# Runs the module as the config-under-test with a MOCKED azurerm provider — NO
-# live Azure, NO credentials, NO apply.
+# Mocked provider, plan only. A plan-only test starts from empty state, so it
+# cannot see a replacement, and replace_triggered_by never appears in plan JSON:
+# tf-static-checks.sh check 18 guards the triggers, and their form (`.id`, never
+# the bare resource) is docs/adr/0014-replacement-triggers-name-the-parents-id.md.
 #
-# WHAT THIS FILE DOES NOT DO — read before trusting it as the regression guard.
-# It does NOT prove that replacing an endpoint plans its route for replacement.
-# That property is a state DIFF: a resource can only be "replaced" relative to a
-# prior state. A `terraform test` run block with `command = plan` always starts
-# from EMPTY state (verified: every plan run reports "0 to destroy"), and static
-# check 15 forbids `command = apply` because the PR gate is credentialless. So a
-# tftest that satisfies check 15 has no prior state and can never observe a
-# replacement. `plan_options { replace = [...] }` does not help either — with
-# nothing in state it is a no-op. `replace_triggered_by` is also absent from
-# `terraform show -json`, so the plan JSON cannot be inspected for it.
-#
-# The replacement propagation and its destroy/create ORDER were instead verified
-# out-of-band, against a synthetic graph of the identical shape built on the
-# builtin terraform_data provider (no credentials, real apply): with the
-# lifecycle block the plan is "2 to add, 2 to destroy" and the apply order is
-# destroy route -> destroy endpoint -> create endpoint -> create route; with the
-# block removed it is "1 to add, 1 to destroy" and the route is left live, which
-# is the IH400111 failure. See the MG-48 result notes for both transcripts.
-#
-# The same synthetic graph is also where the FORM of every trigger in main.tf was
-# settled, and that result is worth carrying here because it is invisible to any
-# assertion below. With the parent and child both in state: a BARE whole-resource
-# reference (`[azurerm_iothub.main]`) replaces the child when the parent is merely
-# UPDATED IN PLACE, while an attribute reference (`[azurerm_iothub.main.id]`)
-# replaces it only when the parent is genuinely replaced — an id is unknown at plan
-# time on replacement and byte-identical on an in-place edit. Under the bare form a
-# single tag on the hub would have recreated both routes and both consumer groups,
-# and a tag on the Event Hub namespace would have cascaded to the event hub, the
-# endpoint and this route. Every trigger in main.tf therefore names the parent's
-# `.id`; if one ever reverts to the bare form, the hazard is an outage on the path
-# these very assertions exist to protect.
-#
-# What this file DOES pin is the premise the fix rests on: each route reaches its
-# endpoint through an attribute whose value is a STATIC LITERAL, identical before
-# and after replacement. That is precisely why the endpoint_names reference below
-# propagates ordering but not replacement, and therefore why each route needs the
-# `replace_triggered_by` lifecycle block in main.tf. If someone ever makes an
-# endpoint name derive from something that changes on replacement, these
-# assertions fail and the lifecycle blocks should be revisited.
-#
-# The second run block pins the SAME premise one level down, on the Event Hub
-# endpoint's own parents. That pairing was missed twice because it does not look
-# like the others: `entity_path` is not spelled `<something>_name`, and
-# `endpoint_uri` reaches the namespace through an INTERPOLATION inside a string
-# rather than a bare reference. Neither shape changes what matters — the value is
-# a configured literal either way — so both are asserted here explicitly, as the
-# standing reminder that this class is about the KIND of value a reference carries
-# and never about how the argument is spelled.
+# What this file pins: each route reaches its endpoint, and the Event Hub endpoint
+# reaches its namespace and Event Hub, through STATIC LITERALS (endpoint_names,
+# entity_path, a name interpolated in endpoint_uri), identical before and after a
+# replacement. So the references order but never replace, and each needs its
+# trigger. If a name ever derives from something that changes on replacement,
+# these assertions fail and the triggers should be revisited.
 #
 # Run:  terraform -chdir=apps/infrastructure/modules/iot-hub test
 # (init the module dir with `terraform init -backend=false` first).
@@ -97,15 +58,10 @@ run "routes_reach_their_endpoints_through_a_static_literal_name" {
   }
 }
 
-# The Event Hub endpoint reaches BOTH its parents by a configured name, in the two
-# shapes that a suffix-matching scan does not see: entity_path (a bare reference on
-# an argument not named `*_name`) and endpoint_uri (an interpolation inside a
-# string). Both values are static literals, so both carry ordering and neither
-# carries replacement — which is why the endpoint carries replace_triggered_by for
-# the namespace AND the event hub in main.tf. This matters more since the event hub
-# gained its own pairing on the namespace: without the endpoint's block the event
-# hub would replace while the endpoint bound to it did not, and Azure would reject
-# the delete with IH400111 on the live telemetry path.
+# The Event Hub endpoint reaches both parents by configured literal, in the two
+# shapes a suffix-matching scan misses (entity_path; an interpolation in
+# endpoint_uri). So it needs triggers on the namespace and the Event Hub, or the
+# Event Hub would be replaced under a live endpoint (IH400111).
 run "eventhub_endpoint_reaches_its_parents_through_static_literal_names" {
   command = plan
 

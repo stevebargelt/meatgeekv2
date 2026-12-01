@@ -8,6 +8,7 @@ type Schemas = components['schemas'];
 export type Device = Schemas['Device'];
 export type Cook = Schemas['Cook'];
 export type Cut = Schemas['Cut'];
+export type SmokerTargetChange = Schemas['SmokerTargetChange'];
 export type CookChart = Schemas['CookChart'];
 export type StartCookRequest = Schemas['StartCookRequest'];
 export type ClaimDeviceRequest = Schemas['ClaimDeviceRequest'];
@@ -37,7 +38,13 @@ export interface RecordedRequest {
 }
 
 /** One-minute buckets: the chart's finest resolution. */
-const BUCKET_SECONDS = 60;
+export const BUCKET_SECONDS = 60;
+/**
+ * The Smoker Range a cook starts with when the Owner set no default, as POST
+ * /cooks does (DEFAULT_SMOKER_RANGE in apps/api/src/functions/cooks/smoker-rule.ts).
+ * The fake user has none.
+ */
+const DEFAULT_SMOKER_RANGE = 25;
 /**
  * The fake back-dates a new cook's start by this many whole buckets, so its
  * chart already has that many completed buckets before any reading the test
@@ -65,6 +72,13 @@ export interface FakeApiOptions {
    * Milestone pending. The web's start form sends no Cuts yet.
    */
   cuts?: Cut[];
+  /**
+   * Smoker Target changes the Owner makes on iOS right after a cook starts
+   * (PUT /cooks/{cookId}/targets, #372), given the cook's start: each joins the
+   * stored history after POST /cooks has answered, and the last becomes its
+   * current Smoker Target. POST /cooks itself answers as the API does.
+   */
+  smokerTargetChanges?: (startTime: string) => SmokerTargetChange[];
 }
 
 /**
@@ -235,8 +249,16 @@ export class FakeApi {
       name: body.name.trim(),
       status: 'active',
       startTime: start.toISOString(),
-      ...(body.smokerTarget === undefined ? {} : { smokerTarget: body.smokerTarget }),
     };
+    // As POST /cooks (startSmoker in smoker-rule.ts): the start's Smoker Target
+    // is the history's only value, set at the start, and Smoker Ready pending.
+    if (body.smokerTarget !== undefined) cook.smokerTarget = body.smokerTarget;
+    cook.smokerTargets =
+      body.smokerTarget === undefined
+        ? []
+        : [{ temperature: body.smokerTarget, setAt: cook.startTime }];
+    cook.smokerRange = DEFAULT_SMOKER_RANGE;
+    cook.smokerReady = { state: 'pending' };
     const cuts: Cut[] | undefined =
       this.options.cuts ??
       body.cuts?.map(cut => ({
@@ -246,8 +268,18 @@ export class FakeApi {
         milestones: cut.milestones.map(milestone => ({ ...milestone, state: 'pending' })),
       }));
     if (cuts !== undefined) cook.cuts = structuredClone(cuts);
+    const answer = structuredClone(cook);
+    // Then the Owner's later changes, as PUT /cooks/{cookId}/targets stores
+    // them: each joins the history, the last is the current Smoker Target and
+    // makes Smoker Ready pending again. GET /cooks/{cookId} returns them.
+    const changes = this.options.smokerTargetChanges?.(cook.startTime) ?? [];
+    for (const change of changes) {
+      cook.smokerTargets = [...(cook.smokerTargets ?? []), change];
+      cook.smokerTarget = change.temperature;
+      cook.smokerReady = { state: 'pending' };
+    }
     this.cooks.set(cook.id, cook);
-    return cook;
+    return answer;
   }
 
   private getCook(cook: Cook): Json<'getCook', 200> {

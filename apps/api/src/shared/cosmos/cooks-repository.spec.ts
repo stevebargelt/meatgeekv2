@@ -43,6 +43,10 @@ function sampleCook(overrides: Partial<Cook> = {}): Cook {
     name: 'Weekend Brisket',
     status: 'active',
     startTime: '2026-08-24T06:00:00Z',
+    // #369: always returned; stored on every cook started since #368.
+    smokerTargets: [],
+    smokerRange: 25,
+    smokerReady: { state: 'pending' },
     ...overrides,
   };
 }
@@ -894,6 +898,20 @@ describe('MG-59 cooks repository', () => {
             ],
           },
         ],
+      });
+      // #369: a cook stored before #368 returns its start's Smoker Target as
+      // its history, the default range, and #237's reach as Smoker Ready.
+      const beforeSmokerReady = {
+        ...legacy,
+        smokerTargets: undefined,
+        smokerRange: undefined,
+        smokerReady: undefined,
+      } as unknown as Cook;
+      expect(mod.toCook(beforeSmokerReady)).toMatchObject({
+        smokerTarget: 240,
+        smokerTargets: [{ temperature: 240, setAt: '2026-08-24T06:00:00Z' }],
+        smokerRange: 25,
+        smokerReady: { state: 'ready', readyAt: '2026-08-24T07:10:05Z', temperature: 240 },
       });
       // Absent optional fields stay absent — no undefined keys are introduced.
       expect(Object.keys(mod.toCook(sampleCook()))).toEqual(Object.keys(sampleCook()));

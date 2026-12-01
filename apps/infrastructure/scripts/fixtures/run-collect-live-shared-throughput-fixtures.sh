@@ -1,35 +1,18 @@
 #!/usr/bin/env bash
 #
-# run-collect-live-shared-throughput-fixtures.sh — deterministic, credential-less
-# regression harness for the LIVE COLLECTOR (MG-53):
-# scripts/collect-live-shared-throughput.sh.
+# run-collect-live-shared-throughput-fixtures.sh: fixtures for
+# collect-live-shared-throughput.sh, end to end into the real gate.
 #
-# The collector is the only half of the MG-53 post-create assertion that touches
-# Azure — it runs the `az cosmosdb sql ...` read-backs and assembles the single
-# "read-back bundle" the fail-closed gate consumes. This harness proves that
-# assembly and its fail-closed CLASSIFICATION without any Azure, credential or real
-# `az`: it overrides the collector's AZ_BIN with a FAKE `az` that returns canned
-# read-backs and exit codes, then drives the collector end-to-end and INTO the real
-# gate (scripts/assert-live-shared-throughput.sh), asserting the gate's verdict.
-# That is the strongest possible credential-less evidence: it exercises the exact
-# producer→consumer seam the apply job wires, not a mock of it.
+# Replaces az (AZ_BIN) with a fake that returns canned read-backs taken from the
+# committed clean bundle, runs the collector, pipes its bundle into
+# assert-live-shared-throughput.sh, and checks both results. A clean collection
+# must pass; one changed read-back (a container offer, no database offer, a
+# temperatures key off /deviceId, an auth error, a target-not-found error, an
+# unreadable container-show) must flip the outcome. The fake answers only for
+# the destination database, so a collector reading anything else fails.
 #
-# The canned `az cosmosdb sql container show` / throughput documents are extracted
-# from the committed clean bundle fixture shared-throughput-db-offer-present.json,
-# so a CLEAN collection reassembles a bundle the gate must PASS — and a single
-# fake-`az` mutation (a container that returns a dedicated offer, a database whose
-# throughput-show 404s, a temperatures container-show off /deviceId, an auth
-# error, an unreadable container-show) is what flips the end-to-end outcome.
-#
-# DESTINATION ONLY. The fake `az` answers a container-show ONLY for the destination
-# database and fails any other, so a collector that regressed to reading the
-# deleted SOURCE database (the retired definition-parity read, HAR-10) dies here
-# rather than passing. The collector's own fail-closed contract (queryOk=false
-# on an UNRECOGNISED az failure; die on an unreadable definition) is pinned here.
-#
-# DUAL SHELL is a security property, not a style one (a collector that ERRORs under
-# one shell while assembling under another is fail-open): every case runs under
-# BOTH bash and sh, and the per-shell check counts must be EQUAL and meet a floor.
+# Every case runs under bash and sh; the per-shell counts must match and reach
+# the floor.
 #
 # Exit 0 iff every case behaves as expected under every shell AND the counts hold.
 set -u
@@ -53,9 +36,8 @@ ACCOUNT="meatgeekv2devcosmos"
 RG="meatgeek-v2-dev-rg"
 CONTAINERS="cooks users recipes temperatures devices temperature-rollups leases"
 
-# 9 end-to-end scenarios, each contributing 2 checks per shell (eight scenarios:
-# collector-exit + gate-verdict; the die scenario: collector-exit + no-stdout) =
-# 18 checks per shell. Raise it whenever a case is added.
+# Each scenario adds two checks per shell (collector exit and gate verdict, or
+# collector exit and empty stdout). Raise it whenever a case is added.
 MIN_CHECKS_PER_SHELL=18
 
 SHELL_BINS=""
@@ -69,10 +51,9 @@ WORK="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 2; }
 trap 'rm -rf "${WORK}"' EXIT HUP INT TERM
 
 # --- The fake `az` ----------------------------------------------------------
-# Driven by $FAKE_AZ_DIR: for a computed <key>, if <key>.rc exists it exits that
-# code (printing <key>.err to stderr if present); else if <key>.out exists it
-# prints it and exits 0; else it exits nonzero (an unconfigured probe fails, so a
-# scenario that forgets to stage a read-back cannot look healthy).
+# Driven by $FAKE_AZ_DIR: for a computed <key>, <key>.rc sets the exit code
+# (with <key>.err on stderr); else <key>.out is printed with exit 0; else it
+# exits nonzero, so an unstaged probe cannot look healthy.
 FAKE_AZ="${WORK}/fake-az"
 cat > "${FAKE_AZ}" <<'FAKEAZ'
 #!/usr/bin/env bash
@@ -117,10 +98,8 @@ fi
 FAKEAZ
 chmod +x "${FAKE_AZ}"
 
-# stage_clean <dir> — populate a scenario dir with the healthy read-backs, all
-# extracted from the committed clean bundle: db offer present at 400, every
-# container with NO dedicated offer (throughput-show 404s), and each container's
-# destination definition as its canned container-show document.
+# stage_clean <dir>: the healthy read-backs from the committed clean bundle (offer
+# at 400, no container offers, each container's definition).
 stage_clean() {
   sc_dir="$1"
   mkdir -p "${sc_dir}"
@@ -138,8 +117,8 @@ shells_run=0
 counts=""
 
 # run_scenario <shell> <scenario-dir> <expected-collector-rc> <expected-gate-rc> <label>
-# Runs the collector under <shell> with the fake az, capturing its bundle; if the
-# collector succeeded, pipes the bundle into the gate and checks the gate verdict.
+# Runs the collector with the fake az; if it succeeded, pipes the bundle into the
+# gate and checks the verdict.
 run_scenario() {
   rs_shell="$1"; rs_dir="$2"; rs_exp_coll="$3"; rs_exp_gate="$4"; rs_label="$5"
   rs_bundle="${WORK}/bundle.json"
@@ -160,8 +139,7 @@ run_scenario() {
   fi
 
   if [ "${rs_exp_coll}" -ne 0 ]; then
-    # On a fail-closed collector exit, nothing may have been written to stdout —
-    # a bundle emitted alongside a failure is exactly the fail-open shape.
+    # A collector that failed must have written nothing to stdout.
     if [ ! -s "${rs_bundle}" ]; then
       echo "  ✓ ${rs_label}: no bundle written to stdout on the fail-closed path"
     else
@@ -191,15 +169,13 @@ run_scenario() {
 CLEAN="${WORK}/clean"
 stage_clean "${CLEAN}"
 
-# A container holding a dedicated offer: its throughput-show SUCCEEDS -> the
-# collector records offerFound=true -> the gate rejects (exit 3).
+# A container with its own offer: the gate rejects (3).
 DEDICATED="${WORK}/dedicated"
 stage_clean "${DEDICATED}"
 rm -f "${DEDICATED}/container-tp-recipes.rc" "${DEDICATED}/container-tp-recipes.err"
 jq -n '{id:"recipes", resource:{throughput:400, minimumThroughput:"400"}}' > "${DEDICATED}/container-tp-recipes.out"
 
-# HAR-74: each of the two cook chart read-model containers holding a dedicated
-# offer must flip the end-to-end verdict to a VIOLATION, exactly as recipes does.
+# Each read-model container with its own offer: a violation, as for recipes.
 ROLLUPS_DEDICATED="${WORK}/rollups-dedicated"
 stage_clean "${ROLLUPS_DEDICATED}"
 rm -f "${ROLLUPS_DEDICATED}/container-tp-temperature-rollups.rc" "${ROLLUPS_DEDICATED}/container-tp-temperature-rollups.err"
@@ -210,46 +186,38 @@ stage_clean "${LEASES_DEDICATED}"
 rm -f "${LEASES_DEDICATED}/container-tp-leases.rc" "${LEASES_DEDICATED}/container-tp-leases.err"
 jq -n '{id:"leases", resource:{throughput:400, minimumThroughput:"400"}}' > "${LEASES_DEDICATED}/container-tp-leases.out"
 
-# No database-level offer: db throughput-show 404s -> offerFound=false -> exit 3.
+# No database offer: 3.
 DB_ABSENT="${WORK}/db-absent"
 stage_clean "${DB_ABSENT}"
 rm -f "${DB_ABSENT}/db-throughput.out"
 printf '%s\n' '3' > "${DB_ABSENT}/db-throughput.rc"
 printf '%s\n' '(NotFound) Entity with the specified id does not exist in the system.' > "${DB_ABSENT}/db-throughput.err"
 
-# The destination temperatures container-show reports a partition key OTHER than
-# /deviceId -> the collector carries it through -> the gate rejects (exit 3).
+# temperatures off /deviceId: 3.
 MISPART="${WORK}/mispartitioned"
 stage_clean "${MISPART}"
 jq -c '.resource.partitionKey.paths = ["/id"]' "${MISPART}/container-show-dst-temperatures.out" \
   > "${MISPART}/container-show-dst-temperatures.tmp" \
   && mv "${MISPART}/container-show-dst-temperatures.tmp" "${MISPART}/container-show-dst-temperatures.out"
 
-# An UNRECOGNISED db throughput-show failure (auth) -> the collector must classify
-# queryOk=false, NOT offerFound=false -> the gate fails closed (exit 1). This is
-# the crux fail-closed property: "could not tell" is never "no offer".
+# An unrecognised failure (auth) is queryOk=false, never "no offer": the gate
+# fails (1).
 DB_AUTH="${WORK}/db-auth"
 stage_clean "${DB_AUTH}"
 rm -f "${DB_AUTH}/db-throughput.out"
 printf '%s\n' '1' > "${DB_AUTH}/db-throughput.rc"
 printf '%s\n' "ERROR: Please run 'az login' to setup account." > "${DB_AUTH}/db-throughput.err"
 
-# A container throughput probe whose failure names the TARGET as absent (an ARM
-# ResourceNotFound — the account/rg/resource, not the offer) -> the collector must
-# classify queryOk=false, NOT offerFound=false. A broad not-found classifier read
-# this as a healthy shared container (offerFound=false) and the gate PASSED a
-# destination it never actually probed — the exact fail-open this scenario pins.
-# The container's definition read-backs stay clean, so the collector does NOT die on
-# a definition; the misclassification, if present, would reach the gate as a bundle
-# and PASS. queryOk=false makes the gate fail closed (exit 1) instead.
+# A container probe whose error says the TARGET is absent (ResourceNotFound):
+# queryOk=false, not offerFound=false, so the gate fails (1) instead of passing a
+# container it never probed.
 CONTAINER_TARGET_NOTFOUND="${WORK}/container-target-notfound"
 stage_clean "${CONTAINER_TARGET_NOTFOUND}"
 rm -f "${CONTAINER_TARGET_NOTFOUND}/container-tp-recipes.rc" "${CONTAINER_TARGET_NOTFOUND}/container-tp-recipes.err"
 printf '%s\n' '3' > "${CONTAINER_TARGET_NOTFOUND}/container-tp-recipes.rc"
 printf '%s\n' "ERROR: (ResourceNotFound) The Resource 'Microsoft.DocumentDB/databaseAccounts/meatgeekv2devcosmos' under resource group 'meatgeek-v2-dev-rg' was not found." > "${CONTAINER_TARGET_NOTFOUND}/container-tp-recipes.err"
 
-# An unreadable container-show (definition) -> the collector DIES (exit 1) and
-# writes no bundle, rather than emitting one missing a definition the gate needs.
+# An unreadable container-show: the collector exits 1 and writes nothing.
 DEF_UNREADABLE="${WORK}/def-unreadable"
 stage_clean "${DEF_UNREADABLE}"
 rm -f "${DEF_UNREADABLE}/container-show-dst-users.out"
@@ -259,9 +227,7 @@ printf '%s\n' 'ERROR: request failed: connection reset by peer' > "${DEF_UNREADA
 # --- Run every scenario under every shell -----------------------------------
 for shell_bin in ${SHELL_BINS}; do
   echo "== collector fixtures under ${shell_bin} =="
-  # Redirect the group to a file (NOT a pipe): a file redirection runs in the
-  # current shell, so run_scenario's mutation of $failures persists. A `| tee`
-  # would fork a subshell and silently drop every failure it counted.
+  # Redirect to a file, not `| tee`, so $failures survives.
   run_out="${WORK}/run.out.${shells_run}"
   {
     run_scenario "${shell_bin}" "${CLEAN}"          0 "${EX_PASS}"      "[clean] healthy destination -> gate PASS"

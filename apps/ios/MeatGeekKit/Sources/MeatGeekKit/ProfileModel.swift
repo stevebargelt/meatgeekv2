@@ -1,4 +1,4 @@
-import MeatGeekAPI
+public import MeatGeekAPI
 import Observation
 
 /// Who is signed in, from `GET /users/me`: the name in the account menu on
@@ -17,6 +17,8 @@ public final class ProfileModel {
     }
 
     public private(set) var state: State = .loading
+    /// The profile as last read or saved; nil before, or with none.
+    public private(set) var user: Components.Schemas.User?
 
     @ObservationIgnored private let session: SessionModel
 
@@ -26,13 +28,18 @@ public final class ProfileModel {
 
     /// Loads the profile. A 401 or a token that needs sign-in ends the
     /// session (see `SessionModel.perform(_:)`) instead of showing an error.
+    /// A cancelled load (the view's `.task` went away) puts back what was
+    /// shown before it (#492).
     public func load() async {
+        let before = state
         state = .loading
         do {
             let output = try await session.perform { api in try await api.getUserProfile() }
             switch output {
             case .ok(let ok):
-                state = .loaded(displayName: try ok.body.json.name)
+                let user = try ok.body.json
+                self.user = user
+                state = .loaded(displayName: user.name)
             case .unauthorized:
                 session.endSession()
             case .notFound:
@@ -44,8 +51,26 @@ public final class ProfileModel {
             }
         } catch SessionError.sessionEnded {
             // The session is signed out; the root screen shows why.
+        } catch is CancellationError {
+            state = before
         } catch {
             state = .failed("Your profile could not be loaded. \(SessionModel.describe(error))")
+        }
+    }
+
+    /// The Owner's default Smoker Range (#295): what a cook started from
+    /// now on gets, ± °F; 25 until it is set.
+    public var defaultSmokerRange: Double {
+        user?.preferences.defaultSmokerRange ?? SmokerValidation.defaultRange
+    }
+
+    /// Editing the default Smoker Range in settings (#371); nil until the
+    /// profile is read, since PUT /users/me needs its name and email.
+    public func editDefaultSmokerRange() -> DefaultSmokerRangeModel? {
+        guard let user else { return nil }
+        return DefaultSmokerRangeModel(user: user, session: session) { [weak self] saved in
+            self?.user = saved
+            self?.state = .loaded(displayName: saved.name)
         }
     }
 

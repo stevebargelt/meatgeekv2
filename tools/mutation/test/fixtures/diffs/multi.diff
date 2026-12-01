@@ -1,0 +1,29 @@
+diff --git a/apps/api/src/lib/temperature-calculator.ts b/apps/api/src/lib/temperature-calculator.ts
+index 1111111..2222222 100644
+--- a/apps/api/src/lib/temperature-calculator.ts
++++ b/apps/api/src/lib/temperature-calculator.ts
+@@ -5 +5 @@ export function toCelsius(f: number) {
+-  return (f - 32) * 5 / 9;
++  return ((f - 32) * 5) / 9;
+@@ -9,0 +10,2 @@ export function toCelsius(f: number) {
++export const FREEZING_F = 32;
++export const BOILING_F = 212;
+@@ -14,2 +16 @@ export function average(values: number[]) {
+-  const sum = values.reduce((a, b) => a + b, 0);
+-  return sum / values.length;
++  return values.reduce((a, b) => a + b, 0) / values.length;
+@@ -30,0 +32,3 @@ export function average(values: number[]) {
++export function counter() {
++++ not a header: an added line that starts with "++ "
++}
+@@ -40 +44,0 @@ export function average(values: number[]) {
+-export const OLD = 1;
+diff --git a/apps/api/src/lib/cook-manager.ts b/apps/api/src/lib/cook-manager.ts
+index 1111111..2222222 100644
+--- a/apps/api/src/lib/cook-manager.ts
++++ b/apps/api/src/lib/cook-manager.ts
+@@ -100 +100 @@ export class CookManager {
+-    return null;
++    return undefined;
+@@ -100,0 +101 @@ export class CookManager {
++    // adjacent to the line above: one range

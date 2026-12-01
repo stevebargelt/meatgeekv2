@@ -154,7 +154,42 @@ struct SessionModelTests {
         #expect(!SessionModel.endsSession(URLError(.notConnectedToInternet)))
     }
 
-    static func clientError(underlying: any Error, status: HTTPResponse.Status? = nil) -> ClientError {
+    @Test("isCancellation recognises a Swift and a URLSession cancellation, wrapped or not (#492)")
+    func isCancellation() {
+        #expect(SessionModel.isCancellation(CancellationError()))
+        #expect(SessionModel.isCancellation(URLError(.cancelled)))
+        #expect(SessionModel.isCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)))
+        #expect(SessionModel.isCancellation(Self.clientError(underlying: URLError(.cancelled))))
+        #expect(SessionModel.isCancellation(Self.clientError(underlying: CancellationError())))
+        #expect(!SessionModel.isCancellation(URLError(.timedOut)))
+        #expect(!SessionModel.isCancellation(TokenProviderError.cancelled))
+        #expect(!SessionModel.isCancellation(Self.clientError(underlying: URLError(.notConnectedToInternet))))
+    }
+
+    @Test("perform rethrows a URLSession cancellation as CancellationError, and the session stays signed in")
+    func performCancelled() async {
+        var api = StubAPI()
+        api.getUserProfileHandler = { _ in throw Self.clientError(underlying: URLError(.cancelled)) }
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: Self.account), api: api)
+        await session.restore()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await session.perform { api in try await api.getUserProfile() }
+        }
+        #expect(session.state == .signedIn(Self.account))
+    }
+
+    @Test("a cancellation that still reaches a screen never reads \"cancelled\"")
+    func describeCancelled() {
+        for error: any Error in [CancellationError(), URLError(.cancelled), Self.clientError(underlying: URLError(.cancelled))] {
+            #expect(SessionModel.describe(error) == SessionModel.interruptedMessage)
+            #expect(!SessionModel.describe(error).localizedCaseInsensitiveContains("cancel"))
+        }
+    }
+
+    static let account = SignedInAccount(displayName: "Account Name")
+
+    nonisolated static func clientError(underlying: any Error, status: HTTPResponse.Status? = nil) -> ClientError {
         ClientError(
             operationID: "getUserProfile",
             operationInput: Operations.GetUserProfile.Input(),
@@ -195,6 +230,26 @@ struct ProfileModelTests {
 
         #expect(profile.state == .loaded(displayName: "Pat Owner"))
         #expect(session.state == .signedIn(Self.account))
+    }
+
+    @Test("a cancelled reload puts back the name shown before, with no error (#492)")
+    func loadCancelled() async {
+        let calls = Calls()
+        var api = StubAPI()
+        api.getUserProfileHandler = { _ in
+            calls.record("getUserProfile")
+            if calls.count("getUserProfile") == 2 { throw URLError(.cancelled) }
+            return .ok(.init(body: .json(try StubAPI.user(name: "Pat Owner"))))
+        }
+        let profile = ProfileModel(session: await Self.signedIn(api: api))
+        await profile.load()
+
+        await profile.load()
+        #expect(profile.state == .loaded(displayName: "Pat Owner"))
+
+        await profile.load()
+        #expect(profile.state == .loaded(displayName: "Pat Owner"))
+        #expect(calls.count("getUserProfile") == 3)
     }
 
     @Test("the handler's 401 signs the session out with the message")

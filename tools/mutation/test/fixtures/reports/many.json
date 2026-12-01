@@ -1,0 +1,464 @@
+{
+  "schemaVersion": "2",
+  "thresholds": {
+    "high": 80,
+    "low": 60
+  },
+  "projectRoot": "/work/apps/api",
+  "files": {
+    "src/lib/validation.ts": {
+      "language": "typescript",
+      "source": "// validation.ts (fixture)\nexport const MIN = 0;\n\nexport function clamp(t: number) {\n  return t < MIN ? MIN : t;\n}\n\n\n\n\nexport function validateTemperature(t: number) {\n  return t > 0;\n}\n\n\n\n\n\n\n  if (!name) return false;\n  if (name.length > 100) return false;\n  return true;\n}",
+      "mutants": [
+        {
+          "id": "100",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 7
+            },
+            "end": {
+              "line": 21,
+              "column": 8
+            }
+          },
+          "replacement": "x0"
+        },
+        {
+          "id": "101",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 8
+            },
+            "end": {
+              "line": 21,
+              "column": 9
+            }
+          },
+          "replacement": "x1"
+        },
+        {
+          "id": "102",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 9
+            },
+            "end": {
+              "line": 21,
+              "column": 10
+            }
+          },
+          "replacement": "x2"
+        },
+        {
+          "id": "103",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 10
+            },
+            "end": {
+              "line": 21,
+              "column": 11
+            }
+          },
+          "replacement": "x3"
+        },
+        {
+          "id": "104",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 11
+            },
+            "end": {
+              "line": 21,
+              "column": 12
+            }
+          },
+          "replacement": "x4"
+        },
+        {
+          "id": "105",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 12
+            },
+            "end": {
+              "line": 21,
+              "column": 13
+            }
+          },
+          "replacement": "x5"
+        },
+        {
+          "id": "106",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 13
+            },
+            "end": {
+              "line": 21,
+              "column": 14
+            }
+          },
+          "replacement": "x6"
+        },
+        {
+          "id": "107",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 14
+            },
+            "end": {
+              "line": 21,
+              "column": 15
+            }
+          },
+          "replacement": "x7"
+        },
+        {
+          "id": "108",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 15
+            },
+            "end": {
+              "line": 21,
+              "column": 16
+            }
+          },
+          "replacement": "x8"
+        },
+        {
+          "id": "109",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 16
+            },
+            "end": {
+              "line": 21,
+              "column": 17
+            }
+          },
+          "replacement": "x9"
+        },
+        {
+          "id": "110",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 17
+            },
+            "end": {
+              "line": 21,
+              "column": 18
+            }
+          },
+          "replacement": "x10"
+        },
+        {
+          "id": "111",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 18
+            },
+            "end": {
+              "line": 21,
+              "column": 19
+            }
+          },
+          "replacement": "x11"
+        },
+        {
+          "id": "112",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 19
+            },
+            "end": {
+              "line": 21,
+              "column": 20
+            }
+          },
+          "replacement": "x12"
+        },
+        {
+          "id": "113",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 20
+            },
+            "end": {
+              "line": 21,
+              "column": 21
+            }
+          },
+          "replacement": "x13"
+        },
+        {
+          "id": "114",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 21
+            },
+            "end": {
+              "line": 21,
+              "column": 22
+            }
+          },
+          "replacement": "x14"
+        },
+        {
+          "id": "115",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 22
+            },
+            "end": {
+              "line": 21,
+              "column": 23
+            }
+          },
+          "replacement": "x15"
+        },
+        {
+          "id": "116",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 23
+            },
+            "end": {
+              "line": 21,
+              "column": 24
+            }
+          },
+          "replacement": "x16"
+        },
+        {
+          "id": "117",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 24
+            },
+            "end": {
+              "line": 21,
+              "column": 25
+            }
+          },
+          "replacement": "x17"
+        },
+        {
+          "id": "118",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 25
+            },
+            "end": {
+              "line": 21,
+              "column": 26
+            }
+          },
+          "replacement": "x18"
+        },
+        {
+          "id": "119",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 26
+            },
+            "end": {
+              "line": 21,
+              "column": 27
+            }
+          },
+          "replacement": "x19"
+        },
+        {
+          "id": "120",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 27
+            },
+            "end": {
+              "line": 21,
+              "column": 28
+            }
+          },
+          "replacement": "x20"
+        },
+        {
+          "id": "121",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 28
+            },
+            "end": {
+              "line": 21,
+              "column": 29
+            }
+          },
+          "replacement": "x21"
+        },
+        {
+          "id": "122",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 29
+            },
+            "end": {
+              "line": 21,
+              "column": 30
+            }
+          },
+          "replacement": "x22"
+        },
+        {
+          "id": "123",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 30
+            },
+            "end": {
+              "line": 21,
+              "column": 31
+            }
+          },
+          "replacement": "x23"
+        },
+        {
+          "id": "124",
+          "status": "Survived",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 31
+            },
+            "end": {
+              "line": 21,
+              "column": 32
+            }
+          },
+          "replacement": "x24"
+        },
+        {
+          "id": "200",
+          "status": "NoCoverage",
+          "mutatorName": "BooleanLiteral",
+          "location": {
+            "start": {
+              "line": 22,
+              "column": 10
+            },
+            "end": {
+              "line": 22,
+              "column": 14
+            }
+          },
+          "replacement": "n0"
+        },
+        {
+          "id": "201",
+          "status": "NoCoverage",
+          "mutatorName": "BooleanLiteral",
+          "location": {
+            "start": {
+              "line": 22,
+              "column": 10
+            },
+            "end": {
+              "line": 22,
+              "column": 14
+            }
+          },
+          "replacement": "n1"
+        },
+        {
+          "id": "202",
+          "status": "NoCoverage",
+          "mutatorName": "BooleanLiteral",
+          "location": {
+            "start": {
+              "line": 22,
+              "column": 10
+            },
+            "end": {
+              "line": 22,
+              "column": 14
+            }
+          },
+          "replacement": "n2"
+        }
+      ]
+    }
+  }
+}

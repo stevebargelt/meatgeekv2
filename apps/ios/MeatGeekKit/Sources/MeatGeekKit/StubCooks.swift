@@ -49,6 +49,9 @@ public actor StubCooks {
     /// the API's rule, only readings after the start or the edit reach it.
     private var countsFrom: [String: Int] = [:]
     private var chartFailed = false
+    /// The Owner's `preferences.defaultSmokerRange` as `StubProfile` last
+    /// saved it; nil while none is set.
+    private var ownerDefaultSmokerRange: Double?
 
     public init(now: @escaping @Sendable () -> Date, devices: StubDevices) {
         self.now = now
@@ -130,6 +133,10 @@ public actor StubCooks {
             status: .active,
             startTime: now(),
             smokerTarget: request.smokerTarget,
+            smokerTargets: request.smokerTarget.map { [.init(temperature: $0, setAt: now())] } ?? [],
+            // start-cook.ts `startSmoker`: the Owner's default, else ± 25 °F.
+            smokerRange: ownerDefaultSmokerRange ?? SmokerValidation.defaultRange,
+            smokerReady: .init(state: .pending),
             cuts: request.cuts.map { Self.cuts($0, keeping: []) },
             notes: request.notes
         )
@@ -159,10 +166,19 @@ public actor StubCooks {
         return .ok(.init(body: .json(cooks[index])))
     }
 
+    /// The Owner's default Smoker Range changed (`PUT /users/me`): cooks
+    /// started from now on get it, as start-cook.ts reads it at start.
+    public func setOwnerDefaultSmokerRange(_ range: Double?) {
+        ownerDefaultSmokerRange = range
+    }
+
     /// `PUT /cooks/{cookId}/targets`: the body's Smoker Target and Cuts
     /// replace the cook's. A Milestone saved with its id and temperature
     /// unchanged keeps its state; any other starts pending, as the API
-    /// does. A cook that is not running is 409 COOK_NOT_ACTIVE.
+    /// does. A Smoker Target other than the current one (also after a
+    /// clear) joins the history and makes Smoker Ready pending again; a
+    /// clear keeps the history (cook-smoker.ts `smokerTargetChange`). A cook
+    /// that is not running is 409 COOK_NOT_ACTIVE.
     public func updateTargets(_ input: Operations.UpdateCookTargets.Input) -> Operations.UpdateCookTargets.Output {
         guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }
         guard let index = cooks.firstIndex(where: { $0.id == input.path.cookId }) else {
@@ -171,10 +187,55 @@ public actor StubCooks {
         guard cooks[index].status == .active else {
             return .conflict(.init(body: .json(error(.cookNotActive, "Targets can be changed only on a running cook"))))
         }
+        if let target = request.smokerTarget, target != cooks[index].smokerTarget {
+            cooks[index].smokerTargets = (cooks[index].smokerTargets ?? []) + [.init(temperature: target, setAt: now())]
+            cooks[index].smokerReady = .init(state: .pending)
+        }
         cooks[index].smokerTarget = request.smokerTarget
         let old = cooks[index].cuts ?? []
         cooks[index].cuts = Self.cuts(request.cuts, keeping: old)
         madePending(cooks[index].cuts ?? [], replacing: old, on: cooks[index].deviceId)
+        return .ok(.init(body: .json(cooks[index])))
+    }
+
+    /// `PUT /cooks/{cookId}/smoker-target` (update-cook-smoker.ts): above 0
+    /// and at most 1000, else 400. A new value joins the history and makes
+    /// Smoker Ready pending again; the current value changes nothing. Not
+    /// running: 409 COOK_NOT_ACTIVE.
+    public func updateSmokerTarget(_ input: Operations.UpdateSmokerTarget.Input) -> Operations.UpdateSmokerTarget.Output {
+        guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }
+        guard request.smokerTarget > 0, request.smokerTarget <= SmokerValidation.targetMax else {
+            return .badRequest(.init(body: .json(error(.validationError, "smokerTarget: The Smoker Target must be above 0 and at most 1000 °F"))))
+        }
+        guard let index = cooks.firstIndex(where: { $0.id == input.path.cookId }) else {
+            return .notFound(.init(body: .json(error(.notFound, "Cook not found"))))
+        }
+        guard cooks[index].status == .active else {
+            return .conflict(.init(body: .json(error(.cookNotActive, "The Smoker Target can be changed only on a running cook"))))
+        }
+        if cooks[index].smokerTarget != request.smokerTarget {
+            cooks[index].smokerTarget = request.smokerTarget
+            cooks[index].smokerTargets = (cooks[index].smokerTargets ?? []) + [.init(temperature: request.smokerTarget, setAt: now())]
+            cooks[index].smokerReady = .init(state: .pending)
+        }
+        return .ok(.init(body: .json(cooks[index])))
+    }
+
+    /// `PUT /cooks/{cookId}/smoker-range` (update-cook-smoker.ts): above 0
+    /// and at most 200, else 400. Smoker Ready is kept. Not running: 409
+    /// COOK_NOT_ACTIVE.
+    public func updateSmokerRange(_ input: Operations.UpdateSmokerRange.Input) -> Operations.UpdateSmokerRange.Output {
+        guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }
+        guard request.smokerRange > 0, request.smokerRange <= SmokerValidation.rangeMax else {
+            return .badRequest(.init(body: .json(error(.validationError, "smokerRange: The Smoker Range must be above 0 and at most 200 °F"))))
+        }
+        guard let index = cooks.firstIndex(where: { $0.id == input.path.cookId }) else {
+            return .notFound(.init(body: .json(error(.notFound, "Cook not found"))))
+        }
+        guard cooks[index].status == .active else {
+            return .conflict(.init(body: .json(error(.cookNotActive, "The Smoker Range can be changed only on a running cook"))))
+        }
+        cooks[index].smokerRange = request.smokerRange
         return .ok(.init(body: .json(cooks[index])))
     }
 

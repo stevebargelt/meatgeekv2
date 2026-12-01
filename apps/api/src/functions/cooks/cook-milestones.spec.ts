@@ -215,6 +215,20 @@ describe('the lock screen filled from the Milestones (#355)', () => {
     expect(state.targetsReached).toEqual({ probe1: at(2) });
   });
 
+  it("names each Food Port's Cut (#380)", () => {
+    const cuts: Cut[] = [
+      ...brisket(),
+      { id: 'cut-3', name: 'Pork butt', meatType: 'pork', foodPort: 3, milestones: [] },
+    ];
+    const state = activityContentState(cookWith(cuts), undefined, 'fahrenheit', now);
+    expect(state.cutNames).toEqual({ probe1: 'Brisket point', probe3: 'Pork butt' });
+  });
+
+  it('sends no Cut names for a cook with no Cuts (#380)', () => {
+    const state = activityContentState(cookWith([]), undefined, 'fahrenheit', now);
+    expect(state).not.toHaveProperty('cutNames');
+  });
+
   it('drops an acknowledged Milestone from the reached probes', () => {
     const cuts = brisket();
     cuts[0].milestones[0] = {

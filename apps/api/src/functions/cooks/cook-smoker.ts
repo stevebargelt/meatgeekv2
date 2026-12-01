@@ -1,6 +1,7 @@
 import type { SmokerReady, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import { alarmsOnSmokerTargetChange } from './cook-alarms';
 import { milestonesAlertedOf, nonEmpty } from './cook-milestones';
 import {
   applySmokerReadings,
@@ -12,10 +13,10 @@ import { smokerReadyAlertedOf } from './target-alerts';
 
 /**
  * #368 — the Smoker Target, Smoker Range and Smoker Ready (./smoker-rule.ts)
- * as stored on a cook document. Stored only: {@link toCook} returns none of
- * these fields yet; the contract's `smokerTarget` is still read from
+ * as stored on a cook document. {@link toCook} returns `smokerStateOf`'s
+ * history, range and Smoker Ready (#369), and the current `smokerTarget` from
  * `targetTemps.grill`, which every write that changes the Smoker Target keeps
- * equal to the last value of `smokerTargets`.
+ * equal to the last value of `smokerTargets` (absent while cleared).
  *
  * A cook stored before #368 has none of the fields: its history is its
  * `targetTemps.grill` set at its start, its range ±{@link DEFAULT_SMOKER_RANGE}
@@ -96,6 +97,8 @@ export function smokerTargetChange(
   return {
     targetTemps: { ...cook.targetTemps, grill: temperature },
     ...smokerFields(after),
+    // #296: a new Smoker Target clears the open Alarm; Smoker Ready is pending again.
+    ...alarmsOnSmokerTargetChange(cook, temperature, at),
   };
 }
 

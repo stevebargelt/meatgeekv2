@@ -57,7 +57,7 @@ public final class DevicesModel {
 
     @ObservationIgnored let session: SessionModel
     @ObservationIgnored private let now: @Sendable () -> Date
-    @ObservationIgnored private var started = false
+    @ObservationIgnored private let firstLoad = FirstLoad()
 
     /// - Parameter now: the clock "last heard" ages are measured on, read once
     ///   each time the list answers. Nothing ticks.
@@ -67,12 +67,14 @@ public final class DevicesModel {
     }
 
     /// The first time the tab shows: the list, then the active cooks. Later
-    /// calls do nothing; `refresh()` re-reads.
+    /// calls wait for that load and read nothing more; `refresh()` re-reads.
+    /// The Devices and Cooks tabs both call it; a caller that goes away does
+    /// not stop the load (`FirstLoad`).
     public func start() async {
-        guard !started else { return }
-        started = true
-        await loadList()
-        await loadActiveCooks()
+        await firstLoad.run { [self] in
+            guard await loadList() else { return false }
+            return await loadActiveCooks()
+        }
     }
 
     /// Pull to refresh: clears the notice and re-reads the list and the
@@ -219,8 +221,10 @@ public final class DevicesModel {
     // MARK: Reads
 
     /// `GET /devices`. A re-read keeps the current list on screen until the
-    /// answer arrives.
-    func loadList() async {
+    /// answer arrives. A cancelled request changes nothing and returns false
+    /// (#492).
+    @discardableResult
+    func loadList() async -> Bool {
         do {
             let output = try await session.perform { api in try await api.getDevices() }
             switch output {
@@ -235,15 +239,20 @@ public final class DevicesModel {
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
+        } catch is CancellationError {
+            return false
         } catch {
             list = .failed(APIProblem(error: error))
         }
+        return true
     }
 
     /// One `GET /cooks?status=active&limit=100` for the page, not one per
     /// device. A user has at most one active cook per device; 100 is the
-    /// API's largest page.
-    func loadActiveCooks() async {
+    /// API's largest page. A cancelled request changes nothing and returns
+    /// false (#492).
+    @discardableResult
+    func loadActiveCooks() async -> Bool {
         do {
             let output = try await session.perform { api in
                 try await api.listCooks(query: .init(status: .active, limit: 100))
@@ -263,9 +272,13 @@ public final class DevicesModel {
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
+        } catch is CancellationError {
+            // Not an answer: the cooks shown stay (#492).
+            return false
         } catch {
             activeCooks = .failed(APIProblem(error: error))
         }
+        return true
     }
 
     private func deviceGone(_ deviceID: String, _ problem: APIProblem) async -> Outcome {

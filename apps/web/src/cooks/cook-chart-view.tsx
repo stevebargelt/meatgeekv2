@@ -26,7 +26,14 @@ const PROBE_LINE_COLORS: Record<ProbeLine, string> = {
   food4: '#e87ba4',
 };
 
-const LEGEND_ORDER: string[] = PROBE_LINES.map(({ label }) => label);
+const SMOKER_TARGET_LABEL = 'Smoker target';
+
+/** Drawn dashed in the Smoker Probe Line's colour: the temperature the Smoker is set to. */
+const SMOKER_TARGET_COLOR = PROBE_LINE_COLORS.smoker;
+
+const LEGEND_ORDER: string[] = PROBE_LINES.flatMap(({ line, label }) =>
+  line === 'smoker' ? [label, SMOKER_TARGET_LABEL] : [label]
+);
 
 const CHART_HEIGHT_PX = 320;
 
@@ -42,10 +49,13 @@ function formatTime(t: number): string {
 export default function CookChartView({
   rows,
   lines,
+  hasSmokerTarget,
   unit,
 }: {
   rows: ChartRow[];
   lines: ProbeLine[];
+  /** Whether to draw the Smoker Target step line (rows' `smokerTarget`). */
+  hasSmokerTarget: boolean;
   unit: TemperatureUnit;
 }) {
   const symbol = unitSymbol(unit);
@@ -71,7 +81,16 @@ export default function CookChartView({
           fontSize={12}
           width={56}
         />
-        <Tooltip content={props => <ChartTooltip {...props} lines={lines} symbol={symbol} />} />
+        <Tooltip
+          content={props => (
+            <ChartTooltip
+              {...props}
+              lines={lines}
+              hasSmokerTarget={hasSmokerTarget}
+              symbol={symbol}
+            />
+          )}
+        />
         {/* In PROBE_LINES order; recharts would otherwise sort the labels alphabetically. */}
         <Legend itemSorter={item => LEGEND_ORDER.indexOf(String(item.value))} />
         {lines.map(line => (
@@ -100,23 +119,41 @@ export default function CookChartView({
             isAnimationActive={false}
           />
         ))}
+        {hasSmokerTarget && (
+          <Line
+            className="chart-line chart-line-smoker-target"
+            type="stepAfter"
+            dataKey={(row: ChartRow) => row.smokerTarget ?? null}
+            name={SMOKER_TARGET_LABEL}
+            stroke={SMOKER_TARGET_COLOR}
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+            dot={dot}
+            isAnimationActive={false}
+          />
+        )}
       </ComposedChart>
     </ResponsiveContainer>
   );
 }
 
-/** At the hovered time: each Probe Line's avg, min and max, in the device's unit. */
+/**
+ * At the hovered time: each Probe Line's avg, min and max, and the Smoker
+ * Target in effect, in the device's unit.
+ */
 function ChartTooltip({
   active,
   payload,
   label,
   lines,
+  hasSmokerTarget,
   symbol,
 }: {
   active?: boolean;
   payload?: readonly { payload?: unknown }[];
   label?: string | number;
   lines: ProbeLine[];
+  hasSmokerTarget: boolean;
   symbol: string;
 }) {
   const row = payload?.[0]?.payload as ChartRow | undefined;
@@ -160,6 +197,21 @@ function ChartTooltip({
                 </tr>
               );
             })}
+          {hasSmokerTarget && row.smokerTarget !== undefined && (
+            <tr>
+              <th scope="row">
+                <span
+                  className="chart-swatch"
+                  style={{ background: SMOKER_TARGET_COLOR }}
+                  aria-hidden="true"
+                />
+                {SMOKER_TARGET_LABEL}
+              </th>
+              <td colSpan={3}>
+                {row.smokerTarget} {symbol}
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
     </div>

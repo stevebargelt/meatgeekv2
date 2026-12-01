@@ -52,6 +52,24 @@ public final class CookChartModel {
 
     public var unit: TemperatureUnit { unitSource() }
 
+    /// The cook's Smoker Target history and current value, as the cook
+    /// screen last read them (`cookSmoker(_:)`).
+    public private(set) var smokerTargets: [Components.Schemas.SmokerTargetChange] = []
+    public private(set) var smokerTarget: Double?
+
+    /// The Smoker Target's step line over the loaded chart; empty before it
+    /// loads.
+    public var smokerTargetSteps: [SmokerTargetStep] {
+        series?.smokerTargetSteps(smokerTargets, current: smokerTarget, unit: unit) ?? []
+    }
+
+    /// The cook as the screen shows it: its Smoker Target history for the
+    /// step line.
+    public func cookSmoker(_ cook: Cook) {
+        smokerTargets = cook.smokerTargets ?? []
+        smokerTarget = cook.smokerTarget
+    }
+
     /// The rows to draw, once the chart has loaded.
     public var series: ChartSeries? {
         guard case .loaded(let chart) = state else { return nil }
@@ -119,6 +137,9 @@ public final class CookChartModel {
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
+            return
+        } catch is CancellationError {
+            // No answer: the chart shown stays (#492).
             return
         } catch {
             next = .failed(APIProblem(error: error))

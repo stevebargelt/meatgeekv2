@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "2",
+  "thresholds": {
+    "high": 80,
+    "low": 60
+  },
+  "projectRoot": "/work/apps/api",
+  "files": {
+    "apps/api/src/lib/validation.ts": {
+      "language": "typescript",
+      "source": "// validation.ts (fixture)\nexport const MIN = 0;\n\nexport function clamp(t: number) {\n  return t < MIN ? MIN : t;\n}\n\n\n\n\nexport function validateTemperature(t: number) {\n  return t > 0;\n}\n\n\n\n\n\n\n  if (!name) return false;\n  if (name.length > 100) return false;\n  return true;\n}",
+      "mutants": [
+        {
+          "id": "1",
+          "status": "CompileError",
+          "mutatorName": "StringLiteral",
+          "location": {
+            "start": {
+              "line": 21,
+              "column": 7
+            },
+            "end": {
+              "line": 21,
+              "column": 18
+            }
+          },
+          "replacement": "\"\""
+        },
+        {
+          "id": "2",
+          "status": "CompileError",
+          "mutatorName": "BooleanLiteral",
+          "location": {
+            "start": {
+              "line": 22,
+              "column": 10
+            },
+            "end": {
+              "line": 22,
+              "column": 14
+            }
+          },
+          "replacement": "false"
+        }
+      ]
+    }
+  }
+}

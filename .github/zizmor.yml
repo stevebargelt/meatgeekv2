@@ -6,8 +6,9 @@
 #   DESIGN: the finding describes what the workflow is for; nothing to change.
 #   DEBT:   a real gap, left because the fix edits workflow files. Remove the
 #           entry with the fix.
-# template-injection has no file-wide ignore: a new ${{ }} inside run: fails the
-# check until it moves to env: or is reviewed here line by line.
+# template-injection has no ignores at all: every ${{ }} a run: step needs goes
+# through env:. Never ignore it by line number; a moved line silently re-points
+# the ignore.
 rules:
   dangerous-triggers:
     ignore:
@@ -19,20 +20,6 @@ rules:
       # DESIGN: issue_comment and review triggers start the agent, and
       # claude-code-action runs only for users with write access.
       - agent-mention.yml
-
-  template-injection:
-    ignore:
-      # DESIGN: each expands a value this workflow computes, not an input or
-      # event field: the simulator UDID from a simctl step, and the Function
-      # App name from terraform output / a pinned env version.
-      # Line numbers: a comment edit above one of these lines moves it, and
-      # workflow-lint then reports it as new. Re-point the entry in that PR.
-      - ios.yml:124
-      - ios.yml:149
-      - ios.yml:157
-      - ios.yml:169
-      - ios.yml:224
-      - app-deploy-prod.yml:161
 
   adhoc-packages:
     ignore:

@@ -14,56 +14,27 @@ terraform {
     }
   }
 
-  # Remote state backend. Left empty for partial configuration: per-environment
-  # values (storage account / container / key) are supplied at init time via
+  # Partial configuration: per-environment values come from
   #   terraform init -backend-config=environments/backend-<env>.hcl
-  # so dev and prod state can never collide. See the bootstrap runbook.
+  # so dev and prod state never collide. See the bootstrap runbook.
   backend "azurerm" {}
 }
 
 provider "azurerm" {
-  # No hardcoded subscription. The subscription is resolved from the authenticated
-  # environment (ARM_SUBSCRIPTION_ID / OIDC federated credential) or, for local
-  # operator runs, from the optional `subscription_id` variable (default null,
-  # which lets the provider fall back to the ambient Azure CLI / env context).
+  # No hardcoded subscription: resolved from ARM_SUBSCRIPTION_ID / OIDC, or the
+  # optional `subscription_id` variable for local operator runs.
   subscription_id = var.subscription_id
 
-  # MG-23 (automated dev GitOps reconciliation, CI-run) — RG-BOUNDARY PRECONDITION.
-  # The azurerm ~>4.0 DEFAULT ("legacy") registers resource providers at
-  # SUBSCRIPTION scope while the provider is being CONFIGURED — before a single
-  # resource is planned. The MG-23 dev apply identity is Contributor scoped ONLY to
-  # meatgeek-v2-dev-rg and holds NO subscription-wide permission (that closure is
-  # load-bearing for the threat model — see docs/infrastructure/mg23-live-acceptance.md),
-  # so provider registration would 403 and every CI apply would fail at configure
-  # time. This failure has never been observed because MG-24 (Terraform
-  # reconciliation) applied as the OPERATOR, who is subscription-scoped.
-  #
-  # "none" makes RP registration an EXPLICIT bootstrap/operator PRECONDITION: the
-  # required providers (Microsoft.Devices, Microsoft.DocumentDB, Microsoft.Web,
-  # Microsoft.SignalRService, Microsoft.Storage, Microsoft.Insights,
-  # Microsoft.OperationalInsights, Microsoft.EventHub, Microsoft.App,
-  # Microsoft.Consumption, Microsoft.KeyVault) must already be Registered on the subscription before
-  # the CI apply runs. Do NOT "fix" a missing-RP apply failure by widening the
-  # apply identity to subscription scope — that breaks the closed-escalation-path
-  # precondition the MG-23 threat model rests on.
+  # The CI apply identity has no subscription scope, so the provider must not
+  # register resource providers. Bootstrap registers them (Microsoft.Devices,
+  # DocumentDB, Web, SignalRService, Storage, Insights, OperationalInsights,
+  # EventHub, App, Consumption, KeyVault). Never fix a missing provider by widening
+  # the apply identity. See docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md.
   resource_provider_registrations = "none"
 
-  # NOTE (MG-24): storage_use_azuread is intentionally NOT set, and no terraform
-  # principal performs a storage DATA-PLANE operation through the azurerm provider.
-  # This required creating BOTH the Functions storage ACCOUNT and its deployment
-  # blob container via azapi over the ARM CONTROL PLANE (modules/functions/main.tf).
-  # The account had to move to azapi too — NOT just the container — because the
-  # azurerm_storage_account RESOURCE performs its OWN shared-key data-plane reads
-  # (a blob-service-availability poll on create; queue/blob/share property reads on
-  # refresh). With shared_access_key_enabled=false and storage_use_azuread unset
-  # those reads 403 (KeyBasedAuthenticationNotPermitted) — proven twice on live
-  # Azure (the original Y1 apply and the Flex destroy-refresh). Control-plane
-  # creation for both resources keeps shared_access_key_enabled=false viable with
-  # NO storage_use_azuread and NO pre-apply data-plane grant for the apply or CI
-  # identities, and avoids the provider-wide data-plane side effects the architect
-  # flagged. The Function App still reads its package over its OWN managed identity
-  # at runtime (that is the app's identity, not the Terraform provider's). See
-  # ADR 0004.
+  # storage_use_azuread is deliberately unset: no Terraform principal makes a
+  # storage data-plane call, because the Functions storage account and container
+  # are created by azapi over the control plane. See ADR 0004.
 
   features {
     resource_group {
@@ -82,16 +53,11 @@ provider "azapi" {
 }
 
 locals {
-  # V2 resource naming convention: meatgeek-v2-{environment}-{service}
-  # `v2` makes every resource unambiguously the V2 stack so it can never be
-  # confused with (or accidentally target) the legacy V1 system. This is the
-  # single source of naming, cascaded to every module.
+  # meatgeek-v2-{environment}-{service}: `v2` keeps every resource distinguishable
+  # from the V1 system. The single source of naming, passed to every module.
   resource_prefix = "meatgeek-v2-${var.environment}"
 
-  # Common tags applied to all resources.
-  # NOTE: no wall-clock-derived tag (previously a CreatedDate built from the
-  # current time) — a dynamic value changes on every plan and produces
-  # perpetual tag drift on otherwise-unchanged resources.
+  # No wall-clock tag: a value that changes every plan is perpetual drift.
   common_tags = {
     Project     = "MeatGeek V2"
     Environment = var.environment
@@ -102,68 +68,35 @@ locals {
   # Location mapping for different environments
   location = var.location
 
-  # Globally-unique Cosmos DB account name for the V2-owned account.
-  # Decoupled from resource_prefix (uses a deterministic subscription-derived
-  # suffix rather than the human-readable prefix) so it stays globally unique
-  # and can never collide with a V1 or third-party account. Deterministic (a
-  # subscription-derived hash, no dynamic wall-clock or random function) so it
-  # is stable across plans. Cosmos account naming rule: 3-44 chars, lowercase
-  # letters/numbers/hyphens.
+  # Globally unique, from a deterministic subscription hash (stable across plans).
+  # Cosmos rule: 3-44 lowercase letters, digits and hyphens.
   cosmos_account_name = "mgv2-${var.environment}-${substr(sha1("${data.azurerm_client_config.current.subscription_id}-cosmos"), 0, 12)}"
 
-  # Globally-unique Functions storage account name — same subscription-derived
-  # approach as the Cosmos name so a greenfield apply can never fail on a name
-  # collision. Storage account rule: 3-24 chars, lowercase letters/numbers only
-  # (NO hyphens). "mgv2" + env (dev|prod) + a 12-char subscription-derived hash
-  # keeps it deterministic and comfortably under 24 chars (e.g. mgv2dev<hash> =
-  # 19, mgv2prod<hash> = 20).
+  # Same approach. Storage rule: 3-24 lowercase letters and digits, no hyphens
+  # (mgv2dev<hash> = 19, mgv2prod<hash> = 20).
   functions_storage_account_name = "mgv2${var.environment}${substr(sha1("${data.azurerm_client_config.current.subscription_id}-funcstorage"), 0, 12)}"
 
-  # Deterministic, subscription-derived suffix for GLOBALLY-scoped resource names
-  # (Function App, IoT Hub, Event Hubs namespace, SignalR). A greenfield apply in
-  # any subscription gets a name that cannot collide with a pre-existing global
-  # resource. Deterministic (subscription-derived hash, no wall-clock / random)
-  # so it is stable across plans; 12 hex chars keeps every derived name inside
-  # Azure's per-service length limits. Threaded to each module as `global_suffix`.
+  # Deterministic subscription-derived suffix for globally scoped names (Function
+  # App, IoT Hub, Event Hubs, SignalR); 12 hex chars fits every length limit.
   global_name_suffix = substr(sha1("${data.azurerm_client_config.current.subscription_id}-global"), 0, 12)
 
-  # Globally-unique Key Vault name for the APNs signing key (#241). A vault name
-  # is its DNS label: 3-24 characters, letters, digits and hyphens. Same
-  # deterministic, subscription-derived approach as the Cosmos and storage names
-  # ("mgv2-dev-kv-" + 10 hex = 22 characters, prod 23). Deterministic matters
-  # twice here: after a destroy, the soft-deleted vault keeps this name for its
-  # 7-day retention, and a recreate must either recover it or wait (see
-  # modules/apns-key-vault/main.tf).
+  # A vault name is its DNS label, 3-24 characters. Deterministic matters here: a
+  # destroyed vault keeps its name through 7 days of soft delete, so a recreate
+  # must recover it or wait (see modules/apns-key-vault/main.tf).
   apns_key_vault_name = "mgv2-${var.environment}-kv-${substr(sha1("${data.azurerm_client_config.current.subscription_id}-apns-kv"), 0, 10)}"
 
-  # FULL Terraform-managed Application Insights connection string — including the
-  # InstrumentationKey. Microsoft requires the connection string (with the ikey
-  # as the destination-resource identifier) as APPLICATIONINSIGHTS_CONNECTION_STRING
-  # even under Entra-only ingestion. The ikey is NOT a usable credential here:
-  # `local_authentication_enabled = false` on azurerm_application_insights.main
-  # (below) forces AAD-only ingestion — the host authenticates with a Monitoring
-  # Metrics Publisher AAD token (Authorization=AAD), and an ikey-only client is
-  # rejected. This residual is safe ONLY while local auth stays disabled; the
-  # pre-apply secret-inspection gate (scripts/tf-plan-secret-inspection.sh)
-  # enforces that coupling. nonsensitive() is intentional: with local auth
-  # disabled the string is not a credential, and keeping it un-redacted lets the
-  # fail-closed gate inspect the accepted residual. See ADR 0005.
+  # The full connection string, ikey included, as Microsoft requires. The ikey is
+  # inert while App Insights has local auth off; the secret-inspection gate
+  # enforces that coupling, and nonsensitive() lets it inspect the value. See
+  # docs/adr/0005-data-service-keys-in-state-are-inert.md.
   appinsights_connection_string = nonsensitive(azurerm_application_insights.main.connection_string)
 }
 
 data "azurerm_client_config" "current" {}
 
-# MG-23 RECOVERY LIMIT — READ BEFORE ASSUMING CI CAN REBUILD DEV.
-# The MG-23 apply identity is Contributor scoped ONLY to this resource group, so
-# from CI Terraform can only ADOPT an ALREADY-EXISTING meatgeek-v2-<env>-rg (a
-# refresh/no-op). It CANNOT create it, and it cannot recreate it after a delete —
-# both need a subscription-scoped writer. Creating (or recreating) the resource
-# group is an OPERATOR action, per the bootstrap runbook.
-#
-# Consequence, stated plainly: "CI reconciles dev infrastructure" does NOT imply a
-# rebuild capability. If the dev RG or the dev remote state is lost, the GitOps
-# loop cannot restore it — recovery is operator-run. See
-# docs/infrastructure/mg23-live-acceptance.md.
+# CI can only adopt an existing resource group: the apply identity is bounded by
+# it, so creating or recreating the RG (or lost state) is an operator recovery.
+# See docs/adr/0015-ci-applies-dev-infrastructure-after-merge.md.
 resource "azurerm_resource_group" "main" {
   name     = "${local.resource_prefix}-rg"
   location = local.location
@@ -194,12 +127,8 @@ resource "azurerm_application_insights" "main" {
   workspace_id        = azurerm_log_analytics_workspace.main.id
   sampling_percentage = 50
 
-  # Disable local (ingestion-key) authentication: telemetry can ONLY be ingested
-  # with an Entra (AAD) token. This is what makes the InstrumentationKey inside
-  # the connection string a non-credential — it cannot authenticate ingestion.
-  # The Function App publishes via its managed identity + the Monitoring Metrics
-  # Publisher role assignment below. Do not re-enable without revisiting the
-  # secret-in-state posture (ADR 0005 + tf-plan-secret-inspection.sh gate).
+  # AAD-only ingestion: this is what makes the ikey in the connection string
+  # inert. Do not re-enable without revisiting ADR 0005 and the secret gate.
   local_authentication_enabled = false
 
   tags = merge(local.common_tags, {
@@ -218,41 +147,27 @@ module "iot_hub" {
   iot_hub_sku_name     = var.iot_hub_sku_name
   iot_hub_sku_capacity = var.iot_hub_sku_capacity
 
-  # Parallel routing destinations: direct→Cosmos for storage, EventHub→Functions for real-time fan-out.
-  #
-  # Names AND ids both cross the boundary (MG-48). The Azure API writes the literal
-  # names into the routing endpoint, but a name is a configured literal that is
-  # byte-identical before and after its target is destroyed and recreated — so
-  # names alone erase, at the boundary, whether the database and container still
-  # exist. The ids are computed and change on replacement, which is what gives the
-  # endpoint a real dependency on the target existing (terraform_data.cosmos_target_ready
-  # in modules/iot-hub/main.tf). The container name is now read from the module
-  # too, rather than restated here: Terraform owns that name, and a consumer that
-  # spells it out itself is a second source of truth that can silently drift.
+  # Storage route (direct to Cosmos) and real-time route (Event Hub to Functions).
+  # Names AND ids cross the module boundary: names configure the endpoint, ids
+  # carry replacement (ADR 0014). The container name comes from the module output,
+  # never a literal.
   cosmos_account_endpoint = module.cosmos_db.endpoint
   cosmos_database_name    = module.cosmos_db.destination_database_name
   cosmos_container_name   = module.cosmos_db.destination_container_names.temperatures
   cosmos_database_id      = module.cosmos_db.destination_database_id
   cosmos_container_id     = module.cosmos_db.destination_container_ids.temperatures
 
-  # Dependency handle: the Cosmos routing endpoint uses the IoT Hub identity, so
-  # it must be created only AFTER that identity holds the data-plane role. Only
-  # the endpoint (not azurerm_iothub.main) consumes this, so the graph stays
-  # acyclic even though the role assignment itself depends on this module's
-  # identity_principal_id output (MG-24).
+  # The Cosmos endpoint is created only after the IoT Hub identity holds the
+  # data-plane role; only the endpoint consumes this, so the graph stays acyclic.
   cosmos_role_assignment_id = azurerm_cosmosdb_sql_role_assignment.iot_hub_writer.id
 
   tags = local.common_tags
 }
 
-# IoT Hub Device Provisioning Service (HAR-131, goal HAR-130). Devices get their
-# IoT Hub identity from it with an X.509 certificate generated on the device, so
-# nobody copies a device key. Nothing uses it yet.
-#
-# Behind var.dps_enabled (default false): dev.tfvars switches it on, prod does
-# not, so a prod plan shows no DPS. The DPS links to the hub IDENTITY-BASED, with
-# its own system-assigned identity; no hub key or connection string is passed to
-# it (see the module header in modules/dps/main.tf).
+# IoT Hub Device Provisioning Service: Devices get their hub identity with an
+# X.509 certificate generated on the Device
+# (docs/adr/0011-devices-provision-through-dps-and-are-claimed-with-a-claim-code.md).
+# On in dev, off in prod (var.dps_enabled). Linked to the hub by identity, no key.
 module "dps" {
   count  = var.dps_enabled ? 1 : 0
   source = "./modules/dps"
@@ -264,20 +179,15 @@ module "dps" {
 
   iot_hub_hostname = module.iot_hub.hostname
 
-  # Dependency handle, the same shape as cosmos_role_assignment_id on
-  # module.iot_hub: the linked hub authenticates with the DPS identity, so it is
-  # created only after that identity holds IoT Hub Registry Contributor. Only
-  # the linked hub consumes this, never the DPS, so the graph stays acyclic even
-  # though the role assignment reads this module's identity_principal_id.
+  # The linked hub is created only after the DPS identity holds IoT Hub Registry
+  # Contributor; only the linked hub consumes this, so the graph stays acyclic.
   hub_registry_role_assignment_id = one(azurerm_role_assignment.dps_hub_registry_contributor[*].id)
 
   tags = local.common_tags
 }
 
-# Grant the IoT Hub's system-assigned identity Cosmos DB Built-in Data Contributor
-# on the V2-OWNED Cosmos account, so the direct route can use AAD auth instead of keys.
-# Role definition ID 00000000-0000-0000-0000-000000000002 = "Cosmos DB Built-in Data Contributor"
-# (data-plane built-in role; assigned at the account scope).
+# Cosmos DB Built-in Data Contributor (00000000-0000-0000-0000-000000000002) for
+# the IoT Hub's identity at account scope, so the direct route needs no key.
 resource "azurerm_cosmosdb_sql_role_assignment" "iot_hub_writer" {
   resource_group_name = azurerm_resource_group.main.name
   account_name        = module.cosmos_db.cosmos_account_name
@@ -286,15 +196,7 @@ resource "azurerm_cosmosdb_sql_role_assignment" "iot_hub_writer" {
   scope               = module.cosmos_db.cosmos_account_id
 }
 
-# CosmosDB Module - CREATES and OWNS the V2 Cosmos account (no V1 dependency).
-#
-# Contract A (module input interface — Step 2 mirrors this exactly):
-#   cosmos_account_name  (string)  globally-unique, Azure-valid account name
-#   resource_group_name  (string)  the V2 resource group the account lives in
-#   location             (string)  Azure region for the account
-#   resource_prefix / environment / free-tier / tags as before
-# The former V1 shared-account adoption inputs are removed — V2 no longer reads
-# or adopts the V1 shared Cosmos account; it provisions and owns its own.
+# The V2 Cosmos account, created and owned by this stack.
 module "cosmos_db" {
   source = "./modules/cosmos-db"
 
@@ -329,38 +231,19 @@ module "azure_functions" {
   maximum_instance_count = var.maximum_instance_count
   always_ready           = var.always_ready
 
-  # App-deploy principal → Flex deployment-container Blob Data write (MG-24
-  # item 4). The module grants Storage Blob Data Contributor scoped to the
-  # deployment container alone so `func publish`/OneDeploy can write the package
-  # ZIP; the root additionally grants Website Contributor on the Function App
-  # (functions_app_deploy_publisher, below). Both count/var-guarded — empty skips.
+  # The module grants the app-deploy principal Blob Data write on the deployment
+  # container; the root grants Website Contributor (functions_app_deploy_publisher).
+  # Both are skipped when the principal is empty.
   app_deploy_principal_object_id = var.app_deploy_principal_object_id
 
-  # App Insights telemetry wiring — identity-based (AAD). The FULL TF-managed
-  # connection string (InstrumentationKey included, per Microsoft's requirement)
-  # is passed; the managed identity is granted Monitoring Metrics Publisher below
-  # and the host authenticates via Authorization=AAD. The ikey cannot ingest
-  # because local_authentication_enabled=false on the AI resource — so this is a
-  # non-credential residual, enforced by the pre-apply secret-inspection gate.
+  # Identity-based ingestion; the ikey in this string is inert (ADR 0005).
   application_insights_connection_string = local.appinsights_connection_string
 
-  # Identity-based service endpoints (NON-SECRET). Runtime authorization is via
-  # the Function App's managed identity + the role assignments below.
-  #
-  # The database NAME travels with the endpoint (MG-51). It comes from the SAME
-  # module output that creates the database — the identical source the IoT Hub
-  # path above reads — so the two consumers cannot drift and a migration changes
-  # the name in ONE place (modules/cosmos-db/main.tf) rather than in each
-  # consumer. Restating the literal here would be the second source of truth the
-  # iot_hub block's comment already warns against.
+  # Non-secret endpoints; access is by the Function App's identity. The database
+  # name comes from the same module output the IoT Hub path reads, never a literal.
   cosmos_account_endpoint = module.cosmos_db.endpoint
   cosmos_database_name    = module.cosmos_db.destination_database_name
-  # The cooks CONTAINER name travels the same way as the database name (MG-59):
-  # from the SAME module output that creates the container, so the fail-loud
-  # cooks adapter and the deployed container cannot drift and a migration renames
-  # it in ONE place (modules/cosmos-db/main.tf). Restating the literal "cooks"
-  # here would be the second source of truth this block's comments already warn
-  # against.
+  # Container names come from the module that creates them, never a literal.
   cooks_container_name = module.cosmos_db.destination_container_names.cooks
   # The devices, temperatures, users and recipes container names travel the
   # same way, from the same output, for the same reason (HAR-19).
@@ -371,32 +254,23 @@ module "azure_functions" {
   eventhub_namespace_fqdn     = module.iot_hub.eventhub_namespace_fqdn
   signalr_service_uri         = module.signalr.service_uri
 
-  # The cook chart read model's containers (HAR-74): the per-device, per-hour
-  # rollups and the change-feed trigger's lease container. Same source as the
-  # entity containers above, for the same reason.
+  # The chart read model's containers, from the same module output.
   temperature_rollups_container_name = module.cosmos_db.destination_container_names.temperature_rollups
   leases_container_name              = module.cosmos_db.destination_container_names.leases
 
-  # IoT Hub service endpoint and the live-reading broadcast consumer group
-  # (HAR-56, goal HAR-55). Both non-secret. The hostname is where the API writes
-  # device twins under its managed identity (functions_iothub_twin_contributor,
-  # below). The consumer group is the API's own reader on the temperature-data
-  # Event Hub; its trigger connects through the existing
-  # IOTHUB_EVENTS__fullyQualifiedNamespace setting and the Azure Event Hubs Data
-  # Receiver grant, so it adds no Event Hub setting and no role.
+  # Non-secret: the hub hostname (twin writes, functions_iothub_twin_contributor)
+  # and the API's consumer groups on the temperature-data Event Hub, which reuse
+  # the namespace setting and the existing Data Receiver grant.
   iothub_service_hostname              = module.iot_hub.hostname
   temperature_broadcast_consumer_group = module.iot_hub.temperature_broadcast_consumer_group_name
   targets_consumer_group               = module.iot_hub.targets_consumer_group_name
 
-  # Where the APNs signing key lives (#241): the vault's URI and the key's name,
-  # both non-secret, from the module that creates the vault. Empty where there
-  # is no vault (prod), which publishes neither setting.
+  # The APNs vault URI and key name; empty where there is no vault (prod).
   apns_key_vault_uri = var.apns_key_vault_enabled ? module.apns_key_vault[0].vault_uri : ""
   apns_key_name      = var.apns_key_vault_enabled ? module.apns_key_vault[0].key_name : ""
 
-  # The rest of what the API needs to call Apple (#243): identifiers, not keys.
-  # The key id and team id arrive from the deployment's GitHub secrets
-  # (TF_VAR_*), the bundle id and host from the tfvars.
+  # Apple identifiers, not keys: key id and team id from GitHub secrets
+  # (TF_VAR_*), bundle id and host from the tfvars.
   apns_key_id    = var.apns_key_id
   apns_team_id   = var.apns_team_id
   apns_bundle_id = var.apns_bundle_id
@@ -423,34 +297,11 @@ module "azure_functions" {
   ]
 }
 
-# --- HAR-15: hand the Function App from azurerm to azapi without recreating it --
-#
-# The site used to be the azurerm Flex Function App resource (`main`) inside
-# module.azure_functions. That provider resource injects a scalar
-# AzureWebJobsStorage connection string on every create and update (ADR 0004),
-# so the module now manages the site and its Easy Auth config as azapi
-# resources. The change of owner must NOT recreate the site: a new site would
-# get a new system-assigned identity, and every role assignment granted to the
-# old principal (Cosmos, Event Hubs, SignalR, App Insights, both storage roles)
-# would point at nothing.
-#
-# So the migration is a custody transfer inside ONE plan:
-#   * `removed { destroy = false }` drops the azurerm resource from state and
-#     leaves the live site alone (plan action: forget).
-#   * `import` adopts that same live site, and its authsettingsV2 config, into
-#     the azapi addresses (plan action: import, then an in-place update that
-#     PUTs the declared settings collection).
-# tf-plan-destroy-guard.sh still protects a `forget` in general. It clears this
-# one only because the same plan imports the identical ARM object into another
-# address, so the site never leaves Terraform management.
-#
-# The import ids come from the module (function_app_import_ids), derived from
-# THIS environment's resource group and names, never a literal dev id. The
-# import runs only where var.adopt_existing_function_app is true: dev, whose
-# state holds the azurerm site. Prod state is greenfield, so prod creates the
-# azapi site directly and an import there would fail on a site that does not
-# exist. Once dev has applied this, the import blocks are no-ops (the address
-# is already in state) and can be deleted together with the variable.
+# --- Hand the Function App from azurerm to azapi without recreating it ---------
+# `removed { destroy = false }` forgets the old azurerm site and `import` adopts
+# the same live site into azapi in one plan, so its identity (and every role
+# assignment's principal) survives. Only where var.adopt_existing_function_app is
+# true (dev); delete these blocks and the variable once dev has applied (ADR 0004).
 removed {
   from = module.azure_functions.azurerm_function_app_flex_consumption.main
 
@@ -471,9 +322,8 @@ import {
   id       = module.azure_functions.function_app_import_ids.auth
 }
 
-# --- Function App identity → data-plane RBAC (least privilege, MG-24 S1) -----
-# Cosmos DB Built-in Data Contributor (data-plane) on the V2-owned account so
-# the Function App reads/writes documents via AAD, not an account key.
+# --- Function App identity → data-plane RBAC --------------------------------
+# Cosmos DB Built-in Data Contributor, so the app reads and writes by identity.
 resource "azurerm_cosmosdb_sql_role_assignment" "functions_cosmos" {
   resource_group_name = azurerm_resource_group.main.name
   account_name        = module.cosmos_db.cosmos_account_name
@@ -482,25 +332,10 @@ resource "azurerm_cosmosdb_sql_role_assignment" "functions_cosmos" {
   scope               = module.cosmos_db.cosmos_account_id
 }
 
-# MG-23 (automated dev GitOps reconciliation, CI-run) — WHY EVERY
-# azurerm_role_assignment IN THIS STACK DECLARES principal_type EXPLICITLY.
-#
-# The MG-23 dev apply identity holds Role Based Access Control Administrator on
-# meatgeek-v2-dev-rg under an ABAC condition (condition-version 2.0) whose WRITE
-# clause requires, alongside the allowlisted role-definition GUIDs:
-#   PrincipalType ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}
-# An ABAC clause over an attribute the request never SENDS does not match, so if
-# the azurerm provider omits `principalType` from the roleAssignments PUT body the
-# condition fails SHUT and EVERY apply that touches a role assignment is denied.
-#
-# Declaring principal_type on the resource is the correct fix: it puts the
-# attribute in the request deterministically instead of relying on the provider to
-# infer it. NEVER "fix" a denied apply by loosening the condition with an
-# `!(Exists ...) OR ...` tolerance — that is a one-field bypass: any caller that
-# simply omits principalType would then satisfy the clause unconditionally.
-# Every principal below is a managed identity or a service principal, which is what
-# ServicePrincipal denotes (a managed identity IS a service principal in Entra).
-# See docs/infrastructure/mg23-live-acceptance.md (blocking checks B1-B3, T1/T3).
+# Every azurerm_role_assignment declares principal_type = "ServicePrincipal": the
+# apply identity's ABAC condition requires PrincipalType, and an omitted attribute
+# fails it shut. Never loosen the condition with an `!(Exists ...)` tolerance.
+# See docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md.
 
 # Azure Event Hubs Data Receiver on the IoT telemetry namespace so the Function
 # App consumes the real-time device stream identity-based (no SAS key).
@@ -519,17 +354,8 @@ resource "azurerm_role_assignment" "functions_signalr" {
   principal_type       = "ServicePrincipal"
 }
 
-# Monitoring Metrics Publisher on the App Insights resource so the Function App
-# publishes telemetry with an AAD token (identity-based ingestion) instead of an
-# instrumentation/ingestion key. Combined with
-# APPLICATIONINSIGHTS_AUTHENTICATION_STRING=Authorization=AAD on the app, this
-# makes ingestion AAD-only. The FULL App Insights connection string
-# (InstrumentationKey included, as the destination-resource identifier Microsoft
-# requires) IS in app_settings and the ikey is inherently in Terraform state, but
-# it is NON-AUTHENTICATING: local_authentication_enabled=false on the AI resource
-# forces Entra-only ingestion, so the ikey cannot ingest. This residual is safe
-# ONLY while local auth stays disabled — enforced by the pre-apply secret-
-# inspection gate (MG-24 S1). See ADR 0005.
+# Monitoring Metrics Publisher on App Insights: the app ingests with an AAD token
+# (Authorization=AAD), so the ikey in its settings is inert (ADR 0005).
 resource "azurerm_role_assignment" "functions_appinsights_publisher" {
   scope                = azurerm_application_insights.main.id
   role_definition_name = "Monitoring Metrics Publisher"
@@ -537,18 +363,10 @@ resource "azurerm_role_assignment" "functions_appinsights_publisher" {
   principal_type       = "ServicePrincipal"
 }
 
-# App-deployment identity → Function App publish RBAC (MG-24 item 4).
-# `Website Contributor` scoped to the Function App ALONE so the SEPARATE
-# app-deployment SP can run `func publish`. A Reader (the plan identity) cannot
-# publish, which is why publishing is a distinct identity with this scoped role.
-# Created in the SAME apply as the Function App — closing the sequencing gap
-# where the FA only exists post-apply and nothing granted the publish role.
-# Guarded by count: when var.app_deploy_principal_object_id is empty (e.g. a bare
-# `terraform validate` / plan without the bootstrap-emitted object id) the
-# assignment is skipped and the plan still validates. Set the var (from the
-# bootstrap coordinate) for any environment you deploy code to. The object id is
-# the SP's OBJECT id — created by bootstrap phase 1, BEFORE this apply — so no
-# apply-time-computed principal is referenced and the graph stays acyclic.
+# Website Contributor on the Function App alone, for the separate app-deploy
+# principal that publishes the code. Skipped when
+# var.app_deploy_principal_object_id is empty; bootstrap creates the principal
+# before this apply.
 resource "azurerm_role_assignment" "functions_app_deploy_publisher" {
   count                = var.app_deploy_principal_object_id != "" ? 1 : 0
   scope                = module.azure_functions.function_app_id
@@ -557,19 +375,10 @@ resource "azurerm_role_assignment" "functions_app_deploy_publisher" {
   principal_type       = "ServicePrincipal"
 }
 
-# App-deployment identity → IoT Hub device registry (HAR-39 standing simulated
-# device). `IoT Hub Registry Contributor` scoped to the IoT Hub ALONE, not the
-# RG. The dev live acceptance job runs as the app-deploy identity under OIDC; it
-# CREATES the simulated device identity if it is missing and fetches the
-# device's connection string at run time, masked per run. Nothing is stored: no
-# hub shared-access policy, no Key Vault, no repo secret.
-# Guarded by count on BOTH vars: the grant exists only when a simulated device
-# is declared (var.simulated_device_id) AND the app-deploy principal is known.
-# Switched off by default. The role is in bootstrap/tf-managed-role-allowlist.tsv,
-# but the live ABAC condition on the infra-apply identity only learns it when
-# bootstrap.sh is re-run; setting simulated_device_id in a tfvars before that
-# re-run fails the dev apply with AuthorizationFailed. Covered by
-# tests/simulated_device_registry_grant.tftest.hcl.
+# IoT Hub Registry Contributor on the hub alone, for the app-deploy identity that
+# creates and reads the simulated Device in live acceptance. Only when a simulated
+# Device is declared and the principal is known. Re-run bootstrap before enabling,
+# so the apply identity's ABAC allowlist includes the role.
 resource "azurerm_role_assignment" "simulated_device_registry_contributor" {
   count                = var.simulated_device_id != "" && var.app_deploy_principal_object_id != "" ? 1 : 0
   scope                = module.iot_hub.iot_hub_id
@@ -578,17 +387,9 @@ resource "azurerm_role_assignment" "simulated_device_registry_contributor" {
   principal_type       = "ServicePrincipal"
 }
 
-# Function App identity → IoT Hub device twins (HAR-56, goal HAR-55). The API
-# writes the active cook into each device twin's desired properties under its
-# managed identity, so it needs `IoT Hub Twin Contributor` scoped to the IoT Hub
-# ALONE, not the RG. Read/write on twins only: no device registry, no device
-# keys, no cloud-to-device messages.
-# Guarded by count on var.api_device_twin_writer_enabled and switched off by
-# default; dev.tfvars switches it on (HAR-64), prod does not. The role is in bootstrap/tf-managed-role-allowlist.tsv, but the live
-# ABAC condition on the infra-apply identity only learns it when bootstrap.sh is
-# re-run; setting api_device_twin_writer_enabled in a tfvars before that re-run
-# fails every dev apply with AuthorizationFailed. Covered by
-# tests/api_device_twin_writer_grant.tftest.hcl.
+# IoT Hub Twin Contributor on the hub alone, so the API writes each Device's
+# active Cook into its twin (twins only: no registry, keys or C2D). On in dev.
+# Re-run bootstrap before enabling, so the ABAC allowlist includes the role.
 resource "azurerm_role_assignment" "functions_iothub_twin_contributor" {
   count                = var.api_device_twin_writer_enabled ? 1 : 0
   scope                = module.iot_hub.iot_hub_id
@@ -597,11 +398,8 @@ resource "azurerm_role_assignment" "functions_iothub_twin_contributor" {
   principal_type       = "ServicePrincipal"
 }
 
-# DPS identity → IoT Hub device registry (HAR-131). `IoT Hub Registry
-# Contributor` scoped to the IoT Hub ALONE, not the RG: the DPS creates the
-# device identities of the devices it provisions. Exists exactly when the DPS
-# does. The role was already in bootstrap/tf-managed-role-allowlist.tsv (HAR-41),
-# so the live ABAC condition on the infra-apply identity already permits it.
+# IoT Hub Registry Contributor on the hub alone, so the DPS creates the Device
+# identities it provisions. Exists exactly when the DPS does.
 resource "azurerm_role_assignment" "dps_hub_registry_contributor" {
   count                = var.dps_enabled ? 1 : 0
   scope                = module.iot_hub.iot_hub_id
@@ -610,17 +408,9 @@ resource "azurerm_role_assignment" "dps_hub_registry_contributor" {
   principal_type       = "ServicePrincipal"
 }
 
-# App-deployment identity → DPS enrollments (HAR-131, goal HAR-130). `Device
-# Provisioning Service Data Contributor` scoped to the DPS ALONE, so CI can
-# manage enrollments as the app-deploy identity under OIDC. Nothing is stored:
-# no DPS shared access policy, no Key Vault, no repo secret.
-# Guarded by count on THREE conditions: var.dps_ci_enroller_enabled, the DPS
-# existing (var.dps_enabled), and the app-deploy principal being known. Off by
-# default and in prod; dev.tfvars switches it on (HAR-137). The role is in
-# bootstrap/tf-managed-role-allowlist.tsv, but the live ABAC condition on the
-# infra-apply identity only learns it when bootstrap.sh is re-run; setting
-# dps_ci_enroller_enabled in a tfvars before that re-run fails every dev apply
-# with AuthorizationFailed. Covered by tests/dps.tftest.hcl.
+# Device Provisioning Service Data Contributor on the DPS alone, so CI manages
+# enrollments as the app-deploy identity. Only when enabled, the DPS exists and
+# the principal is known. Re-run bootstrap before enabling (ABAC allowlist).
 resource "azurerm_role_assignment" "dps_ci_enroller" {
   count                = var.dps_ci_enroller_enabled && var.dps_enabled && var.app_deploy_principal_object_id != "" ? 1 : 0
   scope                = module.dps[0].dps_id
@@ -629,21 +419,10 @@ resource "azurerm_role_assignment" "dps_ci_enroller" {
   principal_type       = "ServicePrincipal"
 }
 
-# Key Vault for the APNs signing key (#241, spec #237). Dev only: created where
-# var.apns_key_vault_enabled is true (dev.tfvars), absent in prod. The vault is
-# created EMPTY and stays empty after every apply: the owner imports the key by
-# hand, as a non-exportable signing key (docs/infrastructure/apns-key-vault.md),
-# so no key material, Apple key id or team id ever passes through Terraform or
-# its state. Nothing in this stack needs the key to exist.
-#
-# The Function App identity's grant on it (Key Vault Crypto User: may sign, may
-# never read or export the private key) lives in the module and is switched by
-# var.apns_key_signer_enabled, OFF by default. The role is in
-# bootstrap/tf-managed-role-allowlist.tsv, but the live ABAC condition on the
-# infra-apply identity only learns it when bootstrap.sh is re-run; setting
-# apns_key_signer_enabled in a tfvars before that re-run fails every dev apply
-# with AuthorizationFailed. Covered by tests/apns_key_vault.tftest.hcl and
-# modules/apns-key-vault/tests/.
+# Key Vault for the APNs signing key, dev only. Created empty: the owner imports
+# a non-exportable key by hand (docs/infrastructure/apns-key-vault.md), so no key
+# material passes through Terraform. The app's signing grant is switched by
+# var.apns_key_signer_enabled; re-run bootstrap before enabling (ABAC allowlist).
 module "apns_key_vault" {
   count  = var.apns_key_vault_enabled ? 1 : 0
   source = "./modules/apns-key-vault"
@@ -676,23 +455,9 @@ module "signalr" {
   tags = local.common_tags
 }
 
-# Native Azure Monitor OTLP path (MG-33 F1/F3) — DEFAULT-OFF, AUTHORED ONLY.
-#
-# Authors the OUTBOUND native-OTLP telemetry path: the edge Go services' OTLP
-# lands at a central collector Container App that forwards via otlphttp +
-# azure_auth (user-assigned MI) to a DCE + native-OTLP DCR, which routes it into
-# the workspace-based App Insights trace tables. This REPLACES the collector's former
-# `azuremonitor` (Breeze) exporter (see apps/infrastructure/otel-collector).
-#
-# count-guarded by var.enable_native_otlp (default false): with the flag OFF the
-# module is NOT instantiated and creates ZERO net-new resources, so
-# `terraform validate`/`plan` here are unchanged. APPLY is additionally gated on
-# MG-24 (the Container Apps environment does not exist yet — passed in via
-# var.container_app_environment_id), MG-25 (native-OTLP preview acceptance), and
-# MG-34 (secure off-VNet edge ingress + live proof). Production activation is a
-# deliberate flag flip, NOT a side effect of a normal apply. The
-# Monitoring Metrics Publisher role inside the module is scoped to the DCR (NOT
-# App Insights — deliberately different from functions_appinsights_publisher).
+# Native Azure Monitor OTLP path: off (var.enable_native_otlp = false), so nothing
+# is created. Proposed: docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md;
+# how it changes is decided in #433.
 module "native_otlp" {
   count  = var.enable_native_otlp ? 1 : 0
   source = "./modules/native-otlp"
@@ -723,15 +488,11 @@ module "monitoring" {
 
   resource_prefix     = local.resource_prefix
   resource_group_name = azurerm_resource_group.main.name
-  # MG-23 F5 detective controls: the Activity Log alerts scope to the RESOURCE
-  # GROUP id (an alert scope is a resource id, not a name), so the module needs the
-  # id as well as the name.
+  # The Activity Log alerts are scoped by resource id, so the module needs the id.
   resource_group_id = azurerm_resource_group.main.id
   location          = azurerm_resource_group.main.location
 
-  # MG-23 RG boundary: default false, so the subscription-scoped budget is NOT in
-  # the graph a resource-group-scoped CI apply identity has to apply. See the
-  # variable's block comment in variables.tf.
+  # Off by default: the subscription-scoped budget stays out of the CI apply's graph.
   manage_subscription_budget = var.manage_subscription_budget
 
   log_analytics_workspace_id   = azurerm_log_analytics_workspace.main.id
