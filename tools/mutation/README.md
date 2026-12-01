@@ -155,6 +155,12 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
   `provisiontest`), `testdata/`, `vendor/`, and `device-controller`'s
   `test-main.go` (the mock API `make dev` serves). The plan skips the same
   files (`GO_NOT_SOURCE` and `exclude` in `lib.mjs`).
+- **A full Go toolchain:** Gremlins first runs `go test -cover`, which needs
+  the `covdata` tool. A toolchain Go auto-downloads for a newer `go.mod` line
+  (`GOTOOLCHAIN=auto`) has none, and the run fails with `go: no such tool
+  "covdata"`. The workflow installs Go with setup-go and sets
+  `GOTOOLCHAIN=local`; locally, use an installed Go at least as new as
+  `device-controller`'s `go.mod` (1.25).
 - **No diff, whole module:** Gremlins mutates the whole module when its diff
   is empty. `ci.mjs` runs it only for a module the plan has changed source in,
   so its diff is never empty.
@@ -177,9 +183,16 @@ the mutant. Its statuses, under StrykerJS's names in findings:
 Gremlins has no suppression comment. An equivalent Go mutant is named, with
 the reason, in the review.
 
-Baseline, whole module, on a 4-core Linux runner (#417):
+Baseline, whole module, with the exclusions above, on a 4-core Linux runner
+(#417). Efficacy is killed / (killed + lived); mutant coverage is (killed +
+lived) / (killed + lived + not covered), both as Gremlins reports them.
 
-BASELINE_TABLE
+| Module              | Mutants | Killed | Lived | Not covered | Efficacy | Mutant coverage | Runtime |
+| ------------------- | ------- | ------ | ----- | ----------- | -------- | --------------- | ------- |
+| `device-controller` | 151     | 79     | 8     | 64          | 90.80%   | 57.62%          | 56s     |
+
+A diff run spends most of its time on the coverage step (`go test -cover` of
+the whole module); one changed line of `data-pusher` took 17s.
 
 ## The workflow: `mutation.yml`
 

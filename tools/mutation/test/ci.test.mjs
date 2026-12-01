@@ -34,7 +34,11 @@ const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'fake.json'), 'utf8'
 let args = process.argv.slice(2);
 if (path.basename(process.argv[1]) === 'gremlins') {
   // Where it ran and the git setting it ran with, then its arguments.
-  const git = process.env.GIT_CONFIG_KEY_0 + '=' + process.env.GIT_CONFIG_VALUE_0;
+  // As git itself sees it, the way Gremlins' own \`git diff\` will.
+  const r = require('child_process').spawnSync('git', ['config', '--get', 'diff.relative'], {
+    encoding: 'utf8',
+  });
+  const git = 'diff.relative=' + (r.stdout || '').trim();
   args = ['gremlins', path.relative(cfg.ROOT, process.cwd()), git, ...args];
 }
 fs.appendFileSync(cfg.LOG, JSON.stringify(args) + '\\n');

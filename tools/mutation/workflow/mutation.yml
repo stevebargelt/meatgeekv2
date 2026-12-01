@@ -106,7 +106,12 @@ jobs:
       # ci.mjs runs `gremlins unleash --diff HEAD^1` (plus `--tags testserver`
       # for device-controller) in each Go module the diff changes, and
       # `nx run <project>:mutate` for each TypeScript project.
+      # GOTOOLCHAIN=local: a go.mod newer than setup-go's Go fails here instead
+      # of auto-downloading a toolchain, whose missing `covdata` tool breaks
+      # Gremlins' coverage run (`go: no such tool "covdata"`).
       - name: Mutate the changed lines
+        env:
+          GOTOOLCHAIN: local
         run: |
           git diff -U0 HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
           node tools/mutation/ci.mjs pr --diff "$RUNNER_TEMP/pr.diff" --base HEAD^1 --out "$RUNNER_TEMP/mutation"

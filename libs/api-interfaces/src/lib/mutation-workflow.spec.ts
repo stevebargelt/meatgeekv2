@@ -24,6 +24,7 @@ interface Step {
   run?: string;
   uses?: string;
   with?: Record<string, unknown>;
+  env?: Record<string, unknown>;
 }
 interface Job {
   if?: string;
@@ -83,6 +84,8 @@ describe('#413: the mutation workflow', () => {
     // A release tag, never @latest or a branch.
     expect(steps[install].run).toMatch(/gremlins@v\d+\.\d+\.\d+\s/);
     expect(steps[mutate].run).toContain('--base HEAD^1');
+    // An auto-downloaded toolchain has no `covdata`: Gremlins' coverage run fails.
+    expect(steps[mutate].env?.['GOTOOLCHAIN']).toBe('local');
     const upload = steps.find(s => s.with?.['name'] === 'mutation-reports');
     expect(String(upload?.with?.['path'])).toContain('reports/gremlins/*/gremlins.json');
   });
