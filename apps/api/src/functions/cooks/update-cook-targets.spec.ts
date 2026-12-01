@@ -26,6 +26,7 @@ import {
 } from '../../shared/cosmos/fake-cooks-container.testing';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { cutsForTargets } from './cook-milestones';
+import { CUT_ACCEPTED, CUT_REJECTIONS } from './cut-requests.testing';
 import { recordTargetsReachedHandler } from './record-targets-reached';
 import { FakeApnsTransport, noopMeter, phoneToken } from './targets-harness.testing';
 import { updateCookTargetsHandler, type UpdateCookTargetsDeps } from './update-cook-targets';
@@ -440,20 +441,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
   });
 
   describe('limits (as POST /cooks)', () => {
-    const CUT = bodyFor({ probe1: 203 })['cuts'] as Array<Record<string, unknown>>;
-    it.each([
-      [{ smokerTarget: -1, cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
-      [{ smokerTarget: 1000.5, cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
-      [{ smokerTarget: '200', cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
-      [{ cuts: [{ ...CUT[0], foodPort: 5 }] }, 'cuts: A Cut Food Port must be 1, 2, 3 or 4'],
-      [
-        { cuts: [CUT[0], { ...CUT[0], id: 'other', milestones: [] }] },
-        'cuts: Food Port 1 has more than one Cut',
-      ],
-      [{ cuts: [{ ...CUT[0], extra: 1 }] }, 'cuts: extra is not a Cut field'],
-      [{ cuts: null }, 'cuts must be a list'],
-      [{ cuts: {} }, 'cuts must be a list'],
-    ])('refuses %j with 400 VALIDATION_ERROR and makes no Cosmos call', async (body, message) => {
+    async function expect400(body: unknown, message: string): Promise<void> {
       const h = new Harness();
       h.seed();
 
@@ -467,6 +455,33 @@ describe('PUT /cooks/{cookId}/targets', () => {
       });
       expect(h.container.reads).toEqual([]);
       expect(response.headers).not.toHaveProperty(REQUEST_CHARGE_HEADER);
+    }
+
+    it.each([
+      [{ smokerTarget: -1, cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
+      [{ smokerTarget: 1000.5, cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
+      [{ smokerTarget: '200', cuts: [] }, 'smokerTarget must be a number from 0 to 1000'],
+    ])('refuses %j with 400 VALIDATION_ERROR and makes no Cosmos call', async (body, message) => {
+      await expect400(body, message);
+    });
+
+    // #517: every Cut and Milestone rule, with its exact message (the table is
+    // shared with POST /cooks).
+    it.each(CUT_REJECTIONS)(
+      'refuses cuts with %s with 400 VALIDATION_ERROR and makes no Cosmos call',
+      async (_label, cuts, message) => {
+        await expect400({ cuts }, message);
+      }
+    );
+
+    it.each(CUT_ACCEPTED)('saves cuts with %s', async (_label, cuts) => {
+      const h = new Harness();
+      h.seed();
+
+      const response = await h.putRaw({ cuts });
+
+      expect(response.status).toBe(200);
+      expect(h.stored()['cuts']).toHaveLength((cuts as unknown[]).length);
     });
 
     it.each([

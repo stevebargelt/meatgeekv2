@@ -115,7 +115,8 @@ export function invalidCuts(cuts: readonly CutInput[]): string | undefined {
         return 'Each Milestone needs a unique id';
       }
       milestoneIds.add(m.id);
-      if (typeof m.temperature !== 'number' || !Number.isFinite(m.temperature)) {
+      // Number.isFinite does not coerce: a string or null is not finite.
+      if (!Number.isFinite(m.temperature)) {
         return 'Each Milestone needs a temperature';
       }
       if (typeof m.action !== 'string' || m.action.trim() === '') {
@@ -124,6 +125,7 @@ export function invalidCuts(cuts: readonly CutInput[]): string | undefined {
       const smokerTargetError =
         m.smokerTarget === undefined ? undefined : invalidSmokerTarget(m.smokerTarget);
       if (smokerTargetError !== undefined) {
+        // Stryker disable next-line Regex: every invalidSmokerTarget message starts with its only "The ", and replace changes the first match only, so an unanchored /The / changes the same text
         return smokerTargetError.replace(/^The /, 'A Milestone ');
       }
     }
