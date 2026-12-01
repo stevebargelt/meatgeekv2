@@ -1336,7 +1336,15 @@ plan ever runs it).
       `iOS acceptance smoker`; the device is listed;
    4. **start a cook** from the device's screen, named `acceptance ios <run
 id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
-      running is stopped first); its screen opens, `Status, Active`;
+      running is stopped first); its screen opens, `Status, Active`. The
+      notification permission prompt can come up before that screen shows,
+      and hides it from the step's checks, which no interruption monitor sees
+      (XCTest calls one only before a tap). So from the tap on **Start**, each
+      look that finds neither the cook screen nor a refusal answers a system
+      alert over the app with **Allow**, printing `A system alert is over the
+      app: "<its text>"` and `Answered it: Allow`, and the wait goes on to
+      the same 30 s bound; an alert with no Allow button fails the step,
+      naming it (#461);
    5. **a pushed reading**: within 90 s of **Start**, the live panel's badge is
       `live`, the Smoker Probe is not "—", and it then shows a reading newer than the
       first it showed. The panel reads `GET /temperatures/current` once, when
@@ -1353,7 +1361,8 @@ id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
       logged as its domain and code only, never with its URL. A connection
       its owner closes (the cook screen going away, the background, the
       last lock-screen activity ending, sign-out) logs `stopped` (#434). Before it polls, the step
-      waits up to 5 s (`LiveBound.alert`) for the notification permission
+      prints `The notification prompt was answered in step 4: not waiting
+      for it` when step 4 answered it; otherwise it waits up to 5 s (`LiveBound.alert`) for the notification permission
       prompt the cook screen asks for, answers **Allow** and prints `A system
       alert is over the app: "<its text>"` and `Answered it: Allow`, or `No
       system alert came up within 5 s of the cook screen`. An alert that

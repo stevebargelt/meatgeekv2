@@ -122,6 +122,9 @@ final class Proof {
     /// From the tap on Start until the cook screen shows it Completed: a
     /// cook this run started may be active (#365).
     private(set) var cookActive = false
+    /// #461: step 4 answered the notification prompt, so step 5 does not
+    /// wait for it.
+    private var promptAnswered = false
     /// Called once, when step 1 (sign-in) has passed: the test case registers
     /// its interruption monitor for the rest of the run (#434, #450).
     var watchAlerts: () -> Void = {}
@@ -299,10 +302,12 @@ final class Proof {
         app.buttons[ID.startSubmit].tap()
         cookActive = true
         let problem = app.staticTexts[ID.startProblem]
+        // #461: the notification prompt can come up before the cook screen
+        // shows, and hides it from these checks: answered as it comes.
         let outcome = try Live.firstOf("start", bound: LiveBound.app, [
             ("the cook screen", { self.status.exists }),
             ("refused", { problem.exists }),
-        ])
+        ], clearing: answerAlertOver)
         if outcome == "refused" {
             // A twin update that failed still saved the cook (503
             // DEVICE_TWIN_UPDATE_FAILED, whose form offers Open the cook):
@@ -310,7 +315,7 @@ final class Proof {
             cookActive = app.buttons[ID.startOpenSaved].exists
             throw LiveFailure("starting the cook was refused: \(problem.label)")
         }
-        try Live.waitLabel(status, "Status, Active", "the new cook's status")
+        try Live.waitLabel(status, "Status, Active", "the new cook's status", clearing: answerAlertOver)
         log("Started cook \"\(cookName)\" on \(inputs.deviceID)")
         return startedAt
     }
@@ -367,14 +372,31 @@ final class Proof {
     /// monitor answers and names it. The tap is at the label's coordinate, so
     /// it happens even when that alert makes the label not hittable.
     private func answerNotificationPrompt() {
-        let shown = LivePoll.find(by: Date().addingTimeInterval(LiveBound.alert)) { systemAlert }
-        if let alert = shown {
+        if promptAnswered {
+            log("The notification prompt was answered in step 4: not waiting for it")
+        } else if let alert = LivePoll.find(by: Date().addingTimeInterval(LiveBound.alert), look: { systemAlert }) {
             logAlert(alert)
             if !answer(alert) { log("It has no Allow button: left it up") }
         } else {
             log("No system alert came up within \(Int(LiveBound.alert)) s of the cook screen")
         }
         if status.exists { status.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    }
+
+    /// #461: a system alert over the app, if one is up, is named in the
+    /// log and answered Allow; one with no Allow button fails the wait, naming
+    /// it. For step 4's waits from the tap on Start (`LivePoll.find`'s
+    /// `clearing`): the interruption monitor never sees an alert while the
+    /// proof only checks whether elements exist. Once it has answered one, it
+    /// looks no more (the prompt comes once; the monitor answers anything
+    /// later, at the next tap).
+    private func answerAlertOver() throws {
+        guard !promptAnswered, let alert = systemAlert else { return }
+        logAlert(alert)
+        guard answer(alert) else {
+            throw LiveFailure("a system alert with no Allow button is over the app: \"\(alert.label)\"")
+        }
+        promptAnswered = true
     }
 
     /// A system alert over the app, as SpringBoard's or the app's own, if any.

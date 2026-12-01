@@ -166,6 +166,64 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertEqual(fastLooks, [0, 0.25, 0.5, 0.75, 1], "every 0.25 s, the last at the deadline")
     }
 
+    /// #461: the notification prompt came up right after Start, over the
+    /// cook screen step 4 waited for, and the step failed at 30 s. A look
+    /// that finds nothing now clears what is over the app and the wait goes
+    /// on to the same deadline.
+    func testAPollClearsAnInterruptionAndKeepsLookingToTheSameDeadline() {
+        let clock = FakeClock()
+        var looks: [TimeInterval] = []
+        var cleared: [TimeInterval] = []
+        var alertUp = false
+        let found = LivePoll.find(
+            by: Date(timeIntervalSince1970: 30), now: { clock.now }, sleep: clock.advance,
+            clearing: {
+                guard alertUp else { return }
+                cleared.append(clock.seconds)
+                alertUp = false
+            }
+        ) { () -> String? in
+            looks.append(clock.seconds)
+            if looks.count == 2 { alertUp = true }
+            return alertUp || looks.count < 4 ? nil : "the cook screen"
+        }
+        XCTAssertEqual(found, "the cook screen")
+        XCTAssertEqual(looks, [0, 0.25, 0.5, 0.75])
+        XCTAssertEqual(cleared, [0.25], "cleared once, after the look it hid")
+
+        let late = FakeClock()
+        var clears = 0
+        let none: Int? = LivePoll.find(
+            by: Date(timeIntervalSince1970: 1), now: { late.now }, sleep: late.advance, clearing: { clears += 1 }
+        ) { nil }
+        XCTAssertNil(none, "clearing does not move the deadline")
+        XCTAssertEqual(clears, 4, "after each look but the one at the deadline")
+    }
+
+    /// A look that finds its outcome returns it without clearing, and an
+    /// interruption that cannot be cleared ends the wait with its error.
+    func testAPollClearsOnlyAfterALookFoundNothingAndStopsWhenClearingFails() throws {
+        let clock = FakeClock()
+        var clears = 0
+        let found = LivePoll.find(
+            by: Date(timeIntervalSince1970: 30), now: { clock.now }, sleep: clock.advance, clearing: { clears += 1 }
+        ) { "the cook screen" }
+        XCTAssertEqual(found, "the cook screen")
+        XCTAssertEqual(clears, 0)
+
+        var looks = 0
+        XCTAssertThrowsError(
+            try LivePoll.find(
+                by: Date(timeIntervalSince1970: 30), now: { clock.now }, sleep: clock.advance,
+                clearing: { throw LiveFailure("a system alert with no Allow button") }
+            ) { () -> Int? in
+                looks += 1
+                return nil
+            }
+        ) { XCTAssertEqual("\($0)", "a system alert with no Allow button") }
+        XCTAssertEqual(looks, 1)
+    }
+
     func testAPollReturnsAtTheFirstLookThatFindsWithoutSleeping() {
         let clock = FakeClock()
         var slept = 0
