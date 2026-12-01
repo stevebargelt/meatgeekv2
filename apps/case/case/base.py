@@ -15,6 +15,7 @@ base will be. Everything is built in its assembled position in the HAT board fra
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import cadquery as cq
@@ -71,9 +72,13 @@ def lid_screws(w: BackWall, s: Seat) -> list[LidScrew]:
     o = outline(w)
     k = d.LID_SCREW_SKIN + counterbore_radius()
     back_y = w.outer_y - column_radius()  # the lugs end flush with the back face
+    # The front two stand far enough back that the lid's insert holes above them keep
+    # `LID_INSERT_WALL` of plastic from the display face, which leans back over them (case.lid).
+    over = d.INSERT_HOLE_DEPTH * math.tan(math.radians(d.DISPLAY_TILT_DEGREES))
+    front_y = max(o.front_inner_y + k, o.front_outer_y + over + d.INSERT_HOLE_DIAMETER / 2 + d.LID_INSERT_WALL)
     return [
-        LidScrew(s.inner_x + k, o.front_inner_y + k, lug=False),
-        LidScrew(o.right_inner_x - k, o.front_inner_y + k, lug=False),
+        LidScrew(s.inner_x + k, front_y, lug=False),
+        LidScrew(o.right_inner_x - k, front_y, lug=False),
         LidScrew(s.inner_x - k, back_y, lug=True),
         LidScrew(o.right_inner_x + k, back_y, lug=True),
     ]
@@ -116,7 +121,10 @@ def base(board: HatBoard | None = None) -> cq.Workplane:
     piece = piece.cut(box(s.inner_x, o.front_inner_y, w.floor_top_z, o.right_inner_x, w.inner_y, zt + 1))
     for sc in screws:
         if not sc.lug:
-            piece = piece.union(_z_cylinder(sc.x, sc.y, column_radius(), zb, zt))
+            # The column, and a web joining it to the front wall.
+            r = column_radius()
+            piece = piece.union(_z_cylinder(sc.x, sc.y, r, zb, zt))
+            piece = piece.union(box(sc.x - r, o.front_inner_y - 0.1, zb, sc.x + r, sc.y, zt))
     piece = with_bosses(piece, board, w, HOLES)
 
     piece = cut_back_wall(piece, board, w)

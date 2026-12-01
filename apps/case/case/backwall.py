@@ -14,6 +14,7 @@ import cadquery as cq
 from case import design as d
 from case import parts as p
 from case.board import HatBoard
+from case.displays import PROFILES, envelope
 
 # The test pieces' sections start this far in front of the holes they carry: H3 and H4 for the back
 # wall's, H1 for the button wall's (case.base).
@@ -40,12 +41,16 @@ def layout(board: HatBoard) -> BackWall:
     # USB-A and Ethernet stack on the right.
     inner_left = -p.PI_MICRO_SD_PAST_EDGE - d.CLEARANCE
     inner_right = p.PI_LENGTH + p.PI_RIGHT_PORTS_PAST_EDGE + d.CLEARANCE
+    x0 = inner_left - d.WALL
+    # The lid's walls stand on the base's, 2.4 mm thick, and take the widest display between them
+    # (case.lid): the right end moves out for it when the Pi 4's ports need less.
+    inner_right = max(inner_right, x0 + d.WALL + display_room_width())
     # The jack noses end flush with the wall's outer face.
     outer_y = max(j.nose_tip_y for j in board.jacks.values())
     floor_top = p.PI_UNDERSIDE_PARTS_Z - d.UNDERSIDE_GAP
     hole_y = min(board.holes[h][1] for h in ("H3", "H4"))
     return BackWall(
-        x0=inner_left - d.WALL,
+        x0=x0,
         x1=inner_right + d.WALL,
         inner_y=outer_y - d.WALL,
         outer_y=outer_y,
@@ -54,6 +59,17 @@ def layout(board: HatBoard) -> BackWall:
         split_z=p.JACK_AXIS_Z,
         strip_y0=hole_y - FLOOR_STRIP_BEYOND_HOLES,
     )
+
+
+def display_room_width() -> float:
+    """The width inside the lid's side walls: the widest display (its board and the cable's plug past
+    it), the clearance each side, and room past the plug for the cable to turn down."""
+    return max(envelope_width(pr) for pr in PROFILES.values()) + 2 * d.CLEARANCE + d.CABLE_ROOM
+
+
+def envelope_width(profile) -> float:
+    x0, _, x1, _ = envelope(profile)
+    return x1 - x0
 
 
 def box(x0, y0, z0, x1, y1, z1) -> cq.Workplane:

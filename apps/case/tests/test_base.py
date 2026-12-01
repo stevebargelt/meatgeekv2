@@ -19,7 +19,7 @@ import cadquery as cq  # noqa: E402
 
 from case import design as d  # noqa: E402
 from case import parts as p  # noqa: E402
-from case.backwall import jack_hole_radius, layout, usb_c_opening  # noqa: E402
+from case.backwall import display_room_width, jack_hole_radius, layout, usb_c_opening  # noqa: E402
 from case.base import (  # noqa: E402
     back_wall_section,
     back_wall_test_piece,
@@ -109,8 +109,11 @@ class BaseTest(unittest.TestCase):
                              self.o.right_inner_x - 12, -d.CLEARANCE, p.JACK_AXIS_Z), "the front room is not clear")
 
     def test_the_right_end_is_closed_and_clears_the_usb_a_and_ethernet_stack(self):
-        self.assertAlmostEqual(self.o.right_inner_x, p.PI_LENGTH + p.PI_RIGHT_PORTS_PAST_EDGE + d.CLEARANCE,
-                               delta=1e-6)
+        # The right end stands past the ports by their clearance, or further out where the widest
+        # display needs the room between the lid's walls (case.lid), whichever is more.
+        self.assertGreaterEqual(self.o.right_inner_x, p.PI_LENGTH + p.PI_RIGHT_PORTS_PAST_EDGE + d.CLEARANCE - 1e-6)
+        self.assertAlmostEqual(self.o.right_inner_x, max(p.PI_LENGTH + p.PI_RIGHT_PORTS_PAST_EDGE + d.CLEARANCE,
+                                                         self.w.x0 + d.WALL + display_room_width()), delta=1e-6)
         # Clear up to the ports' 16 mm height, 3.0 mm past the Pi's edge, plus the clearance...
         self.assertClear(box(p.PI_LENGTH, 0, 0, self.o.right_inner_x - EPS, p.PI_WIDTH,
                              p.PI_USB_A_HEIGHT + d.CLEARANCE), "the right end meets the ports")
