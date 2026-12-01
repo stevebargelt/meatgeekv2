@@ -1,61 +1,19 @@
 #!/usr/bin/env bash
 #
-# run-assert-live-shared-throughput-fixtures.sh — deterministic, credential-less
-# regression harness for the fail-closed post-create assertion gate (MG-53,
-# step 4: scripts/assert-live-shared-throughput.sh).
+# run-assert-live-shared-throughput-fixtures.sh: fixtures for
+# assert-live-shared-throughput.sh.
 #
-# Exercises the gate against committed "read-back bundle" documents next to this
-# script and asserts each expected EXIT CODE exactly. No Azure, no credentials,
-# no `az`, no `terraform` — the gate consumes ONE bundle assembled by an operator
-# from the live `az cosmosdb sql database/container ...` read-backs, and every
-# fixture here IS one (or a run-time one-field mutation of one). This is the
-# in-repo proof that the gate stays fail-closed; the live read-back assertion it
-# models is an operator-phase step (MG-53 runs in a container with no Azure creds).
+# Runs the gate against committed read-back bundles (and one-field mutations
+# made at run time) and asserts each exit code exactly: 0 all three assertions
+# held, 3 a named defect, 1 an assertion could not run. No Azure, no az.
 #
-# WHAT THE GATE PROMISES, AND HOW EACH PROMISE IS PINNED HERE.
-#   * PASS (exit 0) only when ALL THREE assertions provably ran and held: a manual
-#     400 RU/s DATABASE-level offer exists, NO destination container holds a
-#     dedicated offer, and temperatures is on /deviceId. The clean bundle proves
-#     this. The retired source-definition parity check (HAR-10: MG-54 deleted the
-#     source database) is pinned as retired: the bundles carry no sourceDefinition,
-#     and a leftover one is ignored rather than consumed.
-#   * VIOLATION (exit 3) — a real, provable defect in the destination — on any
-#     single failing assertion: an absent database-level offer, a container holding
-#     a dedicated offer, or a mis-partitioned temperatures container. One committed
-#     fixture per headline defect, each a ONE-FIELD mutation of its named clean
-#     counterpart (proven by the [pair] cases below), plus run-time derived
-#     controls for the autoscale/wrong-RU variants. Each is
-#     asserted to NAME its violating subject on the gate's output. A distinct code
-#     from operational failure so the CI/apply caller can tell a genuine destination
-#     defect apart from "I could not tell".
-#   * FAIL-CLOSED (exit 1) on anything that prevented an assertion from provably
-#     running — a probe that could not run (queryOk=false), a missing/empty/invalid/
-#     wrong-shape bundle, a bundle not carrying EXACTLY the seven destination
-#     containers, a malformed container entry (no throughputProbe, no destination
-#     definition), a bad --expected-throughput, or a
-#     --database-name mismatch. "Cannot tell" is NEVER reported as "nothing wrong".
+# Each violation fixture is its clean counterpart plus one changed field,
+# checked by the [pair] cases; [shape] keeps the clean baselines identical and
+# healthy. A fixture edit that defangs a control fails before any exit code
+# moves. A leftover sourceDefinition (the retired parity input) must be ignored.
 #
-# THE PAIRS ARE PROVEN BY MUTATION, NOT BY ASSERTION. Each violation fixture and
-# its clean counterpart differ by EXACTLY ONE field, machine-checked below (the
-# [pair] cases), not merely claimed in a comment. A fixture edit that defangs
-# either end of a pair — deletes the mutation from a violation file, or lets a
-# scoped defect leak into a clean file — turns the [pair] or [shape] case red
-# BEFORE any exit code changes, which is the point: an exit code cannot detect a
-# control that has quietly stopped controlling anything (a healthy destination is
-# exactly what a PASS looks like). Same precedent as run-live-host-storage.
-#
-# EXIT CODES ARE ASSERTED EXACTLY, not merely as pass/nonzero. The CI gate / apply
-# job keys off the distinction: 3 means "the destination is provably wrong, stop
-# and surface the named defect" while 1 means "an assertion could not run, this is
-# an environment/assembly problem". A harness that accepted any nonzero would let 3
-# and 1 swap without noticing.
-#
-# DUAL SHELL is a SECURITY property, not a style one: a gate that ERRORs under one
-# shell while reaching a verdict under another is fail-open, and this repo has
-# shipped exactly that bug (a bash-4-only ${1,,}). Every case runs under BOTH bash
-# and sh, per-shell counts are tracked against a floor, and the per-shell counts
-# must be EQUAL — a harness that silently runs fewer cases than it advertises is
-# the same fail-open class as the gate holes it exists to catch.
+# Every case runs under bash and sh, and the per-shell counts must match and
+# reach the floor (CODING_STANDARDS.md "Every check can fail").
 #
 # Exit 0 iff every case behaves as expected under every shell AND the counts hold.
 set -u
@@ -66,21 +24,18 @@ GATE="${HERE}/../assert-live-shared-throughput.sh"
 [ -f "${GATE}" ] || { echo "FATAL: gate not found: ${GATE}" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq is required by this harness (and by the gate)" >&2; exit 2; }
 
-# Committed fixtures. Every one is a full read-back bundle.
-#   present / no-offer / deviceid — three byte-identical CLEAN baselines, one per
-#     violation dimension. Each is the paired positive control for its dimension;
-#     the [shape] case asserts they stay identical so a clean file cannot silently
-#     drift into carrying a defect (which would make a PASS meaningless).
-#   absent / dedicated-offer / mispartitioned — the three headline VIOLATION
-#     controls, each a one-field mutation of its clean counterpart (see [pair]).
+# Committed bundles:
+#   present / no-offer / deviceid: three identical clean baselines, one per
+#     violation dimension ([shape] keeps them identical).
+#   absent / dedicated-offer / mispartitioned: the three headline violations,
+#     each a one-field mutation of its clean counterpart ([pair]).
 PRESENT="${HERE}/shared-throughput-db-offer-present.json"
 NO_OFFER="${HERE}/shared-throughput-container-no-offer.json"
 DEVICEID="${HERE}/shared-throughput-temperatures-deviceid.json"
 DB_ABSENT="${HERE}/shared-throughput-db-offer-absent.json"
 DEDICATED="${HERE}/shared-throughput-container-dedicated-offer.json"
 MISPART="${HERE}/shared-throughput-temperatures-mispartitioned.json"
-# HAR-74: one of the two cook chart read-model containers (temperature-rollups)
-# holding its own dedicated offer — a one-field mutation of NO_OFFER.
+# temperature-rollups holding its own offer: one field changed from NO_OFFER.
 ROLLUPS_DEDICATED="${HERE}/shared-throughput-rollups-dedicated-offer.json"
 
 for required in "${PRESENT}" "${NO_OFFER}" "${DEVICEID}" \
@@ -93,16 +48,13 @@ EX_PASS=0
 EX_OP=1
 EX_VIOLATION=3
 
-# The container carrying a dedicated offer in the dedicated-offer fixture, and the
-# expected shared offer RU/s. Named once so the [pair]/[shape] checks stay in sync
-# with the fixtures.
+# Named once so the [pair] and [shape] checks match the fixtures.
 DEDICATED_CONTAINER="recipes"
 EXPECTED_RU="400"
 DB_NAME="meatgeek-v2-dev-shared-db"
 
-# Committed table cases: "<fixture-var-name> <expected-exit> <mode> <subject>".
-# subject is the "VIOLATION [<subject>]" token the gate must NAME on a violation,
-# or "-" when the case is a PASS. POSIX-portable, no arrays.
+# Rows: "<fixture-var-name> <expected-exit> <mode> <subject>"; subject is the
+# "VIOLATION [<subject>]" the gate must name, or "-" for a PASS.
 CASES="
 PRESENT 0 file -
 NO_OFFER 0 file -
@@ -115,14 +67,7 @@ PRESENT 0 stdin -
 PRESENT 0 dash -
 "
 
-# 9 table cases + 3 derived violations (autoscale/wrong-RU/leases offer)
-# + 1 [retired] control (a leftover sourceDefinition is ignored)
-# + 3 derived operational FATALs (db-queryOk/container-queryOk/queryOk-nonbool)
-# + 10 structural fail-closed cases + 3 argument cases (bad-expected/db-name
-# mismatch/db-name match) + 4 [pair] mutation controls + 1 [shape] control
-# + 1 [defang] control = 35.
-# Raise this floor whenever a case is added, so the harness cannot quietly run
-# fewer than it advertises.
+# Raise the floor whenever a case is added.
 MIN_CHECKS_PER_SHELL=35
 
 # Resolve each shell to an ABSOLUTE path.
@@ -140,53 +85,42 @@ printf '%s\n' "${CASES}" | grep -v '^[[:space:]]*$' > "${CASES_FILE}"
 OUT="${WORK}/out"
 
 # --- Run-time derived VIOLATION documents -----------------------------------
-# Each is a ONE-FIELD mutation of the clean PRESENT baseline, so its exit 3 can
-# only be about the mutated field. Derived (not committed) because the plan's
-# committed set covers the three headline defects; these close the remaining
-# assertion-(a) shapes without adding near-duplicate files.
+# One-field mutations of the clean PRESENT bundle, so exit 3 can only be about
+# that field.
 
-# An AUTOSCALE database offer instead of the intended MANUAL one — a different
-# provisioning shape, a VIOLATION [database-offer].
+# An autoscale database offer instead of a manual one.
 AUTOSCALE="${WORK}/db-offer-autoscale.json"
 jq '.database.offerProbe.document.resource = {"autoscaleSettings": {"maxThroughput": 4000}}' \
    "${PRESENT}" > "${AUTOSCALE}" \
   || { echo "FATAL: could not derive the autoscale control" >&2; exit 2; }
 
-# The HAR-74 lease container holding its own dedicated offer. The committed
-# ROLLUPS_DEDICATED fixture covers temperature-rollups; this covers leases, so each
-# of the two new containers is proven to fail the gate when it carries an offer.
+# leases holding its own offer (the committed fixture covers temperature-rollups).
 LEASES_DEDICATED="${WORK}/leases-dedicated-offer.json"
 jq '(.containers[] | select(.name=="leases") | .throughputProbe) = {"queryOk": true, "offerFound": true}' \
    "${NO_OFFER}" > "${LEASES_DEDICATED}" \
   || { echo "FATAL: could not derive the leases dedicated-offer control" >&2; exit 2; }
 
 # --- Run-time derived OPERATIONAL-FAILURE documents (fail-closed, exit 1) -----
-# A database offer probe that could not RUN (queryOk=false). "Could not tell
-# whether a shared offer exists" is never "it exists" — FATAL, not a violation.
+# The database probe could not run: fatal, never "it exists".
 DB_QUERY_FALSE="${WORK}/db-queryok-false.json"
 jq '.database.offerProbe = {"queryOk": false, "offerFound": false}' \
    "${PRESENT}" > "${DB_QUERY_FALSE}" \
   || { echo "FATAL: could not derive the db-queryOk-false control" >&2; exit 2; }
 
-# A per-container throughput probe that could not run — FATAL, never a pass.
+# A container probe that could not run.
 CONTAINER_QUERY_FALSE="${WORK}/container-queryok-false.json"
 jq '(.containers[] | select(.name=="users") | .throughputProbe) = {"queryOk": false, "offerFound": false}' \
    "${PRESENT}" > "${CONTAINER_QUERY_FALSE}" \
   || { echo "FATAL: could not derive the container-queryOk-false control" >&2; exit 2; }
 
-# A non-boolean queryOk — the outcome cannot be classified. Read with the jq `//`
-# operator this would be a fail-open (false // x => x); the gate uses an explicit
-# type test, and this fixture proves it stays FATAL.
+# A non-boolean queryOk must stay fatal (jq `//` would misread it).
 QUERYOK_NONBOOL="${WORK}/db-queryok-nonbool.json"
 jq '.database.offerProbe.queryOk = "yes"' "${PRESENT}" > "${QUERYOK_NONBOOL}" \
   || { echo "FATAL: could not derive the queryOk-nonbool control" >&2; exit 2; }
 
 # --- The [retired] control ---------------------------------------------------
-# The source-definition parity assertion is retired (HAR-10). A bundle from an
-# older collector that still carries a sourceDefinition — here one that DIFFERS
-# from its destination definition, which the retired check would have rejected —
-# must still PASS: the field is ignored, never consumed, and its absence (every
-# committed bundle) is never a failure.
+# A leftover sourceDefinition that differs from its destination must still
+# PASS: the field is ignored.
 LEGACY_SRCDEF="${WORK}/legacy-source-definition.json"
 jq '(.containers[] | select(.name=="cooks")) |= (.sourceDefinition = (.definition
       | .resource.indexingPolicy.excludedPaths += [{"path": "/secret/?"}]))' \
@@ -194,8 +128,7 @@ jq '(.containers[] | select(.name=="cooks")) |= (.sourceDefinition = (.definitio
   || { echo "FATAL: could not derive the legacy-sourceDefinition control" >&2; exit 2; }
 
 # --- Structural fail-closed inputs ------------------------------------------
-# Each parses as far as its own class allows and would let an assertion "pass" by
-# never running for a missing/omitted piece if the gate were not fail-closed.
+# Each would let an assertion skip a piece if the gate were not fail-closed.
 EMPTY_FILE="${WORK}/empty.json"
 : > "${EMPTY_FILE}"
 INVALID="${WORK}/invalid.json"
@@ -206,15 +139,11 @@ NO_DATABASE="${WORK}/no-database.json"
 jq 'del(.database)' "${PRESENT}" > "${NO_DATABASE}" || { echo "FATAL: could not derive no-database" >&2; exit 2; }
 NO_CONTAINERS="${WORK}/no-containers.json"
 jq 'del(.containers)' "${PRESENT}" > "${NO_CONTAINERS}" || { echo "FATAL: could not derive no-containers" >&2; exit 2; }
-# A bundle carrying only FOUR of the seven destination containers — the omitted
-# ones would silently skip their offer/partition checks (the vacuous-PASS shape
-# this gate's set validation exists to close).
+# Four of the seven containers.
 FOUR_CONTAINERS="${WORK}/four-containers.json"
 jq '.containers |= map(select(.name != "devices" and .name != "temperature-rollups" and .name != "leases"))' "${PRESENT}" > "${FOUR_CONTAINERS}" \
   || { echo "FATAL: could not derive four-containers" >&2; exit 2; }
-# A bundle carrying the five MG-53 containers but NOT the HAR-74 pair — exactly
-# what the pre-HAR-74 collector produced. The gate must refuse it rather than pass
-# without having looked at temperature-rollups or leases.
+# The five original containers without temperature-rollups and leases.
 FIVE_CONTAINERS="${WORK}/five-containers.json"
 jq '.containers |= map(select(.name != "temperature-rollups" and .name != "leases"))' "${PRESENT}" > "${FIVE_CONTAINERS}" \
   || { echo "FATAL: could not derive five-containers" >&2; exit 2; }
@@ -222,30 +151,24 @@ jq '.containers |= map(select(.name != "temperature-rollups" and .name != "lease
 DUPLICATE="${WORK}/duplicate-container.json"
 jq '.containers += [ (.containers[] | select(.name=="cooks")) ]' "${PRESENT}" > "${DUPLICATE}" \
   || { echo "FATAL: could not derive duplicate-container" >&2; exit 2; }
-# A malformed container entry — missing its throughputProbe, so assertion (b)
-# cannot be made for it.
+# A container entry without its throughputProbe.
 MALFORMED="${WORK}/malformed-entry.json"
 jq '(.containers[] | select(.name=="users")) |= del(.throughputProbe)' "${PRESENT}" > "${MALFORMED}" \
   || { echo "FATAL: could not derive malformed-entry" >&2; exit 2; }
 
-# A container entry with no destination definition — assertion (c) and the shape
-# check need it; retiring the SOURCE definition did not make the destination one
-# optional.
+# A container entry without its definition.
 NO_DEFINITION="${WORK}/no-definition.json"
 jq '(.containers[] | select(.name=="temperatures")) |= del(.definition)' "${PRESENT}" > "${NO_DEFINITION}" \
   || { echo "FATAL: could not derive no-definition" >&2; exit 2; }
 
-# The [defang] control target: the PRESENT bundle with a REAL dedicated offer
-# injected onto one container. Its PASS must depend on assertion (b) having run;
-# injecting a defect must flip it from PASS to VIOLATION.
+# [defang]: the clean bundle with a real dedicated offer injected must flip to a
+# violation.
 DEFANGED="${WORK}/present-with-injected-offer.json"
 jq '(.containers[] | select(.name=="devices") | .throughputProbe) = {"queryOk": true, "offerFound": true}' \
    "${PRESENT}" > "${DEFANGED}" \
   || { echo "FATAL: could not derive the defang control" >&2; exit 2; }
 
-# Report what `sh` actually resolves to. On many systems /bin/sh IS bash, in which
-# case "both shells" is bash twice and the dash-portability property is NOT tested.
-# Stated rather than silently laundered.
+# Report what `sh` resolves to: if it is bash, dash is not being tested.
 sh_target="$(readlink -f /bin/sh 2>/dev/null || echo unknown)"
 echo "run-assert-live-shared-throughput-fixtures: /bin/sh resolves to ${sh_target}"
 case "${sh_target}" in
@@ -257,8 +180,7 @@ failures=0
 shells_run=0
 counts=""
 
-# resolve_fixture <var-name> — echo the path a table row's symbolic name maps to.
-# A `case`, not indirect expansion (${!name} is a bash-4-ism forbidden here).
+# resolve_fixture <var-name>: a `case`, not ${!name} (bash 4).
 resolve_fixture() {
   case "$1" in
     PRESENT)   printf '%s\n' "${PRESENT}" ;;
@@ -273,8 +195,7 @@ resolve_fixture() {
 }
 
 # assert_code <label> <expected> <actual>
-# Shared exit-code reporting. Reads/writes the enclosing shell's counters, so it
-# must never be called from a subshell or a pipeline.
+# Reads and writes the counters, so never call it from a subshell or pipeline.
 assert_code() {
   ac_label="$1"; ac_expect="$2"; ac_actual="$3"
   if [ "${ac_actual}" -eq "${ac_expect}" ]; then
@@ -290,8 +211,7 @@ assert_code() {
   return 1
 }
 
-# assert_fatal <label> <path> [extra args...] — the gate must exit 1 and print a
-# FATAL. Used for every operational/structural fail-closed case.
+# assert_fatal <label> <path> [extra args...]: must exit 1 with a FATAL.
 assert_fatal() {
   af_label="$1"; af_path="$2"; shift 2
   "${shell_bin}" "${GATE}" "$@" "${af_path}" >"${OUT}" 2>&1
@@ -310,9 +230,7 @@ for shell_bin in ${SHELL_BINS}; do
   checks=0
   failures_before=${failures}
 
-  # Read with `< file` (not a pipe) so the loop runs in THIS shell and the
-  # counters survive. A piped `while` runs in a subshell under dash and would
-  # silently discard every count — exactly the miscount the floor detects.
+  # `< file`, not a pipe, so the counters survive under dash.
   while IFS=' ' read -r fx expect mode subject; do
     [ -z "${fx}" ] && continue
     path="$(resolve_fixture "${fx}")"
@@ -330,9 +248,7 @@ for shell_bin in ${SHELL_BINS}; do
     esac
     code=$?
     if assert_code "${fx} [${mode}]" "${expect}" "${code}"; then
-      # On a VIOLATION the gate must NAME the violating subject. A gate that
-      # reached exit 3 but named nothing (or the wrong subject) is not the
-      # recorded assertion the brief requires.
+      # A violation must name its subject.
       if [ "${expect}" -eq "${EX_VIOLATION}" ] && [ "${subject}" != "-" ]; then
         if grep -q "VIOLATION \[${subject}\]" "${OUT}"; then
           echo "    · named the violating subject '${subject}'"
@@ -364,10 +280,8 @@ for shell_bin in ${SHELL_BINS}; do
     fi
   fi
 
-  # A wrong-RU database-level offer, expressed by demanding a DIFFERENT expected
-  # throughput of the clean bundle: the offer is 400, we require 800, so the RU
-  # comparison must RUN and FAIL. This doubles as the NON-VACUITY proof that the
-  # clean bundle's PASS depends on the RU comparison having run and agreed.
+  # Require 800 of the 400 bundle: the RU comparison must run and fail. Also proves
+  # the clean PASS depends on it.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" --expected-throughput 800 "${PRESENT}" >"${OUT}" 2>&1
   code=$?
@@ -412,13 +326,10 @@ for shell_bin in ${SHELL_BINS}; do
   checks=$((checks + 1)); assert_fatal "malformed container entry (no destination definition)" "${NO_DEFINITION}"
 
   # --- ARGUMENT cases ---------------------------------------------------------
-  # A garbage --expected-throughput is the vacuous-PASS class this gate closes: a
-  # gate that "passes" because it had no number to compare against asserts nothing.
+  # A garbage --expected-throughput must fail.
   checks=$((checks + 1)); assert_fatal "non-integer --expected-throughput" "${PRESENT}" --expected-throughput abc
 
-  # --database-name is a cross-check that the bundle describes the intended db. A
-  # mismatch FATALs (this bundle is not the one this run meant to assert); a match
-  # on an otherwise-clean bundle still PASSes.
+  # --database-name: a mismatch is fatal, a match on a clean bundle passes.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" --database-name "wrong-db-name" "${PRESENT}" >"${OUT}" 2>&1
   code=$?
@@ -436,12 +347,9 @@ for shell_bin in ${SHELL_BINS}; do
 
   # --- PAIR cases: each violation differs from its clean counterpart by EXACTLY
   # one field ---------------------------------------------------------------------
-  # Asserted with jq, because an exit code cannot see it. If someone deletes the
-  # mutation from a violation fixture, or lets a scoped defect leak into a clean
-  # one, these turn red BEFORE any exit code moves — the control stops controlling.
-  #
-  # DB pair: strip .database.offerProbe from both and the remainder must be equal;
-  # the clean side must carry offerFound=true, the violation side offerFound=false.
+  # Checked with jq: an exit code cannot see a control that stopped controlling.
+  # DB pair: without .database.offerProbe the two are equal; clean offerFound=true,
+  # violation offerFound=false.
   checks=$((checks + 1))
   pair_err=""
   present_less_db="$(jq -S 'del(.database.offerProbe)' "${PRESENT}" 2>/dev/null)" || pair_err="PRESENT not parseable"
@@ -464,9 +372,8 @@ for shell_bin in ${SHELL_BINS}; do
     echo "  ✓ [pair/db] db-offer-absent is a one-field mutation of its clean counterpart (only .database.offerProbe differs)"
   fi
 
-  # CONTAINER pair: blank EVERY container throughputProbe on both and the remainder
-  # must be equal; the clean side has NO container with an offer, the violation side
-  # exactly one (the named DEDICATED_CONTAINER).
+  # CONTAINER pair: without the throughputProbes the two are equal; clean has no
+  # container offer, violation exactly one (DEDICATED_CONTAINER).
   checks=$((checks + 1))
   cpair_err=""
   noofr_blanked="$(jq -S '.containers |= map(.throughputProbe = {})' "${NO_OFFER}" 2>/dev/null)" || cpair_err="NO_OFFER not parseable"
@@ -493,8 +400,7 @@ for shell_bin in ${SHELL_BINS}; do
     echo "  ✓ [pair/container] dedicated-offer is a one-field mutation of its clean counterpart (only ${DEDICATED_CONTAINER}'s throughputProbe differs)"
   fi
 
-  # ROLLUPS pair (HAR-74): same shape as the CONTAINER pair, for the committed
-  # temperature-rollups dedicated-offer fixture.
+  # ROLLUPS pair: the same, for temperature-rollups.
   checks=$((checks + 1))
   rpair_err=""
   ronoofr_blanked="$(jq -S '.containers |= map(.throughputProbe = {})' "${NO_OFFER}" 2>/dev/null)" || rpair_err="NO_OFFER not parseable"
@@ -514,9 +420,8 @@ for shell_bin in ${SHELL_BINS}; do
     echo "  ✓ [pair/rollups] rollups-dedicated-offer is a one-field mutation of its clean counterpart (only temperature-rollups' throughputProbe differs)"
   fi
 
-  # TEMPERATURES pair: null out the temperatures destination partition key paths on
-  # both and the remainder must be equal; the clean side is on /deviceId, the
-  # violation side off it.
+  # TEMPERATURES pair: without the temperatures partition paths the two are equal;
+  # clean is on /deviceId, violation is not.
   checks=$((checks + 1))
   tpair_err=""
   dev_blanked="$(jq -S '(.containers[] | select(.name=="temperatures") | .definition.resource.partitionKey.paths) = null' "${DEVICEID}" 2>/dev/null)" || tpair_err="DEVICEID not parseable"
@@ -540,11 +445,8 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- SHAPE case: the three clean baselines stay identical AND valid ----------
-  # Asserted LEXICALLY. The three clean files are the paired positive controls; if
-  # they diverge, or one silently gains a defect (an absent db offer, a container
-  # offer, a temperatures drift off /deviceId), the corresponding pair's PASS is a
-  # claim about a shape that is not clean. Pin: byte-identical after key sort, and
-  # each carries the healthy invariants the gate checks.
+  # The three clean baselines are identical after key sort, and each carries the
+  # healthy invariants.
   checks=$((checks + 1))
   shape_err=""
   p_norm="$(jq -S . "${PRESENT}" 2>/dev/null)" || shape_err="PRESENT not parseable JSON"
@@ -576,9 +478,6 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   # --- DEFANG case: the clean PASS depends on assertion (b) having run ---------
-  # Inject a REAL dedicated offer onto a container of the clean bundle; the gate
-  # must flip from PASS to VIOLATION. Without this, a gate that had stopped
-  # checking container offers would keep the clean rows green.
   checks=$((checks + 1))
   "${shell_bin}" "${GATE}" "${DEFANGED}" >"${OUT}" 2>&1
   code=$?
@@ -591,9 +490,7 @@ for shell_bin in ${SHELL_BINS}; do
   fi
 
   echo "  -- ${shell_bin}: ${checks} checks"
-  # Name the shell on STDERR too: every ✗ goes to stderr while the header goes to
-  # stdout, so a consumer capturing the streams separately can still attribute a
-  # failed case to a shell.
+  # Name the shell on stderr too, where the failures go.
   if [ "${failures}" -ne "${failures_before}" ]; then
     echo "  ✗ ${shell_bin}: $((failures - failures_before)) case(s) above failed under THIS shell" >&2
   fi
