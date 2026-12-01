@@ -6,7 +6,7 @@ import { problemFromError, problemFromResponse, type ApiProblem } from '../api/p
 import { ProblemMessage, ProblemText } from '../api/problem-message';
 import type { TemperatureMessage } from '../live/hub';
 import { LivePanel } from '../live/live-panel';
-import { formatTemperature } from '../live/format';
+import { formatTemperature, formatTemperatureSpread } from '../live/format';
 import { MAX_PUSHED_ROWS } from './chart-series';
 import { CookChart } from './cook-chart';
 import { CookCuts } from './cook-cuts';
@@ -19,7 +19,10 @@ type DetailState =
   | { status: 'error'; problem: ApiProblem }
   | { status: 'loaded'; cook: Cook };
 
-/** GET /cooks/{cookId}: the cook's fields, and a Stop button while it is active. */
+/**
+ * GET /cooks/{cookId}: the cook's fields (the current Smoker Target and Smoker
+ * Range read-only), and a Stop button while it is active.
+ */
 export function CookDetailPage() {
   const api = useApi();
   const { id = '' } = useParams<{ id: string }>();
@@ -138,6 +141,11 @@ function CookDetail({
         <Field label="Smoker target">
           {cook.smokerTarget !== undefined ? formatTemperature(cook.smokerTarget, unit) : undefined}
         </Field>
+        <Field label="Smoker range">
+          {cook.smokerRange !== undefined
+            ? formatTemperatureSpread(cook.smokerRange, unit)
+            : undefined}
+        </Field>
         <Field label="Notes">{cook.notes}</Field>
       </dl>
 
@@ -152,7 +160,13 @@ function CookDetail({
           onReading={onReading}
         />
       )}
-      <CookChart cookId={cook.id} cookStatus={cook.status} pushed={pushed} unit={unit} />
+      <CookChart
+        cookId={cook.id}
+        cookStatus={cook.status}
+        pushed={pushed}
+        unit={unit}
+        smoker={cook}
+      />
     </section>
   );
 }

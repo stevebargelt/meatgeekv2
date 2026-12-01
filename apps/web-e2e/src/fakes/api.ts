@@ -8,6 +8,7 @@ type Schemas = components['schemas'];
 export type Device = Schemas['Device'];
 export type Cook = Schemas['Cook'];
 export type Cut = Schemas['Cut'];
+export type SmokerTargetChange = Schemas['SmokerTargetChange'];
 export type CookChart = Schemas['CookChart'];
 export type StartCookRequest = Schemas['StartCookRequest'];
 export type ClaimDeviceRequest = Schemas['ClaimDeviceRequest'];
@@ -37,7 +38,13 @@ export interface RecordedRequest {
 }
 
 /** One-minute buckets: the chart's finest resolution. */
-const BUCKET_SECONDS = 60;
+export const BUCKET_SECONDS = 60;
+/**
+ * The Smoker Range a cook starts with when the Owner set no default, as POST
+ * /cooks does (DEFAULT_SMOKER_RANGE in apps/api/src/functions/cooks/smoker-rule.ts).
+ * The fake user has none.
+ */
+const DEFAULT_SMOKER_RANGE = 25;
 /**
  * The fake back-dates a new cook's start by this many whole buckets, so its
  * chart already has that many completed buckets before any reading the test
@@ -65,6 +72,12 @@ export interface FakeApiOptions {
    * Milestone pending. The web's start form sends no Cuts yet.
    */
   cuts?: Cut[];
+  /**
+   * The Smoker Target history a started cook carries, as if the Owner had
+   * changed it on iOS (#372), given the cook's start; the last is its current
+   * Smoker Target. Unset: the start's `smokerTarget`, set at the start.
+   */
+  smokerTargets?: (startTime: string) => SmokerTargetChange[];
 }
 
 /**
@@ -235,8 +248,19 @@ export class FakeApi {
       name: body.name.trim(),
       status: 'active',
       startTime: start.toISOString(),
-      ...(body.smokerTarget === undefined ? {} : { smokerTarget: body.smokerTarget }),
     };
+    // As POST /cooks (startSmoker in smoker-rule.ts): the start's Smoker Target
+    // is the history's first value, set at the start, and Smoker Ready pending.
+    const smokerTargets =
+      this.options.smokerTargets?.(cook.startTime) ??
+      (body.smokerTarget === undefined
+        ? []
+        : [{ temperature: body.smokerTarget, setAt: cook.startTime }]);
+    const current = smokerTargets[smokerTargets.length - 1];
+    if (current !== undefined) cook.smokerTarget = current.temperature;
+    cook.smokerTargets = smokerTargets;
+    cook.smokerRange = DEFAULT_SMOKER_RANGE;
+    cook.smokerReady = { state: 'pending' };
     const cuts: Cut[] | undefined =
       this.options.cuts ??
       body.cuts?.map(cut => ({

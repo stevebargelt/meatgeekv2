@@ -5,7 +5,11 @@ import { problemFromError, problemFromResponse, type ApiProblem } from '../api/p
 import { ProblemMessage } from '../api/problem-message';
 import type { TemperatureUnit } from '../live/format';
 import type { TemperatureMessage } from '../live/hub';
-import { buildChartSeries, type CookChart as CookChartData } from './chart-series';
+import {
+  buildChartSeries,
+  type CookChart as CookChartData,
+  type SmokerTargetHistory,
+} from './chart-series';
 
 // recharts is only downloaded by the page that draws a chart.
 const CookChartView = lazy(() => import('./cook-chart-view'));
@@ -28,11 +32,14 @@ export function CookChart({
   cookStatus,
   pushed,
   unit,
+  smoker,
 }: {
   cookId: string;
   cookStatus: CookStatus;
   pushed: readonly TemperatureMessage[];
   unit: TemperatureUnit;
+  /** Drawn as the Smoker Target step line. */
+  smoker: SmokerTargetHistory;
 }) {
   const api = useApi();
   const [state, setState] = useState<ChartState>({ status: 'loading' });
@@ -60,8 +67,8 @@ export function CookChart({
 
   const chart = state.status === 'loaded' ? state.chart : undefined;
   const series = useMemo(
-    () => (chart ? buildChartSeries(chart, pushed, unit) : undefined),
-    [chart, pushed, unit]
+    () => (chart ? buildChartSeries(chart, pushed, unit, smoker) : undefined),
+    [chart, pushed, unit, smoker]
   );
 
   let body;
@@ -94,7 +101,12 @@ export function CookChart({
         data-last-t={series.rows[series.rows.length - 1].t}
       >
         <Suspense fallback={<p className="muted">Loading chart…</p>}>
-          <CookChartView rows={series.rows} lines={series.lines} unit={unit} />
+          <CookChartView
+            rows={series.rows}
+            lines={series.lines}
+            smokerTarget={series.smokerTarget}
+            unit={unit}
+          />
         </Suspense>
       </div>
     );

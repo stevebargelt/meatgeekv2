@@ -19,6 +19,16 @@ export function toDisplayUnit(fahrenheit: number, unit: TemperatureUnit): number
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+/**
+ * A temperature difference in °F, such as the Smoker Range, as "± 25 °F" in
+ * the device's unit: a celsius device's is scaled by 5/9, with no offset.
+ * Rounded to one decimal.
+ */
+export function formatTemperatureSpread(fahrenheit: number, unit: TemperatureUnit): string {
+  const value = unit === 'celsius' ? (fahrenheit * 5) / 9 : fahrenheit;
+  return `± ${Math.round(value * 10) / 10} ${unitSymbol(unit)}`;
+}
+
 export function unitSymbol(unit: TemperatureUnit): string {
   return unit === 'celsius' ? '°C' : '°F';
 }
