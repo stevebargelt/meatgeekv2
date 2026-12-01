@@ -381,6 +381,30 @@ describe('each channel call is one info line', () => {
     ]);
   });
 
+  it('an apns-id that is not a UUID, and a payload with no event, are logged as none', async () => {
+    const apple = new ScriptedApple();
+    const { lines, log } = logged();
+    const send = async (apnsId: string, payload: unknown) => {
+      apple.broadcast = { status: 200, apnsId };
+      await watchChannels(client(apple), 'cook-329', undefined, log).broadcast({
+        channelId: 'channel-old',
+        payload,
+        priority: 5,
+      });
+    };
+
+    // Hex at the start only, then hex at the end only: both are refused whole.
+    await send('abc-1 bearer x', { aps: { event: 'update now' } });
+    await send('bearer: abc-1', { aps: { event: 'Update' } });
+    await send('abc-1', {});
+
+    expect(lines).toEqual([
+      `${ACTIVITY_CHANNEL_CALL} op=broadcast cookId=cook-329 status=200 event=none priority=5 apnsId=none`,
+      `${ACTIVITY_CHANNEL_CALL} op=broadcast cookId=cook-329 status=200 event=none priority=5 apnsId=none`,
+      `${ACTIVITY_CHANNEL_CALL} op=broadcast cookId=cook-329 status=200 event=none priority=5 apnsId=abc-1`,
+    ]);
+  });
+
   it('a create with no channel id is channel=none', async () => {
     const apple = new ScriptedApple();
     apple.create = { status: 400, reason: 'BroadcastFeatureNotEnabled' };

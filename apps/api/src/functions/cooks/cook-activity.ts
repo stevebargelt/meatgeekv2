@@ -291,9 +291,6 @@ export function watchChannels(
   warn: ((message: string) => void) | undefined,
   log?: (message: string) => void
 ): ActivityChannels {
-  if (warn === undefined && log === undefined) {
-    return channels;
-  }
   const quietly = (write: ((message: string) => void) | undefined, message: () => string) => {
     try {
       write?.(message());

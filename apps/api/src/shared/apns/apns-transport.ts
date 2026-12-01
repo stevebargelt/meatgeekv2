@@ -57,8 +57,9 @@ export class Http2ApnsTransport implements ApnsTransport {
       session.on('error', fail);
       session.setTimeout(REQUEST_TIMEOUT_MS, fail);
 
-      // #510: an empty body ends the request with its headers. Node does
-      // that for a DELETE whatever it is told, so writing after them fails.
+      // #510: an empty body ends the request with its headers, and nothing
+      // is written after them. Node ends a DELETE at its headers unless told
+      // otherwise, so writing even an empty body after them failed.
       const hasBody = request.body !== '';
       const stream = session.request(
         {
