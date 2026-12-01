@@ -1,0 +1,9 @@
+[Unit]
+Description=MeatGeek Wi-Fi watchdog: resets the Wi-Fi when the gateway stays unreachable
+Documentation=https://github.com/stevebargelt/meatgeekv2/blob/main/docs/devices/runbook.md
+
+[Service]
+# Runs as root: it restarts NetworkManager, reloads a kernel module and may
+# reboot. meatgeek-wifi-watchdog.timer starts it once a minute.
+Type=oneshot
+ExecStart=/usr/local/sbin/meatgeek-wifi-watchdog
