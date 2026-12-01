@@ -7,7 +7,7 @@ name: Agent review
 # pull request merges itself when the required checks pass. Held for the owner, with the
 # needs-owner label and a comment repeating the owner's steps: steps in the body's
 # "🙋 Owner: do this before merging" section (what merging needs first), or a change
-# under a held path (workflows, infrastructure, migrations).
+# under a held path (workflows, infrastructure, migrations, mutation testing config).
 # "Check by hand later" items (phone, dev measurements) do not hold; they go into one
 # "Checks by hand: #<spec>" issue for the owner.
 #
@@ -80,7 +80,8 @@ jobs:
       BASE: ${{ github.event.pull_request.base.ref }}
       AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
       # Changes under these paths always wait for the owner.
-      HOLD_PATHS: '^\.github/workflows/|^apps/infrastructure/'
+      # The StrykerJS configs and tools/mutation decide what mutation testing reports (#414).
+      HOLD_PATHS: '^\.github/workflows/|^apps/infrastructure/|^apps/[^/]+/stryker\.|^tools/mutation/'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -192,14 +193,25 @@ jobs:
             1. Review it with the code-review skill: the diff against `origin/${{ github.event.pull_request.base.ref }}`,
                with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`) and every rule in
                CODING_STANDARDS.md applied to the diff.
-            2. Post the findings as one review with inline comments: write the review as JSON
+            2. Add the mutation findings (docs/development/mutation-testing.md). Find the mutation run on this commit:
+               `gh run list --repo ${{ github.repository }} --workflow mutation.yml --commit "$(git rev-parse HEAD)" --json databaseId,status,conclusion`.
+               None means the pull request changes no mutated source: skip this step. Wait for it to finish
+               (`gh run watch <id>`, run_in_background, then Monitor). Read the comment from `github-actions[bot]`
+               that starts with `<!-- meatgeek-mutation-report -->` (`gh api --paginate repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments`),
+               and every finding in `findings.json` from `gh run download <id> --repo ${{ github.repository }} -n mutation-comment`.
+               Each uncovered or surviving mutant on a changed line is a finding (CODING_STANDARDS.md, "Changed lines
+               kill their mutants"). Fix it with a test that fails on that mutant, or, only for an equivalent mutant
+               (one that behaves exactly like the original), with a `// Stryker disable next-line <Mutator>: <reason>`
+               comment. Name every suppression in the diff, the author's and yours, with its reason, in the review body.
+               A failed mutation run is itself a finding.
+            3. Post the findings as one review with inline comments: write the review as JSON
                (`{"event": "COMMENT", "body": "...", "comments": [{"path": "...", "line": N, "body": "..."}]}`)
                to a file and run `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews --method POST --input <file>`.
                Post nothing if there are no findings.
-            3. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
+            4. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
                Commit following AGENTS.md's conventions and push. Reply to each inline comment with what you
                changed, or why it needs no change. Never run `az`, `terraform apply` or `supabase`, and never deploy.
-            4. Sort the pull request body's sections, and fix them if the author misfiled anything:
+            5. Sort the pull request body's sections, and fix them if the author misfiled anything:
                - "## 🙋 Owner: do this before merging", right after the Closes line at the top: only what merging
                  needs first, such as a missing step, a secret, an edit to `.github/workflows/` the agent may not
                  push, or a fix that needs the owner's account. Numbered steps, each saying exactly what to edit
@@ -214,7 +226,7 @@ jobs:
                line to the open issue titled `Checks by hand: #${{ steps.hold.outputs.anchor }}` (find it with
                `gh issue list --state open --label checks-by-hand --json number,title`, match the title exactly, and
                create it with the labels `checks-by-hand` and `ready-for-human` if there is none).
-            5. When the review is clean (no real findings left, checks pass), run `gh pr ready ${{ github.event.pull_request.number }}`.
+            6. When the review is clean (no real findings left, checks pass), run `gh pr ready ${{ github.event.pull_request.number }}`.
                Then run `gh pr merge ${{ github.event.pull_request.number }} --auto --squash`, so it merges itself once the
                required checks pass, only if all of these hold for the body as it now stands: the owner section says
                "Nothing", the pull request changes no path matching `${{ env.HOLD_PATHS }}`, and the repository variable
