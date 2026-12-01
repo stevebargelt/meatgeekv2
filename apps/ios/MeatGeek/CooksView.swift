@@ -432,7 +432,7 @@ struct EditSmokerView: View {
                         .accessibilityIdentifier(AccessibilityID.editSmokerTarget)
                     FieldError(message: model.targetError)
                 } header: {
-                    Text("Smoker target (°F)")
+                    Text("Smoker target (\(LiveText.symbol(model.unit)))")
                 } footer: {
                     Text("A new target makes Smoker Ready notify again.")
                 }
@@ -442,7 +442,7 @@ struct EditSmokerView: View {
                         .accessibilityIdentifier(AccessibilityID.editSmokerRange)
                     FieldError(message: model.rangeError)
                 } header: {
-                    Text("Smoker range (± °F)")
+                    Text("Smoker range (± \(LiveText.symbol(model.unit)))")
                 } footer: {
                     Text("The smoker is ready when it reads within this much of the target.")
                 }

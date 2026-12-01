@@ -44,6 +44,10 @@ final class MeatGeekUITests: XCTestCase {
         static let editSmokerTarget = "editSmoker.target"
         static let editSmokerRange = "editSmoker.range"
         static let editSmokerSave = "editSmoker.save"
+        static let accountSmokerRange = "account.smokerRange"
+        static let defaultSmokerRangeField = "defaultSmokerRange.field"
+        static let defaultSmokerRangeSave = "defaultSmokerRange.save"
+        static let defaultSmokerRangeProblem = "defaultSmokerRange.problem"
         static let chart = "chart.chart"
         static let chartNotAvailable = "chart.notAvailable"
         static let chartError = "chart.error"
@@ -275,6 +279,35 @@ final class MeatGeekUITests: XCTestCase {
 
         waitUntilExists(app.buttons[ID.signIn], "the signed-out screen after sign-out")
         XCTAssertFalse(app.buttons[ID.accountMenu].exists)
+    }
+
+    /// Account menu → Default smoker range (#371): ± 25 °F until set; 15
+    /// saves through PUT /users/me (`StubProfile`) and the menu shows it.
+    @MainActor
+    func testDefaultSmokerRangeInSettings() throws {
+        let app = launchInTestMode()
+        signIn(app)
+
+        let menu = app.buttons[ID.accountMenu]
+        waitUntilExists(menu, "the account menu")
+        menu.tap()
+        let item = app.buttons[ID.accountSmokerRange]
+        waitUntilExists(item, "Default smoker range in the account menu")
+        XCTAssertEqual(item.label, "Default smoker range: ± 25 °F")
+        item.tap()
+
+        let field = app.textFields[ID.defaultSmokerRangeField]
+        waitUntilExists(field, "the default smoker range form")
+        XCTAssertEqual(field.value as? String, "25")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15")
+        app.buttons[ID.defaultSmokerRangeSave].tap()
+        waitUntilGone(field, "the form after saving")
+        XCTAssertFalse(app.descendants(matching: .any)[ID.defaultSmokerRangeProblem].exists)
+
+        menu.tap()
+        waitUntilExists(item, "Default smoker range after saving")
+        XCTAssertEqual(item.label, "Default smoker range: ± 15 °F")
     }
 
     /// Devices: the two seeded devices with their connection → claim

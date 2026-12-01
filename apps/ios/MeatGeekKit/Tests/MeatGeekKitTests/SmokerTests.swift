@@ -1,5 +1,6 @@
 import Foundation
 import MeatGeekAPI
+import OpenAPIRuntime
 import Testing
 @testable import MeatGeekKit
 
@@ -12,7 +13,7 @@ struct SmokerTextTests {
         var cook = CookDetailModelTests.active
         cook.smokerRange = 25
         cook.smokerReady = .init(state: .pending)
-        #expect(SmokerText.targetAndRange(cook, unit: .fahrenheit) == "225 °F ± 25 °F")
+        #expect(SmokerText.target(cook, unit: .fahrenheit) == "225 °F")
         #expect(SmokerText.range(cook, unit: .fahrenheit) == "± 25 °F")
         #expect(SmokerText.ready(cook, unit: .fahrenheit) == "Not yet")
 
@@ -20,12 +21,13 @@ struct SmokerTextTests {
         #expect(SmokerText.ready(cook, unit: .fahrenheit) == "Ready at 226.5 °F")
 
         cook.smokerTarget = nil
-        #expect(SmokerText.targetAndRange(cook, unit: .fahrenheit) == nil)
+        #expect(SmokerText.target(cook, unit: .fahrenheit) == nil)
         #expect(SmokerText.ready(cook, unit: .fahrenheit) == nil)
 
         cook.smokerTarget = 250
         cook.smokerRange = nil
-        #expect(SmokerText.targetAndRange(cook, unit: .fahrenheit) == "250 °F")
+        #expect(SmokerText.target(cook, unit: .fahrenheit) == "250 °F")
+        #expect(SmokerText.range(cook, unit: .fahrenheit) == nil)
     }
 
     @Test("on a celsius device: the target and reading converted, the range as a difference")
@@ -34,7 +36,8 @@ struct SmokerTextTests {
         cook.smokerTarget = 212
         cook.smokerRange = 25
         cook.smokerReady = .init(state: .ready, readyAt: Self.readyAt, temperature: 230)
-        #expect(SmokerText.targetAndRange(cook, unit: .celsius) == "100 °C ± 13.9 °C")
+        #expect(SmokerText.target(cook, unit: .celsius) == "100 °C")
+        #expect(SmokerText.range(cook, unit: .celsius) == "± 13.9 °C")
         #expect(SmokerText.ready(cook, unit: .celsius) == "Ready at 110 °C")
     }
 
@@ -272,6 +275,91 @@ struct EditSmokerModelTests {
         #expect(edit.problem == nil)
     }
 
+    @Test("the target refused: the range is not sent; a retry sends both, in order")
+    func targetRefused() async throws {
+        let targets = Recorder<TargetBody>()
+        let ranges = Recorder<RangeBody>()
+        let refuse = Box(true)
+        let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(
+            targets: targets, ranges: ranges,
+            target: { body in
+                if refuse.value { return .internalServerError(.init(body: .json(F.error(.internalServerError, "boom")))) }
+                var saved = Self.active
+                saved.smokerTarget = body.smokerTarget
+                return .ok(.init(body: .json(saved)))
+            },
+            range: { body in
+                var saved = Self.active
+                saved.smokerTarget = 275
+                saved.smokerRange = body.smokerRange
+                return .ok(.init(body: .json(saved)))
+            }
+        ))
+        let edit = try #require(model.editSmoker())
+        edit.smokerTarget = "275"
+        edit.smokerRange = "30"
+
+        #expect(await edit.save() == nil)
+        #expect(edit.problem?.status == 500)
+        #expect(targets.all == [TargetBody(smokerTarget: 275)])
+        #expect(ranges.all.isEmpty)
+        #expect(model.cook?.smokerTarget == 225)
+
+        refuse.value = false
+        let saved = try #require(await edit.save())
+
+        #expect(targets.all == [TargetBody(smokerTarget: 275), TargetBody(smokerTarget: 275)])
+        #expect(ranges.all == [RangeBody(smokerRange: 30)])
+        #expect(saved.smokerTarget == 275)
+        #expect(saved.smokerRange == 30)
+        #expect(edit.problem == nil)
+    }
+
+    @Test("a thrown send: the problem shows, nothing after it is sent")
+    func thrown() async throws {
+        let ranges = Recorder<RangeBody>()
+        var api = Self.api(ranges: ranges)
+        api.updateSmokerTargetHandler = { _ in throw URLError(.notConnectedToInternet) }
+        let (_, _, _, model) = await CookDetailModelTests.detail(api)
+        let edit = try #require(model.editSmoker())
+        edit.smokerTarget = "275"
+        edit.smokerRange = "30"
+
+        #expect(await edit.save() == nil)
+
+        #expect(edit.problem != nil)
+        #expect(ranges.all.isEmpty)
+        #expect(!edit.saving)
+    }
+
+    @Test("on a celsius device: filled, checked and labelled in °C, sent in °F, unchanged as shown sends nothing")
+    func celsius() async throws {
+        let targets = Recorder<TargetBody>()
+        let ranges = Recorder<RangeBody>()
+        let (session, _, _, model) = await CookDetailModelTests.detail(Self.api(targets: targets, ranges: ranges))
+        let cook = try #require(model.cook)
+        let edit = EditSmokerModel(cook: cook, unit: .celsius, session: session, onSaved: { _ in }, onNotActive: {})
+        #expect(edit.smokerTarget == "107.2")
+        #expect(edit.smokerRange == "13.9")
+
+        #expect(await edit.save() == cook)
+        #expect(targets.all.isEmpty)
+        #expect(ranges.all.isEmpty)
+
+        edit.smokerTarget = "538"
+        edit.smokerRange = "112"
+        #expect(await edit.save() == nil)
+        #expect(edit.targetError == SmokerValidation.targetMessage(in: .celsius))
+        #expect(edit.targetError == "Smoker target must be a number above -17.8 °C and at most 537.8 °C.")
+        #expect(edit.rangeError == "Smoker range must be a number above 0 °C and at most 111.1 °C.")
+
+        edit.smokerTarget = "120"
+        edit.smokerRange = "10"
+        _ = await edit.save()
+        #expect(targets.all == [TargetBody(smokerTarget: 248)])
+        #expect(ranges.all == [RangeBody(smokerRange: 18)])
+    }
+
     @Test("401 ends the session")
     func unauthorized() async throws {
         let (session, _, _, model) = await CookDetailModelTests.detail(Self.api(
@@ -450,5 +538,79 @@ struct SmokerReadyNotificationTests {
     func opensItsCook() {
         #expect(AlertPayload.cookID(in: Self.payload) == "c1")
         #expect(AlertPayload.milestone(in: Self.payload) == nil)
+    }
+}
+
+@Suite("UI test mode's Smoker Target, Smoker Range and default range")
+@MainActor
+struct StubSmokerTests {
+    static func started(_ cooks: StubCooks, id: String = CookValidationTests.id, target: Double? = 225) async throws -> Cook {
+        let request = Components.Schemas.StartCookRequest(id: id, name: "UI", deviceId: StubDevices.connectedID, smokerTarget: target)
+        guard case .created(let created) = await cooks.start(.init(body: .json(request))) else {
+            throw StubSmokerError.notStarted
+        }
+        return try created.body.json
+    }
+
+    enum StubSmokerError: Error { case notStarted }
+
+    @Test("a cook starts with the Owner's default range once PUT /users/me sets it, else ± 25 °F; a range out of bounds is 400")
+    func defaultRange() async throws {
+        let devices = StubDevices(now: { fixedNow })
+        let cooks = StubCooks(now: { fixedNow }, devices: devices)
+        let profile = StubProfile(user: try StubAPI.user(name: "Pat")) { range in
+            await cooks.setOwnerDefaultSmokerRange(range)
+        }
+        #expect(try await Self.started(cooks).smokerRange == 25)
+        _ = await cooks.stop(.init(path: .init(cookId: CookValidationTests.id)))
+
+        func put(_ range: Double) async throws -> Operations.PutUserProfile.Output {
+            await profile.put(.init(body: .json(.init(
+                name: "Pat", email: "pat@example.test",
+                preferences: .init(additionalProperties: try OpenAPIObjectContainer(unvalidatedValue: ["defaultSmokerRange": range]))
+            ))))
+        }
+        guard case .badRequest = try await put(201) else {
+            Issue.record("201 was accepted")
+            return
+        }
+        guard case .ok(let ok) = try await put(15) else {
+            Issue.record("15 was refused")
+            return
+        }
+        #expect(try ok.body.json.preferences.defaultSmokerRange == 15)
+        guard case .ok(let read) = await profile.get() else { return }
+        #expect(try read.body.json.preferences.defaultSmokerRange == 15)
+
+        #expect(try await Self.started(cooks, id: "22222222-2222-4222-8222-222222222222").smokerRange == 15)
+    }
+
+    @Test("PUT smoker-target and smoker-range: the API's bounds; a new target joins the history and resets Smoker Ready")
+    func routes() async throws {
+        let devices = StubDevices(now: { fixedNow })
+        let cooks = StubCooks(now: { fixedNow }, devices: devices)
+        let cook = try await Self.started(cooks)
+        let path = Operations.UpdateSmokerTarget.Input.Path(cookId: cook.id)
+        guard case .badRequest = await cooks.updateSmokerTarget(.init(path: path, body: .json(.init(smokerTarget: 1000.5)))) else {
+            Issue.record("1000.5 was accepted")
+            return
+        }
+        guard case .badRequest = await cooks.updateSmokerRange(.init(path: .init(cookId: cook.id), body: .json(.init(smokerRange: 200.5)))) else {
+            Issue.record("200.5 was accepted")
+            return
+        }
+        guard case .ok(let ok) = await cooks.updateSmokerTarget(.init(path: path, body: .json(.init(smokerTarget: 250)))) else {
+            Issue.record("250 was refused")
+            return
+        }
+        let saved = try ok.body.json
+        #expect(saved.smokerTarget == 250)
+        #expect(saved.smokerTargets?.map(\.temperature) == [225, 250])
+        #expect(saved.smokerReady?.state == .pending)
+        guard case .ok(let ranged) = await cooks.updateSmokerRange(.init(path: .init(cookId: cook.id), body: .json(.init(smokerRange: 15)))) else {
+            Issue.record("15 was refused")
+            return
+        }
+        #expect(try ranged.body.json.smokerRange == 15)
     }
 }

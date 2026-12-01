@@ -420,6 +420,7 @@ public final class CookDetailModel {
         guard let cook, cook.status == .active else { return nil }
         return EditSmokerModel(
             cook: cook,
+            unit: unit(of: cook),
             session: cooks.session,
             onSaved: { [weak self] saved in self?.targetsSaved(saved) },
             onNotActive: { [weak self] in await self?.reload() }
@@ -592,9 +593,10 @@ public final class CookDetailModel {
         cooks.deviceName(for: cook.deviceId)
     }
 
-    /// The cook's Smoker Target as "225 °F"; nil when it has none.
+    /// The cook's Smoker Target in its device's unit, "225 °F" or "107.2 °C"
+    /// (as its Smoker Range and Smoker Ready); nil when it has none.
     public func smokerTarget(of cook: Cook) -> String? {
-        cook.smokerTarget.map(CookText.temperature)
+        SmokerText.target(cook, unit: unit(of: cook))
     }
 
     /// The unit of the cook's device, for its Smoker Target, Smoker Range

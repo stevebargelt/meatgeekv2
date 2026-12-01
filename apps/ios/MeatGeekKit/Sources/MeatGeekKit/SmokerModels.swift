@@ -7,27 +7,56 @@ import OpenAPIRuntime
 /// changes (`UpdateSmokerTargetRequest`, `UpdateSmokerRangeRequest`) and for
 /// the Owner's `defaultSmokerRange`. The server stays authoritative.
 public enum SmokerValidation {
-    public static let targetMessage = "Smoker target must be a number above 0 and at most 1000."
-    public static let rangeMessage = "Smoker range must be a number above 0 and at most 200."
+    /// The contract's bounds, °F (`invalidSmokerTarget`, `invalidSmokerRange`
+    /// in apps/api/src/functions/cooks/smoker-rule.ts).
+    public static let targetMax = 1000.0
+    public static let rangeMax = 200.0
+    public static let targetMessage = targetMessage(in: .fahrenheit)
+    public static let rangeMessage = rangeMessage(in: .fahrenheit)
     /// The Smoker Range a cook gets when the Owner has set no default (#295).
     public static let defaultRange = 25.0
 
-    /// The Smoker Target typed: blank is nil (no change), else a number above
-    /// 0 and at most 1000.
-    public static func target(_ value: String) -> Result<Double?, Message> {
+    /// The bounds in `unit`, as the field is typed.
+    public static func targetMessage(in unit: TemperatureUnit) -> String {
+        "Smoker target must be a number above \(LiveText.temperature(0, unit: unit)) and at most \(LiveText.temperature(targetMax, unit: unit))."
+    }
+
+    public static func rangeMessage(in unit: TemperatureUnit) -> String {
+        let symbol = LiveText.symbol(unit)
+        return "Smoker range must be a number above 0 \(symbol) and at most \(CookText.number(SmokerText.difference(rangeMax, unit: unit))) \(symbol)."
+    }
+
+    /// The Smoker Target typed in `unit`, as °F: blank is nil (no change),
+    /// else above 0 °F and at most 1000 °F.
+    public static func target(_ value: String, unit: TemperatureUnit = .fahrenheit) -> Result<Double?, Message> {
         switch CookValidation.parse(value) {
-        case .blank: .success(nil)
-        case .invalid: .failure(Message(text: targetMessage))
-        case .number(let number): number > 0 && number <= 1000 ? .success(number) : .failure(Message(text: targetMessage))
+        case .blank:
+            return .success(nil)
+        case .invalid:
+            return .failure(Message(text: targetMessage(in: unit)))
+        case .number(let number):
+            let fahrenheit = unit == .celsius ? number * 9 / 5 + 32 : number
+            return bounded(fahrenheit, max: targetMax, unit: unit).map { .success($0) } ?? .failure(Message(text: targetMessage(in: unit)))
         }
     }
 
-    /// The Smoker Range typed: a number above 0 and at most 200.
-    public static func range(_ value: String) -> Result<Double, Message> {
-        if case .number(let number) = CookValidation.parse(value), number > 0, number <= 200 {
-            return .success(number)
+    /// The Smoker Range typed in `unit`, as ± °F (a difference: no 32°
+    /// offset): above 0 and at most 200 °F.
+    public static func range(_ value: String, unit: TemperatureUnit = .fahrenheit) -> Result<Double, Message> {
+        if case .number(let number) = CookValidation.parse(value),
+           let fahrenheit = bounded(unit == .celsius ? number * 9 / 5 : number, max: rangeMax, unit: unit) {
+            return .success(fahrenheit)
         }
-        return .failure(Message(text: rangeMessage))
+        return .failure(Message(text: rangeMessage(in: unit)))
+    }
+
+    /// `fahrenheit` when above 0 and at most `max`. A celsius value typed as
+    /// the message's rounded bound ("at most 537.8 °C") converts to just over
+    /// `max`, so within half a displayed step it is `max`.
+    private static func bounded(_ fahrenheit: Double, max: Double, unit: TemperatureUnit) -> Double? {
+        let slack = unit == .celsius ? 0.05 * 9 / 5 : 0
+        guard fahrenheit > 0, fahrenheit <= max + slack else { return nil }
+        return min(fahrenheit, max)
     }
 
     public struct Message: Error, Equatable, Sendable {
@@ -44,10 +73,9 @@ public enum SmokerText {
         cook.smokerRange.map { "± \(CookText.number(difference($0, unit: unit))) \(LiveText.symbol(unit))" }
     }
 
-    /// "225 °F ± 25 °F", or "225 °F" with no range; nil with no Smoker Target.
-    public static func targetAndRange(_ cook: Cook, unit: TemperatureUnit) -> String? {
-        guard let target = cook.smokerTarget else { return nil }
-        return [LiveText.temperature(target, unit: unit), range(cook, unit: unit)].compactMap { $0 }.joined(separator: " ")
+    /// "225 °F", or "107.2 °C" on a celsius device; nil with no Smoker Target.
+    public static func target(_ cook: Cook, unit: TemperatureUnit) -> String? {
+        cook.smokerTarget.map { LiveText.temperature($0, unit: unit) }
     }
 
     /// "Ready at 226 °F" or "Not yet"; nil with no Smoker Target, since
@@ -77,9 +105,12 @@ public final class EditSmokerModel {
     public nonisolated static let notActiveMessage = EditTargetsModel.notActiveMessage
 
     public let cookID: String
-    /// The Smoker Target as typed, filled with the cook's in °F. Blank keeps it.
+    /// The device's unit: both fields are typed, checked and shown in it,
+    /// and sent in °F.
+    public let unit: TemperatureUnit
+    /// The Smoker Target as typed, filled with the cook's in `unit`. Blank keeps it.
     public var smokerTarget: String
-    /// The Smoker Range as typed, filled with the cook's (else 25).
+    /// The Smoker Range as typed, ± `unit`, filled with the cook's (else ± 25 °F).
     public var smokerRange: String
     public private(set) var targetError: String?
     public private(set) var rangeError: String?
@@ -91,11 +122,18 @@ public final class EditSmokerModel {
     @ObservationIgnored private let onSaved: (Cook) -> Void
     @ObservationIgnored private let onNotActive: () async -> Void
 
-    init(cook: Cook, session: SessionModel, onSaved: @escaping (Cook) -> Void, onNotActive: @escaping () async -> Void) {
+    init(
+        cook: Cook,
+        unit: TemperatureUnit,
+        session: SessionModel,
+        onSaved: @escaping (Cook) -> Void,
+        onNotActive: @escaping () async -> Void
+    ) {
         self.cookID = cook.id
+        self.unit = unit
         self.cook = cook
-        self.smokerTarget = cook.smokerTarget.map(CookText.number) ?? ""
-        self.smokerRange = CookText.number(cook.smokerRange ?? SmokerValidation.defaultRange)
+        self.smokerTarget = cook.smokerTarget.map { CookText.number(LiveText.displayValue($0, unit: unit)) } ?? ""
+        self.smokerRange = CookText.number(SmokerText.difference(cook.smokerRange ?? SmokerValidation.defaultRange, unit: unit))
         self.session = session
         self.onSaved = onSaved
         self.onNotActive = onNotActive
@@ -106,8 +144,8 @@ public final class EditSmokerModel {
     /// A target saved before the range failed stays saved and shown.
     public func save() async -> Cook? {
         guard !saving else { return nil }
-        let target = SmokerValidation.target(smokerTarget)
-        let range = SmokerValidation.range(smokerRange)
+        let target = SmokerValidation.target(smokerTarget, unit: unit)
+        let range = SmokerValidation.range(smokerRange, unit: unit)
         targetError = nil
         rangeError = nil
         if case .failure(let message) = target { targetError = message.text }
@@ -117,19 +155,26 @@ public final class EditSmokerModel {
         defer { saving = false }
         problem = nil
         let id = cookID
-        if let newTarget, newTarget != cook.smokerTarget {
+        // Changed means changed as shown: 107.2 °C left as filled is the
+        // cook's 225 °F, not 224.96 °F.
+        if let newTarget, shown(newTarget) != cook.smokerTarget.map(shown) {
             let body = Components.Schemas.UpdateSmokerTargetRequest(smokerTarget: newTarget)
             guard await send({ api in
                 Self.answer(try await api.updateSmokerTarget(path: .init(cookId: id), body: .json(body)))
             }) else { return nil }
         }
-        if newRange != cook.smokerRange {
+        if SmokerText.difference(newRange, unit: unit) != cook.smokerRange.map({ SmokerText.difference($0, unit: unit) }) {
             let body = Components.Schemas.UpdateSmokerRangeRequest(smokerRange: newRange)
             guard await send({ api in
                 Self.answer(try await api.updateSmokerRange(path: .init(cookId: id), body: .json(body)))
             }) else { return nil }
         }
         return cook
+    }
+
+    /// A Smoker Target in °F as the form shows it in `unit`.
+    private func shown(_ fahrenheit: Double) -> Double {
+        LiveText.displayValue(fahrenheit, unit: unit)
     }
 
     /// One answer of either route, reduced to what the form does with it.

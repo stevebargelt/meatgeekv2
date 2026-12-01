@@ -20,7 +20,7 @@ public final class ProfileModel {
     /// The profile as last read or saved; nil before, or with none.
     public private(set) var user: Components.Schemas.User?
 
-    @ObservationIgnored let session: SessionModel
+    @ObservationIgnored private let session: SessionModel
 
     public init(session: SessionModel) {
         self.session = session
