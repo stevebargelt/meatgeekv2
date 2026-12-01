@@ -16,6 +16,7 @@ JLCPCB's 2-layer design rules and the Power and Analog net classes into kicad/me
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -48,10 +49,16 @@ JACK_FACE = 1.32
 # x = 2.25. Turned 90 degrees it points at the left (microSD) edge, away from the Pi 4's USB and
 # Ethernet ports, which stand beside the right-hand edge at the HAT's height.
 SW_PLUNGER_TIP, SW_CENTRE, SW_RECESS, SW_Y = 3.15, 2.25, 0.85, 20.0
-# The Pi 4's SoC: an estimate from the Pi 4 board (centre about 26, 32 from the header-side
-# corner); the keep-out is larger than the 15 mm lid to allow for that.
-SOC_KEEPOUT = (17.0, 23.0, 35.0, 41.0)
-VENT_SLOTS = [(x, 26.0, x + 1.5, 38.0) for x in (20.0, 24.0, 28.0, 32.0)]
+# The Pi 4's SoC lid spans x 21.75-36.75, y 16.0-31.0 in board coordinates (centre 29.25, 23.5), from
+# the Pi 4 mechanical drawing and its DXF:
+#   https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.pdf
+#   https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.dxf
+# The keep-out is the lid and 1.5 mm round it; four 1.5 mm slots, 4 mm apart, cover the lid's middle
+# 13.5 x 13 mm (#457).
+SOC_LID = (21.75, 16.0, 36.75, 31.0)
+SOC_KEEPOUT = (20.25, 14.5, 38.25, 32.5)
+VENT_SLOTS = [(x, 17.0, x + 1.5, 30.0) for x in (22.5, 26.5, 30.5, 34.5)]
+CORNER_RADIUS = 3.0  # the Raspberry Pi HAT mechanical drawing's corner radius
 
 # JLCPCB 2-layer, 1.6 mm, 1 oz: their published minimums, rounded up a little.
 RULES = {
@@ -80,9 +87,13 @@ NETCLASSES = [
      "priority": 0},
     {"name": "Analog", "clearance": 0.3, "track_width": 0.3, "via_diameter": 0.6, "via_drill": 0.3,
      "priority": 1},
+    # the SPI clock keeps 0.3 mm from every other net, not only from the Analog class (#457). 0.5 mm
+    # left Freerouting's and route.py's tracks short of it in 43 places.
+    {"name": "Clock", "clearance": 0.3, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3,
+     "priority": 2},
 ]
 PATTERNS = [("Power", n) for n in ("GND", "+3V3", "+5V", "DISP_VCC")] + \
-    [("Analog", n) for n in ("+3V3A", "*_NODE", "*_ADC", "ADC_CH*")]
+    [("Analog", n) for n in ("+3V3A", "*_NODE", "*_ADC", "ADC_CH*")] + [("Clock", "SPI0_SCLK")]
 
 
 def mm(x, y):
@@ -130,6 +141,22 @@ def load(libs: Path, lib_id: str):
     return fp
 
 
+def new_footprint(libs, part):
+    """part's footprint with its reference, value, BOM fields and DNP, BOM and placement flags."""
+    fp = load(libs, part["footprint"])
+    fp.SetReference(part["ref"])
+    fp.SetValue(part["value"])
+    for k, v in part["fields"].items():
+        if k not in ("Footprint", "Datasheet", "Description") and v:
+            fp.SetField(k, v)
+            fp.GetField(k).SetVisible(False)  # data for the BOM, not silkscreen
+    fp.SetDNP(part["dnp"])
+    # as the symbol says, so schematic parity agrees (#457); fab.sh's exports leave DNP parts out
+    fp.SetExcludedFromBOM(part["hand_soldered"])
+    fp.SetExcludedFromPosFiles(part["dnp"] or part["hand_soldered"])
+    return fp
+
+
 def pad_at(fp, number):
     p = next(p for p in fp.Pads() if p.GetNumber() == number).GetPosition()
     return pcbnew.ToMM(p.x) - OX, pcbnew.ToMM(p.y) - OY
@@ -159,6 +186,28 @@ def add_line(board, a, b, layer=pcbnew.Edge_Cuts):
     board.Add(s)
 
 
+def add_arc(board, start, mid, end):
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_ARC)
+    s.SetArcGeometry(mm(*start), mm(*mid), mm(*end))
+    s.SetLayer(pcbnew.Edge_Cuts)
+    s.SetWidth(pcbnew.FromMM(0.05))
+    board.Add(s)
+
+
+def add_outline(board):
+    """The W x H outline with CORNER_RADIUS corners, and the vent slots."""
+    r = CORNER_RADIUS
+    for a, b in (((0, H - r), (0, r)), ((r, 0), (W - r, 0)), ((W, r), (W, H - r)), ((W - r, H), (r, H))):
+        add_line(board, a, b)
+    d = r * (1 - math.sqrt(0.5))
+    for (cx, cy), (sx, sy) in (((r, r), (-1, -1)), ((W - r, r), (1, -1)), ((W - r, H - r), (1, 1)),
+                               ((r, H - r), (-1, 1))):
+        add_arc(board, (cx + sx * r, cy), (cx + sx * (r - d), cy + sy * (r - d)), (cx, cy + sy * r))
+    for slot in VENT_SLOTS:
+        add_rect(board, *slot)
+
+
 def add_rect(board, x0, y0, x1, y1):
     s = pcbnew.PCB_SHAPE(board)
     s.SetShape(pcbnew.SHAPE_T_RECT)
@@ -179,6 +228,9 @@ def add_text(board, text, x, y, size=1.0):
     board.Add(t)
 
 
+VENT_KEEPOUT = "SoC vent: no parts, no copper"
+
+
 def add_keepout(board):
     x0, y0, x1, y1 = SOC_KEEPOUT
     z = pcbnew.ZONE(board)
@@ -189,7 +241,7 @@ def add_keepout(board):
     z.SetDoNotAllowPads(True)
     z.SetDoNotAllowZoneFills(True)
     z.SetLayerSet(pcbnew.LSET.AllCuMask())
-    z.SetZoneName("SoC vent: no parts, no copper")
+    z.SetZoneName(VENT_KEEPOUT)
     outline = z.Outline()
     outline.NewOutline()
     for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
@@ -221,16 +273,7 @@ def main():
     jacks = {}
     staged = []
     for part in parts:
-        fp = load(libs, part["footprint"])
-        fp.SetReference(part["ref"])
-        fp.SetValue(part["value"])
-        for k, v in part["fields"].items():
-            if k not in ("Footprint", "Datasheet", "Description") and v:
-                fp.SetField(k, v)
-                fp.GetField(k).SetVisible(False)  # data for the BOM, not silkscreen
-        fp.SetDNP(part["dnp"])
-        fp.SetExcludedFromBOM(part["dnp"] or part["hand_soldered"])
-        fp.SetExcludedFromPosFiles(part["dnp"] or part["hand_soldered"])
+        fp = new_footprint(libs, part)
         board.Add(fp)
         for pad in fp.Pads():
             net = pins.get((part["ref"], pad.GetNumber()))
@@ -261,10 +304,7 @@ def main():
     add_text(board, "BTN", 4.5, 13.5, 0.8)
     add_text(board, "LED", 2.5, 31.0, 0.8)
 
-    for a, b in (((0, H), (0, 0)), ((0, 0), (W, 0)), ((W, 0), (W, H)), ((W, H), (0, H))):
-        add_line(board, a, b)
-    for slot in VENT_SLOTS:
-        add_rect(board, *slot)
+    add_outline(board)
     add_keepout(board)
 
     for i, (x, y) in enumerate(HOLES):

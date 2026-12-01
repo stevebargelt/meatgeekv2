@@ -40,13 +40,29 @@ def add_ground_zone(board, layer):
     z.SetZoneName(f"GND {board.GetLayerName(layer)}")
     z.SetLocalClearance(pcbnew.FromMM(0.3))
     z.SetMinThickness(pcbnew.FromMM(0.25))
-    # solid joins: a thermal relief with a spoke cut off by a track counts as starved in the DRC
-    z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+    # thermal reliefs on through-hole pads, so a normal iron can solder the jacks, SW1, J7, J8 and JP1
+    # to GND (#457), all but SOLID_GND's; surface-mount pads keep a solid join for the reflow oven
+    z.SetPadConnection(pcbnew.ZONE_CONNECTION_THT_THERMAL)
+    z.SetThermalReliefGap(pcbnew.FromMM(0.3))
+    z.SetThermalReliefSpokeWidth(pcbnew.FromMM(0.5))
     z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
     for x, y in ((0, 0), (W, 0), (W, H), (0, H)):
         z.AppendCorner(mm(x, y), -1)  # a SHAPE_POLY_SET handed to SetOutline crashes the save
     board.Add(z)
     return z
+
+
+# Header pins 2.54 mm apart in rows of tracks: there the pour between pins breaks into islands, and a
+# thermal relief's spokes reach only those, which the DRC rejects as starved. Their GND pads join solid.
+SOLID_GND = ("J1", "J9")
+
+
+def solid_gnd_pads(board):
+    for fp in board.GetFootprints():
+        if fp.GetReference() in SOLID_GND:
+            for pad in fp.Pads():
+                if pad.GetNetname() == "GND":
+                    pad.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
 
 
 def stitch_points():
@@ -396,6 +412,7 @@ def main():
         board.Remove(z)
     for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
         add_ground_zone(board, layer)
+    solid_gnd_pads(board)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     # Freerouting may leave a connection or two, and a pour may leave GND copper cut off: join each
     # leftover piece with tracks found on a grid. route.sh's design rule check says whether any is left.
