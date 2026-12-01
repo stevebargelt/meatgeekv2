@@ -702,6 +702,71 @@ describe('MG-59 cooks repository', () => {
     });
   });
 
+  describe('#296 listCooksWithUnacknowledgedAlarms — cross-partition, every page to the cap', () => {
+    type Listed = { id: string; userId: string; deviceId: string };
+    const listed = (n: number): Listed => ({ id: `cook-${n}`, userId: `owner-${n}`, deviceId: `d-${n}` });
+
+    /** A container whose query answers `pages` one per fetchNext. */
+    function pagedContainer(pages: Listed[][]) {
+      const queries: Array<{ spec: unknown; options: unknown }> = [];
+      let fetches = 0;
+      const container = {
+        items: {
+          query: (spec: unknown, options: unknown) => {
+            queries.push({ spec, options });
+            return {
+              hasMoreResults: () => fetches < pages.length,
+              fetchNext: async () => ({ resources: pages[fetches++] ?? [], requestCharge: 1 }),
+            };
+          },
+        },
+      } as unknown as Container;
+      return { container, queries, fetches: () => fetches };
+    }
+
+    it('asks for running cooks, not lock documents, with an open unacknowledged Alarm, ids only', async () => {
+      const { container, queries } = pagedContainer([[listed(1)]]);
+
+      await expect(
+        new mod.CooksRepository(container).listCooksWithUnacknowledgedAlarms(25)
+      ).resolves.toEqual([listed(1)]);
+
+      expect(queries).toEqual([
+        {
+          spec: {
+            query:
+              "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)" +
+              ' AND EXISTS(SELECT VALUE a FROM a IN c.alarms' +
+              ' WHERE NOT IS_DEFINED(a.clearedAt) AND NOT IS_DEFINED(a.acknowledgedAt))',
+          },
+          options: { maxItemCount: 25 },
+        },
+      ]);
+    });
+
+    it('reads every page while more are reported', async () => {
+      const { container, fetches } = pagedContainer([[listed(1)], [], [listed(2), listed(3)]]);
+
+      await expect(
+        new mod.CooksRepository(container).listCooksWithUnacknowledgedAlarms(10)
+      ).resolves.toEqual([listed(1), listed(2), listed(3)]);
+      expect(fetches()).toBe(3);
+    });
+
+    it('stops reading at the cap, and returns no more than it', async () => {
+      const full = pagedContainer([[listed(1), listed(2)], [listed(3)]]);
+      await expect(
+        new mod.CooksRepository(full.container).listCooksWithUnacknowledgedAlarms(2)
+      ).resolves.toEqual([listed(1), listed(2)]);
+      expect(full.fetches()).toBe(1);
+
+      const over = pagedContainer([[listed(1), listed(2)], [listed(3), listed(4)]]);
+      await expect(
+        new mod.CooksRepository(over.container).listCooksWithUnacknowledgedAlarms(3)
+      ).resolves.toEqual([listed(1), listed(2), listed(3)]);
+    });
+  });
+
   describe('listCooksByUser — single-partition query, continuation-token pagination', () => {
     it('queries a single partition keyed on the userId, with a bounded page size', async () => {
       const { container, calls, staged } = fakeContainer();
@@ -867,11 +932,25 @@ describe('MG-59 cooks repository', () => {
             milestones: [{ id: 'pull', temperature: 203, action: 'Pull', state: 'pending' }],
           },
         ],
+        alarms: [
+          {
+            id: 'smokerOutOfRange:2026-08-24T16:00:00Z',
+            kind: 'smokerOutOfRange',
+            raisedAt: '2026-08-24T16:00:00Z',
+            temperature: 290,
+            acknowledgedAt: '2026-08-24T16:01:00Z',
+          },
+        ],
         notes: 'wrapped at 165',
         photos: ['p1.jpg'],
         rating: 5,
       };
-      const stored = { ...storedCook(), ...full } as Cook;
+      // #296: the Alarm rule's own state is stored, never returned.
+      const stored = {
+        ...storedCook(),
+        ...full,
+        alarmsStored: { seen: '2026-08-24T16:00:00Z' },
+      } as Cook;
 
       expect(mod.toCook(stored)).toEqual(full);
       // #362: the stored smoker target and reach, and the pre-Cuts fields, stay inside.

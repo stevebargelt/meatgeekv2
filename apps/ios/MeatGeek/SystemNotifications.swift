@@ -21,6 +21,8 @@ final class SystemNotifications: NSObject, NotificationsPort {
     /// Actions chosen before the handler was set, each with the delegate
     /// call waiting for it to be handled.
     private var pendingAcknowledges: [(MilestoneAlert, CheckedContinuation<Void, Never>)] = []
+    private var alarmAcknowledgeHandler: (@MainActor (AlarmNotification) async -> Void)?
+    private var pendingAlarmAcknowledges: [(AlarmNotification, CheckedContinuation<Void, Never>)] = []
 
     /// Becomes the notification center's delegate. Called from
     /// `application(_:didFinishLaunchingWithOptions:)`, as Apple requires
@@ -35,8 +37,16 @@ final class SystemNotifications: NSObject, NotificationsPort {
             title: AlertPayload.acknowledgeTitle,
             options: [.authenticationRequired]
         )
+        // An Alarm's Notification (#296) offers its own Acknowledge, which
+        // stops the repeats.
+        let acknowledgeAlarm = UNNotificationAction(
+            identifier: AlertPayload.acknowledgeAlarmAction,
+            title: AlertPayload.acknowledgeTitle,
+            options: [.authenticationRequired]
+        )
         center.setNotificationCategories([
-            UNNotificationCategory(identifier: AlertPayload.milestoneCategory, actions: [acknowledge], intentIdentifiers: [])
+            UNNotificationCategory(identifier: AlertPayload.milestoneCategory, actions: [acknowledge], intentIdentifiers: []),
+            UNNotificationCategory(identifier: AlertPayload.alarmCategory, actions: [acknowledgeAlarm], intentIdentifiers: []),
         ])
     }
 
@@ -93,6 +103,39 @@ final class SystemNotifications: NSObject, NotificationsPort {
                 pendingAcknowledges.append((alert, handled))
             }
         }
+    }
+
+    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void) {
+        alarmAcknowledgeHandler = handler
+        let pending = pendingAlarmAcknowledges
+        pendingAlarmAcknowledges = []
+        for (alarm, handled) in pending {
+            Task {
+                await handler(alarm)
+                handled.resume()
+            }
+        }
+    }
+
+    /// As `acknowledgeChosen(_:)`, for an Alarm.
+    private func alarmAcknowledgeChosen(_ alarm: AlarmNotification) async {
+        if let alarmAcknowledgeHandler {
+            await alarmAcknowledgeHandler(alarm)
+        } else {
+            await withCheckedContinuation { handled in
+                pendingAlarmAcknowledges.append((alarm, handled))
+            }
+        }
+    }
+
+    func alarmAcknowledgeFailed(_ alarm: AlarmNotification, message: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = AlertPayload.acknowledgeFailedTitle
+        content.body = message
+        content.threadIdentifier = alarm.cookID
+        content.userInfo = [AlertPayload.cookIDKey: alarm.cookID]
+        let request = UNNotificationRequest(identifier: "acknowledge-failed-\(alarm.alarmID)", content: content, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     /// A local notification saying why, in the alert's thread; tapping it
@@ -152,8 +195,8 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
     }
 
     /// The User tapped a target notification: open its cook. Or chose a
-    /// Milestone alert's Acknowledge: acknowledge it, before iOS is told the
-    /// response is handled.
+    /// Milestone alert's or Alarm Notification's Acknowledge: acknowledge it,
+    /// before iOS is told the response is handled.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -169,6 +212,7 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
             switch chosen {
             case .open(let cookID): self.tapped(cookID: cookID)
             case .acknowledge(let alert): await self.acknowledgeChosen(alert)
+            case .acknowledgeAlarm(let alarm): await self.alarmAcknowledgeChosen(alarm)
             case nil: break
             }
         }, then: {
