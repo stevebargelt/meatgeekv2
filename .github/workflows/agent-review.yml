@@ -185,8 +185,8 @@ jobs:
           settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
           claude_args: |
             --model claude-opus-5-5
-            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,Monitor,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched. ${{ steps.notes.outputs.text }}"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
@@ -212,7 +212,7 @@ jobs:
                Post nothing if there are no findings.
             3. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
                Commit following AGENTS.md's conventions and push. Reply to each inline comment with what you
-               changed, or why it needs no change. Never run `az`, `terraform apply` or `supabase`, and never deploy.
+               changed, or why it needs no change. Never run `az` itself, `terraform apply` or `supabase`, and never deploy.
             4. Sort the pull request body's sections, and fix them if the author misfiled anything:
                - "## 🙋 Owner: do this before merging", right after the Closes line at the top: only what merging
                  needs first, such as a missing step, a secret, an edit to `.github/workflows/` the agent may not
