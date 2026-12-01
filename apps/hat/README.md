@@ -12,14 +12,16 @@ JLCPCB's order files.
 
 ![The board from above](images/board-top.png)
 
-Like `apps/ios`, this is not an Nx project, and CI does not run it yet.
+Like `apps/ios`, this is not an Nx project. The `HAT` workflow (`.github/workflows/hat.yml`) runs
+`check.sh` in the `kicad/kicad:10.0.8` image on every pull request that touches `apps/hat`. The tag is
+pinned because `roundtrip.py` compares files byte for byte, and another 10.0.x may write them differently.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
 | `hat/circuit.py` | The schematic, as code: symbols, parts with LCSC numbers, and the net of every pin |
-| `hat/kicad.py` | Writes the circuit as a KiCad 9 symbol library and schematic |
+| `hat/kicad.py` | Writes the circuit as a symbol library and schematic in KiCad 9's file format, which KiCad 10 opens as is |
 | `hat/sexpr.py` | Small S-expression reader the test uses on the netlist |
 | `generate.py` | Writes `kicad/` from `hat/circuit.py` |
 | `layout.py` | Wrote the starting board, `kicad/meatgeek-hat.kicad_pcb`, and the board rules in `kicad/meatgeek-hat.kicad_pro`. Run once; it refuses to overwrite the board without `--force` |
@@ -28,7 +30,8 @@ Like `apps/ios`, this is not an Nx project, and CI does not run it yet.
 | `route.py`, `route.sh` | Place and route: `place.py`, Freerouting, then GND pours and the design rule check ([Route it](#route-it)) |
 | `render.sh` | Draws `images/`: top and bottom 3D renders and a plot of both copper layers |
 | `fab.sh` | The fab command (below) |
-| `kicad/` | The generated KiCad project. Opens in KiCad 9 or later. Do not edit the schematic by hand |
+| `kicad/` | The KiCad project. The board and project file are saved by KiCad 10 (board format `20260206`), which KiCad 9 cannot open; the schematic and symbol library are generated in KiCad 9's format. Do not edit the schematic by hand |
+| `roundtrip.py` | Checks that KiCad 10 saves the board and the project file byte for byte as committed, so opening the project leaves git clean ([Opening the project](#opening-the-project-in-kicad)) |
 | `tests/test_netlist.py` | Parses the netlist KiCad exports and asserts every connection in the spec |
 | `tests/test_board.py` | Asserts the board's outline, holes, header, jacks and labels, vent and keep-out, rules and net classes, that every schematic part is on it with its nets, and #388's placement rules (top side, Port blocks, 3 mm around the holes, headers by an edge) and the GND pours |
 | `tests/test_cpl.py` | Asserts the CPL columns and the narrowed BOM |
@@ -44,7 +47,8 @@ labelled parts rather than a wired drawing. Connectivity is exactly what `hat/ci
 apps/hat/check.sh
 ```
 
-It regenerates the schematic and netlist, runs the tests in `tests/` (netlist, board and CPL), runs `kicad-cli`'s electrical rules
+It regenerates the schematic and netlist, runs the tests in `tests/` (netlist, board and CPL), checks
+that KiCad saves the board and project unchanged (`roundtrip.py`), runs `kicad-cli`'s electrical rules
 check (failing on any error) and writes the BOM. Build outputs (`build/meatgeek-hat.net`,
 `build/erc.rpt`) are not committed; the schematic, symbol library and BOM are, so commit them after a
 change to `hat/circuit.py`. To run only the tests against an existing netlist:
@@ -147,21 +151,38 @@ routing; any other rule error still stops it.
 
 ## Installing the tools
 
-Python 3.10 or later (standard library only) and KiCad 9 or later, which provides `kicad-cli`.
+Python 3.10 or later (standard library only) and KiCad 10, which provides `kicad-cli` and the
+`pcbnew` module. KiCad 9 cannot open the board, and a later KiCad would rewrite it.
 `fab.sh` also needs `zip` (preinstalled on macOS and most Linux systems).
 
-- macOS: `brew install --cask kicad` (puts `kicad-cli` on the PATH). The tracer was checked with
-  KiCad 10.0.8, the version Homebrew ships; the generated files use KiCad 9's format.
-- Ubuntu: `sudo add-apt-repository ppa:kicad/kicad-9.0-releases && sudo apt install kicad`.
-- `layout.py`, `place.py` and `route.py` need KiCad's Python and its `pcbnew` module: on macOS
+- macOS: `brew install --cask kicad` (puts `kicad-cli` on the PATH). Checked with KiCad 10.0.8, the
+  version Homebrew ships and the one in CI's `kicad/kicad:10.0.8` image.
+- Ubuntu: `sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt install kicad`.
+- Docker, in the image CI uses, from the repo root:
+  `docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/w" -w /w kicad/kicad:10.0.8 bash apps/hat/check.sh`.
+- `layout.py`, `place.py`, `route.py` and `roundtrip.py` (which `check.sh` runs) need KiCad's Python and
+  its `pcbnew` module: on macOS
   `/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3`, on
-  Ubuntu the system `python3`. Nothing else here does. `route.sh` also needs Java 21 or later
-  (`brew install --cask temurin`) for Freerouting.
+  Ubuntu the system `python3`. `check.sh` and `route.sh` look in both places; `KICAD_PYTHON` overrides
+  them. `route.sh` also needs Java 21 or later (`brew install --cask temurin`) for Freerouting.
 - Elsewhere, point `KICAD_CLI` at the binary: `KICAD_CLI=/path/to/kicad-cli apps/hat/check.sh`.
 
 The ERC needs no KiCad libraries: every symbol is defined in `hat/circuit.py`. Footprints name the
 standard KiCad footprint libraries; `layout.py` reads them from the KiCad install
 (`KICAD10_FOOTPRINT_DIR` overrides the path), and the board file carries a copy of each footprint.
+
+### Opening the project in KiCad
+
+Open `apps/hat/kicad/meatgeek-hat.kicad_pro` in KiCad 10. The board and `meatgeek-hat.kicad_pro` are
+committed exactly as KiCad 10 writes them, every default included, so opening the PCB editor, saving and
+quitting leaves `git status` clean. What KiCad writes beside them, `*.kicad_prl` (window and view state),
+`kicad/.history/` (its local history), `~*.lck` (open-file locks), `fp-info-cache` and `*-backups/`, is
+in `apps/hat/.gitignore`. `roundtrip.py` proves it on every run of `check.sh`: in a copy of `kicad/` it
+loads and saves the board with `pcbnew`, has KiCad write the project file in full, and fails if either
+differs from the committed file by a byte, naming the file to commit as KiCad writes it.
+
+A KiCad that quit without closing the project (a crash, a killed process) leaves its `~*.lck` behind,
+and the next open warns that the file is open elsewhere; delete the lock if no KiCad is running.
 
 ## Circuit
 
