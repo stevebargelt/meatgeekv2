@@ -116,6 +116,28 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertFalse(already.runID.isEmpty)
     }
 
+    /// #469: an element already on screen takes no swipe.
+    func testRevealSwipesNotAtAllWhenTheElementShows() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 5, shows: { true }, swipe: { swipes += 1 }), 0)
+        XCTAssertEqual(swipes, 0)
+    }
+
+    /// #469: a leftover cook's status, below its live panel and chart, shows
+    /// after two swipes: it stops there and says how many it made.
+    func testRevealSwipesUntilTheElementShows() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 5, shows: { swipes >= 2 }, swipe: { swipes += 1 }), 2)
+        XCTAssertEqual(swipes, 2)
+    }
+
+    /// One that never shows takes `limit` swipes and no more.
+    func testRevealStopsAtTheLimit() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 3, shows: { false }, swipe: { swipes += 1 }), 3)
+        XCTAssertEqual(swipes, 3)
+    }
+
     /// A fake clock for `LivePoll`: time moves only when a look or a sleep
     /// moves it.
     final class FakeClock {

@@ -128,6 +128,23 @@ enum LivePoll {
     }
 }
 
+/// #469: the cook screen is a SwiftUI `List`, which builds a row only once it
+/// scrolls into view. A row below the live panel and a long cook's chart (the
+/// status, Stop cook, the connection log) is not in the hierarchy, so no
+/// query finds it, until the screen is swiped to it.
+enum LiveScroll {
+    /// Calls `swipe` until `shows` holds, at most `limit` times. Returns how
+    /// many swipes it made, so a caller can swipe back as far.
+    static func reveal(limit: Int, shows: () -> Bool, swipe: () -> Void) -> Int {
+        var swipes = 0
+        while !shows() && swipes < limit {
+            swipe()
+            swipes += 1
+        }
+        return swipes
+    }
+}
+
 @MainActor
 enum Live {
     /// Waits up to `bound` for `element` to exist; throws naming `what`.

@@ -1336,7 +1336,10 @@ plan ever runs it).
       `iOS acceptance smoker`; the device is listed;
    4. **start a cook** from the device's screen, named `acceptance ios <run
 id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
-      running is stopped first); its screen opens, `Status, Active`. The
+      running is stopped first, from its own screen: that screen can show its
+      live panel and a long chart above `Status`, so the proof swipes up to
+      the status and to **Stop cook**, since the list builds no row before it
+      scrolls into view, #469); its screen opens, `Status, Active`. The
       notification permission prompt can come up before that screen shows,
       and hides it from the step's checks, which no interruption monitor sees
       (XCTest calls one only before a tap). So in both of the step's waits

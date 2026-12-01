@@ -284,7 +284,8 @@ final class Proof {
         if found == "a cook left running" {
             log("Stopping a cook an earlier run left running on \(inputs.deviceID)")
             open.tap()
-            try Live.waitLabel(status, "Status, Active", "the leftover cook's status")
+            try revealStatus(of: "the leftover cook's screen")
+            try Live.waitLabel(status, "Status, Active", "the leftover cook's status", clearing: answerAlertOver)
             try stopCook()
             app.navigationBars.buttons.element(boundBy: 0).tap()
             try Live.waitFor(start, "Start cook on the device screen after stopping the leftover cook")
@@ -429,11 +430,7 @@ final class Proof {
     private func logConnection(scrollBack: Bool = false) {
         if let alert = systemAlert { logAlert(alert) } else { log("No system alert is over the app") }
         let connectionLog = app.staticTexts[ID.liveConnectionLog]
-        var swipes = 0
-        while !connectionLog.exists && swipes < 3 {
-            app.swipeUp()
-            swipes += 1
-        }
+        let swipes = LiveScroll.reveal(limit: 3, shows: { connectionLog.exists }, swipe: { app.swipeUp() })
         defer {
             if scrollBack { for _ in 0..<swipes { app.swipeDown() } }
         }
@@ -445,14 +442,26 @@ final class Proof {
         for line in connectionLog.label.split(separator: "\n") { log("  \(line)") }
     }
 
+    /// #469: on a cook screen just opened, waits for it to show its status or
+    /// its live panel, then swipes up to the status if the List has not built
+    /// it yet: a cook that has run a while (one an earlier run left) shows its
+    /// live panel and a long chart above it. Answers the notification prompt
+    /// if it comes up meanwhile (#461).
+    private func revealStatus(of what: String) throws {
+        let badge = app.staticTexts[ID.liveBadge]
+        _ = try Live.firstOf(what, bound: LiveBound.app, [
+            ("its status", { self.status.exists }),
+            ("its live panel", { badge.exists }),
+        ], clearing: answerAlertOver)
+        let status = self.status
+        let swipes = LiveScroll.reveal(limit: 5, shows: { status.exists }, swipe: { self.app.swipeUp() })
+        if swipes > 0 { log("Swiped up \(swipes) time(s) to the cook's status") }
+    }
+
     /// Stop cook, confirmed, on the open cook's screen: it shows Completed.
     func stopCook() throws {
         let stop = app.buttons[ID.cookStop]
-        var swipes = 0
-        while !stop.exists && swipes < 5 {
-            app.swipeUp()
-            swipes += 1
-        }
+        _ = LiveScroll.reveal(limit: 5, shows: { stop.exists }, swipe: { app.swipeUp() })
         try Live.waitFor(stop, "Stop cook on the cook screen")
         stop.tap()
         // iOS lists a confirmation dialog's button twice; either confirms.
@@ -489,6 +498,7 @@ final class Proof {
             }
             try Live.waitFor(open, "Open cook on the device screen, to stop the cook this run left active")
             open.tap()
+            try revealStatus(of: "the cook screen this run left active")
         }
         // A stop that landed after its step gave up shows Completed: nothing
         // is left to stop.
