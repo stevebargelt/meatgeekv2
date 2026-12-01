@@ -60,9 +60,6 @@ check. To download the files:
 
 Or from a terminal: `gh run download <run-id> --name case-print-files`.
 
-Until the owner installs the workflow, it is staged at [`workflow/case.yml`](workflow/case.yml); copy it
-to `.github/workflows/case.yml` as is.
-
 To change the pinned CadQuery or ruff: edit `requirements.in`, then run
 `uv pip compile --universal --python-version 3.13 requirements.in -o requirements.txt`.
 
@@ -143,7 +140,6 @@ is not the 0.45 mm worst case assumed.
 | `venv.sh` | Makes `.venv/` with uv; `check.sh` and `build.sh` run it first |
 | `requirements.in`, `requirements.txt` | The pinned CadQuery and ruff, and every package they pull in, locked for macOS and Linux |
 | `ruff.toml` | The lint rules `check.sh` runs |
-| `workflow/case.yml` | The CI workflow, staged for the owner to install |
 
 ## The frame
 
