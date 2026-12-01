@@ -148,9 +148,21 @@ struct CookActivityPresenterTests {
         #expect(shown.island == .init(label: "Smoker", shortLabel: "Smoker", text: "224° / 225°"))
         #expect(shown.islandTrailing == "224° / 225°")
 
-        // A difference: 25 °F is 13.9 °C, with no 32° offset.
+        // A difference: 25 °F is 13.9 °C, with no 32° offset; one decimal,
+        // as the cook screen shows it.
         state.temperatureUnit = .celsius
-        #expect(CookActivityPresenter.present(Self.attributes, state).smoker == "107° / 107° ±14°")
+        #expect(CookActivityPresenter.present(Self.attributes, state).smoker == "107° / 107° ±13.9°")
+        var cook = CookFixtures.cook("c", status: .active)
+        cook.smokerRange = 25
+        #expect(SmokerText.range(cook, unit: .celsius) == "± 13.9 °C")
+
+        // A range above 0 never reads "±0°".
+        state.smokerRange = 0.4
+        state.temperatureUnit = .fahrenheit
+        #expect(CookActivityPresenter.present(Self.attributes, state).smoker == "224° / 225° ±0.4°")
+        state.smokerRange = 0.36
+        state.temperatureUnit = .celsius
+        #expect(CookActivityPresenter.present(Self.attributes, state).smoker == "107° / 107° ±0.2°")
 
         // No range with no target; no range sent, none shown.
         var untargeted = Self.state(smoker: 224)

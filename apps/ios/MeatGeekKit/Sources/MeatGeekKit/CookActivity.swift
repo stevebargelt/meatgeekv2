@@ -222,7 +222,11 @@ public enum CookActivityPresenter {
     ) -> CookActivityPresentation {
         let unit = state.temperatureUnit
         let smoker = row(state.smokerTemp, target: state.targetTemps?.grill, unit: unit, separator: " / ")
-        let smokerWithRange = smokerRange(state).map { smoker + " ±" + degrees($0, unit: unit, difference: true) } ?? smoker
+        // The range as the cook screen shows it (SmokerText.range): a
+        // difference, to one decimal, so a small range never reads "±0°".
+        let smokerWithRange = smokerRange(state).map {
+            smoker + " ±" + CookText.number(SmokerText.difference($0, unit: unit)) + "°"
+        } ?? smoker
         let shown = probeChannels.compactMap { channel -> ShownProbe? in
             guard let value = value(channel, in: state) else { return nil }
             let target = channel.targetKey.value(in: state.targetTemps)
@@ -317,11 +321,10 @@ public enum CookActivityPresenter {
     }
 
     /// A °F value in `unit`, whole degrees with the degree sign: "224°";
-    /// "—" for no value. A `difference` (the Smoker Range) converts with no
-    /// 32° offset: 25 °F is "14°" in celsius.
-    public static func degrees(_ fahrenheit: Double?, unit: TemperatureUnit, difference: Bool = false) -> String {
+    /// "—" for no value.
+    public static func degrees(_ fahrenheit: Double?, unit: TemperatureUnit) -> String {
         guard let fahrenheit else { return "—" }
-        let value = unit == .celsius ? (fahrenheit - (difference ? 0 : 32)) * 5 / 9 : fahrenheit
+        let value = unit == .celsius ? (fahrenheit - 32) * 5 / 9 : fahrenheit
         // Half up, as the live panel rounds; never "-0°".
         let whole = Int((value + 0.5).rounded(.down))
         return "\(whole)°"

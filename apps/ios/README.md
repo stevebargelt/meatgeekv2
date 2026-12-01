@@ -668,7 +668,8 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 - **What it shows** (`CookActivityPresenter`, MeatGeekKit): the cook's name;
   the elapsed time, ticking from the cook's start; the smoker as reading
   against target and Smoker Range (`224° / 225° ±25°`; the range converts as
-  a difference, so ±25 °F is `±14°` in celsius; `224°` with no target, `—`
+  a difference to one decimal, as the cook screen shows it, so ±25 °F is
+  `±13.9°` in celsius; `224°` with no target, `—`
   with no reading);
   and each probe that has a reading next to its target (`187° → 203°`). A
   probe with no reading is left out. A probe is labelled with its Cut's name
