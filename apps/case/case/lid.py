@@ -31,6 +31,7 @@ from case.buttonwall import seat
 from case.displays import PROFILES, Display, envelope
 
 FAR = 1000.0
+TIP = 0.5  # a cone's flat tip: a point would leave the STL open there
 
 
 @dataclass(frozen=True)
@@ -146,9 +147,14 @@ def lid(board: HatBoard | None = None) -> cq.Workplane:
 
     screws = lid_screws(w, seat(board))
     # A boss round each insert: the back ones on the lugs outside the side walls, the front ones
-    # in the corners under the face, where they merge with it.
+    # in the corners under the face, where they merge with it and stop at its outer surface. Each
+    # ends in a 45 degree cone, so the lid prints top down with no boss end hanging in the air.
+    in_face = f.place(_local_box(-FAR, -FAR, -FAR, FAR, FAR, 0))
+    r = column_radius()
     for sc in screws:
-        piece = piece.fuse(_z_cylinder(sc.x, sc.y, column_radius(), zs, zs + d.LID_BOSS_HEIGHT))
+        top = zs + d.LID_BOSS_HEIGHT
+        boss = _z_cylinder(sc.x, sc.y, r, zs, top).fuse(cq.Solid.makeCone(r, TIP, r - TIP, cq.Vector(sc.x, sc.y, top)))
+        piece = piece.fuse(boss.intersect(in_face))
     for sc in screws:
         piece = piece.cut(_z_cylinder(sc.x, sc.y, d.INSERT_HOLE_DIAMETER / 2, zs - 1, zs + d.INSERT_HOLE_DEPTH))
 
@@ -163,10 +169,25 @@ def lid(board: HatBoard | None = None) -> cq.Workplane:
                                          cu + pw / 2 + c, lay.plate_v0 + ph + c, -d.FACE_SKIN)))
     ow, oh = lay.opening
     piece = piece.cut(f.place(_local_box(cu - ow / 2, cv - oh / 2, -t, cu + ow / 2, cv + oh / 2, 1)))
+    # The lower edges of the rebate and the opening lean back into the lid (see design).
+    piece = piece.cut(f.place(_edge_lean(cu - pw / 2 - c, cu + pw / 2 + c, lay.plate_v0 - c, -d.FACE_SKIN, -t - 1)))
+    piece = piece.cut(f.place(_edge_lean(cu - ow / 2, cu + ow / 2, cv - oh / 2, 0, -d.FACE_SKIN - 1)))
     for u, v in plate_screws(lay):
         piece = piece.cut(f.place(_n_cylinder(u, v, d.INSERT_HOLE_DIAMETER / 2, -d.FACE_SKIN - 1,
-                                              -d.FACE_SKIN + d.INSERT_HOLE_DEPTH)))
+                                              -d.FACE_SKIN + d.FACE_INSERT_HOLE_DEPTH)))
     return cq.Workplane().add(piece.clean())
+
+
+def edge_lean_degrees() -> float:
+    """How far a lower edge of the opening or rebate leans back from the face's normal."""
+    return max(0.0, 90.0 - d.MAX_OVERHANG_DEGREES - d.DISPLAY_TILT_DEGREES) + d.EDGE_LEAN_MARGIN_DEGREES
+
+
+def _edge_lean(u0, u1, v_edge, n_from, n_to) -> cq.Shape:
+    """The wedge under a cut's lower edge, at v_edge from n_from back to n_to, that leans the edge."""
+    k = (n_from - n_to) * math.tan(math.radians(edge_lean_degrees()))
+    return (cq.Workplane("YZ").polyline([(v_edge, n_from), (v_edge, n_to), (v_edge - k, n_to)]).close()
+            .extrude(u1 - u0).translate((u0, 0, 0)).val())
 
 
 # --- The display module and its plate ----------------------------------------------------------------
@@ -215,6 +236,12 @@ def display_module(profile: Display, board: HatBoard | None = None, clearance: f
     }
     plug, d0, d1 = profile.plug
     local["plug"] = _board_box(lay, profile, plug, nb - d1, nb - d0)
+    # The M2.5 screws' nuts and tails behind the board: a screw's head lies flush in the plate's front.
+    tail = -d.FACE_SKIN - p.DISPLAY_SCREW_LENGTH
+    r = p.M25_NUT_CORNER_RADIUS
+    for i, (x, y) in enumerate(profile.holes):
+        local[f"nut {i + 1}"] = _board_box(lay, profile, (x - r, y - r, x + r, y + r),
+                                           min(tail, nb - p.M25_NUT_THICKNESS), nb)
     return {name: lay.face.place(_grow(s, clearance)) for name, s in local.items()}
 
 

@@ -123,3 +123,7 @@ FOOT_DIAMETER = 10.0
 # M3 x 6 mm socket head (ISO 4762) from inside through the 3 mm plate into the lid's 4 mm inserts, and
 # M2.5 countersunk (ISO 10642) through the plate's posts and the display board, with a nut behind it.
 PLATE_SCREW_LENGTH = 6.0
+DISPLAY_SCREW_LENGTH = 20.0  # M2.5 countersunk, head included: its head lies flush in the plate's front
+M25_NUT_ACROSS_FLATS = 5.0  # ISO 4032
+M25_NUT_THICKNESS = 2.0
+M25_NUT_CORNER_RADIUS = M25_NUT_ACROSS_FLATS / 2 / 0.8660254037844386  # across corners / 2: a nut turns

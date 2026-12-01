@@ -21,10 +21,11 @@ from case import parts as p  # noqa: E402
 from case.backwall import jack_hole_radius  # noqa: E402
 from case.base import base, lid_screws  # noqa: E402
 from case.board import read_board  # noqa: E402
-from case.build import PARTS  # noqa: E402
+from case.build import PARTS, TURN_ABOUT_Y, on_the_bed  # noqa: E402
 from case.buttonwall import seat  # noqa: E402
 from case.displays import LCD_2004, PROFILES  # noqa: E402
 from case.lid import (  # noqa: E402
+    TIP,
     cable_exit,
     display_holes,
     display_module,
@@ -147,8 +148,26 @@ class LidTest(LidCase):
             with self.subTest(screw=i):
                 self.assertClear(self.lid, z_cylinder(sc.x, sc.y, r - EPS, zs, zs + d.INSERT_HOLE_DEPTH - EPS),
                                  "no hole for the insert")
-                self.assertSolid(self.lid, z_cylinder(sc.x, sc.y, r + 1.5, zs, zs + d.INSERT_HOLE_DEPTH + 0.5).cut(
+                self.assertSolid(self.lid, z_cylinder(sc.x, sc.y, r + d.LID_INSERT_WALL - EPS, zs,
+                                                       zs + d.INSERT_HOLE_DEPTH).cut(
                     z_cylinder(sc.x, sc.y, r + EPS, zs - 1, zs + 10)), "no boss round the insert")
+
+    def test_nothing_stands_out_of_the_display_face(self):
+        # The front lid-screw bosses merge into the face and stop at its outer surface.
+        self.assertClear(self.lid, self.face_box(-1000, -1000, EPS, 1000, 1000, 1000), "the lid stands out of the face")
+
+    def test_printed_top_down_no_face_overhangs_past_45_degrees(self):
+        printed = on_the_bed(lid(self.board), TURN_ABOUT_Y["lid"]).val()
+        bed = printed.BoundingBox().zmin
+        limit = -math.sin(math.radians(d.MAX_OVERHANG_DEGREES)) - 1e-6
+        for face in printed.Faces():
+            if face.Area() < math.pi * TIP ** 2 + 1e-3:  # a boss cone's flat tip: the nozzle bridges it
+                continue
+            n = face.normalAt()
+            if n.z < limit:
+                self.assertAlmostEqual(face.BoundingBox().zmax, bed, delta=1e-6,
+                                       msg=f"a face {math.degrees(math.acos(-n.z)):.0f} degrees from straight down, "
+                                           f"{face.Area():.1f} mm^2 at z {face.Center().z:.1f}, needs supports")
 
     def test_the_opening_and_rebate_are_sized_for_the_largest_profile(self):
         ow, oh = self.lay.opening
@@ -253,16 +272,26 @@ class PlateTest(LidCase):
         screws = plate_screws(self.lay)
         self.assertEqual(len(screws), 4)
         self.assertGreaterEqual(p.PLATE_SCREW_LENGTH - d.PLATE_THICKNESS, p.M3_INSERT_LENGTH - 1.0)
-        self.assertGreaterEqual(d.INSERT_HOLE_DEPTH, p.PLATE_SCREW_LENGTH - d.PLATE_THICKNESS)
+        self.assertGreaterEqual(d.FACE_INSERT_HOLE_DEPTH, p.PLATE_SCREW_LENGTH - d.PLATE_THICKNESS)
+        self.assertGreaterEqual(d.FACE_INSERT_HOLE_DEPTH, p.M3_INSERT_LENGTH)
+        hole_end = -d.FACE_SKIN + d.FACE_INSERT_HOLE_DEPTH
         for pr, pl in self.each():
             for u, v in screws:
                 shank = self.face_cylinder(u, v, p.M3_CLEARANCE_DIAMETER / 2 - EPS, -t - 5,
                                            -t + p.PLATE_SCREW_LENGTH)
                 self.assertClear(pl, shank, "the plate's screw hole is blocked")
                 self.assertClear(self.lid, shank, "the insert's hole is blocked")
+                insert = self.face_cylinder(u, v, d.INSERT_HOLE_DIAMETER / 2 - EPS, -d.FACE_SKIN,
+                                            -d.FACE_SKIN + p.M3_INSERT_LENGTH)
+                self.assertClear(self.lid, insert, "no hole for the insert")
                 self.assertSolid(self.lid, self.face_cylinder(u, v, d.INSERT_HOLE_DIAMETER / 2 + 1.0, -d.FACE_SKIN,
-                                                              -d.FACE_SKIN + d.INSERT_HOLE_DEPTH).cut(
+                                                              hole_end).cut(
                     self.face_cylinder(u, v, d.INSERT_HOLE_DIAMETER / 2 + EPS, -50, 50)), "no boss round the insert")
+                # The skin in front of the hole is whole, three perimeters and more, so a hot insert
+                # pressed in doesn't bulge the display face.
+                self.assertGreaterEqual(-hole_end, 3 * 0.4)
+                self.assertSolid(self.lid, self.face_cylinder(u, v, d.INSERT_HOLE_DIAMETER / 2 + 1.0, hole_end + EPS,
+                                                              -EPS), "the insert's hole thins the display face")
                 # The screw's head, inside on the plate's back, clears the display.
                 head = self.face_cylinder(u, v, p.M3_HEAD_DIAMETER / 2, -t - 3.0, -t)
                 for name, part in display_module(pr, self.board).items():

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from case import parts as p
+
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1 on the board
 
 
@@ -82,11 +84,17 @@ LCD_2004 = Display(
     cable="a straight 10 cm 4-wire female-to-female Dupont cable, GND to GND through to SCL to SCL",
 )
 
-PROFILES: dict[str, Display] = {p.name: p for p in (LCD_2004,)}
+PROFILES: dict[str, Display] = {pr.name: pr for pr in (LCD_2004,)}
 
 
 def envelope(profile: Display) -> Box:
-    """The module's whole outline seen from the front: its board and the plug past its edge."""
+    """The module's whole outline seen from the front: its board, the plug past its edge, and the nuts
+    behind its holes, which reach past the board's edge when a hole is close to it."""
     (px0, py0, px1, py1), _, _ = profile.plug
     w, h = profile.board
-    return min(0.0, px0), min(0.0, py0), max(w, px1), max(h, py1)
+    r = p.M25_NUT_CORNER_RADIUS
+    nx0 = min(x for x, _ in profile.holes) - r
+    ny0 = min(y for _, y in profile.holes) - r
+    nx1 = max(x for x, _ in profile.holes) + r
+    ny1 = max(y for _, y in profile.holes) + r
+    return min(0.0, px0, nx0), min(0.0, py0, ny0), max(w, px1, nx1), max(h, py1, ny1)

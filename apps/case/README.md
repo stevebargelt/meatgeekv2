@@ -25,7 +25,9 @@ each display profile:
 
   Four counterbored holes take M3 × 8 mm screws from underneath into the lid's heat-set inserts:
   two in columns in the front corners, and two in lugs on the outside of the side walls at the back,
-  where the boards leave no room inside. Each screw goes through 3 mm of plastic at the top of its
+  where the boards leave no room inside. The front screws stand 5.4 mm behind the front wall's inside,
+  their columns joined to it by a web, so the lid's inserts above them keep 1.2 mm of plastic from
+  its sloped face. Each screw goes through 3 mm of plastic at the top of its
   column, so it reaches 5 mm into the lid, past the 4 mm insert. Four 1 mm recesses in the bottom
   take 10 mm silicone feet. Nothing in the stack touches the base but the bosses, which hold the Pi 4
   on its keep-out pads.
@@ -53,10 +55,13 @@ will be; the tests check each piece is exactly the base within its bounds.
 - The **lid** (#538): it closes onto the base at the split, 124 × 83 × 68 mm, the base's outline
   exactly. It carries the upper halves of the five jack holes, which make full circles with the
   base's, and four bosses with M3 heat-set inserts over the base's lid screws: two in the front
-  corners, merged with the face, and two on the back lugs. Its front face leans back 40° from vertical
+  corners, merged with the face and stopping at its outer surface, and two on the back lugs. Each
+  boss ends in a 45° cone, so it prints without supports. Its front face leans back 40° from vertical
   (`DISPLAY_TILT_DEGREES` in `case/design.py`). The face is 9 mm thick: a rebate in its inside takes
   the front plate, and the 6 mm skin in front of the rebate has the display opening and four M3
-  heat-set inserts that hold the plate. The top is flat and has no openings.
+  heat-set inserts that hold the plate, with 1.5 mm of skin left whole in front of each. The lower
+  edges of the opening and the rebate lean back 10° into the lid, so printed top down they overhang
+  no more than 45°. The top is flat and has no openings.
 - A **front plate** for each display profile (`case/displays.py`): it seats in the lid's rebate from
   inside and is held by four M3 × 6 mm screws. Its window is the display's viewing area, so it shows
   the whole active area. The display hangs on four posts on its back, held by M2.5 countersunk screws

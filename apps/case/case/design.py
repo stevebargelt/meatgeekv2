@@ -41,9 +41,18 @@ FACE_SKIN = 6.0
 PLATE_THICKNESS = 3.0
 INSERT_HOLE_DIAMETER = 4.0  # an M3 x 4 mm heat-set insert's usual hole (its knurl is about 4.6)
 INSERT_HOLE_DEPTH = 5.5  # past the insert, and past the tip of the lid screw (5 mm into the lid)
+# The plate's inserts go into the skin from the rebate and leave this much of the skin whole in front
+# of their holes, so pressing a hot insert in doesn't bulge the display face: three 0.4 mm perimeters
+# and more. The hole is still past the 4 mm insert and the M3 x 6 mm screw's 3 mm past the plate.
+FACE_INSERT_FRONT = 1.5
+FACE_INSERT_HOLE_DEPTH = FACE_SKIN - FACE_INSERT_FRONT
 LID_BOSS_HEIGHT = 8.0  # the bosses round the lid screws' inserts, above the split
+# Plastic round a lid insert's hole, up its whole depth: three perimeters, the display face's included.
+# The face leans back over the front two, and the plate's rebate is just behind them.
+LID_INSERT_WALL = 1.2
 # The plate: as wide as the widest display board, and taller by this much above and below it, where
-# its four M3 screws go, each this far in from the plate's edges.
+# its four M3 screws go, each this far in from the plate's top and bottom edges, and this far plus
+# the screw head's radius in from its sides (case.lid.plate_screws).
 PLATE_SCREW_BAND = 7.0
 PLATE_SCREW_INSET = 3.5
 PLATE_REBATE_FROM_SPLIT = 10.0  # up the face from the split: clear of the front lid screws' inserts
@@ -54,6 +63,10 @@ OPENING_MARGIN = 1.0  # the lid's opening round the largest plate window, each s
 DISPLAY_POST_DIAMETER = 5.0
 CABLE_ROOM = 2.0  # past the display cable's plug, for the cable to turn down toward the HAT
 CABLE_DIAMETER = 2.0  # a 4-wire Dupont cable, taken as a round bundle for the path test
+# Printed top down, the lower edges of the lid's opening and rebate would face down at 90 - tilt
+# degrees from vertical; each leans back into the lid this much further, so it stays within
+# MAX_OVERHANG_DEGREES with a margin.
+EDGE_LEAN_MARGIN_DEGREES = 5.0
 # The lid screws' columns: a counterbore from below for the head, and this much plastic left on top
 # for the screw to pull on. An M3 x 8 mm screw then reaches 5 mm into the lid: past its 4 mm insert.
 LID_SCREW_WEB = 3.0
