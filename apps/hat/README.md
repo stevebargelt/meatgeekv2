@@ -108,13 +108,17 @@ KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it
     them.
 - Freerouting routes every net. `route.py` then adds GND stitching vias (a row along each edge and a
   grid across the board every 6 mm, no two closer than 5 mm, wherever one clears other copper, the
-  assembled parts and the rule areas), pours GND over the whole board on both `F.Cu` and `B.Cu` (thermal reliefs on through-hole pads, so
-  a normal iron solders them; surface-mount pads joined solid). J1's and J9's GND pins are the exception
-  and join the pour solid: between their rows of pins and tracks the pour breaks into slivers, and a
-  relief's spokes reach only those, which the DRC rejects as starved. The owner accepted this (#457);
-  J1 and J9 need a hotter iron on their GND pins, and joins any copper still left
-  apart (a connection Freerouting left, or GND cut off between J1's pins) with tracks it finds on a
-  0.1 mm grid, then tries what is left again with 0.127 mm tracks on a 0.05 mm grid. The design rule check reports 0 errors and 0 unconnected items.
+  assembled parts and the rule areas), pours GND over the whole board on both `F.Cu` and `B.Cu`, and joins
+  any copper still left apart (a connection Freerouting left, or GND cut off between J1's pins) with
+  tracks it finds on a 0.1 mm grid, then tries what is left again with 0.127 mm tracks on a 0.05 mm grid.
+  A piece still walled in (`SMOKER_ADC` at U1 pin 1, between C2 and the other ADC tracks) gets a last
+  try: `route.py` lifts every other net's unlocked track within 2.5 mm of it, joins it, then joins
+  those nets again the same way. The design rule check reports 0 errors and 0 unconnected items.
+- The GND pours join through-hole pads by thermal reliefs, so a normal iron solders them, and
+  surface-mount pads solid. J1's and J9's GND pins are the exception and join the pour solid: between
+  their rows of pins and tracks the pour breaks into slivers, and a relief's spokes reach only those,
+  which the DRC rejects as starved. The owner accepted this (#457); J1 and J9 need a hotter iron on
+  their GND pins.
 
 ### Route it
 

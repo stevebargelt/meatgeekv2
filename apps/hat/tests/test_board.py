@@ -490,7 +490,19 @@ class PlacementTest(unittest.TestCase):
 
     def test_gnd_pours_relieve_the_through_hole_pads(self):
         # #457: a normal iron solders the jacks, SW1, J7, J8 and JP1 to GND. J1's and J9's GND pins
-        # join solid (route.py's SOLID_GND): between their pins the pour breaks into islands.
+        # join solid (route.py's SOLID_GND): between their pins the pour breaks into islands. Only
+        # theirs: every other through-hole GND pad takes the pours' relief.
+        solid, j1_j9_gnd = set(), set()
+        for ref, fp in self.board.footprints.items():
+            for pad in children(fp, "pad"):
+                if value(pad, "net") != "GND" or pad[2] != "thru_hole":
+                    continue
+                if ref in ("J1", "J9"):
+                    j1_j9_gnd.add((ref, pad[1]))
+                if value(pad, "zone_connect") == "2":  # 2: solid
+                    solid.add((ref, pad[1]))
+        self.assertTrue(j1_j9_gnd, "no GND pads on J1 or J9")
+        self.assertEqual(solid, j1_j9_gnd, "the through-hole GND pads that join solid")
         for z in children(self.board.tree, "zone"):
             if value(z, "net_name") == "GND" or value(z, "net") == "GND":
                 with self.subTest(zone=value(z, "name")):

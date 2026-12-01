@@ -348,6 +348,46 @@ def join_groups(board, net, width, refill):
             pcbnew.ZONE_FILLER(board).Fill(board.Zones())
 
 
+RIP_UP_REACH = 2.5  # mm round a stranded piece: other nets' tracks this close are re-laid round it
+
+
+def rip_up_and_join(board, net):
+    """The last try for a piece of net the fine pass could not reach, as SMOKER_ADC at U1 pin 1 was,
+    walled in by FOOD1_ADC's track from pin 2 and C2's pads (#457): removes every unlocked track of
+    another net within RIP_UP_REACH of the piece, joins net, then joins those nets again. Returns
+    how many pieces are left apart, of net and of the nets it moved."""
+    groups = copper_groups(board, net)
+    if len(groups) <= 1:
+        return 0
+    anchors = [a for g in groups[1:] for a in _anchors(g)]
+    ripped = {}
+    for t in list(board.GetTracks()):
+        if t.GetNetname() in (net, "GND") or t.IsLocked() or t.GetClass() == "PCB_VIA":
+            continue
+        s, e = _at(t.GetStart()), _at(t.GetEnd())
+        if any(_segment_distance((x, y), s, e) < RIP_UP_REACH for x, y, _ in anchors):
+            ripped.setdefault(t.GetNetname(), []).append(t)
+    for t in (t for ts in ripped.values() for t in ts):
+        board.Remove(t)
+    print(f"{net}: re-laying {', '.join(sorted(ripped)) or 'nothing'} round it")
+    left = 0
+    for n in [net] + sorted(ripped):
+        _, n_left = join_groups(board, n, JOIN_WIDTH, refill=False)
+        if n_left:
+            _, n_left = _fine(lambda: join_groups(board, n, FINE_WIDTH, refill=False))
+        left += n_left
+    return left
+
+
+def _fine(join):
+    global GRID
+    GRID, coarse = FINE_GRID, GRID
+    try:
+        return join()
+    finally:
+        GRID = coarse
+
+
 def _lay_path(board, net, width, group, main, path):
     """Tracks (and vias where the layer changes) along a cell path, from the anchor it starts at to
     the anchor it ends at."""
@@ -426,9 +466,9 @@ def main():
         if left:
             # a second try for what is left: JLCPCB's narrowest track on a finer grid fits between
             # pins and tracks the first pass could not pass (#457)
-            GRID, coarse = FINE_GRID, GRID
-            _, left = join_groups(board, net, FINE_WIDTH, refill=(net == "GND"))
-            GRID = coarse
+            _, left = _fine(lambda: join_groups(board, net, FINE_WIDTH, refill=(net == "GND")))
+        if left and net != "GND":
+            left = rip_up_and_join(board, net)
         if left:
             print(f"{net}: {left} piece(s) left unjoined")
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
