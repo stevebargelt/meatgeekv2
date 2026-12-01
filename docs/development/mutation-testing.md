@@ -105,7 +105,7 @@ comment that suppresses one line's mutant. An equivalent Go mutant is recorded h
 package: file and line, the mutator (as `gremlins unleash` prints it), and a one-line reason. A finding on a line
 listed here with the same mutator is already handled, and the review checks it against this table instead of asking
 for a test. When the line moves, update its number in the same pull request. Steps 1 and 2 above still come first:
-a mutant goes in a table only when no input can tell it apart.
+a mutant goes in a table only when no input can tell it apart, or when it is marked *not observable* (below).
 
 To see one package's mutants, from the module root (`GOTOOLCHAIN=local`, an installed Go at least as new as `go.mod`):
 
@@ -114,12 +114,13 @@ gremlins unleash --exclude-files '_test\.go$' ./internal/queue
 ```
 
 Some survivors below are not equivalent but cannot be seen by a test that keeps off real time and the real disk's
-durability (an `fsync`, a file left open, the background flush's ticker). They are marked *not observable*, with what
-would observe them.
+durability (the background flush's ticker), or need a failure a test cannot cause. They are marked
+*not observable*, with what would observe them. "Hard to test" is not *not observable*: a test in the package can
+reach the queue's own fields, so it can close the segment file under the queue to fail a flush or an `fsync`.
 
 ### `apps/data-pusher/internal/queue` (#515)
 
-| File:line | Mutator | Why it is equivalent |
+| File:line | Mutator | Why it survives |
 |---|---|---|
 | `queue.go:62` | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | *Not observable*: the interval only changes when the background flush ticks, which needs real time. |
 | `queue.go:171` | `CONDITIONALS_BOUNDARY` | Truncating a segment to the size it already has changes nothing. |
@@ -133,10 +134,7 @@ would observe them.
 | `queue.go:380` | `CONDITIONALS_BOUNDARY` | At equality `firstUnacked` is set to the value it already has. |
 | `queue.go:383` | `CONDITIONALS_BOUNDARY` | At equality the difference added to `dropped` is 0. |
 | `queue.go:391` | `CONDITIONALS_BOUNDARY` | At equality the head is set to the value it already has. |
-| `queue.go:437` | `CONDITIONALS_NEGATION` | *Not observable*: `Close` would leave the segment file open; only counting the process's file descriptors would see it. |
-| `queue.go:438` | `CONDITIONALS_NEGATION` (both) | Differs only when closing the segment file fails, which a test cannot cause on a file it just wrote. |
-| `queue.go:457` | `CONDITIONALS_NEGATION` | *Not observable*: skips the `fsync`; the bytes are in the file either way until power is lost. |
-| `queue.go:470` | `CONDITIONALS_NEGATION` | Both paths return nil when the flush succeeds. |
+| `queue.go:438` | `CONDITIONALS_NEGATION` (`cerr != nil`) | *Not observable*: differs only when the file's close fails after its `fsync` succeeded, which a test cannot cause. |
 | `queue.go:499` | `CONDITIONALS_BOUNDARY` | The interval is never 0 or less after the defaults, so neither comparison is true. |
 | `queue.go:499` | `CONDITIONALS_NEGATION` | *Not observable*: the background flush stops at once, which only a ticking clock shows. |
 | `queue.go:510` | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | *Not observable*: runs only when the background flush ticks. |
@@ -151,11 +149,9 @@ flush's `queue.go:511` and `513` as not covered: no test reaches them without re
 
 ### `apps/device-controller/internal/rtd`
 
-| File:line | Mutator | Why it is equivalent |
-|---|---|---|
-| `divider.go:67` | `CONDITIONALS_BOUNDARY` | `c <= 0 \|\| c >= FullScale`: a count of 0 or 1023 already gives no reading, through the zero or out-of-range resistance it gives. |
-| `divider.go:85` | `CONDITIONALS_BOUNDARY` | `port >= Ports`: callers only pass ports 0 to 4. |
-| `rtd.go:67`, `rtd.go:73` | `CONDITIONALS_BOUNDARY` | A resistance or temperature exactly on its limit does not occur from a 10-bit count. |
+None. The boundary mutants on `divider.go:67`, `divider.go:85`, `rtd.go:67` and `rtd.go:73` looked equivalent
+because no 10-bit count reaches them, but each changes what the function returns for an input it accepts (a rail
+count, port 5, a sample or temperature exactly on a limit). `limits_test.go` kills them.
 
 ## What is held for the owner
 

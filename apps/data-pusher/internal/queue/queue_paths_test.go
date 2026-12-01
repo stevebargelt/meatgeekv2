@@ -3,6 +3,7 @@ package queue
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -454,5 +455,54 @@ func TestQueueCloseReturnsMetaWriteError(t *testing.T) {
 
 	if err := q.Close(); err == nil {
 		t.Fatal("Close returned nil, want the meta write error")
+	}
+}
+
+// Closing the segment file under the queue makes the next buffer flush fail.
+// Peek must report that failure, not read past the bytes left in the buffer.
+func TestQueuePeekLogsBufferFlushError(t *testing.T) {
+	dir := t.TempDir()
+	logger, hook := recordingLogger()
+	q := openQueue(t, dir, Options{Logger: logger})
+	defer q.Close()
+
+	enqueue(t, q, 1) // buffered: default FlushEveryN is above 1
+	if err := q.writeFile.Close(); err != nil {
+		t.Fatalf("close segment file: %v", err)
+	}
+
+	if _, _, ok := q.Peek(); ok {
+		t.Fatal("Peek ok, want not ok after a failed buffer flush")
+	}
+	hook.mu.Lock()
+	defer hook.mu.Unlock()
+	if len(hook.entries) != 1 || hook.entries[0].Message != "queue: peek buffer flush failed" {
+		t.Fatalf("logged %+v, want one peek buffer flush error", hook.entries)
+	}
+}
+
+// When the fsync and the file close both fail, Close returns the first error.
+func TestQueueCloseReturnsFirstError(t *testing.T) {
+	dir := t.TempDir()
+	q := openQueue(t, dir, Options{})
+	if err := q.writeFile.Close(); err != nil { // fails the fsync, then the close
+		t.Fatalf("close segment file: %v", err)
+	}
+
+	err := q.Close()
+	var pe *os.PathError
+	if !errors.As(err, &pe) || pe.Op != "sync" {
+		t.Fatalf("Close error = %v, want the sync error", err)
+	}
+}
+
+func TestQueueCloseClosesTheSegmentFile(t *testing.T) {
+	dir := t.TempDir()
+	q := openQueue(t, dir, Options{})
+	f := q.writeFile
+	closeQueue(t, q)
+
+	if _, err := f.Write(rec(1)); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("write after Close: %v, want %v", err, os.ErrClosed)
 	}
 }
