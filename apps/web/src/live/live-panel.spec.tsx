@@ -6,6 +6,7 @@ import {
   OFFSET,
   apiPath,
   createFakeHubs,
+  deferred,
   installFetch,
   jsonResponse,
   makeCook,
@@ -444,6 +445,109 @@ describe('live cook panel', () => {
     expect(onReading.mock.calls).toEqual([[first], [second]]);
     // The backfill (GET /temperatures/current) is not a pushed message.
     expect(channel('smoker')).toBe('227 °F');
+  });
+
+  it("a backfill that answers after the panel moved to another cook's device is not shown", async () => {
+    const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
+    const late = deferred<Response>();
+    // GET /temperatures/current/{deviceId} (BRISKET_BOX's answers late, OFFSET
+    // has no reading yet), GET /devices/{deviceId} and POST /negotiate.
+    const api = installFetch(req => {
+      const path = apiPath(req);
+      if (path === `/temperatures/current/${BRISKET_BOX.id}`) return late.promise;
+      if (path === `/temperatures/current/${OFFSET.id}`) {
+        return jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
+      }
+      if (path === `/devices/${BRISKET_BOX.id}`) return jsonResponse(200, device());
+      if (path === `/devices/${OFFSET.id}`) return jsonResponse(200, OFFSET);
+      if (req.method === 'POST' && path === '/negotiate') {
+        return jsonResponse(200, {
+          url: 'https://mg.service.signalr.net/client/',
+          accessToken: 't',
+        });
+      }
+      return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
+    });
+    const backfillsOf = (id: string) =>
+      api.requests.filter(r => apiPath(r) === `/temperatures/current/${id}`).length;
+    const hubs = createFakeHubs();
+    const { client, gets } = trackGets(createTestClient());
+    const panelFor = (cook: Cook) => (
+      <ApiProvider client={client}>
+        <HubFactoryProvider createHub={hubs.createHub}>
+          <LivePanel cook={cook} onCookStopped={jest.fn()} />
+        </HubFactoryProvider>
+      </ApiProvider>
+    );
+    const view = render(panelFor(COOK));
+    await waitFor(() => expect(backfillsOf(BRISKET_BOX.id)).toBe(1));
+
+    view.rerender(panelFor(OTHER));
+    expect(hubs.hubs[0].stop).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(backfillsOf(OFFSET.id)).toBe(1));
+    await waitFor(() => expect(state()).toBe('waiting'));
+
+    late.resolve(
+      jsonResponse(200, { deviceId: BRISKET_BOX.id, timestamp: nowIso(), smokerTemp: 999 })
+    );
+    let answer: unknown;
+    await act(async () => {
+      answer = await gets(BACKFILL)[0];
+    });
+    expect(answer).toMatchObject({ data: { smokerTemp: 999 } });
+    expect(channel('smoker')).toBe('—');
+    expect(state()).toBe('waiting');
+  });
+
+  it('after unmount, messages from the fake hub reach neither the panel nor its callbacks', async () => {
+    fakeTimers();
+    const api = fakeServer({ cook: COOK, device: device() });
+    const hubs = createFakeHubs();
+    const onReading = jest.fn();
+    const onCookStopped = jest.fn();
+    const { client, gets } = trackGets(createTestClient());
+    const view = render(
+      <ApiProvider client={client}>
+        <HubFactoryProvider createHub={hubs.createHub}>
+          <LivePanel cook={COOK} onCookStopped={onCookStopped} onReading={onReading} />
+        </HubFactoryProvider>
+      </ApiProvider>
+    );
+    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(api.backfills()).toBe(1));
+    const hub = hubs.latest();
+
+    view.unmount();
+    expect(hub.stop).toHaveBeenCalledTimes(1);
+    act(() => {
+      hub.reconnecting();
+      hub.emit('temperature', makeTemperature({ timestamp: nowIso(), smokerTemp: 230 }));
+      hub.emit('cook_stopped', {
+        type: 'cook_stopped',
+        timestamp: nowIso(),
+        messageId: '6c0f8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11',
+        deviceId: BRISKET_BOX.id,
+        userId: COOK.userId,
+        correlation: { id: 'req-1' },
+        payload: COMPLETED,
+      });
+      hub.reconnected();
+      hub.close();
+    });
+
+    expect(onReading).not.toHaveBeenCalled();
+    expect(onCookStopped).not.toHaveBeenCalled();
+    expect(hub.stop).toHaveBeenCalledTimes(1);
+    // reconnected would send a backfill GET at once, and close would set a
+    // timer to negotiate again: neither happened, even after a minute.
+    expect(gets(BACKFILL)).toHaveLength(1);
+    expect(jest.getTimerCount()).toBe(0);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    expect(api.backfills()).toBe(1);
+    expect(api.negotiations()).toBe(1);
+    expect(hubs.hubs).toHaveLength(1);
   });
 
   it('unmount stops the connection and leaves no timers running', async () => {
