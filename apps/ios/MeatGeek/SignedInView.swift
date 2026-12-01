@@ -109,6 +109,7 @@ struct SignedInView: View {
 struct AccountMenu: View {
     let profile: ProfileModel
     let session: SessionModel
+    @State private var editingRange: DefaultSmokerRangeModel?
 
     var body: some View {
         Menu {
@@ -128,6 +129,12 @@ struct AccountMenu: View {
             } header: {
                 Text("Signed in as")
             }
+            if profile.user != nil {
+                Button("Default smoker range: ± \(CookText.temperature(profile.defaultSmokerRange))", systemImage: "flame") {
+                    editingRange = profile.editDefaultSmokerRange()
+                }
+                .accessibilityIdentifier(AccessibilityID.accountSmokerRange)
+            }
             Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                 Task { await session.signOut() }
             }
@@ -136,6 +143,56 @@ struct AccountMenu: View {
             Label("Account", systemImage: "person.crop.circle")
         }
         .accessibilityIdentifier(AccessibilityID.accountMenu)
+        .sheet(item: $editingRange) { edit in
+            DefaultSmokerRangeView(model: edit)
+        }
+    }
+}
+
+/// The Owner's default Smoker Range (#371): what each cook started from now
+/// on gets. A sheet; Save closes it once the profile shows the saved value.
+struct DefaultSmokerRangeView: View {
+    @State var model: DefaultSmokerRangeModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Smoker range", text: $model.smokerRange)
+                        .keyboardType(.decimalPad)
+                        .accessibilityIdentifier(AccessibilityID.defaultSmokerRangeField)
+                    FieldError(message: model.rangeError)
+                } header: {
+                    Text("Default smoker range (± °F)")
+                } footer: {
+                    Text("Each new cook starts with this range around its smoker target. A running cook keeps its own.")
+                }
+                if let problem = model.problem {
+                    Section {
+                        ProblemText(problem: problem)
+                            .accessibilityIdentifier(AccessibilityID.defaultSmokerRangeProblem)
+                    }
+                }
+            }
+            .navigationTitle("Smoker range")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(model.saving ? "Saving…" : "Save") {
+                        Task {
+                            if await model.save() != nil { dismiss() }
+                        }
+                    }
+                    .disabled(model.saving)
+                    .accessibilityIdentifier(AccessibilityID.defaultSmokerRangeSave)
+                }
+            }
+            .interactiveDismissDisabled(model.saving)
+        }
     }
 }
 

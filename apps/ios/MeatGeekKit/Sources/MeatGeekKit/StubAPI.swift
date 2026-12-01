@@ -227,7 +227,6 @@ extension StubAPI {
 
     private static func uiTestParts(now: @escaping @Sendable () -> Date) -> (api: StubAPI, cooks: StubCooks) {
         var api = StubAPI()
-        api.getUserProfileHandler = { _ in .ok(.init(body: .json(try user(name: uiTestUserName)))) }
         let devices = StubDevices(now: now)
         api.getDevicesHandler = { _ in await devices.list() }
         api.claimDeviceHandler = { input in await devices.claim(input) }
@@ -240,7 +239,16 @@ extension StubAPI {
         api.stopCookHandler = { input in await cooks.stop(input) }
         api.updateCookTargetsHandler = { input in await cooks.updateTargets(input) }
         api.acknowledgeMilestoneHandler = { input in await cooks.acknowledge(input) }
+        api.updateSmokerTargetHandler = { input in await cooks.updateSmokerTarget(input) }
+        api.updateSmokerRangeHandler = { input in await cooks.updateSmokerRange(input) }
         api.getCookChartHandler = { input in await cooks.chart(input) }
+        // The fixed user decodes from a literal, so it never fails.
+        // swiftlint:disable:next force_try
+        let profile = StubProfile(user: try! user(name: uiTestUserName)) { range in
+            await cooks.setOwnerDefaultSmokerRange(range)
+        }
+        api.getUserProfileHandler = { _ in await profile.get() }
+        api.putUserProfileHandler = { input in await profile.put(input) }
         let pushTokens = StubPushTokens(now: now)
         api.listPushTokensHandler = { _ in await pushTokens.list() }
         api.registerPushTokenHandler = { input in await pushTokens.register(input) }
