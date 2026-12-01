@@ -298,3 +298,5 @@ components:
       $ref: './components/schemas/live-activity.yaml#/CookActivityContentState'
     CookActivityTargetsReached:
       $ref: './components/schemas/live-activity.yaml#/CookActivityTargetsReached'
+    CookActivityCutNames:
+      $ref: './components/schemas/live-activity.yaml#/CookActivityCutNames'

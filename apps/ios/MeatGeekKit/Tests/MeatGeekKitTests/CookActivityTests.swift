@@ -151,7 +151,7 @@ struct CookActivityPresenterTests {
         #expect(CookActivityPresenter.degrees(31.5, unit: .celsius) == "0°")
     }
 
-    @Test("a cook's attributes and content hold its id, name, start, Smoker Target, next pending Milestone per port, reading and unit")
+    @Test("a cook's attributes and content hold its id, name, start, Smoker Target, next pending Milestone and Cut name per port, reading and unit")
     func fromCook() throws {
         var cook = CookFixtures.cook("cook-1", status: .active, name: "Brisket", started: fixedNow)
         cook.smokerTarget = 225
@@ -161,7 +161,8 @@ struct CookActivityPresenterTests {
 
         let empty = CookActivityPresenter.content(for: cook, reading: nil, unit: .celsius, now: fixedNow)
         #expect(empty == .init(
-            targetTemps: .init(grill: 225, probe2: 165), temperatureUnit: .celsius, updatedAt: "2026-11-22T18:00:00.000Z"
+            targetTemps: .init(grill: 225, probe2: 165), temperatureUnit: .celsius,
+            cutNames: .init(probe2: "Brisket"), updatedAt: "2026-11-22T18:00:00.000Z"
         ))
 
         let reading = LiveReading(LiveFixtures.temperature(at: 5, smoker: 224, food1: 150, food2: 180))
@@ -280,6 +281,20 @@ struct CookActivityStatesTests {
             locale: Self.enUS, timeZone: TimeZone(identifier: "Asia/Tokyo")!
         )
         #expect(tokyo.probes.first?.text == "204° · 203° ✓ 3:42\u{202F}AM")
+    }
+
+    @Test("#380: a probe is labelled with its Cut's name, \"Food N\" with none or a blank one; the compact island keeps \"F1\"")
+    func cutNames() {
+        var state = Self.state(food1: 187, food2: 150, food3: 120, targets: .init(probe1: 203))
+        state.cutNames = .init(probe1: "Brisket point", probe2: "  ", probe3: "Brisket point")
+        let shown = Self.present(state)
+        #expect(shown.probes == [
+            .init(label: "Brisket point", text: "187° → 203°", id: "Food 1"),
+            .init(label: "Food 2", text: "150°"),
+            .init(label: "Brisket point", text: "120°", id: "Food 3"),
+        ])
+        #expect(Set(shown.probes.map(\.id)).count == 3)
+        #expect(shown.island == .init(label: "Brisket point", shortLabel: "F1", text: "187° → 203°"))
     }
 
     @Test("a probe that re-armed (no longer reached) loses the mark; a reached probe with no target shows none")
@@ -567,7 +582,7 @@ struct CookActivityTrackerTests {
         hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 224, food1: 187))
         var shown = CookActivityPresenter.present(try #require(h.port.attributes["activity-1"]), try #require(h.port.states["activity-1"]))
         #expect(shown.smoker == "224° / 225°")
-        #expect(shown.probes == [.init(label: "Food 1", text: "187° → 203°")])
+        #expect(shown.probes == [.init(label: "Brisket", text: "187° → 203°", id: "Food 1")])
 
         hub.emit(LiveFixtures.temperature(device: DeviceFixtures.kettle.id, at: 10, smoker: 300, food1: 100))
         hub.emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 1, smoker: 200, food1: 100))
@@ -589,7 +604,7 @@ struct CookActivityTrackerTests {
         try #require(h.hubs.latest).emit(LiveFixtures.temperature(device: DeviceFixtures.box.id, at: 5, smoker: 212, food1: 167))
         let shown = CookActivityPresenter.present(try #require(h.port.attributes["activity-1"]), try #require(h.port.states["activity-1"]))
         #expect(shown.smoker == "100° / 107°")
-        #expect(shown.probes == [.init(label: "Food 1", text: "75° → 95°")])
+        #expect(shown.probes == [.init(label: "Brisket", text: "75° → 95°", id: "Food 1")])
     }
 
     @Test("stopping the cook ends its activity with the last reading, and the connection closes")

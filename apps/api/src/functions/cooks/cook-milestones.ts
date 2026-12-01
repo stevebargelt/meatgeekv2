@@ -158,6 +158,16 @@ function cutOn(cuts: readonly Cut[], port: FoodPort): Cut | undefined {
   return cuts.find(cut => cut.foodPort === port);
 }
 
+/** Per Food Port, the name of its Cut (#380): the lock screen's label in place of "Food N". */
+export function cutNamesOf(cuts: readonly Cut[]): Partial<Record<Probe, string>> {
+  const names: Partial<Record<Probe, string>> = {};
+  for (const port of FOOD_PORTS) {
+    const name = cutOn(cuts, port)?.name;
+    if (name !== undefined) names[probeOf(port)] = name;
+  }
+  return names;
+}
+
 /** Per Food Port, the `reachedAt` of its Cut's reached, unacknowledged Milestone (the newest). */
 export function probesReachedOf(cuts: readonly Cut[]): TargetsReached {
   const reached: TargetsReached = {};

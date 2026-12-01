@@ -4216,6 +4216,8 @@ components:
             first reading.
         targetsReached:
           $ref: '#/components/schemas/CookActivityTargetsReached'
+        cutNames:
+          $ref: '#/components/schemas/CookActivityCutNames'
         updatedAt:
           type: string
           description: |
@@ -4259,3 +4261,25 @@ components:
         probe4:
           type: string
           description: When Food 4 reached its target.
+    CookActivityCutNames:
+      type: object
+      description: |
+        The name of the Cut on each Food Port (#380). The activity labels a
+        probe with it, and "Food N" when its Food Port has none here or a
+        blank one. The compact Dynamic Island keeps "F1". Absent with no Cuts.
+        A cook running when this shipped carries none in its last stored
+        content until its next update.
+      additionalProperties: false
+      properties:
+        probe1:
+          type: string
+          description: The name of the Cut on Food Port 1.
+        probe2:
+          type: string
+          description: The name of the Cut on Food Port 2.
+        probe3:
+          type: string
+          description: The name of the Cut on Food Port 3.
+        probe4:
+          type: string
+          description: The name of the Cut on Food Port 4.

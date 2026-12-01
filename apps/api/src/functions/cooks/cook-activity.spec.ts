@@ -61,6 +61,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
       smokerTemp: 224,
       food1Temp: 150,
       targetTemps: { probe1: 203 },
+      cutNames: { probe1: 'Food 1' },
       temperatureUnit: 'fahrenheit',
       readingTime: at(1),
       updatedAt: at(1),
