@@ -1,11 +1,7 @@
 # MeatGeek V2 Infrastructure Outputs
 #
-# SECURITY (MG-24 S1): NO runtime credentials, connection strings, primary
-# keys, or access keys are exported here. Every consumer accesses services
-# identity-based (managed identity + RBAC) via the NON-SECRET endpoints below,
-# so nothing sensitive is written to Terraform state via an output. The former
-# *_connection_string / *_key / environment_config / device_configuration
-# secret outputs were removed.
+# No credential, connection string or key is exported: every consumer reaches
+# services by identity through the non-secret endpoints and names below.
 
 output "resource_group_name" {
   description = "Name of the main resource group"
@@ -39,15 +35,9 @@ output "cosmos_db_endpoint" {
   value       = module.cosmos_db.endpoint
 }
 
-# Non-secret names the MG-53 post-create assertion resolves at apply time. The
-# live collector (scripts/collect-live-shared-throughput.sh, invoked by the apply
-# job) reads the destination back with `az cosmosdb sql ...` and needs the account
-# and the DESTINATION database name — resolved from DESIRED state via
-# `terraform output`, never a literal, the same way MG-58's host-storage gate
-# resolves function_app_name / storage_account_name. These are NAMES, not
-# credentials or endpoints, and are distinct from the destination DATA-PLANE
-# outputs in modules/cosmos-db/outputs.tf that MG-53 leaves intentionally unwired
-# for consumers — a verification gate reading a name is not a consumer.
+# Names (not credentials) the post-apply gates resolve from desired state with
+# `terraform output`, never a literal: the shared-throughput collector reads the
+# account and database back with `az cosmosdb sql ...`.
 output "cosmos_account_name" {
   description = "Name of the V2-owned CosmosDB account (non-secret; used by the MG-53 post-create assertion to address the live account)"
   value       = module.cosmos_db.cosmos_account_name
@@ -127,9 +117,8 @@ output "development_urls" {
   }
 }
 
-# Standing simulated device id (HAR-39). Non-secret: an id, not a key. Empty when
-# var.simulated_device_id is unset. The acceptance job reads it together with
-# iot_hub_name to create the device and fetch its key at run time.
+# The standing simulated Device's id (an id, not a key); empty when unset. The
+# acceptance job reads it with iot_hub_name to create the Device and fetch its key.
 output "simulated_device_id" {
   description = "IoT Hub device id of the standing simulated device (empty when unset)"
   value       = var.simulated_device_id

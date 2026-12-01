@@ -1,14 +1,8 @@
-# Plan-level regression test for the two Flex/real-Azure monitoring defects found
-# on the live MG-24 apply (MG-24 monitoring fixes):
-#
-#   1. SignalR diagnostic setting must use the `allLogs` category GROUP — the
-#      Free_F1 SignalR tier exposes NO individual ConnectivityLogs/MessagingLogs/
-#      HttpRequestLogs categories, so the former three enabled_log{category=...}
-#      blocks were rejected by Azure.
-#   2. The function-failure alert must target the App Insights resource with
-#      metric_namespace=microsoft.insights/components + metric_name=requests/failed.
-#      The Flex Function App has NO platform failure metric (FunctionExecutionCount
-#      does not exist) and NO Status dimension, so the alert is repointed to AI.
+# Monitoring module signals on the rendered plan:
+#   1. The SignalR diagnostic setting uses the `allLogs` category group: Free_F1
+#      exposes no individual log categories.
+#   2. The function-failure alert targets App Insights (requests/failed): a Flex
+#      Function App has no platform failure metric.
 #
 # Runs the module as the config-under-test with MOCKED providers — NO live Azure,
 # NO credentials, NO apply.
@@ -64,26 +58,12 @@ run "signalr_diag_uses_alllogs_category_group" {
   }
 }
 
-# MG-24 second-plan no-op — the two consumption budgets declare an EXPLICIT
-# anchor-derived end_date (start + 10 years). Azure defaults an omitted end_date
-# to that horizon and reports it back, so a config that omits it forces a
-# delete+create (REPLACE) on every plan; declaring it makes config == Azure so the
-# budget plans as a no-op (verified: start "…-07-01T00:00:00Z" / end
-# "…+10-07-01T00:00:00Z"). The date VALUE cannot be asserted here: a mock_provider
-# reads a mocked azurerm_consumption_budget_resource_group's time_period back as
-# unknown-until-apply, and `command = apply` fails on the metric-alert action-id
-# validation with mock ids. The explicit-end_date + no-timestamp() regression is
-# asserted statically in libs/api-interfaces .../infra-security-posture.spec.ts
-# ("both consumption budgets set an EXPLICIT end_date"), which reads the sources.
+# The budgets' explicit end_date (start + 10 years) is not asserted here: a mock
+# reads the budget's time_period as unknown, and `command = apply` fails on mock
+# action ids. infra-security-posture.spec.ts asserts it on the sources.
 
-# MG-24 second-plan no-op — the Cosmos DB diagnostic setting must declare the
-# CONCRETE metric categories (Requests + SLI) rather than "AllMetrics". Azure
-# expands AllMetrics for a Cosmos account into those two concrete categories and
-# reports them back in state, so a config of ["AllMetrics"] never matches
-# ["Requests","SLI"] and updates in-place on every plan. Declaring the concrete
-# categories makes config == Azure so the diag setting plans as a no-op. The
-# enabled_log blocks (DataPlaneRequests, QueryRuntimeStatistics) round-trip
-# cleanly and are unchanged.
+# The Cosmos diagnostic setting declares Requests and SLI, not AllMetrics: Azure
+# expands AllMetrics into those two and reports them back, so AllMetrics drifts.
 run "cosmos_diag_uses_concrete_metric_categories_not_allmetrics" {
   command = plan
 
@@ -203,16 +183,10 @@ run "cosmos_429_alert_fires_only_on_sustained_throttling" {
   }
 }
 
-# MG-23 F5 — the three out-of-band-persistence Activity Log alerts.
-#
-# These are the compensating DETECTIVE control for what the MG-23 final drift plan
-# structurally cannot see. The drift plan proves convergence of Terraform-MANAGED
-# CONTROL-PLANE resources only; a role assignment, a user-assigned identity, or a
-# Cosmos data-plane sqlRoleAssignment created out of band is invisible to it. Each
-# assertion below pins the three properties that make the alert actually work:
-# it watches the right operation, it is scoped to the workload RESOURCE GROUP (not
-# the subscription — that scope is outside the CI apply identity's boundary), and
-# it is wired to the action group so it reaches a human.
+# The three activity-log alerts for changes the drift plan cannot see (role
+# assignments, user-assigned identities, Cosmos data-plane role assignments): each
+# watches the right operation, is scoped to the resource group, and reaches the
+# action group.
 run "out_of_band_persistence_activity_log_alerts" {
   command = plan
 
@@ -264,11 +238,8 @@ run "out_of_band_persistence_activity_log_alerts" {
     error_message = "cosmos_sql_role_assignment_write must declare exactly one action block (an alert nobody receives is not a control)"
   }
 
-  # NEGATIVE — no alert may be scoped to the SUBSCRIPTION. A subscription-scoped
-  # alert is outside the boundary the MG-23 CI apply identity is confined to, so it
-  # would be unappliable from CI for exactly the reason the subscription budget was
-  # count-guarded off. (mutation-check: swapping any scope for
-  # "/subscriptions/<id>" flips this false.)
+  # NEGATIVE — no alert is scoped to the subscription, which the CI apply identity
+  # cannot write. (Swapping any scope for "/subscriptions/<id>" flips this.)
   assert {
     condition = alltrue([
       for s in setunion(
@@ -281,10 +252,8 @@ run "out_of_band_persistence_activity_log_alerts" {
   }
 }
 
-# MG-23 RG BOUNDARY — the subscription-scoped budget is count-guarded OFF by
-# default, so the module's whole graph is applicable by an identity scoped only to
-# the workload resource group. The default (no manage_subscription_budget override)
-# is what CI applies, so the default is what is asserted.
+# The subscription-scoped budget is off by default, so the whole module applies
+# with an identity scoped to the resource group. CI applies the default.
 run "subscription_budget_is_count_guarded_off_by_default" {
   command = plan
 
@@ -318,12 +287,9 @@ run "subscription_budget_returns_when_operator_opts_in" {
   }
 }
 
-# HAR-174 — the daily-cap log search alerts on the workspace.
-#
-# Rule 1 fires on the cap event row in _LogOperation (Operation is free of
-# ingestion charges, so the row still lands after the cap). Its query filters on
-# Detail only: the docs disagree on the event's Category (LogManagement vs
-# Ingestion), so a Category filter could miss it.
+# Daily-cap log search alerts. Rule 1 reads the free Operation table, so its row
+# still lands after the cap, and filters on Detail only (the docs disagree on the
+# Category).
 run "ingestion_cap_reached_log_alert" {
   command = plan
 
@@ -446,14 +412,9 @@ run "ingestion_warning_percent_rejects_100" {
   expect_failures = [var.ingestion_warning_percent]
 }
 
-# HAR-175 — the old ingestion-cap metric alert waited for a heartbeat metric that
-# nothing in this system sends, so it could never fire. The two log search alerts
-# above replaced it. Fail if a metric alert on that signal comes back, or if
-# alert_ids still exposes the removed rule.
-#
-# Terraform tests cannot enumerate resources by type, so the module's .tf sources
-# are scanned as text (case-insensitive) to catch any metric alert, including a
-# new one; the three known metric alerts are also checked by value.
+# No metric alert on the heartbeat signal nothing sends (it could never fire).
+# Tests cannot enumerate resources by type, so the module's .tf sources are
+# scanned as text for any metric alert; the three known ones are checked by value.
 run "no_heartbeat_metric_alert" {
   command = plan
 
@@ -484,12 +445,8 @@ run "no_heartbeat_metric_alert" {
   }
 }
 
-# #231 — a device that goes silent during a cook. The API's deviceSilence timer
-# (apps/api/src/functions/devices/device-silence.ts) logs one line of counts
-# every 5 minutes to FunctionAppLogs; this rule fires when a line in the window
-# says silent= above 0. The marker and the field name are a contract with that
-# file: apps/api/src/functions/devices/device-silence.spec.ts pins the line's
-# format.
+# Device Silent during an Active Cook. The marker and field names are a contract
+# with apps/api/src/functions/devices/device-silence.ts, whose spec pins the line.
 run "device_silent_during_cook_log_alert" {
   command = plan
 

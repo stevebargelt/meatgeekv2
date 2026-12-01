@@ -1,20 +1,8 @@
-# Plan-level security-posture test for the Functions module (MG-24 step 1).
-#
-# Runs the module as the config-under-test with MOCKED providers — NO live Azure,
-# NO credentials, NO apply. It EXERCISES the rendered plan (not just static text)
-# to prove the security invariants item 2 (App Insights AAD ingestion), item 3
-# (dev Easy-Auth validation-only + fail-closed) and item 9 (globally-unique
-# Function App name) must hold.
-#
-# HAR-15: the Function App is an azapi Microsoft.Web/sites resource
-# (azapi_resource.function_app) and Easy Auth is its own azapi
-# Microsoft.Web/sites/config resource named authsettingsV2
-# (azapi_resource.function_app_auth). The assertions below are the same
-# properties the suite asserted on the former azurerm Flex resource, read from
-# the request bodies azapi actually sends. Because a site PUT replaces the whole
-# app settings collection, the declared settings ARE the deployed settings, so
-# the host-storage absence assertions are now authoritative, not regression
-# fences.
+# Security posture of the Functions module, asserted on the rendered plan with
+# mocked providers (no Azure, no credentials). The site and its Easy Auth config
+# are azapi resources (docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md),
+# so the assertions read the request bodies azapi sends; a site PUT replaces the
+# whole settings collection, so the declared settings are the deployed settings.
 #
 # Run:  terraform -chdir=apps/infrastructure/modules/functions test
 # (init the module dir with `terraform init -backend=false` first).
@@ -79,21 +67,10 @@ run "function_app_name_is_globally_unique" {
   }
 }
 
-# MG-24 Flex DEPLOYMENT-storage posture — the deployment package is read from a
-# blobContainer authenticated by the Function App's SYSTEM-ASSIGNED managed
-# identity, and the underlying storage account keeps shared-key access DISABLED.
-# There is no Azure Files content share and no shared key, so nothing can fall
-# back to a key and no key can leak into state — the precondition the gate's
-# storage-residual acceptance relies on. The account is created via azapi over the
-# ARM control plane (Microsoft.Storage/storageAccounts), so shared-key
-# disablement is asserted on the azapi body (allowSharedKeyAccess=false).
-#
-# SCOPE (MG-58): this run block covers DEPLOYMENT storage ONLY. HOST storage
-# (AzureWebJobsStorage) is a SEPARATE authentication surface on the SAME account
-# and is asserted by its own run block below. Do NOT fold the two together — a
-# fully-configured deployment surface coexisted with a completely unconfigured
-# host surface while this assertion stayed green, and that is exactly how the
-# MG-58 defect survived MG-24's verify phase.
+# Deployment storage: a blobContainer read by the system-assigned identity, on an
+# account with shared-key access off; no file share, no key in state. Host storage
+# is a separate surface on the same account with its own run block below: keep
+# them apart, because one being right says nothing about the other.
 run "deployment_storage_is_managed_identity_only" {
   command = plan
   assert {
@@ -142,27 +119,10 @@ run "deployment_storage_is_managed_identity_only" {
   }
 }
 
-# MG-58 HOST-storage posture — a SEPARATELY NAMED invariant, deliberately NOT
-# folded into deployment_storage_is_managed_identity_only above. Host storage and
-# deployment storage are two independent authentication surfaces that happen to
-# share one storage account: functionAppConfig configures only the DEPLOYMENT
-# surface, and the host's own required storage (host lock and singleton leases,
-# timer schedule status, the key store) is configured only by the
-# AzureWebJobsStorage* app setting. Nothing about one implies the other.
-#
-# Both halves of the posture are asserted here, because a green half is what let
-# the defect through:
-#   POSITIVE — the identity-based account-name form is PRESENT and names the
-#     functions storage account. Its absence is the MG-58 outage
-#     (azure.functions.webjobs.storage Unhealthy / AuthenticationFailed).
-#   NEGATIVE — the credential-carrying connection-string form is ABSENT, and so is
-#     every service-URI variant and the deployment-storage connection string.
-#
-# HAR-15: these assertions read the settings collection azapi PUTs. That
-# collection replaces whatever the site had, and nothing else writes it, so
-# "absent here" now means "absent on the deployed site" — the property the
-# azurerm provider made impossible to state in HCL. App Service treats setting
-# names case-insensitively, so the absence checks lower-case every name.
+# Host storage: the identity-based account-name form is present and names the
+# functions account, and every credential form (the scalar connection string, the
+# service-URI variants, the deployment connection string) is absent. App Service
+# setting names are case-insensitive, so absence is checked lower-cased.
 run "host_storage_is_managed_identity_only" {
   command = plan
   assert {
@@ -182,10 +142,8 @@ run "host_storage_is_managed_identity_only" {
     condition     = !contains([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : lower(s.name)], "deployment_storage_connection_string")
     error_message = "DEPLOYMENT_STORAGE_CONNECTION_STRING must NOT be declared (matched case-insensitively) — deployment storage authenticates by managed identity, and a connection string here carries a key (MG-61, HAR-15)"
   }
-  # NEGATIVE: exactly ONE host-storage form is published, case-insensitively.
-  # Expressed as a set equality so it also rejects a variant nobody thought to
-  # name (__blobServiceUri / __queueServiceUri / __tableServiceUri, or a
-  # differently-cased duplicate of the account-name form).
+  # Exactly one host-storage form, as a set equality, so a variant nobody named
+  # (a service-URI form, a differently cased duplicate) also fails.
   assert {
     condition     = [for n in sort([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : lower(s.name)]) : n if startswith(n, "azurewebjobsstorage")] == ["azurewebjobsstorage__accountname"]
     error_message = "Exactly ONE host-storage setting form may be published — the account-name form. No AzureWebJobsStorage__blobServiceUri/__queueServiceUri/__tableServiceUri variant may accompany it: the forms are alternatives, and this account is on standard Azure DNS with no private endpoint and no VNet integration (MG-58)"
@@ -199,12 +157,8 @@ run "host_storage_is_managed_identity_only" {
   }
 }
 
-# HAR-16 — the system identity declares identity_ids = [] (an empty LIST, not
-# null). azapi v2.11.0 ModifyPlan (internal/services/azapi_resource.go:581-587)
-# reuses the state identity, and so keeps principal_id KNOWN, only when the
-# planned type AND identity_ids strictly equal the state's. State holds [], so an
-# omitted (null) identity_ids left principal_id unknown and forced replacement of
-# all six role assignments (Apply Dev Infrastructure run 44413716132).
+# identity_ids = [] (not null) keeps principal_id known, so the six role
+# assignments that read it are never replaced.
 run "system_identity_keeps_principal_id_known" {
   command = plan
   assert {
@@ -217,17 +171,9 @@ run "system_identity_keeps_principal_id_known" {
   }
 }
 
-# item 2 — the FULL App Insights connection string (InstrumentationKey included)
-# reaches the app as APPLICATIONINSIGHTS_CONNECTION_STRING, and Authorization=AAD
-# makes ingestion identity-based. The ikey is a non-credential because the root
-# sets local_authentication_enabled=false on the AI resource; that coupling is
-# enforced by the pre-apply inspection gate on this setting.
-#
-# HAR-15: under azurerm the string was wired through the native
-# site_config.application_insights_connection_string field, which the provider
-# turned into this same app setting on the wire (declaring it directly caused a
-# perpetual azurerm diff). azapi sends the settings collection verbatim, so the
-# setting is declared directly and asserted here.
+# The full App Insights connection string reaches the app, and Authorization=AAD
+# makes ingestion identity-based; the ikey is inert while local auth is off
+# (docs/adr/0005-data-service-keys-in-state-are-inert.md).
 run "appinsights_full_connection_string_aad" {
   command = plan
   assert {
@@ -252,11 +198,8 @@ run "appinsights_full_connection_string_aad" {
   }
 }
 
-# MG-51 — the Cosmos wiring names a DATABASE, not just an account. The endpoint
-# alone left the API to guess, and it guessed a database that has never existed
-# while the IoT ingest path (wired with the real name) kept passing. Both halves
-# are asserted on the rendered plan: the setting is present, and its value is the
-# module input rather than a literal restated here.
+# The Cosmos wiring names a database, not just an account: the setting is present
+# and equals the module input, not a literal.
 run "cosmos_database_name_reaches_the_app" {
   command = plan
   assert {
@@ -269,11 +212,8 @@ run "cosmos_database_name_reaches_the_app" {
   }
 }
 
-# MG-59 — the cooks CONTAINER name reaches the app the same MG-51-safe way the
-# database name does: present in the app settings and equal to the module input
-# (root wires it from module.cosmos_db.destination_container_names.cooks), NOT a
-# literal restated in the module. This is the setting the cooks adapter's
-# fail-loud guard reads (COSMOSDB_COOKS_CONTAINER_NAME).
+# The cooks container name reaches the app the same way (the cooks adapter fails
+# loudly without it).
 run "cooks_container_name_reaches_the_app" {
   command = plan
   assert {
@@ -282,10 +222,7 @@ run "cooks_container_name_reaches_the_app" {
   }
 }
 
-# HAR-19 — the devices, temperatures, users and recipes container names reach
-# the app exactly as the cooks name does: present in the app settings and equal
-# to the module input (root wires each from
-# module.cosmos_db.destination_container_names.<entity>), never a literal.
+# The other entity container names reach the app the same way.
 run "entity_container_names_reach_the_app" {
   command = plan
   assert {
@@ -472,11 +409,8 @@ run "easy_auth_is_validation_only_and_fail_closed" {
   }
 }
 
-# item 3 (unconfigured path) — FAIL-CLOSED. With no API registration client id,
-# the plan is REFUSED by the precondition on the authsettingsV2 resource: an
-# anonymous Function App can never be deployed. (Azure cannot render valid
-# authsettingsV2 without a provider, so there is no
-# "auth-enabled-but-no-provider" deployable state.)
+# Fail-closed: with no API registration client id, the precondition refuses the
+# plan, so an anonymous Function App can never be deployed.
 run "unconfigured_auth_is_refused_fail_closed" {
   command = plan
   variables {
@@ -522,11 +456,8 @@ run "auth_without_calling_client_allowlist_is_refused" {
   ]
 }
 
-# HAR-15 migration — the root module adopts the existing dev site with import
-# blocks whose ids come from the function_app_import_ids output. Those ids must
-# name exactly the site and config child this module manages, at the
-# api-version the resources declare; a mismatch would import the wrong object
-# or fail the dev plan. Derived from the inputs, never a literal dev id.
+# The root's import ids name exactly the site and config child this module
+# manages, at the declared api-version, derived from inputs, never a literal dev id.
 run "import_ids_name_the_site_this_module_manages" {
   command = plan
   assert {
@@ -543,21 +474,11 @@ run "import_ids_name_the_site_this_module_manages" {
   }
 }
 
-# HAR-17 — config/authsettingsV2 ignores ONLY the tags ARM echoes from the parent
-# site. GET of that proxy resource returns the site's tags, azapi v2.11.0 Read
-# stores them, and an unset `tags` plans null, so without ignore_changes the dev
-# apply's final drift plan can never converge (Apply Dev Infrastructure run
-# 44418353799). `tags = var.tags` is not an option: azapi's embedded schema for
-# Microsoft.Web/sites/config has no `tags` and refuses it at validate time.
-#
-# A mocked provider cannot reproduce azapi's ModifyPlan (it is the real
-# provider's tagsWithDefaultTags that plans null), and a lifecycle argument is not
-# an expression a test can reference. So the first assertion reads the module
-# source this run plans: the function_app_auth block must carry exactly
-# `ignore_changes = [tags]` on a code line (a commented-out line does not match),
-# and must not ignore body or identity. The plan-level assertions pin the rest of
-# the contract: the request body declares no tags (schema validation would refuse
-# them) and the site still carries var.tags, the value ARM echoes.
+# config/authsettingsV2 ignores only the tags ARM echoes from the parent site
+# (its schema has no `tags`). A mock cannot reproduce azapi's plan, so the first
+# assertion reads the module source: `ignore_changes = [tags]` on a code line, and
+# nothing else ignored. The rest pins that the body declares no tags and the site
+# carries var.tags.
 run "auth_config_ignores_echoed_parent_tags" {
   command = plan
   assert {

@@ -1,46 +1,13 @@
-# Plan-level dependency-ordering test for the IoT Hub module (MG-24).
-#
-# Runs the module as the config-under-test with a MOCKED azurerm provider — NO
-# live Azure, NO credentials, NO apply. It proves that the identity-based Cosmos
-# routing endpoint is gated on the Cosmos data-plane role assignment: the endpoint
-# writes to Cosmos with the IoT Hub managed identity, so on a greenfield apply it
-# must be created only AFTER the "Cosmos DB Built-in Data Contributor" role exists,
-# or IoT→Cosmos routing fails until the role propagates.
-#
-# The ordering is carried by terraform_data.cosmos_role_ready (input =
-# var.cosmos_role_assignment_id), which the endpoint declares in depends_on. We
-# assert the handle carries the role-assignment id passed from root; the depends_on
-# edge on that handle is what serializes the endpoint after the role.
-#
-# A second handle, terraform_data.cosmos_target_ready, does the same job for the
-# endpoint's TARGET (MG-48): it carries the Cosmos database and container ids, so
-# the endpoint is ordered after those objects exist instead of racing them. The
-# endpoint reaches the target by NAME (var.cosmos_database_name /
-# var.cosmos_container_name), and a name is a configured literal identical before
-# and after the target is destroyed and recreated — which is why the ids, not the
-# names, are what the handle carries.
-#
-# That handle carries its payload on `triggers_replace`, and the assertions below
-# read triggers_replace deliberately, because on this wiring the argument is
-# load-bearing. The endpoint triggers on `terraform_data.cosmos_target_ready.id`,
-# and terraform_data keeps its id byte-identical across an in-place update —
-# measured on Terraform 1.9.8 against a synthetic terraform_data graph, transcripts
-# in the MG-48 step-3 result notes. A payload on `input` would therefore leave the
-# handle UPDATED rather than replaced, its id unchanged, and the endpoint would not
-# be replaced at all: the propagation would break silently while the handle still
-# carried exactly the right value. `triggers_replace` forces replacement, which is
-# what makes the id unknown at plan time and carries the signal across. So these
-# assertions guard two things whose loss is silent — the payload being the computed
-# IDS rather than the configured names, and it sitting on the argument that actually
-# replaces the handle.
-#
-# WHAT THESE ASSERTIONS DO NOT PROVE. They pin the wiring — that each handle
-# carries the value it is supposed to carry — not the replacement behaviour built
-# on it. Replacement is a state DIFF; a `command = plan` run block always starts
-# from empty state and static check 15 forbids `command = apply`, and
-# replace_triggered_by never appears in `terraform show -json`. No credentialless
-# Terraform test can observe it. The static checks in
-# apps/infrastructure/scripts/tf-static-checks.sh are the real guard.
+# Dependency wiring of the identity-based Cosmos routing endpoint (mocked
+# provider, plan only):
+#   * terraform_data.cosmos_role_ready carries the role-assignment id, so the
+#     endpoint (depends_on) is created after its identity holds the data-plane role.
+#   * terraform_data.cosmos_target_ready carries the database and container IDS on
+#     triggers_replace, so the endpoint is ordered after the target exists and
+#     replaced with it. Names would survive a replacement; `input` would update the
+#     handle in place and keep its id (docs/adr/0014-replacement-triggers-name-the-parents-id.md).
+# These pin the wiring, not the replacement itself, which a plan-only test cannot
+# observe; tf-static-checks.sh guards that.
 #
 # Run:  terraform -chdir=apps/infrastructure/modules/iot-hub test
 # (init the module dir with `terraform init -backend=false` first).
@@ -79,15 +46,8 @@ run "cosmos_endpoint_gated_on_role_assignment" {
   }
 }
 
-# The target handle must carry the database and container IDS — the computed
-# values that change when those objects are replaced — and must carry them on
-# TRIGGERS_REPLACE. If someone ever repoints it at the name variables it will still
-# plan and still look like a dependency, while silently carrying a literal that
-# survives the target's destruction unchanged: the endpoint would then be ordered
-# after nothing, which is the IH400142 shape. Moving the payload back to `input`
-# also fails these assertions — deliberately, because on `input` the handle is
-# updated in place, its id never changes, and the endpoint's replace_triggered_by
-# never fires at all.
+# The target handle carries the database and container ids on triggers_replace.
+# Repointing it at the name variables, or moving the payload to `input`, fails here.
 run "cosmos_endpoint_gated_on_target_existing" {
   command = plan
 
@@ -101,10 +61,8 @@ run "cosmos_endpoint_gated_on_target_existing" {
     error_message = "cosmos_target_ready must carry the Cosmos CONTAINER id on triggers_replace for the same reason as the database id — var.cosmos_container_name is a configured literal and cannot express whether the container still exists"
   }
 
-  # The two handles stay separate. cosmos_role_ready is already in live state, and
-  # feeding it a plan-time-unknown value would plan it for REPLACEMENT — which
-  # tf-plan-destroy-guard.sh classifies as a protected delete. A single such token
-  # turns an automatic repair into a human destroy-authorization gate.
+  # The two handles stay separate: feeding cosmos_role_ready (already in state) a
+  # plan-time-unknown value would plan its replacement, which the destroy guard refuses.
   assert {
     condition     = terraform_data.cosmos_role_ready.input == var.cosmos_role_assignment_id
     error_message = "cosmos_role_ready's input must remain exactly var.cosmos_role_assignment_id — the Cosmos target ids belong on the separate cosmos_target_ready handle, because cosmos_role_ready is in live state and an unknown input would plan it for replacement"
