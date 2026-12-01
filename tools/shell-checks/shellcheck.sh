@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 #
-# shellcheck.sh: shellcheck every tracked *.sh at severity warning (ci.yml's
-# shellcheck job). Deliberate exceptions are inline `# shellcheck disable=`
-# directives, each with its reason on the same line.
+# Runs shellcheck on every tracked *.sh at severity warning, as the
+# `shellcheck` job in ci.yml does. Deliberate exceptions are inline
+# `disable=` directives, each with its reason on the same line.
+#
+# No comment in this file may start with the word "shellcheck" unless it is a
+# directive: shellcheck parses such a comment as one and fails with SC1073,
+# and this script checks itself.
 #
 #   bash tools/shell-checks/shellcheck.sh
 #

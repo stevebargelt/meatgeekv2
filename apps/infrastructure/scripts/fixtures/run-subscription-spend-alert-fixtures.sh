@@ -15,7 +15,6 @@
 #     `az account show`'s cached state, and exits 3 on anything but Enabled.
 #
 # Exit 0 iff every check passes.
-# shellcheck disable=SC2034  # check() evals its assertions, which read AG, BUDGET_URL, out and rc
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +23,9 @@ SCRIPT="${HERE}/../subscription-spend-alert.sh"
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq is required" >&2; exit 2; }
 
 SUB="11111111-2222-3333-4444-555555555555"
+# shellcheck disable=SC2034  # read by the assertions check() evals
 AG="/subscriptions/${SUB}/resourceGroups/meatgeek-v2-dev-rg/providers/microsoft.insights/actionGroups/meatgeek-v2-dev-alerts"
+# shellcheck disable=SC2034  # read by the assertions check() evals
 BUDGET_URL="https://management.azure.com/subscriptions/${SUB}/providers/Microsoft.Consumption/budgets/meatgeek-v2-dev-credit-budget?api-version=2023-05-01"
 
 WORK="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 2; }
@@ -88,6 +89,7 @@ run() {
   local sub="$1"; shift
   out="$(env FAKE="$FAKE" AZ_BIN="$FAKE_AZ" SUBSCRIPTION_ID="$SUB" BUDGET_START_DATE=2026-11-01 \
     "$@" bash "$SCRIPT" "$sub" 2>"$FAKE/stderr")"
+  # shellcheck disable=SC2034  # read by the assertions check() evals
   rc=$?
 }
 puts() { grep -c '^rest --method put' "$FAKE/calls.log"; }
@@ -187,7 +189,10 @@ check "no state in the document: exit 1" '[ "$rc" -eq 1 ]'
 # Without SUBSCRIPTION_ID the id (only) comes from the cache; the cached state
 # must never be what is reported.
 fresh; sub_doc Disabled; echo "$SUB" > "$FAKE/account.id"
-out="$(env FAKE="$FAKE" AZ_BIN="$FAKE_AZ" bash "$SCRIPT" check-state 2>/dev/null)"; rc=$?
+# shellcheck disable=SC2034  # read by the assertions check() evals
+out="$(env FAKE="$FAKE" AZ_BIN="$FAKE_AZ" bash "$SCRIPT" check-state 2>/dev/null)"
+# shellcheck disable=SC2034  # read by the assertions check() evals
+rc=$?
 check "id from az account show, state still from ARM: exit 3" '[ "$rc" -eq 3 ]'
 check "az account show is asked for the id only" \
   '[ "$(grep "^account" "$FAKE/calls.log")" = "account show --query id -o tsv" ]'

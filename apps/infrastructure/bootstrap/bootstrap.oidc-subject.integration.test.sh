@@ -383,7 +383,7 @@ for mg42_pair in "bootstrap_deploy_identity APP_DEPLOY_ENVIRONMENT" \
                  "bootstrap_infra_apply_identity INFRA_APPLY_ENVIRONMENT"; do
   set -- $mg42_pair
   mg42_fn="$1"; mg42_var="$2"
-  # shellcheck disable=SC2034  # restored by the eval below
+  # shellcheck disable=SC2034  # read by the eval that restores mg42_var below
   mg42_saved="$(eval "printf '%s' \"\$${mg42_var}\"")"
   mg42_reset
   MG42_POSE_PREFIX="$CUSTOM_PREFIX"
