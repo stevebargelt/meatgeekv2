@@ -83,12 +83,18 @@ import revokeGroup, { REVOKED_SEND_KILL_MS } from './proofs/device-revoke.proof'
 import twinGroup, { TWIN_POLL } from './proofs/device-twin.proof';
 import milestoneGroup, {
   CUT_FOOD_PORT,
-  MADE_UP_PHONE_TOKEN_ID,
   MILESTONE_POLL,
   MILESTONE_SMOKER_TARGET,
   MILESTONE_TEMPERATURE,
-  TOKEN_GONE_POLL,
 } from './proofs/milestone-reached.proof';
+import { MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL } from './lib/notification-steps';
+import smokerReadyGroup, {
+  FIRST_SMOKER_TARGET,
+  NEW_SMOKER_TARGET,
+  SIMDEVICE_ARGS as SMOKER_READY_SIMDEVICE_ARGS,
+  SMOKER_RANGE,
+  SMOKER_READY_POLL,
+} from './proofs/smoker-ready.proof';
 import isolationGroup, { ISOLATION_WAIT } from './proofs/signalr-isolation.proof';
 import liveGroup, { LIVE_WAIT } from './proofs/signalr-live-temperature.proof';
 import roundtripGroup, { ROUNDTRIP_POLL } from './proofs/telemetry-roundtrip.proof';
@@ -393,6 +399,23 @@ interface StubOptions {
    *  `no-smoker-target`: the Milestone is acknowledged but its Smoker Target
    *  is not applied; `still-reached`: 200 with the Milestone left reached. */
   readonly acknowledgeFault?: 'no-smoker-target' | 'still-reached';
+  /** #370: the Smoker Ready rule after `simdevice --twin --count 2 --smoker
+   *  <°F>`. By default, Smoker Ready of a cook whose current Smoker Target is
+   *  within its Smoker Range of the readings' Smoker Probe is ready at the
+   *  second reading. `never`: nothing is recorded; `first-reading`: recorded
+   *  at the first reading; `old-target`: the rule judges the readings against
+   *  the cook's first Smoker Target, not its current one. */
+  readonly smokerReadyFault?: 'never' | 'first-reading' | 'old-target';
+  /** #370: PUT /cooks/{cookId}/smoker-target and smoker-range misbehave.
+   *  `history-replaced`: a new Smoker Target replaces the history instead of
+   *  joining it; `range-ignored`: the range answers 200 unchanged;
+   *  `range-refused` / `target-refused`: that route answers 409
+   *  COOK_NOT_ACTIVE on an active cook. */
+  readonly smokerEditFault?:
+    | 'history-replaced'
+    | 'range-ignored'
+    | 'range-refused'
+    | 'target-refused';
   /** HAR-77: answer this route without the X-Request-ID header. */
   readonly omitRequestIdOn?: StubRoute;
   /** HAR-77: rewrite the body of this route's 2xx answer. */
@@ -465,7 +488,38 @@ interface StubCook {
   endTime?: string;
   notes?: string;
   smokerTarget?: number;
+  /** #370: the Smoker Target history, Smoker Range and Smoker Ready, as toCook returns them. */
+  smokerTargets: Array<{ temperature: number; setAt: string }>;
+  smokerRange: number;
+  smokerReady: { state: 'pending' } | { state: 'ready'; readyAt: string; temperature: number };
   cuts?: StubCut[];
+}
+
+/** ±°F: the Owner's default Smoker Range in the stub. Wide (as an Owner may
+ *  set it, up to 200), so a proof that relies on a narrower range must set it. */
+const STUB_DEFAULT_SMOKER_RANGE = 100;
+
+/** #370: a cook started without a Smoker Target, as toCook returns it. */
+const noSmokerTarget = (): Pick<StubCook, 'smokerTargets' | 'smokerRange' | 'smokerReady'> => ({
+  smokerTargets: [],
+  smokerRange: STUB_DEFAULT_SMOKER_RANGE,
+  smokerReady: { state: 'pending' },
+});
+
+/** #370: the Owner sets the cook's Smoker Target (./cook-smoker.ts
+ *  smokerTargetChange): the value joins the history at the server's clock and
+ *  makes Smoker Ready pending again. The value already current changes nothing. */
+function setStubSmokerTarget(
+  cook: StubCook,
+  temperature: number,
+  at: string,
+  fault?: StubOptions['smokerEditFault']
+): void {
+  if (cook.smokerTarget === temperature) return;
+  const entry = { temperature, setAt: at };
+  cook.smokerTargets = fault === 'history-replaced' ? [entry] : [...cook.smokerTargets, entry];
+  cook.smokerTarget = temperature;
+  cook.smokerReady = { state: 'pending' };
 }
 
 /** #362: a Cut as the Cook schema returns it. */
@@ -659,6 +713,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       name: `Left active by an earlier run on ${deviceId}`,
       status: 'active',
       startTime: '2026-11-18T09:00:00.000Z',
+      ...noSmokerTarget(),
     });
   }
   // HAR-140: the fresh devices' fake DPS enrollments and hub identities, and
@@ -722,6 +777,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       name: 'acceptance standing chart cook',
       status: completed ? 'completed' : 'active',
       startTime,
+      ...noSmokerTarget(),
       ...(chartCook === 'completed' ? { endTime: STANDING_CHART_END } : {}),
       ...(chartCook === 'short'
         ? { endTime: new Date(Date.parse(STANDING_CHART_START) + 60_000).toISOString() }
@@ -739,6 +795,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       name: 'Acceptance isolation (an earlier run)',
       status: 'active',
       startTime: '2026-11-18T10:00:00.000Z',
+      ...noSmokerTarget(),
     });
   }
   /** HAR-68: the simulated device's twin. Start and stop sync desired to its
@@ -1206,6 +1263,36 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             phones.delete(MADE_UP_PHONE_TOKEN_ID);
           }
         }
+        // #370: the Smoker Ready rule (smoker-rule.ts) on two readings whose
+        // Smoker Probe is `--smoker`'s value: both inside the current Smoker
+        // Target ± Smoker Range, so ready at the second, once per Smoker Target.
+        const smokerAt = args.indexOf('--smoker');
+        const probe = smokerAt === -1 ? undefined : Number(args[smokerAt + 1]);
+        const judged =
+          options.smokerReadyFault === 'old-target'
+            ? tagged?.smokerTargets[0]?.temperature
+            : tagged?.smokerTarget;
+        if (
+          args.join(' ').includes('--count 2') &&
+          tagged &&
+          probe !== undefined &&
+          judged !== undefined &&
+          tagged.smokerReady.state === 'pending' &&
+          Math.abs(probe - judged) <= tagged.smokerRange &&
+          options.smokerReadyFault !== 'never'
+        ) {
+          tagged.smokerReady = {
+            state: 'ready',
+            readyAt:
+              options.smokerReadyFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP,
+            temperature: probe,
+          };
+          // #368: the Smoker Ready Notification goes to Apple, which answers the
+          // made-up token BadDeviceToken, and the API deletes it.
+          if (options.alertFault !== 'kept') {
+            phones.delete(MADE_UP_PHONE_TOKEN_ID);
+          }
+        }
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.end(
           JSON.stringify({
@@ -1393,8 +1480,75 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             milestone.smokerTarget !== undefined &&
             options.acknowledgeFault !== 'no-smoker-target'
           ) {
-            cook.smokerTarget = milestone.smokerTarget;
+            setStubSmokerTarget(cook, milestone.smokerTarget, milestone.acknowledgedAt);
           }
+        }
+        reply(200, cook);
+        return;
+      }
+      // #370: PUT /cooks/{cookId}/smoker-target and /smoker-range
+      // (update-cook-smoker.ts). Not StubRoutes: only the smoker-ready group
+      // sends them. Checks in the handler's order: 400 on the body (one
+      // field, above 0, at most 1000 or 200), 404 for a cook the caller does
+      // not hold, 409 COOK_NOT_ACTIVE, 403 DEVICE_NOT_OWNED when the caller
+      // no longer owns the cook's device; a value already set changes nothing.
+      const smokerMatch = /^\/api\/cooks\/([^/]+)\/(smoker-target|smoker-range)$/.exec(
+        url.pathname
+      );
+      if (request.method === 'PUT' && smokerMatch) {
+        const reply = (status: number, body: unknown) => {
+          response.writeHead(status, {
+            'Content-Type': 'application/json',
+            'X-Request-ID': responseRequestId,
+            [REQUEST_CHARGE_HEADER]: '13.4',
+          });
+          response.end(JSON.stringify(body));
+        };
+        const field = smokerMatch[2] === 'smoker-target' ? 'smokerTarget' : 'smokerRange';
+        const max = field === 'smokerTarget' ? 1000 : 200;
+        const body = (await readJson(request)) as Record<string, unknown> | null;
+        const value = body?.[field];
+        if (
+          body === null ||
+          typeof body !== 'object' ||
+          Object.keys(body).length !== 1 ||
+          typeof value !== 'number' ||
+          !Number.isFinite(value) ||
+          value <= 0 ||
+          value > max
+        ) {
+          reply(400, errorBody('VALIDATION_ERROR'));
+          return;
+        }
+        const cook = cooks.find(
+          c => c.id === decodeURIComponent(smokerMatch[1]) && c.userId === STUB_OWNER_USER
+        );
+        if (caller !== 'owner' || !cook) {
+          reply(404, errorBody('NOT_FOUND'));
+          return;
+        }
+        if (
+          cook.status !== 'active' ||
+          options.smokerEditFault ===
+            `${smokerMatch[2] === 'smoker-target' ? 'target' : 'range'}-refused`
+        ) {
+          reply(409, errorBody('COOK_NOT_ACTIVE'));
+          return;
+        }
+        if (devices.get(cook.deviceId)?.userId !== STUB_OWNER_USER) {
+          reply(403, errorBody('DEVICE_NOT_OWNED'));
+          return;
+        }
+        if (field === 'smokerTarget') {
+          setStubSmokerTarget(
+            cook,
+            value,
+            new Date(fakeClock.now()).toISOString(),
+            options.smokerEditFault
+          );
+        } else if (options.smokerEditFault !== 'range-ignored') {
+          // A new range keeps Smoker Ready (smoker-rule.ts changeSmokerRange).
+          cook.smokerRange = value;
         }
         reply(200, cook);
         return;
@@ -1874,6 +2028,19 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           startTime: new Date(fakeClock.now()).toISOString(),
           notes: body.notes,
           ...(body.smokerTarget === undefined ? {} : { smokerTarget: body.smokerTarget }),
+          // #370: the start's Smoker Target opens the history; the range is
+          // the Owner's default (start-cook.ts).
+          smokerTargets:
+            body.smokerTarget === undefined
+              ? []
+              : [
+                  {
+                    temperature: body.smokerTarget,
+                    setAt: new Date(fakeClock.now()).toISOString(),
+                  },
+                ],
+          smokerRange: STUB_DEFAULT_SMOKER_RANGE,
+          smokerReady: { state: 'pending' },
           // #362: the server sets each Milestone's state.
           ...(body.cuts === undefined
             ? {}
@@ -2059,7 +2226,7 @@ const chartHandedOver = dpsHandedOver && dpsDevice === ${JSON.stringify(CHART_DE
 // HAR-87: a chart top-up, stamped start + i × step.
 const chartTopup = /^--count ([1-9][0-9]*) --start ([^ ]+) --step ([1-9][0-9]*)s --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
 const topup = /^--count ([1-9][0-9]*) --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
-const twin = /^--twin --count ([012])(?: --interval 2s)? --timeout 60s$/.exec(args);
+const twin = /^--twin --count ([012])(?: --interval 2s)?(?: --smoker [0-9]+)? --timeout 60s$/.exec(args);
 // HAR-140: a fresh device. identity init makes a state dir; in DPS mode a
 // --twin --count 0 registers through the stub's fake DPS (which mints the
 // claim code); claim-code prints the stub's claim state. In every mode.
@@ -2681,9 +2848,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // HAR-26: one start on the registered device, one refused on the unowned one.
     // HAR-67: the isolation group starts one more as the owner and is refused
     // one as the peer. HAR-68: the twin group starts one more as the owner, and
-    // so does the milestone-reached group.
+    // so do the milestone-reached and smoker-ready groups.
     const posts = stub!.requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
-    expect(posts.filter(r => r.authorization === `Bearer ${TOKEN}`)).toHaveLength(5);
+    expect(posts.filter(r => r.authorization === `Bearer ${TOKEN}`)).toHaveLength(6);
     expect(posts.filter(r => r.authorization === `Bearer ${PEER_TOKEN}`)).toHaveLength(1);
     expect(
       stub!.requests.filter(
@@ -2732,23 +2899,28 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // The milestone-reached group starts, lists and stops cooks like the twin group.
     const milestone = result.failures.filter(line => line.startsWith('FAIL milestone reached ›'));
     expect(milestone).toHaveLength(twinFailures(route, true));
+    // #370: so does the smoker-ready group.
+    const smoker = result.failures.filter(line => line.startsWith('FAIL smoker ready ›'));
+    expect(smoker).toHaveLength(twinFailures(route, true));
     // #345: the device sweep lists the owner's active cooks to stop leftovers.
     const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
     expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      sweep.length + lifecycle.length + 1 + twin.length + milestone.length + chart.length
+      sweep.length +
+        lifecycle.length +
+        1 +
+        twin.length +
+        milestone.length +
+        smoker.length +
+        chart.length
     );
     expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
-    // In file-name order: the milestone-reached group, then signalr isolation, then the chart.
-    expect(result.failures[result.failures.length - 1 - chart.length]).toContain(
-      'signalr isolation ›'
-    );
-    expect(
-      result.failures.slice(
-        result.failures.length - 1 - chart.length - milestone.length,
-        result.failures.length - 1 - chart.length
-      )
-    ).toEqual(milestone);
+    // In file-name order: the milestone-reached group, signalr isolation, the
+    // smoker-ready group, then the chart.
+    const isolationAt = result.failures.length - 1 - chart.length - smoker.length;
+    expect(result.failures[isolationAt]).toContain('signalr isolation ›');
+    expect(result.failures.slice(isolationAt - milestone.length, isolationAt)).toEqual(milestone);
+    expect(result.failures.slice(isolationAt + 1, isolationAt + 1 + smoker.length)).toEqual(smoker);
     for (const failure of result.failures) {
       expect(failure).toMatch(new RegExp(`${escape(route)}( \\(peer\\))? → 503`));
     }
@@ -2764,7 +2936,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
         id: decodeURIComponent(r.path.slice('/api/cooks/'.length)),
         as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
       }));
-    expect(reads).toHaveLength(6);
+    expect(reads).toHaveLength(7);
     const cookId = reads[0].id;
     expect(reads).toEqual([
       { id: cookId, as: 'owner' },
@@ -2774,9 +2946,13 @@ describe('live acceptance runner (against an in-process stub)', () => {
       { id: cookId, as: 'owner' },
       // The milestone-reached group reads its own cook until its Milestone is reached.
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
+      // #370: the smoker-ready group reads its own cook until Smoker Ready fires.
+      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
     ]);
     expect(reads[2].id).not.toBe(cookId);
     expect(reads[5].id).not.toBe(cookId);
+    expect(reads[6].id).not.toBe(cookId);
+    expect(reads[6].id).not.toBe(reads[5].id);
     for (const step of [
       'GET /cooks/{cookId} as the owner returns the started cook',
       'GET /cooks/{cookId} as the peer is 404 NOT_FOUND',
@@ -2865,13 +3041,16 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ failRoute: { route: COOK_ITEM_ROUTE, status: 503 } });
 
     expect(result.exitCode).not.toBe(0);
-    // The milestone-reached group reads its cook by id too.
-    expect(result.failures).toHaveLength(2);
+    // The milestone-reached and smoker-ready groups read their cooks by id too.
+    expect(result.failures).toHaveLength(3);
     expect(result.failures[0]).toContain(
       'FAIL cooks lifecycle › GET /cooks/{cookId} as the owner returns the started cook'
     );
     expect(result.failures[1]).toContain(
       "FAIL milestone reached › GET /cooks/{cookId} shows the Cut's Milestone reached"
+    );
+    expect(result.failures[2]).toContain(
+      'FAIL smoker ready › GET /cooks/{cookId} shows Smoker Ready for 300 °F'
     );
     result.failures.forEach(failure => expect(failure).toContain('GET /cooks/{cookId} → 503'));
   });
@@ -2880,8 +3059,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ omitChargeOn: COOK_ITEM_ROUTE });
 
     expect(result.exitCode).not.toBe(0);
-    // The cooks lifecycle and milestone-reached groups.
-    expect(result.failures).toHaveLength(2);
+    // The cooks lifecycle, milestone-reached and smoker-ready groups.
+    expect(result.failures).toHaveLength(3);
     for (const failure of result.failures) {
       expect(failure).toContain('GET /cooks/{cookId}');
       expect(failure).toContain(`missing ${REQUEST_CHARGE_HEADER} header`);
@@ -2930,6 +3109,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
               'signalr isolation ›',
               'signalr live temperature ›',
               'milestone reached ›',
+              'smoker ready ›',
               'telemetry round-trip ›',
               'cook chart ›',
             ]
@@ -3636,6 +3816,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
               'signalr isolation ›',
               'signalr live temperature ›',
               'milestone reached ›',
+              'smoker ready ›',
               'telemetry round-trip ›',
             ].includes(group)
         )
@@ -3751,23 +3932,28 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // The milestone-reached group starts, lists and stops cooks like the twin group.
     const milestone = result.failures.filter(line => line.startsWith('FAIL milestone reached ›'));
     expect(milestone).toHaveLength(twinFailures(route, false));
+    // #370: so does the smoker-ready group.
+    const smoker = result.failures.filter(line => line.startsWith('FAIL smoker ready ›'));
+    expect(smoker).toHaveLength(twinFailures(route, false));
     // #345: the device sweep lists the owner's active cooks to stop leftovers.
     const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
     expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
     expect(result.failures).toHaveLength(
-      sweep.length + lifecycle.length + 1 + twin.length + milestone.length + chart.length
+      sweep.length +
+        lifecycle.length +
+        1 +
+        twin.length +
+        milestone.length +
+        smoker.length +
+        chart.length
     );
     expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
-    // In file-name order: the milestone-reached group, then signalr isolation, then the chart.
-    expect(result.failures[result.failures.length - 1 - chart.length]).toContain(
-      'signalr isolation ›'
-    );
-    expect(
-      result.failures.slice(
-        result.failures.length - 1 - chart.length - milestone.length,
-        result.failures.length - 1 - chart.length
-      )
-    ).toEqual(milestone);
+    // In file-name order: the milestone-reached group, signalr isolation, the
+    // smoker-ready group, then the chart.
+    const isolationAt = result.failures.length - 1 - chart.length - smoker.length;
+    expect(result.failures[isolationAt]).toContain('signalr isolation ›');
+    expect(result.failures.slice(isolationAt - milestone.length, isolationAt)).toEqual(milestone);
+    expect(result.failures.slice(isolationAt + 1, isolationAt + 1 + smoker.length)).toEqual(smoker);
     for (const failure of result.failures) {
       expect(failure).toContain(route);
       expect(failure).toContain(`missing ${REQUEST_CHARGE_HEADER} header`);
@@ -3863,7 +4049,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // In file order: the three fresh devices are new (201: cooks lifecycle,
     // devices, temperatures); the owner already held the simulated device
     // (200, device twin), and its later groups claim it again with the same
-    // code (200: isolation, live temperature, milestone reached, round trip); the
+    // code (200: milestone reached, isolation, live temperature, smoker ready,
+    // round trip); the
     // chart device was held too (200). HAR-142: between them, the owner's claims in the
     // claim group (three refusals, the claim, its retry), the release group
     // (both devices, then the old code after the release) and the revoke
@@ -3873,7 +4060,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
       ...['403', '403', '403', '201', '200'],
       ...['201', '201', '403'],
       '201',
-      ...['200', '201', '200', '200', '200', '200', '201', '200'],
+      ...['200', '201', '200', '200', '200', '200', '200', '201', '200'],
     ]);
     // HAR-145: one POST /devices, the devices group's proof that the removed
     // route is not served; it registers nothing.
@@ -4740,6 +4927,280 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
   });
 });
 
+describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
+  const GROUP = 'smoker ready ›';
+  const STEPS = [
+    'POST /devices/claim claims the simulated device for the owner',
+    'any cook already active on the simulated device is stopped',
+    'POST /users/me/push-tokens registers a made-up phone token, and GET lists it by its id',
+    'POST /cooks with Smoker Target 225 °F starts a cook with Smoker Ready pending: 201',
+    'PUT /cooks/{cookId}/smoker-range sets the Smoker Range to ±25 °F: 200',
+    'PUT /cooks/{cookId}/smoker-target changes the Smoker Target to 300 °F and keeps the first in its history: 200',
+    'simdevice --twin --count 2 --smoker 300 applies the cook and sends two readings tagged with it',
+    'GET /cooks/{cookId} shows Smoker Ready for 300 °F at the second reading',
+    'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the Smoker Ready Notification BadDeviceToken',
+    'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its Smoker Target history and Smoker Ready',
+    'no cook is left active on the simulated device, and no made-up token is registered',
+  ];
+  const CLEANUP = STEPS[STEPS.length - 1];
+  const runSmokerReady = (options: StubOptions = {}, mode: FakeMode = 'ok') =>
+    runAgainstStub(options, mode, [smokerReadyGroup]);
+  const expectFailedAt = (result: Run, step: number, message: string) => {
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${STEPS[step]}`);
+    expect(result.failures[0]).toContain(message);
+    STEPS.slice(step + 1, -1).forEach(skipped =>
+      expect(result.lines).toContain(
+        `SKIP ${GROUP} ${skipped} (an earlier proof in this group failed)`
+      )
+    );
+    expect(result.lines).toContain(`PASS ${GROUP} ${CLEANUP}`);
+    expect(stub!.simCooks().every(c => c.status === 'completed')).toBe(true);
+    expect(stub!.phoneIds()).toEqual([]);
+  };
+  const smokerEdits = () =>
+    stub!.requests
+      .filter(
+        r => r.method === 'PUT' && /^\/api\/cooks\/[^/]+\/smoker-(target|range)$/.test(r.path)
+      )
+      .map(r => r.path.replace(/^\/api\/cooks\/[^/]+\//, ''));
+
+  it("the readings sit outside the first Smoker Target's range and inside the new one's", () => {
+    expect(Math.abs(NEW_SMOKER_TARGET - FIRST_SMOKER_TARGET)).toBeGreaterThan(SMOKER_RANGE);
+    // The stub's default range would take them in: the proof must set its own.
+    expect(Math.abs(NEW_SMOKER_TARGET - FIRST_SMOKER_TARGET)).toBeLessThanOrEqual(
+      STUB_DEFAULT_SMOKER_RANGE
+    );
+    expect(SMOKER_READY_SIMDEVICE_ARGS).toEqual([
+      '--twin',
+      '--count',
+      '2',
+      '--interval',
+      '2s',
+      '--smoker',
+      String(NEW_SMOKER_TARGET),
+      '--timeout',
+      '60s',
+    ]);
+  });
+
+  it('(a) passes: Smoker Ready fires for the changed Smoker Target at the second reading, its Notification is sent, and the stopped cook keeps both', async () => {
+    const result = await runSmokerReady();
+
+    expect(result.failures).toEqual([]);
+    expect(result.exitCode).toBe(0);
+    STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
+    expect(result.lines.filter(line => line.startsWith('METRIC smoker-ready-ms '))).toHaveLength(1);
+    expect(
+      result.lines.filter(line => line.startsWith('METRIC smoker-ready-token-gone-ms '))
+    ).toHaveLength(1);
+    expect(smokerEdits()).toEqual(['smoker-range', 'smoker-target']);
+    expect(stub!.twinRuns).toEqual([SMOKER_READY_SIMDEVICE_ARGS]);
+    expect(stub!.phoneIds()).toEqual([]);
+    expect(stub!.simCooks()).toEqual([expect.objectContaining({ status: 'completed' })]);
+    // The token goes in a POST body only; GET and DELETE name its id.
+    expect(
+      stub!.requests
+        .filter(r => r.path.startsWith('/api/users/me/push-tokens'))
+        .map(r => `${r.method} ${r.path}`)
+    ).toEqual([
+      'POST /api/users/me/push-tokens',
+      'GET /api/users/me/push-tokens',
+      'GET /api/users/me/push-tokens',
+      `DELETE /api/users/me/push-tokens/${MADE_UP_PHONE_TOKEN_ID}`,
+    ]);
+  });
+
+  it('(b) fails naming the 90 s cap when Smoker Ready never fires, and still stops the cook', async () => {
+    const result = await runSmokerReady({ smokerReadyFault: 'never' });
+
+    expectFailedAt(result, 7, 'Smoker Ready was not ready within the 90 s cap; last smokerReady');
+    const polls = stub!.requests.filter(
+      r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)
+    );
+    expect(polls).toHaveLength(1 + 90 / 2);
+    expect(fakeClock.slept).toEqual(
+      Array.from({ length: 90 / 2 }, () => SMOKER_READY_POLL.intervalMs)
+    );
+  });
+
+  it('(b) fails when the rule judges the readings against the first Smoker Target, not the changed one', async () => {
+    const result = await runSmokerReady({ smokerReadyFault: 'old-target' });
+
+    expectFailedAt(result, 7, 'Smoker Ready was not ready within the 90 s cap');
+  });
+
+  it('(b) fails when Smoker Ready is recorded at the first reading, not the second', async () => {
+    const result = await runSmokerReady({ smokerReadyFault: 'first-reading' });
+
+    expectFailedAt(
+      result,
+      7,
+      `Smoker Ready is ready at "${TWIN_TIMESTAMP}", not at the second reading's timestamp ` +
+        TWIN_SECOND_TIMESTAMP
+    );
+  });
+
+  it('(b) fails when the new Smoker Target replaces the history instead of joining it', async () => {
+    const result = await runSmokerReady({ smokerEditFault: 'history-replaced' });
+
+    expectFailedAt(result, 5, 'the cook\'s smokerTargets are [{"temperature":300');
+    expect(stub!.twinRuns).toEqual([]);
+  });
+
+  it('(b) fails when the range answers 200 without changing', async () => {
+    const result = await runSmokerReady({ smokerEditFault: 'range-ignored' });
+
+    expectFailedAt(
+      result,
+      4,
+      `the cook's smokerRange is ${STUB_DEFAULT_SMOKER_RANGE}, not ${SMOKER_RANGE}`
+    );
+    expect(smokerEdits()).toEqual(['smoker-range']);
+  });
+
+  it.each([
+    ['range-refused', 4, ['smoker-range']],
+    ['target-refused', 5, ['smoker-range', 'smoker-target']],
+  ] as const)(
+    '(b) fails on the status when %s, and still stops the cook',
+    async (fault, step, edits) => {
+      const result = await runSmokerReady({ smokerEditFault: fault });
+
+      expectFailedAt(result, step, 'expected 200, got 409 (COOK_NOT_ACTIVE)');
+      expect(smokerEdits()).toEqual(edits);
+      expect(stub!.twinRuns).toEqual([]);
+    }
+  );
+
+  it('(c) fails with the exit code when simdevice exits 1, and still stops the cook', async () => {
+    const result = await runSmokerReady({}, 'exit1');
+
+    expectFailedAt(result, 6, 'simdevice exited 1, expected 0');
+  });
+
+  it('(b) fails naming the 60 s cap when the made-up token is never deleted, and still removes it', async () => {
+    const result = await runSmokerReady({ alertFault: 'kept' });
+
+    expectFailedAt(result, 8, 'the made-up token was still registered 60 s after Smoker Ready');
+    expect(fakeClock.slept).toEqual(
+      Array.from(
+        { length: TOKEN_GONE_POLL.capMs / TOKEN_GONE_POLL.intervalMs },
+        () => TOKEN_GONE_POLL.intervalMs
+      )
+    );
+  });
+});
+
+describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-range (#370)', () => {
+  const put = (path: string, body: unknown, token = TOKEN) =>
+    fetch(`${stub!.baseUrl}${path}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const startCook = async (smokerTarget?: number, deviceId = SIM_DEVICE) => {
+    const id = randomUUID();
+    const response = await fetch(`${stub!.baseUrl}/cooks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name: 'stub check', deviceId, smokerTarget }),
+    });
+    expect(response.status).toBe(201);
+    return id;
+  };
+
+  beforeEach(async () => {
+    stub = await startStub({ allowAnyDevice: true });
+  });
+
+  it('refuses a body the route refuses: 400 VALIDATION_ERROR', async () => {
+    const id = await startCook(225);
+    for (const [route, body] of [
+      ['smoker-target', { smokerTarget: 0 }],
+      ['smoker-target', { smokerTarget: 1001 }],
+      ['smoker-target', { smokerTarget: 300, smokerRange: 10 }],
+      ['smoker-target', { smokerRange: 10 }],
+      ['smoker-range', { smokerRange: 0 }],
+      ['smoker-range', { smokerRange: 201 }],
+      ['smoker-range', { smokerRange: '25' }],
+    ] as const) {
+      const response = await put(`/cooks/${id}/${route}`, body);
+      expect([
+        route,
+        response.status,
+        ((await response.json()) as { error: string }).error,
+      ]).toEqual([route, 400, 'VALIDATION_ERROR']);
+    }
+  });
+
+  it("answers 404 for another caller's or an unknown cook, and 409 for a stopped one", async () => {
+    const id = await startCook(225);
+    expect(
+      (await put(`/cooks/${id}/smoker-target`, { smokerTarget: 300 }, PEER_TOKEN)).status
+    ).toBe(404);
+    expect((await put(`/cooks/${randomUUID()}/smoker-range`, { smokerRange: 30 })).status).toBe(
+      404
+    );
+    await fetch(`${stub!.baseUrl}/cooks/${id}/stop`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    const stopped = await put(`/cooks/${id}/smoker-target`, { smokerTarget: 300 });
+    expect(stopped.status).toBe(409);
+    expect(((await stopped.json()) as { error: string }).error).toBe('COOK_NOT_ACTIVE');
+  });
+
+  it("answers 403 DEVICE_NOT_OWNED and changes nothing when the caller no longer owns the cook's device", async () => {
+    // update-cook-smoker.ts checks ownership after the 409: a cook on a device
+    // the owner does not hold (allowAnyDevice let it start) stands in for one
+    // whose device was released.
+    const id = await startCook(225, 'not-the-owners-device');
+    for (const [route, body] of [
+      ['smoker-target', { smokerTarget: 300 }],
+      ['smoker-range', { smokerRange: 30 }],
+    ] as const) {
+      const response = await put(`/cooks/${id}/${route}`, body);
+      expect([
+        route,
+        response.status,
+        ((await response.json()) as { error: string }).error,
+      ]).toEqual([route, 403, 'DEVICE_NOT_OWNED']);
+    }
+    const cook = (await (
+      await fetch(`${stub!.baseUrl}/cooks/${id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+    ).json()) as { smokerTarget: number; smokerRange: number };
+    expect([cook.smokerTarget, cook.smokerRange]).toEqual([225, STUB_DEFAULT_SMOKER_RANGE]);
+  });
+
+  it('a new Smoker Target joins the history and makes Smoker Ready pending; the value already set and a new range change neither', async () => {
+    const id = await startCook(225);
+    const same = (await (
+      await put(`/cooks/${id}/smoker-target`, { smokerTarget: 225 })
+    ).json()) as {
+      smokerTargets: Array<{ temperature: number }>;
+    };
+    expect(same.smokerTargets.map(t => t.temperature)).toEqual([225]);
+    const changed = (await (
+      await put(`/cooks/${id}/smoker-target`, { smokerTarget: 300 })
+    ).json()) as {
+      smokerTarget: number;
+      smokerTargets: Array<{ temperature: number }>;
+      smokerReady: { state: string };
+    };
+    expect(changed.smokerTarget).toBe(300);
+    expect(changed.smokerTargets.map(t => t.temperature)).toEqual([225, 300]);
+    expect(changed.smokerReady).toEqual({ state: 'pending' });
+    const ranged = (await (await put(`/cooks/${id}/smoker-range`, { smokerRange: 30 })).json()) as {
+      smokerRange: number;
+      smokerTargets: Array<{ temperature: number }>;
+    };
+    expect(ranged.smokerRange).toBe(30);
+    expect(ranged.smokerTargets.map(t => t.temperature)).toEqual([225, 300]);
+  });
+});
+
 describe('signalr isolation (HAR-67, against the stub and a fake simdevice)', () => {
   const GROUP = 'signalr isolation ›';
   const STEPS = [
@@ -4935,14 +5396,14 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
     // No simdevice top-up: the only sends are the isolation proof's (HAR-67),
     // the live push's (HAR-63) and the round trip's, one reading each, besides
-    // the twin group's two reconnects (HAR-68), the milestone-reached group's one
-    // and the run's one claim of the device (HAR-140: a twin sync, then its
+    // the twin group's two reconnects (HAR-68), the milestone-reached and
+    // smoker-ready groups' one each (#370) and the run's one claim of the device (HAR-140: a twin sync, then its
     // claim code).
     expect(stub!.topups).toEqual([]);
     // HAR-140: the simulated device's runs only; fresh devices run as themselves.
     const execs = result.lines.filter(line => /^\s+EXEC\s+simdevice\s(?!\()/.test(line));
     const sends = execs.filter(line => !/^\s+EXEC\s+simdevice (--twin|claim-code)\s/.test(line));
-    expect(execs).toHaveLength(sends.length + 5);
+    expect(execs).toHaveLength(sends.length + 6);
     expect(sends).toHaveLength(3);
     sends.forEach(line => expect(line).toMatch(/^\s+EXEC\s+simdevice --count 1\s/));
     // Two walks, page by page by continuation token: never an offset, never a total.
