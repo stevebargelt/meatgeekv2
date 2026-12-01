@@ -7,6 +7,7 @@
 #   - cook-stop POST        : apps/api/src/functions/cooks/stop-cook.ts
 #   - cook-targets PUT      : apps/api/src/functions/cooks/update-cook-targets.ts
 #   - milestone-acknowledge POST : apps/api/src/functions/cooks/acknowledge-milestone.ts
+#   - alarm-acknowledge POST : apps/api/src/functions/cooks/acknowledge-alarm.ts
 #
 # Identity comes only from the Easy Auth principal (X-MS-CLIENT-PRINCIPAL).
 # Cooks live in the caller's own partition of the cooks container.
@@ -883,9 +884,97 @@ milestone-acknowledge:
       '500':
         $ref: '#/shared/cook-server-error'
 
+alarm-acknowledge:
+  post:
+    operationId: acknowledgeAlarm
+    summary: Acknowledge an Alarm
+    description: |
+      The Owner acknowledges Alarm `{alarmId}` of their running cook
+      `{cookId}` (#296), from the notification's Acknowledge action or the
+      app, and gets the cook back directly (NOT wrapped in ApiResponse).
+      Mirrors apps/api/src/functions/cooks/acknowledge-alarm.ts:
+        - The Alarm gets `acknowledgedAt` (server clock) and its Notification
+          stops repeating. It stays open until it clears.
+        - Acknowledging an Alarm that is already acknowledged or cleared
+          changes nothing and returns the cook (200), so a retried
+          notification action is safe.
+        - The request has no body. The cook is point-read in the caller's
+          partition: absent there is 404 NOT_FOUND, and so is an Alarm the
+          cook does not have. A cook that is not `active` is 409
+          COOK_NOT_ACTIVE. Its device must be registered to the caller, else
+          403 DEVICE_NOT_OWNED. None of these write.
+    tags: [cooks]
+    parameters:
+      - name: cookId
+        in: path
+        required: true
+        description: Id of the cook. An id that is only whitespace is 400.
+        schema:
+          type: string
+      - name: alarmId
+        in: path
+        required: true
+        description: Id of the Alarm, percent-encoded. An id that is only whitespace is 400.
+        schema:
+          type: string
+    responses:
+      '200':
+        description: The cook, with the Alarm acknowledged (or unchanged, when it was already acknowledged or cleared).
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/cook.yaml#/Cook'
+      '400':
+        description: |
+          VALIDATION_ERROR: `{cookId}` or `{alarmId}` is blank. No Cosmos
+          call is made.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthenticated'
+      '403':
+        $ref: '#/shared/device-not-owned'
+      '404':
+        description: NOT_FOUND. No cook with this id in the caller's partition, or no such Alarm on it.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '409':
+        description: |
+          COOK_NOT_ACTIVE. The cook is not running (it has ended, or was stopped
+          while the request was made). Nothing was written.
+        headers:
+          X-Request-ID:
+            $ref: '../components/headers.yaml#/X-Request-ID'
+          x-meatgeek-request-charge:
+            $ref: '../components/headers.yaml#/RequestCharge'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/common.yaml#/ErrorResponse'
+      '500':
+        $ref: '#/shared/cook-server-error'
+
 # Pieces the operations above share. Not path items: openapi.yaml references
 # only cooks-collection, cook-item, cook-chart, cook-stop, cook-targets,
-# cook-smoker-target, cook-smoker-range and milestone-acknowledge.
+# cook-smoker-target, cook-smoker-range, milestone-acknowledge and
+# alarm-acknowledge.
 shared:
   device-not-owned:
     description: |

@@ -161,3 +161,45 @@ struct CutsSection: View {
         }
     }
 }
+
+/// The cook screen's open Alarms (#296), prominent at the top while the cook
+/// runs, each with Acknowledge until acknowledged. An acknowledged Alarm stays
+/// until it clears.
+struct AlarmsSection: View {
+    let model: CookDetailModel
+    let cook: Cook
+
+    var body: some View {
+        let alarms = model.openAlarms(of: cook)
+        if !alarms.isEmpty {
+            Section {
+                ForEach(alarms, id: \.id) { alarm in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(AlarmText.title(alarm, cook: cook, unit: model.unit(of: cook)), systemImage: "exclamationmark.triangle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier(AccessibilityID.cookDetailAlarm(alarm.id))
+                        if alarm.acknowledgedAt != nil {
+                            Text("Acknowledged").foregroundStyle(.secondary)
+                        } else {
+                            Button(model.acknowledgingAlarms.contains(alarm.id) ? "Acknowledging…" : "Acknowledge") {
+                                Task { await model.acknowledge(alarmID: alarm.id) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                            .disabled(model.acknowledgingAlarms.contains(alarm.id))
+                            .accessibilityIdentifier(AccessibilityID.cookDetailAcknowledgeAlarm(alarm.id))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                if let problem = model.acknowledgeAlarmProblem {
+                    ProblemText(problem: problem)
+                        .accessibilityIdentifier(AccessibilityID.cookDetailAcknowledgeAlarmProblem)
+                }
+            } header: {
+                Text("Alarm")
+            }
+        }
+    }
+}

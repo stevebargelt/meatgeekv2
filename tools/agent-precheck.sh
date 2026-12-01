@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # The checks to run before every push: lint, test, typecheck and build for every
-# Nx project the branch changes (compared with origin/main), and the
+# Nx project the branch changes (compared with origin/main, uncommitted and
+# untracked files included, so it can run before the first commit), and the
 # no-real-time guard. CI runs more (Go, Terraform, iOS); AGENTS.md lists those.
 #
 #   bash tools/agent-precheck.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 git fetch -q origin main
-npx nx affected -t lint test typecheck build --base=origin/main --head=HEAD
+npx nx affected -t lint test typecheck build --base=origin/main
 node tools/no-real-time/check.mjs
 echo "agent-precheck: passed"

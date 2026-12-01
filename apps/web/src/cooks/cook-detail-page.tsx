@@ -8,6 +8,7 @@ import type { TemperatureMessage } from '../live/hub';
 import { LivePanel } from '../live/live-panel';
 import { formatTemperature, formatTemperatureSpread } from '../live/format';
 import { MAX_PUSHED_ROWS } from './chart-series';
+import { CookAlarms } from './cook-alarms';
 import { CookChart } from './cook-chart';
 import { CookCuts } from './cook-cuts';
 import { formatDateTime, formatElapsed, useNow } from './time';
@@ -21,7 +22,8 @@ type DetailState =
 
 /**
  * GET /cooks/{cookId}: the cook's fields (the current Smoker Target and Smoker
- * Range read-only), and a Stop button while it is active.
+ * Range read-only), its open Alarms with Acknowledge (#296), and a Stop button
+ * while it is active.
  */
 export function CookDetailPage() {
   const api = useApi();
@@ -91,7 +93,7 @@ export function CookDetailPage() {
   return (
     <CookDetail
       cook={state.cook}
-      onStopped={cook => setState({ status: 'loaded', cook })}
+      onChanged={cook => setState({ status: 'loaded', cook })}
       onEnded={reread}
     />
   );
@@ -99,11 +101,11 @@ export function CookDetailPage() {
 
 function CookDetail({
   cook,
-  onStopped,
+  onChanged,
   onEnded,
 }: {
   cook: Cook;
-  onStopped: (cook: Cook) => void;
+  onChanged: (cook: Cook) => void;
   onEnded: (fallback: Cook) => void;
 }) {
   const devices = useDevices();
@@ -127,6 +129,7 @@ function CookDetail({
         <Link to="/cooks">← Cooks</Link>
       </p>
       <h1>{cook.name}</h1>
+      {active && <CookAlarms cook={cook} unit={unit} onChanged={onChanged} />}
       <dl className="cook-fields">
         <Field label="Status">{cook.status}</Field>
         <Field label="Device">{deviceLabel(cook.deviceId, devices)}</Field>
@@ -149,7 +152,7 @@ function CookDetail({
         <Field label="Notes">{cook.notes}</Field>
       </dl>
 
-      {active && <StopCook cook={cook} onStopped={onStopped} />}
+      {active && <StopCook cook={cook} onStopped={onChanged} />}
 
       <CookCuts cuts={cook.cuts} unit={unit} />
 

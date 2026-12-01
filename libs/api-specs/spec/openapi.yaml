@@ -84,6 +84,8 @@ paths:
     $ref: './paths/cooks.yaml#/cook-smoker-range'
   /cooks/{cookId}/milestones/{milestoneId}/acknowledge:
     $ref: './paths/cooks.yaml#/milestone-acknowledge'
+  /cooks/{cookId}/alarms/{alarmId}/acknowledge:
+    $ref: './paths/cooks.yaml#/alarm-acknowledge'
   /negotiate:
     $ref: './paths/negotiate.yaml#/negotiate'
   /temperatures/current/{deviceId}:
@@ -198,6 +200,10 @@ components:
       $ref: './components/schemas/cook.yaml#/MilestoneState'
     Milestone:
       $ref: './components/schemas/cook.yaml#/Milestone'
+    AlarmKind:
+      $ref: './components/schemas/cook.yaml#/AlarmKind'
+    Alarm:
+      $ref: './components/schemas/cook.yaml#/Alarm'
     Cut:
       $ref: './components/schemas/cook.yaml#/Cut'
     MilestoneInput:

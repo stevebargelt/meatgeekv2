@@ -258,6 +258,9 @@ struct CookDetailView: View {
         List {
             // The live readings first: while a cook runs they are what the
             // screen is for.
+            // An open Alarm above everything (#296): it needs the Owner now.
+            AlarmsSection(model: model, cook: cook)
+
             if cook.status == .active, let live = model.live {
                 LivePanelView(model: live)
             }
