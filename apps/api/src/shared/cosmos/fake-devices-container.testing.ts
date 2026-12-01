@@ -8,8 +8,9 @@ import type { Container } from '@azure/cosmos';
  * keyed by `id` in partition `/id`, system properties (`_rid`, `_self`, `_etag`,
  * `_attachments`, `_ts`) stamped on every stored document, 404 on a missing
  * point read, 409 on `create` of an existing id, 412 on a replace whose
- * If-Match ETag is stale (an access condition of another type is not one), and 404 on a delete of a missing id. Every operation
- * reports a request charge.
+ * If-Match ETag is stale (an access condition of another type is not one),
+ * and 404 on a delete of a missing id. Every operation reports a request
+ * charge.
  *
  * `failNext` makes the next matching operation throw an error shaped like an
  * SDK ErrorResponse, its text carrying the account endpoint so tests can prove

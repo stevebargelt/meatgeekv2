@@ -98,11 +98,11 @@ describe('PushTokensRepository writes', () => {
   it('retries on 412 when another phone wrote in between, keeping both tokens and every charge', async () => {
     const { fake, repository } = setup();
     await repository.register(USER_ID, TOKEN);
-    let touched = false;
+    let newEtag: unknown;
     fake.beforeReplace = id => {
-      if (!touched && id === TOKENS_DOC) {
-        touched = true;
+      if (newEtag === undefined && id === TOKENS_DOC) {
         fake.touch(id);
+        newEtag = fake.stored(id)?.['_etag'];
       }
     };
     const calledBefore = fake.calls.length;
@@ -112,7 +112,9 @@ describe('PushTokensRepository writes', () => {
     expect(storedTokenIds(fake)).toEqual([pushTokenId(TOKEN), pushTokenId(OTHER_TOKEN)].sort());
     const replaces = replacesOf(fake, TOKENS_DOC);
     expect(replaces).toHaveLength(2);
-    expect(replaces[1].ifMatch).not.toBe(replaces[0].ifMatch);
+    expect(newEtag).toEqual(expect.any(String));
+    expect(replaces[0].ifMatch).not.toBe(newEtag);
+    expect(replaces[1].ifMatch).toBe(newEtag);
     // Tokens document: read, failed replace, read, replace. Owner document
     // of the new token: read (404), create.
     expect(fake.calls.slice(calledBefore).map(c => c.operation)).toEqual([
@@ -171,8 +173,8 @@ describe('PushTokensRepository writes', () => {
     const { fake, repository } = setup();
     await repository.register(USER_ID, TOKEN);
     let touches = 0;
-    // One more conflict than the store tries, so a store that tried a
-    // fourth time would succeed, not hang.
+    // Exactly as many conflicts as the store tries: a store that tried once
+    // more would find none and succeed, so it fails this test, not hang.
     fake.beforeReplace = id => {
       if (touches < PUSH_TOKENS_MAX_ATTEMPTS && id === TOKENS_DOC) {
         touches += 1;
