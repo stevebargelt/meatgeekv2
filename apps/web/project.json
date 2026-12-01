@@ -100,6 +100,19 @@
         }
       ]
     },
+    "mutate": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [
+        {
+          "projects": ["api-specs"],
+          "target": "generate-types"
+        }
+      ],
+      "options": {
+        "command": "npx stryker run apps/web/stryker.config.json"
+      }
+    },
     "test": {
       "executor": "@nx/jest:jest",
       "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],

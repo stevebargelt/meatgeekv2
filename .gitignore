@@ -40,7 +40,7 @@ lerna-debug.log*
 testem.log
 /typings
 
-# Stryker mutation testing (`nx run api:mutate`): its sandbox copies of the
+# Stryker mutation testing (`nx run <project>:mutate`): its sandbox copies of the
 # repository, and the reports and incremental results it writes per project.
 .stryker-tmp/
 /reports/stryker/
