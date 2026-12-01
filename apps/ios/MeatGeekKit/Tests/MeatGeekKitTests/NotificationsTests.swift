@@ -55,17 +55,17 @@ final class FakeNotifications: NotificationsPort {
         acknowledgeFailures.append((alert, message))
     }
 
-    private var alarmAcknowledgeHandler: (@MainActor (AlarmAlert) async -> Void)?
+    private var alarmAcknowledgeHandler: (@MainActor (AlarmNotification) async -> Void)?
 
-    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmAlert) async -> Void) { alarmAcknowledgeHandler = handler }
+    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void) { alarmAcknowledgeHandler = handler }
 
     /// The User chooses Acknowledge on an Alarm's Notification (#296).
-    func chooseAlarmAcknowledge(_ alert: AlarmAlert) async { await alarmAcknowledgeHandler?(alert) }
+    func chooseAlarmAcknowledge(_ alert: AlarmNotification) async { await alarmAcknowledgeHandler?(alert) }
 
     /// What `alarmAcknowledgeFailed` was asked to show, in order.
-    private(set) var alarmAcknowledgeFailures: [(alert: AlarmAlert, message: String)] = []
+    private(set) var alarmAcknowledgeFailures: [(alert: AlarmNotification, message: String)] = []
 
-    func alarmAcknowledgeFailed(_ alert: AlarmAlert, message: String) async {
+    func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async {
         alarmAcknowledgeFailures.append((alert, message))
     }
 

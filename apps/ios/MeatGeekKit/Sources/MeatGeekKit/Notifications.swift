@@ -50,21 +50,21 @@ public protocol NotificationsPort: AnyObject {
     func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async
     /// The Alarm of a Notification whose Acknowledge action the User chose
     /// (#296), as `onAcknowledgeChosen` for a Milestone.
-    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmAlert) async -> Void)
+    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void)
     /// Tells the User an Alarm's Acknowledge did not happen, and why.
-    func alarmAcknowledgeFailed(_ alert: AlarmAlert, message: String) async
+    func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async
 }
 
 extension NotificationsPort {
     /// A port with no Acknowledge action never calls the handler.
     public func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) {}
     public func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async {}
-    public func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmAlert) async -> Void) {}
-    public func alarmAcknowledgeFailed(_ alert: AlarmAlert, message: String) async {}
+    public func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void) {}
+    public func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async {}
 }
 
 /// An Alarm's Notification (#296): its cook and the Alarm to acknowledge.
-public struct AlarmAlert: Equatable, Sendable {
+public struct AlarmNotification: Equatable, Sendable {
     public let cookID: String
     public let alarmID: String
 
@@ -125,11 +125,11 @@ public enum AlertPayload {
     }
 
     /// The cook and Alarm of an Alarm Notification; nil for any other.
-    public static func alarm(in userInfo: [AnyHashable: Any]) -> AlarmAlert? {
+    public static func alarm(in userInfo: [AnyHashable: Any]) -> AlarmNotification? {
         guard let cookID = cookID(in: userInfo),
               let alarmID = userInfo[alarmIDKey] as? String, !alarmID.isEmpty
         else { return nil }
-        return AlarmAlert(cookID: cookID, alarmID: alarmID)
+        return AlarmNotification(cookID: cookID, alarmID: alarmID)
     }
 }
 
@@ -296,7 +296,7 @@ public final class NotificationsModel {
     /// The Acknowledge action of an Alarm Notification (#296): acknowledges
     /// it at the API, which stops the repeats, as `acknowledge(_:)` does a
     /// Milestone.
-    public func acknowledge(_ alert: AlarmAlert) async {
+    public func acknowledge(_ alert: AlarmNotification) async {
         enqueue { [self] in
             await session.restoreIfNotStarted()
             let outcome = await AlarmAcknowledgement.send(

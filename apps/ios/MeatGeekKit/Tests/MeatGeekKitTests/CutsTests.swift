@@ -399,7 +399,7 @@ struct AlarmAcknowledgeTests {
 
     @Test("an Alarm Notification's payload names its cook and Alarm; any other has none")
     func payload() {
-        #expect(AlertPayload.alarm(in: ["cookId": "c1", "alarmId": "a1"]) == AlarmAlert(cookID: "c1", alarmID: "a1"))
+        #expect(AlertPayload.alarm(in: ["cookId": "c1", "alarmId": "a1"]) == AlarmNotification(cookID: "c1", alarmID: "a1"))
         #expect(AlertPayload.alarm(in: ["cookId": "c1", "milestoneId": "m1"]) == nil)
         #expect(AlertPayload.alarm(in: ["cookId": "c1", "alarmId": ""]) == nil)
         #expect(AlertPayload.alarmCategory == "ALARM_RAISED")
@@ -414,7 +414,7 @@ struct AlarmAcknowledgeTests {
         let cooks = CooksModel(devices: devices, now: { fixedNow }, notifications: notifications)
         await cooks.start()
 
-        await port.chooseAlarmAcknowledge(AlarmAlert(cookID: "c1", alarmID: Self.alarmID))
+        await port.chooseAlarmAcknowledge(AlarmNotification(cookID: "c1", alarmID: Self.alarmID))
 
         #expect(ids.all == ["c1/\(Self.alarmID)"])
         #expect(notifications.lastAlarmAcknowledgement == .acknowledged(Self.acknowledged(Self.open)))
@@ -429,7 +429,7 @@ struct AlarmAcknowledgeTests {
             Self.api(answer: { .conflict(.init(body: .json(F.error(.cookNotActive, "ended", "req-409")))) }),
             port: port
         )
-        let alert = AlarmAlert(cookID: "c1", alarmID: Self.alarmID)
+        let alert = AlarmNotification(cookID: "c1", alarmID: Self.alarmID)
         await port.chooseAlarmAcknowledge(alert)
         #expect(port.alarmAcknowledgeFailures.map(\.message) == [AlarmAcknowledgement.notActiveMessage])
         #expect(refused.lastAlarmAcknowledgement != nil)

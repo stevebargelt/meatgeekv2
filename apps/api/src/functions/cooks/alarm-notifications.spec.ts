@@ -189,6 +189,27 @@ describe('#296 Alarm Notifications on a timer', () => {
     expect(w.current().alarmsStored).toBeUndefined();
   });
 
+  it('sends again on the next tick when recording the Notification fails after the pushes', async () => {
+    const w = world(cook());
+    const repository = w.deps.getRepository();
+    let fail = true;
+    w.deps.getRepository = () => ({
+      ...repository,
+      updateActiveCook: async (userId, id, change) => {
+        if (fail) throw new Error('cosmos unavailable');
+        return repository.updateActiveCook(userId, id, change);
+      },
+    });
+    await expect(w.tick(0)).resolves.toMatchObject({ notified: 0 });
+    expect(w.current().alarmsStored).toBeUndefined();
+    fail = false;
+    await w.tick(30);
+    expect(w.sent).toHaveLength(4);
+    expect(w.current().alarmsStored?.notifiedAt).toEqual({
+      [`smokerOutOfRange:${RAISED}`]: at(30).toISOString(),
+    });
+  });
+
   it('sends again on the next tick when a phone got no answer from Apple', async () => {
     let unavailable = true;
     const w = world(cook(), {

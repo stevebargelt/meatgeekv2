@@ -764,6 +764,8 @@ export class CooksRepository {
    * owner, for the Alarm Notification timer. Cross-partition like
    * {@link listActivityRestartsDue}, and like it reads only ids, owners and
    * devices; whether a Notification is due is decided on the cook read again.
+   * Pages are read to the end or to `maxItemCount` (running cooks are few, one
+   * per device); a cook past the cap is listed on a later tick once others clear.
    */
   async listCooksWithUnacknowledgedAlarms(
     maxItemCount = MAX_PAGE_SIZE

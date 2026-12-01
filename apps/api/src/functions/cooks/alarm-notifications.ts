@@ -39,6 +39,10 @@ import { isDeadToken, type TemperatureUnit } from './target-alerts';
  * network failure, a 5xx, a 429) leaves it due, so it goes out again on the
  * next tick. An Owner with no phones has it recorded too.
  *
+ * ORDER. Send, then record. When the record's write fails after the pushes
+ * went out, the Notification is still due and goes out again on the next
+ * tick: a duplicate on the phone, never a missed repeat.
+ *
  * One cook's failure never stops the others. Logs counts only.
  */
 

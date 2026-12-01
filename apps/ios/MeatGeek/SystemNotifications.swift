@@ -21,8 +21,8 @@ final class SystemNotifications: NSObject, NotificationsPort {
     /// Actions chosen before the handler was set, each with the delegate
     /// call waiting for it to be handled.
     private var pendingAcknowledges: [(MilestoneAlert, CheckedContinuation<Void, Never>)] = []
-    private var alarmAcknowledgeHandler: (@MainActor (AlarmAlert) async -> Void)?
-    private var pendingAlarmAcknowledges: [(AlarmAlert, CheckedContinuation<Void, Never>)] = []
+    private var alarmAcknowledgeHandler: (@MainActor (AlarmNotification) async -> Void)?
+    private var pendingAlarmAcknowledges: [(AlarmNotification, CheckedContinuation<Void, Never>)] = []
 
     /// Becomes the notification center's delegate. Called from
     /// `application(_:didFinishLaunchingWithOptions:)`, as Apple requires
@@ -105,7 +105,7 @@ final class SystemNotifications: NSObject, NotificationsPort {
         }
     }
 
-    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmAlert) async -> Void) {
+    func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void) {
         alarmAcknowledgeHandler = handler
         let pending = pendingAlarmAcknowledges
         pendingAlarmAcknowledges = []
@@ -118,7 +118,7 @@ final class SystemNotifications: NSObject, NotificationsPort {
     }
 
     /// As `acknowledgeChosen(_:)`, for an Alarm.
-    private func alarmAcknowledgeChosen(_ alert: AlarmAlert) async {
+    private func alarmAcknowledgeChosen(_ alert: AlarmNotification) async {
         if let alarmAcknowledgeHandler {
             await alarmAcknowledgeHandler(alert)
         } else {
@@ -128,7 +128,7 @@ final class SystemNotifications: NSObject, NotificationsPort {
         }
     }
 
-    func alarmAcknowledgeFailed(_ alert: AlarmAlert, message: String) async {
+    func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async {
         let content = UNMutableNotificationContent()
         content.title = AlertPayload.acknowledgeFailedTitle
         content.body = message
