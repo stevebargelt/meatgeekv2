@@ -8,7 +8,7 @@ import type { Container } from '@azure/cosmos';
  * keyed by `id` in partition `/id`, system properties (`_rid`, `_self`, `_etag`,
  * `_attachments`, `_ts`) stamped on every stored document, 404 on a missing
  * point read, 409 on `create` of an existing id, 412 on a replace whose
- * If-Match ETag is stale, and 404 on a delete of a missing id. Every operation
+ * If-Match ETag is stale (an access condition of another type is not one), and 404 on a delete of a missing id. Every operation
  * reports a request charge.
  *
  * `failNext` makes the next matching operation throw an error shaped like an
@@ -134,7 +134,8 @@ export class FakeDevicesContainer {
         options?: { accessCondition?: { type: string; condition: string } }
       ) => {
         this.beforeReplace?.(id);
-        const ifMatch = options?.accessCondition?.condition;
+        const condition = options?.accessCondition;
+        const ifMatch = condition?.type === 'IfMatch' ? condition.condition : undefined;
         this.calls.push({ operation: 'replace', id, partitionKey, ifMatch });
         this.takeFailure('replace', WRITE_CHARGE);
         const current = this.documents.get(id);
