@@ -112,11 +112,12 @@ export async function restartDueCookActivities(
 
 export async function restartCookActivitiesHandler(
   _timer: Timer,
-  context: InvocationContext
+  context: InvocationContext,
+  deps: RestartCookActivitiesDeps = defaultRestartCookActivitiesDeps
 ): Promise<void> {
   try {
     const sweep = await restartDueCookActivities(
-      defaultRestartCookActivitiesDeps,
+      deps,
       message => context.warn(message),
       message => context.log(message)
     );

@@ -44,9 +44,9 @@ import { smokerStateOf } from './cook-smoker';
  * warning, {@link ACTIVITY_CHANNEL_FAILED}, with the cook id, the operation,
  * Apple's status and reason (#329; see docs/monitoring/observability.md).
  * Every channel call, answered or not, is also one info line,
- * {@link ACTIVITY_CHANNEL_CALL}, with Apple's status and, for a broadcast, the
+ * {@link channelCallMessage}, with Apple's status and, for a broadcast, the
  * event, priority and `apns-id` (#510). A due update that fails before any
- * channel call is one warning, {@link ACTIVITY_UPDATE_FAILED}. No token, key
+ * channel call is one warning, {@link updateFailedMessage}. No token, key
  * or channel id is logged.
  */
 
@@ -217,12 +217,6 @@ export interface ActivityUpdateDeps {
 /** #329: the stable start of the warning for a failed channel call, for App Insights. */
 export const ACTIVITY_CHANNEL_FAILED = 'activity channel call failed';
 
-/** #510: the stable start of the info line for every channel call. */
-export const ACTIVITY_CHANNEL_CALL = 'activity channel call';
-
-/** #510: the warning for an update that failed before any channel call. */
-export const ACTIVITY_UPDATE_FAILED = 'activity update failed';
-
 export type ChannelOperation = 'create' | 'broadcast' | 'delete';
 
 /**
@@ -276,8 +270,20 @@ export function channelCallMessage(
   status: number | 'none',
   detail: string
 ): string {
-  const head = `${ACTIVITY_CHANNEL_CALL} op=${operation} cookId=${cookId} status=${status}`;
+  // The words are written here, not in a module constant, so the tests that
+  // build a line hold them (a constant is evaluated once, at load).
+  const head = `activity channel call op=${operation} cookId=${cookId} status=${status}`;
   return detail === '' ? head : `${head} ${detail}`;
+}
+
+/**
+ * #510: the warning for a due update that failed before any channel call:
+ * the reading stream's `step` (`unit`, `write`) when it has one, and the
+ * error as one word ({@link errorCode}), never its text.
+ */
+export function updateFailedMessage(cookId: string, error: unknown, step?: 'unit' | 'write'): string {
+  const where = step === undefined ? '' : ` step=${step}`;
+  return `activity update failed cookId=${cookId}${where} reason=${errorCode(error)}`;
 }
 
 /**
@@ -392,7 +398,7 @@ export async function updateCookActivity(
       // #510: a due update that never reached Apple (missing APNs settings)
       // is one warning, not silence.
       try {
-        deps.warn?.(`${ACTIVITY_UPDATE_FAILED} cookId=${cook.id} reason=${errorCode(error)}`);
+        deps.warn?.(updateFailedMessage(cook.id, error));
       } catch {
         // Logging never changes the outcome.
       }

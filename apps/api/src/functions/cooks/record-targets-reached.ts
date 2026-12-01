@@ -22,7 +22,7 @@ import {
   type AlertOutcome,
   type TemperatureUnit,
 } from './target-alerts';
-import { ACTIVITY_UPDATE_FAILED, errorCode, updateCookActivity } from './cook-activity';
+import { updateCookActivity, updateFailedMessage } from './cook-activity';
 import { milestoneFields, milestoneStateOf } from './cook-milestones';
 import { alarmFields, alarmsAfterReadings, alarmStateOf } from './cook-alarms';
 import {
@@ -218,9 +218,7 @@ async function updateActivity(
     return outcome.sent === undefined ? 0 : 1;
   } catch (error) {
     try {
-      context.warn(
-        `${ACTIVITY_UPDATE_FAILED} cookId=${group.cookId} step=${step} reason=${errorCode(error)}`
-      );
+      context.warn(updateFailedMessage(group.cookId, error, step));
     } catch {
       // Logging never changes the outcome.
     }

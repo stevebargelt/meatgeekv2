@@ -14,14 +14,16 @@ import {
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { ApnsConfigError } from '../../shared/apns/apns-config';
 import {
-  ACTIVITY_CHANNEL_CALL,
   ACTIVITY_CHANNEL_FAILED,
-  ACTIVITY_UPDATE_FAILED,
   channelCallMessage,
   endCookActivity,
   updateCookActivity,
+  updateFailedMessage,
   watchChannels,
 } from './cook-activity';
+
+/** #510: the words every channel call's info line starts with (the App Insights query's). */
+const ACTIVITY_CHANNEL_CALL = 'activity channel call';
 import { restartCookActivity } from './cook-activity-restart';
 
 const PROVIDER_TOKEN = 'provider-token-secret';
@@ -349,7 +351,10 @@ describe('each channel call is one info line', () => {
 
   it('the lines start with the words the App Insights queries match', () => {
     expect(channelCallMessage('delete', 'c', 204, '')).toBe('activity channel call op=delete cookId=c status=204');
-    expect(ACTIVITY_UPDATE_FAILED).toBe('activity update failed');
+    expect(updateFailedMessage('c', new Error('x'))).toBe('activity update failed cookId=c reason=error');
+    expect(updateFailedMessage('c', Object.assign(new Error('x'), { code: 'ECONNRESET' }), 'write')).toBe(
+      'activity update failed cookId=c step=write reason=ECONNRESET'
+    );
   });
 
   it('a refused update is logged and warned', async () => {
@@ -465,6 +470,6 @@ describe('each channel call is one info line', () => {
     });
 
     expect(outcome).toEqual({});
-    expect(messages).toEqual([`${ACTIVITY_UPDATE_FAILED} cookId=cook-329 reason=APNS_HOST_missing`]);
+    expect(messages).toEqual(['activity update failed cookId=cook-329 reason=APNS_HOST_missing']);
   });
 });
