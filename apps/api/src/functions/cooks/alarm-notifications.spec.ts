@@ -4,12 +4,15 @@
  * arriving. A fake clock, a fake store and a fake APNs; no test waits on real
  * time.
  */
+import type { InvocationContext, Timer } from '@azure/functions';
+
 import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
 import { ALARM_CATEGORY, type Alarm } from './alarm-rule';
 import {
   ALARM_NOTIFICATIONS_SCHEDULE,
+  alarmNotificationsHandler,
   sendDueAlarmNotifications,
   type AlarmNotificationsDeps,
 } from './alarm-notifications';
@@ -55,6 +58,7 @@ function world(
   let now = at(0);
   const sent: PushRequest[] = [];
   const removed: string[] = [];
+  const calls = { listTokens: 0, writes: 0 };
   const answer = options.answer ?? (() => ok);
   const deps: AlarmNotificationsDeps = {
     getRepository: () => ({
@@ -64,6 +68,7 @@ function world(
           : [],
       getStoredCook: async () => current,
       updateActiveCook: async (_u, _i, change) => {
+        calls.writes += 1;
         if (current.status !== 'active') return { outcome: 'notActive', requestCharge: 0 };
         const fields = change(current);
         if (fields) current = { ...current, ...fields };
@@ -76,7 +81,10 @@ function world(
       },
     }),
     getPushTokens: () => ({
-      listTokens: async () => ({ tokens: options.phones ?? [phone(1), phone(2)], requestCharge: 0 }),
+      listTokens: async () => {
+        calls.listTokens += 1;
+        return { tokens: options.phones ?? [phone(1), phone(2)], requestCharge: 0 };
+      },
       remove: async (_u, tokenId) => {
         removed.push(tokenId);
         return { removed: true, requestCharge: 0 };
@@ -95,6 +103,7 @@ function world(
     deps,
     sent,
     removed,
+    calls,
     tick: async (seconds: number) => {
       now = at(seconds);
       return sendDueAlarmNotifications(deps);
@@ -185,7 +194,7 @@ describe('#296 Alarm Notifications on a timer', () => {
       },
     });
     // The read saw it active, so it is sent once; the write finds it stopped.
-    await w.tick(0);
+    await expect(w.tick(0)).resolves.toMatchObject({ notified: 0 });
     expect(w.current().alarmsStored).toBeUndefined();
   });
 
@@ -267,5 +276,162 @@ describe('#296 Alarm Notifications on a timer', () => {
     fail = false;
     await w.tick(30);
     expect(w.sent).toHaveLength(2);
+  });
+
+  it.each([
+    ['a network failure', (): PushResult => { throw new Error('socket hang up'); }],
+    ['a 500', (): PushResult => ({ accepted: false, status: 500 })],
+    ['a 503', (): PushResult => ({ accepted: false, status: 503 })],
+    ['a 429', (): PushResult => ({ accepted: false, status: 429, reason: 'TooManyRequests' })],
+  ])('counts %s as unanswered, writes nothing, and sends again on the next tick', async (_n, fails) => {
+    let failing = true;
+    const w = world(cook(), { answer: push => (push.deviceToken === 'device-2' && failing ? fails() : ok) });
+
+    await expect(w.tick(0)).resolves.toMatchObject({ notified: 0, accepted: 1, unanswered: 1 });
+    expect(w.calls.writes).toBe(0);
+
+    failing = false;
+    await w.tick(30);
+    expect(w.sent).toHaveLength(4);
+    expect(w.current().alarmsStored?.notifiedAt).toBeDefined();
+  });
+
+  it('records a Notification a phone refused for another reason: that answer is final', async () => {
+    const w = world(cook(), {
+      answer: push =>
+        push.deviceToken === 'device-1' ? { accepted: false, status: 400, reason: 'BadTopic' } : ok,
+    });
+    await expect(w.tick(0)).resolves.toMatchObject({ notified: 1, accepted: 1, unanswered: 0 });
+    expect(w.removed).toEqual([]);
+  });
+
+  it('counts a dead token once, and sends no later Alarm of the tick to it', async () => {
+    const second = alarm({ id: 'smokerOutOfRange:second', raisedAt: at(5).toISOString() });
+    const w = world(cook({ alarms: [alarm(), second] }), {
+      answer: push =>
+        push.deviceToken === 'device-1' ? { accepted: false, status: 410, reason: 'Unregistered' } : ok,
+    });
+
+    const sweep = await w.tick(10);
+
+    expect(w.sent.map(p => p.deviceToken)).toEqual(['device-1', 'device-2', 'device-2']);
+    expect(sweep).toMatchObject({ notified: 2, accepted: 2, deadTokens: 1 });
+  });
+
+  it('names the cook alone when it has no Smoker Target', async () => {
+    const w = world(cook({ targetTemps: {} }));
+    await w.tick(0);
+    expect((w.sent[0].payload as { aps: { alert: { title: string } } }).aps.alert.title).toBe(
+      'Sunday brisket: Smoker out of Range'
+    );
+  });
+
+  it('sends nothing for a cook that stopped after it was listed', async () => {
+    const w = world(cook());
+    const repository = w.deps.getRepository();
+    w.deps.getRepository = () => ({
+      ...repository,
+      listCooksWithUnacknowledgedAlarms: async () => [
+        { id: 'cook-1', userId: 'owner-a', deviceId: 'smoker-a' },
+      ],
+    });
+    w.set({ ...w.current(), status: 'completed' });
+
+    await w.tick(0);
+
+    expect(w.sent).toHaveLength(0);
+    expect(w.calls.listTokens).toBe(0);
+  });
+
+  it('reads no phones and writes nothing when no Notification is due', async () => {
+    const w = world(cook());
+    await w.tick(0);
+    const reads = w.calls.listTokens;
+    const writes = w.calls.writes;
+
+    await w.tick(60);
+
+    expect(w.calls.listTokens).toBe(reads);
+    expect(w.calls.writes).toBe(writes);
+  });
+
+  it('records the Notification for an owner with no phones even when APNs is not configured', async () => {
+    const w = world(cook(), { phones: [] });
+    w.deps.getApns = () => {
+      throw new Error('APNs settings missing');
+    };
+    await expect(w.tick(0)).resolves.toMatchObject({ notified: 1 });
+  });
+
+  it('writes nothing and counts nothing when the Alarm cleared between the read and the write', async () => {
+    const w = world(cook());
+    const repository = w.deps.getRepository();
+    w.deps.getRepository = () => ({
+      ...repository,
+      updateActiveCook: async (userId, id, change) => {
+        w.set({ ...w.current(), alarms: [alarm({ clearedAt: at(1).toISOString() })] });
+        return repository.updateActiveCook(userId, id, change);
+      },
+    });
+
+    await expect(w.tick(0)).resolves.toMatchObject({ notified: 0 });
+    expect(w.current().alarmsStored).toBeUndefined();
+  });
+
+  describe('the timer handler', () => {
+    function logs() {
+      const lines: Array<['log' | 'warn', string]> = [];
+      const context = {
+        log: (line: string) => lines.push(['log', line]),
+        warn: (line: string) => lines.push(['warn', line]),
+      } as unknown as InvocationContext;
+      return { lines, context };
+    }
+
+    it('logs the counts of a tick that found cooks', async () => {
+      const w = world(cook(), {
+        phones: [phone(1), phone(2), phone(3)],
+        answer: push =>
+          push.deviceToken === 'device-1'
+            ? { accepted: false, status: 410, reason: 'Unregistered' }
+            : push.deviceToken === 'device-3'
+              ? { accepted: false, status: 503 }
+              : ok,
+      });
+      const { lines, context } = logs();
+
+      await alarmNotificationsHandler({} as Timer, context, w.deps);
+
+      expect(lines).toEqual([
+        ['log', 'alarm-notifications: cooks=1 notified=0 accepted=1 unanswered=1 deadTokens=1'],
+      ]);
+    });
+
+    it('logs nothing on a tick with no cooks', async () => {
+      const w = world(cook({ status: 'completed' }));
+      const { lines, context } = logs();
+
+      await alarmNotificationsHandler({} as Timer, context, w.deps);
+
+      expect(lines).toEqual([]);
+    });
+
+    it('warns, without details, when the cooks cannot be listed', async () => {
+      const w = world(cook());
+      w.deps.getRepository = () => ({
+        listCooksWithUnacknowledgedAlarms: async () => {
+          throw new Error('cosmos unavailable: secret detail');
+        },
+        getStoredCook: async () => undefined,
+        updateActiveCook: async () => ({ outcome: 'notActive', requestCharge: 0 }),
+      });
+      const { lines, context } = logs();
+
+      await alarmNotificationsHandler({} as Timer, context, w.deps);
+
+      expect(lines).toEqual([
+        ['warn', 'alarm-notifications: the cooks could not be listed; retried in 30 seconds'],
+      ]);
+    });
   });
 });

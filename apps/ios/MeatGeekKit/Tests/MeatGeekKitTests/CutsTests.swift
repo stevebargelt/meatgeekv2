@@ -377,7 +377,7 @@ struct AlarmAcknowledgeTests {
 
         #expect(ids.all == ["c1/\(Self.alarmID)"])
         #expect(model.cook == Self.acknowledged(Self.open))
-        #expect(model.acknowledgeProblem == nil)
+        #expect(model.acknowledgeAlarmProblem == nil)
         #expect(model.acknowledgingAlarms.isEmpty)
         #expect(cooks.cooks.first { $0.id == "c1" } == Self.acknowledged(Self.open))
 
@@ -386,15 +386,52 @@ struct AlarmAcknowledgeTests {
         #expect(model.openAlarms(of: cleared).isEmpty)
     }
 
-    @Test("409: says the cook has ended")
+    @Test("409: says the cook has ended, with the Alarm, and reads the cook again")
     func refused() async {
-        let (_, _, _, model) = await CookDetailModelTests.detail(Self.api(answer: {
+        let gets = Recorder<String>()
+        var api = Self.api(answer: {
             .conflict(.init(body: .json(F.error(.cookNotActive, "not running", "req-409"))))
-        }))
+        })
+        api.getCookHandler = { input in
+            gets.record(input.path.cookId)
+            return .ok(.init(body: .json(Self.open)))
+        }
+        let (_, _, _, model) = await CookDetailModelTests.detail(api)
+        let before = gets.all.count
         await model.acknowledge(alarmID: Self.alarmID)
-        #expect(model.acknowledgeProblem == APIProblem(
+        #expect(model.acknowledgeAlarmProblem == APIProblem(
             status: 409, code: "COOK_NOT_ACTIVE", message: AlarmAcknowledgement.notActiveMessage, requestID: "req-409"
         ))
+        #expect(model.acknowledgeProblem == nil)
+        #expect(gets.all.count == before + 1)
+    }
+
+    @Test("404 and 500 keep the API's message, with the Alarm; the cook is unchanged")
+    func failed() async {
+        let (_, _, _, missing) = await CookDetailModelTests.detail(Self.api(answer: {
+            .notFound(.init(body: .json(F.error(.notFound, "Alarm not found", "req-404"))))
+        }))
+        await missing.acknowledge(alarmID: Self.alarmID)
+        #expect(missing.acknowledgeAlarmProblem == APIProblem(status: 404, code: "NOT_FOUND", message: "Alarm not found", requestID: "req-404"))
+        #expect(missing.acknowledgeProblem == nil)
+        #expect(missing.cook == Self.open)
+        #expect(missing.acknowledgingAlarms.isEmpty)
+
+        let (_, _, _, broken) = await CookDetailModelTests.detail(Self.api(answer: {
+            .internalServerError(.init(body: .json(F.error(.internalServerError, "Failed to acknowledge the Alarm", "req-500"))))
+        }))
+        await broken.acknowledge(alarmID: Self.alarmID)
+        #expect(broken.acknowledgeAlarmProblem == APIProblem(
+            status: 500, code: "INTERNAL_SERVER_ERROR", message: "Failed to acknowledge the Alarm", requestID: "req-500"
+        ))
+    }
+
+    @Test("a 401 signs the session out")
+    func unauthorized() async {
+        let (session, _, _, model) = await CookDetailModelTests.detail(Self.api(answer: { .unauthorized(DeviceFixtures.unauthorized) }))
+        await model.acknowledge(alarmID: Self.alarmID)
+        #expect(session.state == DeviceFixtures.ended)
+        #expect(model.acknowledgeAlarmProblem == nil)
     }
 
     @Test("an Alarm Notification's payload names its cook and Alarm; any other has none")
@@ -429,14 +466,14 @@ struct AlarmAcknowledgeTests {
             Self.api(answer: { .conflict(.init(body: .json(F.error(.cookNotActive, "ended", "req-409")))) }),
             port: port
         )
-        let alert = AlarmNotification(cookID: "c1", alarmID: Self.alarmID)
-        await port.chooseAlarmAcknowledge(alert)
+        let alarm = AlarmNotification(cookID: "c1", alarmID: Self.alarmID)
+        await port.chooseAlarmAcknowledge(alarm)
         #expect(port.alarmAcknowledgeFailures.map(\.message) == [AlarmAcknowledgement.notActiveMessage])
         #expect(refused.lastAlarmAcknowledgement != nil)
 
         let signedOut = FakeNotifications(.granted)
         let (_, _, noSession) = await NotificationFixtures.model(Self.api(), port: signedOut, signedIn: false)
-        await signedOut.chooseAlarmAcknowledge(alert)
+        await signedOut.chooseAlarmAcknowledge(alarm)
         #expect(noSession.lastAlarmAcknowledgement == .sessionEnded)
         #expect(signedOut.alarmAcknowledgeFailures.map(\.message) == [NotificationsModel.alarmAcknowledgeSignedOutMessage])
     }

@@ -23,7 +23,6 @@ export function CookAlarms({
   onChanged: (cook: Cook) => void;
 }) {
   const open = (cook.alarms ?? []).filter(alarm => alarm.clearedAt === undefined);
-  if (open.length === 0) return null;
   return (
     <>
       {open.map(alarm => (

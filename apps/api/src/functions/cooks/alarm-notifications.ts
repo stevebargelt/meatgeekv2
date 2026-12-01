@@ -194,10 +194,11 @@ export async function sendDueAlarmNotifications(
 
 export async function alarmNotificationsHandler(
   _timer: Timer,
-  context: InvocationContext
+  context: InvocationContext,
+  deps: AlarmNotificationsDeps = defaultAlarmNotificationsDeps
 ): Promise<void> {
   try {
-    const sweep = await sendDueAlarmNotifications();
+    const sweep = await sendDueAlarmNotifications(deps);
     if (sweep.cooks > 0) {
       context.log(
         `alarm-notifications: cooks=${sweep.cooks} notified=${sweep.notified}` +

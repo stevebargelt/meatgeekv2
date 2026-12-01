@@ -193,6 +193,10 @@ struct AlarmsSection: View {
                     }
                     .padding(.vertical, 4)
                 }
+                if let problem = model.acknowledgeAlarmProblem {
+                    ProblemText(problem: problem)
+                        .accessibilityIdentifier(AccessibilityID.cookDetailAcknowledgeAlarmProblem)
+                }
             } header: {
                 Text("Alarm")
             }

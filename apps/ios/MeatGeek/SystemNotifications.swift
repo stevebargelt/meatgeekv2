@@ -109,32 +109,32 @@ final class SystemNotifications: NSObject, NotificationsPort {
         alarmAcknowledgeHandler = handler
         let pending = pendingAlarmAcknowledges
         pendingAlarmAcknowledges = []
-        for (alert, handled) in pending {
+        for (alarm, handled) in pending {
             Task {
-                await handler(alert)
+                await handler(alarm)
                 handled.resume()
             }
         }
     }
 
     /// As `acknowledgeChosen(_:)`, for an Alarm.
-    private func alarmAcknowledgeChosen(_ alert: AlarmNotification) async {
+    private func alarmAcknowledgeChosen(_ alarm: AlarmNotification) async {
         if let alarmAcknowledgeHandler {
-            await alarmAcknowledgeHandler(alert)
+            await alarmAcknowledgeHandler(alarm)
         } else {
             await withCheckedContinuation { handled in
-                pendingAlarmAcknowledges.append((alert, handled))
+                pendingAlarmAcknowledges.append((alarm, handled))
             }
         }
     }
 
-    func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async {
+    func alarmAcknowledgeFailed(_ alarm: AlarmNotification, message: String) async {
         let content = UNMutableNotificationContent()
         content.title = AlertPayload.acknowledgeFailedTitle
         content.body = message
-        content.threadIdentifier = alert.cookID
-        content.userInfo = [AlertPayload.cookIDKey: alert.cookID]
-        let request = UNNotificationRequest(identifier: "acknowledge-failed-\(alert.alarmID)", content: content, trigger: nil)
+        content.threadIdentifier = alarm.cookID
+        content.userInfo = [AlertPayload.cookIDKey: alarm.cookID]
+        let request = UNNotificationRequest(identifier: "acknowledge-failed-\(alarm.alarmID)", content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)
     }
 
@@ -212,7 +212,7 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
             switch chosen {
             case .open(let cookID): self.tapped(cookID: cookID)
             case .acknowledge(let alert): await self.acknowledgeChosen(alert)
-            case .acknowledgeAlarm(let alert): await self.alarmAcknowledgeChosen(alert)
+            case .acknowledgeAlarm(let alarm): await self.alarmAcknowledgeChosen(alarm)
             case nil: break
             }
         }, then: {

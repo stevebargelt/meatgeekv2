@@ -298,8 +298,11 @@ public final class CookDetailModel {
     public private(set) var acknowledging: Set<String> = []
     /// The Alarms whose Acknowledge is under way (#296).
     public private(set) var acknowledgingAlarms: Set<String> = []
-    /// Why the last Acknowledge failed; nil after one that worked.
+    /// Why the last Milestone Acknowledge failed; nil after one that worked.
     public private(set) var acknowledgeProblem: APIProblem?
+    /// Why the last Alarm Acknowledge failed (#296), shown with the Alarms;
+    /// nil after one that worked.
+    public private(set) var acknowledgeAlarmProblem: APIProblem?
     /// The live temperatures, while the cook is active and the app has live
     /// services (`CooksModel.live`). A `cook_stopped` for this cook ends it
     /// and shows the cook as it stopped.
@@ -479,14 +482,14 @@ public final class CookDetailModel {
         defer { acknowledgingAlarms.remove(alarmID) }
         switch await AlarmAcknowledgement.send(session: cooks.session, cookID: cookID, alarmID: alarmID) {
         case .acknowledged(let cook):
-            acknowledgeProblem = nil
+            acknowledgeAlarmProblem = nil
             show(cook)
             cooks.apply(cook)
         case .notActive(let problem):
-            acknowledgeProblem = problem
+            acknowledgeAlarmProblem = problem
             await reload()
         case .failed(let problem):
-            acknowledgeProblem = problem
+            acknowledgeAlarmProblem = problem
         case .sessionEnded:
             break
         }

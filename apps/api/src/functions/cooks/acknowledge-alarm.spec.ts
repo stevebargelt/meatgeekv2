@@ -10,7 +10,12 @@ import type { Alarm, Cook } from '@meatgeekv2/api-interfaces';
 import { principalFromRequest } from '../../shared/auth/principal';
 import { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import type { DeviceOwnership } from '../../shared/cosmos/devices-repository';
-import { FakeCooksContainer } from '../../shared/cosmos/fake-cooks-container.testing';
+import {
+  COOKS_READ_CHARGE,
+  COOKS_WRITE_CHARGE,
+  FakeCooksContainer,
+} from '../../shared/cosmos/fake-cooks-container.testing';
+import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { acknowledgeAlarmHandler, type AcknowledgeAlarmDeps } from './acknowledge-alarm';
 import { dueAlarmNotifications } from './alarm-rule';
 import { alarmStateOf } from './cook-alarms';
@@ -33,19 +38,37 @@ function encodedPrincipal(oid: string): string {
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
 }
 
-function request(alarmId: string, principal: string | null = encodedPrincipal(OID)) {
+function requestFor(
+  params: { cookId?: string; alarmId?: string },
+  principal: string | null = encodedPrincipal(OID)
+) {
   const headers = new Map<string, string>();
   if (principal !== null) headers.set('x-ms-client-principal', principal);
   return {
     headers: { get: (k: string) => headers.get(k.toLowerCase()) ?? null },
-    params: { cookId: COOK_ID, alarmId },
+    params,
   } as unknown as HttpRequest;
 }
 
-function context(): InvocationContext {
-  const noop = () => undefined;
-  return { invocationId: 'inv-296', log: noop, warn: noop, error: noop } as unknown as InvocationContext;
+function request(alarmId: string, principal: string | null = encodedPrincipal(OID)) {
+  return requestFor({ cookId: COOK_ID, alarmId }, principal);
 }
+
+function context(
+  overrides: Partial<Record<'log' | 'warn' | 'error', (line: string) => void>> = {}
+): InvocationContext {
+  const noop = () => undefined;
+  return {
+    invocationId: 'inv-296',
+    log: noop,
+    warn: noop,
+    error: noop,
+    ...overrides,
+  } as unknown as InvocationContext;
+}
+
+const charge = (response: HttpResponseInit) =>
+  Number((response.headers as Record<string, string>)[REQUEST_CHARGE_HEADER]);
 
 const OPEN: Alarm = { id: ALARM_ID, kind: 'smokerOutOfRange', raisedAt: RAISED_AT, temperature: 300 };
 
@@ -153,7 +176,118 @@ describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
     const h = new Harness();
     h.seed();
 
-    expect((await h.ack('  ')).status).toBe(400);
+    const blank = await h.ack('  ');
+    expect(blank.status).toBe(400);
+    expect(blank.jsonBody).toMatchObject({
+      error: 'VALIDATION_ERROR',
+      message: 'Missing required path parameter: alarmId',
+    });
     expect((await h.ack(ALARM_ID, null)).status).toBe(401);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['blank', '  '],
+  ])('is 400 for a %s cook id, before any read', async (_name, cookId) => {
+    const h = new Harness();
+    h.seed();
+
+    const response = await acknowledgeAlarmHandler(
+      requestFor({ cookId, alarmId: ALARM_ID }),
+      context(),
+      h.deps
+    );
+
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({
+      error: 'VALIDATION_ERROR',
+      message: 'Missing required path parameter: cookId',
+    });
+    expect(h.container.reads).toHaveLength(0);
+  });
+
+  it('names what was not found, with the Cosmos charge it spent', async () => {
+    const h = new Harness();
+    h.seed();
+
+    const alarm = await h.ack('smokerOutOfRange:nope');
+    expect(alarm.jsonBody).toMatchObject({ error: 'NOT_FOUND', message: 'Alarm not found' });
+    // getCook, ownership, and updateActiveCook's read; no write.
+    expect(charge(alarm)).toBe(COOKS_READ_CHARGE + 1 + COOKS_READ_CHARGE);
+
+    const cook = await h.ack(ALARM_ID, encodedPrincipal('someone-else'));
+    expect(cook.jsonBody).toMatchObject({ error: 'NOT_FOUND', message: 'Cook not found' });
+    expect(charge(cook)).toBe(COOKS_READ_CHARGE);
+  });
+
+  it('reports every read and the write in the request charge, and logs the outcome', async () => {
+    const h = new Harness();
+    h.seed();
+    const lines: string[] = [];
+
+    const response = await acknowledgeAlarmHandler(
+      request(ALARM_ID),
+      context({ log: (line: string) => lines.push(line) }),
+      h.deps
+    );
+
+    const spent = COOKS_READ_CHARGE + 1 + COOKS_READ_CHARGE + COOKS_WRITE_CHARGE;
+    expect(charge(response)).toBe(spent);
+    expect(lines).toEqual([`acknowledgeAlarm outcome=updated requestCharge=${spent}`]);
+  });
+
+  it('writes nothing when the Alarm is already acknowledged', async () => {
+    const h = new Harness();
+    h.seed({ alarms: [{ ...OPEN, acknowledgedAt: RAISED_AT }] });
+
+    const response = await h.ack(ALARM_ID);
+
+    expect(response.status).toBe(200);
+    expect(h.container.replaces).toHaveLength(0);
+  });
+
+  it('refuses a stopped cook with its message, before reading the device', async () => {
+    const h = new Harness();
+    h.seed({ status: 'completed' });
+    let ownershipReads = 0;
+    const deps: AcknowledgeAlarmDeps = {
+      ...h.deps,
+      getDeviceOwnership: async (...args) => {
+        ownershipReads += 1;
+        return h.deps.getDeviceOwnership(...args);
+      },
+    };
+
+    const response = await acknowledgeAlarmHandler(request(ALARM_ID), context(), deps);
+
+    expect(response.jsonBody).toMatchObject({
+      error: 'COOK_NOT_ACTIVE',
+      message: 'An Alarm can be acknowledged only on a running cook',
+    });
+    expect(ownershipReads).toBe(0);
+    expect(charge(response)).toBe(COOKS_READ_CHARGE);
+  });
+
+  it('is 500 with a fixed message when the write fails, and logs no details', async () => {
+    const h = new Harness();
+    h.seed();
+    h.container.beforeReplace = () => {
+      throw new Error('cosmos unavailable: secret detail');
+    };
+    const errors: string[] = [];
+
+    const response = await acknowledgeAlarmHandler(
+      request(ALARM_ID),
+      context({ error: (line: string) => errors.push(line) }),
+      h.deps
+    );
+
+    expect(response.status).toBe(500);
+    expect(response.jsonBody).toEqual({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to acknowledge the Alarm',
+      requestId: 'inv-296',
+    });
+    expect(errors).toEqual(['acknowledgeAlarm failed: cosmos_update_failed']);
   });
 });

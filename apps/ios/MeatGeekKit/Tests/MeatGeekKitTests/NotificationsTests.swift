@@ -61,13 +61,13 @@ final class FakeNotifications: NotificationsPort {
     func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void) { alarmAcknowledgeHandler = handler }
 
     /// The User chooses Acknowledge on an Alarm's Notification (#296).
-    func chooseAlarmAcknowledge(_ alert: AlarmNotification) async { await alarmAcknowledgeHandler?(alert) }
+    func chooseAlarmAcknowledge(_ alarm: AlarmNotification) async { await alarmAcknowledgeHandler?(alarm) }
 
     /// What `alarmAcknowledgeFailed` was asked to show, in order.
-    private(set) var alarmAcknowledgeFailures: [(alert: AlarmNotification, message: String)] = []
+    private(set) var alarmAcknowledgeFailures: [(alarm: AlarmNotification, message: String)] = []
 
-    func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async {
-        alarmAcknowledgeFailures.append((alert, message))
+    func alarmAcknowledgeFailed(_ alarm: AlarmNotification, message: String) async {
+        alarmAcknowledgeFailures.append((alarm, message))
     }
 
     /// iOS hands the app a device token.

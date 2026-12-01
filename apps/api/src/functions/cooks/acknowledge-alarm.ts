@@ -97,6 +97,7 @@ export async function acknowledgeAlarmHandler(
     }
 
     const at = deps.now().toISOString();
+    // Stryker disable next-line BooleanLiteral: updateActiveCook runs the change below on every outcome but notActive, which returns before `known` is read, so this first value is never read
     let known = true;
     const result = await repository.updateActiveCook(userId, cookId, cook => {
       const before = alarmStateOf(cook);

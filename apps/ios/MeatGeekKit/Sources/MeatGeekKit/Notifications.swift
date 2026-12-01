@@ -52,7 +52,7 @@ public protocol NotificationsPort: AnyObject {
     /// (#296), as `onAcknowledgeChosen` for a Milestone.
     func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void)
     /// Tells the User an Alarm's Acknowledge did not happen, and why.
-    func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async
+    func alarmAcknowledgeFailed(_ alarm: AlarmNotification, message: String) async
 }
 
 extension NotificationsPort {
@@ -60,7 +60,7 @@ extension NotificationsPort {
     public func onAcknowledgeChosen(_ handler: @escaping @MainActor (MilestoneAlert) async -> Void) {}
     public func acknowledgeFailed(_ alert: MilestoneAlert, message: String) async {}
     public func onAlarmAcknowledgeChosen(_ handler: @escaping @MainActor (AlarmNotification) async -> Void) {}
-    public func alarmAcknowledgeFailed(_ alert: AlarmNotification, message: String) async {}
+    public func alarmAcknowledgeFailed(_ alarm: AlarmNotification, message: String) async {}
 }
 
 /// An Alarm's Notification (#296): its cook and the Alarm to acknowledge.
@@ -158,8 +158,8 @@ public enum AlertResponse: Equatable, Sendable {
             guard let alert = AlertPayload.milestone(in: userInfo) else { return nil }
             self = .acknowledge(alert)
         case AlertPayload.acknowledgeAlarmAction:
-            guard let alert = AlertPayload.alarm(in: userInfo) else { return nil }
-            self = .acknowledgeAlarm(alert)
+            guard let alarm = AlertPayload.alarm(in: userInfo) else { return nil }
+            self = .acknowledgeAlarm(alarm)
         default:
             return nil
         }
@@ -263,7 +263,7 @@ public final class NotificationsModel {
         port.onDeviceToken { [weak self] data in self?.tokenReceived(data) }
         port.onAlertTapped { [weak self] cookID in self?.openCookID = cookID }
         port.onAcknowledgeChosen { [weak self] alert in await self?.acknowledge(alert) }
-        port.onAlarmAcknowledgeChosen { [weak self] alert in await self?.acknowledge(alert) }
+        port.onAlarmAcknowledgeChosen { [weak self] alarm in await self?.acknowledge(alarm) }
         session.beforeSignOut = { [weak self] in await self?.signingOut() }
     }
 
@@ -346,20 +346,20 @@ public final class NotificationsModel {
     /// The Acknowledge action of an Alarm Notification (#296): acknowledges
     /// it at the API, which stops the repeats, as `acknowledge(_:)` does a
     /// Milestone.
-    public func acknowledge(_ alert: AlarmNotification) async {
+    public func acknowledge(_ alarm: AlarmNotification) async {
         enqueue { [self] in
             await session.restoreIfNotStarted()
             let outcome = await AlarmAcknowledgement.send(
-                session: session, cookID: alert.cookID, alarmID: alert.alarmID
+                session: session, cookID: alarm.cookID, alarmID: alarm.alarmID
             )
             lastAlarmAcknowledgement = outcome
             switch outcome {
             case .acknowledged(let cook):
                 onAcknowledged?(cook)
             case .notActive(let problem), .failed(let problem):
-                await port.alarmAcknowledgeFailed(alert, message: problem.message)
+                await port.alarmAcknowledgeFailed(alarm, message: problem.message)
             case .sessionEnded:
-                await port.alarmAcknowledgeFailed(alert, message: Self.alarmAcknowledgeSignedOutMessage)
+                await port.alarmAcknowledgeFailed(alarm, message: Self.alarmAcknowledgeSignedOutMessage)
             }
         }
         await settled()
