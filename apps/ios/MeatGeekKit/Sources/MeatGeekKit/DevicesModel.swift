@@ -168,6 +168,53 @@ public final class DevicesModel {
         }
     }
 
+    /// `PATCH /devices/{id}` with only `configuration.temperatureUnit` (#547):
+    /// the API merges it over the stored configuration, so the rest is kept.
+    /// On success the device on the list takes the saved configuration from
+    /// the answer, keeping the connection the list read (the answer has
+    /// none); every screen reading the device's unit follows.
+    public func setTemperatureUnit(deviceID: String, to unit: TemperatureUnit) async -> Outcome {
+        let output: Operations.UpdateDevice.Output
+        do {
+            output = try await session.perform { api in
+                try await api.updateDevice(
+                    path: .init(id: deviceID),
+                    body: .json(.init(configuration: .init(temperatureUnit: unit)))
+                )
+            }
+        } catch SessionError.sessionEnded {
+            return .sessionEnded
+        } catch {
+            return .failed(APIProblem(error: error))
+        }
+        switch output {
+        case .ok(let ok):
+            notice = nil
+            switch ok.body {
+            case .json(let saved):
+                if case .loaded(var devices, let readAt) = list,
+                   let index = devices.firstIndex(where: { $0.id == deviceID }) {
+                    devices[index].configuration = saved.configuration
+                    list = .loaded(devices: devices, readAt: readAt)
+                }
+            }
+            return .done
+        case .notFound(let response):
+            return await deviceGone(deviceID, APIProblem(status: 404, body: try? response.body.json))
+        case .unauthorized:
+            session.endSession()
+            return .sessionEnded
+        case .badRequest(let response):
+            return .failed(APIProblem(status: 400, body: try? response.body.json))
+        case .conflict(let response):
+            return .failed(APIProblem(status: 409, body: try? response.body.json))
+        case .internalServerError(let response):
+            return .failed(APIProblem(status: 500, body: try? response.body.json))
+        case .undocumented(let status, _):
+            return .failed(APIProblem(status: status, body: nil))
+        }
+    }
+
     /// `DELETE /devices/{id}`. A 204 takes the device off the list without
     /// re-reading it.
     public func release(deviceID: String) async -> Outcome {

@@ -647,6 +647,210 @@ struct DevicesModelTests {
     }
 }
 
+/// #547: the Owner changes a Device's temperature unit on the Device screen.
+@Suite("TemperatureUnitModel")
+@MainActor
+struct TemperatureUnitModelTests {
+    typealias F = DeviceFixtures
+
+    /// The box as stored: °F, polling every 30 s.
+    nonisolated static let box: Device = {
+        var box = F.box
+        box.configuration = .init(temperatureUnit: .fahrenheit, pollingInterval: 30)
+        return box
+    }()
+
+    /// `box` as the API answers a PATCH: the stored device with `unit`, and
+    /// no `connection` (the PATCH answer does not read the twin).
+    nonisolated static func saved(_ unit: TemperatureUnit) -> Device {
+        var device = box
+        device.configuration = .init(temperatureUnit: unit, pollingInterval: 30)
+        device.connection = nil
+        return device
+    }
+
+    @Test("shows the device's unit; a device with no configuration shows the API's default, Fahrenheit")
+    func initial() async {
+        let (_, model) = await F.loaded(F.api(calls: Calls(), devices: { [Self.box, F.kettle] }))
+        #expect(TemperatureUnitModel(deviceID: "box", devices: model).selected == .fahrenheit)
+        #expect(TemperatureUnitModel(deviceID: "kettle", devices: model).selected == .fahrenheit)
+    }
+
+    @Test("choosing Celsius sends PATCH /devices/{id} with only configuration.temperatureUnit, then shows the saved unit")
+    func chooseCelsius() async throws {
+        let calls = Calls()
+        var api = F.api(calls: calls, devices: { [Self.box, F.kettle] })
+        let sent = Recorder<Components.Schemas.UpdateDeviceRequest>()
+        let ids = Recorder<String>()
+        api.updateDeviceHandler = { input in
+            guard case .json(let body) = input.body else { throw APIProblem(message: "no body") }
+            sent.record(body)
+            ids.record(input.path.id)
+            return .ok(.init(body: .json(Self.saved(.celsius))))
+        }
+        let (_, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        await unit.choose(.celsius)
+
+        #expect(ids.all == ["box"])
+        #expect(sent.all == [.init(configuration: .init(temperatureUnit: .celsius))])
+        #expect(unit.selected == .celsius)
+        #expect(unit.problem == nil)
+        #expect(unit.saving == false)
+        // The list shows the saved configuration and keeps the connection it
+        // read; nothing is re-read.
+        let device = try #require(model.device(id: "box"))
+        #expect(device.configuration == .init(temperatureUnit: .celsius, pollingInterval: 30))
+        #expect(device.connection == F.box.connection)
+        #expect(model.connectionText(for: device) == "Connected · last heard 12 s ago")
+        #expect(calls.count("getDevices") == 1)
+    }
+
+    @Test("choosing the unit already selected sends nothing")
+    func sameUnit() async {
+        let calls = Calls()
+        var api = F.api(calls: calls, devices: { [Self.box] })
+        api.updateDeviceHandler = { _ in
+            calls.record("updateDevice")
+            return .ok(.init(body: .json(Self.saved(.fahrenheit))))
+        }
+        let (_, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        await unit.choose(.fahrenheit)
+
+        #expect(calls.count("updateDevice") == 0)
+    }
+
+    @Test("while saving, the chosen unit shows and a second choice sends nothing")
+    func whileSaving() async {
+        let calls = Calls()
+        let gate = Gate()
+        var api = F.api(calls: calls, devices: { [Self.box] })
+        api.updateDeviceHandler = { _ in
+            calls.record("updateDevice")
+            await gate.pass()
+            return .ok(.init(body: .json(Self.saved(.celsius))))
+        }
+        let (_, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        let saving = Task { await unit.choose(.celsius) }
+        await gate.waitUntilEntered()
+        #expect(unit.selected == .celsius)
+        #expect(unit.saving)
+        await unit.choose(.fahrenheit)
+        gate.open()
+        await saving.value
+
+        #expect(calls.count("updateDevice") == 1)
+        #expect(unit.selected == .celsius)
+        #expect(unit.saving == false)
+    }
+
+    @Test("a refused save shows its reason, and the previous unit stays selected")
+    func refused() async {
+        var api = F.api(calls: Calls(), devices: { [Self.box] })
+        api.updateDeviceHandler = { _ in
+            .conflict(.init(body: .json(F.error(
+                .concurrentUpdate, "The device changed while this update was being applied. Read it again and retry.",
+                "req-409"
+            ))))
+        }
+        let (_, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        await unit.choose(.celsius)
+
+        #expect(unit.selected == .fahrenheit)
+        #expect(
+            unit.problem?.text
+                == "The device changed while this update was being applied. Read it again and retry. Request ID: req-409"
+        )
+        #expect(model.device(id: "box")?.configuration?.temperatureUnit == .fahrenheit)
+    }
+
+    @Test("a save that could not be sent says why; the next good save clears it")
+    func thrown() async {
+        let fail = DeviceList([])
+        var api = F.api(calls: Calls(), devices: { [Self.box] })
+        api.updateDeviceHandler = { _ in
+            if fail.current.isEmpty {
+                fail.set([F.box])
+                throw APIProblem(message: "The network connection was lost.")
+            }
+            return .ok(.init(body: .json(Self.saved(.celsius))))
+        }
+        let (_, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        await unit.choose(.celsius)
+        #expect(unit.selected == .fahrenheit)
+        #expect(unit.problem?.message == "The network connection was lost.")
+
+        await unit.choose(.celsius)
+        #expect(unit.selected == .celsius)
+        #expect(unit.problem == nil)
+    }
+
+    @Test("a 404 says the device was not found and re-reads the list")
+    func notFound() async {
+        let calls = Calls()
+        let list = DeviceList([Self.box, F.kettle])
+        var api = F.api(calls: calls, devices: { list.current })
+        api.updateDeviceHandler = { _ in
+            list.set([F.kettle])
+            return .notFound(.init(body: .json(F.error(.deviceNotFound, "Device not found", "req-404"))))
+        }
+        let (_, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        await unit.choose(.celsius)
+
+        #expect(model.notice?.message == "Device box was not found. The list has been refreshed.")
+        #expect(model.devices == [F.kettle])
+        #expect(calls.count("getDevices") == 2)
+        #expect(unit.selected == .fahrenheit)
+    }
+
+    @Test("a 401 signs the session out")
+    func unauthorized() async {
+        var api = F.api(calls: Calls(), devices: { [Self.box] })
+        api.updateDeviceHandler = { _ in .unauthorized(F.unauthorized) }
+        let (session, model) = await F.loaded(api)
+        let unit = TemperatureUnitModel(deviceID: "box", devices: model)
+
+        await unit.choose(.celsius)
+
+        #expect(session.state == F.ended)
+        #expect(unit.selected == .fahrenheit)
+    }
+
+    @Test("after switching to Celsius, an open cook's screen and its Change smoker sheet are in °C")
+    func cookScreenFollows() async throws {
+        var api = CookFixtures.api()
+        let cook = CookFixtures.cook("c1", device: "box", status: .active)
+        api.getDevicesHandler = { _ in .ok(.init(body: .json(.init(devices: [Self.box])))) }
+        api.getCookHandler = { _ in .ok(.init(body: .json(cook))) }
+        api.getCookChartHandler = { _ in ChartHarness.ok() }
+        api.updateDeviceHandler = { _ in .ok(.init(body: .json(Self.saved(.celsius)))) }
+        let (_, devices, cooks) = await CookFixtures.models(api)
+        let detail = CookDetailModel(cookID: "c1", cooks: cooks)
+        await detail.start()
+        let chart = try #require(detail.chart)
+        #expect(detail.unit(of: cook) == .fahrenheit)
+        #expect(chart.unit == .fahrenheit)
+        #expect(detail.editSmoker()?.unit == .fahrenheit)
+
+        await TemperatureUnitModel(deviceID: "box", devices: devices).choose(.celsius)
+
+        #expect(detail.unit(of: cook) == .celsius)
+        #expect(chart.unit == .celsius)
+        #expect(detail.editSmoker()?.unit == .celsius)
+    }
+}
+
 @Suite("ClaimDeviceModel")
 @MainActor
 struct ClaimDeviceModelTests {
@@ -856,6 +1060,32 @@ struct StubDevicesTests {
         #expect(await model.release(deviceID: StubDevices.claimableID) == .done)
         #expect(model.device(id: StubDevices.claimableID) == nil)
         #expect(await model.release(deviceID: StubDevices.claimableID) == .deviceGone)
+    }
+
+    @Test("every device starts in °F polling every 30 s; a unit change keeps the polling interval")
+    func temperatureUnit() async throws {
+        let session = UITestMode.makeSession(environment: ["MEATGEEK_UI_TEST": "1"])
+        await session.restore()
+        await session.signIn()
+        let model = DevicesModel(session: session, now: UITestMode.now(environment: ["MEATGEEK_UI_TEST": "1"]))
+        await model.start()
+        let fahrenheit = Components.Schemas.DeviceConfiguration(temperatureUnit: .fahrenheit, pollingInterval: 30)
+        #expect(model.devices.map(\.configuration) == [fahrenheit, fahrenheit])
+
+        let unit = TemperatureUnitModel(deviceID: StubDevices.connectedID, devices: model)
+        await unit.choose(.celsius)
+        #expect(unit.selected == .celsius)
+        await model.refresh()
+        #expect(
+            model.device(id: StubDevices.connectedID)?.configuration == .init(temperatureUnit: .celsius, pollingInterval: 30)
+        )
+        #expect(model.device(id: StubDevices.neverHeardID)?.configuration == fahrenheit)
+
+        let claim = ClaimDeviceModel(devices: model, deviceID: StubDevices.claimableID)
+        claim.claimCode = StubDevices.claimCode
+        claim.name = "Pork Shed"
+        let claimed = try #require(await claim.submit())
+        #expect(claimed.configuration == fahrenheit)
     }
 
     @Test("UI test mode's clock is fixed; the app's own is the device's")

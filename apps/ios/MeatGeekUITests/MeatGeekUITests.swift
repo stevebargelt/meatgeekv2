@@ -19,6 +19,7 @@ final class MeatGeekUITests: XCTestCase {
         static func deviceConnection(_ id: String) -> String { "device.connection.\(id)" }
         static func deviceRelease(_ id: String) -> String { "device.release.\(id)" }
         static let detailRename = "deviceDetail.rename"
+        static let detailTemperatureUnit = "deviceDetail.temperatureUnit"
         static let confirmRelease = "release.confirm"
         static let claimDeviceID = "claim.deviceID"
         static let claimCode = "claim.claimCode"
@@ -128,6 +129,16 @@ final class MeatGeekUITests: XCTestCase {
         )
         let result = XCTWaiter().wait(for: [expectation], timeout: 24 * 60 * 60)
         XCTAssertEqual(result, .completed, "\(what) never became \(value): \(element.value ?? "nil")")
+    }
+
+    /// Waits for `element`'s label to contain `text`, bounded like `waitUntilExists`.
+    @MainActor
+    func waitUntilLabelContains(_ element: XCUIElement, _ text: String, _ what: String) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", text), object: element
+        )
+        let result = XCTWaiter().wait(for: [expectation], timeout: 24 * 60 * 60)
+        XCTAssertEqual(result, .completed, "\(what) never contained \(text): \(element.label)")
     }
 
     /// Waits for `element`'s label to be `label`, bounded like `waitUntilExists`.
@@ -686,6 +697,54 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[ID.cookDetailEnded].exists, "the end time is not shown")
         XCTAssertFalse(app.staticTexts[ID.liveBadge].exists, "the live panel is still shown")
         XCTAssertFalse(app.buttons[ID.cookDetailStop].exists, "Stop is still offered")
+    }
+
+    /// #547: the Owner sets a device to Celsius on its detail screen; the
+    /// choice is saved (it is still Celsius when the screen opens again), and
+    /// a cook started on it reads in °C, its Change smoker sheet too.
+    @MainActor
+    func testDeviceTemperatureUnitChangesToCelsius() throws {
+        let app = launchInTestMode()
+        signIn(app)
+        openTab(app, "Devices")
+        let row = app.buttons[ID.deviceRow(Stub.connectedID)]
+        waitUntilExists(row, "the connected device's row")
+        row.tap()
+
+        let unit = app.buttons[ID.detailTemperatureUnit]
+        scrollUntilExists(app, unit, "the Temperature unit picker")
+        XCTAssertTrue(unit.label.contains("Fahrenheit"), unit.label)
+        unit.tap()
+        let celsius = app.buttons["Celsius"]
+        waitUntilExists(celsius, "the Celsius choice")
+        celsius.tap()
+        waitUntilLabelContains(unit, "Celsius", "the saved unit")
+        screenshot(app, "device-celsius")
+
+        // Saved: back to the list and in again, still Celsius.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        waitUntilExists(row, "the list again")
+        row.tap()
+        scrollUntilExists(app, unit, "the Temperature unit picker again")
+        XCTAssertTrue(unit.label.contains("Celsius"), unit.label)
+
+        let start = app.buttons[ID.detailStartCook]
+        scrollUntilExists(app, start, "Start cook on the device detail screen")
+        start.tap()
+        let name = app.textFields[ID.startName]
+        waitUntilExists(name, "the start cook form")
+        name.tap()
+        name.typeText("Celsius Cook")
+        app.buttons[ID.startSubmit].tap()
+
+        waitUntilLabelContains(app.staticTexts[ID.liveChannel("smoker")], "°C", "the pushed smoker reading in °C")
+        scrollUntilExists(app, app.buttons[ID.cookDetailEditSmoker], "Change smoker")
+        app.buttons[ID.cookDetailEditSmoker].tap()
+        waitUntilExists(app.textFields[ID.editSmokerRange], "the change smoker form")
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "°C")).firstMatch.exists,
+            "the change smoker form is not in °C"
+        )
     }
 
     /// Notification permission declined (`StubNotifications`,

@@ -31,12 +31,14 @@ public actor StubDevices {
         devices = [
             Device(
                 id: Self.connectedID, userId: Self.userID, name: Self.connectedName, model: "MeatGeek V1",
-                location: "Patio", isActive: true, claimedAt: at.addingTimeInterval(-7 * 86_400),
+                location: "Patio", isActive: true, configuration: Self.defaultConfiguration,
+                claimedAt: at.addingTimeInterval(-7 * 86_400),
                 connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-12))
             ),
             Device(
                 id: Self.neverHeardID, userId: Self.userID, name: Self.neverHeardName, model: "MeatGeek V1",
-                isActive: true, claimedAt: at.addingTimeInterval(-86_400),
+                isActive: true, configuration: Self.defaultConfiguration,
+                claimedAt: at.addingTimeInterval(-86_400),
                 connection: .init(state: .disconnected, lastActivityAt: nil)
             ),
         ]
@@ -65,14 +67,16 @@ public actor StubDevices {
         let at = now()
         let device = Device(
             id: request.deviceId, userId: Self.userID, name: name, model: request.model ?? "MeatGeek",
-            location: request.location, isActive: true, claimedAt: at,
+            location: request.location, isActive: true,
+            configuration: Self.merged(Self.defaultConfiguration, request.configuration), claimedAt: at,
             connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-3))
         )
         devices.append(device)
         return .created(.init(body: .json(device)))
     }
 
-    /// `PATCH /devices/{id}`: name and location.
+    /// `PATCH /devices/{id}`: name, location, and configuration merged field
+    /// by field over the stored one.
     public func update(_ input: Operations.UpdateDevice.Input) -> Operations.UpdateDevice.Output {
         guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }
         guard let index = devices.firstIndex(where: { $0.id == input.path.id }) else {
@@ -85,6 +89,9 @@ public actor StubDevices {
             devices[index].name = name
         }
         if let location = request.location { devices[index].location = location }
+        if let patch = request.configuration {
+            devices[index].configuration = Self.merged(devices[index].configuration, patch)
+        }
         return .ok(.init(body: .json(devices[index])))
     }
 
@@ -100,6 +107,22 @@ public actor StubDevices {
     /// Whether the user has claimed `deviceID`, as `POST /cooks` checks.
     public func owns(_ deviceID: String) -> Bool {
         devices.contains { $0.id == deviceID }
+    }
+
+    /// The API's DEFAULT_DEVICE_CONFIGURATION: °F, polling every 30 s.
+    static let defaultConfiguration = Components.Schemas.DeviceConfiguration(
+        temperatureUnit: .fahrenheit, pollingInterval: 30
+    )
+
+    /// `patch` over `stored`: each field sent replaces only that field.
+    static func merged(
+        _ stored: Components.Schemas.DeviceConfiguration?,
+        _ patch: Components.Schemas.DeviceConfigurationPatch?
+    ) -> Components.Schemas.DeviceConfiguration {
+        Components.Schemas.DeviceConfiguration(
+            temperatureUnit: patch?.temperatureUnit ?? stored?.temperatureUnit,
+            pollingInterval: patch?.pollingInterval ?? stored?.pollingInterval
+        )
     }
 
     private func normalized(_ code: String) -> String {
