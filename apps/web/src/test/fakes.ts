@@ -59,6 +59,21 @@ export function errorResponse(
   return jsonResponse(status, { error, message, requestId });
 }
 
+/**
+ * A promise the test settles itself, for answers that must arrive in a chosen
+ * order (a late response after a newer one): `installFetch(() => late.promise)`,
+ * then `late.resolve(...)` when the test wants it to land.
+ */
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 /** A claim code of the shape a device shows (the spec's example, not a real device's). */
 export const TEST_CLAIM_CODE = '7K3M-9QXR-2HTV';
 

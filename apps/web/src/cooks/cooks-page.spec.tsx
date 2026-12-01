@@ -1,16 +1,18 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Cook } from '../api/client';
 import {
   BRISKET_BOX,
   OFFSET,
   apiPath,
+  deferred,
   installFetch,
   jsonResponse,
   makeCook,
+  trackGets,
   type RecordedRequest,
 } from '../test/fakes';
-import { renderPages } from '../test/render';
+import { createTestClient, renderPages } from '../test/render';
 import { formatDateTime } from './time';
 
 const ACTIVE = makeCook({ id: 'c3', name: 'Saturday brisket', startTime: '2026-11-20T14:00:00Z' });
@@ -186,5 +188,163 @@ describe('cooks list', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Cosmos is having a day');
     expect(alert.textContent).toContain('req-500');
+  });
+});
+
+/**
+ * GET /devices, and GET /cooks answered by `answer`: each test hands back a
+ * deferred() promise for the request it wants to land late.
+ */
+function fakeApiAnswering(answer: (query: URLSearchParams) => Response | Promise<Response>) {
+  return installFetch(req => {
+    const path = apiPath(req);
+    if (path === '/devices') return jsonResponse(200, { devices: [BRISKET_BOX, OFFSET] });
+    if (path.startsWith('/cooks')) return answer(new URL(req.url).searchParams);
+    return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
+  });
+}
+
+function cooksPage(cooks: Cook[], token?: string): Response {
+  return jsonResponse(200, {
+    cooks,
+    limit: 20,
+    hasMore: token !== undefined,
+    ...(token !== undefined ? { continuationToken: token } : {}),
+  });
+}
+
+/**
+ * Settles nothing itself: waits, inside act, until the page has handled the
+ * answer to `answer` (its continuation was queued before the test's), so the
+ * assertions after it see what the late answer did, or that it did nothing.
+ */
+async function afterAnswer(answer: Promise<unknown> | undefined) {
+  await act(async () => {
+    await answer?.catch(() => undefined);
+  });
+}
+
+function names() {
+  return bodyRows().map(r => within(r).getAllByRole('cell')[0].textContent);
+}
+
+describe('cooks list: failures', () => {
+  it('shows the problem when the first page cannot be fetched at all', async () => {
+    fakeApiAnswering(() => Promise.reject(new TypeError('Failed to fetch')));
+    renderPages('/cooks');
+    expect((await screen.findByRole('alert')).textContent).toContain('Failed to fetch');
+  });
+
+  it.each([
+    [
+      'an error answer',
+      () => jsonResponse(503, { error: 'SERVICE_UNAVAILABLE', message: 'Cosmos is busy' }),
+      'Cosmos is busy',
+    ],
+    ['no answer', () => Promise.reject(new TypeError('Failed to fetch')), 'Failed to fetch'],
+  ])('"Load more" that gets %s keeps the list and shows the problem', async (_, fail, text) => {
+    fakeApiAnswering(query =>
+      query.get('continuationToken') === 'tok-1' ? fail() : cooksPage([ACTIVE], 'tok-1')
+    );
+    renderPages('/cooks');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    expect((await screen.findByRole('alert')).textContent).toContain(text);
+    expect(names()).toEqual(['Saturday brisket']);
+    expect(screen.getByRole('button', { name: 'Load more' })).toHaveProperty('disabled', false);
+  });
+
+  it('"Load more" can be pressed again while the API has more pages', async () => {
+    fakeApiAnswering(query =>
+      query.get('continuationToken') === 'tok-1'
+        ? cooksPage([DONE], 'tok-2')
+        : query.get('continuationToken') === 'tok-2'
+          ? cooksPage([UNKNOWN_DEVICE])
+          : cooksPage([ACTIVE], 'tok-1')
+    );
+    renderPages('/cooks');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(names()).toEqual(['Saturday brisket', 'Pork butt']));
+    const more = screen.getByRole('button', { name: 'Load more' });
+    expect(more).toHaveProperty('disabled', false);
+    await userEvent.click(more);
+    await waitFor(() => expect(names()).toEqual(['Saturday brisket', 'Pork butt', 'Old cook']));
+  });
+});
+
+describe('cooks list: an answer for a filter the user has left', () => {
+  it('a first page that lands after the filter changed never replaces the new list', async () => {
+    const late = deferred<Response>();
+    fakeApiAnswering(query =>
+      query.get('status') === 'completed' ? cooksPage([DONE]) : late.promise
+    );
+    const { client, gets } = trackGets(createTestClient());
+    renderPages('/cooks', { client });
+    expect(screen.getByText('Loading cooks…')).toBeTruthy();
+
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
+    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+
+    late.resolve(cooksPage([ACTIVE], 'tok-old'));
+    await afterAnswer(gets('/cooks')[0]);
+    expect(names()).toEqual(['Pork butt']);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  it('a first page that fails after the filter changed shows no problem', async () => {
+    const late = deferred<Response>();
+    fakeApiAnswering(query =>
+      query.get('status') === 'completed' ? cooksPage([DONE]) : late.promise
+    );
+    const { client, gets } = trackGets(createTestClient());
+    renderPages('/cooks', { client });
+
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
+    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+
+    late.reject(new TypeError('Failed to fetch'));
+    await afterAnswer(gets('/cooks')[0]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(names()).toEqual(['Pork butt']);
+  });
+
+  it('a "Load more" page that lands after the filter changed is not appended to the new list', async () => {
+    const more = deferred<Response>();
+    fakeApiAnswering(query => {
+      if (query.get('continuationToken') === 'tok-1') return more.promise;
+      return query.get('status') === 'completed' ? cooksPage([DONE]) : cooksPage([ACTIVE], 'tok-1');
+    });
+    const { client, gets } = trackGets(createTestClient());
+    renderPages('/cooks', { client });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    expect(screen.getByRole('button', { name: 'Loading…' })).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
+    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+
+    more.resolve(cooksPage([UNKNOWN_DEVICE], 'tok-2'));
+    await afterAnswer(gets('/cooks')[1]);
+    expect(names()).toEqual(['Pork butt']);
+    expect(screen.queryByRole('button', { name: /Load more|Loading…/ })).toBeNull();
+  });
+
+  it('a "Load more" that fails after the filter changed shows no problem', async () => {
+    const more = deferred<Response>();
+    fakeApiAnswering(query => {
+      if (query.get('continuationToken') === 'tok-1') return more.promise;
+      return query.get('status') === 'completed' ? cooksPage([DONE]) : cooksPage([ACTIVE], 'tok-1');
+    });
+    const { client, gets } = trackGets(createTestClient());
+    renderPages('/cooks', { client });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'completed');
+    await waitFor(() => expect(names()).toEqual(['Pork butt']));
+
+    more.reject(new TypeError('Failed to fetch'));
+    await afterAnswer(gets('/cooks')[1]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(names()).toEqual(['Pork butt']);
   });
 });

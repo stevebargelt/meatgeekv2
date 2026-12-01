@@ -1,15 +1,22 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Cook, Device } from '../api/client';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { ApiProvider } from '../api/api-context';
+import type { ApiClient, Cook, Device } from '../api/client';
+import { AppRoutes } from '../app/app';
+import { HubFactoryProvider } from '../live/hub-context';
 import {
   BRISKET_BOX,
   apiPath,
+  createFakeHubs,
+  deferred,
   installFetch,
   jsonResponse,
   makeCook,
+  trackGets,
   type RecordedRequest,
 } from '../test/fakes';
-import { renderPages } from '../test/render';
+import { createTestClient, renderPages } from '../test/render';
 import { formatDateTime } from './time';
 
 const COOK = makeCook({
@@ -369,5 +376,129 @@ describe('cook detail: Cuts and Milestones', () => {
     await waitFor(() => expect(field('Smoker target')).toBe('125 °C'));
     const [butt] = cutItems();
     expect(within(butt).getByText('95 °C · pull · smoker to 135 °C')).toBeTruthy();
+  });
+});
+
+describe('cook detail: an answer for a cook the user has left', () => {
+  const FIRST = makeCook({
+    id: 'cook-1',
+    name: 'Saturday brisket',
+    status: 'completed',
+    endTime: STOPPED_AT,
+  });
+  const SECOND = makeCook({
+    id: 'cook-2',
+    name: 'Pork butt',
+    status: 'completed',
+    endTime: STOPPED_AT,
+  });
+
+  /** A link the test clicks to open another cook in the same page, as a URL change does. */
+  function OpenCook({ id }: { id: string }) {
+    const navigate = useNavigate();
+    return (
+      <button type="button" onClick={() => navigate(`/cooks/${id}`)}>
+        Open {id}
+      </button>
+    );
+  }
+
+  /** /cooks/cook-1, with a button that opens /cooks/cook-2 without leaving the page's route. */
+  function renderFirstCook(client: ApiClient) {
+    render(
+      <ApiProvider client={client}>
+        <HubFactoryProvider createHub={createFakeHubs().createHub}>
+          <MemoryRouter initialEntries={['/cooks/cook-1']}>
+            <AppRoutes />
+            <OpenCook id="cook-2" />
+          </MemoryRouter>
+        </HubFactoryProvider>
+      </ApiProvider>
+    );
+  }
+
+  /** GET /devices, the two cooks (`answer` decides each) and their charts (none). */
+  function fakeCooks(answer: (id: string) => Response | Promise<Response>) {
+    return installFetch(req => {
+      const path = apiPath(req);
+      if (path === '/devices') return jsonResponse(200, { devices: [BRISKET_BOX] });
+      const cook = /^\/cooks\/([^/]+)$/.exec(path);
+      if (req.method === 'GET' && cook) return answer(cook[1]);
+      if (req.method === 'GET' && path.endsWith('/chart')) {
+        return jsonResponse(404, { error: 'NOT_FOUND', message: 'Cook not found' });
+      }
+      return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
+    });
+  }
+
+  /** Waits, inside act, until the page has handled `answer` (its continuation was queued first). */
+  async function afterAnswer(answer: Promise<unknown> | undefined) {
+    await act(async () => {
+      await answer?.catch(() => undefined);
+    });
+  }
+
+  it('shows the problem, not "not found", when the cook answers with another error', async () => {
+    fakeCooks(() =>
+      jsonResponse(500, {
+        error: 'INTERNAL_SERVER_ERROR',
+        message: 'Cosmos is having a day',
+        requestId: 'req-500',
+      })
+    );
+    renderFirstCook(createTestClient());
+    expect((await screen.findByRole('alert')).textContent).toContain('Cosmos is having a day');
+    expect(screen.queryByText('This cook was not found')).toBeNull();
+  });
+
+  it('shows the problem when the cook cannot be fetched at all', async () => {
+    fakeCooks(() => Promise.reject(new TypeError('Failed to fetch')));
+    renderFirstCook(createTestClient());
+    expect((await screen.findByRole('alert')).textContent).toContain('Failed to fetch');
+  });
+
+  it('shows "Loading cook…" while another cook loads, not the cook it showed before', async () => {
+    const second = deferred<Response>();
+    fakeCooks(id => (id === 'cook-1' ? jsonResponse(200, FIRST) : second.promise));
+    renderFirstCook(createTestClient());
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open cook-2' }));
+    expect(screen.getByText('Loading cook…')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Saturday brisket' })).toBeNull();
+
+    second.resolve(jsonResponse(200, SECOND));
+    expect(await screen.findByRole('heading', { name: 'Pork butt' })).toBeTruthy();
+  });
+
+  it('a cook that answers after the user opened another never replaces it', async () => {
+    const first = deferred<Response>();
+    fakeCooks(id => (id === 'cook-1' ? first.promise : jsonResponse(200, SECOND)));
+    const { client, gets } = trackGets(createTestClient());
+    renderFirstCook(client);
+    expect(screen.getByText('Loading cook…')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open cook-2' }));
+    await screen.findByRole('heading', { name: 'Pork butt' });
+
+    first.resolve(jsonResponse(200, FIRST));
+    await afterAnswer(gets('/cooks/{cookId}')[0]);
+    expect(screen.getByRole('heading', { name: 'Pork butt' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Saturday brisket' })).toBeNull();
+  });
+
+  it('a cook that fails after the user opened another shows no problem', async () => {
+    const first = deferred<Response>();
+    fakeCooks(id => (id === 'cook-1' ? first.promise : jsonResponse(200, SECOND)));
+    const { client, gets } = trackGets(createTestClient());
+    renderFirstCook(client);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open cook-2' }));
+    await screen.findByRole('heading', { name: 'Pork butt' });
+
+    first.reject(new TypeError('Failed to fetch'));
+    await afterAnswer(gets('/cooks/{cookId}')[0]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Pork butt' })).toBeTruthy();
   });
 });
