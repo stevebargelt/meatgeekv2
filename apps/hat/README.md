@@ -82,7 +82,9 @@ KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it
   0.3 mm holes, 0.3 mm copper to edge. Net classes: **Power** (`GND`, `+3V3`, `+5V`, `DISP_VCC`; 0.5 mm
   tracks) and **Analog** (`+3V3A`, each Port's `*_NODE` and `*_ADC`, `ADC_CH5`–`ADC_CH7`; 0.3 mm tracks,
   0.3 mm clearance), and **Clock** (`SPI0_SCLK`; 0.3 mm clearance from every other net, as the analog
-  nets keep). Everything else is **Default** (0.25 mm).
+  nets keep). #457 asked for 0.5 mm on the clock; the owner accepted 0.3 mm, because neither Freerouting
+  nor `route.py`'s fix-up tracks keep 0.5 mm, and the routed board had 43 clearance errors at it.
+  Everything else is **Default** (0.25 mm).
 - `place.py` places every other part (#388), all surface-mount parts on the top side:
   - Each **Port**'s TVS diode, divider, series resistor and filter cap in a 2 × 2 block just behind its
     jack, above the jack's label and below U1. The block's own references are not printed, so the label
@@ -95,7 +97,8 @@ KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it
   - The display parts by J1's I2C pins in the top-left corner: Q1, Q2, R11, R12. JP1 (the display's
     supply) on the left edge just below J1's 5V pins (2, 4), its pin 1 (`+5V`) nearest them. J8 (I2C) on
     the left edge below the LED. J9 (e-ink) and J7 (spare ADC) on the right-hand edge, J9's pin 1 at
-    y 15 so its body keeps more than 1.5 mm from the Pi's PoE header J14 (x 59–64, y 7.14–12.14).
+    y 14.5 so its body keeps more than 1 mm from the Pi's PoE header J14 (x 59–64, y 7.14–12.14), and
+    J7's pin 1 at y 36 so its courtyard keeps 4.35 mm from H4's centre.
   - Silkscreen legends name every header pin: J8 **GND VCC SDA SCL**, J9 **VCC GND DIN CLK CS DC RST
     BUSY**, J7 **CH5 CH6 CH7 3V3 GND**, and JP1's ends **5V** (pin 1) and **3V3** (pin 3). Every legend
     and reference sits on the board, and KiCad's silkscreen checks report none of them.
@@ -106,9 +109,12 @@ KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it
 - Freerouting routes every net. `route.py` then adds GND stitching vias (a row along each edge and a
   grid across the board every 6 mm, no two closer than 5 mm, wherever one clears other copper, the
   assembled parts and the rule areas), pours GND over the whole board on both `F.Cu` and `B.Cu` (thermal reliefs on through-hole pads, so
-  a normal iron solders them; surface-mount pads joined solid), and joins any copper still left
+  a normal iron solders them; surface-mount pads joined solid). J1's and J9's GND pins are the exception
+  and join the pour solid: between their rows of pins and tracks the pour breaks into slivers, and a
+  relief's spokes reach only those, which the DRC rejects as starved. The owner accepted this (#457);
+  J1 and J9 need a hotter iron on their GND pins, and joins any copper still left
   apart (a connection Freerouting left, or GND cut off between J1's pins) with tracks it finds on a
-  0.1 mm grid. The design rule check reports 0 errors and 0 unconnected items.
+  0.1 mm grid, then tries what is left again with 0.127 mm tracks on a 0.05 mm grid. The design rule check reports 0 errors and 0 unconnected items.
 
 ### Route it
 

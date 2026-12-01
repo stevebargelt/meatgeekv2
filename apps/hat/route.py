@@ -192,6 +192,7 @@ def _anchors(items):
 
 GRID = 0.1  # the maze router's cell, mm
 JOIN_WIDTH = 0.2  # join_groups's tracks: they pass between J1's pins
+FINE_WIDTH, FINE_GRID = 0.127, 0.05  # its second try, for a piece the first could not reach
 VIA_COST = 10.0  # a via costs as much as this many cells of track
 
 
@@ -389,6 +390,7 @@ def _lay_path(board, net, width, group, main, path):
 
 
 def main():
+    global GRID
     action, path = sys.argv[1], sys.argv[2]
     board = pcbnew.LoadBoard(str(BOARD))
     if action == "export":
@@ -421,6 +423,12 @@ def main():
         if net.startswith("unconnected-"):
             continue
         _, left = join_groups(board, net, JOIN_WIDTH, refill=(net == "GND"))
+        if left:
+            # a second try for what is left: JLCPCB's narrowest track on a finer grid fits between
+            # pins and tracks the first pass could not pass (#457)
+            GRID, coarse = FINE_GRID, GRID
+            _, left = join_groups(board, net, FINE_WIDTH, refill=(net == "GND"))
+            GRID = coarse
         if left:
             print(f"{net}: {left} piece(s) left unjoined")
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())

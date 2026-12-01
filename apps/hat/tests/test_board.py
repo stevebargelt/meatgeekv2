@@ -437,8 +437,10 @@ class PlacementTest(unittest.TestCase):
         self.assertLessEqual(d, 8.0, "+5V runs a short way from J1 pin 2 or 4 to JP1 pin 1")
 
     def test_j9_keeps_1mm_from_the_pis_poe_header(self):
+        # J9's body: its outline on F.Fab, the plastic that stands beside J14 (#457)
         poe = (POE_HEADER[0] - 1, POE_HEADER[1] - 1, POE_HEADER[2] + 1, POE_HEADER[3] + 1)
-        self.assertFalse(_overlap(self.box("J9"), poe), f"J9's body {self.box('J9')}")
+        body = self.boxes.extent(self.board.footprints["J9"], "Fab")
+        self.assertFalse(_overlap(body, poe), f"J9's body {body}")
         for pin, (x, y, _) in self.board.pads(self.board.footprints["J9"]).items():
             with self.subTest(pin=pin):
                 self.assertFalse(_overlap((x - 0.85, y - 0.85, x + 0.85, y + 0.85), poe))

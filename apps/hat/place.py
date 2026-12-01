@@ -56,7 +56,8 @@ PORT_BLOCKS = {  # jack: (divider, series, cap, TVS, left column x)
 }
 COLUMN = 1.8
 
-J9_PIN1_Y, J7_PIN1_Y = 15.0, 36.5  # J7's courtyard starts 0.1 mm below J9's
+# J9's body clears the PoE header by 1.09 mm; J7's courtyard keeps 4.57 mm from H4's centre (#457)
+J9_PIN1_Y, J7_PIN1_Y = 14.5, 36.0
 
 # ref: (x, y, rotation in degrees) of the footprint's origin. A pin header's origin is pin 1; at 0
 # degrees its pins run down, at 90 to the right. Every other footprint's origin is its centre.
@@ -77,7 +78,7 @@ PLACEMENT = {
     "R17": (10.0, 20.0, 90),  # the button's series resistor, beside SW1 (#457)
     # headers on the right-hand edge: e-ink by J1's SPI end, the spare ADC channels by U1. The Pi's PoE
     # header J14 stands under the HAT at x 59-64, y 7.14-12.14 (Pi 4 DXF); J9's body (1.27 mm above
-    # pin 1) starts 1.59 mm below it, its courtyard 1.05 mm (#457).
+    # pin 1) starts 1.09 mm below it (#457).
     "J9": (62.5, J9_PIN1_Y, 0),
     "J7": (62.5, J7_PIN1_Y, 0),
     # DNP HAT ID EEPROM, by J1's ID_SD and ID_SC (pins 27, 28)
