@@ -2,6 +2,7 @@
   "framework": "vite",
   "installCommand": "npm ci",
   "buildCommand": "npx nx build web --skip-nx-cache",
+  "ignoreCommand": "bash tools/vercel/ignore-build.sh",
   "outputDirectory": "dist/apps/web",
   "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
   "headers": [

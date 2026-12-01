@@ -850,6 +850,11 @@ jobs:
       - name: shellcheck every tracked *.sh
         run: bash tools/shell-checks/shellcheck.sh
 
+      - name: Vercel ignore-build step
+        # vercel.json's ignoreCommand: previews build only for web changes,
+        # production always builds. Throwaway git repositories, no network.
+        run: bash tools/vercel/ignore-build.test.sh
+
   workflow-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
