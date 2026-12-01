@@ -173,37 +173,52 @@ final class SystemNotifications: NSObject, NotificationsPort {
     }
 }
 
+/// The completion-handler forms, not the `async` ones: Swift calls an `async`
+/// delegate method's handler on whatever thread its task ended on, and UIKit
+/// crashes the app when that is not the main thread (#508).
+/// `NotificationDelivery.onMain` runs the work on the main actor and calls
+/// the handler on the main thread.
 extension SystemNotifications: UNUserNotificationCenterDelegate {
     /// The app is open: show the alert anyway, with its sound, even on the
     /// cook's own screen.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        // iOS calls its handler once; the hop only moves it to the main thread.
+        nonisolated(unsafe) let completionHandler = completionHandler
+        NotificationDelivery.onMain({}, then: {
+            dispatchPrecondition(condition: .onQueue(.main))
+            completionHandler([.banner, .list, .sound])
+        })
     }
 
     /// The User tapped a target notification: open its cook. Or chose a
-    /// Milestone alert's Acknowledge: acknowledge it, before iOS is told the
-    /// response is handled.
+    /// Milestone alert's or Alarm Notification's Acknowledge: acknowledge it,
+    /// before iOS is told the response is handled.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        let userInfo = response.notification.request.content.userInfo
-        switch response.actionIdentifier {
-        case UNNotificationDefaultActionIdentifier:
-            guard let cookID = AlertPayload.cookID(in: userInfo) else { return }
-            await MainActor.run { self.tapped(cookID: cookID) }
-        case AlertPayload.acknowledgeAction:
-            guard let alert = AlertPayload.milestone(in: userInfo) else { return }
-            await self.acknowledgeChosen(alert)
-        case AlertPayload.acknowledgeAlarmAction:
-            guard let alert = AlertPayload.alarm(in: userInfo) else { return }
-            await self.alarmAcknowledgeChosen(alert)
-        default:
-            return
-        }
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let chosen = AlertResponse(
+            action: response.actionIdentifier,
+            userInfo: response.notification.request.content.userInfo
+        )
+        // iOS calls its handler once; the hop only moves it to the main thread.
+        nonisolated(unsafe) let completionHandler = completionHandler
+        NotificationDelivery.onMain({
+            switch chosen {
+            case .open(let cookID): self.tapped(cookID: cookID)
+            case .acknowledge(let alert): await self.acknowledgeChosen(alert)
+            case .acknowledgeAlarm(let alert): await self.alarmAcknowledgeChosen(alert)
+            case nil: break
+            }
+        }, then: {
+            dispatchPrecondition(condition: .onQueue(.main))
+            completionHandler()
+        })
     }
 }
 

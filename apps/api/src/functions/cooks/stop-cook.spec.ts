@@ -357,6 +357,29 @@ describe('stopCookHandler', () => {
       expect(ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
     });
 
+    it('#510: the end\'s channel calls are logged and warned through the invocation', async () => {
+      const { ctx } = mockContext();
+      const logs: string[] = [];
+      const warnings: string[] = [];
+      const seen = ctx as unknown as { log: (m: string) => void; warn: (m: string) => void };
+      seen.log = message => void logs.push(message);
+      seen.warn = message => void warnings.push(message);
+
+      await stopCookHandler(mockRequest('cook-abc'), ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () => stoppedBy(true),
+        syncDeviceTwin: noTwinSync,
+        getDeviceOwnership: owned,
+        endActivity: async (_userId, _cookId, warn, log) => {
+          log?.('a channel call');
+          warn('a refused channel call');
+        },
+      });
+
+      expect(logs).toContain('a channel call');
+      expect(warnings).toEqual(['a refused channel call']);
+    });
+
     it('does not end it again for a retried stop', async () => {
       const { ctx } = mockContext();
       const ended: string[] = [];

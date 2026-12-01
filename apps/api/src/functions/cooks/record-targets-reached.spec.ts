@@ -403,13 +403,51 @@ describe('recordTargetsReachedHandler', () => {
 
     await recordTargetsReachedHandler(events, context, h.deps);
 
-    const logs = (context as unknown as { logs: string[] }).logs;
+    // The channel calls have their own lines (#510), with the cook id.
+    const logs = (context as unknown as { logs: string[] }).logs.filter(line =>
+      line.startsWith('recordTargetsReached ')
+    );
     expect(logs).toEqual([
       'recordTargetsReached cooks=1 updated=1 notActive=0 failed=0 untagged=1 skipped=0 unowned=0 lookupFailed=0' +
         ' alertsAccepted=0 alertsUnanswered=0 alertsRefused=0 deadTokens=0 alertsUnconfigured=0' +
         ' activityUpdates=1',
     ]);
     expect(logs.join('\n')).not.toMatch(/smoker|owner|cook-1/);
+  });
+
+  it('#510: logs each lock-screen channel call it makes, with the cook id', async () => {
+    const h = new Harness();
+    h.startCook({ probe1: 203 });
+    const { events, context } = batchOf([{ n: 1, food1Temp: 204 }]);
+
+    await recordTargetsReachedHandler(events, context, h.deps);
+
+    const calls = (context as unknown as { logs: string[] }).logs.filter(line =>
+      line.startsWith('activity channel call op=')
+    );
+    expect(calls).toEqual([
+      expect.stringMatching(new RegExp(`^activity channel call op=create cookId=${COOK} status=201 `)),
+      expect.stringMatching(
+        new RegExp(`^activity channel call op=broadcast cookId=${COOK} status=200 event=update priority=5 `)
+      ),
+    ]);
+  });
+
+  it('#510: an update whose unit cannot be read is one warning, not silence', async () => {
+    const h = new Harness();
+    h.startCook({ probe1: 203 });
+    const { events, context } = batchOf([{ n: 1, food1Temp: 204 }]);
+
+    await recordTargetsReachedHandler(events, context, {
+      ...h.deps,
+      temperatureUnitOf: async () => {
+        throw Object.assign(new Error('https://acct.documents.azure.com 503'), { code: 'ServiceUnavailable' });
+      },
+    });
+
+    const logs = (context as unknown as { logs: string[] }).logs;
+    expect(logs).toContain(`activity update failed cookId=${COOK} step=unit reason=error`);
+    expect(logs.join('\n')).not.toContain('documents.azure.com');
   });
 
   describe('when it fails', () => {

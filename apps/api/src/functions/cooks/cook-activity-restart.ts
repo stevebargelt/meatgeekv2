@@ -124,6 +124,8 @@ export interface ActivityRestartDeps {
   now(): Date;
   /** #329: where a failed channel call is warned; absent, nothing is logged. */
   warn?(message: string): void;
+  /** #510: where every channel call is logged at info; absent, nothing is. */
+  log?(message: string): void;
   /**
    * Stores the restart's write on the cook, only while the cook still runs
    * on the channel the restart replaces. True when it landed. Absent: taken
@@ -166,7 +168,7 @@ export async function restartCookActivity(
   let now: Date;
   let channelId: string | undefined;
   try {
-    channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
+    channels = watchChannels(deps.getChannels(), cook.id, deps.warn, deps.log);
     now = deps.now();
     channelId = (await channels.createChannel()).channelId;
   } catch {

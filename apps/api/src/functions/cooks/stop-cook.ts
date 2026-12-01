@@ -81,15 +81,22 @@ export interface StopCookDeps {
   syncDeviceTwin: SyncDeviceTwin;
   /** #250: ends the stopped cook's lock-screen activity on every phone. Absent:
    *  nothing is ended. Its failure never fails the stop. A failed channel
-   *  call is warned through `warn` (#329). */
-  endActivity?: (userId: string, cookId: string, warn: (message: string) => void) => Promise<void>;
+   *  call is warned through `warn` (#329); every channel call is logged
+   *  through `log` (#510). */
+  endActivity?: (
+    userId: string,
+    cookId: string,
+    warn: (message: string) => void,
+    log?: (message: string) => void
+  ) => Promise<void>;
 }
 
 /** #250: "Cook ended" to the cook's broadcast channel, then the channel is deleted. */
 async function endActivity(
   userId: string,
   cookId: string,
-  warn: (message: string) => void
+  warn: (message: string) => void,
+  log?: (message: string) => void
 ): Promise<void> {
   const cook = await getCooksRepository().getStoredCook(userId, cookId);
   if (cook) {
@@ -102,7 +109,11 @@ async function endActivity(
     } catch {
       // The end still goes, in °F.
     }
-    await endCookActivity(cook, { getChannels: getSharedApnsClient, now: () => new Date(), warn }, unit);
+    await endCookActivity(
+      cook,
+      { getChannels: getSharedApnsClient, now: () => new Date(), warn, log },
+      unit
+    );
   }
 }
 
@@ -257,7 +268,12 @@ export async function stopCookHandler(
     // leaves the activity to go stale on its own, never fails the stop.
     if (deps.endActivity) {
       try {
-        await deps.endActivity(userId, stopped.id, message => context.warn(message));
+        await deps.endActivity(
+          userId,
+          stopped.id,
+          message => context.warn(message),
+          message => context.log(message)
+        );
       } catch {
         context.warn('stopCook: lock-screen activity not ended');
       }

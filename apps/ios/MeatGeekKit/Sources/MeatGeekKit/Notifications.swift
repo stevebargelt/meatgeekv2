@@ -133,6 +133,56 @@ public enum AlertPayload {
     }
 }
 
+/// What the User did with one of the app's notifications: tapped it, or chose
+/// a Milestone alert's or an Alarm Notification's Acknowledge.
+public enum AlertResponse: Equatable, Sendable {
+    /// The tap on the alert itself: open its cook.
+    case open(cookID: String)
+    /// The Acknowledge action: acknowledge the Milestone.
+    case acknowledge(MilestoneAlert)
+    /// An Alarm Notification's Acknowledge action: acknowledge the Alarm.
+    case acknowledgeAlarm(AlarmNotification)
+
+    /// iOS's action identifier for a tap on the notification itself
+    /// (`UNNotificationDefaultActionIdentifier`).
+    public static let tapAction = "com.apple.UNNotificationDefaultActionIdentifier"
+
+    /// From the response's action identifier and the notification's payload;
+    /// nil for a dismissal, another action, or a payload without the ids.
+    public init?(action: String, userInfo: [AnyHashable: Any]) {
+        switch action {
+        case Self.tapAction:
+            guard let cookID = AlertPayload.cookID(in: userInfo) else { return nil }
+            self = .open(cookID: cookID)
+        case AlertPayload.acknowledgeAction:
+            guard let alert = AlertPayload.milestone(in: userInfo) else { return nil }
+            self = .acknowledge(alert)
+        case AlertPayload.acknowledgeAlarmAction:
+            guard let alert = AlertPayload.alarm(in: userInfo) else { return nil }
+            self = .acknowledgeAlarm(alert)
+        default:
+            return nil
+        }
+    }
+}
+
+/// Runs a notification-center delegate call on the main thread. iOS may call
+/// the delegate from any thread, and UIKit asserts (and the app crashes) when
+/// the completion handler it passed is called off the main thread (#508).
+public enum NotificationDelivery {
+    /// Runs `work` on the main actor and, once it has finished, `done` (iOS's
+    /// completion handler) on the main thread.
+    public nonisolated static func onMain(
+        _ work: @escaping @MainActor () async -> Void,
+        then done: @escaping @Sendable () -> Void
+    ) {
+        Task { @MainActor in
+            await work()
+            done()
+        }
+    }
+}
+
 /// Alerts on this phone: asks for permission the first time a running
 /// cook's screen shows (starting a cook opens its screen), registers the
 /// phone's APNs token with the API (`POST /users/me/push-tokens`) once
