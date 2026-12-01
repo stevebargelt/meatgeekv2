@@ -117,14 +117,70 @@ survived, uncovered, invalid, score, runtimeMs, missing, findings }` for the
 
 Exit codes: 0 done (findings are not a failure), 2 a usage or input error.
 
+## The workflow: `mutation.yml`
+
+`workflow/mutation.yml` (#413) runs the two commands above on pull requests
+and nightly. Until the owner moves it to `.github/workflows/mutation.yml`
+(`git mv`), it is written here: an agent's token cannot push workflow files.
+`libs/api-interfaces/src/lib/mutation-workflow.spec.ts` reads it from
+whichever of the two places it is in.
+
+It is a review signal, never a gate: not part of the CI/CD Pipeline, and no
+branch-protection check. The repository variable
+`MUTATION_TESTING_DISABLED=true` turns it off.
+
+- **Pull request** that changes `apps/api/src/**/*.ts` or
+  `apps/web/src/**/*.{ts,tsx}`: job `mutation pull request` runs
+  `ci.mjs pr` on the diff between the merge commit and the base branch
+  (`git diff -U0 HEAD^1 HEAD`), adds the comment to the job summary, and
+  uploads it (`mutation-comment`) and the HTML and JSON reports
+  (`mutation-reports`). It first restores each project's incremental file
+  from the Actions cache (the last nightly run's), so StrykerJS reuses
+  results for mutants on unchanged code and tests. Its token reads only. Job `mutation comment` then runs
+  the base branch's `ci.mjs comment` with `pull-requests: write`, only for a
+  pull request from this repository, never a fork's. So a change to
+  `ci.mjs comment` takes effect on the pull requests after it merges. It also
+  runs when the mutate job failed (not when it was cancelled by a newer push),
+  so the failure replaces an earlier push's findings. If that job failed
+  before `ci.mjs pr` wrote a comment (an `npm ci` failure, say), there is no
+  `mutation-comment` artifact and the comment job fails too.
+- **Nightly** (06:47 UTC) **and by hand:** job `mutation nightly <project>`
+  runs `npx nx run <project>:mutate` on the whole of `api` and of `web`,
+  incremental: the incremental file comes from the Actions cache and is saved
+  back after the run. Artifact `mutation-nightly-<project>` holds the reports
+  and the incremental file.
+
+```sh
+node tools/mutation/ci.mjs pr --diff /tmp/pr.diff --out /tmp/mutation
+node tools/mutation/ci.mjs comment --repo OWNER/NAME --pr 123 --out /tmp/mutation
+```
+
+`pr` plans the diff, deletes each planned project's old JSON report, runs
+`npx nx run <project>:mutate --mutate <ranges>` for it (the report path is the
+`jsonReporter.fileName` of its `stryker.config.json`), measures the time and
+writes `plan.json`, `comment.md`, `summary.json` and `findings.json` to the
+out directory. With nothing to mutate it runs no StrykerJS. A failed mutate
+target, a missing report or a failed report writes a `comment.md` that says
+the run failed (no findings), a `summary.json` with `failed: true` and the
+reason, and exits 1.
+
+`comment` finds the comment that `github-actions[bot]` wrote starting with the
+marker (on any page) and updates it, or creates one. With nothing to mutate,
+or after a failed run, it only updates: a pull request that changes only
+tests gets no new comment, and a failure replaces earlier findings rather
+than adding a comment to a run that is red already. A person's comment that
+quotes the marker is left alone.
+
 ## Files
 
-| File            | What it is                                                       |
-| --------------- | ---------------------------------------------------------------- |
-| `mutation.mjs`  | The CLI.                                                         |
-| `lib.mjs`       | The covered projects, the diff parser and planner, the reporter. |
-| `run-tests.mjs` | Runs `test/*.test.mjs` with file and test-count floors.          |
-| `test/`         | The tool's tests and their fixture diffs and StrykerJS reports.  |
+| File                    | What it is                                                       |
+| ----------------------- | ---------------------------------------------------------------- |
+| `mutation.mjs`          | The CLI.                                                         |
+| `lib.mjs`               | The covered projects, the diff parser and planner, the reporter. |
+| `ci.mjs`                | The workflow's pull-request steps: run, then comment.            |
+| `workflow/mutation.yml` | The workflow, until it moves to `.github/workflows/`.            |
+| `run-tests.mjs`         | Runs `test/*.test.mjs` with file and test-count floors.          |
+| `test/`                 | The tool's tests and their fixture diffs and StrykerJS reports.  |
 
 ## Tests
 
@@ -138,7 +194,10 @@ changed and deleted lines, several hunks and files, a rename, uncovered
 projects, test and generated files). `test/report.test.mjs` reports each
 StrykerJS report under `test/fixtures/reports/` (mixed statuses, all killed, no
 mutants, compile errors only, more findings than the cap) against
-`changed.diff`'s plan. `test/cli.test.mjs` runs the CLI. CI runs the suite as
+`changed.diff`'s plan. `test/cli.test.mjs` runs the CLI. `test/ci.test.mjs`
+runs `ci.mjs` with fake `npx` and `gh` on `PATH`: the mutate command it runs,
+a stale report, a failed target, and creating, updating or skipping the
+comment. CI runs the suite as
 `mutation-tool` in `test-repeat.yml`, the way it runs the no-real-time guard's
 own tests: 50 times in the nightly run on `main` after a change to
 `tools/mutation/**`, and in the Sunday run of every suite. No pull request

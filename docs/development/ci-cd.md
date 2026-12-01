@@ -58,6 +58,15 @@ Each selected suite runs **50 times in a row** (Go with `-race`), with the slow 
 
 **A failure** opens an issue labelled `needs-triage` per failing suite, titled `test-repeat: <suite> failed on main`, or comments on that suite's open issue (the `report` job, `issues: write`). It never fails `main` or blocks a merge or deploy. `contents: read` otherwise, plus `actions: read` in `select` to find the last scheduled run; no secrets, no environment. See [tools/test-repeat/README.md](../../tools/test-repeat/README.md).
 
+### Mutation testing (#413)
+
+`.github/workflows/mutation.yml` runs StrykerJS as a review signal, not a gate: its own workflow, never a required check.
+
+- **Pull request** that changes `apps/api/src/**/*.ts` or `apps/web/src/**/*.{ts,tsx}`: mutates only the changed source lines and posts or updates one comment listing the uncovered and surviving mutants (`mutation pull request`, then `mutation comment`). It starts from the last nightly run's incremental file, restored from the Actions cache. When the mutate run fails, the comment is rewritten to say so, so an earlier push's findings never read as current. A pull request from a fork gets the job summary and the report artifacts, no comment. A docs-only pull request does not start it.
+- **Nightly** (06:47 UTC) **and by hand**: the whole of `api` and `web`, incremental (the incremental file is kept in the Actions cache); reports uploaded as `mutation-nightly-<project>`.
+
+`contents: read`, plus `pull-requests: write` in the comment job only, which installs nothing and runs the base branch's `tools/mutation`, no code from the pull request. The repository variable `MUTATION_TESTING_DISABLED=true` turns it off. See [tools/mutation/README.md](../../tools/mutation/README.md#the-workflow-mutationyml).
+
 ### iOS workflow (HAR-160)
 
 `.github/workflows/ios.yml` ("iOS", job `ios`) builds the iOS app (`apps/ios`, HAR-158) and runs its shared `MeatGeek` scheme's tests. It is its own workflow, not part of CI/CD Pipeline, so the dev apply and the deploys that wait on that pipeline never wait on it. **It runs only when a pull request or a push to `main` touches `apps/ios/**`, `libs/api-specs/spec/**` (the contract its API client is generated from) or the workflow itself.** HAR-160 ran it on every pull request; at about 20 minutes it was the longest wait on each one. A workflow its path filter skips reports no check at all, so nothing shows green in its place. It is not a required check.
