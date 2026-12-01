@@ -1,78 +1,43 @@
 #!/usr/bin/env bash
-#
-# MG-42 INTEGRATION suite — the OIDC subject prefix, end to end.
+# Integration suite: the OIDC subject prefix, end to end.
 # ===========================================================================
 # Run: bash bootstrap.oidc-subject.integration.test.sh
 #
-# WHY THIS FILE EXISTS SEPARATELY FROM bootstrap.test.sh.
+# bootstrap.test.sh proves each piece alone; this proves the seam: the value gh
+# returns is the value that reaches `az ad app federated-credential create`. It
+# drives the real functions in the real order with only the two CLIs stubbed
+# (gh: no network; az: no tenant, mutations recorded), and asserts on the subject
+# at the az command line. No credentials: main() is BASH_SOURCE-guarded, and the
+# stubs are shell functions, so neither real binary is reachable.
 #
-# bootstrap.test.sh proves the MG-42 pieces in isolation, and proves them well:
-# assert_oidc_subject_prefix admits/rejects the right shapes, resolve_oidc_subject_prefix
-# classifies gh's outcomes correctly, and ensure_federated_credential reconciles
-# toward a subject it is HANDED. What no assertion there covers is the SEAM: the
-# desired subject in those reconcile tests is a literal the test itself wrote, so
-# nothing proves the value that gh returned is the value that reaches
-# `az ad app federated-credential create`. Every link is checked; the chain is
-# not.
-#
-# That gap is not academic. MG-42 was itself a wiring bug — the validated,
-# well-understood constant GITHUB_REPO was interpolated into a subject at three
-# call sites that no test ever ran with a real prefix in play, and the result was
-# an outage on all three identities. A suite that mocks the composition step
-# cannot catch the next one of those.
-#
-# So this file drives the REAL functions, in the REAL order, with only the two
-# external CLIs replaced:
-#
-#     gh api  →  stub          (no network, no GitHub credentials)
-#     az      →  stub          (no tenant, no Azure credentials; mutations recorded)
-#
-# and asserts on the subject that arrives at the az command line. Everything
-# between — resolve_oidc_subject_prefix, assert_oidc_subject_prefix,
-# federated_environment_subject, ensure_federated_credential,
-# prune_unexpected_federated_credentials, and all three bootstrap_*_identity
-# functions — is the shipped code, unstubbed.
-#
-# NO CREDENTIALS ARE USED OR WANTED. main() is BASH_SOURCE-guarded, so sourcing
-# provisions nothing; `az` and `gh` are shell functions, which `command -v` also
-# resolves, so neither real binary is reachable from here even if installed.
-#
-# WHAT EACH GROUP OWNS
-#   1. resolve → validate → compose → reconcile, for all THREE identities, under
-#      both the custom (live) prefix and the default one.
-#   2. RE-RUN IDEMPOTENCE — the actual point of MG-42. A credential already on
-#      the derived subject must survive a re-run untouched. This is what stops
-#      the hand-corrected development-infra-apply credential being reverted.
-#   3. `|| exit 1` PROPAGATION at each of the three call sites — `die` inside
-#      `$(federated_environment_subject …)` runs in a subshell, so "it dies" and
-#      "the caller stops" are different claims and only the second one matters.
-#   4. A prefix that cannot be proven provisions NOTHING — asserted on the az
-#      call log, not on a message.
-#   5. `use_default` vs `sub_claim_prefix` PRECEDENCE — the verbatim live
-#      response (which carries both) end to end, and the ambiguous
-#      `use_default=false` + unreadable-prefix branch, now fail-closed.
+#   1. resolve -> validate -> compose -> reconcile, for every identity, under the
+#      custom (live) prefix and the default one.
+#   2. Re-run idempotence: a credential already on the derived subject survives
+#      a re-run untouched.
+#   3. `|| exit 1` propagation at each call site: "the helper dies" is not "the
+#      caller stops".
+#   4. A prefix that cannot be proven provisions nothing (asserted on the az log).
+#   5. `sub_claim_prefix` outranks `use_default`, end to end, and the ambiguous
+#      branch fails closed.
 set -uo pipefail
 
-# HAR-121: a text check that reads ALL of its input. `producer | grep -q X`
-# under pipefail fails at random: grep -q exits at its first match, a producer
-# still writing gets SIGPIPE, and the pipeline returns 141 (no match). It did,
-# 1 copy in 8, under test-repeat's load pass. `matches` takes grep's arguments,
-# reads to the end, discards the output and returns grep's status.
+# A text check that reads all of its input. Under pipefail, `producer | grep -q X`
+# fails at random: grep -q exits at its first match, the producer gets SIGPIPE,
+# and the pipeline returns 141. `matches` takes grep's arguments, reads to the
+# end and returns grep's status.
 matches() { grep "$@" >/dev/null; }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BOOT="$DIR/bootstrap.sh"
 
-# Source FIRST (main is BASH_SOURCE-guarded, so nothing runs). This also turns
-# ON errexit for the rest of this file — every call below that may legitimately
-# fail is therefore written `|| status=$?`.
+# Source first (main is guarded, so nothing runs). This turns errexit on for the
+# rest of the file, so calls that may legitimately fail are written
+# `|| status=$?`.
 # shellcheck disable=SC1090
 source "$BOOT"
 
-# Tally helpers are NAMED t_ok / t_bad, deliberately. bootstrap.sh defines its
-# own ok(); the identity functions under test call it dozens of times, so
-# redefining `ok` as the tallying helper here would count the SUBJECT's log lines
-# as passing assertions.
+# The tally helpers are t_ok / t_bad: bootstrap.sh's own ok() is called by the
+# functions under test, and redefining it would count their log lines as passes.
 t_pass=0; t_fail=0
 t_ok()  { t_pass=$((t_pass+1)); printf 'ok   - %s\n' "$1"; }
 t_bad() { t_fail=$((t_fail+1)); printf 'FAIL - %s\n' "$1"; }
@@ -80,30 +45,27 @@ t_bad() { t_fail=$((t_fail+1)); printf 'FAIL - %s\n' "$1"; }
 # ---------------------------------------------------------------------------
 # The harness.
 # ---------------------------------------------------------------------------
-# Runs `resolve_oidc_subject_prefix` (unless told to pose the prefix directly)
-# and then the named identity functions, inside ONE subshell with `gh` and `az`
-# stubbed, and reports:
+# Runs resolve_oidc_subject_prefix (unless a prefix is posed) and then the named
+# identity functions, in one subshell with gh and az stubbed, and reports:
 #
 #   MG42_STATUS      exit status of the chain
-#   MG42_MUTATIONS   every az MUTATION issued, one per line, in order
-#                    (`CREATE …` / `DELETE …` / `AZMUTATE …`)
+#   MG42_MUTATIONS   every az mutation, one per line, in order
+#                    (`CREATE ...` / `DELETE ...` / `AZMUTATE ...`)
 #   MG42_LOG         everything the chain printed (stdout+stderr)
 #
-# Inputs are globals so a caller can set only what a case cares about:
+# Inputs are globals, so a case sets only what it needs:
 #   MG42_GH_BODY      body `gh api` prints (stdout on success, stderr on failure)
 #   MG42_GH_STATUS    exit status of `gh api`                       (default 0)
 #   MG42_GH_AUTH      exit status of `gh auth status`               (default 0)
-#   MG42_GH_LINE      the HTTP STATUS LINE `gh api -i` prints ahead of the body
-#                     ("" = gh never got a response at all)  (default 200)
-#   MG42_GH_FAIL_BODY response body on stdout when `gh api` FAILS  (default "")
+#   MG42_GH_LINE      the status line `gh api -i` prints ahead of the body
+#                     ("" = no response at all)               (default 200)
+#   MG42_GH_FAIL_BODY response body on stdout when `gh api` fails  (default "")
 #   MG42_EXISTING     subject already on the app's credential, "" = absent
 #   MG42_EXISTING_NAMES  credential names already on the app (prune input)
-#   MG42_POSE_PREFIX  set → skip resolution and pose this OIDC_SUBJECT_PREFIX
+#   MG42_POSE_PREFIX  set: skip resolution and pose this OIDC_SUBJECT_PREFIX
 #
-# EVERY local here is mg42_-prefixed on purpose: bash locals are dynamically
-# scoped, so a bare `existing_subject` in this harness would silently shadow
-# ensure_federated_credential's own local of that name and make the stub read a
-# variable the function under test had just blanked.
+# Every local is mg42_-prefixed: bash locals are dynamically scoped, and a bare
+# `existing_subject` would shadow ensure_federated_credential's own local.
 mg42_reset() {
   MG42_GH_BODY=""; MG42_GH_STATUS=0; MG42_GH_AUTH=0
   MG42_GH_LINE="HTTP/2.0 200 OK"; MG42_GH_FAIL_BODY=""
@@ -115,14 +77,9 @@ mg42_run() {
   local mg42_muts mg42_log mg42_status=0
   mg42_muts="$(mktemp)"; mg42_log="$(mktemp)"
   (
-    # The resolver runs `gh api -i`, which prints the RESPONSE STATUS LINE and
-    # headers on stdout ahead of the body — on success AND on an HTTP error —
-    # while the human-readable diagnostic goes to stderr. The stub reproduces
-    # that shape because the status line is now what decides the destructive
-    # default-prefix fallback; gh's stderr text decides nothing. Inputs are
-    # MG42_-prefixed GLOBALS, never locals: bash locals are dynamically scoped,
-    # and a bare `status_line` here would be shadowed by
-    # resolve_oidc_subject_prefix's own local of that name.
+    # The stub prints a status line and headers ahead of the body, as `gh api -i`
+    # does, because the status line decides the fallback. Inputs are MG42_ globals,
+    # never locals, for the dynamic-scoping reason above.
     gh() {
       case "${1:-}" in
         auth) return "$MG42_GH_AUTH" ;;
@@ -137,10 +94,8 @@ mg42_run() {
       esac
       return 0
     }
-    # The condition the ABAC reconciler will find already live. Computed from
-    # bootstrap.sh's OWN builders (below, once the stub is installed) so the
-    # unrelated RBAC-admin path reaches its "already correct" early return
-    # instead of dying halfway and truncating the run under test.
+    # The condition the ABAC reconciler finds live, built with bootstrap.sh's own
+    # builders, so the RBAC-admin path returns early instead of dying mid-run.
     mg42_cond=""
     az() {
       local mg42_all="$*" mg42_role
@@ -161,9 +116,8 @@ mg42_run() {
           mg42_role="${mg42_all#*--name }"; mg42_role="${mg42_role%% --query*}"
           allowlist_committed_guid "$mg42_role" ;;
         *"role assignment list"*"[0].condition"*) printf '%s' "$mg42_cond" ;;
-        # The acceptance peer's subscription-wide zero-role check (HAR-61): the
-        # only `--all` listing in bootstrap.sh. Empty = the peer holds nothing,
-        # so it reaches its federation step like every other identity.
+        # The acceptance peer's zero-role check (the only `--all` listing): empty, so it
+        # reaches its federation step.
         *"role assignment list --assignee"*"--all"*) printf '' ;;
         *"role assignment list"*) echo "/subscriptions/1/providers/Microsoft.Authorization/roleAssignments/ra-1" ;;
         # Any OTHER az verb that mutates is recorded too, so "nothing was
@@ -219,19 +173,15 @@ mg42_identity_count="$(printf '%s\n' "$MG42_IDENTITIES" | grep -c '|' || true)"
   && t_ok "PLAN_IDENTITY_ENVIRONMENTS holds exactly one environment (the harness models it as scalar)" \
   || t_bad "PLAN_IDENTITY_ENVIRONMENTS is now a multi-element list ('${PLAN_IDENTITY_ENVIRONMENTS}') — this harness models it as one row"
 
-# Pull the `"subject": "…"` values out of a recorded CREATE payload. The payload
-# is multi-line JSON, so the subject lands on a LATER line than the CREATE
-# marker — never grep only the marker line.
+# The `"subject": "..."` values of a recorded CREATE payload. The payload is
+# multi-line JSON, so never grep only the marker line.
 mg42_created_subjects() {
   printf '%s\n' "$MG42_MUTATIONS" | grep -oE '"subject": "[^"]*"' | sed 's/"subject": "//; s/"$//'
 }
 
 # ===========================================================================
-# GROUP 1 — the whole chain: gh's answer reaches az's command line.
+# GROUP 1: gh's answer reaches az's command line
 # ===========================================================================
-# The assertion that bootstrap.test.sh structurally cannot make: run the real
-# resolver against a stubbed gh, then run the real identity function, and read
-# the subject off the `az ad app federated-credential create` invocation.
 for mg42_row in $MG42_IDENTITIES; do
   mg42_fn="${mg42_row%%|*}"; mg42_rest="${mg42_row#*|}"
   mg42_env="${mg42_rest%%|*}"; mg42_cred="${mg42_rest##*|}"
@@ -261,9 +211,8 @@ for mg42_row in $MG42_IDENTITIES; do
     && t_ok "${mg42_fn}: the credential is named ${mg42_cred}" \
     || t_bad "${mg42_fn}: expected the credential to be named '${mg42_cred}' (did: ${MG42_MUTATIONS})"
 
-  # --- the DEFAULT case: no customization is configured (HTTP 404) ---------
-  # Run through the SAME chain. This is what proves the composed subject tracks
-  # the gh response rather than being a constant that happens to match above.
+  # --- the default case: no customization (HTTP 404) ------------------------
+  # Same chain, proving the subject tracks the gh response rather than a constant.
   mg42_reset
   MG42_GH_BODY="gh: Not Found (HTTP 404)"; MG42_GH_STATUS=1
   MG42_GH_LINE="HTTP/2.0 404 Not Found"
@@ -281,17 +230,11 @@ for mg42_row in $MG42_IDENTITIES; do
 done
 
 # ===========================================================================
-# GROUP 2 — RE-RUN IDEMPOTENCE. The property this ticket exists for.
+# GROUP 2: re-run idempotence
 # ===========================================================================
-# The destructive half of MG-42: ensure_federated_credential reconciles on
-# SUBJECT, so while the desired subject was the hardcoded literal, EVERY re-run
-# deleted the hand-corrected development-infra-apply credential and recreated it
-# on the broken value — taking the dev auto-apply loop down again each time.
-#
-# Asserted at the INTEGRATION level, not on ensure_federated_credential alone:
-# the desired subject here is not written by the test, it is whatever the chain
-# derives from the stubbed gh response. That is the only version of this
-# assertion that would have failed before the fix.
+# ensure_federated_credential reconciles on subject, so a wrong desired subject
+# deletes the correct credential on every re-run. Here the desired subject comes
+# from the chain, not from the test.
 for mg42_row in $MG42_IDENTITIES; do
   mg42_fn="${mg42_row%%|*}"; mg42_rest="${mg42_row#*|}"
   mg42_env="${mg42_rest%%|*}"; mg42_cred="${mg42_rest##*|}"
@@ -304,9 +247,8 @@ for mg42_row in $MG42_IDENTITIES; do
   MG42_EXISTING="$mg42_live"
   MG42_EXISTING_NAMES="$mg42_cred"
   mg42_run "$mg42_fn"
-  # Both halves are required. "Zero mutations" alone would also be true of a run
-  # that died before it ever reached the reconciler, so the run must ALSO have
-  # completed AND logged the reconciler's no-op branch naming this subject.
+  # Both halves: zero mutations alone would also be true of a run that died before
+  # the reconciler, so the run must also complete and log the no-op.
   if [ "$MG42_STATUS" -eq 0 ] && [ -z "$MG42_MUTATIONS" ] \
      && printf '%s' "$MG42_LOG" | matches -F "subject matches): ${mg42_cred} (${mg42_live})"; then
     t_ok "${mg42_fn}: a RE-RUN over a credential already on the derived subject issues ZERO az mutations"
@@ -314,9 +256,8 @@ for mg42_row in $MG42_IDENTITIES; do
     t_bad "${mg42_fn}: a re-run must leave the correct credential alone and say so (exit ${MG42_STATUS}, mutations: '${MG42_MUTATIONS}')"
   fi
 
-  # --- the same credential stuck on the OLD hardcoded subject --------------
-  # The forward direction, so the no-op above cannot be a reconciler that simply
-  # never fires.
+  # --- the same credential on the old hard-coded subject ---------------------
+  # The forward direction, so the no-op above is not a reconciler that never fires.
   mg42_reset
   MG42_GH_BODY="$CUSTOM_BODY"
   MG42_EXISTING="$mg42_legacy"
@@ -334,10 +275,8 @@ for mg42_row in $MG42_IDENTITIES; do
     || t_ok "${mg42_fn}: never writes the hardcoded subject back"
 done
 
-# THE LIVE INCIDENT, NAMED. The dev infra-apply credential was corrected by hand
-# on the tenant so the auto-apply loop could authenticate at all; the bug was
-# that a re-run reverted it. Asserted once more on its own, because it is the
-# ticket's acceptance criterion rather than a member of a loop.
+# The dev infra-apply credential, which a re-run must not revert, asserted on its
+# own.
 mg42_reset
 MG42_GH_BODY="$CUSTOM_BODY"
 MG42_EXISTING="${CUSTOM_PREFIX}:environment:${INFRA_APPLY_ENVIRONMENT}"
@@ -350,17 +289,11 @@ else
 fi
 
 # ===========================================================================
-# GROUP 3 — `|| exit 1` PROPAGATION at each of the three call sites.
+# GROUP 3: `|| exit 1` propagation at each call site
 # ===========================================================================
-# `die` inside `$(federated_environment_subject …)` runs in the command
-# substitution's SUBSHELL. Without `|| exit 1` the caller sees only a non-zero
-# assignment — and under a caller whose errexit is suppressed it would carry on
-# with an EMPTY subject and federate `:environment:<env>`. "The helper dies" and
-# "the caller stops" are different claims; only the second one protects anything.
-#
-# bootstrap.test.sh asserts this behaviourally for ONE of the three call sites
-# (app-deploy) and by grep-count for the other two. A grep proves the text is
-# present, not that the abort happens — so each site is driven here.
+# A die inside `$(federated_environment_subject ...)` runs in a subshell; without
+# `|| exit 1` a caller with errexit suppressed would federate an empty subject.
+# Each site is driven here, not just grep-counted.
 for mg42_row in $MG42_IDENTITIES; do
   mg42_fn="${mg42_row%%|*}"
 
@@ -398,17 +331,11 @@ for mg42_pair in "bootstrap_deploy_identity APP_DEPLOY_ENVIRONMENT" \
 done
 
 # ===========================================================================
-# GROUP 4 — an UNPROVABLE prefix provisions NOTHING.
+# GROUP 4: an unprovable prefix provisions nothing
 # ===========================================================================
-# main() resolves the prefix before the first identity precisely so a prefix that
-# cannot be proven aborts while nothing exists. Asserted on the az call log:
-# "it printed an error" is not the property — "it created nothing" is.
-#
-# Each row is a gh outcome that must NOT be read as "no customization
-# configured": another repository (the F16 trust-root attack), a near-miss fork
-# name a contains-check would wave through, a 5xx/403/network outage, an
-# unauthenticated CLI whose 404s are indistinguishable from an unconfigured
-# repo, and a body that is not JSON at all.
+# Asserted on the az call log, not on a message. Rows: another repository, a
+# near-miss fork name, a 5xx/403/network outage, an unauthenticated CLI (whose
+# 404s look like an unconfigured repo), and a non-JSON body.
 mg42_case() {
   # usage: mg42_case "<label>" <body> <api-status> <auth-status> \
   #                  [<status-line>] [<stdout-body-on-failure>]
@@ -435,23 +362,10 @@ mg42_case "a network failure"                              'error connecting to 
 mg42_case "an UNAUTHENTICATED gh (its 404s are ambiguous)" "$CUSTOM_BODY" 0 1
 mg42_case "an unparseable response body"                   'not json at all' 0 0
 
-# --- GROUP 4b: THE ROUND-2 REGRESSION (red-wide, HIGH) ---------------------
-# The default-prefix fallback used to be decided by an UNANCHORED substring grep
-# over gh's stderr — `grep -q 'HTTP 404'`. Any failure whose human-readable
-# diagnostic merely CONTAINED that text took the DESTRUCTIVE branch, though the
-# endpoint's configuration was never established: a captive-portal or proxy error
-# page, a reworded gh diagnostic, an unrelated nested 404 in a multi-part
-# message. On this repository the fallback resolves 'repo:stevebargelt/meatgeekv2',
-# and ensure_federated_credential reconciles ON SUBJECT — so it would DELETE and
-# recreate all three live credentials on a subject no token carries
-# (AADSTS700213), the hand-corrected development-infra-apply one included. A
-# self-inflicted outage, no attacker needed.
-#
-# The resolver now takes an AUTHORITATIVE status from the `gh api -i` status line
-# and matches it ANCHORED. These cases go through mg42_case deliberately: the
-# property asserted is the az MUTATION LOG — zero CREATE, zero DELETE — not a
-# message, because a message assertion would pass against a resolver that
-# announced the right thing and then federated the wrong subject anyway.
+# --- GROUP 4b: stderr text cannot trigger the fallback ----------------------
+# Only the anchored `gh api -i` status line decides; a proxy page or a nested
+# 404 whose text contains "HTTP 404" must federate nothing (zero CREATE, zero
+# DELETE in the az log).
 mg42_case "a 502 proxy page whose TEXT contains 'HTTP 404'" \
   '<html><title>Proxy Error</title>upstream said: HTTP 404</html>' 1 0 'HTTP/2.0 502 Bad Gateway'
 mg42_case "a 500 whose diagnostic mentions a nested HTTP 404" \
@@ -472,11 +386,8 @@ mg42_case "a '4045' status code (not an exact 404)" \
 mg42_case "a 500 status line that MENTIONS a 404 mid-line" \
   'gh: failed' 1 0 'HTTP/2.0 500 upstream HTTP/2.0 404 Not Found'
 
-# THE ANTI-OVER-BROADNESS CONTROL for the group above, on the same four-identity
-# chain: a GENUINE 404 — an exact 404 on the status line — still falls back and
-# still provisions all four identities on the default prefix. Without this, every
-# case above would also pass against a resolver that had simply stopped falling
-# back at all.
+# Control: an exact 404 status still falls back and provisions every identity on
+# the default prefix, so the cases above are not passing because fallback is gone.
 mg42_reset
 MG42_GH_BODY='gh: Not Found (HTTP 404)'; MG42_GH_STATUS=1
 MG42_GH_LINE='HTTP/2.0 404 Not Found'
@@ -490,9 +401,8 @@ else
   t_bad "an exact 404 status must still fall back to '${DEFAULT_PREFIX}' for all four identities (exit ${MG42_STATUS}, subjects: $(mg42_created_subjects | tr '\n' ' '))"
 fi
 
-# ...and the POSITIVE control for the whole group: the same four-identity chain
-# under a provable prefix DOES provision. Without it, every case above would
-# also pass against a chain that is simply broken.
+# ...and a provable prefix does provision, so the cases above are not passing
+# because the chain is broken.
 mg42_reset
 MG42_GH_BODY="$CUSTOM_BODY"
 mg42_run bootstrap_oidc_identity bootstrap_deploy_identity bootstrap_acceptance_peer_identity bootstrap_infra_apply_identity
@@ -511,59 +421,20 @@ fi
   || t_bad "the three identities must federate distinct subjects (got: ${mg42_all_subjects})"
 
 # ===========================================================================
-# GROUP 5 — `use_default` vs `sub_claim_prefix`: PRECEDENCE, and the ambiguous
-#           branch that is now fail-closed.
+# GROUP 5: `sub_claim_prefix` outranks `use_default`; the ambiguous branch dies
 # ===========================================================================
-# THIS GROUP USED TO BE A CHARACTERIZATION GROUP. It pinned — explicitly as a
-# risk, explicitly "not endorsed" — that resolve_oidc_subject_prefix treated
-# these three as the same fact:
-#     use_default = true                       "this repo uses the default claim"
-#     sub_claim_prefix absent, on a 200        "…"
-#     sub_claim_prefix empty/null, on a 200    "…"
-# and fell back to `repo:<owner>/<repo>` for all of them, on a routine cyan `log`
-# line. The note here said: if bootstrap.sh is changed to die on `use_default=false`
-# with an unreadable prefix, these assertions are what will notice — update them
-# in that same commit. That change has now been made, and this is that update.
-# The group is kept, not deleted: the cases it named are exactly the ones the new
-# semantics have to get right, so they stay as ASSERTIONS OF THE FIX rather than
-# as a record of the risk.
-#
-# TWO THINGS WERE WRONG, not one.
-#
-# (1) THE PRECEDENCE WAS INVERTED. `use_default: true` short-circuited to the
-#     default prefix even when the response CARRIED a custom one. The verbatim
-#     live response from this repository (recorded below) is precisely that
-#     shape, so the "fix" resolved to `repo:stevebargelt/meatgeekv2` — the exact
-#     broken subject MG-42 exists to eliminate. And because
-#     ensure_federated_credential reconciles ON SUBJECT, a bootstrap run would
-#     have DELETED the hand-corrected development-infra-apply credential and
-#     recreated it on a subject no token carries (AADSTS700213), taking the live
-#     dev auto-apply loop down. `use_default` describes the claim-KEY list
-#     (`include_claim_keys`); the enterprise policy injects the owner-id/repo-id
-#     prefix independently of it. They are NOT mutually exclusive.
-#
-# (2) THE AMBIGUOUS BRANCH FELL BACK. `use_default: false` with a missing or
-#     empty prefix is GitHub positively stating that a customization EXISTS whose
-#     prefix could not be read — the same epistemic position as the 403/5xx/network
-#     cases in GROUP 4, every one of which dies. It now dies too.
-#
-# The accident-proneness that made (2) worth pinning is unchanged and is why the
-# cases stay: GitHub's documented response for
-# GET /repos/{owner}/{repo}/actions/oidc/customization/sub is
-# `{"use_default": <bool>, "include_claim_keys": [<string>]}` — the
-# `sub_claim_prefix` key this resolver depends on is not in that documented
-# schema, so any response omitting it lands here.
+# On this repository GitHub returns use_default:true together with a custom
+# prefix (use_default describes the claim-key list), so letting use_default win
+# resolves the broken `repo:<owner>/<repo>`. use_default:false with no readable
+# prefix means a customization exists that could not be read, and dies like the
+# GROUP 4 outages. `sub_claim_prefix` is not in GitHub's documented schema, so any
+# response that omits it lands in that branch.
 
-# --- THE CANONICAL LIVE FIXTURE, end to end -------------------------------
-# VERBATIM output of
+# --- the live fixture, end to end -------------------------------------------
+# The verbatim body of
 #   gh api repos/stevebargelt/meatgeekv2/actions/oidc/customization/sub
-# run against the real repository on the host, 2026-07-27, re-confirmed
-# 2026-07-28. Recorded fact, not an invention — do not tidy the field order, the
-# `use_default: true`, or the `use_immutable_subject` key, all of which are part
-# of what was observed. This is the case every fixture in this repo previously
-# got wrong, and it is asserted here through the WHOLE chain (resolve → validate
-# → compose → reconcile) so a regression shows up as the wrong string on the az
-# command line, not merely as a wrong return value.
+# as observed on the real repository; do not tidy it. Asserted through the whole
+# chain, so a regression shows as the wrong string on the az command line.
 MG42_LIVE_BODY='{"use_default":true,"use_immutable_subject":false,"sub_claim_prefix":"repo:stevebargelt@4857343/meatgeekv2@1304558512"}'
 MG42_LIVE_PREFIX='repo:stevebargelt@4857343/meatgeekv2@1304558512'
 mg42_reset
@@ -595,10 +466,8 @@ else
   t_bad "a re-run under the live response must not touch the credential (exit ${MG42_STATUS}, mutations: '${MG42_MUTATIONS}')"
 fi
 
-# --- the ambiguous branch: now FAIL-CLOSED ---------------------------------
-# Same two bodies the characterization used, asserting the new semantics. As in
-# GROUP 4, the property asserted is "it created NOTHING" — not "it printed an
-# error".
+# --- the ambiguous branch fails closed --------------------------------------
+# Asserted as "it created nothing", as in GROUP 4.
 mg42_ambiguous() {
   local mg42_label="$1" mg42_body="$2"
   mg42_reset
@@ -617,9 +486,8 @@ mg42_ambiguous "an EMPTY sub_claim_prefix" \
 mg42_ambiguous "a NULL sub_claim_prefix" \
   '{"use_default": false, "sub_claim_prefix": null}'
 
-# The genuine default — use_default=true AND nothing to contradict it — still
-# falls back. Without this, the three cases above would also pass against a
-# resolver that simply died on every 200.
+# The genuine default (use_default=true, no prefix) still falls back, so the
+# cases above are not passing because every 200 dies.
 mg42_reset
 MG42_GH_BODY='{"use_default": true, "include_claim_keys": ["repo","context"]}'
 mg42_run bootstrap_infra_apply_identity
@@ -631,10 +499,8 @@ else
 fi
 
 # --- the operator-visible signal ------------------------------------------
-# The old message asserted "Repository … uses GitHub's DEFAULT OIDC sub claim" on
-# a body that had just said use_default=false — a log line contradicting the
-# response it read. That wording is gone; the ambiguous case is now a `die` whose
-# text names what was actually seen.
+# The ambiguous case dies with a message naming what was seen, not a log line
+# claiming the repository uses the default claim.
 mg42_reset
 MG42_GH_BODY='{"use_default": false, "include_claim_keys": ["repo","context"]}'
 mg42_run bootstrap_infra_apply_identity
