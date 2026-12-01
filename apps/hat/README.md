@@ -56,10 +56,11 @@ change to `hat/circuit.py`. To run only the tests against an existing netlist:
 KiCad's Python (`pcbnew`); `route.sh` places and routes it ([Route it](#route-it)):
 
 - Outline 65 × 56.5 mm; board origin for fab files at its bottom-left corner.
-- H1–H4: M2.5 holes at 3.5 mm from each corner (the Pi 4's 58 × 49 mm pattern), board-only parts.
+- H1–H4: M2.5 holes on the Pi 4's 58 × 49 mm pattern, board-only parts: at x 3.5 and 61.5 mm (3.5 mm in
+  from each short edge) and y 3.5 and 52.5 mm (3.5 mm from the header edge, 4.0 mm from the jack edge).
 - J1, the 2×20 socket, on the underside, pin 1 at (8.37, 4.77) from the top-left corner: it mates with the
   Pi's header, as the standoffs set the gap.
-- J2–J6, CUI SJ1-3533NG jacks (9.3 mm wide), on the far long edge, SMOKER, FOOD 1–4 from left to right
+- J2–J6, CUI SJ1-3533NG jacks (8.2 mm body, per the datasheet), on the far long edge, SMOKER, FOOD 1–4 from left to right
   at a 10 mm pitch (centres 12.5–52.5 mm), with the label on the silkscreen above each. The body's
   front face sits on the edge and the barrel stands out past it. The courtyards clear those of the corner
   holes by 2.25 mm at SMOKER (H3) and 0.65 mm at FOOD 4 (H4): the jack's body sits off-centre from its barrel.
@@ -138,9 +139,11 @@ and silkscreen layers and the outline, the Excellon drill file and its map), `me
 only those: the BOM is `bom/meatgeek-hat-bom.csv` (which `check.sh` exports) narrowed to the parts in
 the CPL. The through-hole parts, J1 on the underside, J2–J9, JP1 and SW1, are soldered by hand. On
 JLCPCB: upload the zip, choose 2 layers and 1.6 mm, turn on assembly, and give it the BOM and the CPL.
-Check every part's rotation in JLCPCB's preview; their footprints' zero angle differs from KiCad's for
-some parts. `ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the files even with unrouted connections, for a
-look before routing; any other rule error still stops it.
+`hat/cpl.py` corrects the rotation where JLCPCB's footprint's zero angle differs from KiCad's (U1's
+SOIC-16 by −90°, Q1 and Q2's SOT-23 by 180°); `tests/test_cpl.py` checks every assembled part's pads
+against JLCPCB's footprint. Still look at each part in JLCPCB's preview before paying.
+`ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the files even with unrouted connections, for a look before
+routing; any other rule error still stops it.
 
 ## Installing the tools
 
@@ -232,20 +235,24 @@ D6 (C2286). Extended parts, and why:
 | D1–D5 | onsemi ESD5Z3.3T1G, SOD-523 | C61148 | JLCPCB's Basic library has no 3.3V ESD or TVS diode (searched for TVS, ESD, PESD and SMF on 2026-11-30). This is a common 3.3V unidirectional one with large stock |
 | Q1, Q2 | BSS138, SOT-23 | C78284 | The spec names the BSS138, and no BSS138 is Basic. The Basic 2N7002 has a gate threshold up to 2.5V, too close to the 3.3V gate drive |
 | J1 | BOOMELE 2.54-2*20P female socket, through-hole | C5124634 | Headers are never Basic. Its 8.5mm height suits a stacking spacer; the layout task confirms the 11mm standoff fit |
-| J7, J8, J9, JP1 | HX PZ2.54 1x5, 1x4, 1x8, 1x3 pin headers, through-hole | C32713271, C32713270, C32713274, C32713269 | Headers are never Basic. One family with large stock; the builder may solder them instead |
+| J7, J8, J9, JP1 | HX PZ2.54 1x5, 1x4, 1x8, 1x3 pin headers, through-hole | C32713271, C32713270, C32713274, C32713269 | Headers are never Basic. One family with large stock. JLCPCB does not place them (the CPL is surface-mount only), so they are under [Hand-soldered parts](#hand-soldered-parts) |
 | U2 (DNP) | Microchip AT24C32D-SSHM-T, SOIC-8 | C60583 | Not populated. The 24C32 the spec names; no EEPROM is Basic |
 
 ### Hand-soldered parts
 
-JLCPCB neither supplies nor places these (#387). They carry `MPN`, `Manufacturer` and
-`Source` fields instead of an LCSC number, and are left out of the BOM and the placement file.
+JLCPCB places only surface-mount parts on the top side, so the builder buys and solders everything
+below (#387, #457). J2–J6 and SW1 carry `MPN`, `Manufacturer` and `Source` fields instead of an LCSC
+number; J1, J7–J9 and JP1 have LCSC numbers in `bom/meatgeek-hat-bom.csv`, but the order's BOM drops
+them, since the CPL does not place them. Order all of them separately:
 
 | Ref | Part | Source | Why this part |
 |---|---|---|---|
-| J2–J6 | CUI Devices SJ1-3533NG, 3.5mm stereo right-angle through-hole jack | DigiKey or Mouser | 9.3 mm wide, so five fit the 65 mm edge clear of the Pi's corner holes |
-| SW1 | C&K PTS645VL31-2 LFS, 6 mm right-angle through-hole tactile switch | DigiKey or Mouser | Its pegs are plated pads, so no copper sits near a bare hole. The Alps SKRTLAE010 before it put pads 0.10–0.15 mm from its locating holes, under JLCPCB's 0.2 mm |
-
-Order a 2.54mm shunt for JP1 with the boards (for example C100114); it is not placed on the board.
+| J2–J6 | CUI Devices SJ1-3533NG, 3.5mm stereo right-angle through-hole jack | DigiKey or Mouser | An 8.2 mm body, so five fit the 65 mm edge clear of the Pi's corner holes |
+| SW1 | C&K PTS645VL31-2 LFS, 6 mm right-angle through-hole tactile switch | DigiKey or Mouser, or LCSC C2799147 | Its pegs are plated pads, so no copper sits near a bare hole. The Alps SKRTLAE010 before it put pads 0.10–0.15 mm from its locating holes, under JLCPCB's 0.2 mm |
+| J1 | Sullins PPTC202LFBN-RC, 2×20 2.54 mm female socket, through-hole, on the underside | DigiKey or Mouser, or LCSC C5124634 (the BOOMELE socket above) | Mates with the Pi 4's header; the standoffs set the gap |
+| J7, J8, J9, JP1 | Cut from one Sullins PRPC040SAAN-RC 1×40 2.54 mm breakaway header strip: 5, 4, 8 and 3 pins | DigiKey or Mouser, or LCSC C32713271, C32713270, C32713274, C32713269 | One 40-pin strip makes all four (20 pins) |
+| JP1's jumper cap | Sullins QPC02SXGN-RC, 2.54 mm shunt | DigiKey or Mouser, or LCSC C100114 | Sets the display supply: across pins 1–2 for 5V, 2–3 for 3V3 |
+| Standoffs | Four M2.5 × 11 mm standoffs and the M2.5 screws to hold them: female-female takes eight screws, male-female four screws and four nuts | Any | The Raspberry Pi HAT spec's 11 mm stack between the Pi and the HAT |
 
 The spec asks for a low-capacitance diode, and D1–D5's 105pF is not low. It matters little here: each
 diode sits on a tip node, and the 100nF filter behind that node is far larger.
