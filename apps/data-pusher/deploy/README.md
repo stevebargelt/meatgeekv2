@@ -333,6 +333,10 @@ after boot and then once a minute (`meatgeek-wifi-watchdog.service`,
   recorded reboot counts as within the hour, so a wrong clock never reboots in
   a loop. The outage is in `/run`, so a reboot starts a new one.
 
+A run whose `date +%s` gives no time does nothing, and an outage whose start
+can't be read starts over from that run, so a bad time never takes every step
+at once.
+
 Every message goes to the journal with the tag `wifi-watchdog`:
 `journalctl -t wifi-watchdog`. `MEATGEEK_ROOT` prefixes both state paths, for
 the tests.
@@ -382,8 +386,8 @@ URL or a command's arguments.
 - the I2C line is added once;
 - the wait in `start` passes an expired code and times out with exit 5.
 
-The fake `sleep` counts polls and never sleeps. It also checks that the
-watchdog is installed and its timer enabled and started, and that a changed
+The fake `sleep` counts polls and never sleeps. The remote-install tests also
+check that the watchdog is installed and its timer enabled and started, and that a changed
 watchdog unit restarts the timer.
 
 `watchdog_test.go` runs `meatgeek-wifi-watchdog.sh` under `dash` and under
@@ -391,9 +395,10 @@ watchdog unit restarts the timer.
 `modprobe`, `logger` and `date`. The fake `date` is the clock: each run reads
 the time the test set. It checks that an online run clears the outage; that
 3, 6 and 15 minutes offline each take their step once, and not a second
-early; that no default route is offline; that a new outage starts over; and
-that a reboot within the hour of the last is put off until the hour has
-passed.
+early, one step per run; that no default route is offline; that a new outage
+starts over; that an unreadable outage start or a `date` with no time takes
+no step; and that a reboot within the hour of the last is put off until the
+hour has passed.
 
 They run under `npx nx test data-pusher`:
 

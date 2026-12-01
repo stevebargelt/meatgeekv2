@@ -140,7 +140,13 @@ func (w *watchdog) online(on bool) {
 // It returns the calls the script made.
 func (w *watchdog) run(at int) []call {
 	w.t.Helper()
-	if err := os.WriteFile(filepath.Join(w.state, "now"), []byte(strconv.Itoa(t0+at)+"\n"), 0o644); err != nil {
+	return w.runWithDate(strconv.Itoa(t0+at)+"\n", "+"+strconv.Itoa(at)+"s")
+}
+
+// runWithDate is one run of the script whose date +%s prints dateOut.
+func (w *watchdog) runWithDate(dateOut, label string) []call {
+	w.t.Helper()
+	if err := os.WriteFile(filepath.Join(w.state, "now"), []byte(dateOut), 0o644); err != nil {
 		w.t.Fatal(err)
 	}
 	cmd := exec.Command(w.sh, watchdogScript)
@@ -153,10 +159,10 @@ func (w *watchdog) run(at int) []call {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		w.t.Fatalf("run at +%ds: %v\nstdout:\n%s\nstderr:\n%s", at, err, stdout.String(), stderr.String())
+		w.t.Fatalf("run at %s: %v\nstdout:\n%s\nstderr:\n%s", label, err, stdout.String(), stderr.String())
 	}
 	if stdout.Len()+stderr.Len() > 0 {
-		w.t.Errorf("run at +%ds printed (everything goes to logger):\nstdout:\n%s\nstderr:\n%s", at, stdout.String(), stderr.String())
+		w.t.Errorf("run at %s printed (everything goes to logger):\nstdout:\n%s\nstderr:\n%s", label, stdout.String(), stderr.String())
 	}
 	return readCalls(w.t, w.lg)
 }
@@ -320,6 +326,60 @@ func TestWatchdogStepsRunOnceEach(t *testing.T) {
 		if got, want := w.lastReboot(), strconv.Itoa(t0+900); got != want {
 			t.Errorf("last reboot %s, want %s", got, want)
 		}
+	})
+}
+
+// A run takes at most one step: a clock that jumps past every threshold at
+// once still restarts, reloads and reboots on three separate runs.
+func TestWatchdogOneStepPerRun(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, w *watchdog) {
+		w.online(false)
+		got := w.runs(0, 900, 960, 1020)
+		assertActions(t, got, map[int][]string{
+			0:    {"log: offline: gateway " + gatewayIP + " does not answer"},
+			900:  {"log: offline for 15m 0s: restarting NetworkManager", restartNM},
+			960:  {"log: offline for 16m 0s: reloading the Wi-Fi driver (brcmfmac)", removeDriver, loadDriver},
+			1020: {"log: offline for 17m 0s: rebooting", reboot},
+		})
+	})
+}
+
+// An outage whose start can't be read starts over, rather than looking
+// decades long and taking every step on consecutive runs.
+func TestWatchdogUnreadableOutageStartsOver(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, w *watchdog) {
+		w.online(false)
+		w.runs(0)
+		if err := os.WriteFile(filepath.Join(w.root, "run/meatgeek-wifi-watchdog"), []byte("\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := w.runs(minutes(60, 300)...)
+		assertActions(t, got, map[int][]string{
+			60:  {"log: offline: the outage's start was unreadable; counting from now"},
+			240: {"log: offline for 3m 0s: restarting NetworkManager", restartNM},
+		})
+	})
+}
+
+// A date that prints no time: the run does nothing, offline or online.
+func TestWatchdogNoTimeDoesNothing(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, w *watchdog) {
+		w.online(false)
+		w.runs(0)
+		for _, out := range []string{"", "garbage\n"} {
+			cs := w.runWithDate(out, strconv.Quote(out))
+			if a := actions(cs); strings.Join(a, "|") != "log: date +%s gave no time; doing nothing this run" {
+				t.Errorf("date printed %q: %v", out, a)
+			}
+		}
+		// The outage still counts from its real start.
+		got := w.runs(180)
+		assertActions(t, got, map[int][]string{
+			180: {"log: offline for 3m 0s: restarting NetworkManager", restartNM},
+		})
 	})
 }
 

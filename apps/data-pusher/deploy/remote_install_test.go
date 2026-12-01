@@ -545,8 +545,8 @@ func TestRemoteInstallNewControllerRestartsIt(t *testing.T) {
 }
 
 // #554: the installed watchdog is the repository's script; a changed
-// watchdog unit or script is installed and the timer restarted, and nothing
-// else is touched.
+// watchdog unit is installed and the timer restarted; a changed script is
+// installed with no restart; nothing else is touched.
 func TestRemoteInstallWifiWatchdog(t *testing.T) {
 	t.Parallel()
 	e := newPiEnv(t)

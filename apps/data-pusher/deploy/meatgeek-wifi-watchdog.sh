@@ -82,6 +82,11 @@ done_step() { grep -qx "$1" "$OUTAGE" 2>/dev/null; }
 mark_step() { printf '%s\n' "$1" >>"$OUTAGE"; }
 
 now=$(number "$(date +%s)")
+# Without the time no step can be timed: do nothing rather than guess.
+if [ "$now" -eq 0 ]; then
+  log "date +%s gave no time; doing nothing this run"
+  exit 0
+fi
 gw=$(gateway)
 
 if [ -n "$gw" ] && ping -c 3 -W 2 "$gw" >/dev/null 2>&1; then
@@ -105,6 +110,13 @@ if [ ! -f "$OUTAGE" ]; then
 fi
 
 started=$(number "$(head -n 1 "$OUTAGE")")
+# An unreadable start would make the outage decades long and take every step
+# at once: start the outage over instead.
+if [ "$started" -eq 0 ]; then
+  printf '%s\n' "$now" >"$OUTAGE"
+  log "offline: the outage's start was unreadable; counting from now"
+  exit 0
+fi
 offline=$((now - started))
 
 if [ "$offline" -ge "$RESTART_NM_AFTER" ] && ! done_step restart-networkmanager; then

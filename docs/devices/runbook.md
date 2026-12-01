@@ -397,8 +397,12 @@ sudo -u meatgeek meatgeek-pusher claim-code --state-dir /var/lib/meatgeek-pusher
 
   `offline: gateway … does not answer` starts an outage; `restarting
   NetworkManager`, `reloading the Wi-Fi driver` and `rebooting` are its
-  steps; `online again: … after 7m 0s offline` ends it, and the step just before
-  it is the one that brought the Wi-Fi back. `not rebooting, the watchdog rebooted … ago` means
+  steps; `online again: … after 7m 0s offline` ends it. The step before
+  `online again` is the last one the watchdog took, which may or may not be
+  what fixed it: the access point can come back on its own. A reboot starts
+  afresh (the outage lives in `/run`), so no `online again` follows
+  `rebooting`; `journalctl -b -1 -t wifi-watchdog` shows the boot before.
+  `not rebooting, the watchdog rebooted … ago` means
   the Pi was rebooted by the watchdog within the hour; it reboots once that
   hour has passed. A Pi that goes through every step and still stays offline
   has a problem a reset does not fix: the access point, the password, or the
