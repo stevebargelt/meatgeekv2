@@ -1,6 +1,7 @@
 import type { SmokerReady, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import { alarmsOnSmokerTargetChange } from './cook-alarms';
 import { milestonesAlertedOf, nonEmpty } from './cook-milestones';
 import {
   applySmokerReadings,
@@ -96,6 +97,8 @@ export function smokerTargetChange(
   return {
     targetTemps: { ...cook.targetTemps, grill: temperature },
     ...smokerFields(after),
+    // #296: a new Smoker Target clears the open Alarm; Smoker Ready is pending again.
+    ...alarmsOnSmokerTargetChange(cook, at),
   };
 }
 

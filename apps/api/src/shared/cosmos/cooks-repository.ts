@@ -21,6 +21,8 @@ import type {
   TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
 
+import type { Alarm, AlarmRuleStored } from '../../functions/cooks/alarm-rule';
+import { alarmsOnStop } from '../../functions/cooks/cook-alarms';
 import { milestoneStateOf } from '../../functions/cooks/cook-milestones';
 import { smokerStateOf } from '../../functions/cooks/cook-smoker';
 import { getCosmosAdapter } from './cosmos-adapter';
@@ -103,6 +105,10 @@ export interface StoredCookDocument extends Cook {
   smokerReadyStored?: SmokerReadyStored;
   /** #368: the `readyAt` whose Smoker Ready Notification every phone answered. */
   smokerReadyAlerted?: string;
+  /** #296: the Cook's Alarms, open and cleared (functions/cooks/cook-alarms.ts). Not returned yet. */
+  alarms?: Alarm[];
+  /** #296: the Alarm rule's excursion, clear-run, newest-seen and Notification times. */
+  alarmsStored?: AlarmRuleStored;
   /** #250: when the lock-screen activity's last update was accepted by Apple. */
   activityUpdatedAt?: string;
   /** #250: the content state of that update, so the end carries the last temperatures. */
@@ -641,10 +647,13 @@ export class CooksRepository {
 
       // Replace the WHOLE stored document (unmodelled stored fields survive the
       // write); only the value returned to the caller is projected to Cook.
-      const stopped: StoredCook = {
-        ...existing.document,
+      const document: StoredCookDocument = existing.document;
+      const stopped: StoredCookDocument = {
+        ...document,
         status: 'completed',
         endTime,
+        // #296: stopping clears the open Alarm, so nothing is sent for it again.
+        ...(document.alarms === undefined ? {} : alarmsOnStop(document, endTime)),
       };
 
       // MG-84: if this cook holds its device lock, release the lock in the same

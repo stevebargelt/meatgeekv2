@@ -1,0 +1,73 @@
+import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import {
+  applySmokerAlarmReadings,
+  clearAlarmsOnSmokerTargetChange,
+  clearAlarmsOnStop,
+  type AlarmRuleState,
+} from './alarm-rule';
+import { currentSmokerTarget, type SmokerRuleState } from './smoker-rule';
+import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
+
+/**
+ * #296 — the Alarm rule (./alarm-rule.ts) as stored on a cook document:
+ * `alarms` (the history) and `alarmsStored` (the rule's own state). Both are
+ * stored only for now: the contract gains `alarms` with the acknowledge route.
+ *
+ * A cook stored before #296, and a cook running when it deploys, has neither
+ * field: it has no Alarms, and its first excursion after Smoker Ready is
+ * counted from the first Reading outside the Smoker Range that arrives after
+ * the deploy. Both fields are written with the first change.
+ */
+
+export function alarmStateOf(cook: StoredCookDocument): AlarmRuleState {
+  return { alarms: cook.alarms ?? [], stored: cook.alarmsStored ?? {} };
+}
+
+/** The stored fields for `state`. An empty history or record is stored as absent. */
+export function alarmFields(
+  state: AlarmRuleState
+): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
+  return {
+    alarms: state.alarms.length === 0 ? undefined : [...state.alarms],
+    alarmsStored: Object.keys(state.stored).length === 0 ? undefined : state.stored,
+  };
+}
+
+/**
+ * The Alarms after `readings`, judged against the Smoker after them
+ * (`smoker`, from ./cook-smoker.ts `smokerAfterReadings`). A cook without a
+ * Smoker Target now (`hasTarget` false) has nothing to be out of. `before`
+ * itself (the cook's {@link alarmStateOf}) when nothing changed.
+ */
+export function alarmsAfterReadings(
+  before: AlarmRuleState,
+  smoker: SmokerRuleState,
+  hasTarget: boolean,
+  readings: readonly TemperatureReading[]
+): AlarmRuleState {
+  return applySmokerAlarmReadings(
+    before,
+    {
+      target: hasTarget ? currentSmokerTarget(smoker) : undefined,
+      range: smoker.smokerRange,
+      ready: smoker.smokerReady.state === 'ready',
+    },
+    readings
+  );
+}
+
+/** The fields to write when the Smoker Target changes (set, changed or cleared) at `at`. */
+export function alarmsOnSmokerTargetChange(
+  cook: StoredCookDocument,
+  at: string
+): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
+  return alarmFields(clearAlarmsOnSmokerTargetChange(alarmStateOf(cook), at));
+}
+
+/** The fields to write when the cook stops at `at`: no Alarm is left open. */
+export function alarmsOnStop(
+  cook: StoredCookDocument,
+  at: string
+): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
+  return alarmFields(clearAlarmsOnStop(alarmStateOf(cook), at));
+}

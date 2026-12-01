@@ -23,6 +23,7 @@ import {
 import { validateCookTargets, type ValidCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
 import { milestoneFields, milestoneStateOf } from './cook-milestones';
+import { alarmsOnSmokerTargetChange } from './cook-alarms';
 import { smokerFields, smokerReachDropped, smokerStateOf, smokerTargetChange } from './cook-smoker';
 import { editCuts } from './milestone-rule';
 
@@ -87,9 +88,10 @@ function targetChange(
     return undefined;
   }
   // Cleared: the history, Smoker Range and Smoker Ready are kept as they are.
+  // Clearing the Smoker Target also clears its open Alarm (#296).
   const smoker =
     targets.smokerTarget === undefined
-      ? smokerFields(smokerStateOf(cook))
+      ? { ...smokerFields(smokerStateOf(cook)), ...alarmsOnSmokerTargetChange(cook, at) }
       : smokerTargetChange(cook, targets.smokerTarget, at);
   return {
     ...smoker,
