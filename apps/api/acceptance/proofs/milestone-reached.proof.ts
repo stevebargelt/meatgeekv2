@@ -1,8 +1,16 @@
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 
-import type { Cook, CookListResponse, Milestone, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import type { Cook, Milestone, StartCookRequest } from '@meatgeekv2/api-interfaces';
 
 import { clock } from '../lib/clock';
+import {
+  activeCooks,
+  MADE_UP_PHONE_TOKEN,
+  MADE_UP_PHONE_TOKEN_ID,
+  phoneIds,
+  stopCook,
+  TOKEN_GONE_POLL,
+} from '../lib/notification-steps';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { defineProofs, ProofFailure } from '../lib/proof';
 import type { SentReading } from '../lib/telemetry';
@@ -53,19 +61,8 @@ import {
  *      and the made-up token is removed if it is still there.
  */
 
-/** Not a phone: 64 hex characters, the shape Apple expects, that no phone
- *  owns. Apple's sandbox answers it `400 BadDeviceToken` (as GET /health/apns
- *  relies on), which is what makes the API delete it. */
-export const MADE_UP_PHONE_TOKEN = '0'.repeat(64);
-
-/** The token's id as the API names it: its SHA-256 in hex. */
-export const MADE_UP_PHONE_TOKEN_ID = createHash('sha256').update(MADE_UP_PHONE_TOKEN).digest('hex');
-
-/** Poll pacing for step 7, on the injected clock. */
-export const TOKEN_GONE_POLL: { readonly intervalMs: number; readonly capMs: number } = {
-  intervalMs: 2_000,
-  capMs: 60_000,
-};
+/** The made-up phone token, and step 7's poll pacing: ../lib/notification-steps. */
+export { MADE_UP_PHONE_TOKEN, MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL };
 
 /** Poll pacing for step 6, on the injected clock (../lib/clock). */
 export const MILESTONE_POLL: { readonly intervalMs: number; readonly capMs: number } = {
@@ -88,39 +85,6 @@ const show = (value: unknown) => (value === undefined ? 'absent' : JSON.stringif
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-interface PushTokenList {
-  items: Array<{ id: string; registeredAt: string }>;
-}
-
-async function phoneIds(api: AcceptanceApi): Promise<{ ids: string[]; response: AcceptanceResponse<PushTokenList> }> {
-  const response = await api.request<PushTokenList>({ method: 'GET', path: '/users/me/push-tokens' });
-  api.expectStatus(response, 200);
-  api.check(response, Array.isArray(response.body?.items), 'body.items is not an array');
-  return { ids: response.body.items.map(t => t.id), response };
-}
-
-async function activeCooks(api: AcceptanceApi): Promise<Cook[]> {
-  const query = new URLSearchParams({ deviceId: api.simulatedDeviceId, status: 'active' });
-  const response = await api.request<CookListResponse>({
-    method: 'GET',
-    path: `/cooks?${query.toString()}`,
-    route: '/cooks',
-  });
-  api.expectStatus(response, 200);
-  api.check(response, Array.isArray(response.body?.cooks), 'body.cooks is not an array');
-  return response.body.cooks;
-}
-
-async function stopCook(api: AcceptanceApi, id: string): Promise<AcceptanceResponse<Cook>> {
-  const response = await api.request<Cook>({
-    method: 'POST',
-    path: `/cooks/${encodeURIComponent(id)}/stop`,
-    route: '/cooks/{cookId}/stop',
-  });
-  api.expectStatus(response, 200);
-  return response;
-}
 
 /** The Cook's one Milestone, failing when the Cook does not have exactly the
  *  one Cut on Food 1 with that one Milestone. */
