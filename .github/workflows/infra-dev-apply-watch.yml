@@ -1,26 +1,15 @@
 name: Watch Dev Apply
 
-# THE MISSED-RECONCILIATION DETECTOR (#224, carried over from MG-38).
-#
-# infra-apply-dev.yml applies dev only off a green CI/CD Pipeline run of a push
-# to `main`, and a run whose SHA is no longer main's tip skips cleanly. If the
-# superseding commit's CI is red, neither commit is applied and nothing goes red.
-# This workflow is the thing that goes red.
-#
-# Every few hours it compares the last SHA applied to dev with the newest `main`
-# SHA whose CI succeeded (scripts/dev-apply-lag-check.sh, tested by
-# scripts/fixtures/run-dev-apply-lag-fixtures.sh in ci.yml):
-#   - main's tip is red and the newest green SHA is applied -> green (the loop is
-#     correctly withholding the red tip).
-#   - a green SHA is ahead of dev, and its CI finished over 2 hours ago -> RED.
-#     GitHub notifies the owner of a failed scheduled run.
-#   - the check cannot read the APIs -> RED (fail closed).
-#
-# It does not trigger a catch-up apply: that would need `actions: write`, and the
-# recovery path of infra-apply-dev.yml already exists for the owner to run.
-#
-# NO NEW IDENTITY. No Azure login, no `id-token`, no environment, no secret: only
-# the workflow's own GITHUB_TOKEN, read-only.
+# Goes red when a green main SHA is left unapplied to dev. infra-apply-dev.yml
+# applies only off a green CI push run and skips a superseded SHA, so when the
+# superseding commit's CI is red, neither commit is applied and nothing else goes
+# red. Every few hours this compares the last SHA applied to dev with the newest
+# green main SHA (scripts/dev-apply-lag-check.sh):
+#   - main's tip is red and the newest green SHA is applied -> green;
+#   - a green SHA is ahead of dev and its CI finished over 2 hours ago -> red;
+#   - the APIs cannot be read -> red (fail closed).
+# It never applies: the owner runs infra-apply-dev.yml's recovery path. No Azure
+# login, no id-token, no secret: the read-only GITHUB_TOKEN only.
 
 on:
   schedule:

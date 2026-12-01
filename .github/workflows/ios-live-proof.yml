@@ -1,38 +1,21 @@
 name: iOS Live Proof
 
-# HAR-169 / HAR-170 (goal HAR-157): the live iOS proof, the web proof's twin,
-# run once a day and on demand against whatever dev is serving. It is NOT part
-# of Deploy Dev App and a failure here never blocks a deploy or turns main red:
-# on the macOS runner the proof drives Microsoft's real sign-in pages, and one
-# XCUITest query there has taken 47 s (run 45465463113), so its result says as
-# much about the runner as about the commit. The dev deploy is proven by
-# Deploy Dev App's `acceptance` and `web-acceptance` jobs.
+# The live iOS proof, the web proof's twin, daily and on demand against whatever
+# dev serves. Never part of Deploy Dev App and never blocks a deploy: on the
+# macOS runner Microsoft's real sign-in pages make its result say as much about
+# the runner as the commit. The real app, built from main's tip, signs in as the
+# acceptance user with a TOTP code, claims <simulated_device_id>-ios, starts a
+# cook, sees a reading, stops it and releases the device
+# (apps/ios/MeatGeekLiveUITests via apps/ios/scripts/run-live-proof.sh).
 #
-# The real app (apps/ios), built for an iPhone simulator from main's tip, signs
-# in as the acceptance user through Microsoft's real pages with a TOTP code,
-# claims the iOS device <simulated_device_id>-ios with the code it reports,
-# starts a cook on it, sees a reading simdevice pushed, stops the cook and
-# releases the device (apps/ios/MeatGeekLiveUITests, run by
-# apps/ios/scripts/run-live-proof.sh). It deploys nothing: the API is whatever
-# Deploy Dev App last published.
+# Never alongside the web proof: both use the same TOTP user, and Microsoft
+# refuses a reused code. `ios-acceptance` and Deploy Dev App's `web-acceptance`
+# share the job-level group `acceptance-user-totp`; each workflow admits one run
+# at a time, so the group never holds two pending and neither is cancelled.
 #
-# NEVER ALONGSIDE THE WEB PROOF. Both sign in as the same acceptance user with
-# a TOTP code, and Microsoft refuses a code that was already used. The
-# `ios-acceptance` job below and Deploy Dev App's `web-acceptance` job share
-# the job-level concurrency group `acceptance-user-totp`, so one waits while
-# the other runs. A group keeps at most one pending member and cancels an older
-# pending one; here it never holds two pending, because each workflow lets only
-# one of its own runs in at a time (Deploy Dev App's workflow-level group
-# `app-deploy-dev-development`, and `ios-live-proof` below). So the group holds
-# at most one web proof and one iOS proof, and neither is ever cancelled by the
-# other. It can still run while a deploy publishes the API (a restart can fail
-# it); the schedule is set for a quiet hour.
-#
-# CREDENTIALS NEVER MEET UNMERGED CODE. Schedule runs use the default branch;
-# workflow_dispatch is refused from any ref but main.
-#
-# Docs: docs/development/live-acceptance.md (Live iOS proof) and
-#       docs/development/ci-cd.md (iOS live proof).
+# Credentials never meet unmerged code: schedule runs use the default branch,
+# and a dispatch from any ref but main is refused. See
+# docs/development/live-acceptance.md and docs/development/ci-cd.md.
 on:
   schedule:
     # 09:17 UTC daily. Off the hour, as GitHub asks; GitHub may start it late.

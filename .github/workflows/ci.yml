@@ -1,13 +1,7 @@
 name: CI/CD Pipeline
 
-# TRUNK-BASED. Both branch lists name `main` and nothing else. The long-lived
-# integration branch they used to also name does not exist in this repo and will
-# not be created, so that entry was dead configuration — it made the retired dev
-# deploy job look reachable when it never was. `main` is the trunk, and — as of
-# MG-23 (automated dev GitOps
-# reconciliation) — a merge to `main` that goes green here is what triggers the
-# automatic dev infrastructure apply in infra-apply-dev.yml. Adding a branch to
-# the `push` list therefore widens what can reach that apply; do it deliberately.
+# main only. A green run on a push to main triggers the dev infrastructure apply
+# (infra-apply-dev.yml), so adding a push branch widens what reaches that apply.
 on:
   push:
     branches: [main]
@@ -98,26 +92,17 @@ jobs:
           directory: ./coverage/${{ matrix.project }}
           flags: ${{ matrix.project }}
 
-  # HAR-12 — the API's Cosmos persistence code against a REAL Cosmos emulator,
-  # so partitioning, create conflicts, transactional batches, If-Match replaces,
-  # ORDER BY paging and requestCharge are exercised before merge rather than only
-  # against the hand-written fakes in `nx test api`.
-  #
-  # No credential of any kind: the emulator's account key is a public constant
-  # that lives in the spec file. This job reads no repository secret, requests
-  # no OIDC token permission, and binds no GitHub Environment.
-  #
-  # Engine: the Windows-native emulator (see below). The `vnext-preview` image
-  # was rejected: it ignores the page size on a single-partition ORDER BY query
-  # and reports requestCharge 0 inside a transactional batch, both of which
-  # apps/api/src/shared/cosmos/cooks-repository.ts relies on. The emulator serves
-  # HTTPS with a self-signed certificate; the job trusts it via
-  # NODE_EXTRA_CA_CERTS instead of disabling TLS.
+  # The API's Cosmos code against a real emulator: partitioning, create
+  # conflicts, transactional batches, If-Match, ORDER BY paging, requestCharge.
+  # No credential: the emulator key is a public constant in the spec file.
+  # Not the `vnext-preview` image: it ignores the page size on a single-partition
+  # ORDER BY and reports requestCharge 0 inside a batch, both of which
+  # cooks-repository.ts relies on. Its certificate is trusted through
+  # NODE_EXTRA_CA_CERTS, never by turning TLS off.
   api-cosmos-emulator:
-    # HAR-113: the Windows-native emulator that ships on windows-2025, started
-    # and measured by .github/scripts/cosmos-emulator.ps1, as test-repeat.yml's
-    # repeat-emulator job does; keep the two in step. The classic Linux
-    # emulator image crashed natively in its SQLPAL HTTP layer under this tier.
+    # The Windows-native emulator on windows-2025, started by
+    # .github/scripts/cosmos-emulator.ps1, as test-repeat.yml's repeat-emulator
+    # job does; keep the two in step.
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -152,12 +137,10 @@ jobs:
           if ($result.FailedCount -gt 0 -or $result.PassedCount -eq 0) { exit 1 }
 
       - name: Start the Cosmos emulator (bounded)
-        # Checks the runner image's emulator is the pinned version, starts it
-        # with the tier's partition count, waits (bounded at 5 minutes) until
-        # it is Running and its gateway answers TLS, writes the certificate it
-        # presents for NODE_EXTRA_CA_CERTS, and reports the start-up time.
-        # First it removes the runner image's localhost certificates that
-        # crash the emulator's gateway at start-up (HAR-190).
+        # Checks the image's emulator is the pinned version, removes the runner
+        # image's localhost certificates that crash its gateway, starts it with
+        # the tier's partition count, waits (at most 5 minutes) for TLS, and
+        # writes the certificate for NODE_EXTRA_CA_CERTS.
         shell: pwsh
         run: |
           $cert = Join-Path $env:RUNNER_TEMP 'cosmos-emulator.pem'
@@ -197,14 +180,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # HAR-98 — the web app's browser test of the main path (HAR-97). `nx e2e
-  # web-e2e` builds web, serves dist/apps/web with `vite preview` on port 4300,
-  # and fakes Entra, the API and the SignalR hub at the network edge, so the job
-  # needs no network beyond the installs, no secret and no environment. That is
-  # what lets it run on fork pull requests too: keep it that way.
-  #
-  # Independent of `setup` (like api-cosmos-emulator) and deliberately without
-  # a path filter: a skipped job would look green.
+  # The web app's browser test of the main path. Entra, the API and the SignalR
+  # hub are faked at the network edge, so it needs no secret and no environment
+  # and runs on fork pull requests: keep it that way. No path filter: a skipped
+  # job would look green.
   web-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -281,40 +260,11 @@ jobs:
 
       - name: Build ${{ matrix.app }}
         run: npx nx build ${{ matrix.app }}
-      # MG-23: the `Upload build artifacts` step that used to live here is GONE.
-      # It uploaded dist/apps/<app> for BOTH matrix apps (api and web).
-      #
-      # Verified before removal, per app, because the two halves are not the same
-      # story and an over-broad justification would have hidden that:
-      #   * NOTHING in this repo DOWNLOADS a CI artifact — no workflow has such a
-      #     step, at HEAD or now. (The literal action name is spelled out nowhere
-      #     in this file on purpose: prod-deploy-split.spec.ts asserts ci.yml
-      #     contains no artifact-download reference at all, and a mention inside
-      #     a comment would weaken that guard into a substring it has to
-      #     special-case.) So the upload fed no job even before this change; the
-      #     dev deploy job it was originally written for had already been reduced
-      #     to plan-only and consumed no artifact.
-      #   * api  — app-deploy-prod.yml does not want it anyway: it rebuilds from
-      #     source at the CI'd SHA (`npx nx build api`), which is the stronger
-      #     property (the deployed bytes are reproducible from the commit).
-      #   * web  — nothing consumes the web build output either. No workflow in
-      #     this repo deploys the web frontend: Vercel's Git integration builds
-      #     apps/web independently, from the repo at each push to main (repo-root
-      #     vercel.json), and serves dev's production address,
-      #     https://meatgeekv2-web.vercel.app. No Vercel token is stored in
-      #     GitHub and Vercel never sees a CI artifact (HAR-76, goal HAR-71).
-      #     There is no prod web app; app-deploy-prod.yml is API-only by design.
-      #
-      #     Before HAR-76 the web project had an operator-run `deploy` target
-      #     that published a local build to an Azure Static Web App. HAR-76
-      #     removed it; there is no Static Web App. app-deploy-prod.yml's header
-      #     carries the matching statement, and the two files must stay
-      #     consistent.
-      # `nx build web` still RUNS above, so web keeps its compile-time CI signal.
-      #
-      # build-go's upload is deliberately LEFT ALONE — it is equally unconsumed
-      # today, but the Go device binaries are MG-36 territory and removing them
-      # here would be an unrelated change smuggled into a security ticket.
+      # No build output is uploaded: nothing consumes it. app-deploy-prod.yml
+      # rebuilds the API from source at the CI'd SHA, and Vercel builds the web
+      # app itself (no web deploy runs from this repo). prod-deploy-split.spec.ts
+      # asserts this file names no artifact-fetching action, comments included.
+      # build-go's upload stays.
 
   build-go:
     runs-on: ubuntu-latest
@@ -330,20 +280,12 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      # HAR-176: one cache per app. Deploy Dev App and iOS Live Proof restore
-      # `Linux-go-data-pusher-<hash>` to build simdevice without the module
-      # proxy (.github/scripts/build-simdevice.sh), and only this matrix leg
-      # saves that key, after `make build`, `make test` and `make build-arm`
-      # pass, so the cache holds every module data-pusher builds with. When the
-      # two legs shared one key, whichever finished first saved it and the
-      # other's save was refused, so the cache on main could lack data-pusher's
-      # modules. The key covers go.mod as well as go.sum.
-      #
-      # Restoring needs the same action, `path` list (same order) and key, or
-      # the cache version differs and the restore misses: change those in
-      # app-deploy-dev.yml and ios-live-proof.yml together with these. A cache
-      # entry never changes once saved; a run that restores only through
-      # restore-keys saves the exact key at its end.
+      # One cache per app. Deploy Dev App and iOS Live Proof restore
+      # `Linux-go-data-pusher-<hash>` to build simdevice offline
+      # (.github/scripts/build-simdevice.sh), and only this leg saves it, after
+      # build, test and build-arm pass. A restore needs the same action, `path`
+      # list (same order) and key: change app-deploy-dev.yml and
+      # ios-live-proof.yml together with this.
       - name: Cache Go modules
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -383,52 +325,22 @@ jobs:
           path: apps/${{ matrix.app }}/dist/
           retention-days: 7
 
-  # MG-23 — the CREDENTIALLESS pull-request infrastructure gate.
-  #
-  # This is the ONLY infrastructure job reachable from a pull request, and it
-  # holds NO Azure identity of any kind: no Azure login action, no protected
-  # GitHub Environment binding, no OIDC token-write permission, no client id and
-  # no subscription id anywhere in this workflow — every one of those strings is
-  # absent from this file on purpose, and a repo-wide grep is what enforces it.
-  # That absence IS the design. MG-23 originally ran a PR-time plan
-  # against the persistent dev backend, which forced a PR-reachable job to hold
-  # READ on tfstate-dev — and dev state carries live IoT Hub SAS keys, the one
-  # remaining credential in an otherwise key-free stack. A required-reviewer
-  # gate was the mitigation for that exposure. Deleting the identity removes the
-  # exposure BY CONSTRUCTION, which is strictly stronger than gating it behind a
-  # human who has to notice.
-  #
-  # What that costs, stated plainly rather than glossed: a pull request no
-  # longer gets a remote-state plan, so a reviewer cannot see the concrete
-  # resource diff before merge. The authoritative plan is the one
-  # infra-apply-dev.yml takes POST-merge against real state, under the apply
-  # identity, screened by the pre-apply secret gate and the destroy
-  # circuit-breaker, and proven convergent by the final drift plan.
-  #
-  # Everything below runs against the checked-out tree alone — Terraform fmt, a
-  # backend-less init/validate, Terraform's `test` framework against mock
-  # providers, the static invariant checks, the bootstrap safety suite and the
-  # two gate fixture harnesses. No network path to Azure is required, and the
-  # first step proves none is available.
+  # The only infrastructure job a pull request reaches, and it holds no Azure
+  # identity: specs and a repo-wide grep keep every credential string out of this
+  # file, and the first step proves none is present at runtime. A pull request
+  # gets no remote-state plan; the authoritative plan runs after merge in
+  # infra-apply-dev.yml. See docs/adr/0015-ci-applies-dev-infrastructure-after-merge.md.
   validate-infrastructure:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      # Declared EXPLICITLY rather than inherited. Without this block the job
-      # takes the repository's default token permissions, so "this job cannot
-      # mint an Azure OIDC token" would be a property of a repo setting someone
-      # can change in the UI — not a property of this file. `contents: read` is
-      # the entire set: no OIDC token permission, no write of any kind.
+      # Declared explicitly, so the token's limits are a property of this file,
+      # not of a repository setting.
       contents: read
     env:
-      # ACTIVELY DISARM ambient Azure auth. The azurerm provider is configured
-      # at the top of every command below and will reach for OIDC, az-CLI or
-      # MSI credentials if it finds any. Pinning these to false means that even
-      # if a future edit — or a self-hosted runner — leaves credential material
-      # lying around, the provider REFUSES to use it rather than silently
-      # authenticating from a pull-request-reachable job. This is the belt to
-      # assert-credentialless.sh's braces: the script fails the job when
-      # credentials are present, these vars make them unusable regardless.
+      # Disarm ambient Azure auth: even if credential material were present, the
+      # provider refuses to use it (assert-credentialless.sh fails the job if it
+      # is present at all).
       ARM_USE_OIDC: 'false'
       ARM_USE_CLI: 'false'
       ARM_USE_MSI: 'false'
@@ -438,15 +350,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Assert credentialless (no Azure reach)
-        # FIRST, ahead of anything Terraform-shaped. Proves at RUNTIME what the
-        # job declaration above claims statically: no ARM_*/AZURE_* credential
-        # material in the environment, no cached `az login`, and — the
-        # load-bearing one — no ACTIONS_ID_TOKEN_REQUEST_URL /
-        # ACTIONS_ID_TOKEN_REQUEST_TOKEN, which GitHub injects ONLY into jobs
-        # holding the OIDC token-write permission. That pair is direct proof this job
-        # cannot mint an OIDC token, independent of whether a reader parsed the
-        # permissions block correctly. The script also fails if it discovers
-        # zero test files, so it cannot certify an empty gate.
+        # First: proves at runtime that no Azure credential, cached az login or
+        # OIDC request variables are present, and fails on zero test files.
         run: apps/infrastructure/scripts/assert-credentialless.sh
 
       - name: Setup Terraform
@@ -464,16 +369,9 @@ jobs:
           terraform fmt -check -recursive
 
       - name: Terraform Init (root — backend-less, lock file enforced)
-        # -backend=false is an INIT flag (`validate` and `test` do not accept
-        # it) and is the reason this job needs no state credential at all: no
-        # backend is configured, so nothing reaches tfstate-dev.
-        # -input=false: never prompt. A missing value fails fast instead of
-        # hanging until the runner times out, which reads as a broken job.
-        # -lockfile=readonly: FAIL rather than silently rewrite
-        # apps/infrastructure/.terraform.lock.hcl, so provider versions are bound
-        # to hashes the repo actually reviewed instead of to whatever currently
-        # satisfies `~> 4.0`. As of MG-39 the per-module inits further down do
-        # the same, against their own committed locks.
+        # -backend=false: no backend, so nothing reaches tfstate-dev.
+        # -input=false: never prompt. -lockfile=readonly: fail rather than rewrite
+        # the committed lock. See docs/adr/0013-azurerm-stays-on-4x-until-a-deliberate-upgrade.md.
         run: |
           cd apps/infrastructure
           terraform init -backend=false -input=false -lockfile=readonly
@@ -484,12 +382,8 @@ jobs:
           terraform validate
 
       - name: Terraform tests (root module)
-        # Root-level `*.tftest.hcl` files are discovered automatically. There
-        # are none today — Terraform reports "0 passed, 0 failed" and exits 0 —
-        # so this step is here to make a root test enforced the day it is
-        # written rather than sitting unexecuted for a release. The per-module
-        # loop below is what covers the tests that exist today, and it FAILS on
-        # an empty discovery rather than reporting a vacuous pass.
+        # Root *.tftest.hcl files (none yet) are discovered automatically, so the
+        # first one is enforced the day it lands.
         run: |
           cd apps/infrastructure
           terraform test
@@ -498,54 +392,27 @@ jobs:
         run: apps/infrastructure/scripts/tf-static-checks.sh
 
       - name: Bootstrap safety + emitted-HCL tests
-        # Invoked THROUGH assert-suite-completion.sh, which runs the suite and
-        # then asserts it actually finished: a `passed=N failed=0` summary was
-        # printed, and N is at or above the count pinned in that script. A shell
-        # suite that dies partway through — parse error, set -e trip, stray
-        # exit, unbound variable under `set -u` — otherwise looks exactly like a
-        # pass: fewer assertions run, no summary, and nobody counting. That is
-        # MG-42 finding F5, where the suite silently truncated at 229/321 on
-        # macOS Bash 3.2 while this step stayed green on Ubuntu Bash 5.x for
-        # months. Running the suite bare here would leave that undetectable
-        # again the next time it happens.
-        #
-        # `< /dev/null` so nothing in the suite can block on the runner's stdin;
-        # `timeout` bounds any future hang instead of wedging the job.
+        # Through assert-suite-completion.sh, which fails unless the suite printed
+        # its passed=N failed=0 summary with N at least the pinned count: a suite
+        # that dies partway otherwise looks like a pass (CODING_STANDARDS.md
+        # "Every check can fail"). stdin closed; `timeout` bounds a hang.
         run: timeout 180 bash apps/infrastructure/bootstrap/assert-suite-completion.sh bootstrap.test.sh < /dev/null
 
       - name: Bootstrap OIDC-subject integration tests (MG-42)
-        # A SEPARATE step from the suite above because it is a separate KIND of
-        # test, and the distinction is what the suite is for. bootstrap.test.sh
-        # asserts the MG-42 pieces one at a time — the validator admits/rejects
-        # the right prefixes, the resolver classifies gh's outcomes, the
-        # reconciler reconciles toward a subject it is handed. This one runs the
-        # real chain: a stubbed `gh` answer flows through resolve → assert →
-        # compose → ensure_federated_credential, and the assertions read the
-        # subject off the `az` command line. MG-42 was itself a wiring bug, so
-        # the seam is the part that needed covering.
-        #
-        # No credentials are used or reachable: `gh` and `az` are shell
-        # functions, and main() is BASH_SOURCE-guarded so sourcing provisions
-        # nothing.
-        #
-        # Same completion guard as the step above — see it for why the suite is
-        # not invoked directly. This suite runs under the same `set -u` and is
-        # truncatable in exactly the same way.
+        # The real resolve -> assert -> compose -> ensure_federated_credential
+        # chain, with `gh` and `az` stubbed as shell functions; the unit suite
+        # above tests the pieces one at a time. Same completion guard.
         run: timeout 180 bash apps/infrastructure/bootstrap/assert-suite-completion.sh bootstrap.oidc-subject.integration.test.sh < /dev/null
 
       - name: Destroy circuit-breaker fixtures (MG-23)
-        # The apply workflow's destroy guard is only worth having if it is proven
-        # to REJECT the destructive plans and ACCEPT the benign ones. The runner
-        # asserts exit codes under both bash and dash — a gate that errors on the
-        # operator's shell while still reaching a PASS is fail-open.
+        # Proves the destroy guard rejects destructive plans and accepts benign
+        # ones, with exit codes checked under bash and dash.
         run: bash apps/infrastructure/scripts/fixtures/run-destroy-guard-fixtures.sh
 
       - name: Dev apply-lag detector fixtures (#224)
-        # scripts/dev-apply-lag-check.sh is what infra-dev-apply-watch.yml runs on
-        # a schedule to catch a green main SHA left unapplied to dev (MG-38). The
-        # harness drives it through a FAKE `gh`, so it reaches no network and
-        # needs no credential, and pins both states: a red main tip with the
-        # newest green SHA applied must not alert, a green SHA ahead of dev must.
+        # dev-apply-lag-check.sh (infra-dev-apply-watch.yml) through a fake `gh`:
+        # a red main tip whose newest green SHA is applied must not alert; a green
+        # SHA ahead of dev must.
         run: bash apps/infrastructure/scripts/fixtures/run-dev-apply-lag-fixtures.sh
 
       - name: Cross-module replacement-propagation fixtures (MG-48)
@@ -561,60 +428,22 @@ jobs:
         run: bash apps/infrastructure/scripts/fixtures/run-iothub-cosmos-partition-key-fixtures.sh
 
       - name: Live host-storage gate fixtures (MG-58)
-        # Fixtures for the post-apply live host-storage gate (infra-apply-dev.yml
-        # step 12): every fixture is a settings document, so no Azure and no
-        # credential. The gate itself needs an Azure identity and runs only after
-        # merge. Exit codes are asserted exactly, under bash and dash: the apply
-        # job deletes the key on 3 and only on 3, so a harness that accepted any
-        # nonzero would let "key present" and "unreadable document" swap.
+        # Fixtures for the live host-storage gate (infra-apply-dev.yml step 12).
+        # Exit codes are checked exactly under bash and dash: the apply job
+        # deletes the key on 3 and only on 3.
         run: bash apps/infrastructure/scripts/fixtures/run-live-host-storage-fixtures.sh
 
       - name: Shared-throughput post-create assertion fixtures (MG-53)
-        # assert-live-shared-throughput.sh is the fail-closed post-create gate
-        # for the MG-53 destination: it asserts a single 400 RU/s DATABASE-level
-        # offer exists, that NO destination container holds a dedicated offer,
-        # that the destination temperatures container partitions on /deviceId
-        # (this gate — not tf-static-checks check 20, which keys on the source
-        # label — is authoritative for the destination's create-only partition
-        # key). (Its former source-definition parity check was retired with the
-        # source database, HAR-10.) A gate that reports PASS on an assertion that
-        # did not provably run is worthless, so this harness pins its behaviour: a
-        # clean bundle passes, and a dedicated container offer, an absent
-        # db-level offer and a mis-partitioned temperatures container each fail
-        # with the expected exit code.
-        #
-        # It belongs in THIS job for the same reason as the harnesses above: every
-        # fixture IS a live read-back document (throughput-show / per-container
-        # throughput probe / container-show) the gate consumes, so it reaches no
-        # network and needs no credential — the property assert-credentialless.sh
-        # re-proves at runtime. The gate itself CANNOT run here; it asserts
-        # against live Azure and has its home in the post-merge apply job.
-        #
-        # Exit codes asserted EXACTLY under both bash and sh: a real violation
-        # and an operational failure carry distinct nonzero codes, and a harness
-        # that accepted any nonzero would let those swap silently.
+        # The shared-throughput gate passes a clean bundle and fails a container
+        # offer, a missing database offer and temperatures off /deviceId, each
+        # with its exact exit code under bash and sh. It runs live only after
+        # merge.
         run: bash apps/infrastructure/scripts/fixtures/run-assert-live-shared-throughput-fixtures.sh
 
       - name: Shared-throughput live COLLECTOR fixtures (MG-53)
-        # scripts/collect-live-shared-throughput.sh is the live half of the MG-53
-        # post-create assertion: it runs the `az cosmosdb sql ...` read-backs and
-        # assembles the bundle the gate above consumes, and the apply job
-        # (infra-apply-dev.yml) pipes its stdout straight into that gate. The gate
-        # is only fail-closed if the collector actually populates the bundle and
-        # classifies each probe fail-closed — an UNRECOGNISED az failure must become
-        # queryOk=false ("could not tell"), never offerFound=false ("no offer").
-        # This harness pins exactly that, credential-less: it overrides the
-        # collector's AZ_BIN with a FAKE `az` returning canned read-backs/exit codes
-        # and drives the collector end-to-end INTO the real gate, asserting the
-        # gate's verdict. A clean collection PASSES; a dedicated container offer, an
-        # absent db offer, a temperatures container off /deviceId, an auth error,
-        # and an unreadable container-show each flip the end-to-end outcome
-        # exactly as they must.
-        #
-        # It belongs in THIS job for the same reason as the harnesses above: the
-        # fake `az` means it reaches no network and needs no credential — the
-        # property assert-credentialless.sh re-proves at runtime. The collector's
-        # LIVE run has its home in the post-merge apply job.
+        # The collector, through a fake `az`, end to end into the real gate. An
+        # unrecognised az failure must read as "could not tell", never "no
+        # offer" (CODING_STANDARDS.md "Every check can fail").
         run: bash apps/infrastructure/scripts/fixtures/run-collect-live-shared-throughput-fixtures.sh
 
       - name: Subscription spend alert fixtures (#225)
@@ -623,37 +452,11 @@ jobs:
         run: bash apps/infrastructure/scripts/fixtures/run-subscription-spend-alert-fixtures.sh
 
       - name: Terraform module tests (every test-bearing module)
-        # `terraform test` was not wired into CI at all before MG-23, and when
-        # it first was, only modules/monitoring ran. modules/functions (14
-        # assertions) and modules/iot-hub (1) had therefore NEVER been executed
-        # by this pipeline despite being committed. Discovery is find-driven so
-        # a module's tests start being enforced the moment they land, rather
-        # than waiting for someone to remember to extend a hardcoded list.
-        # Today that resolves to modules/functions, modules/iot-hub and
-        # modules/monitoring.
-        #
-        # An empty discovery FAILS. A test loop that silently iterates zero
-        # modules is indistinguishable from a passing one in the log, and this
-        # is the step that enforces, among others, the monitoring Activity Log
-        # alerts on the out-of-band persistence paths (roleAssignments/write,
-        # userAssignedIdentities/write, Cosmos sqlRoleAssignments/write) that
-        # the apply workflow's final drift plan structurally cannot see.
-        #
-        # `-backend=false`: these are plan-time assertions against mock
-        # providers, so there is no state and no credential.
-        #
-        # `-lockfile=readonly` (MG-39): every test-bearing module now HAS a
-        # committed multi-platform .terraform.lock.hcl, so the module inits
-        # enforce it exactly as the root init does. Without it these inits
-        # floated: modules/iot-hub declared no azurerm constraint at all, so
-        # `init` resolved LATEST and silently picked up the breaking azurerm
-        # v5.0.1 the day it shipped, reddening every PR with nothing in the repo
-        # having changed. readonly makes future provider drift fail loudly and
-        # locally — init refuses rather than amending the lock — instead of
-        # arriving as an unexplained test failure. tf-static-checks.sh check 16
-        # guarantees a module cannot reach this loop without both halves (a
-        # committed lock AND an explicit constraint), so readonly can never fail
-        # here for a module that simply forgot to commit one.
+        # Every module with tests, found by `find`; an empty discovery fails.
+        # These include the Activity Log alerts the apply's drift plan cannot
+        # see. Mock providers, no backend. -lockfile=readonly against each
+        # module's committed lock (tf-static-checks check 16 requires one). See
+        # docs/adr/0013-azurerm-stays-on-4x-until-a-deliberate-upgrade.md.
         run: |
           set -euo pipefail
           modules="$(
@@ -681,14 +484,10 @@ jobs:
             terraform -chdir="$m" test
           done <<< "$modules"
 
-      # Validate the native-OTLP collector config (MG-33 F1/F3) against the SAME
-      # PINNED contrib image the config comments/Terraform pin. otlphttp +
-      # azure_auth + file_storage require the contrib distribution; the pin is
-      # 0.151.0 (>=0.132.0 native OTLP, >=0.148.0 azure_auth syntax, >0.150.0 so
-      # it is OUTSIDE GHSA-pjv4-3c63-699f). A single dummy traces_endpoint env
-      # satisfies the exporter's non-empty check — validate is a static config
-      # check, it opens no network connection and ingests nothing. Exit 1 on any
-      # config error.
+      # Validates the collector config against the pinned contrib image
+      # (0.151.0: native OTLP, current azure_auth syntax, and outside
+      # GHSA-pjv4-3c63-699f). A dummy endpoint satisfies the exporter; validate
+      # opens no connection.
       - name: Validate OTel Collector config (pinned contrib image)
         env:
           OTELCOL_CONTRIB_IMAGE: otel/opentelemetry-collector-contrib:0.151.0@sha256:d57bfe8eee2378f31cb1193239fbcac521d54a5a071fca2bfc106916a32b892d
@@ -736,12 +535,8 @@ jobs:
           args: --severity-threshold=high
         continue-on-error: true
 
-  # HAR-50. Validates the LikeC4 architecture model in docs/architecture/likec4
-  # at the version pinned by that directory's package.json and lockfile (never
-  # an unpinned or @latest install). It calls the `check` script rather than
-  # `likec4 validate` directly, so checks later appended to that script run here
-  # without another workflow edit. Independent of `setup` and deliberately
-  # without a path filter: it is fast, and a skipped job would look green.
+  # Validates the LikeC4 model at the version pinned in its own package.json,
+  # through its `check` script. No path filter: a skipped job would look green.
   architecture-model:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -767,17 +562,10 @@ jobs:
       - name: Validate architecture model
         run: npm --prefix docs/architecture/likec4 run check
 
-  # HAR-128 (goal HAR-106). The no-real-time guard (HAR-127): fails the pull
-  # request when any tracked test file or test-only helper sleeps or waits on
-  # real time with no reviewed exception — the rule is
-  # docs/development/deterministic-tests.md. It scans the whole tracked tree,
-  # not a diff, so a stale exception fails here too.
-  #
-  # check.mjs uses Node built-ins only, so there is no `npm ci` (and so no
-  # corepack step and no npm cache). No secret, no environment, `contents: read`
-  # only, so it runs on fork pull requests. Independent of `setup` and
-  # deliberately without a path filter: it takes seconds, and a skipped job
-  # would look green.
+  # Fails when a tracked test sleeps or waits on real time without a reviewed
+  # exception (docs/development/deterministic-tests.md). Whole tree, not a diff.
+  # Node built-ins only, so no install. No path filter: a skipped job would look
+  # green.
   no-real-time-guard:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -793,10 +581,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: No real time in tests
-        # Each hit is one `file:line: rule: message` line and the last line is
-        # the summary. All of it goes to the log and to the run summary, so a
-        # failure names file, line and rule without opening the log. The
-        # guard's exit code is the step's.
+        # Every hit (file:line: rule: message) and the summary go to the log
+        # and the run summary; the guard's exit code is the step's.
         env:
           RULE_DOC: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/development/deterministic-tests.md#the-guard
         run: |

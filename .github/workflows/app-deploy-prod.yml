@@ -1,34 +1,19 @@
 name: Deploy Prod App
 
-# Prod is API-only — this workflow deploys the Function App and nothing else.
+# Prod is API-only: this workflow deploys the Function App and nothing else. No
+# workflow deploys the web app; Vercel builds apps/web itself (vercel.json), and
+# there is no prod web app. ci.yml's build job says the same; keep them in step.
 #
-# The web frontend is not deployed by any workflow in this repo. Vercel's Git
-# integration builds apps/web from the repo-root vercel.json on every push to
-# main and serves it at dev's production address,
-# https://meatgeekv2-web.vercel.app. No Vercel token is stored in GitHub; the
-# build runs on Vercel's side, from the repo, with no CI artifact involved
-# (HAR-76, goal HAR-71). There is no prod web app.
-#
-# Before HAR-76 the web project had an operator-run `deploy` target that
-# published to an Azure Static Web App; HAR-76 removed it and there is no
-# Static Web App. The matching note is on the build step in
-# .github/workflows/ci.yml, and the two files must stay consistent.
-#
-# Trigger model (MG-21, Option A): this workflow runs ONLY after the "CI/CD
-# Pipeline" workflow completes. There is no push trigger and no workflow_dispatch
-# — prod deploys are gated on a green CI run of a push to main, plus the
-# vars.PROD_DEPLOY_ENABLED operator switch. A stale-SHA guard ensures we never
-# deploy a commit that main has already advanced past.
+# Runs only after a green CI/CD Pipeline run of a push to main, and only when
+# vars.PROD_DEPLOY_ENABLED is 'true'. No push trigger, no dispatch. Stale-SHA
+# guards stop it from deploying a commit main has moved past.
 on:
   workflow_run:
     workflows: ['CI/CD Pipeline']
     types: [completed]
 
-# OIDC: this workflow authenticates to Azure via a GitHub-Environment-scoped
-# federated credential (subject `environment:production`), NOT the retired
-# long-lived AZURE_CREDENTIALS_PROD service-principal secret. `id-token: write`
-# lets azure/login mint the short-lived OIDC token; `contents: read` is for
-# checkout.
+# OIDC through the production environment's federated credential, never a
+# stored secret.
 permissions:
   id-token: write
   contents: read
@@ -45,16 +30,10 @@ concurrency:
 
 jobs:
   deploy-api:
-    # MG-25 PREREQUISITE (must exist BEFORE PROD_DEPLOY_ENABLED is set to 'true'):
-    # this job authenticates as the PROD app-deployment identity
-    # (vars.AZURE_APP_DEPLOY_CLIENT_ID for the production environment) with its
-    # `Website Contributor` role scoped to the prod Function App. MG-24 provisions
-    # ONLY the *dev* app-deployment identity (bootstrap.sh); the prod counterpart
-    # + its role assignment are an MG-25 deliverable and are NOT provisioned by
-    # this repo. Enabling PROD_DEPLOY_ENABLED before MG-25 has created that prod
-    # identity+role will make the azure/login step below fail closed (no valid
-    # OIDC federation / insufficient rights) rather than deploy — intended: the
-    # switch must not be flipped until the prerequisite is in place.
+    # Before PROD_DEPLOY_ENABLED is set: the prod app-deployment identity
+    # (vars.AZURE_APP_DEPLOY_CLIENT_ID in the production environment, Website
+    # Contributor on the prod Function App) must exist. This repo does not create
+    # it; without it the login below fails closed rather than deploying.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
@@ -63,10 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     env:
-      # ARM_SUBSCRIPTION_ID comes from the authenticated OIDC context (published
-      # as a GitHub Environment variable), never a hardcoded literal. Terraform's
-      # azurerm backend/provider reads it from the env when resolving the
-      # function_app_name output below.
+      # From the environment's variables, never a literal; Terraform reads it to
+      # resolve the function_app_name output.
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     steps:
       - name: Stale-SHA guard (deploy only the current main tip)
@@ -119,18 +96,9 @@ jobs:
         if: steps.freshness.outputs.fresh == 'true'
         run: npm i -g azure-functions-core-tools@${{ env.FUNC_CORE_TOOLS_VERSION }}
 
-      # APP DEPLOYMENT identity (MG-24 two-identity model). Function-App publish is
-      # a data-plane action a Reader/plan identity cannot perform, so this login
-      # uses the SEPARATE least-privilege APP-DEPLOYMENT identity
-      # (AZURE_APP_DEPLOY_CLIENT_ID: Website Contributor scoped to the Function App
-      # only), NOT the plan/read identity (AZURE_CLIENT_ID: Reader + state).
-      #
-      # This workflow only CONSUMES vars.AZURE_APP_DEPLOY_CLIENT_ID — it does NOT
-      # provision it. For PRODUCTION that identity + its `Website Contributor` role
-      # assignment are an MG-25 prerequisite (MG-24's bootstrap.sh provisions the
-      # DEV app-deployment identity only, and explicitly documents the prod one as
-      # a deferred MG-25 gap). It must exist before PROD_DEPLOY_ENABLED is enabled;
-      # until then this login fails closed rather than deploying with a wrong role.
+      # The app-deployment identity (Website Contributor on the Function App
+      # only), not the plan identity: publishing is a data-plane action. This
+      # workflow only uses it; see the prerequisite on the job.
       - name: Azure login (OIDC — app deployment identity)
         if: steps.freshness.outputs.fresh == 'true'
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
@@ -145,20 +113,15 @@ jobs:
         with:
           terraform_version: '~1.9'
 
-      # Single source of truth for the Function App name: read it straight from
-      # the Terraform `function_app_name` output rather than reconstructing the
-      # name here. Bind the per-env remote backend (prod state key
-      # meatgeek-v2/prod.tfstate) at init so a Terraform naming change can never
-      # desync the publish target.
+      # The Function App name comes from the function_app_name output, never
+      # rebuilt here, so a naming change cannot desync the publish target.
       - name: Resolve Function App name (Terraform output)
         id: tfout
         if: steps.freshness.outputs.fresh == 'true'
         run: |
           cd apps/infrastructure
-          # Bind the per-env remote backend (prod state key meatgeek-v2/prod.tfstate)
-          # to read the function_app_name output. The state-account name is derived
-          # ONCE from the subscription id by the shared helper and injected as an
-          # extra -backend-config (single source, no literal in the hcl).
+          # Prod's own state key; the state-account name comes from
+          # scripts/state-account-name.sh.
           STATE_ACCOUNT="$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"
           terraform init -reconfigure \
             -backend-config=environments/backend-prod.hcl \
@@ -171,10 +134,7 @@ jobs:
           echo "function_app_name=$NAME" >> "$GITHUB_OUTPUT"
           echo "Resolved Function App name from Terraform: $NAME"
 
-      # Authoritative gate. main can advance during the multi-minute build, so the
-      # early guard alone leaves a TOCTOU window wide enough to ship a superseded
-      # commit. Re-query the main tip here, at the last possible moment, so the
-      # check-to-deploy window shrinks to the deploy command's own runtime.
+      # Re-check main's tip at the last moment: main can move during the build.
       - name: Re-verify main tip (final freshness gate before deploy)
         id: freshness_final
         if: steps.freshness.outputs.fresh == 'true'
