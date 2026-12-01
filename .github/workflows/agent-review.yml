@@ -7,7 +7,7 @@ name: Agent review
 # pull request merges itself when the required checks pass. Held for the owner, with the
 # needs-owner label and a comment repeating the owner's steps: steps in the body's
 # "🙋 Owner: do this before merging" section (what merging needs first), or a change
-# under a held path (workflows, infrastructure, migrations, mutation testing config).
+# under a held path (workflows, infrastructure, migrations).
 # "Check by hand later" items (phone, dev measurements) do not hold; they go into one
 # "Checks by hand: #<spec>" issue for the owner.
 #
@@ -80,8 +80,7 @@ jobs:
       BASE: ${{ github.event.pull_request.base.ref }}
       AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
       # Changes under these paths always wait for the owner.
-      # The StrykerJS configs and tools/mutation decide what mutation testing reports (#414).
-      HOLD_PATHS: '^\.github/workflows/|^apps/infrastructure/|^apps/[^/]+/stryker\.|^tools/mutation/'
+      HOLD_PATHS: '^\.github/workflows/|^apps/infrastructure/|(^|/)stryker\.|^tools/mutation/'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -136,8 +135,7 @@ jobs:
         if: runner.os == 'macOS'
         run: xcodebuild -resolvePackageDependencies -project apps/ios/MeatGeek.xcodeproj -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -skipPackagePluginValidation
 
-      # One build before the agent starts, so its test runs reuse it (test-without-building).
-      - name: Build the iOS app for testing
+      - name: Build for testing
         if: runner.os == 'macOS'
         continue-on-error: true
         run: xcodebuild build-for-testing -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet
@@ -164,9 +162,14 @@ jobs:
             t="Swift packages are resolved and the app is built for testing in $RUNNER_TEMP/DerivedData. Pass -clonedSourcePackagesDirPath ${q}$RUNNER_TEMP/SourcePackages${q} -derivedDataPath ${q}$RUNNER_TEMP/DerivedData${q} -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; use test-without-building when no Swift file changed, and -only-testing: to run one target. Leave git config and package resolution as they are. This runner is macOS: there is no timeout command, and sed is BSD sed."
           else
             paths=$(sed 's/\^//g; s/|/, /g; s/\\//g' <<<"$MACOS_PATHS")
-            t="This runner is Linux, picked because this work does not look like it touches $paths. It cannot build or test the iOS app: there is no Xcode here. If your change does touch those paths, say in the pull request that the iOS build was not checked in this run; the ios workflow checks it on the pull request."
+            t="This runner is Linux, picked because this work does not look like it touches $paths. It cannot build or test the iOS app: there is no Xcode here. If your change does touch those paths, say in the pull request that the iOS build was not checked in this run; the app's iOS CI checks it on the pull request."
           fi
           echo "text=$t" >> "$GITHUB_OUTPUT"
+
+
+      # The agent's GitHub token is minted when the action starts; the rules tell it this time.
+      - id: start
+        run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 
       # Every Bash command is allowed: the runner is thrown away after the run.
       - id: claude
@@ -182,8 +185,8 @@ jobs:
           settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
           claude_args: |
             --model claude-opus-5-5
-            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after this run starts; push by minute 50 and say in your reply what is left. ${{ steps.notes.outputs.text }} Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched."
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,Monitor,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
@@ -191,27 +194,26 @@ jobs:
             as a stranger would. Anything still unfinished at minute 50 goes in the body's "🙋 Owner" section.
 
             1. Review it with the code-review skill: the diff against `origin/${{ github.event.pull_request.base.ref }}`,
-               with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`) and every rule in
-               CODING_STANDARDS.md applied to the diff.
-            2. Add the mutation findings (docs/development/mutation-testing.md). Find the mutation run on this commit:
+               with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`), and every rule in
+               docs/agents/coding-standards.md and CODING_STANDARDS.md (when the repository has one) applied to
+               the diff. Check claims in the pull request body against the code, not just the code against the issue.
+               Then the mutation findings. When AGENTS.md links a mutation testing doc, read it first: it says
+               where the findings are (the report comment, any findings file in the run's artifacts) and how to
+               suppress an equivalent mutant. Find the mutation run on this commit with
                `gh run list --repo ${{ github.repository }} --workflow mutation.yml --commit "$(git rev-parse HEAD)" --json databaseId,status,conclusion`.
-               None means the pull request changes no mutated source: skip this step. Wait for it to finish
-               (`gh run watch <id>`, run_in_background, then Monitor). Read the comment from `github-actions[bot]`
-               that starts with `<!-- meatgeek-mutation-report -->` (`gh api --paginate repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments`),
-               and every finding in `findings.json` from `gh run download <id> --repo ${{ github.repository }} -n mutation-comment`.
-               Each uncovered or surviving mutant on a changed line is a finding (CODING_STANDARDS.md, "Changed lines
-               kill their mutants"). Fix it with a test that fails on that mutant, or, only for an equivalent mutant
-               (one that behaves exactly like the original), with a `// Stryker disable next-line <Mutator>: <reason>`
-               comment. Name every suppression in the diff, the author's and yours, with its reason, in the review body.
-               A failed mutation run is itself a finding.
-            3. Post the findings as one review with inline comments: write the review as JSON
+               None means the pull request changes no mutated source. Otherwise wait for it to finish, then read its
+               comment on the pull request (the one whose first line is an HTML comment ending in `mutation-report -->`).
+               Each uncovered or surviving mutant on a changed line is a finding: fix it with a test that fails on that
+               mutant or, only for an equivalent mutant, with the tool's disable comment and a reason. Name every
+               suppression in the diff, with its reason, in the review body. A failed mutation run is itself a finding.
+            2. Post the findings as one review with inline comments: write the review as JSON
                (`{"event": "COMMENT", "body": "...", "comments": [{"path": "...", "line": N, "body": "..."}]}`)
                to a file and run `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews --method POST --input <file>`.
                Post nothing if there are no findings.
-            4. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
+            3. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
                Commit following AGENTS.md's conventions and push. Reply to each inline comment with what you
                changed, or why it needs no change. Never run `az`, `terraform apply` or `supabase`, and never deploy.
-            5. Sort the pull request body's sections, and fix them if the author misfiled anything:
+            4. Sort the pull request body's sections, and fix them if the author misfiled anything:
                - "## 🙋 Owner: do this before merging", right after the Closes line at the top: only what merging
                  needs first, such as a missing step, a secret, an edit to `.github/workflows/` the agent may not
                  push, or a fix that needs the owner's account. Numbered steps, each saying exactly what to edit
@@ -226,7 +228,7 @@ jobs:
                line to the open issue titled `Checks by hand: #${{ steps.hold.outputs.anchor }}` (find it with
                `gh issue list --state open --label checks-by-hand --json number,title`, match the title exactly, and
                create it with the labels `checks-by-hand` and `ready-for-human` if there is none).
-            6. When the review is clean (no real findings left, checks pass), run `gh pr ready ${{ github.event.pull_request.number }}`.
+            5. When the review is clean (no real findings left, checks pass), run `gh pr ready ${{ github.event.pull_request.number }}`.
                Then run `gh pr merge ${{ github.event.pull_request.number }} --auto --squash`, so it merges itself once the
                required checks pass, only if all of these hold for the body as it now stands: the owner section says
                "Nothing", the pull request changes no path matching `${{ env.HOLD_PATHS }}`, and the repository variable
