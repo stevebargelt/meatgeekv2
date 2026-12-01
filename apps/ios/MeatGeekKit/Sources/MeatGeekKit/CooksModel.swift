@@ -51,7 +51,7 @@ public final class CooksModel {
     /// Alerts on this phone: a running cook's screen asks for permission and
     /// says when alerts are off. Nil: no alerts (some tests).
     @ObservationIgnored public let notifications: NotificationsModel?
-    @ObservationIgnored private var started = false
+    @ObservationIgnored private let firstLoad = FirstLoad()
     /// Bumped on every reload, so a page that arrives for an old filter is
     /// dropped instead of shown or appended.
     @ObservationIgnored private var generation = 0
@@ -88,11 +88,10 @@ public final class CooksModel {
         notifications?.onAcknowledged = { [weak self] cook in self?.apply(cook) }
     }
 
-    /// The first time the tab shows: page one. Later calls do nothing.
+    /// The first time the tab shows: page one. Later calls wait for it and
+    /// read nothing more; a caller that goes away does not stop it (`FirstLoad`).
     public func start() async {
-        guard !started else { return }
-        started = true
-        await reload(showLoading: true)
+        await firstLoad.run { [self] in await reload(showLoading: true) }
     }
 
     /// Pull to refresh: page one again, keeping the list on screen until it
@@ -105,16 +104,14 @@ public final class CooksModel {
     public func setDeviceFilter(_ deviceID: String?) async {
         guard deviceID != deviceFilter else { return }
         deviceFilter = deviceID
-        started = true
-        await reload(showLoading: true)
+        await reloadForFilters()
     }
 
     /// Only cooks in this status (nil: any); restarts at page one.
     public func setStatusFilter(_ status: Components.Schemas.CookStatus?) async {
         guard status != statusFilter else { return }
         statusFilter = status
-        started = true
-        await reload(showLoading: true)
+        await reloadForFilters()
     }
 
     /// Every cook again; restarts at page one.
@@ -122,8 +119,16 @@ public final class CooksModel {
         guard isFiltered else { return }
         deviceFilter = nil
         statusFilter = nil
-        started = true
-        await reload(showLoading: true)
+        await reloadForFilters()
+    }
+
+    /// Page one for filters just changed. A cancelled read has no list for
+    /// these filters to keep (the one before was for other filters), so it
+    /// says the read was interrupted, and Try again reads it (#492).
+    private func reloadForFilters() async {
+        firstLoad.skip()
+        guard await !reload(showLoading: true) else { return }
+        list = .failed(APIProblem(message: SessionModel.interruptedMessage))
     }
 
     /// The next page, with the last page's continuation token, appended. A
@@ -149,7 +154,7 @@ public final class CooksModel {
             list = .loaded(cooks: current + added, continuationToken: page.continuationToken, hasMore: page.hasMore)
         case .problem(let problem):
             moreProblem = problem
-        case .sessionEnded:
+        case .sessionEnded, .cancelled:
             break
         }
     }
@@ -210,16 +215,22 @@ public final class CooksModel {
         case page(Components.Schemas.CookListResponse)
         case problem(APIProblem)
         case sessionEnded
+        /// The request was cancelled: no answer, nothing to show (#492).
+        case cancelled
     }
 
-    private func reload(showLoading: Bool) async {
+    /// Page one. Returns false when the request was cancelled (#492): the
+    /// list is left as it is, a pull to refresh's list on screen or the
+    /// loading state, and the caller decides what that means.
+    @discardableResult
+    private func reload(showLoading: Bool) async -> Bool {
         generation += 1
         let mine = generation
         loadingMore = false
         moreProblem = nil
         if showLoading { list = .loading }
         let page = await fetchPage(continuationToken: nil)
-        guard generation == mine else { return }
+        guard generation == mine else { return true }
         switch page {
         case .page(let page):
             list = .loaded(cooks: page.cooks, continuationToken: page.continuationToken, hasMore: page.hasMore)
@@ -227,7 +238,10 @@ public final class CooksModel {
             list = .failed(problem)
         case .sessionEnded:
             break
+        case .cancelled:
+            return false
         }
+        return true
     }
 
     /// `GET /cooks?limit=20` with the filters and, after page one, the
@@ -256,6 +270,8 @@ public final class CooksModel {
             }
         } catch SessionError.sessionEnded {
             return .sessionEnded
+        } catch is CancellationError {
+            return .cancelled
         } catch {
             return .problem(APIProblem(error: error))
         }

@@ -106,6 +106,12 @@ public final class StartCookModel {
                 continue
             } catch is CancellationError {
                 // Whoever ran Start went away: no resend, nothing to show.
+                // A request URLSession cancelled while Start's caller is
+                // still here is no answer, and the cook may exist: say so,
+                // as the screen did before #492 (in other words).
+                if !Task.isCancelled {
+                    outcome = .problem(APIProblem(message: SessionModel.interruptedMessage))
+                }
                 return nil
             } catch SessionError.sessionEnded {
                 return nil
@@ -302,7 +308,7 @@ public final class CookDetailModel {
     public private(set) var chart: CookChartModel?
 
     @ObservationIgnored private let cooks: CooksModel
-    @ObservationIgnored private var started = false
+    @ObservationIgnored private let firstLoad = FirstLoad()
     /// Whether the screen is showing, and the scene phase: passed on to the live
     /// panel, including one made after the cook loads.
     @ObservationIgnored private var visible = false
@@ -321,16 +327,21 @@ public final class CookDetailModel {
     }
 
     /// The first time the screen shows: `GET /cooks/{cookId}`. Later calls
-    /// do nothing; `reload()` reads it again.
+    /// wait for it and read nothing more; `reload()` reads it again. A caller
+    /// that goes away does not stop it (`FirstLoad`).
     public func start() async {
-        guard !started else { return }
-        started = true
-        await reload()
+        await firstLoad.run { [self] in await read() }
     }
 
     /// `GET /cooks/{cookId}`. A re-read keeps the cook on screen until it
-    /// answers.
+    /// answers; a cancelled one changes nothing (#492).
     public func reload() async {
+        await read()
+    }
+
+    /// Returns false when the request was cancelled.
+    @discardableResult
+    private func read() async -> Bool {
         let id = cookID
         do {
             let output = try await cooks.session.perform { api in try await api.getCook(path: .init(cookId: id)) }
@@ -350,9 +361,12 @@ public final class CookDetailModel {
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
+        } catch is CancellationError {
+            return false
         } catch {
             state = .failed(APIProblem(error: error))
         }
+        return true
     }
 
     /// `POST /cooks/{cookId}/stop`, after the screen has asked. The stopped

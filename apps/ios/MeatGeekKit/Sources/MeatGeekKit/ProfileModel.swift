@@ -28,7 +28,10 @@ public final class ProfileModel {
 
     /// Loads the profile. A 401 or a token that needs sign-in ends the
     /// session (see `SessionModel.perform(_:)`) instead of showing an error.
+    /// A cancelled load (the view's `.task` went away) puts back what was
+    /// shown before it (#492).
     public func load() async {
+        let before = state
         state = .loading
         do {
             let output = try await session.perform { api in try await api.getUserProfile() }
@@ -48,6 +51,8 @@ public final class ProfileModel {
             }
         } catch SessionError.sessionEnded {
             // The session is signed out; the root screen shows why.
+        } catch is CancellationError {
+            state = before
         } catch {
             state = .failed("Your profile could not be loaded. \(SessionModel.describe(error))")
         }

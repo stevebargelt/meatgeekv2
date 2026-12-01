@@ -360,6 +360,108 @@ struct DevicesModelTests {
         #expect(session.state == F.ended)
     }
 
+    // MARK: Cancellation (#492)
+
+    /// A stub `GET /devices` that, on the calls `hold` picks, waits at `gate`
+    /// and then answers as URLSession does when its task was cancelled.
+    static func cancellable(
+        gate: Gate, calls: Calls, list: DeviceList, hold: @escaping @Sendable (Int) -> Bool
+    ) -> StubAPI {
+        var api = F.api(calls: calls, devices: { list.current })
+        let plain = api.getDevicesHandler
+        api.getDevicesHandler = { input in
+            if hold(calls.count("getDevices") + 1) {
+                await gate.pass()
+                if Task.isCancelled {
+                    calls.record("getDevices")
+                    throw URLError(.cancelled)
+                }
+            }
+            return try await plain(input)
+        }
+        return api
+    }
+
+    @Test("a refresh cancelled mid-request shows no error and keeps the list; the next refresh shows the new list")
+    func refreshCancelled() async {
+        let calls = Calls()
+        let gate = Gate()
+        let list = DeviceList([F.box])
+        let (_, model) = await F.loaded(Self.cancellable(gate: gate, calls: calls, list: list) { $0 == 2 })
+        list.set([F.box, F.kettle])
+
+        let pull = Task { await model.refresh() }
+        await gate.waitUntilEntered()
+        pull.cancel()
+        await pull.value
+
+        #expect(model.list == .loaded(devices: [F.box], readAt: fixedNow))
+        #expect(model.activeCooksProblem == nil)
+
+        await model.refresh()
+        #expect(model.list == .loaded(devices: [F.box, F.kettle], readAt: fixedNow))
+    }
+
+    @Test("a first load whose caller went away (the Cooks tab's .task on a tab switch) still loads for the Devices tab")
+    func startCallerCancelled() async {
+        let calls = Calls()
+        let gate = Gate()
+        let api = Self.cancellable(gate: gate, calls: calls, list: DeviceList([F.box, F.kettle])) { $0 == 1 }
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: F.account), api: api)
+        await session.restore()
+        let model = DevicesModel(session: session, now: FixedClock().now)
+
+        let cooksTab = Task { await model.start() }
+        await gate.waitUntilEntered()
+        cooksTab.cancel()
+        await Task.yield()
+        let devicesTab = Task { await model.start() }
+        gate.open()
+        await cooksTab.value
+        await devicesTab.value
+
+        #expect(model.list == .loaded(devices: [F.box, F.kettle], readAt: fixedNow))
+        #expect(model.activeCooks == .loaded([:]))
+        #expect(calls.count("getDevices") == 1)
+    }
+
+    @Test("a URLSession cancellation that reaches the first load leaves it loading, and the next start loads")
+    func startCancelledByURLSession() async {
+        let calls = Calls()
+        var api = F.api(calls: calls)
+        let plain = api.getDevicesHandler
+        api.getDevicesHandler = { input in
+            calls.record("attempt")
+            if calls.count("attempt") == 1 { throw URLError(.cancelled) }
+            return try await plain(input)
+        }
+        let (_, model) = await F.loaded(api)
+        #expect(model.list == .loading)
+
+        await model.start()
+        #expect(model.list == .loaded(devices: [F.box, F.kettle], readAt: fixedNow))
+    }
+
+    @Test("a first load whose active cooks read URLSession cancelled is not done: the next start reads them")
+    func startActiveCooksCancelledByURLSession() async {
+        let calls = Calls()
+        var api = F.api(calls: calls)
+        let plain = api.listCooksHandler
+        api.listCooksHandler = { input in
+            calls.record("attempt")
+            if calls.count("attempt") == 1 { throw URLError(.cancelled) }
+            return try await plain(input)
+        }
+        let (_, model) = await F.loaded(api)
+        #expect(model.list == .loaded(devices: [F.box, F.kettle], readAt: fixedNow))
+        #expect(model.activeCooks == .loading)
+        #expect(model.activeCooksProblem == nil)
+
+        await model.start()
+        #expect(model.activeCooks == .loaded([:]))
+        #expect(calls.count("attempt") == 2)
+    }
+
     // MARK: Release
 
     @Test("release 204 takes the device off the list without re-reading it")
