@@ -132,7 +132,10 @@ The command runs these steps in order:
    user and installs the binaries. It installs a udev rule that gives group
    `meatgeek` the SPI and I2C device nodes. It turns I2C on and installs the
    units. It creates the device's key and certificate. It starts the
-   controller.
+   controller. It sets every NetworkManager Wi-Fi connection to retry
+   forever (`connection.autoconnect-retries 0`), so a short Wi-Fi drop never
+   leaves the Device offline; a Pi without NetworkManager or without a Wi-Fi
+   connection is left alone, and the output says so.
 4. **Enrol.** It copies the certificate (never the key) back to the laptop and
    enrols it in DPS with `enrol-device.sh`.
 5. **Start.** This is the second sudo prompt. It writes the env file and
@@ -339,3 +342,39 @@ sudo -u meatgeek meatgeek-pusher claim-code --state-dir /var/lib/meatgeek-pusher
 - **The start step times out (exit 5).** The printed log lines say why. The
   usual causes are the Pi having no internet access, or a clock so wrong that
   TLS fails. Run the command again once that is fixed.
+- **Device offline but its LCD shows temperatures.** The controller is
+  reading the probes; the Pi has no network, so nothing reaches IoT Hub and
+  the app shows no new Reading. First, from the laptop, confirm the hub sees
+  it disconnected:
+
+  ```sh
+  az iot hub device-identity show --hub-name <hub> --device-id <id> \
+    --query '{state:connectionState, lastActivity:lastActivityTime}'
+  ```
+
+  `Disconnected` with a `lastActivity` that stopped when the Readings did
+  points at the Pi's network. On the Pi (attach a keyboard and screen, or
+  wired Ethernet, if ssh cannot reach it), read NetworkManager's journal
+  around that time:
+
+  ```sh
+  journalctl -u NetworkManager -u wpa_supplicant --since '-2h' --no-pager | grep -iE 'wlan0|assoc|fail|secrets'
+  nmcli -f NAME,TYPE,DEVICE,STATE connection show
+  nmcli -g connection.autoconnect-retries connection show '<wifi connection>'
+  ```
+
+  A line such as `ASSOC-REJECT`, then `no-secrets` or `association took too
+  long`, then no more attempts, means NetworkManager gave up after its few
+  default retries (`-1`). On 1 Dec 2026 that kept meatgeek-proto1 offline for
+  55 minutes after a 25-second drop (#531). Set the connection to retry
+  forever and bring it up now:
+
+  ```sh
+  sudo nmcli connection modify '<wifi connection>' connection.autoconnect-retries 0
+  sudo nmcli connection up '<wifi connection>'
+  ```
+
+  The setting is kept in the connection's profile, so it survives a reboot.
+  Running the onboarding command again sets it on every Wi-Fi connection;
+  a Pi onboarded after #531 has it already. data-pusher needs nothing: it
+  reconnects on its own and replays its disk queue.

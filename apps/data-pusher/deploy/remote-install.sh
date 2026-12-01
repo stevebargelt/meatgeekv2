@@ -11,7 +11,8 @@
 # install  creates the meatgeek user, installs the binaries, the udev rule and
 #          the units, turns I2C on, creates the device identity and copies
 #          its certificate (never its key) to /tmp/meatgeek-onboard/device.crt,
-#          and starts the controller. It changes only what differs, so a
+#          starts the controller, and sets every NetworkManager Wi-Fi
+#          connection to retry forever. It changes only what differs, so a
 #          second run changes nothing.
 # start    writes the pusher's env file, (re)starts the pusher, waits for it to
 #          register and print its claim code, and removes /tmp/meatgeek-onboard.
@@ -186,6 +187,57 @@ ensure_i2c() {
   exit "$EXIT_REBOOT"
 }
 
+# NetworkManager stops reconnecting a Wi-Fi connection after a few failed
+# attempts (connection.autoconnect-retries -1, its default), and the Device
+# stays offline until it is power-cycled (#531). 0 retries forever. nmcli
+# saves the setting in the connection's profile, so it survives a reboot; it
+# applies from the next attempt, so the running connection is not touched.
+# A Pi without NetworkManager, or without a Wi-Fi connection, is left alone.
+ensure_wifi_retries() {
+  if ! command -v nmcli >/dev/null 2>&1; then
+    log "NetworkManager (nmcli) is not installed; Wi-Fi retries left as they are"
+    return
+  fi
+  local list rc=0
+  list=$(nmcli -g UUID,TYPE,NAME connection show 2>/dev/null) || rc=$?
+  # Only exit 8 means NetworkManager is not running; any other failure is a
+  # list we could not read, not a Pi without NetworkManager.
+  if [[ $rc -eq 8 ]]; then
+    log "NetworkManager is not running (nmcli exit 8); Wi-Fi retries left as they are"
+    return
+  fi
+  [[ $rc -eq 0 ]] ||
+    die 1 "could not list NetworkManager's connections (nmcli exit $rc); run: sudo nmcli -g UUID,TYPE,NAME connection show"
+
+  # -g joins the fields with ':' and escapes a ':' inside one as '\:'. A UUID
+  # and a type hold no ':'; only the name, which is just for the log, may.
+  local line uuid rest type name retries found=0
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    uuid=${line%%:*}
+    rest=${line#*:}
+    type=${rest%%:*}
+    name=${rest#*:}
+    name=${name//\\:/:}
+    [[ "$type" == 802-11-wireless ]] || continue
+    found=1
+    rc=0
+    retries=$(nmcli -g connection.autoconnect-retries connection show uuid "$uuid") || rc=$?
+    [[ $rc -eq 0 ]] ||
+      die 1 "could not read connection.autoconnect-retries of Wi-Fi connection '$name' (nmcli exit $rc)"
+    if [[ "$retries" == 0 ]]; then
+      log "Wi-Fi connection '$name' already retries forever"
+      continue
+    fi
+    rc=0
+    nmcli connection modify uuid "$uuid" connection.autoconnect-retries 0 || rc=$?
+    [[ $rc -eq 0 ]] ||
+      die 1 "could not set Wi-Fi connection '$name' to retry forever (nmcli exit $rc); run: sudo nmcli connection modify uuid $uuid connection.autoconnect-retries 0"
+    log "Wi-Fi connection '$name' now retries forever (connection.autoconnect-retries 0)"
+  done <<<"$list"
+  [[ $found -eq 1 ]] || log "NetworkManager has no Wi-Fi connection; nothing to set"
+}
+
 phase_install() {
   ensure_user
 
@@ -231,6 +283,7 @@ phase_install() {
   elif [[ $controller_changed -eq 1 ]]; then
     systemctl restart meatgeek-controller.service
   fi
+  ensure_wifi_retries
   log "installed; the controller is running and the pusher is not started yet"
 }
 
