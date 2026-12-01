@@ -53,7 +53,9 @@ def stack(board: HatBoard, clearance: float = 0.0) -> dict[str, cq.Shape]:
     y0, y1 = p.PI_RIGHT_PORTS_Y_ESTIMATE
     out["USB-A and Ethernet"] = _box(end - p.PI_RIGHT_PORTS_LENGTH_ESTIMATE, y0, 0, end, y1, p.PI_USB_A_HEIGHT, c)
     (hx0, hy0), (hx1, hy1) = p.PI_PROCESSOR_LID
-    out["heatsink"] = _box(hx0, hy0, 0, hx1, hy1, p.HEATSINK_MAX_HEIGHT, c)
+    lid_top = p.PI_PROCESSOR_LID_HEIGHT_ESTIMATE
+    out["processor"] = _box(hx0, hy0, 0, hx1, hy1, lid_top, c)
+    out["heatsink"] = _box(hx0, hy0, lid_top, hx1, hy1, lid_top + p.HEATSINK_MAX_HEIGHT, c)
 
     # Between the boards: the standoffs and the GPIO header.
     s = p.STANDOFF_ACROSS_CORNERS / 2

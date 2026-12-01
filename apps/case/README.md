@@ -32,7 +32,7 @@ So far it has the base, the two test-fit pieces cut from it, and the button cap:
   it the way it will onto the base, and one look shows whether the five jacks and the USB-C port line
   up. It is 108 × 15 × 27.5 mm, a short print.
 - The **button-wall test piece** (#536): a section of the base, its left end, from 7.5 mm in front
-  of H1 to the back and in as far as the first jack's hole: the left wall with the button hole and
+  of H1 to the back, and in past the first jack's hole to just short of the second's: the left wall with the button hole and
   the microSD pocket, the bosses and countersunk M2.5 holes for H1 and H3, the corner of the back
   wall with the USB-C opening and the SMOKER jack's half-hole, and the left back lug. Inside, the
   wall stands in to 0.65 mm from the boards' edge, so the button cap's flange rests on it; the
@@ -104,7 +104,11 @@ For every part, on a Prusa MK3S+. The tests check that each part fits its 250 ×
 
 For five **Devices**; the counts per **Device** are in brackets.
 
-- M2.5 countersunk screws, from the standoff kit with the 11 mm standoffs (4).
+- 11 mm M2.5 female–female standoffs (4).
+- M2.5 × 12 mm countersunk screws, ISO 10642, length head included (4). Each passes 6.4 mm of base
+  and the Pi 4's 1.5 mm board, then reaches about 4 mm into its standoff. A standoff kit's usual
+  M2.5 × 6 mm screws don't reach.
+- M2.5 × 6 mm screws, from the standoff kit, for the HAT on top (4).
 - M3 heat-set inserts, M3 × 4 mm long (8: four for the lid screws, four for the display plate).
 - M3 × 8 mm socket head screws, ISO 4762 (4, for the lid).
 - 10 mm stick-on silicone feet, about 2.5 mm thick (4).
@@ -121,10 +125,10 @@ The lid (#538) adds the display plate's screws and the display cable to this lis
    back: its USB-A and Ethernet end goes to the closed right end, its microSD end to the button wall.
    It sits on the four bosses.
 4. Stand an 11 mm standoff on each of the Pi 4's four holes. Holding them, turn the base over and
-   drive four M2.5 countersunk screws up through the bosses and the Pi 4 into the standoffs. The
+   drive the four M2.5 × 12 mm countersunk screws up through the bosses and the Pi 4 into the standoffs. The
    heads sit flush in their countersinks.
 5. Lower the HAT onto the Pi 4's GPIO header and the standoffs, its jack noses into the back wall's
-   half-holes, and screw it down from the top.
+   half-holes, and screw it down from the top with the four M2.5 × 6 mm screws.
 6. Check: each jack nose sits centred in its half-hole without touching it, a USB-C cable plugs in
    fully through its opening, and SW1 clicks when the cap is pressed.
 
@@ -228,5 +232,6 @@ The official Pi 4 drawing doesn't give these; the test piece is where they get c
 - the microSD card's place along the Pi 4's left edge (centred at y 28.0), which places its pocket;
 - the sizes of the Pi 4's port bodies (the USB-A and Ethernet block, the back-edge receptacles), which
   the stack model boxes;
+- the processor lid's height above the Pi 4 (2.0 mm), which the stack model's heatsink sits on;
 - SW1's travel: the PTS645 series' 0.25 +0.2/−0.1 mm, taken at its 0.45 mm worst case. The
   VL31-2's own drawing wasn't checked; the button-wall test piece is where a press shows it.

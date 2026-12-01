@@ -19,7 +19,7 @@ import cadquery as cq  # noqa: E402
 
 from case import design as d  # noqa: E402
 from case import parts as p  # noqa: E402
-from case.backwall import layout  # noqa: E402
+from case.backwall import jack_hole_radius, layout, usb_c_opening  # noqa: E402
 from case.base import (  # noqa: E402
     back_wall_section,
     back_wall_test_piece,
@@ -84,6 +84,8 @@ class BaseTest(unittest.TestCase):
             self.assertIn(name, names)
         heatsink = stack(self.board)["heatsink"].BoundingBox()
         self.assertAlmostEqual(heatsink.zlen, p.HEATSINK_MAX_HEIGHT, delta=1e-6)
+        processor = stack(self.board)["processor"].BoundingBox()
+        self.assertAlmostEqual(heatsink.zmin, processor.zmax, delta=1e-6, msg="the heatsink sits on the processor")
         self.assertLess(heatsink.zmax, p.HAT_UNDERSIDE_Z, "a 7 mm heatsink fits under the HAT")
 
     def test_the_walls_rise_to_the_split_at_the_jack_axis(self):
@@ -133,7 +135,18 @@ class BaseTest(unittest.TestCase):
                 # The boss stands up to the Pi 4's underside, which is above the underside parts plus the gap.
                 self.assertHits(box(x + r + 0.2, y - 0.2, p.PI_UNDERSIDE_Z - 0.2, x + r + 0.6, y + 0.2,
                                     p.PI_UNDERSIDE_Z), "no boss up to the Pi 4")
-                self.assertLessEqual(self.w.floor_top_z, p.PI_UNDERSIDE_PARTS_Z - d.CLEARANCE)
+        # An M2.5 x 12 countersunk screw, its head flush with the bottom, passes the base and the Pi 4's
+        # board and reaches into the standoff: by at least 3 mm, and no more than halfway.
+        reach = p.M25_SCREW_LENGTH - (0 - self.base.BoundingBox().zmin)
+        self.assertGreaterEqual(reach, 3.0)
+        self.assertLessEqual(reach, p.STANDOFF_HEIGHT / 2)
+
+    def test_the_pi_4s_underside_parts_clear_the_floor_by_1_mm(self):
+        # Under the middle of the Pi 4, away from the bosses: floor up to 1 mm under the underside
+        # parts, and nothing between.
+        floor_top = p.PI_UNDERSIDE_PARTS_Z - 1.0
+        self.assertSolid(box(20, 15, floor_top - 0.2, 45, 40, floor_top), "the floor stops short")
+        self.assertClear(box(20, 15, floor_top + EPS, 45, 40, p.PI_UNDERSIDE_PARTS_Z), "the floor is too high")
 
     def test_four_counterbored_holes_take_m3_x_8_screws_from_below_into_the_lids_inserts(self):
         screws = lid_screws(self.w, self.seat)
@@ -191,6 +204,14 @@ class TestPieceSectionTest(unittest.TestCase):
                 made = piece(board).val()
                 self.assertAlmostEqual(made.Volume(), cut.Volume(), delta=1e-3)
                 self.assertLess(made.cut(cut).Volume() + cut.cut(made).Volume(), 1e-3)
+
+    def test_the_button_wall_piece_ends_between_the_usb_c_opening_and_the_second_jacks_hole(self):
+        board = read_board()
+        x1 = button_wall_section(board)[2]
+        jacks = sorted(j.axis_x for j in board.jacks.values())
+        self.assertGreater(x1, usb_c_opening()[2], "the section cuts the USB-C opening")
+        self.assertGreater(x1, jacks[0] + jack_hole_radius(), "the section cuts the first jack's hole")
+        self.assertLess(x1, jacks[1] - jack_hole_radius(), "the section cuts the second jack's hole")
 
 
 if __name__ == "__main__":

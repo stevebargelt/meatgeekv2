@@ -15,12 +15,15 @@ from case import design as d
 from case import parts as p
 from case.board import HatBoard
 
-FLOOR_STRIP_BEYOND_HOLES = 7.5  # the back-wall test piece runs this far in past H3 and H4, toward the HAT's middle
+# The test pieces' sections start this far in front of the holes they carry: H3 and H4 for the back
+# wall's, H1 for the button wall's (case.base).
+FLOOR_STRIP_BEYOND_HOLES = 7.5
 
 
 @dataclass(frozen=True)
 class BackWall:
-    """Where the back wall and its floor strip sit; every later part of the base shares these."""
+    """Where the back wall and the base's floor sit; every later part of the base shares these.
+    `strip_y0` is the front edge of the back-wall test piece's section."""
 
     x0: float  # outer left
     x1: float  # outer right

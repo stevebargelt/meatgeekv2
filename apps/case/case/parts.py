@@ -52,6 +52,8 @@ PI_MICRO_SD_PAST_EDGE = 2.27
 MICRO_SD_CARD_WIDTH = 11.0
 PI_MICRO_SD_CENTRE_Y_ESTIMATE = 28.0  # about the middle of the 56 mm edge
 PI_PROCESSOR_LID = ((21.75, 16.0), (36.75, 31.0))  # (x0, y0), (x1, y1)
+# The processor's metal lid stands about this far above the Pi 4's top; the heatsink sits on it.
+PI_PROCESSOR_LID_HEIGHT_ESTIMATE = 2.0
 # The right-end ports' centres along the edge, from the drawing: USB-A pairs at y 9.0 and 27.0,
 # Ethernet at y 45.75. Their bodies' widths and lengths are not in it; the stack model takes them as
 # one block (case.stack), from the estimates below.
@@ -104,6 +106,9 @@ HEATSINK_MAX_HEIGHT = 7.0
 # --- M2.5 countersunk screw (ISO 10642) up through the base into the standoffs ------------------
 M25_CLEARANCE_DIAMETER = 2.9  # ISO 273 medium fit
 M25_HEAD_DIAMETER = 5.0  # ISO 10642 dk max, 90 degree head
+# Its length, head included (ISO 10642). It passes the base's floor and boss and the Pi 4's board,
+# then reaches into the standoff no further than halfway, leaving the top half for the HAT's screw.
+M25_SCREW_LENGTH = 12.0
 
 # --- M3 x 8 mm socket head screw (ISO 4762) up through the base into the lid's heat-set inserts ---
 M3_CLEARANCE_DIAMETER = 3.4  # ISO 273 medium fit
