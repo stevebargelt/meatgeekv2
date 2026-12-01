@@ -222,7 +222,7 @@ class BoardTest(unittest.TestCase):
     def test_a_keepout_with_a_vent_sits_over_the_soc(self):
         keepouts = [z for z in children(self.board.tree, "zone") if child(z, "keepout")]
         self.assertTrue(keepouts, "no rule area")
-        k = next(z for z in keepouts if not (value(z, "name") or "").startswith("Standoff"))
+        k = next(z for z in keepouts if (value(z, "name") or "").startswith("SoC vent"))
         rules = {r[0]: r[1] for r in child(k, "keepout")[1:]}
         self.assertEqual(rules.get("footprints"), "not_allowed")
         self.assertEqual(rules.get("tracks"), "not_allowed")
@@ -238,6 +238,31 @@ class BoardTest(unittest.TestCase):
             (sx, sy), (ex, ey) = _floats(g, "start"), _floats(g, "end")
             for x, y in ((sx, sy), (ex, ey)):
                 self.assertTrue(x0 <= x - self.board.ox <= x1 and y0 <= y - self.board.oy <= y1)
+        # #457: centred on the SoC's lid, the slots spread across most of it
+        self.assertAlmostEqual((x0 + x1) / 2, (SOC_LID[0] + SOC_LID[2]) / 2, delta=TOL)
+        self.assertAlmostEqual((y0 + y1) / 2, (SOC_LID[1] + SOC_LID[3]) / 2, delta=TOL)
+        self.assertTrue(x0 <= SOC_LID[0] and SOC_LID[2] <= x1 and y0 <= SOC_LID[1] and SOC_LID[3] <= y1,
+                        "the keep-out covers the lid")
+        sx0 = min(_floats(g, "start")[0] for g in slots) - self.board.ox
+        sx1 = max(_floats(g, "end")[0] for g in slots) - self.board.ox
+        sy0 = min(_floats(g, "start")[1] for g in slots) - self.board.oy
+        sy1 = max(_floats(g, "end")[1] for g in slots) - self.board.oy
+        self.assertAlmostEqual((sx0 + sx1) / 2, 29.25, delta=TOL)
+        self.assertAlmostEqual((sy0 + sy1) / 2, 23.5, delta=TOL)
+        self.assertGreaterEqual(sx1 - sx0, 0.8 * (SOC_LID[2] - SOC_LID[0]), "the slots span most of the lid")
+        self.assertGreaterEqual(sy1 - sy0, 0.8 * (SOC_LID[3] - SOC_LID[1]), "the slots span most of the lid")
+
+    def test_corners_are_rounded_to_3mm(self):
+        # the Raspberry Pi HAT mechanical drawing (#457)
+        arcs = [g for g in self.board.edges if g[0] == "gr_arc"]
+        self.assertEqual(len(arcs), 4, "one arc per corner")
+        for g in arcs:
+            (sx, sy), (mx, my), (ex, ey) = _floats(g, "start"), _floats(g, "mid"), _floats(g, "end")
+            # the arc's centre: 3 mm in from both edges at its corner
+            cx = self.board.ox + (3.0 if min(sx, ex) - self.board.ox < W / 2 else W - 3.0)
+            cy = self.board.oy + (3.0 if min(sy, ey) - self.board.oy < H / 2 else H - 3.0)
+            for x, y in ((sx, sy), (mx, my), (ex, ey)):
+                self.assertAlmostEqual(math.hypot(x - cx, y - cy), 3.0, delta=TOL)
 
     def test_two_layer_board_1_6mm(self):
         layers = [c for c in child(self.board.tree, "layers")[1:] if c[2] == "signal"]
@@ -274,7 +299,11 @@ PORT_PARTS = {
 }
 HOLE_RADIUS = 2.7 / 2
 STANDOFF_CLEARANCE = 3.0  # copper and parts kept this far from each M2.5 hole's edge (#388)
-SOC_KEEPOUT = (17.0, 23.0, 35.0, 41.0)
+# The Pi 4's SoC lid (Pi 4 mechanical drawing and DXF) and the vent's keep-out round it (#457)
+SOC_LID = (21.75, 16.0, 36.75, 31.0)
+SOC_KEEPOUT = (20.25, 14.5, 38.25, 32.5)
+# The Pi 4's PoE header J14, under the HAT (Pi 4 DXF, PARTS_TOP)
+POE_HEADER = (59.0, 7.14, 64.0, 12.14)
 # Fixed by #387, not by placement: the header mates with the Pi, the jacks sit on the edge.
 MECHANICAL = {"J1", "J2", "J3", "J4", "J5", "J6"}
 
@@ -407,6 +436,78 @@ class PlacementTest(unittest.TestCase):
         d = min(math.hypot(jp1["1"][0] - j1[p][0], jp1["1"][1] - j1[p][1]) for p in ("2", "4"))
         self.assertLessEqual(d, 8.0, "+5V runs a short way from J1 pin 2 or 4 to JP1 pin 1")
 
+    def test_j9_keeps_1mm_from_the_pis_poe_header(self):
+        # J9's body: its outline on F.Fab, the plastic that stands beside J14 (#457)
+        poe = (POE_HEADER[0] - 1, POE_HEADER[1] - 1, POE_HEADER[2] + 1, POE_HEADER[3] + 1)
+        body = self.boxes.extent(self.board.footprints["J9"], "Fab")
+        self.assertFalse(_overlap(body, poe), f"J9's body {body}")
+        for pin, (x, y, _) in self.board.pads(self.board.footprints["J9"]).items():
+            with self.subTest(pin=pin):
+                self.assertFalse(_overlap((x - 0.85, y - 0.85, x + 0.85, y + 0.85), poe))
+        self.assertFalse(_overlap(self.box("J9"), self.box("J7")), "J7 stays clear")
+
+    def test_no_track_runs_under_u1(self):
+        # MCP3008 datasheet 6.4; #457: on F.Cu no track between U1's pad rows (the pads' inner ends
+        # sit 1.5 mm either side of its centre line), on B.Cu none in its courtyard; no via in it
+        box = self.box("U1")
+        cy = (box[1] + box[3]) / 2
+        under = {"F.Cu": (box[0], cy - 1.2, box[2], cy + 1.2), "B.Cu": box}
+        for seg in children(self.board.tree, "segment"):
+            (ax, ay), (bx, by) = _floats(seg, "start"), _floats(seg, "end")
+            ax, ay, bx, by = ax - self.board.ox, ay - self.board.oy, bx - self.board.ox, by - self.board.oy
+            net, layer = value(seg, "net"), value(seg, "layer")
+            with self.subTest(net=net, layer=layer, start=(round(ax, 2), round(ay, 2))):
+                self.assertFalse(_segment_crosses_box(ax, ay, bx, by, under[layer]), "a track under U1")
+        for via in children(self.board.tree, "via"):
+            x, y = _floats(via, "at")[:2]
+            x, y = x - self.board.ox, y - self.board.oy
+            self.assertFalse(_overlap((x, y, x, y), box), f"a via under U1 at {x:.2f}, {y:.2f}")
+
+    def test_spi_clock_keeps_away_from_the_analog_nets(self):
+        segs = [(value(s, "net"), *_floats(s, "start"), *_floats(s, "end"), float(value(s, "width")),
+                 value(s, "layer")) for s in children(self.board.tree, "segment")]
+        clock = [s for s in segs if s[0] == "SPI0_SCLK"]
+        analog = [s for s in segs if s[0].endswith(("_ADC", "_NODE"))]
+        self.assertTrue(clock, "SPI0_SCLK is not routed")
+        for c in clock:
+            for a in (a for a in analog if a[6] == c[6]):
+                gap = _segment_gap(c[1:5], a[1:5]) - c[5] / 2 - a[5] / 2
+                self.assertGreaterEqual(gap, 0.3 - TOL, f"SPI0_SCLK {gap:.2f} mm from {a[0]}")
+
+    def test_5v_runs_at_the_power_class_width(self):
+        # #457: 0.5 mm, but 0.4 mm where it must pass between J1's pins 1 and 3
+        narrow = 0.0
+        for seg in children(self.board.tree, "segment"):
+            if value(seg, "net") != "+5V":
+                continue
+            (ax, ay), (bx, by) = _floats(seg, "start"), _floats(seg, "end")
+            width, length = float(value(seg, "width")), math.hypot(bx - ax, by - ay)
+            with self.subTest(start=(ax, ay), end=(bx, by)):
+                if width < 0.5 - TOL:
+                    self.assertGreaterEqual(width, 0.4 - TOL)
+                    narrow += length
+        self.assertLessEqual(narrow, 3.0, "+5V narrower than 0.5 mm only between J1's rows")
+
+    def test_gnd_pours_relieve_the_through_hole_pads(self):
+        # #457: a normal iron solders the jacks, SW1, J7, J8 and JP1 to GND. J1's and J9's GND pins
+        # join solid (route.py's SOLID_GND): between their pins the pour breaks into islands. Only
+        # theirs: every other through-hole GND pad takes the pours' relief.
+        solid, j1_j9_gnd = set(), set()
+        for ref, fp in self.board.footprints.items():
+            for pad in children(fp, "pad"):
+                if value(pad, "net") != "GND" or pad[2] != "thru_hole":
+                    continue
+                if ref in ("J1", "J9"):
+                    j1_j9_gnd.add((ref, pad[1]))
+                if value(pad, "zone_connect") == "2":  # 2: solid
+                    solid.add((ref, pad[1]))
+        self.assertTrue(j1_j9_gnd, "no GND pads on J1 or J9")
+        self.assertEqual(solid, j1_j9_gnd, "the through-hole GND pads that join solid")
+        for z in children(self.board.tree, "zone"):
+            if value(z, "net_name") == "GND" or value(z, "net") == "GND":
+                with self.subTest(zone=value(z, "name")):
+                    self.assertEqual(value(z, "connect_pads"), "thru_hole_only")
+
     def test_gnd_stitching_vias_join_the_pours_along_each_edge_and_across_the_board(self):
         vias = [(x - self.board.ox, y - self.board.oy) for v in children(self.board.tree, "via")
                 if value(v, "net") == "GND"
@@ -431,6 +532,17 @@ class PlacementTest(unittest.TestCase):
                 layers.update(layer[1:])
                 self.assertTrue(children(z, "filled_polygon"), "a GND zone is not filled")
         self.assertTrue({"F.Cu", "B.Cu"} <= layers, f"GND zones on {sorted(layers)}")
+
+
+def _segment_crosses_box(ax, ay, bx, by, box, steps=50):
+    return any(box[0] <= ax + (bx - ax) * i / steps <= box[2] and box[1] <= ay + (by - ay) * i / steps <= box[3]
+               for i in range(steps + 1))
+
+
+def _segment_gap(a, b):
+    """The least distance between two segments (x0, y0, x1, y1) that do not cross."""
+    return min(_segment_to_point(*a, *b[:2]), _segment_to_point(*a, *b[2:]),
+               _segment_to_point(*b, *a[:2]), _segment_to_point(*b, *a[2:]))
 
 
 def _segment_to_point(ax, ay, bx, by, px, py):

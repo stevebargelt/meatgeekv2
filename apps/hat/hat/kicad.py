@@ -1,6 +1,6 @@
 """Writes a circuit described in `circuit.py` as a KiCad 9 symbol library and schematic.
 
-Every pin is joined to its net by a local label placed exactly on the pin's end, so the drawing is
+Every pin is joined to its net by a global label placed exactly on the pin's end, so the drawing is
 plain but the connectivity KiCad reads is exactly the one the code declares. Unused pins get a
 no-connect flag. UUIDs derive from names, so regenerating an unchanged circuit gives identical files.
 """
@@ -200,5 +200,6 @@ def _instance(project, root, lib, part: Part):
 
 def _label(project, ref, pin, net, x, y, angle):
     justify = {0: "left bottom", 180: "right bottom", 270: "right bottom", 90: "left bottom"}[angle]
-    return (f"(label {_q(net)} (at {_f(x)} {_f(y)} {angle}) (fields_autoplaced yes) "
+    # global: the net is named NET, as on the board, not /NET (#457: schematic parity)
+    return (f"(global_label {_q(net)} (shape passive) (at {_f(x)} {_f(y)} {angle}) (fields_autoplaced yes) "
             f"{_effects(justify=justify)} (uuid \"{_u(project, ref, 'label', pin)}\"))")
