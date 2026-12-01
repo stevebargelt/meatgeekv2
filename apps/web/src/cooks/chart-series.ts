@@ -39,7 +39,7 @@ export interface ChartSeries {
   /** Probe Lines with a value in at least one row, in PROBE_LINES order. */
   lines: ProbeLine[];
   /** Whether at least one row has a Smoker Target: the chart draws its step line. */
-  smokerTarget: boolean;
+  hasSmokerTarget: boolean;
 }
 
 /** At most this many pushed readings are drawn after the server series; the newest are kept. */
@@ -98,19 +98,19 @@ export function buildChartSeries(
     rows.push(row);
   }
 
-  let smokerTarget = false;
+  let hasSmokerTarget = false;
   for (const row of rows) {
     const target = smokerTargetAt(smoker, row.t);
     if (target !== undefined) {
       row.smokerTarget = toDisplayUnit(target, unit);
-      smokerTarget = true;
+      hasSmokerTarget = true;
     }
   }
 
   const lines = PROBE_LINES.map(({ line }) => line).filter(line =>
     rows.some(row => row[line] !== undefined)
   );
-  return { rows, lines, smokerTarget };
+  return { rows, lines, hasSmokerTarget };
 }
 
 /**

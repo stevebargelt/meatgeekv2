@@ -83,16 +83,13 @@ const CUTS: Cut[] = [
 ];
 
 /**
- * The started cook's Smoker Target history (#372): the 225 °F the form sends
- * at the start, raised to 275 °F during the second bucket (as the Owner would
- * on iOS), so the chart's step line rises at the third.
+ * The Owner's change to the started cook's Smoker Target on iOS (#372): the
+ * 225 °F the form sends at the start, raised to 275 °F during the second
+ * bucket, so the chart's step line rises at the third.
  */
-function smokerTargets(startTime: string): SmokerTargetChange[] {
+function smokerTargetChanges(startTime: string): SmokerTargetChange[] {
   const start = Date.parse(startTime);
-  return [
-    { temperature: 225, setAt: startTime },
-    { temperature: 275, setAt: new Date(start + 1.5 * BUCKET_SECONDS * 1000).toISOString() },
-  ];
+  return [{ temperature: 275, setAt: new Date(start + 1.5 * BUCKET_SECONDS * 1000).toISOString() }];
 }
 
 /** The code the fake device shows; the spec's example, not a real device's. */
@@ -112,7 +109,7 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
     negotiate: hub.connectionInfo,
     claimCode: CLAIM_CODE,
     cuts: CUTS,
-    smokerTargets,
+    smokerTargetChanges,
   });
 
   await blockTheInternet(page, appOrigin, escaped);

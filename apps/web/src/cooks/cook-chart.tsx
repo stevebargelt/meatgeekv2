@@ -104,7 +104,7 @@ export function CookChart({
           <CookChartView
             rows={series.rows}
             lines={series.lines}
-            smokerTarget={series.smokerTarget}
+            hasSmokerTarget={series.hasSmokerTarget}
             unit={unit}
           />
         </Suspense>

@@ -73,11 +73,12 @@ export interface FakeApiOptions {
    */
   cuts?: Cut[];
   /**
-   * The Smoker Target history a started cook carries, as if the Owner had
-   * changed it on iOS (#372), given the cook's start; the last is its current
-   * Smoker Target. Unset: the start's `smokerTarget`, set at the start.
+   * Smoker Target changes the Owner makes on iOS right after a cook starts
+   * (PUT /cooks/{cookId}/targets, #372), given the cook's start: each joins the
+   * stored history after POST /cooks has answered, and the last becomes its
+   * current Smoker Target. POST /cooks itself answers as the API does.
    */
-  smokerTargets?: (startTime: string) => SmokerTargetChange[];
+  smokerTargetChanges?: (startTime: string) => SmokerTargetChange[];
 }
 
 /**
@@ -250,15 +251,12 @@ export class FakeApi {
       startTime: start.toISOString(),
     };
     // As POST /cooks (startSmoker in smoker-rule.ts): the start's Smoker Target
-    // is the history's first value, set at the start, and Smoker Ready pending.
-    const smokerTargets =
-      this.options.smokerTargets?.(cook.startTime) ??
-      (body.smokerTarget === undefined
+    // is the history's only value, set at the start, and Smoker Ready pending.
+    if (body.smokerTarget !== undefined) cook.smokerTarget = body.smokerTarget;
+    cook.smokerTargets =
+      body.smokerTarget === undefined
         ? []
-        : [{ temperature: body.smokerTarget, setAt: cook.startTime }]);
-    const current = smokerTargets[smokerTargets.length - 1];
-    if (current !== undefined) cook.smokerTarget = current.temperature;
-    cook.smokerTargets = smokerTargets;
+        : [{ temperature: body.smokerTarget, setAt: cook.startTime }];
     cook.smokerRange = DEFAULT_SMOKER_RANGE;
     cook.smokerReady = { state: 'pending' };
     const cuts: Cut[] | undefined =
@@ -270,8 +268,18 @@ export class FakeApi {
         milestones: cut.milestones.map(milestone => ({ ...milestone, state: 'pending' })),
       }));
     if (cuts !== undefined) cook.cuts = structuredClone(cuts);
+    const answer = structuredClone(cook);
+    // Then the Owner's later changes, as PUT /cooks/{cookId}/targets stores
+    // them: each joins the history, the last is the current Smoker Target and
+    // makes Smoker Ready pending again. GET /cooks/{cookId} returns them.
+    const changes = this.options.smokerTargetChanges?.(cook.startTime) ?? [];
+    for (const change of changes) {
+      cook.smokerTargets = [...(cook.smokerTargets ?? []), change];
+      cook.smokerTarget = change.temperature;
+      cook.smokerReady = { state: 'pending' };
+    }
     this.cooks.set(cook.id, cook);
-    return cook;
+    return answer;
   }
 
   private getCook(cook: Cook): Json<'getCook', 200> {

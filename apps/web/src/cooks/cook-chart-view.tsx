@@ -49,13 +49,13 @@ function formatTime(t: number): string {
 export default function CookChartView({
   rows,
   lines,
-  smokerTarget,
+  hasSmokerTarget,
   unit,
 }: {
   rows: ChartRow[];
   lines: ProbeLine[];
   /** Whether to draw the Smoker Target step line (rows' `smokerTarget`). */
-  smokerTarget: boolean;
+  hasSmokerTarget: boolean;
   unit: TemperatureUnit;
 }) {
   const symbol = unitSymbol(unit);
@@ -83,7 +83,12 @@ export default function CookChartView({
         />
         <Tooltip
           content={props => (
-            <ChartTooltip {...props} lines={lines} smokerTarget={smokerTarget} symbol={symbol} />
+            <ChartTooltip
+              {...props}
+              lines={lines}
+              hasSmokerTarget={hasSmokerTarget}
+              symbol={symbol}
+            />
           )}
         />
         {/* In PROBE_LINES order; recharts would otherwise sort the labels alphabetically. */}
@@ -114,7 +119,7 @@ export default function CookChartView({
             isAnimationActive={false}
           />
         ))}
-        {smokerTarget && (
+        {hasSmokerTarget && (
           <Line
             className="chart-line chart-line-smoker-target"
             type="stepAfter"
@@ -141,14 +146,14 @@ function ChartTooltip({
   payload,
   label,
   lines,
-  smokerTarget,
+  hasSmokerTarget,
   symbol,
 }: {
   active?: boolean;
   payload?: readonly { payload?: unknown }[];
   label?: string | number;
   lines: ProbeLine[];
-  smokerTarget: boolean;
+  hasSmokerTarget: boolean;
   symbol: string;
 }) {
   const row = payload?.[0]?.payload as ChartRow | undefined;
@@ -192,7 +197,7 @@ function ChartTooltip({
                 </tr>
               );
             })}
-          {smokerTarget && row.smokerTarget !== undefined && (
+          {hasSmokerTarget && row.smokerTarget !== undefined && (
             <tr>
               <th scope="row">
                 <span
