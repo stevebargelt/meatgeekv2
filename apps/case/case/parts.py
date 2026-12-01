@@ -19,6 +19,13 @@ JACK_BODY_TOP_ABOVE_HAT = 12.50
 BUTTON_PLUNGER_DIAMETER = 3.5
 BUTTON_AXIS_ABOVE_HAT = 4.05
 BUTTON_TIP_INSIDE_LEFT_EDGE = 0.85  # the board file's Fab drawing; at y = 20.0
+# The plunger stands this far proud of the switch body: the footprint's Fab drawing has the tip at
+# x 0.85 and the body's front face at x 1.41 (tests/test_button_wall.py reads both off the board).
+BUTTON_PLUNGER_PROUD = 0.56
+# Travel: the PTS645 series' 0.25 +0.2/-0.1 mm. The VL31's own drawing could not be fetched for #536,
+# so the case takes the series' worst case and the test piece confirms it (README).
+BUTTON_TRAVEL = 0.25
+BUTTON_TRAVEL_MAX = 0.45
 
 # --- Raspberry Pi 4 Model B, official mechanical drawing -------------------------------------
 # https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.pdf (and its DXF)
@@ -39,6 +46,11 @@ PI_ETHERNET_HEIGHT = 13.5
 PI_RIGHT_PORTS_PAST_EDGE = 3.0
 # Left end (x = 0):
 PI_MICRO_SD_PAST_EDGE = 2.27
+# The card is under the Pi 4's PCB, among its underside parts. A microSD card is 11 mm wide (SD
+# Association physical spec); the drawing doesn't place it along the edge, so its centre is an estimate
+# and the pocket around it is generous (case.design.MICRO_SD_POCKET_MARGIN).
+MICRO_SD_CARD_WIDTH = 11.0
+PI_MICRO_SD_CENTRE_Y_ESTIMATE = 28.0  # about the middle of the 56 mm edge
 PI_PROCESSOR_LID = ((21.75, 16.0), (36.75, 31.0))  # (x0, y0), (x1, y1)
 
 # Not in the official drawing (#534 names these two as estimates):
