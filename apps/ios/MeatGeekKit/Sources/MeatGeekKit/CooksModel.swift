@@ -104,16 +104,14 @@ public final class CooksModel {
     public func setDeviceFilter(_ deviceID: String?) async {
         guard deviceID != deviceFilter else { return }
         deviceFilter = deviceID
-        firstLoad.skip()
-        await reload(showLoading: true)
+        await reloadForFilters()
     }
 
     /// Only cooks in this status (nil: any); restarts at page one.
     public func setStatusFilter(_ status: Components.Schemas.CookStatus?) async {
         guard status != statusFilter else { return }
         statusFilter = status
-        firstLoad.skip()
-        await reload(showLoading: true)
+        await reloadForFilters()
     }
 
     /// Every cook again; restarts at page one.
@@ -121,8 +119,16 @@ public final class CooksModel {
         guard isFiltered else { return }
         deviceFilter = nil
         statusFilter = nil
+        await reloadForFilters()
+    }
+
+    /// Page one for filters just changed. A cancelled read has no list for
+    /// these filters to keep (the one before was for other filters), so it
+    /// says the read was interrupted, and Try again reads it (#492).
+    private func reloadForFilters() async {
         firstLoad.skip()
-        await reload(showLoading: true)
+        guard await !reload(showLoading: true) else { return }
+        list = .failed(APIProblem(message: SessionModel.interruptedMessage))
     }
 
     /// The next page, with the last page's continuation token, appended. A
@@ -213,13 +219,13 @@ public final class CooksModel {
         case cancelled
     }
 
-    /// Page one. Returns false when the request was cancelled: the list
-    /// goes back to what it showed before (#492).
+    /// Page one. Returns false when the request was cancelled (#492): the
+    /// list is left as it is, a pull to refresh's list on screen or the
+    /// loading state, and the caller decides what that means.
     @discardableResult
     private func reload(showLoading: Bool) async -> Bool {
         generation += 1
         let mine = generation
-        let before = list
         loadingMore = false
         moreProblem = nil
         if showLoading { list = .loading }
@@ -233,7 +239,6 @@ public final class CooksModel {
         case .sessionEnded:
             break
         case .cancelled:
-            list = before
             return false
         }
         return true

@@ -2,9 +2,10 @@
 ///
 /// SwiftUI cancels a `.task` when its view goes away: a tab switch cancels
 /// the Cooks tab's `devices.start()` while the Devices tab starts its own.
-/// Here a caller that is cancelled stops waiting, but the load goes on, and
-/// a caller that comes later waits for the same load instead of finding it
-/// "started" and returning to an empty screen. A load that answered nothing
+/// Here the load runs in a task no caller owns, so a cancelled caller does
+/// not cancel it (that caller still waits for it to end), and a caller that
+/// comes later waits for the same load instead of finding it "started" and
+/// returning to an empty screen. A load that answered nothing
 /// (`load` returns false, e.g. URLSession cancelled its request) is not
 /// counted, so the next caller loads again.
 @MainActor

@@ -394,10 +394,17 @@ struct CooksModelTests {
     func startCallerCancelled() async {
         let gate = Gate()
         let queries = Recorder<F.Query>()
-        let (_, _, model) = await F.models(F.api(queries: queries) { _ in
-            await gate.pass()
-            return F.page([F.cook("c1")])
-        })
+        var api = F.api(queries: queries) { _ in F.page([F.cook("c1")]) }
+        let plain = api.listCooksHandler
+        api.listCooksHandler = { input in
+            if input.query.limit == CooksModel.pageSize {
+                await gate.pass()
+                // As URLSession answers a request whose task was cancelled.
+                if Task.isCancelled { throw URLError(.cancelled) }
+            }
+            return try await plain(input)
+        }
+        let (_, _, model) = await F.models(api)
 
         let gone = Task { await model.start() }
         await gate.waitUntilEntered()
@@ -409,6 +416,32 @@ struct CooksModelTests {
 
         #expect(model.cooks.map(\.id) == ["c1"])
         #expect(queries.all.count == 1)
+    }
+
+    @Test("a filter change whose read is cancelled shows no other filter's list: it says it was interrupted, and Try again reads it (#492)")
+    func filterCancelled() async {
+        let queries = Recorder<F.Query>()
+        let calls = Calls()
+        var api = F.api(queries: queries) { query in
+            F.page([F.cook(query.deviceId == "kettle" ? "kettle-only" : "c1")])
+        }
+        let plain = api.listCooksHandler
+        api.listCooksHandler = { input in
+            if input.query.deviceId == "kettle" {
+                calls.record("kettle")
+                if calls.count("kettle") == 1 { throw URLError(.cancelled) }
+            }
+            return try await plain(input)
+        }
+        let (_, _, model) = await F.models(api)
+        await model.start()
+        #expect(model.cooks.map(\.id) == ["c1"])
+
+        await model.setDeviceFilter("kettle")
+        #expect(model.list == .failed(APIProblem(message: SessionModel.interruptedMessage)))
+
+        await model.refresh()
+        #expect(model.cooks.map(\.id) == ["kettle-only"])
     }
 
     @Test("a cook started or stopped while Load more waits stays when the page arrives, and is not listed twice")
@@ -682,6 +715,16 @@ struct StartCookModelTests {
         #expect(problem.status == nil)
     }
 
+    @Test("a start whose request URLSession cancelled, with its caller still waiting, says it was interrupted (#492)")
+    func startRequestCancelled() async {
+        var api = Self.api(bodies: Recorder()) { _ in .undocumented(statusCode: 418, .init()) }
+        api.startCookHandler = { _ in throw URLError(.cancelled) }
+        let (_, _, _, form) = await Self.form(api)
+        form.input = StartCookInput(name: "a")
+        #expect(await form.submit() == nil)
+        #expect(form.outcome == .problem(APIProblem(message: SessionModel.interruptedMessage)))
+    }
+
     @Test("a 401 signs the session out")
     func unauthorized() async {
         let (session, _, _, form) = await Self.form(Self.api(bodies: Recorder()) { _ in
@@ -923,7 +966,11 @@ struct CookDetailModelTests {
         var api = Self.api()
         api.getCookHandler = { _ in
             calls.record("getCook")
-            if calls.count("getCook") == 1 { await gate.pass() }
+            if calls.count("getCook") == 1 {
+                await gate.pass()
+                // As URLSession answers a request whose task was cancelled.
+                if Task.isCancelled { throw URLError(.cancelled) }
+            }
             if calls.count("getCook") == 2 { throw URLError(.cancelled) }
             return .ok(.init(body: .json(Self.active)))
         }

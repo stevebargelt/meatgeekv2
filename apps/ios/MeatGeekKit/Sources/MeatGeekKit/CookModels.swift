@@ -106,6 +106,12 @@ public final class StartCookModel {
                 continue
             } catch is CancellationError {
                 // Whoever ran Start went away: no resend, nothing to show.
+                // A request URLSession cancelled while Start's caller is
+                // still here is no answer, and the cook may exist: say so,
+                // as the screen did before #492 (in other words).
+                if !Task.isCancelled {
+                    outcome = .problem(APIProblem(message: SessionModel.interruptedMessage))
+                }
                 return nil
             } catch SessionError.sessionEnded {
                 return nil

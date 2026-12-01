@@ -73,8 +73,7 @@ public final class DevicesModel {
     public func start() async {
         await firstLoad.run { [self] in
             guard await loadList() else { return false }
-            await loadActiveCooks()
-            return true
+            return await loadActiveCooks()
         }
     }
 
@@ -250,8 +249,10 @@ public final class DevicesModel {
 
     /// One `GET /cooks?status=active&limit=100` for the page, not one per
     /// device. A user has at most one active cook per device; 100 is the
-    /// API's largest page.
-    func loadActiveCooks() async {
+    /// API's largest page. A cancelled request changes nothing and returns
+    /// false (#492).
+    @discardableResult
+    func loadActiveCooks() async -> Bool {
         do {
             let output = try await session.perform { api in
                 try await api.listCooks(query: .init(status: .active, limit: 100))
@@ -273,9 +274,11 @@ public final class DevicesModel {
             // Signed out; the root screen says why.
         } catch is CancellationError {
             // Not an answer: the cooks shown stay (#492).
+            return false
         } catch {
             activeCooks = .failed(APIProblem(error: error))
         }
+        return true
     }
 
     private func deviceGone(_ deviceID: String, _ problem: APIProblem) async -> Outcome {

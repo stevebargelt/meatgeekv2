@@ -442,6 +442,26 @@ struct DevicesModelTests {
         #expect(model.list == .loaded(devices: [F.box, F.kettle], readAt: fixedNow))
     }
 
+    @Test("a first load whose active cooks read URLSession cancelled is not done: the next start reads them")
+    func startActiveCooksCancelledByURLSession() async {
+        let calls = Calls()
+        var api = F.api(calls: calls)
+        let plain = api.listCooksHandler
+        api.listCooksHandler = { input in
+            calls.record("attempt")
+            if calls.count("attempt") == 1 { throw URLError(.cancelled) }
+            return try await plain(input)
+        }
+        let (_, model) = await F.loaded(api)
+        #expect(model.list == .loaded(devices: [F.box, F.kettle], readAt: fixedNow))
+        #expect(model.activeCooks == .loading)
+        #expect(model.activeCooksProblem == nil)
+
+        await model.start()
+        #expect(model.activeCooks == .loaded([:]))
+        #expect(calls.count("attempt") == 2)
+    }
+
     // MARK: Release
 
     @Test("release 204 takes the device off the list without re-reading it")
