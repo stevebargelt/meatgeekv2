@@ -190,6 +190,12 @@ lived) / (killed + lived + not covered), both as Gremlins reports them.
 | Module              | Mutants | Killed | Lived | Not covered | Efficacy | Mutant coverage | Runtime |
 | ------------------- | ------- | ------ | ----- | ----------- | -------- | --------------- | ------- |
 | `device-controller` | 151     | 79     | 8     | 64          | 90.80%   | 57.62%          | 56s     |
+| `data-pusher`       | 690     | 428    | 94    | 161         | 81.99%   | 76.43%          | 41m 26s |
+
+`data-pusher`'s counts leave out its `*test` helper packages, but that run
+mutated them too, and its runtime includes them; 7 of its mutants timed out
+(each waits out the test timeout). A whole-module run is the nightly kind;
+pull requests mutate only their changed lines.
 
 A diff run spends most of its time on the coverage step (`go test -cover` of
 the whole module); one changed line of `data-pusher` took 17s.
