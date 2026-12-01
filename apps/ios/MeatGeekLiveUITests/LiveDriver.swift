@@ -192,11 +192,14 @@ enum Live {
         _ element: XCUIElement, _ label: String, _ what: String, bound: TimeInterval = LiveBound.app,
         clearing: () throws -> Void = {}
     ) throws {
+        // A snapshot, not `element.label`: an element that leaves the hierarchy
+        // between `exists` and the read fails the test outright.
+        let read = { (try? element.snapshot())?.label }
         let held = try LivePoll.find(by: Date().addingTimeInterval(bound), clearing: clearing) {
-            element.exists && element.label == label ? true : nil
+            read() == label ? true : nil
         }
         guard held != nil else {
-            let seen = element.exists ? "\"\(element.label)\"" : "nothing"
+            let seen = read().map { "\"\($0)\"" } ?? "nothing"
             throw LiveFailure("\(what) did not become \"\(label)\" within \(Int(bound)) s (it shows \(seen))")
         }
     }
