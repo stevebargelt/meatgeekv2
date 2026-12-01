@@ -1,7 +1,16 @@
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { Alarm } from './alarm-rule';
-import { alarmFields, alarmStateOf, alarmsOnStop } from './cook-alarms';
-import { smokerTargetChange } from './cook-smoker';
+import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
+
+import {
+  alarmFields,
+  alarmStateOf,
+  alarmsAfterReadings,
+  alarmsOnSmokerTargetChange,
+  alarmsOnStop,
+} from './cook-alarms';
+import { smokerStateOf, smokerTargetChange } from './cook-smoker';
+import { applySmokerReadings } from './smoker-rule';
 
 const OPEN: Alarm = {
   id: 'smokerOutOfRange:2026-12-01T12:02:00.000Z',
@@ -40,6 +49,31 @@ describe('cook Alarms (#296)', () => {
   it('writes nothing for the Alarms when the Smoker Target is set to the current one', () => {
     const cook = cookWith({ alarms: [OPEN] });
     expect(smokerTargetChange(cook, 225, '2026-12-01T12:05:00.000Z')).toBeUndefined();
+  });
+
+  it('keeps the open Alarm when the Smoker Target is set to the current one, and clears it on a clear', () => {
+    const cook = cookWith({ alarms: [OPEN] });
+    const at = '2026-12-01T12:05:00.000Z';
+    expect(alarmsOnSmokerTargetChange(cook, 225, at).alarms).toEqual([OPEN]);
+    expect(alarmsOnSmokerTargetChange(cook, undefined, at).alarms).toEqual([
+      { ...OPEN, clearedAt: at },
+    ]);
+  });
+
+  it('counts only Readings from Smoker Ready on, in the batch that made it ready', () => {
+    const smoker = smokerStateOf(cookWith({}));
+    const t = (s: number): string =>
+      new Date(Date.parse('2026-12-01T12:00:00.000Z') + s * 1000).toISOString();
+    const readings: TemperatureReading[] = [0, 60, 130, 140, 150].map((s, i) => ({
+      deviceId: 'smoker-a',
+      cookId: 'cook-1',
+      timestamp: t(s),
+      smokerTemp: i < 3 ? 150 : 225,
+    }));
+    const after = applySmokerReadings(smoker, readings);
+    expect(after.smokerReady.state).toBe('ready');
+    const alarms = alarmsAfterReadings(alarmStateOf(cookWith({})), after, true, readings);
+    expect(alarms.alarms).toEqual([]);
   });
 
   it('clears the open Alarm on a stop', () => {

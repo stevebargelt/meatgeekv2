@@ -91,7 +91,7 @@ function targetChange(
   // Clearing the Smoker Target also clears its open Alarm (#296).
   const smoker =
     targets.smokerTarget === undefined
-      ? { ...smokerFields(smokerStateOf(cook)), ...alarmsOnSmokerTargetChange(cook, at) }
+      ? { ...smokerFields(smokerStateOf(cook)), ...alarmsOnSmokerTargetChange(cook, undefined, at) }
       : smokerTargetChange(cook, targets.smokerTarget, at);
   return {
     ...smoker,

@@ -98,7 +98,7 @@ export function smokerTargetChange(
     targetTemps: { ...cook.targetTemps, grill: temperature },
     ...smokerFields(after),
     // #296: a new Smoker Target clears the open Alarm; Smoker Ready is pending again.
-    ...alarmsOnSmokerTargetChange(cook, at),
+    ...alarmsOnSmokerTargetChange(cook, temperature, at),
   };
 }
 

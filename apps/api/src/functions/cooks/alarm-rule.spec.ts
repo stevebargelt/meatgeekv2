@@ -213,7 +213,11 @@ describe('Smoker out of Range Alarm (#296)', () => {
     });
 
     it('clears on a cleared Smoker Target, and raises a new Alarm once set and ready again', () => {
-      const cleared = clearAlarmsOnSmokerTargetChange(raised(), { from: 225, to: undefined }, at(130));
+      const cleared = clearAlarmsOnSmokerTargetChange(
+        raised(),
+        { from: 225, to: undefined },
+        at(130)
+      );
       const none: SmokerWatch = { target: undefined, range: 25, readyAt: undefined };
       const idle = applySmokerAlarmReadings(cleared, none, every10s(140, 400, 300));
       expect(idle.alarms).toHaveLength(1);
@@ -287,11 +291,16 @@ describe('Smoker out of Range Alarm (#296)', () => {
 
     it('is a time-sensitive push the app can acknowledge, never called an alert', () => {
       const alarm = raised().alarms[0];
-      const text = alarmText({ alarm, cookName: 'Sunday brisket', target: 225, unit: 'fahrenheit' });
+      const text = alarmText({
+        alarm,
+        cookName: 'Sunday brisket',
+        target: 225,
+        unit: 'fahrenheit',
+      });
       expect(text).toBe('Sunday brisket: Smoker out of Range at 300 °F (target 225 °F)');
-      expect(
-        alarmText({ alarm, cookName: 'Sunday brisket', target: 225, unit: 'celsius' })
-      ).toBe('Sunday brisket: Smoker out of Range at 148.9 °C (target 107.2 °C)');
+      expect(alarmText({ alarm, cookName: 'Sunday brisket', target: 225, unit: 'celsius' })).toBe(
+        'Sunday brisket: Smoker out of Range at 148.9 °C (target 107.2 °C)'
+      );
       expect(text).not.toMatch(/alert/i);
       expect(ALARM_CATEGORY).not.toMatch(/alert/i);
       expect(alarmPayload('cook-1', alarm, text)).toEqual({

@@ -50,18 +50,26 @@ export function alarmsAfterReadings(
     {
       target: hasTarget ? currentSmokerTarget(smoker) : undefined,
       range: smoker.smokerRange,
-      ready: smoker.smokerReady.state === 'ready',
+      readyAt: smoker.smokerReady.state === 'ready' ? smoker.smokerReady.readyAt : undefined,
     },
     readings
   );
 }
 
-/** The fields to write when the Smoker Target changes (set, changed or cleared) at `at`. */
+/**
+ * The fields to write when the Smoker Target changes (set, changed or
+ * cleared) from the cook's current one to `to` at `at`. Setting the current
+ * one again clears nothing.
+ */
 export function alarmsOnSmokerTargetChange(
   cook: StoredCookDocument,
+  to: number | undefined,
   at: string
 ): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
-  return alarmFields(clearAlarmsOnSmokerTargetChange(alarmStateOf(cook), at));
+  // As ./cook-smoker.ts `hasSmokerTarget` (not imported: it imports this file).
+  const grill = cook.targetTemps?.grill;
+  const from = typeof grill === 'number' ? grill : undefined;
+  return alarmFields(clearAlarmsOnSmokerTargetChange(alarmStateOf(cook), { from, to }, at));
 }
 
 /** The fields to write when the cook stops at `at`: no Alarm is left open. */
