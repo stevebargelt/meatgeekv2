@@ -35,6 +35,7 @@ import { join } from 'path';
 import type { SignalROutputMessage } from '../signalr/envelope';
 import type { HeaderReader, PrincipalResult } from '../../shared/auth/principal';
 import type { DeviceOwnership } from '../../shared/cosmos/devices-repository';
+import type { EndStoppedCookActivityDeps } from './stop-cook';
 
 type CookMessage = SignalROutputMessage<Cook>;
 
@@ -56,7 +57,8 @@ const VALID_ENV = {
 for (const [key, value] of Object.entries(VALID_ENV)) {
   process.env[key] = value;
 }
-const { stopCookHandler } = require('./stop-cook') as typeof import('./stop-cook');
+const { stopCookHandler, endStoppedCookActivity } =
+  require('./stop-cook') as typeof import('./stop-cook');
 const { signalROutput } = require('../signalr/envelope') as typeof import('../signalr/envelope');
 const { principalFromRequest } =
   require('../../shared/auth/principal') as typeof import('../../shared/auth/principal');
@@ -399,11 +401,16 @@ describe('stopCookHandler', () => {
 
     it('a failure to end it never fails the stop nor drops cook_stopped', async () => {
       const { ctx, messages } = mockContext();
+      const warnings: string[] = [];
+      (ctx as unknown as { warn: (m: string) => void }).warn = message =>
+        void warnings.push(message);
+      const repo = stoppedBy(true);
+      const twin = fakeTwinSync();
 
       const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
         resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-        getRepository: () => stoppedBy(true),
-        syncDeviceTwin: noTwinSync,
+        getRepository: () => repo,
+        syncDeviceTwin: twin.sync,
         getDeviceOwnership: owned,
         endActivity: async () => {
           throw new Error('apns_unreachable');
@@ -411,7 +418,12 @@ describe('stopCookHandler', () => {
       });
 
       expect(res.status).toBe(200);
+      expect((res.jsonBody as Cook).status).toBe('completed');
+      expect(repo.calls).toHaveLength(1);
       expect(messages()).toHaveLength(1);
+      expect(warnings).toHaveLength(1);
+      // The stop goes on past the failed end: the twin is still synced.
+      expect(twin.calls).toHaveLength(1);
     });
   });
 
@@ -486,6 +498,191 @@ describe('stopCookHandler', () => {
     expect(serialized).not.toContain('documents.azure.com');
     expect(serialized).not.toContain('mgv2-secret-account');
     expect(serialized).not.toContain('403');
+  });
+
+  describe('#521: the error bodies', () => {
+    const NOT_FOUND = { error: 'NOT_FOUND', message: 'Cook not found', requestId: INVOCATION_ID };
+
+    it.each(['', '   '])('a blank cook id (%j) is 400 VALIDATION_ERROR with no read', async cookId => {
+      const repo = fakeRepository(() => {
+        throw new Error('stopCook must not be called');
+      });
+
+      const res = await stopCookHandler(
+        mockRequest(cookId, { 'X-Request-ID': 'corr-1' }),
+        mockContext().ctx,
+        {
+          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+          getRepository: () => repo,
+          syncDeviceTwin: noTwinSync,
+          getDeviceOwnership: owned,
+        }
+      );
+
+      expect(res).toEqual({
+        status: 400,
+        headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'corr-1' },
+        jsonBody: {
+          error: 'VALIDATION_ERROR',
+          message: 'Missing required path parameter: cookId',
+          requestId: INVOCATION_ID,
+        },
+      });
+      expect(repo.getCalls).toHaveLength(0);
+    });
+
+    it('a cook absent from the caller partition is 404 NOT_FOUND', async () => {
+      const res = await stopCookHandler(mockRequest('cook-missing'), mockContext().ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () =>
+          fakeRepository(() => {
+            throw new Error('stopCook must not be called');
+          }, null),
+        syncDeviceTwin: noTwinSync,
+        getDeviceOwnership: owned,
+      });
+
+      expect(res.status).toBe(404);
+      expect(res.jsonBody).toEqual(NOT_FOUND);
+      expect(res.headers).toMatchObject({
+        'Content-Type': 'application/json',
+        'X-Request-ID': INVOCATION_ID,
+      });
+    });
+
+    it('a cook gone between the read and the stop is 404 NOT_FOUND with no emit and no twin sync', async () => {
+      const { ctx, messages } = mockContext();
+      const twin = fakeTwinSync();
+
+      const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () =>
+          fakeRepository(() => ({ cook: undefined, requestCharge: 1, transitioned: false })),
+        syncDeviceTwin: twin.sync,
+        getDeviceOwnership: owned,
+      });
+
+      expect(res.status).toBe(404);
+      expect(res.jsonBody).toEqual(NOT_FOUND);
+      expect(messages()).toBeUndefined();
+      expect(twin.calls).toEqual([]);
+    });
+
+    it('a store failure is 500 INTERNAL_SERVER_ERROR', async () => {
+      const res = await stopCookHandler(
+        mockRequest('cook-abc', { 'X-Request-ID': 'corr-2' }),
+        mockContext().ctx,
+        {
+          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+          getRepository: () =>
+            fakeRepository(() => {
+              throw new Error('service unavailable');
+            }),
+          syncDeviceTwin: noTwinSync,
+          getDeviceOwnership: owned,
+        }
+      );
+
+      expect(res.status).toBe(500);
+      expect(res.jsonBody).toEqual({
+        error: 'INTERNAL_SERVER_ERROR',
+        message: 'Failed to stop cook',
+        requestId: INVOCATION_ID,
+      });
+      expect(res.headers).toMatchObject({
+        'Content-Type': 'application/json',
+        'X-Request-ID': 'corr-2',
+      });
+    });
+  });
+
+  describe('#521: the lock-screen end is in the owned Device\'s unit', () => {
+    function endDeps(ownership: () => Promise<DeviceOwnership>, cook: Cook | undefined = storedCook()) {
+      const ends: Array<{ cookId: string; unit: string }> = [];
+      const ownershipCalls: Array<[string, string]> = [];
+      const deps: EndStoppedCookActivityDeps = {
+        getStoredCook: async (userId, cookId) =>
+          cook && cook.userId === userId && cook.id === cookId ? cook : undefined,
+        getDeviceOwnership: async (userId, deviceId) => {
+          ownershipCalls.push([userId, deviceId]);
+          return ownership();
+        },
+        end: async (endedCook, unit) => {
+          ends.push({ cookId: endedCook.id, unit });
+        },
+      };
+      return { deps, ends, ownershipCalls };
+    }
+
+    const ownedIn = (configuration?: { temperatureUnit: 'celsius' | 'fahrenheit' }) => async () =>
+      ({
+        status: 'owned',
+        device: { id: 'meatgeek3', userId: AUTH_USER_ID, name: 'meatgeek3', configuration },
+        requestCharge: 1,
+      }) as unknown as DeviceOwnership;
+
+    const end = (deps: EndStoppedCookActivityDeps, cookId = 'cook-abc') =>
+      endStoppedCookActivity(AUTH_USER_ID, cookId, () => undefined, undefined, deps);
+
+    it('uses the owned Device\'s unit, read for the stored cook\'s Device', async () => {
+      const { deps, ends, ownershipCalls } = endDeps(ownedIn({ temperatureUnit: 'celsius' }));
+
+      await end(deps);
+
+      expect(ownershipCalls).toEqual([[AUTH_USER_ID, 'meatgeek3']]);
+      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'celsius' }]);
+    });
+
+    it('uses °F when the owned Device has no unit set', async () => {
+      const { deps, ends } = endDeps(ownedIn(undefined));
+
+      await end(deps);
+
+      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'fahrenheit' }]);
+    });
+
+    it.each(['foreign', 'unknown'] as const)('uses °F when the Device is %s', async status => {
+      const { deps, ends } = endDeps(async () => ({ status, requestCharge: 1 }));
+
+      await end(deps);
+
+      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'fahrenheit' }]);
+    });
+
+    it('still ends it, in °F, when the ownership lookup throws', async () => {
+      const { deps, ends } = endDeps(async () => {
+        throw new Error('devices container unreachable');
+      });
+
+      await end(deps);
+
+      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'fahrenheit' }]);
+    });
+
+    it('ends nothing when the stored cook is not found', async () => {
+      const { deps, ends, ownershipCalls } = endDeps(ownedIn({ temperatureUnit: 'celsius' }));
+
+      await end(deps, 'cook-other');
+
+      expect(ownershipCalls).toEqual([]);
+      expect(ends).toEqual([]);
+    });
+
+    it('passes the warn and log sinks to the end', async () => {
+      const { deps } = endDeps(ownedIn({ temperatureUnit: 'celsius' }));
+      const seen: Array<[unknown, unknown]> = [];
+      const warn = () => undefined;
+      const log = () => undefined;
+
+      await endStoppedCookActivity(AUTH_USER_ID, 'cook-abc', warn, log, {
+        ...deps,
+        end: async (_cook, _unit, w, l) => {
+          seen.push([w, l]);
+        },
+      });
+
+      expect(seen).toEqual([[warn, log]]);
+    });
   });
 
   it('derives the partition userId from a real X-MS-CLIENT-PRINCIPAL header (auth path end-to-end)', async () => {
