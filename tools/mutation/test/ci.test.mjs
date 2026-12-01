@@ -23,21 +23,24 @@ const CI = path.join(HERE, '..', 'ci.mjs');
 const DIFFS = path.join(HERE, 'fixtures', 'diffs');
 const REPORTS = path.join(HERE, 'fixtures', 'reports');
 
-// A fake command: logs its arguments (one JSON line per call) and, for npx,
-// copies FAKE_REPORT to the project's report path; for gh, prints
-// FAKE_COMMENTS for the list call.
+// A fake command, configured by fake.json next to it (not the environment, so
+// test-repeat's env scan sees no unlisted variable): logs its arguments (one
+// JSON line per call to LOG) and exits EXIT when set; for npx, copies REPORT
+// to the project's report path; for gh, prints COMMENTS for the list call.
 const FAKE = `#!/usr/bin/env node
 const fs = require('fs');
+const path = require('path');
+const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'fake.json'), 'utf8'));
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(args) + '\\n');
-if (process.env.FAKE_EXIT) process.exit(Number(process.env.FAKE_EXIT));
-if (args[0] === 'nx' && process.env.FAKE_REPORT) {
+fs.appendFileSync(cfg.LOG, JSON.stringify(args) + '\\n');
+if (cfg.EXIT) process.exit(Number(cfg.EXIT));
+if (args[0] === 'nx' && cfg.REPORT) {
   const project = args[2].split(':')[0];
   const out = 'reports/stryker/' + project + '/mutation.json';
-  fs.mkdirSync(require('path').dirname(out), { recursive: true });
-  fs.copyFileSync(process.env.FAKE_REPORT, out);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.copyFileSync(cfg.REPORT, out);
 }
-if (args[0] === 'api' && !args.includes('-X')) process.stdout.write(process.env.FAKE_COMMENTS || '[]');
+if (args[0] === 'api' && !args.includes('-X')) process.stdout.write(cfg.COMMENTS || '[]');
 `;
 
 function withRepo(fn) {
@@ -57,17 +60,16 @@ function withRepo(fn) {
       );
     }
     const log = path.join(dir, 'calls.log');
-    const run = (args, env = {}) =>
-      spawnSync(process.execPath, [CI, ...args], {
+    const run = (args, fake = {}) => {
+      const cfg = { LOG: log };
+      for (const [k, v] of Object.entries(fake)) cfg[k.replace(/^FAKE_/, '')] = v;
+      writeFileSync(path.join(bin, 'fake.json'), JSON.stringify(cfg));
+      return spawnSync(process.execPath, [CI, ...args], {
         cwd: dir,
         encoding: 'utf8',
-        env: {
-          ...process.env,
-          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-          FAKE_LOG: log,
-          ...env,
-        },
+        env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
       });
+    };
     const calls = () =>
       existsSync(log)
         ? readFileSync(log, 'utf8')
