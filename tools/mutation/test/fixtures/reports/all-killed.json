@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "2",
+  "thresholds": {
+    "high": 80,
+    "low": 60
+  },
+  "projectRoot": "/work/apps/api",
+  "files": {
+    "src/lib/validation.ts": {
+      "language": "typescript",
+      "source": "// validation.ts (fixture)\nexport const MIN = 0;\n\nexport function clamp(t: number) {\n  return t < MIN ? MIN : t;\n}\n\n\n\n\nexport function validateTemperature(t: number) {\n  return t > 0;\n}\n\n\n\n\n\n\n  if (!name) return false;\n  if (name.length > 100) return false;\n  return true;\n}",
+      "mutants": [
+        {
+          "id": "1",
+          "status": "Killed",
+          "mutatorName": "EqualityOperator",
+          "location": {
+            "start": {
+              "line": 12,
+              "column": 10
+            },
+            "end": {
+              "line": 12,
+              "column": 15
+            }
+          },
+          "replacement": "t >= 0"
+        },
+        {
+          "id": "2",
+          "status": "Timeout",
+          "mutatorName": "BooleanLiteral",
+          "location": {
+            "start": {
+              "line": 22,
+              "column": 10
+            },
+            "end": {
+              "line": 22,
+              "column": 14
+            }
+          },
+          "replacement": "false"
+        },
+        {
+          "id": "3",
+          "status": "Survived",
+          "mutatorName": "ConditionalExpression",
+          "location": {
+            "start": {
+              "line": 5,
+              "column": 10
+            },
+            "end": {
+              "line": 5,
+              "column": 27
+            }
+          },
+          "replacement": "true ? MIN : t"
+        }
+      ]
+    }
+  },
+  "performance": {
+    "setup": 500,
+    "initialRun": 1500,
+    "mutation": 40000
+  }
+}

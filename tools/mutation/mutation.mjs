@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+// #411 (part of #409) — the mutation-testing CLI. See README.md.
+//
+//   node tools/mutation/mutation.mjs plan [--diff FILE] [--project NAME]
+//   node tools/mutation/mutation.mjs report --plan FILE --report NAME=FILE ...
+//        [--cap N] [--runtime-ms MS] [--summary FILE] [--findings FILE]
+//
+// Exit codes: 0 done (findings are not a failure), 2 a usage or input error.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { DEFAULT_CAP, planFromDiff, renderComment, reportFromStryker } from './lib.mjs';
+
+const USAGE = `usage:
+  mutation.mjs plan [--diff FILE] [--project NAME]
+      Reads a unified diff (git diff -U0 origin/main...HEAD) from FILE or stdin and
+      prints the plan as JSON. With --project, prints only that project's
+      --mutate value (comma-separated, empty when it has nothing to mutate).
+  mutation.mjs report --plan FILE [--report PROJECT=FILE ...] [--cap N]
+                      [--runtime-ms MS] [--summary FILE] [--findings FILE]
+      Prints the pull-request comment (Markdown) for the StrykerJS JSON report of
+      each planned project. --summary and --findings write JSON. --runtime-ms is
+      the run's measured time: StrykerJS 10's JSON report carries none.`;
+
+function fail(message) {
+  console.error(`mutation: ${message}`);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+function parseArgs(argv) {
+  const opts = { report: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) fail(`unexpected argument ${arg}`);
+    const name = arg.slice(2);
+    if (name === 'help') {
+      console.log(USAGE);
+      process.exit(0);
+    }
+    const value = argv[++i];
+    if (value === undefined) fail(`${arg} needs a value`);
+    if (name === 'report') opts.report.push(value);
+    else opts[name] = value;
+  }
+  return opts;
+}
+
+function readJson(file, what) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    fail(`cannot read ${what} ${file}: ${err.message}`);
+  }
+}
+
+const [command, ...rest] = process.argv.slice(2);
+const opts = parseArgs(rest);
+
+if (command === 'plan') {
+  const known = new Set(['diff', 'project', 'report']);
+  for (const k of Object.keys(opts)) if (!known.has(k)) fail(`unknown option --${k}`);
+  if (opts.report.length) fail('--report belongs to the report command');
+  let diff;
+  try {
+    diff = readFileSync(opts.diff ?? 0, 'utf8');
+  } catch (err) {
+    fail(`cannot read diff ${opts.diff ?? 'from stdin'}: ${err.message}`);
+  }
+  const plan = planFromDiff(diff);
+  if (opts.project !== undefined) {
+    const p = plan.projects.find(x => x.project === opts.project);
+    console.log(p ? p.mutate.join(',') : '');
+  } else {
+    console.log(JSON.stringify(plan, null, 2));
+  }
+} else if (command === 'report') {
+  const known = new Set(['plan', 'report', 'cap', 'runtime-ms', 'summary', 'findings']);
+  for (const k of Object.keys(opts)) if (!known.has(k)) fail(`unknown option --${k}`);
+  if (!opts.plan) fail('report needs --plan FILE');
+  const plan = readJson(opts.plan, 'plan');
+  if (!Array.isArray(plan?.projects)) fail(`${opts.plan} is not a plan (no "projects" list)`);
+  const cap = opts.cap === undefined ? DEFAULT_CAP : Number(opts.cap);
+  if (!Number.isInteger(cap) || cap < 0) fail(`--cap must be a whole number, got ${opts.cap}`);
+  const runtimeArg = opts['runtime-ms'];
+  const runtimeMs = runtimeArg === undefined ? undefined : Number(runtimeArg);
+  if (runtimeMs !== undefined && !(Number.isInteger(runtimeMs) && runtimeMs >= 0)) {
+    fail(`--runtime-ms must be a whole number of milliseconds, got ${runtimeArg}`);
+  }
+  const reports = {};
+  for (const spec of opts.report) {
+    const eq = spec.indexOf('=');
+    if (eq < 1) fail(`--report wants PROJECT=FILE, got ${spec}`);
+    reports[spec.slice(0, eq)] = readJson(spec.slice(eq + 1), 'report');
+  }
+  let result = null;
+  if (plan.projects.length > 0) {
+    try {
+      result = reportFromStryker(plan, reports);
+    } catch (err) {
+      fail(err.message);
+    }
+    // The measured time wins over the report's (StrykerJS 10 writes none).
+    if (runtimeMs !== undefined) result.summary.runtimeMs = runtimeMs;
+  }
+  if (opts.summary) {
+    const summary = result
+      ? { nothingToMutate: false, ...result.summary, findings: result.findings.length }
+      : {
+          nothingToMutate: true,
+          ...{ mutants: 0, killed: 0, timeout: 0, survived: 0, uncovered: 0, invalid: 0 },
+          ...{ score: null, runtimeMs: null, missing: [], findings: 0 },
+        };
+    writeFileSync(opts.summary, JSON.stringify(summary, null, 2) + '\n');
+  }
+  if (opts.findings) {
+    writeFileSync(opts.findings, JSON.stringify(result?.findings ?? [], null, 2) + '\n');
+  }
+  process.stdout.write(renderComment(plan, result, { cap }));
+} else {
+  fail(command ? `unknown command ${command}` : 'no command');
+}
