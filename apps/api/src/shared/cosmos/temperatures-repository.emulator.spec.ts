@@ -19,8 +19,12 @@
  * skips. See cooks-repository.emulator.spec.ts and docs/development/ci-cd.md for
  * the engine choice and certificate handling.
  *
- * The container's name and partition key are read from the Terraform module
- * (`azurerm_cosmosdb_sql_container.temperatures_shared`). The seeded documents
+ * The container's name, partition key and composite indexes are read from the
+ * Terraform module (`azurerm_cosmosdb_sql_container.temperatures_shared`). The
+ * queries ORDER BY `c.deviceId` then the enqueued time (#505), which Cosmos
+ * refuses without a composite index to serve it, so the history and
+ * current-reading cases fail here if the Terraform index path does not match
+ * the query. The seeded documents
  * are IoT-Hub-shaped, modelled on
  * docs/infrastructure/evidence/mg73-observed-routed-document.json, with the
  * top-level `deviceId` the routing endpoint now stamps.
@@ -29,7 +33,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { CosmosClient, type Container } from '@azure/cosmos';
+import { CosmosClient, type CompositePath, type Container } from '@azure/cosmos';
 import type { TokenCredential } from '@azure/core-auth';
 
 import { CosmosAdapter } from './cosmos-adapter';
@@ -54,8 +58,12 @@ const EVIDENCE_DOCUMENT = path.join(
   'docs/infrastructure/evidence/mg73-observed-routed-document.json'
 );
 
-/** The temperatures container's name and partition key, from Terraform. */
-function terraformTemperaturesContainer(): { name: string; partitionKeyPath: string } {
+/** The temperatures container's name, partition key and composite indexes, from Terraform. */
+function terraformTemperaturesContainer(): {
+  name: string;
+  partitionKeyPath: string;
+  compositeIndexes: CompositePath[][];
+} {
   const source = fs.readFileSync(COSMOS_MODULE_MAIN_TF, 'utf8');
   const start = source.indexOf('resource "azurerm_cosmosdb_sql_container" "temperatures_shared"');
   if (start === -1) {
@@ -67,7 +75,21 @@ function terraformTemperaturesContainer(): { name: string; partitionKeyPath: str
   if (!name || !partitionKeyPath) {
     throw new Error('temperatures_shared is missing name or a single partition_key_paths');
   }
-  return { name, partitionKeyPath };
+  // A path is an HCL string, so `\"` inside it is a literal quote.
+  const compositeIndexes = block
+    .split(/composite_index\s*\{/)
+    .slice(1)
+    .map(chunk =>
+      [
+        ...chunk.matchAll(
+          /path\s*=\s*"((?:[^"\\]|\\.)*)"\s*order\s*=\s*"(ascending|descending)"/g
+        ),
+      ].map(match => ({
+        path: match[1].replace(/\\(.)/g, '$1'),
+        order: match[2] as CompositePath['order'],
+      }))
+    );
+  return { name, partitionKeyPath, compositeIndexes };
 }
 
 const unusedCredential: TokenCredential = {
@@ -165,6 +187,11 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
     await createEmulatorContainer(database, {
       id: tfContainer.name,
       partitionKey: { paths: [tfContainer.partitionKeyPath] },
+      indexingPolicy: {
+        indexingMode: 'consistent',
+        includedPaths: [{ path: '/*' }],
+        compositeIndexes: tfContainer.compositeIndexes,
+      },
     });
 
     // Reach the container through the production seam, as the Function host does.
@@ -199,6 +226,16 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
     expect(tfContainer.partitionKeyPath).toBe('/deviceId');
     const { resource } = await container.read();
     expect(resource?.partitionKey?.paths).toEqual(['/deviceId']);
+  });
+
+  it('#505: creates the container with the Terraform (/deviceId, enqueued time) composite index', async () => {
+    const enqueued: CompositePath[] = [
+      { path: '/deviceId', order: 'ascending' },
+      { path: '/SystemProperties/"iothub-enqueuedtime"', order: 'ascending' },
+    ];
+    expect(tfContainer.compositeIndexes).toContainEqual(enqueued);
+    const { resource } = await container.read();
+    expect(resource?.indexingPolicy?.compositeIndexes).toContainEqual(enqueued);
   });
 
   it('returns the newest valid reading, by hub identity, skipping documents that do not map', async () => {

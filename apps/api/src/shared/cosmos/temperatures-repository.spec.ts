@@ -199,7 +199,7 @@ describe('TemperaturesRepository.getLatestReading', () => {
     expect(query.query).toBe(LATEST_READING_QUERY);
     expect(query.query).toBe(
       'SELECT TOP 10 * FROM c WHERE c.deviceId = @deviceId ' +
-        'ORDER BY c.SystemProperties["iothub-enqueuedtime"] DESC'
+        'ORDER BY c.deviceId DESC, c.SystemProperties["iothub-enqueuedtime"] DESC'
     );
     expect(query.parameters).toEqual([{ name: '@deviceId', value: DEVICE }]);
     expect(query.options['partitionKey']).toBe(DEVICE);
@@ -278,7 +278,7 @@ describe('TemperaturesRepository.getLatestReading', () => {
     expect(LATEST_READING_NOT_BEFORE_QUERY).toBe(
       'SELECT TOP 10 * FROM c WHERE c.deviceId = @deviceId ' +
         'AND c.SystemProperties["iothub-enqueuedtime"] >= @notBefore ' +
-        'ORDER BY c.SystemProperties["iothub-enqueuedtime"] DESC'
+        'ORDER BY c.deviceId DESC, c.SystemProperties["iothub-enqueuedtime"] DESC'
     );
     expect(fake.queries[0].parameters).toEqual([
       { name: '@deviceId', value: DEVICE },
@@ -349,8 +349,11 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
       'AND c.SystemProperties["iothub-enqueuedtime"] < @endTime';
     // HAR-75: no OFFSET and no LIMIT in the text; the page size and position
     // are the SDK's maxItemCount and continuation token.
+    // #505: the ORDER BY leads with the partition key so the
+    // (/deviceId, enqueued time) composite index serves it; see historyPageQuery.
     expect(query.query).toBe(
-      `SELECT * FROM c WHERE ${where} ` + 'ORDER BY c.SystemProperties["iothub-enqueuedtime"] ASC'
+      `SELECT * FROM c WHERE ${where} ` +
+        'ORDER BY c.deviceId ASC, c.SystemProperties["iothub-enqueuedtime"] ASC'
     );
     expect(query.query).not.toMatch(/OFFSET|LIMIT|COUNT/);
     expect(query.parameters).toEqual([

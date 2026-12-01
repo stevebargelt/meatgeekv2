@@ -5419,6 +5419,13 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
       `METRIC history-readings ${VOLUME.target}`,
     ]);
     expect(metric(result, 'history-pages')).toEqual([`METRIC history-pages ${pages.length}`]);
+    // #505: how many readings each end of the measuring walk held.
+    expect(metric(result, 'history-readings-first-page')).toEqual([
+      `METRIC history-readings-first-page ${VOLUME.pageLimit}`,
+    ]);
+    expect(metric(result, 'history-readings-last-page')).toEqual([
+      `METRIC history-readings-last-page ${VOLUME.target - (pages.length - 1) * VOLUME.pageLimit}`,
+    ]);
     // The stub charges 7.71 RU for every history page.
     for (const name of ['history-ru-first-page', 'history-ru-last-page']) {
       expect(metric(result, name)).toEqual([`METRIC ${name} 7.71`]);
