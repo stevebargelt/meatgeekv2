@@ -1,7 +1,8 @@
-"""The back-wall test piece (#535): the base's back wall, up to the split, on a floor strip with H3 and H4.
+"""The base's back wall (#535): where it sits, and the features cut into it.
 
-Built in its assembled position in the HAT board frame (see `case.board`), so the tests can hold it
-against the board file directly. `case.build` lays it on the print bed.
+The jack half-holes, the USB-C opening and the inside pockets for the covered ports, placed in the
+HAT board frame (see `case.board`). `case.base` builds the base from them, and the back-wall test
+piece is a section of that base.
 """
 
 from __future__ import annotations
@@ -12,9 +13,9 @@ import cadquery as cq
 
 from case import design as d
 from case import parts as p
-from case.board import HatBoard, read_board
+from case.board import HatBoard
 
-FLOOR_STRIP_BEYOND_HOLES = 7.5  # the strip runs this far in past H3 and H4, toward the HAT's middle
+FLOOR_STRIP_BEYOND_HOLES = 7.5  # the back-wall test piece runs this far in past H3 and H4, toward the HAT's middle
 
 
 @dataclass(frozen=True)
@@ -114,15 +115,8 @@ def with_bosses(piece: cq.Workplane, board: HatBoard, w: BackWall, refs) -> cq.W
     return piece
 
 
-def back_wall_test_piece(board: HatBoard | None = None) -> cq.Workplane:
-    board = board or read_board()
-    w = layout(board)
-
-    wall = box(w.x0, w.inner_y, w.floor_bottom_z, w.x1, w.outer_y, w.split_z)
-    floor = box(w.x0, w.strip_y0, w.floor_bottom_z, w.x1, w.outer_y, w.floor_top_z)
-    piece = wall.union(floor)
-    piece = with_bosses(piece, board, w, ("H3", "H4"))
-
+def cut_back_wall(piece: cq.Workplane, board: HatBoard, w: BackWall) -> cq.Workplane:
+    """The piece with the back wall's openings and pockets cut into it."""
     # Jack holes: the lower halves of circles on each nose's axis. The wall stops at the axis, so the
     # cylinder's upper half cuts nothing; the lid carries the other half.
     for jack in board.jacks.values():

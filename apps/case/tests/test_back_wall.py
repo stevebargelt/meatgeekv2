@@ -18,7 +18,8 @@ import cadquery as cq  # noqa: E402
 
 from case import design as d  # noqa: E402
 from case import parts as p  # noqa: E402
-from case.backwall import back_wall_test_piece, covered_ports, layout  # noqa: E402
+from case.backwall import covered_ports, layout  # noqa: E402
+from case.base import back_wall_test_piece  # noqa: E402
 from case.board import read_board  # noqa: E402
 from case.build import PARTS, TURN_ABOUT_Y, export, on_the_bed  # noqa: E402
 from case.stl import open_edges, triangles  # noqa: E402

@@ -40,7 +40,9 @@ class BoardFrameTest(unittest.TestCase):
 
     def test_button_led_and_display_headers(self):
         parts = self.board.parts
-        self.assertEqual(sorted(parts), ["D6", "J8", "J9", "SW1"])
+        # The jacks' and the GPIO header's footprints too: the stack model (case.stack) boxes their bodies.
+        self.assertEqual(sorted(parts), ["D6", "J1", "J2", "J3", "J4", "J5", "J6", "J8", "J9", "SW1"])
+        self.assertEqual(parts["J1"].value, "Pi4_GPIO_2x20")
         sw1 = parts["SW1"].fab
         self.assertAlmostEqual(sw1[0], p.BUTTON_TIP_INSIDE_LEFT_EDGE, delta=TOL, msg="plunger tip")
         self.assertAlmostEqual((sw1[1] + sw1[3]) / 2, 20.0, delta=TOL, msg="plunger axis y")
