@@ -9,7 +9,7 @@ the through-hole parts are left to the builder.
 
 JLCPCB places each part with its own (EasyEDA) footprint, whose zero orientation is not always
 KiCad's. ROTATION_CORRECTION adds, per KiCad footprint, the angle that turns JLCPCB's footprint onto
-KiCad's, so pin 1 lands where the board puts it. tests/test_cpl.py derives each angle from both
+KiCad's, so pin 1 lands where the board puts it. tests/test_cpl.py checks each angle against both
 footprints' pads.
 """
 

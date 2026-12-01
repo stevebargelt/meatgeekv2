@@ -141,8 +141,9 @@ the CPL. The through-hole parts, J1 on the underside, J2–J9, JP1 and SW1, are 
 JLCPCB: upload the zip, choose 2 layers and 1.6 mm, turn on assembly, and give it the BOM and the CPL.
 `hat/cpl.py` corrects the rotation where JLCPCB's footprint's zero angle differs from KiCad's (U1's
 SOIC-16 by −90°, Q1 and Q2's SOT-23 by 180°); `tests/test_cpl.py` checks every assembled part's pads
-against JLCPCB's footprint. Still look at each part in JLCPCB's preview before paying. `ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the files even with unrouted connections, for a
-look before routing; any other rule error still stops it.
+against JLCPCB's footprint. Still look at each part in JLCPCB's preview before paying.
+`ALLOW_UNROUTED=1 apps/hat/fab.sh` writes the files even with unrouted connections, for a look before
+routing; any other rule error still stops it.
 
 ## Installing the tools
 
@@ -234,7 +235,7 @@ D6 (C2286). Extended parts, and why:
 | D1–D5 | onsemi ESD5Z3.3T1G, SOD-523 | C61148 | JLCPCB's Basic library has no 3.3V ESD or TVS diode (searched for TVS, ESD, PESD and SMF on 2026-11-30). This is a common 3.3V unidirectional one with large stock |
 | Q1, Q2 | BSS138, SOT-23 | C78284 | The spec names the BSS138, and no BSS138 is Basic. The Basic 2N7002 has a gate threshold up to 2.5V, too close to the 3.3V gate drive |
 | J1 | BOOMELE 2.54-2*20P female socket, through-hole | C5124634 | Headers are never Basic. Its 8.5mm height suits a stacking spacer; the layout task confirms the 11mm standoff fit |
-| J7, J8, J9, JP1 | HX PZ2.54 1x5, 1x4, 1x8, 1x3 pin headers, through-hole | C32713271, C32713270, C32713274, C32713269 | Headers are never Basic. One family with large stock; the builder may solder them instead |
+| J7, J8, J9, JP1 | HX PZ2.54 1x5, 1x4, 1x8, 1x3 pin headers, through-hole | C32713271, C32713270, C32713274, C32713269 | Headers are never Basic. One family with large stock. JLCPCB does not place them (the CPL is surface-mount only), so they are under [Hand-soldered parts](#hand-soldered-parts) |
 | U2 (DNP) | Microchip AT24C32D-SSHM-T, SOIC-8 | C60583 | Not populated. The 24C32 the spec names; no EEPROM is Basic |
 
 ### Hand-soldered parts

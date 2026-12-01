@@ -49,11 +49,13 @@ def _turn(x, y, deg):
 
 
 def assembled_parts():
-    """(ref, package, LCSC, KiCad rotation, {pad: local centre}) of each part the CPL places."""
+    """(ref, package, LCSC, KiCad rotation, {pad: local centre}) of each part the CPL places: what
+    fab.sh's `pcb export pos --side front --smd-only --exclude-dnp` keeps."""
     parts = []
     for fp in children(parse(BOARD.read_text()), "footprint"):
         attr = child(fp, "attr") or []
-        if "smd" not in attr or "exclude_from_pos_files" in attr or "dnp" in attr:
+        if (child(fp, "layer")[1] != "F.Cu" or "smd" not in attr or "exclude_from_pos_files" in attr
+                or "dnp" in attr):
             continue
         props = {p[1]: p[2] for p in children(fp, "property")}
         at = child(fp, "at")
