@@ -299,6 +299,27 @@ describe('Http2ApnsTransport', () => {
     });
   });
 
+  // #510: Node ends a DELETE stream with its headers, so writing a body
+  // after them failed every channel delete as `apns_unreachable`.
+  it('sends a DELETE with no body and returns Apple\'s answer', async () => {
+    const response = await new Http2ApnsTransport().send({
+      authority,
+      deviceToken: '',
+      path: '/1/apps/com.meatgeek.ios/channels',
+      method: 'DELETE',
+      headers: { authorization: 'bearer t', 'apns-channel-id': 'channel-1' },
+      body: '',
+    });
+
+    expect(response.status).toBe(400);
+    expect(seen[seen.length - 1]).toMatchObject({
+      ':method': 'DELETE',
+      ':path': '/1/apps/com.meatgeek.ios/channels',
+      'apns-channel-id': 'channel-1',
+      body: '',
+    });
+  });
+
   it('fails with a bare error when nothing answers', async () => {
     await expect(
       new Http2ApnsTransport().send({

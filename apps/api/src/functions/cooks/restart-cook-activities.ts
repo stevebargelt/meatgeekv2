@@ -64,7 +64,9 @@ export interface RestartSweep {
 export async function restartDueCookActivities(
   deps: RestartCookActivitiesDeps = defaultRestartCookActivitiesDeps,
   /** #329: where a failed channel call is warned. */
-  warn?: (message: string) => void
+  warn?: (message: string) => void,
+  /** #510: where every channel call is logged at info. */
+  log?: (message: string) => void
 ): Promise<RestartSweep> {
   const sweep: RestartSweep = { due: 0, restarted: 0, started: 0, accepted: 0 };
   const afterMs = deps.restartAfterMs();
@@ -87,6 +89,7 @@ export async function restartDueCookActivities(
         getApns: deps.getApns,
         now: deps.now,
         warn,
+        log,
         record: async write => {
           const result = await repository.updateActiveCook(userId, id, current =>
             current.liveActivityChannelId === replaced ? write : undefined
@@ -112,8 +115,10 @@ export async function restartCookActivitiesHandler(
   context: InvocationContext
 ): Promise<void> {
   try {
-    const sweep = await restartDueCookActivities(defaultRestartCookActivitiesDeps, message =>
-      context.warn(message)
+    const sweep = await restartDueCookActivities(
+      defaultRestartCookActivitiesDeps,
+      message => context.warn(message),
+      message => context.log(message)
     );
     if (sweep.due > 0) {
       context.log(

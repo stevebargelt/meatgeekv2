@@ -57,11 +57,17 @@ export class Http2ApnsTransport implements ApnsTransport {
       session.on('error', fail);
       session.setTimeout(REQUEST_TIMEOUT_MS, fail);
 
-      const stream = session.request({
-        ':method': request.method ?? 'POST',
-        ':path': request.path ?? `/3/device/${request.deviceToken}`,
-        ...request.headers,
-      });
+      // #510: an empty body ends the request with its headers. Node does
+      // that for a DELETE whatever it is told, so writing after them fails.
+      const hasBody = request.body !== '';
+      const stream = session.request(
+        {
+          ':method': request.method ?? 'POST',
+          ':path': request.path ?? `/3/device/${request.deviceToken}`,
+          ...request.headers,
+        },
+        { endStream: !hasBody }
+      );
       let status = 0;
       let apnsId: string | undefined;
       let channelId: string | undefined;
@@ -89,7 +95,9 @@ export class Http2ApnsTransport implements ApnsTransport {
           body: Buffer.concat(chunks).toString('utf8'),
         });
       });
-      stream.end(request.body);
+      if (hasBody) {
+        stream.end(request.body);
+      }
     });
   }
 }

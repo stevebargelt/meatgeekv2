@@ -383,7 +383,12 @@ describe('target alerts', () => {
     ]);
     const error = await recordTargetsReachedHandler(events, failing, h.deps).catch((e: Error) => e);
 
-    const logs = [...logsOf(context), ...logsOf(failing), String(error)].join('\n');
+    // The lock-screen activity's own lines name the cook (#329, #510), never
+    // a token or the owner; the alerts' lines name nothing.
+    const all = [...logsOf(context), ...logsOf(failing), String(error)];
+    const activity = all.filter(line => line.startsWith('activity '));
+    expect(activity.join('\n')).not.toMatch(new RegExp([PHONE_1, PHONE_2, OWNER].join('|')));
+    const logs = all.filter(line => !line.startsWith('activity ')).join('\n');
     expect(logs).toContain('alertsAccepted=1');
     expect(logs).toContain('deadTokens=1');
     expect(logs).toContain('alertsUnanswered=1');
