@@ -113,6 +113,32 @@ describe('recordTargetsReachedHandler', () => {
     expect(smokerReadyOf(h)).toEqual({ state: 'ready', readyAt: at(7), temperature: 210 });
   });
 
+  it('raises Smoker out of Range after 2 minutes out, and the stop clears it (#296)', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    const alarmsOf = () => (h.container.peek(OWNER, COOK) as Record<string, unknown>)['alarms'];
+
+    await h.send({ n: 1, smokerTemp: 230 }, { n: 2, smokerTemp: 231 });
+    // Out from reading 3; reading 26 is 1:55 later, reading 27 is 2:00 later.
+    const out = Array.from({ length: 24 }, (_, i) => ({ n: 3 + i, smokerTemp: 300 }));
+    await h.send(...out);
+    expect(alarmsOf()).toBeUndefined();
+    await h.send({ n: 27, smokerTemp: 301 });
+    expect(alarmsOf()).toEqual([
+      {
+        id: `smokerOutOfRange:${at(27)}`,
+        kind: 'smokerOutOfRange',
+        raisedAt: at(27),
+        temperature: 301,
+      },
+    ]);
+
+    await h.repository.stopCook(OWNER, COOK, at(30));
+    expect(alarmsOf()).toEqual([
+      expect.objectContaining({ raisedAt: at(27), clearedAt: at(30) }),
+    ]);
+  });
+
   it('does not count a redelivered Reading twice for Smoker Ready (#368)', async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });
