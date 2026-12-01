@@ -4,17 +4,28 @@
 //
 //   planFromDiff(diffText)            unified diff (-U0) -> per covered project,
 //                                     the changed line ranges of non-test source
-//   reportFromStryker(plan, reports)  StrykerJS JSON report(s) + plan -> findings,
-//                                     a summary and the pull-request comment body
+//   reportFindings(plan, reports)     StrykerJS and Gremlins JSON report(s) + plan
+//                                     -> findings and a summary
+//   renderComment(plan, result)       -> the pull-request comment body
 
 /**
- * The Nx projects the mutation check covers, in rollout order (#409). One
- * list: add a project here when its Stryker config and `mutate` target exist.
- * `exclude` repeats the repo-relative files its stryker.config.json leaves out
- * by name (route wiring, entry points): a `--mutate` list replaces the
- * config's, so its `!` patterns no longer apply and the plan must skip them.
+ * The projects the mutation check covers, in rollout order (#409). One list.
  *
- * @typedef {{ name: string, root: string, exclude?: string[] }} CoveredProject
+ * `tool` is `stryker` (the default) or `gremlins`:
+ *
+ * - **stryker:** an Nx project with a `stryker.config.json` and a `mutate`
+ *   target. `exclude` repeats the repo-relative files its config leaves out by
+ *   name (route wiring, entry points): a `--mutate` list replaces the config's,
+ *   so its `!` patterns no longer apply and the plan must skip them.
+ * - **gremlins** (#417): a Go module, run with Gremlins 0.6 in its own diff
+ *   mode from the module root. `exclude` names the repo-relative files the
+ *   run leaves out (ci.mjs passes each as an `--exclude-files` pattern), on
+ *   top of GO_NOT_SOURCE. `tags` is its `--tags` value.
+ *
+ * @typedef {{
+ *   name: string, root: string, tool?: 'stryker' | 'gremlins',
+ *   exclude?: string[], tags?: string
+ * }} CoveredProject
  * @type {CoveredProject[]}
  */
 export const COVERED_PROJECTS = [
@@ -26,7 +37,22 @@ export const COVERED_PROJECTS = [
     root: 'apps/web',
     exclude: ['apps/web/src/main.tsx', 'apps/web/src/silent-renew/main.ts'],
   },
+  { name: 'data-pusher', root: 'apps/data-pusher', tool: 'gremlins' },
+  // test-main.go is the mock controller API (`make dev`), built only with the
+  // testserver tag: a fake, like the *test helper packages.
+  {
+    name: 'device-controller',
+    root: 'apps/device-controller',
+    tool: 'gremlins',
+    tags: 'testserver',
+    exclude: ['apps/device-controller/test-main.go'],
+  },
 ];
+
+/** The tool a covered project is mutated with. */
+export function toolOf(project) {
+  return project.tool ?? 'stryker';
+}
 
 /** The first line of every comment: a workflow finds its one comment by it. */
 export const COMMENT_MARKER = '<!-- meatgeek-mutation-report -->';
@@ -51,20 +77,39 @@ const NOT_SOURCE = [
 ];
 
 /**
+ * Paths inside a Go module that are never mutated, matched against the
+ * module-relative path (the path Gremlins walks; ci.mjs passes each one as an
+ * `--exclude-files` regexp, so the plan and the run skip the same files):
+ * tests, test-helper packages (Go's `httptest` convention: `clocktest/`,
+ * `iothubtest/`), `testdata/` and `vendor/`. Gremlins itself skips only
+ * `_test.go`.
+ */
+export const GO_NOT_SOURCE = ['_test\\.go$', '(^|/)[a-z0-9_]+test/', '(^|/)(testdata|vendor)/'];
+
+/**
  * The covered project a repo-relative path belongs to, if it is mutable
- * source there: under `<root>/src/`, a TypeScript file, and not a test,
- * helper, declaration or generated file.
+ * source there. StrykerJS projects: under `<root>/src/`, a TypeScript file,
+ * and not a test, helper, declaration or generated file. Gremlins projects:
+ * a `.go` file under `<root>/` that GO_NOT_SOURCE does not match.
  *
  * @param {string} file repo-relative path
  * @param {CoveredProject[]} [projects]
  * @returns {CoveredProject | null}
  */
 export function projectForSource(file, projects = COVERED_PROJECTS) {
-  const project = projects.find(p => file.startsWith(p.root + '/src/'));
+  const project = projects.find(p =>
+    file.startsWith(p.root + (toolOf(p) === 'gremlins' ? '/' : '/src/'))
+  );
   if (!project) return null;
+  if (project.exclude?.includes(file)) return null;
+  if (toolOf(project) === 'gremlins') {
+    const inModule = file.slice(project.root.length + 1);
+    if (!inModule.endsWith('.go')) return null;
+    if (GO_NOT_SOURCE.some(re => new RegExp(re).test(inModule))) return null;
+    return project;
+  }
   if (!SOURCE_EXT.test(file)) return null;
   if (NOT_SOURCE.some(re => re.test(file))) return null;
-  if (project.exclude?.includes(file)) return null;
   return project;
 }
 
@@ -154,6 +199,8 @@ export function mergeRanges(ranges) {
  * ranges, and the same ranges in StrykerJS's `--mutate path:start-end` form
  * with repo-relative paths: each project's `mutate` target runs StrykerJS
  * from the repository root (`npx stryker run apps/<name>/stryker.config.json`).
+ * A Gremlins project's `mutate` list is the same ranges, for reading only:
+ * Gremlins takes its lines from `git diff` itself (`--diff`).
  * Projects come in COVERED_PROJECTS order, files in path order.
  *
  * @param {string} diffText
@@ -243,64 +290,222 @@ function inRanges(line, ranges) {
 }
 
 /**
- * Findings and counts for the mutants on planned (changed) lines. A mutant is
- * on a changed line when the line it starts on is in a planned range of its
- * file. Uncovered findings come first, then survivors; each group by file,
- * line and column.
+ * Gremlins 0.6 mutant statuses (its `-o` JSON) and what each counts as, the
+ * same kinds as STATUS_KIND. LIVED is a survivor, NOT COVERED uncovered, NOT
+ * VIABLE a mutant that did not build. SKIPPED is a line outside `--diff`:
+ * never counted, and an error on a planned line (Gremlins' diff disagreed
+ * with the plan). RUNNABLE (a dry run) is not counted.
+ */
+const GREMLINS_STATUS_KIND = {
+  KILLED: 'killed',
+  'TIMED OUT': 'timeout',
+  LIVED: 'survived',
+  'NOT COVERED': 'uncovered',
+  'NOT VIABLE': 'invalid',
+  SKIPPED: 'skipped',
+};
+
+/**
+ * Each Gremlins mutant type's token replacements (Gremlins 0.6,
+ * internal/engine/mappings.go), as source text: what the mutant changes the
+ * token at its line and column to.
+ */
+const GREMLINS_MUTATIONS = {
+  ARITHMETIC_BASE: { '+': '-', '*': '/', '/': '*', '%': '*', '-': '+' },
+  CONDITIONALS_BOUNDARY: { '>=': '>', '>': '>=', '<=': '<', '<': '<=' },
+  CONDITIONALS_NEGATION: { '==': '!=', '>=': '<', '>': '<=', '<=': '>', '<': '>=', '!=': '==' },
+  INCREMENT_DECREMENT: { '--': '++', '++': '--' },
+  INVERT_ASSIGNMENTS: { '+=': '-=', '*=': '/=', '/=': '*=', '%=': '%=', '-=': '+=' },
+  INVERT_BITWISE: { '&': '|', '|': '&', '^': '&', '&^': '&', '<<': '>>', '>>': '<<' },
+  INVERT_BWASSIGN: {
+    '&=': '|=',
+    '|=': '&=',
+    '^=': '&=',
+    '&^=': '&=',
+    '<<=': '>>=',
+    '>>=': '<<=',
+  },
+  INVERT_LOGICAL: { '&&': '||', '||': '&&' },
+  INVERT_LOOPCTRL: { break: 'continue', continue: 'break' },
+  INVERT_NEGATIVES: { '-': '+' },
+  REMOVE_SELF_ASSIGNMENTS: Object.fromEntries(
+    ['+=', '&=', '&^=', '*=', '|=', '/=', '%=', '<<=', '>>=', '-=', '^='].map(t => [t, '='])
+  ),
+};
+
+/**
+ * A Gremlins mutant as original and mutated code: the trimmed source line,
+ * and the same line with the token at `column` (1-based, in bytes as Go
+ * counts them; the same as characters on an ASCII line) replaced. Gremlins'
+ * report carries neither. Without the source, the original is empty and the
+ * mutated code is the mutant type.
+ */
+export function gremlinsCode(sourceLine, column, type) {
+  if (typeof sourceLine !== 'string') return { original: '', mutated: type };
+  const at = column - 1;
+  const swaps = GREMLINS_MUTATIONS[type] ?? {};
+  // The longest token the type mutates that the line has at the column.
+  const from = Object.keys(swaps)
+    .filter(t => sourceLine.startsWith(t, at))
+    .sort((a, b) => b.length - a.length)[0];
+  const original = sourceLine.trim();
+  if (from === undefined) return { original, mutated: type };
+  const mutated = sourceLine.slice(0, at) + swaps[from] + sourceLine.slice(at + from.length);
+  return { original, mutated: mutated.trim() };
+}
+
+/**
+ * One mutant on a planned file, whichever tool made it.
+ * @typedef {{
+ *   file: string, line: number, column: number, kind: string | undefined,
+ *   status: string, mutator: string, original: string, mutated: string
+ * }} Mutant
+ */
+
+/**
+ * A StrykerJS JSON report (mutation-testing-elements schema) as mutants on
+ * the planned files, the files it has an entry for, and its runtime if it
+ * carries one.
+ */
+function strykerMutants(planned, report, rangesOf) {
+  if (!report.files || typeof report.files !== 'object' || Array.isArray(report.files)) {
+    throw new Error(`the ${planned.project} report has no "files": not a StrykerJS JSON report`);
+  }
+  const perf = report.performance;
+  const runtimeMs =
+    perf && [perf.setup, perf.initialRun, perf.mutation].every(Number.isFinite)
+      ? perf.setup + perf.initialRun + perf.mutation
+      : null;
+  /** @type {Mutant[]} */
+  const mutants = [];
+  const reported = new Set();
+  for (const [key, entry] of Object.entries(report.files)) {
+    const file = repoPath(key, planned.root);
+    if (!rangesOf.has(file)) continue;
+    reported.add(file);
+    for (const m of entry.mutants ?? []) {
+      mutants.push({
+        file,
+        line: m.location?.start?.line,
+        column: m.location?.start?.column ?? 0,
+        kind: STATUS_KIND[m.status],
+        status: m.status,
+        mutator: m.mutatorName ?? '',
+        original: sliceSource(entry.source, m.location),
+        mutated: m.replacement ?? '',
+      });
+    }
+  }
+  return { mutants, reported, runtimeMs };
+}
+
+/**
+ * A Gremlins 0.6 JSON report (`gremlins unleash -o FILE`, run from the module
+ * root, so file names are relative to it) as mutants on the planned files.
+ * Its findings take StrykerJS's status names (NoCoverage, Survived), so the
+ * comment and the review agent read one vocabulary. `sources` (repo-relative
+ * path -> text) gives the code each finding shows.
+ */
+function gremlinsMutants(planned, report, rangesOf, sources) {
+  if (!Array.isArray(report.files) || typeof report.go_module !== 'string') {
+    throw new Error(
+      `the ${planned.project} report has no "go_module" and "files" list: not a Gremlins JSON report`
+    );
+  }
+  const FINDING_STATUS = { uncovered: 'NoCoverage', survived: 'Survived' };
+  /** @type {Mutant[]} */
+  const mutants = [];
+  const reported = new Set();
+  for (const entry of report.files) {
+    const file = repoPath(String(entry.file_name ?? ''), planned.root);
+    if (!rangesOf.has(file)) continue;
+    reported.add(file);
+    const lines = typeof sources[file] === 'string' ? sources[file].split('\n') : null;
+    for (const m of entry.mutations ?? []) {
+      const kind = GREMLINS_STATUS_KIND[m.status];
+      const code = gremlinsCode(lines?.[m.line - 1], m.column, m.type);
+      mutants.push({
+        file,
+        line: m.line,
+        column: m.column ?? 0,
+        kind,
+        status: FINDING_STATUS[kind] ?? m.status,
+        mutator: m.type ?? '',
+        ...code,
+      });
+    }
+  }
+  const runtimeMs = Number.isFinite(report.elapsed_time)
+    ? Math.round(report.elapsed_time * 1000)
+    : null;
+  return { mutants, reported, runtimeMs };
+}
+
+/**
+ * Findings and counts for the mutants on planned (changed) lines, from each
+ * planned project's report: a StrykerJS JSON report, or a Gremlins JSON
+ * report for a `gremlins` project. A mutant is on a changed line when the
+ * line it starts on is in a planned range of its file. Uncovered findings
+ * come first, then survivors; each group by file, line and column.
  *
  * @param {Plan} plan
- * @param {Record<string, any>} reports project name -> parsed StrykerJS JSON report
+ * @param {Record<string, any>} reports project name -> parsed report
+ * @param {{ projects?: CoveredProject[], sources?: Record<string, string> }} [options]
+ *   `sources`: repo-relative path -> file text, for the code a Gremlins
+ *   finding shows (a StrykerJS report carries its own).
  * @returns {{ findings: Finding[], summary: Summary }}
  */
-export function reportFromStryker(plan, reports) {
+export function reportFindings(plan, reports, { projects = COVERED_PROJECTS, sources = {} } = {}) {
   /** @type {(Finding & { column: number })[]} */
   const findings = [];
   const counts = { mutants: 0, killed: 0, timeout: 0, survived: 0, uncovered: 0, invalid: 0 };
   let runtimeMs = null;
   /**
    * Planned files the report has no entry for. StrykerJS omits a file it made
-   * no mutants in, and a file its --mutate did not match: the comment names
-   * them, so neither reads as a clean pass.
+   * no mutants in, and a file its --mutate did not match; Gremlins omits a
+   * file it made no mutants in. The comment names them, so neither reads as
+   * a clean pass.
    */
   const missing = [];
   for (const planned of plan.projects) {
     const report = reports[planned.project];
     if (!report) throw new Error(`no report for planned project ${planned.project}`);
-    if (!report.files || typeof report.files !== 'object') {
-      throw new Error(`the ${planned.project} report has no "files": not a StrykerJS JSON report`);
-    }
-    const perf = report.performance;
-    if (perf && [perf.setup, perf.initialRun, perf.mutation].every(Number.isFinite)) {
-      runtimeMs = (runtimeMs ?? 0) + perf.setup + perf.initialRun + perf.mutation;
-    }
+    const covered = projects.find(p => p.name === planned.project);
     const rangesOf = new Map(planned.files.map(f => [f.path, f.ranges]));
-    const reported = new Set();
-    for (const [key, entry] of Object.entries(report.files)) {
-      const file = repoPath(key, planned.root);
-      const ranges = rangesOf.get(file);
-      if (!ranges) continue;
-      reported.add(file);
-      for (const m of entry.mutants ?? []) {
-        const line = m.location?.start?.line;
-        if (!Number.isInteger(line) || !inRanges(line, ranges)) continue;
-        const kind = STATUS_KIND[m.status];
-        if (!kind) continue;
-        counts.mutants++;
-        counts[kind]++;
-        if (kind !== 'uncovered' && kind !== 'survived') continue;
-        findings.push({
-          project: planned.project,
-          file,
-          line,
-          column: m.location.start.column ?? 0,
-          status: m.status,
-          mutator: m.mutatorName ?? '',
-          original: sliceSource(entry.source, m.location),
-          mutated: m.replacement ?? '',
-        });
-      }
+    const read =
+      covered && toolOf(covered) === 'gremlins'
+        ? gremlinsMutants(planned, report, rangesOf, sources)
+        : strykerMutants(planned, report, rangesOf);
+    if (read.runtimeMs !== null) runtimeMs = (runtimeMs ?? 0) + read.runtimeMs;
+    const skipped = [];
+    for (const m of read.mutants) {
+      if (!Number.isInteger(m.line) || !inRanges(m.line, rangesOf.get(m.file))) continue;
+      if (m.kind === 'skipped') skipped.push(`${m.file}:${m.line}`);
+      if (!m.kind || m.kind === 'skipped') continue;
+      counts.mutants++;
+      counts[m.kind]++;
+      if (m.kind !== 'uncovered' && m.kind !== 'survived') continue;
+      findings.push({
+        project: planned.project,
+        file: m.file,
+        line: m.line,
+        column: m.column,
+        status: /** @type {'NoCoverage' | 'Survived'} */ (m.status),
+        mutator: m.mutator,
+        original: m.original,
+        mutated: m.mutated,
+      });
     }
-    for (const f of planned.files) if (!reported.has(f.path)) missing.push(f.path);
+    // Gremlins skips a mutant outside the lines its own `git diff` found. One
+    // on a planned line means the two diffs disagree (another base, or paths
+    // git printed repo-relative): its "no mutants" would be a false pass.
+    if (skipped.length > 0) {
+      throw new Error(
+        `Gremlins skipped ${skipped.length} mutant(s) on changed lines of ${planned.project} ` +
+          `(${skipped.slice(0, 3).join(', ')}): its --diff did not see the lines the plan did`
+      );
+    }
+    for (const f of planned.files) if (!read.reported.has(f.path)) missing.push(f.path);
   }
   const rank = f => (f.status === 'NoCoverage' ? 0 : 1);
   findings.sort(
@@ -344,6 +549,22 @@ const HOW_TO =
   'mutant (one that behaves exactly like the original), suppress it with a `// Stryker disable next-line` ' +
   'comment that gives the reason.';
 
+/** Gremlins 0.6 has no suppression comment. */
+const HOW_TO_GO =
+  'Gremlins (Go) has no suppression comment: for an equivalent Go mutant, give the file, line and ' +
+  'reason in the review instead.';
+
+/** The names of the tools the plan's projects run, in plan order: `StrykerJS and Gremlins`. */
+function toolNames(plan, projects) {
+  const NAMES = { stryker: 'StrykerJS', gremlins: 'Gremlins' };
+  const names = [
+    ...new Set(
+      plan.projects.map(p => NAMES[toolOf(projects.find(c => c.name === p.project) ?? {})])
+    ),
+  ];
+  return names.join(' and ');
+}
+
 /**
  * The pull-request comment body. Starts with COMMENT_MARKER. Three shapes:
  * nothing to mutate (an empty plan), no findings, and findings (uncovered
@@ -370,12 +591,13 @@ export function renderComment(
   const s = summary;
   const scope = plan.projects.map(p => `\`${p.project}\``).join(', ');
   const missing = s.missing ?? [];
+  const tools = toolNames(plan, projects);
   if (missing.length > 0) {
     out.push(
-      `**Not in the StrykerJS report:** ${missing.map(f => `\`${f}\``).join(', ')}. ` +
-        'StrykerJS leaves out a file it made no mutants in, and a file the run did not ' +
-        'match; the run log\'s "Found N of M file(s) to be mutated" line tells which. ' +
-        'The counts below leave these files out.',
+      `**Not in the ${tools} report:** ${missing.map(f => `\`${f}\``).join(', ')}. ` +
+        'Both tools leave out a file they made no mutants in; StrykerJS also leaves out a file ' +
+        'the run did not match, and its run log\'s "Found N of M file(s) to be mutated" line ' +
+        'tells which. The counts below leave these files out.',
       ''
     );
   }
@@ -383,7 +605,7 @@ export function renderComment(
   if (s.mutants === 0 && missing.length > 0) {
     out.push(`No mutants on the changed lines in ${scope} that the report has.`);
   } else if (s.mutants === 0) {
-    out.push(`No mutants: the changed lines in ${scope} gave StrykerJS nothing to mutate.`);
+    out.push(`No mutants: the changed lines in ${scope} gave ${tools} nothing to mutate.`);
   } else if (findings.length === 0 && detected === 0) {
     out.push(
       `No valid mutants: every mutant on a changed line in ${scope} failed to compile or run, ` +
@@ -418,6 +640,10 @@ export function renderComment(
     if (rest > 0)
       out.push('', `…and ${rest} more not shown. The full list is in the run's artifacts.`);
     out.push('', HOW_TO);
+    const goFinding = findings.some(
+      f => toolOf(projects.find(p => p.name === f.project) ?? {}) === 'gremlins'
+    );
+    if (goFinding) out.push('', HOW_TO_GO);
   }
   return out.join('\n') + '\n';
 }

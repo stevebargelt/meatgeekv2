@@ -1,0 +1,22 @@
+{
+  "go_module": "github.com/stevebargelt/meatgeekv2/apps/data-pusher",
+  "test_efficacy": 100,
+  "mutations_coverage": 100,
+  "mutants_total": 2,
+  "mutants_killed": 2,
+  "mutants_lived": 0,
+  "mutants_not_viable": 0,
+  "mutants_not_covered": 0,
+  "elapsed_time": 12,
+  "mutator_statistics": { "conditionals_boundary": 1, "conditionals_negation": 1 },
+  "files": [
+    {
+      "file_name": "internal/wire/mapper.go",
+      "mutations": [
+        { "line": 10, "column": 12, "type": "CONDITIONALS_BOUNDARY", "status": "KILLED" },
+        { "line": 10, "column": 12, "type": "CONDITIONALS_NEGATION", "status": "KILLED" },
+        { "line": 40, "column": 2, "type": "INCREMENT_DECREMENT", "status": "SKIPPED" }
+      ]
+    }
+  ]
+}

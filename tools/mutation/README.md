@@ -2,9 +2,9 @@
 
 The diff planner and findings reporter for mutation testing on pull requests
 (#411, part of #409). It decides **which lines to mutate** (the non-test source
-lines a pull request changes, in covered projects) and turns a StrykerJS
-report into **the pull-request comment** (each uncovered or surviving mutant on
-a changed line). It does not run StrykerJS itself.
+lines a pull request changes, in covered projects) and turns a StrykerJS or
+Gremlins report into **the pull-request comment** (each uncovered or surviving
+mutant on a changed line). `mutation.mjs` runs neither tool; `ci.mjs pr` does.
 
 Node built-ins only. Nothing to install.
 
@@ -51,8 +51,9 @@ project's `mutate` target runs StrykerJS from there):
 What counts:
 
 - **Covered projects:** `COVERED_PROJECTS` in `lib.mjs`, one list: the
-  projects with a `stryker.config.json` and a `mutate` target, `apps/api` and
-  `apps/web` today.
+  projects with a `stryker.config.json` and a `mutate` target (`apps/api`,
+  `apps/web`), and the Go modules (`apps/data-pusher`,
+  `apps/device-controller`, [below](#go-modules-gremlins)).
 - **Source:** TypeScript under `<root>/src/`. Never `*.spec.ts` or `*.test.ts`
   (emulator and integration specs included), `*.testing.ts` helpers, `*.d.ts`,
   `generated/`, `__mocks__/`, `__fixtures__/`, `__tests__/` or `test/`.
@@ -75,11 +76,13 @@ node tools/mutation/mutation.mjs report --plan plan.json \
 
 `--report PROJECT=FILE` gives each planned project's StrykerJS JSON report
 (mutation-testing-elements schema; file keys relative to the project root or
-to the repository root). A planned project without a report is an error. With
+to the repository root), or for a Go module its Gremlins JSON report
+([below](#go-modules-gremlins)). A planned project without a report, or with
+the other tool's report, is an error. With
 an empty plan, no report is needed. StrykerJS leaves a file out of its report
 when it made no mutants in it, and when the run's `--mutate` did not match it.
 A planned file the report has no entry for is named in the comment ("Not in
-the StrykerJS report") and in the summary's `missing`, so neither case reads as
+the StrykerJS report", or Gremlins') and in the summary's `missing`, so neither case reads as
 a clean pass; the run log's `Found N of M file(s) to be mutated` line tells
 the two apart.
 
@@ -117,24 +120,87 @@ survived, uncovered, invalid, score, runtimeMs, missing, findings }` for the
 
 Exit codes: 0 done (findings are not a failure), 2 a usage or input error.
 
+## Go modules: Gremlins
+
+`apps/data-pusher` and `apps/device-controller` (#417) are mutated with
+[Gremlins](https://gremlins.dev) 0.6.0, in its own diff mode:
+
+```sh
+go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+git diff -U0 origin/main... > /tmp/pr.diff
+node tools/mutation/ci.mjs pr --diff /tmp/pr.diff --base origin/main --out /tmp/mutation
+```
+
+For each Go module the plan has, `ci.mjs pr` runs, in the module root:
+
+```sh
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
+  gremlins unleash --diff <base> [--tags testserver] \
+  --exclude-files '_test\.go$' --exclude-files '(^|/)[a-z0-9_]+test/' \
+  --exclude-files '(^|/)(testdata|vendor)/' [--exclude-files '^test-main\.go$'] \
+  --output <repo>/reports/gremlins/<module>/gremlins.json .
+```
+
+- **`--diff <base>`:** Gremlins runs `git diff --merge-base <base>` itself and
+  marks every mutant outside those lines `SKIPPED`. It matches the diff's file
+  names against module-relative ones, but git prints repo-relative names;
+  `diff.relative=true` (for this command only) makes git print, and keep to,
+  the module's own. Without it every mutant is skipped. A `SKIPPED` mutant on
+  a planned line is therefore an error, never "no mutants": the two diffs
+  disagree.
+- **`--tags testserver`** for `device-controller`, whose tests need it (the
+  same tag `make test` passes).
+- **What is not mutated:** `_test.go`, test-helper packages (a directory
+  named `*test`, Go's `httptest` convention: `clocktest`, `iothubtest`,
+  `provisiontest`), `testdata/`, `vendor/`, and `device-controller`'s
+  `test-main.go` (the mock API `make dev` serves). The plan skips the same
+  files (`GO_NOT_SOURCE` and `exclude` in `lib.mjs`).
+- **No diff, whole module:** Gremlins mutates the whole module when its diff
+  is empty. `ci.mjs` runs it only for a module the plan has changed source in,
+  so its diff is never empty.
+
+Gremlins' report (`-o`) gives each mutant's file, line, column, type and
+status; no code. The reporter reads the planned files from the working tree
+and shows the source line as the original and the same line with the token
+at that column swapped (Gremlins' own table, `internal/engine/mappings.go`) as
+the mutant. Its statuses, under StrykerJS's names in findings:
+
+| Gremlins status | Counted as  | A finding?           |
+| --------------- | ----------- | -------------------- |
+| `NOT COVERED`   | uncovered   | yes, as `NoCoverage` |
+| `LIVED`         | survived    | yes, as `Survived`   |
+| `KILLED`        | killed      | no                   |
+| `TIMED OUT`     | timed out   | no                   |
+| `NOT VIABLE`    | invalid     | no                   |
+| `SKIPPED`       | an error on a planned line | no    |
+
+Gremlins has no suppression comment. An equivalent Go mutant is named, with
+the reason, in the review.
+
+Baseline, whole module, on a 4-core Linux runner (#417):
+
+BASELINE_TABLE
+
 ## The workflow: `mutation.yml`
 
-`workflow/mutation.yml` (#413) runs the two commands above on pull requests
-and nightly. Until the owner moves it to `.github/workflows/mutation.yml`
-(`git mv`), it is written here: an agent's token cannot push workflow files.
-`libs/api-interfaces/src/lib/mutation-workflow.spec.ts` reads it from
-whichever of the two places it is in.
+`workflow/mutation.yml` runs the two commands above on pull requests and
+nightly. An agent's token cannot push workflow files, so a change to the
+workflow is written here first, and the owner moves it over
+`.github/workflows/mutation.yml` (`git mv -f`). #413 wrote the workflow; #417
+staged its Go steps. `libs/api-interfaces/src/lib/mutation-workflow.spec.ts`
+reads the staged copy while it exists, and otherwise the installed one.
 
 It is a review signal, never a gate: not part of the CI/CD Pipeline, and no
 branch-protection check. The repository variable
 `MUTATION_TESTING_DISABLED=true` turns it off.
 
-- **Pull request** that changes `apps/api/src/**/*.ts` or
-  `apps/web/src/**/*.{ts,tsx}`: job `mutation pull request` runs
-  `ci.mjs pr` on the diff between the merge commit and the base branch
-  (`git diff -U0 HEAD^1 HEAD`), adds the comment to the job summary, and
-  uploads it (`mutation-comment`) and the HTML and JSON reports
-  (`mutation-reports`). It first restores each project's incremental file
+- **Pull request** that changes `apps/api/src/**/*.ts`,
+  `apps/web/src/**/*.{ts,tsx}` or a `.go` file of a Go module: job
+  `mutation pull request` sets up Go, installs Gremlins 0.6.0, runs
+  `ci.mjs pr --base HEAD^1` on the diff between the merge commit and the base
+  branch (`git diff -U0 HEAD^1 HEAD`), adds the comment to the job summary,
+  and uploads it (`mutation-comment`) and the StrykerJS HTML and JSON and
+  Gremlins JSON reports (`mutation-reports`). It first restores each project's incremental file
   from the Actions cache (the last nightly run's), so StrykerJS reuses
   results for mutants on unchanged code and tests. Its token reads only. Job `mutation comment` then runs
   the base branch's `ci.mjs comment` with `pull-requests: write`, only for a
@@ -148,16 +214,17 @@ branch-protection check. The repository variable
   runs `npx nx run <project>:mutate` on the whole of `api` and of `web`,
   incremental: the incremental file comes from the Actions cache and is saved
   back after the run. Artifact `mutation-nightly-<project>` holds the reports
-  and the incremental file.
+  and the incremental file. The Go modules have no nightly run yet.
 
 ```sh
-node tools/mutation/ci.mjs pr --diff /tmp/pr.diff --out /tmp/mutation
+node tools/mutation/ci.mjs pr --diff /tmp/pr.diff [--base HEAD^1] --out /tmp/mutation
 node tools/mutation/ci.mjs comment --repo OWNER/NAME --pr 123 --out /tmp/mutation
 ```
 
 `pr` plans the diff, deletes each planned project's old JSON report, runs
 `npx nx run <project>:mutate --mutate <ranges>` for it (the report path is the
-`jsonReporter.fileName` of its `stryker.config.json`), measures the time and
+`jsonReporter.fileName` of its `stryker.config.json`), or for a Go module
+Gremlins as above against `--base` (default `HEAD^1`), measures the time and
 writes `plan.json`, `comment.md`, `summary.json` and `findings.json` to the
 out directory. With nothing to mutate it runs no StrykerJS. A failed mutate
 target, a missing report or a failed report writes a `comment.md` that says
@@ -178,9 +245,9 @@ quotes the marker is left alone.
 | `mutation.mjs`          | The CLI.                                                         |
 | `lib.mjs`               | The covered projects, the diff parser and planner, the reporter. |
 | `ci.mjs`                | The workflow's pull-request steps: run, then comment.            |
-| `workflow/mutation.yml` | The workflow, until it moves to `.github/workflows/`.            |
+| `workflow/mutation.yml` | The workflow's next version, until it moves to `.github/workflows/`. |
 | `run-tests.mjs`         | Runs `test/*.test.mjs` with file and test-count floors.          |
-| `test/`                 | The tool's tests and their fixture diffs and StrykerJS reports.  |
+| `test/`                 | The tool's tests and their fixture diffs, StrykerJS and Gremlins reports. |
 
 ## Tests
 
@@ -194,10 +261,14 @@ changed and deleted lines, several hunks and files, a rename, uncovered
 projects, test and generated files). `test/report.test.mjs` reports each
 StrykerJS report under `test/fixtures/reports/` (mixed statuses, all killed, no
 mutants, compile errors only, more findings than the cap) against
-`changed.diff`'s plan. `test/cli.test.mjs` runs the CLI. `test/ci.test.mjs`
-runs `ci.mjs` with fake `npx` and `gh` on `PATH`: the mutate command it runs,
-a stale report, a failed target, and creating, updating or skipping the
-comment. CI runs the suite as
+`changed.diff`'s plan. `test/gremlins.test.mjs` plans `go.diff` (Go source,
+tests, helper packages, testdata, `test-main.go`) and reports each Gremlins
+report under `test/fixtures/reports/gremlins-*.json` (mixed statuses, all
+killed, not covered, no mutants on changed lines, skipped on changed lines).
+`test/cli.test.mjs` runs the CLI. `test/ci.test.mjs`
+runs `ci.mjs` with fake `npx`, `gremlins` and `gh` on `PATH`: the mutate and
+Gremlins commands it runs, a stale report, a failed target, and creating,
+updating or skipping the comment. CI runs the suite as
 `mutation-tool` in `test-repeat.yml`, the way it runs the no-real-time guard's
 own tests: 50 times in the nightly run on `main` after a change to
 `tools/mutation/**`, and in the Sunday run of every suite. No pull request

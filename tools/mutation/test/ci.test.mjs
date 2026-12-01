@@ -31,9 +31,17 @@ const FAKE = `#!/usr/bin/env node
 const fs = require('fs');
 const path = require('path');
 const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'fake.json'), 'utf8'));
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
+if (path.basename(process.argv[1]) === 'gremlins') {
+  // Where it ran and the git setting it ran with, then its arguments.
+  const git = process.env.GIT_CONFIG_KEY_0 + '=' + process.env.GIT_CONFIG_VALUE_0;
+  args = ['gremlins', path.relative(cfg.ROOT, process.cwd()), git, ...args];
+}
 fs.appendFileSync(cfg.LOG, JSON.stringify(args) + '\\n');
 if (cfg.EXIT) process.exit(Number(cfg.EXIT));
+if (args[0] === 'gremlins' && cfg.GO_REPORT) {
+  fs.copyFileSync(cfg.GO_REPORT, args[args.indexOf('--output') + 1]);
+}
 if (args[0] === 'nx' && cfg.REPORT) {
   const project = args[2].split(':')[0];
   const out = 'reports/stryker/' + project + '/mutation.json';
@@ -48,7 +56,7 @@ function withRepo(fn) {
   try {
     const bin = path.join(dir, 'bin');
     mkdirSync(bin);
-    for (const name of ['npx', 'gh']) {
+    for (const name of ['npx', 'gh', 'gremlins']) {
       writeFileSync(path.join(bin, name), FAKE);
       chmodSync(path.join(bin, name), 0o755);
     }
@@ -59,9 +67,12 @@ function withRepo(fn) {
         JSON.stringify({ jsonReporter: { fileName: `reports/stryker/${p}/mutation.json` } })
       );
     }
+    for (const m of ['data-pusher', 'device-controller']) {
+      mkdirSync(path.join(dir, 'apps', m), { recursive: true });
+    }
     const log = path.join(dir, 'calls.log');
     const run = (args, fake = {}) => {
-      const cfg = { LOG: log };
+      const cfg = { LOG: log, ROOT: dir };
       for (const [k, v] of Object.entries(fake)) cfg[k.replace(/^FAKE_/, '')] = v;
       writeFileSync(path.join(bin, 'fake.json'), JSON.stringify(cfg));
       return spawnSync(process.execPath, [CI, ...args], {
@@ -110,6 +121,63 @@ test('pr runs the mutate target on the planned ranges only and writes the commen
       JSON.parse(readFileSync(path.join(out, 'plan.json'), 'utf8')).projects.map(p => p.project),
       ['api']
     );
+  }));
+
+test('pr runs Gremlins in each planned Go module, in diff mode, with its tags and exclusions', () =>
+  withRepo(({ dir, run, calls }) => {
+    const out = path.join(dir, 'out');
+    const r = run(
+      ['pr', '--diff', path.join(DIFFS, 'go.diff'), '--out', out, '--base', 'origin/main'],
+      { FAKE_GO_REPORT: path.join(REPORTS, 'gremlins-mixed.json') }
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const helpers = [
+      ...['--exclude-files', '_test\\.go$'],
+      ...['--exclude-files', '(^|/)[a-z0-9_]+test/'],
+      ...['--exclude-files', '(^|/)(testdata|vendor)/'],
+    ];
+    const report = m => ['--output', path.join(dir, 'reports', 'gremlins', m, 'gremlins.json')];
+    assert.deepEqual(calls(), [
+      [
+        'gremlins',
+        path.join('apps', 'data-pusher'),
+        'diff.relative=true',
+        ...['unleash', '--diff', 'origin/main', ...helpers, ...report('data-pusher'), '.'],
+      ],
+      [
+        'gremlins',
+        path.join('apps', 'device-controller'),
+        'diff.relative=true',
+        ...['unleash', '--diff', 'origin/main', '--tags', 'testserver', ...helpers],
+        ...['--exclude-files', '^test-main\\.go$', ...report('device-controller'), '.'],
+      ],
+    ]);
+    const summary = JSON.parse(readFileSync(path.join(out, 'summary.json'), 'utf8'));
+    // The fixture is data-pusher's: device-controller's rtd.go is not in it.
+    assert.equal(summary.mutants, 5);
+    assert.deepEqual(summary.missing, ['apps/device-controller/internal/rtd/rtd.go']);
+    const comment = readFileSync(path.join(out, 'comment.md'), 'utf8');
+    assert.match(comment, /on changed lines in `data-pusher`, `device-controller`/);
+  }));
+
+test('pr defaults the Gremlins base to HEAD^1, and a failed Gremlins run fails the run', () =>
+  withRepo(({ dir, run, calls }) => {
+    const r = run(['pr', '--diff', path.join(DIFFS, 'go.diff'), '--out', 'out'], {
+      FAKE_EXIT: '3',
+    });
+    assert.equal(r.status, 1);
+    assert.deepEqual(calls()[0].slice(3, 6), ['unleash', '--diff', 'HEAD^1']);
+    assertFailedRun(dir, /gremlins in apps\/data-pusher exited 3/);
+  }));
+
+test('pr fails when Gremlins wrote no report, never reading one an earlier run left', () =>
+  withRepo(({ dir, run }) => {
+    const stale = path.join(dir, 'reports', 'gremlins', 'data-pusher', 'gremlins.json');
+    mkdirSync(path.dirname(stale), { recursive: true });
+    writeFileSync(stale, JSON.stringify({ go_module: 'm', files: [] }));
+    const r = run(['pr', '--diff', path.join(DIFFS, 'go.diff'), '--out', 'out']);
+    assert.equal(r.status, 1);
+    assertFailedRun(dir, /wrote no Gremlins report/);
   }));
 
 test('pr deletes a report left from an earlier run before StrykerJS runs', () =>

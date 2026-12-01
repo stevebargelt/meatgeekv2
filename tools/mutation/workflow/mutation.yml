@@ -1,0 +1,250 @@
+name: mutation
+
+# #413, #417 (part of #409). Mutation testing (StrykerJS for TypeScript,
+# Gremlins for Go) as a review signal, never a gate: a separate workflow from
+# the CI/CD Pipeline, and no branch-protection check. See
+# tools/mutation/README.md.
+#
+#   - pull request: mutates only the source lines the pull request changes in
+#     a covered project (tools/mutation/lib.mjs COVERED_PROJECTS: api, web,
+#     data-pusher, device-controller), and posts or updates one comment
+#     listing the uncovered and surviving mutants. Pull requests from forks
+#     get the job summary and the reports, never a comment.
+#   - nightly on main, and by hand: each whole TypeScript project,
+#     incremental, reusing the incremental file from the last run through the
+#     Actions cache. The Go modules have no nightly run yet.
+#
+# Set the repository variable MUTATION_TESTING_DISABLED to `true` to turn the
+# whole workflow off.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/src/**/*.ts'
+      - 'apps/web/src/**/*.ts'
+      - 'apps/web/src/**/*.tsx'
+      - 'apps/data-pusher/**/*.go'
+      - 'apps/device-controller/**/*.go'
+  schedule:
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '24'
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+  NX_DAEMON: 'false'
+
+jobs:
+  # Runs the pull request's code with a read-only token; the comment is posted
+  # by the next job, which runs the base branch's tools/mutation only.
+  pull-request:
+    name: mutation pull request
+    if: github.event_name == 'pull_request' && vars.MUTATION_TESTING_DISABLED != 'true'
+    runs-on: ubuntu-latest
+    # The dry run of a project's suite plus the changed lines' mutants: about
+    # 10 minutes; a hang fails at 40.
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The merge commit and its first parent, the base branch: the diff
+          # between them numbers lines as the checked-out files do.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore the api incremental file
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: reports/stryker/api/incremental.json
+          key: stryker-incremental-api-${{ github.sha }}
+          restore-keys: stryker-incremental-api-
+
+      - name: Restore the web incremental file
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: reports/stryker/web/incremental.json
+          key: stryker-incremental-web-${{ github.sha }}
+          restore-keys: stryker-incremental-web-
+
+      # #417: the Go modules. go-version-file names the newer of the two
+      # modules' go lines; the other builds with it.
+      - name: Setup Go
+        uses: actions/setup-go@7b8cf10d4e4a01d4992d18a89f4d7dc5a3e6d6f4 # v4.3.0
+        with:
+          go-version-file: apps/device-controller/go.mod
+          cache-dependency-path: apps/*/go.sum
+
+      # A pinned release, checked against the Go checksum database. setup-go
+      # puts $(go env GOPATH)/bin on PATH.
+      - name: Install Gremlins
+        run: |
+          go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+          command -v gremlins
+
+      # ci.mjs runs `gremlins unleash --diff HEAD^1` (plus `--tags testserver`
+      # for device-controller) in each Go module the diff changes, and
+      # `nx run <project>:mutate` for each TypeScript project.
+      - name: Mutate the changed lines
+        run: |
+          git diff -U0 HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"
+          node tools/mutation/ci.mjs pr --diff "$RUNNER_TEMP/pr.diff" --base HEAD^1 --out "$RUNNER_TEMP/mutation"
+
+      # A failed `ci.mjs pr` still writes comment.md, saying the run failed, so
+      # the next job replaces an earlier push's findings instead of leaving
+      # them to read as this push's.
+      - name: Job summary
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/mutation/comment.md" ]; then
+            cat "$RUNNER_TEMP/mutation/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Mutation testing failed before it wrote a comment; see the log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the comment
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-comment
+          path: ${{ runner.temp }}/mutation/
+          retention-days: 7
+
+      - name: Upload the StrykerJS and Gremlins reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-reports
+          path: |
+            reports/stryker/*/mutation.html
+            reports/stryker/*/mutation.json
+            reports/gremlins/*/gremlins.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  comment:
+    name: mutation comment
+    needs: pull-request
+    # Never for a fork's pull request: its token cannot write, and the comment
+    # would carry a fork's text under this repository's bot. Also after a
+    # failed mutate job, to replace the earlier findings with the failure; not
+    # after a cancelled one (a newer push's run follows). `!cancelled()` drops
+    # the implied success(), which would skip it after a failure.
+    if: >-
+      !cancelled() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.pull-request.result == 'success' || needs.pull-request.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout the tool
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The base branch's copy: the job with a write token runs no code
+          # from the pull request.
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: tools/mutation
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download the comment
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mutation-comment
+          path: ${{ runner.temp }}/mutation
+
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node tools/mutation/ci.mjs comment --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --out "$RUNNER_TEMP/mutation"
+
+  nightly:
+    name: mutation nightly ${{ matrix.project }}
+    if: github.event_name != 'pull_request' && vars.MUTATION_TESTING_DISABLED != 'true'
+    runs-on: ubuntu-latest
+    # A whole project without an incremental file is the long case; with one,
+    # only what changed since the last run is mutated.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [api, web]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore the incremental file
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: reports/stryker/${{ matrix.project }}/incremental.json
+          key: stryker-incremental-${{ matrix.project }}-${{ github.sha }}
+          restore-keys: stryker-incremental-${{ matrix.project }}-
+
+      - name: Mutate the whole project
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: npx nx run "$PROJECT:mutate"
+
+      - name: Save the incremental file
+        # A run per key: a cache entry cannot be overwritten.
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: reports/stryker/${{ matrix.project }}/incremental.json
+          key: stryker-incremental-${{ matrix.project }}-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Upload the StrykerJS report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-nightly-${{ matrix.project }}
+          path: |
+            reports/stryker/${{ matrix.project }}/mutation.html
+            reports/stryker/${{ matrix.project }}/mutation.json
+            reports/stryker/${{ matrix.project }}/incremental.json
+          if-no-files-found: ignore
+          retention-days: 30

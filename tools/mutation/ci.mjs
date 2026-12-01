@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // #413 (part of #409) — the mutation workflow's two pull-request steps. See README.md.
 //
-//   node tools/mutation/ci.mjs pr --diff FILE --out DIR
+//   node tools/mutation/ci.mjs pr --diff FILE --out DIR [--base REF]
 //   node tools/mutation/ci.mjs comment --repo OWNER/NAME --pr N --out DIR
 //
 // Run from the repository root. Exit codes: 0 done (findings are not a
@@ -11,16 +11,17 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COMMENT_MARKER, COVERED_PROJECTS, planFromDiff } from './lib.mjs';
+import { COMMENT_MARKER, COVERED_PROJECTS, GO_NOT_SOURCE, planFromDiff, toolOf } from './lib.mjs';
 
 const MUTATION_CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mutation.mjs');
 /** The login of the token a workflow's GITHUB_TOKEN comments as. */
 const WORKFLOW_BOT = 'github-actions[bot]';
 
 const USAGE = `usage:
-  ci.mjs pr --diff FILE --out DIR
+  ci.mjs pr --diff FILE --out DIR [--base REF]
       Plans FILE (git diff -U0), runs \`npx nx run <project>:mutate --mutate <ranges>\`
-      for each planned project, and writes plan.json, comment.md, summary.json and
+      for each planned StrykerJS project and \`gremlins unleash --diff REF\` (default
+      HEAD^1, the merge commit's base) in each planned Go module, and writes plan.json, comment.md, summary.json and
       findings.json to DIR. With nothing to mutate, runs no StrykerJS. When a
       target or the report fails, writes a comment.md and summary.json that say
       so, and exits 1.
@@ -40,23 +41,67 @@ function die(message) {
   process.exit(1);
 }
 
-function parseArgs(argv, known) {
+function parseArgs(argv, known, optional = {}) {
   const opts = {};
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i].startsWith('--') ? argv[i].slice(2) : null;
-    if (!name || !known.includes(name)) usage(`unexpected argument ${argv[i]}`);
+    if (!name || !(known.includes(name) || name in optional)) {
+      usage(`unexpected argument ${argv[i]}`);
+    }
     if (argv[i + 1] === undefined) usage(`${argv[i]} needs a value`);
     opts[name] = argv[i + 1];
   }
   for (const k of known) if (opts[k] === undefined) usage(`needs --${k}`);
-  return opts;
+  return { ...optional, ...opts };
 }
 
-/** The project's StrykerJS JSON report path, from its stryker.config.json. */
-function reportPath(project) {
-  const root = COVERED_PROJECTS.find(p => p.name === project).root;
-  const config = JSON.parse(readFileSync(path.join(root, 'stryker.config.json'), 'utf8'));
+/**
+ * The project's JSON report path, repo-relative: a StrykerJS project's from
+ * its stryker.config.json, a Gremlins project's under reports/gremlins/.
+ */
+function reportPath(covered) {
+  if (toolOf(covered) === 'gremlins') {
+    return path.join('reports', 'gremlins', covered.name, 'gremlins.json');
+  }
+  const config = JSON.parse(readFileSync(path.join(covered.root, 'stryker.config.json'), 'utf8'));
   return config.jsonReporter.fileName;
+}
+
+/**
+ * The Gremlins command for a Go module, run in its root: diff mode against
+ * `base`, the module's tags, and the files the plan skips left out.
+ *
+ * Gremlins reads its changed lines from `git diff --merge-base <base>` run in
+ * the module root, and matches them against module-relative file names, but
+ * git prints repo-relative ones: nothing would match, and every mutant would
+ * be SKIPPED. `diff.relative` makes git print (and limit the diff to) paths
+ * relative to the module root. It is set for this command only, through
+ * GIT_CONFIG_* in the environment.
+ */
+function gremlinsCommand(covered, base, report) {
+  const excludes = [
+    ...GO_NOT_SOURCE,
+    ...(covered.exclude ?? []).map(
+      f => '^' + f.slice(covered.root.length + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'
+    ),
+  ];
+  const args = [
+    'unleash',
+    '--diff',
+    base,
+    ...(covered.tags ? ['--tags', covered.tags] : []),
+    ...excludes.flatMap(e => ['--exclude-files', e]),
+    '--output',
+    path.resolve(report),
+    '.',
+  ];
+  const env = {
+    ...process.env,
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'diff.relative',
+    GIT_CONFIG_VALUE_0: 'true',
+  };
+  return { args, env };
 }
 
 /**
@@ -95,16 +140,29 @@ function pr(opts) {
   const reportArgs = [];
   const started = Date.now();
   for (const { project, mutate } of plan.projects) {
-    const report = reportPath(project);
+    const covered = COVERED_PROJECTS.find(p => p.name === project);
+    const report = reportPath(covered);
     // A report an earlier run left in the workspace must not stand in for this one.
     rmSync(report, { force: true });
-    const target = `${project}:mutate`;
-    console.log(`ci: npx nx run ${target} --mutate ${mutate.join(',')}`);
-    const r = spawnSync('npx', ['nx', 'run', target, '--mutate', mutate.join(',')], {
-      stdio: 'inherit',
-    });
-    if (r.status !== 0) failRun(opts.out, `${target} exited ${r.status ?? r.signal}`);
-    if (!existsSync(report)) failRun(opts.out, `${target} wrote no StrykerJS report at ${report}`);
+    if (toolOf(covered) === 'gremlins') {
+      mkdirSync(path.dirname(report), { recursive: true });
+      const { args, env } = gremlinsCommand(covered, opts.base, report);
+      console.log(`ci: (cd ${covered.root} && gremlins ${args.join(' ')})`);
+      const r = spawnSync('gremlins', args, { cwd: covered.root, env, stdio: 'inherit' });
+      const what = `gremlins in ${covered.root}`;
+      if (r.status !== 0) failRun(opts.out, `${what} exited ${r.status ?? r.signal}`);
+      if (!existsSync(report)) failRun(opts.out, `${what} wrote no Gremlins report at ${report}`);
+    } else {
+      const target = `${project}:mutate`;
+      console.log(`ci: npx nx run ${target} --mutate ${mutate.join(',')}`);
+      const r = spawnSync('npx', ['nx', 'run', target, '--mutate', mutate.join(',')], {
+        stdio: 'inherit',
+      });
+      if (r.status !== 0) failRun(opts.out, `${target} exited ${r.status ?? r.signal}`);
+      if (!existsSync(report)) {
+        failRun(opts.out, `${target} wrote no StrykerJS report at ${report}`);
+      }
+    }
     reportArgs.push('--report', `${project}=${report}`);
   }
   const runtimeMs = Date.now() - started;
@@ -175,6 +233,6 @@ function comment(opts) {
 }
 
 const [command, ...rest] = process.argv.slice(2);
-if (command === 'pr') pr(parseArgs(rest, ['diff', 'out']));
+if (command === 'pr') pr(parseArgs(rest, ['diff', 'out'], { base: 'HEAD^1' }));
 else if (command === 'comment') comment(parseArgs(rest, ['repo', 'pr', 'out']));
 else usage(command ? `unknown command ${command}` : 'no command');
