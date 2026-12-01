@@ -130,6 +130,28 @@ export interface SmokerReadyStored {
   seen?: string;
 }
 
+/** What an Alarm is about (#296). */
+export type AlarmKind = 'smokerOutOfRange';
+
+/**
+ * A condition on an Active Cook that needs the Owner (GLOSSARY.md, #296).
+ * Open until `clearedAt`; its Notification repeats until it is acknowledged
+ * or cleared. Kept on the Cook as history.
+ */
+export interface Alarm {
+  /** Opaque: `<kind>:<raisedAt>`. One Alarm of a kind is raised at a time. */
+  readonly id: string;
+  readonly kind: AlarmKind;
+  /** The Reading that raised it (device clock). */
+  readonly raisedAt: string;
+  /** °F: the Smoker Probe on that Reading. */
+  readonly temperature: number;
+  /** Server clock. */
+  readonly acknowledgedAt?: string;
+  /** Reading time, or server clock for a Smoker Target change or a stop. */
+  readonly clearedAt?: string;
+}
+
 export interface Cook {
   id: string;
   userId: string;
@@ -156,6 +178,8 @@ export interface Cook {
   smokerReady?: SmokerReady;
   /** The Cook's Cuts, with their Milestones and states (#294). */
   cuts?: Cut[];
+  /** The Cook's Alarms, open and cleared, oldest first (#296). Absent when it has had none. */
+  alarms?: Alarm[];
   /**
    * The APNs broadcast channel the cook's lock-screen activities subscribe to
    * (#250). Set by the server when the cook starts, or with its first reading

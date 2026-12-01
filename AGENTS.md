@@ -46,7 +46,8 @@ npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
   `web:typecheck`. The other projects have no `typecheck` target; their build and ts-jest catch type errors.
 - One test file: `npx nx test api --testFile=apps/api/src/functions/health/cosmos-health.spec.ts`.
 - Mutation testing (StrykerJS, `api` and `web`, not in CI): `npx nx run api:mutate` mutates the whole project. Add
-  `--mutate apps/api/src/<path>.ts:<start>-<end>` to mutate only those lines (60 lines of one file: about a minute).
+  `--mutate apps/api/src/<path>.ts:<start>-<end>` to mutate only those lines (60 lines of one file: about a minute);
+  several ranges go in that one flag, comma-separated (a second `--mutate` replaces the first).
   The whole-project run skips spec files, `*.testing.ts` fakes and `src/main.ts` (route registration); `--mutate`
   replaces that list, so pass only source files. It runs `nx test api`'s suite minus `apps/api/acceptance/`, and
   skips the tests that read source text (Stryker sets `STRYKER_MUTATOR_WORKER`). Reports and the incremental file

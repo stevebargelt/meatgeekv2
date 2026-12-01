@@ -10,8 +10,8 @@ import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 /**
  * #296 — the Alarm rule (./alarm-rule.ts) as stored on a cook document:
- * `alarms` (the history) and `alarmsStored` (the rule's own state). Both are
- * stored only for now: the contract gains `alarms` with the acknowledge route.
+ * `alarms` (the history, returned on the Cook) and `alarmsStored` (the rule's
+ * own state, never returned).
  *
  * A cook stored before #296, and a cook running when it deploys, has neither
  * field: it has no Alarms, and its first excursion after Smoker Ready is

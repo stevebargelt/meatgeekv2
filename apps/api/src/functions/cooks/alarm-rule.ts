@@ -1,4 +1,4 @@
-import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type { Alarm, AlarmKind, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts';
 
@@ -55,21 +55,7 @@ export const ALARM_REPEAT_MS = 2 * 60 * 1000;
 /** The notification category of an Alarm: the iPhone app's Acknowledge action. */
 export const ALARM_CATEGORY = 'ALARM_RAISED';
 
-export type AlarmKind = 'smokerOutOfRange';
-
-export interface Alarm {
-  /** `<kind>:<raisedAt>`: one Alarm of a kind is raised at a time. */
-  readonly id: string;
-  readonly kind: AlarmKind;
-  /** The Reading that raised it (device clock). */
-  readonly raisedAt: string;
-  /** °F: the Smoker Probe on that Reading. */
-  readonly temperature: number;
-  /** Server clock. */
-  readonly acknowledgedAt?: string;
-  /** Reading time, or server clock for a Smoker Target change or a stop. */
-  readonly clearedAt?: string;
-}
+export type { Alarm, AlarmKind };
 
 /** Stored only. */
 export interface AlarmRuleStored {

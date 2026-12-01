@@ -155,6 +155,9 @@ enum AccessibilityID {
     static func cookDetailMilestoneState(_ id: String) -> String { "cookDetail.milestone.\(id).state" }
     static func cookDetailAcknowledge(_ id: String) -> String { "cookDetail.acknowledge.\(id)" }
     static let cookDetailAcknowledgeProblem = "cookDetail.acknowledgeProblem"
+    static func cookDetailAlarm(_ id: String) -> String { "cookDetail.alarm.\(id)" }
+    static func cookDetailAcknowledgeAlarm(_ id: String) -> String { "cookDetail.acknowledgeAlarm.\(id)" }
+    static let cookDetailAcknowledgeAlarmProblem = "cookDetail.acknowledgeAlarmProblem"
 }
 
 /// The app name and version, at the top of the signed-out screens.
