@@ -15,6 +15,7 @@
 
 set -euo pipefail
 
+# shellcheck disable=SC2034  # read by device-common.sh, sourced below
 PROG=delete-device.sh
 # shellcheck source=device-common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/device-common.sh"
