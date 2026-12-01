@@ -1,6 +1,7 @@
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client';
+import { ApnsConfigError } from '../../shared/apns/apns-config';
 import { ApnsTransportError } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { TemperatureUnit } from './target-alerts';
@@ -41,8 +42,12 @@ import { smokerStateOf } from './cook-smoker';
  *
  * LOGGED. Each channel call Apple refuses, or that gets no answer, is one
  * warning, {@link ACTIVITY_CHANNEL_FAILED}, with the cook id, the operation,
- * Apple's status and reason (#329; see docs/monitoring/observability.md). No
- * token, key or channel id is logged.
+ * Apple's status and reason (#329; see docs/monitoring/observability.md).
+ * Every channel call, answered or not, is also one info line,
+ * {@link channelCallMessage}, with Apple's status and, for a broadcast, the
+ * event, priority and `apns-id` (#510). A due update that fails before any
+ * channel call is one warning, {@link updateFailedMessage}. No token, key
+ * or channel id is logged.
  */
 
 export const ACTIVITY_UPDATE_INTERVAL_MS = 60 * 1000;
@@ -205,6 +210,8 @@ export interface ActivityUpdateDeps {
   now(): Date;
   /** #329: where a failed channel call is warned; absent, nothing is logged. */
   warn?(message: string): void;
+  /** #510: where every channel call is logged at info; absent, nothing is. */
+  log?(message: string): void;
 }
 
 /** #329: the stable start of the warning for a failed channel call, for App Insights. */
@@ -218,9 +225,13 @@ export type ChannelOperation = 'create' | 'broadcast' | 'delete';
  * code (e.g. `ECONNRESET`) when it is a bare code word, and `error` for
  * anything else, such as a provider token that could not be signed.
  */
-function errorCode(error: unknown): string {
+export function errorCode(error: unknown): string {
   if (error instanceof ApnsTransportError) {
     return 'apns_unreachable';
+  }
+  if (error instanceof ApnsConfigError) {
+    // Names the missing setting, never a value.
+    return error.code;
   }
   const code = (error as { code?: unknown } | undefined)?.code;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : 'error';
@@ -236,21 +247,59 @@ export function channelFailureMessage(
   return `${ACTIVITY_CHANNEL_FAILED} op=${operation} cookId=${cookId} status=${status} reason=${reason ?? 'none'}`;
 }
 
+/** #510: the payload's `aps.event` (`update`, `end`), `none` without one. */
+function eventOf(payload: unknown): string {
+  const event = (payload as { aps?: { event?: unknown } } | undefined)?.aps?.event;
+  return typeof event === 'string' && /^[a-z]{1,16}$/.test(event) ? event : 'none';
+}
+
+/** #510: Apple's `apns-id`, a UUID; `none` without one, or for anything else. */
+function apnsIdOf(result: PushResult | undefined): string {
+  const id = result?.apnsId;
+  return id !== undefined && /^[0-9A-Fa-f-]{1,64}$/.test(id) ? id : 'none';
+}
+
+/**
+ * #510: the info line for one channel call, answered or not. A create says
+ * whether Apple made a channel; a broadcast says which event at which
+ * priority, and Apple's `apns-id`. Never a token, key or channel id.
+ */
+export function channelCallMessage(
+  operation: ChannelOperation,
+  cookId: string,
+  status: number | 'none',
+  detail: string
+): string {
+  // The words are written here, not in a module constant, so the tests that
+  // build a line hold them (a constant is evaluated once, at load).
+  const head = `activity channel call op=${operation} cookId=${cookId} status=${status}`;
+  return detail === '' ? head : `${head} ${detail}`;
+}
+
+/**
+ * #510: the warning for a due update that failed before any channel call:
+ * the reading stream's `step` (`unit`, `write`) when it has one, and the
+ * error as one word ({@link errorCode}), never its text.
+ */
+export function updateFailedMessage(cookId: string, error: unknown, step?: 'unit' | 'write'): string {
+  const where = step === undefined ? '' : ` step=${step}`;
+  return `activity update failed cookId=${cookId}${where} reason=${errorCode(error)}`;
+}
+
 /**
  * #329: the same channels, warning once for each call Apple refused or did
- * not answer. Answers and errors pass through unchanged.
+ * not answer. #510: and logging every call, answered or not, at info.
+ * Answers and errors pass through unchanged.
  */
 export function watchChannels(
   channels: ActivityChannels,
   cookId: string,
-  warn: ((message: string) => void) | undefined
+  warn: ((message: string) => void) | undefined,
+  log?: (message: string) => void
 ): ActivityChannels {
-  if (warn === undefined) {
-    return channels;
-  }
-  const report = (operation: ChannelOperation, status: number | 'none', reason?: string) => {
+  const quietly = (write: ((message: string) => void) | undefined, message: () => string) => {
     try {
-      warn(channelFailureMessage(operation, cookId, status, reason));
+      write?.(message());
     } catch {
       // Logging never changes the outcome.
     }
@@ -258,18 +307,24 @@ export function watchChannels(
   const watched = async <T>(
     operation: ChannelOperation,
     call: () => Promise<T>,
-    failed: (result: T) => { status: number; reason?: string } | undefined
+    failed: (result: T) => { status: number; reason?: string } | undefined,
+    detail: (result: T | undefined) => string,
+    status: (result: T) => number
   ): Promise<T> => {
     let result: T;
     try {
       result = await call();
     } catch (error) {
-      report(operation, 'none', errorCode(error));
+      quietly(log, () => channelCallMessage(operation, cookId, 'none', detail(undefined)));
+      quietly(warn, () => channelFailureMessage(operation, cookId, 'none', errorCode(error)));
       throw error;
     }
+    quietly(log, () => channelCallMessage(operation, cookId, status(result), detail(result)));
     const failure = failed(result);
     if (failure) {
-      report(operation, failure.status, failure.reason);
+      quietly(warn, () =>
+        channelFailureMessage(operation, cookId, failure.status, failure.reason)
+      );
     }
     return result;
   };
@@ -285,19 +340,25 @@ export function watchChannels(
               {
                 status: r.status,
                 reason: r.reason ?? (r.status < 300 ? 'no-channel-id' : undefined),
-              }
+              },
+        r => `channel=${r?.channelId !== undefined ? 'created' : 'none'}`,
+        r => r.status
       ),
     broadcast: push =>
       watched(
         'broadcast',
         () => channels.broadcast(push),
-        r => (r.accepted ? undefined : r)
+        r => (r.accepted ? undefined : r),
+        r => `event=${eventOf(push.payload)} priority=${push.priority} apnsId=${apnsIdOf(r)}`,
+        r => r.status
       ),
     deleteChannel: channelId =>
       watched(
         'delete',
         () => channels.deleteChannel(channelId),
-        r => (r.deleted ? undefined : r)
+        r => (r.deleted ? undefined : r),
+        () => '',
+        r => r.status
       ),
   };
 }
@@ -330,7 +391,20 @@ export async function updateCookActivity(
     if (priority === undefined) {
       return {};
     }
-    const channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
+    let client: ActivityChannels;
+    try {
+      client = deps.getChannels();
+    } catch (error) {
+      // #510: a due update that never reached Apple (missing APNs settings)
+      // is one warning, not silence.
+      try {
+        deps.warn?.(updateFailedMessage(cook.id, error));
+      } catch {
+        // Logging never changes the outcome.
+      }
+      return {};
+    }
+    const channels = watchChannels(client, cook.id, deps.warn, deps.log);
     let channelId = cook.liveActivityChannelId;
     let created = false;
     if (channelId === undefined) {
@@ -397,7 +471,7 @@ export async function endCookActivity(
   let deleted = false;
   let channels: ActivityChannels;
   try {
-    channels = watchChannels(deps.getChannels(), cook.id, deps.warn);
+    channels = watchChannels(deps.getChannels(), cook.id, deps.warn, deps.log);
   } catch {
     return { sent, deleted };
   }

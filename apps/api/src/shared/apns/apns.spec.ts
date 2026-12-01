@@ -268,7 +268,11 @@ describe('Http2ApnsTransport', () => {
       const chunks: Buffer[] = [];
       stream.on('data', (c: Buffer) => chunks.push(c));
       stream.on('end', () => {
-        seen.push({ ...headers, body: Buffer.concat(chunks).toString() });
+        seen.push({
+          ...headers,
+          body: Buffer.concat(chunks).toString(),
+          endedWithHeaders: stream.endAfterHeaders,
+        });
         stream.respond({ ':status': 400, 'apns-id': 'id-1' });
         stream.end('{"reason":"BadDeviceToken"}');
       });
@@ -297,6 +301,46 @@ describe('Http2ApnsTransport', () => {
       'apns-topic': 'com.meatgeek.ios',
       body: '{"aps":{}}',
     });
+  });
+
+  // #510: Node ends a DELETE stream with its headers, so writing a body
+  // after them failed every channel delete as `apns_unreachable`.
+  it('sends a DELETE with no body and returns Apple\'s answer', async () => {
+    const response = await new Http2ApnsTransport().send({
+      authority,
+      deviceToken: '',
+      path: '/1/apps/com.meatgeek.ios/channels',
+      method: 'DELETE',
+      headers: { authorization: 'bearer t', 'apns-channel-id': 'channel-1' },
+      body: '',
+    });
+
+    expect(response.status).toBe(400);
+    expect(seen[seen.length - 1]).toMatchObject({
+      ':method': 'DELETE',
+      ':path': '/1/apps/com.meatgeek.ios/channels',
+      'apns-channel-id': 'channel-1',
+      body: '',
+      endedWithHeaders: true,
+    });
+  });
+
+  it('ends a request with an empty body at its headers, whatever its method', async () => {
+    const response = await new Http2ApnsTransport().send({
+      authority,
+      deviceToken: 'abc123',
+      headers: {},
+      body: '',
+    });
+
+    expect(response.status).toBe(400);
+    expect(seen[seen.length - 1]).toMatchObject({ ':method': 'POST', body: '', endedWithHeaders: true });
+  });
+
+  it('sends a body after the headers', async () => {
+    await new Http2ApnsTransport().send({ authority, deviceToken: 'abc123', headers: {}, body: '{}' });
+
+    expect(seen[seen.length - 1]).toMatchObject({ body: '{}', endedWithHeaders: false });
   });
 
   it('fails with a bare error when nothing answers', async () => {

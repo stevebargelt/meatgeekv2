@@ -600,6 +600,35 @@ What the common reasons mean:
 - **`ExpiredChannel`, `BadChannelId`, or a 410** (on `broadcast`): the channel is gone. The API forgets it and the next reading makes a new one.
 - **`InvalidProviderToken`, `ExpiredProviderToken`** (403): the signing key or its key id or team id is wrong; check `GET /api/health/apns` (`apps/api/src/functions/health/apns-health.ts`).
 - **`TooManyRequests`** (429): too many channel calls; Apple limits how many channels an app may hold.
+- **`apns_unreachable` on every `delete`**, while creates and broadcasts work: before #510 the API's HTTP/2 transport wrote an empty body after Node had already ended the `DELETE` request with its headers. The write failed locally ("write after end") and was reported as `apns_unreachable`, but no delete reached Apple. Seen on dev on 2026-12-01.
+
+## Lock-screen activity: every channel call (#510)
+
+The warnings above show only failures. Every channel call, answered or not, is also one info line starting `activity channel call op=`:
+
+```
+activity channel call op=create cookId=<cook id> status=201 channel=created
+activity channel call op=broadcast cookId=<cook id> status=200 event=update priority=5 apnsId=<Apple's apns-id>
+activity channel call op=broadcast cookId=<cook id> status=200 event=end priority=10 apnsId=<Apple's apns-id>
+activity channel call op=delete cookId=<cook id> status=204
+```
+
+`status` is `none` when Apple did not answer (the warning then gives the reason). `channel=none` is a create that made no channel. `event=update` at `priority=5` is the minute update; at `priority=10`, a target reached since the last one. `event=end` is the stop's end, or the 8-hour restart's end of the old activity. `apnsId` is Apple's `apns-id` for that push (`none` if Apple sent none), to quote to Apple or match in the phone's Console. The line never carries a channel id, a token or a key.
+
+A due update that fails before any channel call is one warning, `activity update failed cookId=<cook id> step=<unit|write> reason=<code>` from the reading stream (the device's unit could not be read, or the cook write after the send failed), or `activity update failed cookId=<cook id> reason=<APNS_..._missing>` when an APNs setting is missing. An update that is not due yet (the last accepted one is under a minute old) logs nothing.
+
+Did a cook's minute updates go out, and what did Apple answer:
+
+```kusto
+traces
+| where timestamp > ago(1h)
+| where message startswith "activity channel call op=" or message startswith "activity update failed"
+| where message has "cookId=<cook id>"
+| project timestamp, message
+| order by timestamp asc
+```
+
+About one `op=broadcast … status=200 event=update` a minute while readings arrive means the server sends and Apple accepts; if the lock screen still does not move, the phone's activity is not subscribed to that channel (it was started without it, or on an earlier one). No broadcast lines at all, with readings arriving, means the server is not sending: look for `activity update failed` and for the cook's `liveActivityChannelId`. Info traces are sampled with the rest of App Insights' telemetry (`host.json`), so under load a minute may be missing from the query without being missing from Apple.
 
 ## Live alerts: what each one means and what to do
 

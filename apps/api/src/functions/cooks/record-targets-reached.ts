@@ -22,7 +22,7 @@ import {
   type AlertOutcome,
   type TemperatureUnit,
 } from './target-alerts';
-import { updateCookActivity } from './cook-activity';
+import { updateCookActivity, updateFailedMessage } from './cook-activity';
 import { milestoneFields, milestoneStateOf } from './cook-milestones';
 import { alarmFields, alarmsAfterReadings, alarmStateOf } from './cook-alarms';
 import {
@@ -68,6 +68,8 @@ import { applyMilestoneReadings } from './milestone-rule';
  * has reached its target since the last update. It runs after the alerts, so
  * it never delays one, and a failure in it never throws: it costs that
  * update, which is due again with the next batch, never a retry of the batch.
+ * Each channel call is logged with the cook id, and a failure before any call
+ * (the device's unit, or the write after it) is one warning (#510).
  *
  * FAILURES. An owner read or a cook write that fails, or an alert Apple gave
  * no answer for (a network failure, a 5xx, a 429), makes the invocation
@@ -193,24 +195,33 @@ async function updateActivity(
   deps: RecordTargetsReachedDeps,
   context: InvocationContext
 ): Promise<number> {
+  // #510: a step that throws is one warning naming the step, never its text.
+  let step: 'unit' | 'write' = 'unit';
   try {
     const unit = await deps.temperatureUnitOf(group.userId, group.deviceId);
     const outcome = await updateCookActivity(cook, newest(group.readings), unit, {
       getChannels: () => deps.getActivityChannels(),
       now: () => deps.now(),
       warn: message => context.warn(message),
+      log: message => context.log(message),
     });
     if (outcome.write) {
       const write = outcome.write;
       // Only onto the channel the update used: another writer may have
       // stored a different one since the cook was read.
       const used = cook.liveActivityChannelId;
+      step = 'write';
       await repository.updateActiveCook(group.userId, group.cookId, current =>
         current.liveActivityChannelId === used ? write : undefined
       );
     }
     return outcome.sent === undefined ? 0 : 1;
-  } catch {
+  } catch (error) {
+    try {
+      context.warn(updateFailedMessage(group.cookId, error, step));
+    } catch {
+      // Logging never changes the outcome.
+    }
     return 0;
   }
 }

@@ -112,19 +112,23 @@ export interface StartCookDeps {
   /** #250: creates the cook's lock-screen broadcast channel, so the app can
    *  start its activity subscribed to it. Absent, or answering undefined: the
    *  cook starts without one, and its first reading creates it. A refused
-   *  or unanswered call is warned through `warn` (#329). */
+   *  or unanswered call is warned through `warn` (#329), and the call is
+   *  logged through `log` (#510). */
   createActivityChannel?: (
     cookId: string,
-    warn: (message: string) => void
+    warn: (message: string) => void,
+    log?: (message: string) => void
   ) => Promise<string | undefined>;
   /** #334: deletes a channel `createActivityChannel` made for a start that
    *  stored no cook (409, a replay or 422), so it does not
    *  count against Apple's per-app channel limit. A refused or unanswered
-   *  call is warned through `warn`; a throw is ignored. */
+   *  call is warned through `warn`, and the call logged through `log`
+   *  (#510); a throw is ignored. */
   deleteActivityChannel?: (
     channelId: string,
     cookId: string,
-    warn: (message: string) => void
+    warn: (message: string) => void,
+    log?: (message: string) => void
   ) => Promise<void>;
   /** #368: the Owner's default Smoker Range (`preferences.defaultSmokerRange`),
    *  or `undefined` when they set none. Absent, throwing, or answering a value
@@ -170,9 +174,9 @@ async function startActivities(
 export function activityChannelCreator(
   getChannels: () => ActivityChannels
 ): NonNullable<StartCookDeps['createActivityChannel']> {
-  return async (cookId, warn) => {
+  return async (cookId, warn, log) => {
     try {
-      return (await watchChannels(getChannels(), cookId, warn).createChannel()).channelId;
+      return (await watchChannels(getChannels(), cookId, warn, log).createChannel()).channelId;
     } catch {
       return undefined;
     }
@@ -186,9 +190,9 @@ export function activityChannelCreator(
 export function activityChannelDeleter(
   getChannels: () => ActivityChannels
 ): NonNullable<StartCookDeps['deleteActivityChannel']> {
-  return async (channelId, cookId, warn) => {
+  return async (channelId, cookId, warn, log) => {
     try {
-      await watchChannels(getChannels(), cookId, warn).deleteChannel(channelId);
+      await watchChannels(getChannels(), cookId, warn, log).deleteChannel(channelId);
     } catch {
       // The channel is left; nothing else depends on it.
     }
@@ -409,7 +413,11 @@ export async function startCookHandler(
     if (deps.createActivityChannel) {
       let channelId: string | undefined;
       try {
-        channelId = await deps.createActivityChannel(newCook.id, message => context.warn(message));
+        channelId = await deps.createActivityChannel(
+          newCook.id,
+          message => context.warn(message),
+          message => context.log(message)
+        );
       } catch {
         channelId = undefined;
       }
@@ -433,8 +441,11 @@ export async function startCookHandler(
     const madeChannel = newCook.liveActivityChannelId;
     if (result.outcome !== 'created' && madeChannel !== undefined && deps.deleteActivityChannel) {
       try {
-        await deps.deleteActivityChannel(madeChannel, newCook.id, message =>
-          context.warn(message)
+        await deps.deleteActivityChannel(
+          madeChannel,
+          newCook.id,
+          message => context.warn(message),
+          message => context.log(message)
         );
       } catch {
         // Cleanup never changes the answer.

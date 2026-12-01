@@ -13,7 +13,10 @@ import {
   restartCutoff,
   restartDue,
 } from './cook-activity-restart';
+import type { InvocationContext, Timer } from '@azure/functions';
+
 import {
+  restartCookActivitiesHandler,
   restartDueCookActivities,
   type RestartCookActivitiesDeps,
 } from './restart-cook-activities';
@@ -342,5 +345,42 @@ describe('restartDueCookActivities (the timer)', () => {
     expect(sweep.restarted).toBe(0);
     expect(w.apple.broadcasts.map(b => b.channelId)).toEqual(['channel-new']);
     expect(w.apple.deleted).toEqual(['channel-new']);
+  });
+
+  describe('#510: the timer logs its channel calls through the invocation', () => {
+    function invocation() {
+      const logs: string[] = [];
+      const warnings: string[] = [];
+      const context = {
+        log: (message: string) => void logs.push(message),
+        warn: (message: string) => void warnings.push(message),
+      } as unknown as InvocationContext;
+      return { context, logs, warnings };
+    }
+
+    it('each channel call of a restart is one info line', async () => {
+      const w = world(cook(), at(7.5));
+      const { context, logs, warnings } = invocation();
+
+      await restartCookActivitiesHandler({} as Timer, context, w.deps);
+
+      expect(logs.filter(line => line.startsWith('activity channel call op='))).toEqual([
+        'activity channel call op=create cookId=cook-1 status=201 channel=created',
+        'activity channel call op=broadcast cookId=cook-1 status=200 event=end priority=10 apnsId=none',
+        'activity channel call op=delete cookId=cook-1 status=204',
+      ]);
+      expect(warnings).toEqual([]);
+    });
+
+    it('a refused channel call is one warning', async () => {
+      const w = world(cook(), at(7.5));
+      const refusing = fakeApple({ channel: undefined });
+      w.deps.getChannels = () => refusing.channels;
+      const { context, warnings } = invocation();
+
+      await restartCookActivitiesHandler({} as Timer, context, w.deps);
+
+      expect(warnings).toEqual(['activity channel call failed op=create cookId=cook-1 status=500 reason=none']);
+    });
   });
 });

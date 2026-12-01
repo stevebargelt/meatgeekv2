@@ -69,14 +69,16 @@ interface Captured {
   ctx: InvocationContext;
   messages: () => SignalROutputMessage[] | undefined;
   warnings: string[];
+  logs: string[];
 }
 
 function mockContext(): Captured {
   let captured: SignalROutputMessage[] | undefined;
   const warnings: string[] = [];
+  const logs: string[] = [];
   const ctx = {
     invocationId: INVOCATION_ID,
-    log: () => undefined,
+    log: (message: unknown) => void logs.push(String(message)),
     warn: (message: string) => void warnings.push(message),
     error: () => undefined,
     extraOutputs: {
@@ -87,7 +89,7 @@ function mockContext(): Captured {
       },
     },
   } as unknown as InvocationContext;
-  return { ctx, messages: () => captured, warnings };
+  return { ctx, messages: () => captured, warnings, logs };
 }
 
 /**
@@ -469,6 +471,21 @@ describe('startCookHandler', () => {
 
         expect(res.status).toBe(409);
         expect(apns.calls).toEqual(['create channel-1', 'delete channel-1']);
+      });
+
+      it('#510: the create and the cleanup delete are each one info line', async () => {
+        const { ctx, logs } = mockContext();
+        const repo = fakeRepository();
+        repo.seedActive({ ...validBody, id: OTHER_COOK_ID, userId: PRINCIPAL_USER_ID } as Cook);
+        const { deps } = authedDeps(repo);
+        const apns = fakeApns();
+
+        await startCookHandler(mockRequest(validBody), ctx, { ...deps, ...apns.channelDeps });
+
+        expect(logs.filter(line => line.startsWith('activity channel call op='))).toEqual([
+          `activity channel call op=create cookId=${validBody.id} status=201 channel=created`,
+          `activity channel call op=delete cookId=${validBody.id} status=204`,
+        ]);
       });
 
       it('a replay keeps the stored cook\'s channel and deletes the one it made', async () => {
