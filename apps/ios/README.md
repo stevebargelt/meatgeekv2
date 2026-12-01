@@ -478,7 +478,13 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   `COOK_ALREADY_ACTIVE` says "This device already has an active cook." with a
   button that opens it; a 503 `DEVICE_TWIN_UPDATE_FAILED` says the cook was
   saved but the device was not told, with Retry (same id and body) and Open
-  the cook. Other refusals keep the API's message.
+  the cook. Other refusals keep the API's message. #480: an attempt (the
+  access token, then `POST /cooks`) that has not answered after 10 s is given
+  up, its late answer dropped (`Deadline`), and the same body sent once more;
+  a second that does not answer either says "Starting the cook got no
+  answer…", so the sheet leaves "Starting…" within 20 s. Neither MSAL's
+  silent token nor URLSession (60 s per request) has a shorter bound of its
+  own, and the live proof waits 30 s.
 - **Detail** (`CookDetailModel`): status, device, start, end (or the
   elapsed time while active, `H:MM:SS` on the injected clock), the Smoker
   Target, notes, then the Cuts in Food Port order with each Milestone's state
