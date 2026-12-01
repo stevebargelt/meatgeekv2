@@ -25,4 +25,4 @@ BUTTON_REST_GAP = 0.5  # at rest, from the cap to the plunger's tip
 BUTTON_CAP_RECESS = 1.0  # the cap's outer face below the wall's outer surface: no press by brushing past
 MICRO_SD_POCKET_MARGIN = 2.0  # each side of the card along the edge, for the card's estimated place
 
-PRINT_BED =(250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z
+PRINT_BED = (250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z

@@ -113,9 +113,11 @@ Once the HAT is soldered (#389):
    and H3 holes from underneath, into the 11 mm standoffs. Screw the HAT onto the standoffs, SW1
    toward the wall.
 2. The Pi 4 sits flat on both bosses, and nothing under it touches the floor.
-3. The microSD card, in its slot, clears the pocket in the wall's inside face, and the card can be
-   pulled out and pushed back with the stack screwed down.
-4. Seen through the hole, the cap is centred on SW1's plunger.
+3. The microSD card, in its slot, clears the pocket in the wall's inside face: nothing touches its
+   end. The wall covers the card, so it can't be pulled out with the stack screwed down; to change
+   it, take the stack off.
+4. Looking down from above (the test piece has no lid), past the HAT's edge: the cap's flange is
+   centred on SW1's plunger.
 5. Press the cap with a fingertip: SW1 clicks. With the Pi 4 running, `pinctrl get 5` ends in `lo`
    while it's pressed and `hi` when it's let go (GPIO5, active low, the Pi's internal pull-up).
 6. Let go: the cap rests without pressing SW1. Draw a fingertip or a cloth along the wall's outside

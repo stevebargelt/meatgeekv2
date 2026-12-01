@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -155,6 +156,12 @@ class ButtonWallTest(unittest.TestCase):
                 self.assertGreater(overlap(self.piece, box(x + r + 0.2, y - 0.2, p.PI_UNDERSIDE_Z - 0.2,
                                                            x + r + 0.6, y + 0.2, p.PI_UNDERSIDE_Z)), VOL,
                                    "no boss up to the Pi 4")
+
+    def test_a_rest_gap_that_would_put_the_wall_into_the_boards_clearance_is_refused(self):
+        # With no rest gap the flange's outer face, and so the wall's inner face, sits 0.15 mm off the
+        # boards' edge: inside the 0.3 mm clearance.
+        with mock.patch.object(d, "BUTTON_REST_GAP", 0.0), self.assertRaisesRegex(ValueError, "clear the boards"):
+            button_wall_test_piece(self.board)
 
     def test_the_wall_stops_at_the_split_and_clears_the_pi_4_and_the_hat(self):
         self.assertAlmostEqual(self.piece.BoundingBox().zmax, p.JACK_AXIS_Z, delta=1e-3)
