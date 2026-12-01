@@ -18,15 +18,15 @@ const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtur
 const plan = planFromDiff(readFileSync(path.join(FIXTURES, 'diffs', 'changed.diff'), 'utf8'));
 const report = name =>
   JSON.parse(readFileSync(path.join(FIXTURES, 'reports', `${name}.json`), 'utf8'));
-const run = name => reportFromStryker(plan, { 'data-models': report(name) });
+const run = name => reportFromStryker(plan, { api: report(name) });
 
-const FILE = 'libs/data-models/src/lib/validation.ts';
+const FILE = 'apps/api/src/lib/validation.ts';
 
 test('mixed statuses: only changed lines count; uncovered first, then survived', () => {
   const { findings, summary } = run('mixed');
   assert.deepEqual(findings, [
     {
-      project: 'data-models',
+      project: 'api',
       file: FILE,
       line: 20,
       status: 'NoCoverage',
@@ -36,7 +36,7 @@ test('mixed statuses: only changed lines count; uncovered first, then survived',
       mutated: '{}',
     },
     {
-      project: 'data-models',
+      project: 'api',
       file: FILE,
       line: 21,
       status: 'NoCoverage',
@@ -45,7 +45,7 @@ test('mixed statuses: only changed lines count; uncovered first, then survived',
       mutated: 'true',
     },
     {
-      project: 'data-models',
+      project: 'api',
       file: FILE,
       line: 12,
       status: 'Survived',
@@ -54,7 +54,7 @@ test('mixed statuses: only changed lines count; uncovered first, then survived',
       mutated: 't <= 0',
     },
     {
-      project: 'data-models',
+      project: 'api',
       file: FILE,
       line: 20,
       status: 'Survived',
@@ -75,13 +75,14 @@ test('mixed statuses: only changed lines count; uncovered first, then survived',
     invalid: 2,
     score: 33.3,
     runtimeMs: 65000,
+    missing: [],
   });
 });
 
 test('the findings comment: marker first, counts, a table and how to act', () => {
   const comment = renderComment(plan, run('mixed'));
   assert.equal(comment.split('\n')[0], COMMENT_MARKER);
-  assert.match(comment, /\*\*2 uncovered, 2 survived\*\* on changed lines in `data-models`/);
+  assert.match(comment, /\*\*2 uncovered, 2 survived\*\* on changed lines in `api`/);
   assert.match(
     comment,
     /Mutants: 8 \(killed 1, timed out 1, survived 2, uncovered 2, invalid 2\)\. Score: 33\.3%\. Runtime: 1m 05s\./
@@ -111,12 +112,13 @@ test('all killed: no findings, and the comment says so', () => {
     invalid: 0,
     score: 100,
     runtimeMs: 42000,
+    missing: [],
   });
   const comment = renderComment(plan, result);
   assert.equal(comment.split('\n')[0], COMMENT_MARKER);
   assert.match(
     comment,
-    /No findings: every mutant on a changed line in `data-models` was killed\./
+    /No findings: every valid mutant on a changed line in `api` was killed or timed out\./
   );
   assert.match(comment, /Score: 100%\. Runtime: 42s\./);
   assert.doesNotMatch(comment, /\| Status \|/);
@@ -130,7 +132,7 @@ test('no mutants: zero counts, no score, and its own sentence', () => {
   const comment = renderComment(plan, result);
   assert.match(
     comment,
-    /No mutants: the changed lines in `data-models` gave StrykerJS nothing to mutate\./
+    /No mutants: the changed lines in `api` gave StrykerJS nothing to mutate\./
   );
   assert.match(comment, /Score: n\/a\. Runtime: 2s\./);
 });
@@ -147,8 +149,16 @@ test('compile errors only: counted as invalid, no findings, no score; repo-relat
     invalid: 2,
     score: null,
     runtimeMs: null,
+    missing: [],
   });
-  assert.match(renderComment(plan, result), /Runtime: unknown\./);
+  const comment = renderComment(plan, result);
+  assert.match(comment, /Runtime: unknown\./);
+  // Not one mutant was killed, so the comment must not say every mutant was.
+  assert.doesNotMatch(comment, /killed\./);
+  assert.match(
+    comment,
+    /No valid mutants: every mutant on a changed line in `api` failed to compile or run/
+  );
 });
 
 test('more findings than the cap: the cap is listed, uncovered first, the rest counted', () => {
@@ -179,16 +189,31 @@ test('nothing to mutate: an empty plan has its own comment', () => {
   assert.equal(
     comment,
     `${COMMENT_MARKER}\n## Mutation testing: changed lines\n\n` +
-      'Nothing to mutate: this pull request changes no non-test source in a covered project (`libs/data-models`).\n'
+      'Nothing to mutate: this pull request changes no non-test source in a covered project (`apps/api`, `apps/web`).\n'
   );
 });
 
 test('a planned project with no report is an error, and so is a report with no files', () => {
-  assert.throws(() => reportFromStryker(plan, {}), /no report for planned project data-models/);
+  assert.throws(() => reportFromStryker(plan, {}), /no report for planned project api/);
   assert.throws(
-    () => reportFromStryker(plan, { 'data-models': { schemaVersion: '2' } }),
+    () => reportFromStryker(plan, { api: { schemaVersion: '2' } }),
     /not a StrykerJS JSON report/
   );
+});
+
+test('a planned file the report has no entry for is named, never read as a clean pass', () => {
+  // StrykerJS leaves a file out when it made no mutants in it or the run did
+  // not match it (wrong --mutate paths): the comment names it either way.
+  const result = reportFromStryker(plan, {
+    api: { files: { 'apps/api/src/other.ts': { source: '', mutants: [] } } },
+  });
+  assert.deepEqual(result.summary.missing, [FILE]);
+  const comment = renderComment(plan, result);
+  assert.match(comment, new RegExp(`\\*\\*Not in the StrykerJS report:\\*\\* \`${FILE}\`\\. `));
+  assert.doesNotMatch(comment, /gave StrykerJS nothing to mutate/);
+  assert.match(comment, /No mutants on the changed lines in `api` that the report has\./);
+  // Relative keys (a report written from the project root) still match.
+  assert.deepEqual(run('mixed').summary.missing, []);
 });
 
 test('a long original is cut to one line with an ellipsis', () => {
@@ -196,7 +221,7 @@ test('a long original is cut to one line with an ellipsis', () => {
   const comment = renderComment(plan, {
     findings: [
       {
-        project: 'data-models',
+        project: 'api',
         file: FILE,
         line: 12,
         status: 'Survived',

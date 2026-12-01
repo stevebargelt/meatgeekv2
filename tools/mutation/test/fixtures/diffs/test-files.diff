@@ -1,57 +1,57 @@
-diff --git a/libs/data-models/src/lib/cook-manager.spec.ts b/libs/data-models/src/lib/cook-manager.spec.ts
+diff --git a/apps/api/src/lib/cook-manager.spec.ts b/apps/api/src/lib/cook-manager.spec.ts
 index 1111111..2222222 100644
---- a/libs/data-models/src/lib/cook-manager.spec.ts
-+++ b/libs/data-models/src/lib/cook-manager.spec.ts
+--- a/apps/api/src/lib/cook-manager.spec.ts
++++ b/apps/api/src/lib/cook-manager.spec.ts
 @@ -5,0 +6,3 @@ describe('CookManager', () => {
 +  it('starts empty', () => {
 +    expect(new CookManager().count).toBe(0);
 +  });
-diff --git a/libs/data-models/src/lib/mg9-unification.integration.spec.ts b/libs/data-models/src/lib/mg9-unification.integration.spec.ts
+diff --git a/apps/api/src/lib/mg9-unification.integration.spec.ts b/apps/api/src/lib/mg9-unification.integration.spec.ts
 index 1111111..2222222 100644
---- a/libs/data-models/src/lib/mg9-unification.integration.spec.ts
-+++ b/libs/data-models/src/lib/mg9-unification.integration.spec.ts
+--- a/apps/api/src/lib/mg9-unification.integration.spec.ts
++++ b/apps/api/src/lib/mg9-unification.integration.spec.ts
 @@ -1 +1 @@
 -import { a } from './a';
 +import { b } from './b';
-diff --git a/libs/data-models/src/lib/cosmos.emulator.spec.ts b/libs/data-models/src/lib/cosmos.emulator.spec.ts
+diff --git a/apps/api/src/lib/cosmos.emulator.spec.ts b/apps/api/src/lib/cosmos.emulator.spec.ts
 new file mode 100644
 index 0000000..2222222
 --- /dev/null
-+++ b/libs/data-models/src/lib/cosmos.emulator.spec.ts
++++ b/apps/api/src/lib/cosmos.emulator.spec.ts
 @@ -0,0 +1 @@
 +it('talks to the emulator', () => undefined);
-diff --git a/libs/data-models/src/lib/fakes.testing.ts b/libs/data-models/src/lib/fakes.testing.ts
+diff --git a/apps/api/src/lib/fakes.testing.ts b/apps/api/src/lib/fakes.testing.ts
 new file mode 100644
 index 0000000..2222222
 --- /dev/null
-+++ b/libs/data-models/src/lib/fakes.testing.ts
++++ b/apps/api/src/lib/fakes.testing.ts
 @@ -0,0 +1 @@
 +export const fake = {};
-diff --git a/libs/data-models/src/generated/types.ts b/libs/data-models/src/generated/types.ts
+diff --git a/apps/api/src/generated/types.ts b/apps/api/src/generated/types.ts
 new file mode 100644
 index 0000000..2222222
 --- /dev/null
-+++ b/libs/data-models/src/generated/types.ts
++++ b/apps/api/src/generated/types.ts
 @@ -0,0 +1 @@
 +export type Generated = string;
-diff --git a/libs/data-models/src/lib/globals.d.ts b/libs/data-models/src/lib/globals.d.ts
+diff --git a/apps/api/src/lib/globals.d.ts b/apps/api/src/lib/globals.d.ts
 new file mode 100644
 index 0000000..2222222
 --- /dev/null
-+++ b/libs/data-models/src/lib/globals.d.ts
++++ b/apps/api/src/lib/globals.d.ts
 @@ -0,0 +1 @@
 +declare const x: number;
-diff --git a/libs/data-models/src/lib/__mocks__/cosmos.ts b/libs/data-models/src/lib/__mocks__/cosmos.ts
+diff --git a/apps/api/src/lib/__mocks__/cosmos.ts b/apps/api/src/lib/__mocks__/cosmos.ts
 new file mode 100644
 index 0000000..2222222
 --- /dev/null
-+++ b/libs/data-models/src/lib/__mocks__/cosmos.ts
++++ b/apps/api/src/lib/__mocks__/cosmos.ts
 @@ -0,0 +1 @@
 +export const CosmosClient = {};
-diff --git a/libs/data-models/src/lib/temperature-calculator.test.ts b/libs/data-models/src/lib/temperature-calculator.test.ts
+diff --git a/apps/api/src/lib/temperature-calculator.test.ts b/apps/api/src/lib/temperature-calculator.test.ts
 new file mode 100644
 index 0000000..2222222
 --- /dev/null
-+++ b/libs/data-models/src/lib/temperature-calculator.test.ts
++++ b/apps/api/src/lib/temperature-calculator.test.ts
 @@ -0,0 +1 @@
 +test('x', () => undefined);

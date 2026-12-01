@@ -1,7 +1,7 @@
-diff --git a/libs/data-models/src/lib/validation.ts b/libs/data-models/src/lib/validation.ts
+diff --git a/apps/api/src/lib/validation.ts b/apps/api/src/lib/validation.ts
 index 1111111..2222222 100644
---- a/libs/data-models/src/lib/validation.ts
-+++ b/libs/data-models/src/lib/validation.ts
+--- a/apps/api/src/lib/validation.ts
++++ b/apps/api/src/lib/validation.ts
 @@ -12 +12 @@ export function validateTemperature(t: number) {
 -  return t >= 0;
 +  return t > 0;

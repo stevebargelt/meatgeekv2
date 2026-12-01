@@ -14,30 +14,31 @@ Node built-ins only. Nothing to install.
 git diff -U0 origin/main...HEAD > /tmp/pr.diff
 node tools/mutation/mutation.mjs plan --diff /tmp/pr.diff              # the plan, as JSON
 git diff -U0 origin/main...HEAD | node tools/mutation/mutation.mjs plan  # the same, from stdin
-node tools/mutation/mutation.mjs plan --diff /tmp/pr.diff --project data-models
-#   src/lib/validation.ts:12-12,src/lib/validation.ts:20-22
+node tools/mutation/mutation.mjs plan --diff /tmp/pr.diff --project api
+#   apps/api/src/lib/validation.ts:12-12,apps/api/src/lib/validation.ts:20-22
 ```
 
 The plan lists, per covered project that has changed source, each file with
 its changed line ranges and the same ranges in StrykerJS's
-`--mutate path:start-end` form, relative to the project root:
+`--mutate path:start-end` form, relative to the repository root (each
+project's `mutate` target runs StrykerJS from there):
 
 ```json
 {
   "projects": [
     {
-      "project": "data-models",
-      "root": "libs/data-models",
+      "project": "api",
+      "root": "apps/api",
       "files": [
         {
-          "path": "libs/data-models/src/lib/validation.ts",
+          "path": "apps/api/src/lib/validation.ts",
           "ranges": [
             [12, 12],
             [20, 22]
           ]
         }
       ],
-      "mutate": ["src/lib/validation.ts:12-12", "src/lib/validation.ts:20-22"]
+      "mutate": ["apps/api/src/lib/validation.ts:12-12", "apps/api/src/lib/validation.ts:20-22"]
     }
   ]
 }
@@ -45,15 +46,21 @@ its changed line ranges and the same ranges in StrykerJS's
 
 `--project NAME` prints only that project's `mutate` list, comma-separated
 (an empty line when the project has nothing to mutate): the value for
-`stryker run --mutate`.
+`npx nx run api:mutate --mutate <value>`.
 
 What counts:
 
-- **Covered projects:** `COVERED_PROJECTS` in `lib.mjs`, one list. Only
-  `libs/data-models` today; #409 adds the others one at a time.
+- **Covered projects:** `COVERED_PROJECTS` in `lib.mjs`, one list: the
+  projects with a `stryker.config.json` and a `mutate` target, `apps/api` and
+  `apps/web` today.
 - **Source:** TypeScript under `<root>/src/`. Never `*.spec.ts` or `*.test.ts`
   (emulator and integration specs included), `*.testing.ts` helpers, `*.d.ts`,
   `generated/`, `__mocks__/`, `__fixtures__/`, `__tests__/` or `test/`.
+- **Entry points:** never the files a project's Stryker config leaves out by
+  name (`apps/api/src/main.ts`, `apps/web/src/main.tsx`,
+  `apps/web/src/silent-renew/main.ts`). `--mutate` replaces the config's
+  `mutate` list, so its exclusions stop applying; each project's `exclude` in
+  `COVERED_PROJECTS` repeats them. Change both together.
 - **Lines:** lines added or changed on the new side of the diff. A pure
   deletion, a deleted file and a rename with no content change add nothing; a
   renamed file with changes is planned under its new path.
@@ -62,14 +69,19 @@ What counts:
 
 ```sh
 node tools/mutation/mutation.mjs report --plan plan.json \
-  --report data-models=libs/data-models/reports/mutation/mutation.json \
-  --summary summary.json --findings findings.json [--cap 20] > comment.md
+  --report api=reports/stryker/api/mutation.json \
+  --summary summary.json --findings findings.json [--cap 20] [--runtime-ms MS] > comment.md
 ```
 
 `--report PROJECT=FILE` gives each planned project's StrykerJS JSON report
 (mutation-testing-elements schema; file keys relative to the project root or
 to the repository root). A planned project without a report is an error. With
-an empty plan, no report is needed.
+an empty plan, no report is needed. StrykerJS leaves a file out of its report
+when it made no mutants in it, and when the run's `--mutate` did not match it.
+A planned file the report has no entry for is named in the comment ("Not in
+the StrykerJS report") and in the summary's `missing`, so neither case reads as
+a clean pass; the run log's `Found N of M file(s) to be mutated` line tells
+the two apart.
 
 Only mutants that start on a planned line count. Statuses:
 
@@ -83,8 +95,11 @@ Only mutants that start on a planned line count. Statuses:
 | `Ignored`, `Pending`           | not counted | no         |
 
 The score is (killed + timed out) / (killed + timed out + survived +
-uncovered), or none when that is zero. The runtime is the sum of the report's
-`performance` times.
+uncovered), or none when that is zero. The runtime is `--runtime-ms`, the
+time the caller measured around `stryker run`. StrykerJS 10's JSON report
+carries no times. Without `--runtime-ms`, the runtime is the sum of the
+report's `performance` times when the report has them, and otherwise
+"unknown".
 
 Outputs:
 
@@ -92,11 +107,12 @@ Outputs:
   `<!-- meatgeek-mutation-report -->`, so a workflow finds and updates its one
   comment. Findings come in a table (status, file, line, original code,
   mutated code), uncovered first, at most `--cap` (default 20) with the rest
-  counted. A pull request with no findings, one whose changed lines gave no
-  mutants, and one with nothing to mutate each get their own sentence.
+  counted. A pull request with no findings, one whose mutants all failed to
+  compile or run, one whose changed lines gave no mutants, and one with
+  nothing to mutate each get their own sentence.
 - **`--summary FILE`:** `{ nothingToMutate, mutants, killed, timeout,
-survived, uncovered, invalid, score, runtimeMs, findings }` for the job
-  summary.
+survived, uncovered, invalid, score, runtimeMs, missing, findings }` for the
+  job summary (`missing`: planned files the report has no entry for).
 - **`--findings FILE`:** every finding (uncapped) as JSON, for the review agent.
 
 Exit codes: 0 done (findings are not a failure), 2 a usage or input error.

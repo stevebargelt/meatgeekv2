@@ -3,7 +3,7 @@
 //
 //   node tools/mutation/mutation.mjs plan [--diff FILE] [--project NAME]
 //   node tools/mutation/mutation.mjs report --plan FILE --report NAME=FILE ...
-//        [--cap N] [--summary FILE] [--findings FILE]
+//        [--cap N] [--runtime-ms MS] [--summary FILE] [--findings FILE]
 //
 // Exit codes: 0 done (findings are not a failure), 2 a usage or input error.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -15,9 +15,10 @@ const USAGE = `usage:
       prints the plan as JSON. With --project, prints only that project's
       --mutate value (comma-separated, empty when it has nothing to mutate).
   mutation.mjs report --plan FILE [--report PROJECT=FILE ...] [--cap N]
-                      [--summary FILE] [--findings FILE]
+                      [--runtime-ms MS] [--summary FILE] [--findings FILE]
       Prints the pull-request comment (Markdown) for the StrykerJS JSON report of
-      each planned project. --summary and --findings write JSON.`;
+      each planned project. --summary and --findings write JSON. --runtime-ms is
+      the run's measured time: StrykerJS 10's JSON report carries none.`;
 
 function fail(message) {
   console.error(`mutation: ${message}`);
@@ -58,7 +59,12 @@ if (command === 'plan') {
   const known = new Set(['diff', 'project', 'report']);
   for (const k of Object.keys(opts)) if (!known.has(k)) fail(`unknown option --${k}`);
   if (opts.report.length) fail('--report belongs to the report command');
-  const diff = readFileSync(opts.diff ?? 0, 'utf8');
+  let diff;
+  try {
+    diff = readFileSync(opts.diff ?? 0, 'utf8');
+  } catch (err) {
+    fail(`cannot read diff ${opts.diff ?? 'from stdin'}: ${err.message}`);
+  }
   const plan = planFromDiff(diff);
   if (opts.project !== undefined) {
     const p = plan.projects.find(x => x.project === opts.project);
@@ -67,13 +73,18 @@ if (command === 'plan') {
     console.log(JSON.stringify(plan, null, 2));
   }
 } else if (command === 'report') {
-  const known = new Set(['plan', 'report', 'cap', 'summary', 'findings']);
+  const known = new Set(['plan', 'report', 'cap', 'runtime-ms', 'summary', 'findings']);
   for (const k of Object.keys(opts)) if (!known.has(k)) fail(`unknown option --${k}`);
   if (!opts.plan) fail('report needs --plan FILE');
   const plan = readJson(opts.plan, 'plan');
   if (!Array.isArray(plan?.projects)) fail(`${opts.plan} is not a plan (no "projects" list)`);
   const cap = opts.cap === undefined ? DEFAULT_CAP : Number(opts.cap);
   if (!Number.isInteger(cap) || cap < 0) fail(`--cap must be a whole number, got ${opts.cap}`);
+  const runtimeArg = opts['runtime-ms'];
+  const runtimeMs = runtimeArg === undefined ? undefined : Number(runtimeArg);
+  if (runtimeMs !== undefined && !(Number.isInteger(runtimeMs) && runtimeMs >= 0)) {
+    fail(`--runtime-ms must be a whole number of milliseconds, got ${runtimeArg}`);
+  }
   const reports = {};
   for (const spec of opts.report) {
     const eq = spec.indexOf('=');
@@ -87,6 +98,8 @@ if (command === 'plan') {
     } catch (err) {
       fail(err.message);
     }
+    // The measured time wins over the report's (StrykerJS 10 writes none).
+    if (runtimeMs !== undefined) result.summary.runtimeMs = runtimeMs;
   }
   if (opts.summary) {
     const summary = result
@@ -94,7 +107,7 @@ if (command === 'plan') {
       : {
           nothingToMutate: true,
           ...{ mutants: 0, killed: 0, timeout: 0, survived: 0, uncovered: 0, invalid: 0 },
-          ...{ score: null, runtimeMs: null, findings: 0 },
+          ...{ score: null, runtimeMs: null, missing: [], findings: 0 },
         };
     writeFileSync(opts.summary, JSON.stringify(summary, null, 2) + '\n');
   }

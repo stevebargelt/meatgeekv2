@@ -30,17 +30,20 @@ test('plan --diff FILE prints the plan as JSON', () => {
   const r = cli(['plan', '--diff', path.join(DIFFS, 'changed.diff')]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout).projects[0].mutate, [
-    'src/lib/validation.ts:12-12',
-    'src/lib/validation.ts:20-22',
+    'apps/api/src/lib/validation.ts:12-12',
+    'apps/api/src/lib/validation.ts:20-22',
   ]);
 });
 
 test('plan reads the diff from stdin, and --project prints only the --mutate value', () => {
   const diff = readFileSync(path.join(DIFFS, 'changed.diff'), 'utf8');
-  const r = cli(['plan', '--project', 'data-models'], diff);
+  const r = cli(['plan', '--project', 'api'], diff);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, 'src/lib/validation.ts:12-12,src/lib/validation.ts:20-22\n');
-  const none = cli(['plan', '--project', 'data-models'], '');
+  assert.equal(
+    r.stdout,
+    'apps/api/src/lib/validation.ts:12-12,apps/api/src/lib/validation.ts:20-22\n'
+  );
+  const none = cli(['plan', '--project', 'api'], '');
   assert.equal(none.stdout, '\n');
 });
 
@@ -55,9 +58,11 @@ test('report prints the comment and writes the summary and findings JSON', () =>
       '--plan',
       plan,
       '--report',
-      `data-models=${path.join(REPORTS, 'many.json')}`,
+      `api=${path.join(REPORTS, 'many.json')}`,
       '--cap',
       '3',
+      '--runtime-ms',
+      '65000',
       '--summary',
       summary,
       '--findings',
@@ -66,6 +71,8 @@ test('report prints the comment and writes the summary and findings JSON', () =>
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.split('\n')[0], COMMENT_MARKER);
     assert.match(r.stdout, /…and 25 more not shown\./);
+    // many.json has no performance block, like a real StrykerJS 10 report.
+    assert.match(r.stdout, /Runtime: 1m 05s\./);
     assert.deepEqual(JSON.parse(readFileSync(summary, 'utf8')), {
       nothingToMutate: false,
       mutants: 28,
@@ -75,7 +82,8 @@ test('report prints the comment and writes the summary and findings JSON', () =>
       uncovered: 3,
       invalid: 0,
       score: 0,
-      runtimeMs: null,
+      runtimeMs: 65000,
+      missing: [],
       findings: 28,
     });
     assert.equal(JSON.parse(readFileSync(findings, 'utf8')).length, 28);
@@ -103,10 +111,12 @@ test('usage errors exit 2 and say what is wrong', () =>
       [['frobnicate'], /unknown command frobnicate/],
       [['plan', '--bogus', 'x'], /unknown option --bogus/],
       [['plan', '--diff'], /--diff needs a value/],
+      [['plan', '--diff', path.join(dir, 'missing.diff')], /cannot read diff/],
       [['report'], /report needs --plan FILE/],
-      [['report', '--plan', plan], /no report for planned project data-models/],
+      [['report', '--plan', plan], /no report for planned project api/],
       [['report', '--plan', plan, '--report', 'nofile'], /--report wants PROJECT=FILE/],
       [['report', '--plan', plan, '--cap', '-1'], /--cap must be a whole number/],
+      [['report', '--plan', plan, '--runtime-ms', '1.5s'], /--runtime-ms must be a whole number/],
       [['report', '--plan', path.join(dir, 'missing.json')], /cannot read plan/],
     ];
     for (const [args, message] of cases) {

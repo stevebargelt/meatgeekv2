@@ -4,7 +4,7 @@
     "high": 80,
     "low": 60
   },
-  "projectRoot": "/work/libs/data-models",
+  "projectRoot": "/work/apps/api",
   "files": {
     "src/lib/validation.ts": {
       "language": "typescript",

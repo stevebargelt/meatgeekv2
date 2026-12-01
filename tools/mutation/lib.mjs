@@ -10,11 +10,23 @@
 /**
  * The Nx projects the mutation check covers, in rollout order (#409). One
  * list: add a project here when its Stryker config and `mutate` target exist.
+ * `exclude` repeats the repo-relative files its stryker.config.json leaves out
+ * by name (route wiring, entry points): a `--mutate` list replaces the
+ * config's, so its `!` patterns no longer apply and the plan must skip them.
  *
- * @typedef {{ name: string, root: string }} CoveredProject
+ * @typedef {{ name: string, root: string, exclude?: string[] }} CoveredProject
  * @type {CoveredProject[]}
  */
-export const COVERED_PROJECTS = [{ name: 'data-models', root: 'libs/data-models' }];
+export const COVERED_PROJECTS = [
+  // apps/api/stryker.config.json
+  { name: 'api', root: 'apps/api', exclude: ['apps/api/src/main.ts'] },
+  // apps/web/stryker.config.json (its src/test/** is a NOT_SOURCE pattern)
+  {
+    name: 'web',
+    root: 'apps/web',
+    exclude: ['apps/web/src/main.tsx', 'apps/web/src/silent-renew/main.ts'],
+  },
+];
 
 /** The first line of every comment: a workflow finds its one comment by it. */
 export const COMMENT_MARKER = '<!-- meatgeek-mutation-report -->';
@@ -52,6 +64,7 @@ export function projectForSource(file, projects = COVERED_PROJECTS) {
   if (!project) return null;
   if (!SOURCE_EXT.test(file)) return null;
   if (NOT_SOURCE.some(re => re.test(file))) return null;
+  if (project.exclude?.includes(file)) return null;
   return project;
 }
 
@@ -139,7 +152,8 @@ export function mergeRanges(ranges) {
 /**
  * The plan: per covered project with changed source, the files and line
  * ranges, and the same ranges in StrykerJS's `--mutate path:start-end` form
- * with paths relative to the project root (where its Stryker config runs).
+ * with repo-relative paths: each project's `mutate` target runs StrykerJS
+ * from the repository root (`npx stryker run apps/<name>/stryker.config.json`).
  * Projects come in COVERED_PROJECTS order, files in path order.
  *
  * @param {string} diffText
@@ -163,9 +177,7 @@ export function planFromDiff(diffText, projects = COVERED_PROJECTS) {
           project: p.name,
           root: p.root,
           files,
-          mutate: files.flatMap(f =>
-            f.ranges.map(([s, e]) => `${f.path.slice(p.root.length + 1)}:${s}-${e}`)
-          ),
+          mutate: files.flatMap(f => f.ranges.map(([s, e]) => `${f.path}:${s}-${e}`)),
         };
       }),
   };
@@ -194,7 +206,8 @@ const STATUS_KIND = {
  * }} Finding
  * @typedef {{
  *   mutants: number, killed: number, timeout: number, survived: number,
- *   uncovered: number, invalid: number, score: number | null, runtimeMs: number | null
+ *   uncovered: number, invalid: number, score: number | null, runtimeMs: number | null,
+ *   missing: string[]
  * }} Summary
  */
 
@@ -244,6 +257,12 @@ export function reportFromStryker(plan, reports) {
   const findings = [];
   const counts = { mutants: 0, killed: 0, timeout: 0, survived: 0, uncovered: 0, invalid: 0 };
   let runtimeMs = null;
+  /**
+   * Planned files the report has no entry for. StrykerJS omits a file it made
+   * no mutants in, and a file its --mutate did not match: the comment names
+   * them, so neither reads as a clean pass.
+   */
+  const missing = [];
   for (const planned of plan.projects) {
     const report = reports[planned.project];
     if (!report) throw new Error(`no report for planned project ${planned.project}`);
@@ -255,10 +274,12 @@ export function reportFromStryker(plan, reports) {
       runtimeMs = (runtimeMs ?? 0) + perf.setup + perf.initialRun + perf.mutation;
     }
     const rangesOf = new Map(planned.files.map(f => [f.path, f.ranges]));
+    const reported = new Set();
     for (const [key, entry] of Object.entries(report.files)) {
       const file = repoPath(key, planned.root);
       const ranges = rangesOf.get(file);
       if (!ranges) continue;
+      reported.add(file);
       for (const m of entry.mutants ?? []) {
         const line = m.location?.start?.line;
         if (!Number.isInteger(line) || !inRanges(line, ranges)) continue;
@@ -279,6 +300,7 @@ export function reportFromStryker(plan, reports) {
         });
       }
     }
+    for (const f of planned.files) if (!reported.has(f.path)) missing.push(f.path);
   }
   const rank = f => (f.status === 'NoCoverage' ? 0 : 1);
   findings.sort(
@@ -296,6 +318,7 @@ export function reportFromStryker(plan, reports) {
       ...counts,
       score: valid === 0 ? null : Math.round((detected / valid) * 1000) / 10,
       runtimeMs,
+      missing,
     },
   };
 }
@@ -346,10 +369,30 @@ export function renderComment(
   const { findings, summary } = result;
   const s = summary;
   const scope = plan.projects.map(p => `\`${p.project}\``).join(', ');
-  if (s.mutants === 0) {
+  const missing = s.missing ?? [];
+  if (missing.length > 0) {
+    out.push(
+      `**Not in the StrykerJS report:** ${missing.map(f => `\`${f}\``).join(', ')}. ` +
+        'StrykerJS leaves out a file it made no mutants in, and a file the run did not ' +
+        'match; the run log\'s "Found N of M file(s) to be mutated" line tells which. ' +
+        'The counts below leave these files out.',
+      ''
+    );
+  }
+  const detected = s.killed + s.timeout;
+  if (s.mutants === 0 && missing.length > 0) {
+    out.push(`No mutants on the changed lines in ${scope} that the report has.`);
+  } else if (s.mutants === 0) {
     out.push(`No mutants: the changed lines in ${scope} gave StrykerJS nothing to mutate.`);
+  } else if (findings.length === 0 && detected === 0) {
+    out.push(
+      `No valid mutants: every mutant on a changed line in ${scope} failed to compile or run, ` +
+        'so they say nothing about the tests.'
+    );
   } else if (findings.length === 0) {
-    out.push(`No findings: every mutant on a changed line in ${scope} was killed.`);
+    out.push(
+      `No findings: every valid mutant on a changed line in ${scope} was killed or timed out.`
+    );
   } else {
     out.push(
       `**${s.uncovered} uncovered, ${s.survived} survived** on changed lines in ${scope}. ` +
