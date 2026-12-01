@@ -128,6 +128,47 @@ enum LivePoll {
     }
 }
 
+/// #469: the cook screen is a SwiftUI `List`, which builds a row only once it
+/// scrolls into view. A row below the live panel and a long cook's chart (the
+/// status, Stop cook, the connection log) is not in the hierarchy, so no
+/// query finds it, until the screen is swiped to it.
+enum LiveScroll {
+    /// Calls `swipe` until `shows` holds, at most `limit` times. Returns how
+    /// many swipes it made, so a caller can swipe back as far.
+    static func reveal(limit: Int, shows: () -> Bool, swipe: () -> Void) -> Int {
+        var swipes = 0
+        while !shows() && swipes < limit {
+            swipe()
+            swipes += 1
+        }
+        return swipes
+    }
+
+    /// `LivePoll.find` that keeps scrolling while it waits: after each look
+    /// that found nothing before the deadline, `clearing` runs, then, while
+    /// `scroll` holds, `swipe`, at most `limit` times in the whole wait.
+    /// Swiping once before the wait is not enough: the status can show on a
+    /// cook screen just opened, while its chart still reads "Loading…", and
+    /// leave the hierarchy when the chart or the live panel's log grows above
+    /// it. Returns what `look` found, or nil, and how many swipes it made.
+    static func find<T>(
+        by deadline: Date, limit: Int, every: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        clearing: () throws -> Void, scroll: () -> Bool, swipe: () -> Void,
+        look: () throws -> T?
+    ) rethrows -> (found: T?, swipes: Int) {
+        var swipes = 0
+        let found = try LivePoll.find(by: deadline, every: every, now: now, sleep: sleep, clearing: {
+            try clearing()
+            if swipes < limit && scroll() {
+                swipe()
+                swipes += 1
+            }
+        }, look: look)
+        return (found, swipes)
+    }
+}
+
 @MainActor
 enum Live {
     /// Waits up to `bound` for `element` to exist; throws naming `what`.

@@ -116,6 +116,82 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertFalse(already.runID.isEmpty)
     }
 
+    /// #469: an element already on screen takes no swipe.
+    func testRevealSwipesNotAtAllWhenTheElementShows() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 5, shows: { true }, swipe: { swipes += 1 }), 0)
+        XCTAssertEqual(swipes, 0)
+    }
+
+    /// #469: a leftover cook's status, below its live panel and chart, shows
+    /// after two swipes: it stops there and says how many it made.
+    func testRevealSwipesUntilTheElementShows() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 5, shows: { swipes >= 2 }, swipe: { swipes += 1 }), 2)
+        XCTAssertEqual(swipes, 2)
+    }
+
+    /// One that never shows takes `limit` swipes and no more.
+    func testRevealStopsAtTheLimit() {
+        var swipes = 0
+        XCTAssertEqual(LiveScroll.reveal(limit: 3, shows: { false }, swipe: { swipes += 1 }), 3)
+        XCTAssertEqual(swipes, 3)
+    }
+
+    /// #469: the leftover cook's status showed on the first look, then left
+    /// the hierarchy as the chart loaded above it. The wait swipes up while
+    /// it is gone and finds it again, after the alert check of each look.
+    func testAScrollingWaitSwipesBackToARowThatLeftTheHierarchy() {
+        let clock = FakeClock()
+        var events: [String] = []
+        var inView = false
+        var looks = 0
+        let (found, swipes) = LiveScroll.find(
+            by: Date(timeIntervalSince1970: 30), limit: 5, now: { clock.now }, sleep: clock.advance,
+            clearing: { events.append("clear") }, scroll: { !inView },
+            swipe: {
+                events.append("swipe")
+                inView = events.filter { $0 == "swipe" }.count == 2
+            }
+        ) { () -> String? in
+            looks += 1
+            return inView ? "Status, Active" : nil
+        }
+        XCTAssertEqual(found, "Status, Active")
+        XCTAssertEqual(swipes, 2)
+        XCTAssertEqual(events, ["clear", "swipe", "clear", "swipe"])
+        XCTAssertEqual(looks, 3)
+    }
+
+    /// A screen with nothing to scroll past (no live panel) is never swiped:
+    /// the wait runs to its deadline and finds nothing.
+    func testAScrollingWaitSwipesNotWhileScrollDoesNotHold() {
+        let clock = FakeClock()
+        var swiped = 0
+        let (found, swipes): (Int?, Int) = LiveScroll.find(
+            by: Date(timeIntervalSince1970: 1), limit: 5, now: { clock.now }, sleep: clock.advance,
+            clearing: {}, scroll: { false }, swipe: { swiped += 1 }
+        ) { nil }
+        XCTAssertNil(found)
+        XCTAssertEqual(swipes, 0)
+        XCTAssertEqual(swiped, 0)
+    }
+
+    /// A row that never shows takes `limit` swipes in the whole wait, then
+    /// the wait goes on looking to its deadline without swiping.
+    func testAScrollingWaitSwipesAtMostItsLimit() {
+        let clock = FakeClock()
+        var swiped = 0
+        let (found, swipes): (Int?, Int) = LiveScroll.find(
+            by: Date(timeIntervalSince1970: 30), limit: 3, now: { clock.now }, sleep: clock.advance,
+            clearing: {}, scroll: { true }, swipe: { swiped += 1 }
+        ) { nil }
+        XCTAssertNil(found)
+        XCTAssertEqual(swipes, 3)
+        XCTAssertEqual(swiped, 3)
+        XCTAssertEqual(clock.seconds, 30, "it looked on to the deadline")
+    }
+
     /// A fake clock for `LivePoll`: time moves only when a look or a sleep
     /// moves it.
     final class FakeClock {
