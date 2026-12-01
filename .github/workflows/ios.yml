@@ -130,7 +130,9 @@ jobs:
       - name: Start booting the simulator
         # The boot runs while the app compiles; "Wait for the simulator" below
         # holds the tests until it has finished.
-        run: xcrun simctl boot "${{ steps.simulator.outputs.udid }}"
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl boot "$SIMULATOR_UDID"
 
       - name: Cache SwiftPM checkouts
         # Keyed on the committed Package.resolved (HAR-161: the
@@ -151,11 +153,13 @@ jobs:
         # Default simulator signing ("Sign to Run Locally", no team): HAR-171's
         # MeatGeekMSALTests creates MSAL in the app, and MSAL's keychain cache
         # needs the build's entitlements, which CODE_SIGNING_ALLOWED=NO drops.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           xcodebuild build-for-testing \
             -project apps/ios/MeatGeek.xcodeproj \
             -scheme MeatGeek \
-            -destination "id=${{ steps.simulator.outputs.udid }}" \
+            -destination "id=$SIMULATOR_UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -skipPackagePluginValidation
 
@@ -163,19 +167,23 @@ jobs:
         # Returns once the device reports boot finished. A boot that overlaps
         # the tests lets SpringBoard refuse the app launch ("denied by service
         # delegate (SBMainWorkspace)"): seen on this job's third PR run.
-        run: xcrun simctl bootstatus "${{ steps.simulator.outputs.udid }}" -b
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
 
       - name: Test (MeatGeek scheme)
         id: test
         # The stub UI tests (MeatGeekUITests) cost about 5.5 of this job's minutes;
         # "Decide whether the UI tests run" sets RUN_UI_TESTS.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           skip=()
           if [ "$RUN_UI_TESTS" != "true" ]; then skip=(-skip-testing:MeatGeekUITests); fi
           xcodebuild test-without-building \
             -project apps/ios/MeatGeek.xcodeproj \
             -scheme MeatGeek \
-            -destination "id=${{ steps.simulator.outputs.udid }}" \
+            -destination "id=$SIMULATOR_UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/MeatGeek.xcresult" \
             "${skip[@]}"
@@ -225,12 +233,14 @@ jobs:
         # Live test plan, in ios-live-proof.yml's ios-acceptance job, against
         # dev and with the acceptance user's secrets. Here it is compiled, so a
         # change that breaks it fails the PR; nothing here runs it.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           xcodebuild build-for-testing \
             -project apps/ios/MeatGeek.xcodeproj \
             -scheme MeatGeek \
             -testPlan Live \
-            -destination "id=${{ steps.simulator.outputs.udid }}" \
+            -destination "id=$SIMULATOR_UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -skipPackagePluginValidation
 
