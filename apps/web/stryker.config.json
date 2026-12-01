@@ -9,7 +9,8 @@
     "apps/web/src/**/*.{ts,tsx}",
     "!apps/web/src/**/*.{spec,test}.{ts,tsx}",
     "!apps/web/src/test/**",
-    "!apps/web/src/main.tsx"
+    "!apps/web/src/main.tsx",
+    "!apps/web/src/silent-renew/main.ts"
   ],
   "checkers": ["typescript"],
   "tsconfigFile": "apps/web/tsconfig.app.json",
