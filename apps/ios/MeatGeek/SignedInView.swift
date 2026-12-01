@@ -129,7 +129,7 @@ struct AccountMenu: View {
             } header: {
                 Text("Signed in as")
             }
-            if profile.user != nil {
+            if profile.canEditDefaultSmokerRange {
                 Button("Default smoker range: ± \(CookText.temperature(profile.defaultSmokerRange))", systemImage: "flame") {
                     editingRange = profile.editDefaultSmokerRange()
                 }

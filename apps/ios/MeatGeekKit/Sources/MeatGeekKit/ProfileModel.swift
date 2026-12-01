@@ -64,18 +64,43 @@ public final class ProfileModel {
         user?.preferences.defaultSmokerRange ?? SmokerValidation.defaultRange
     }
 
-    /// Editing the default Smoker Range in settings (#371); nil until the
-    /// profile is read, since PUT /users/me needs its name and email.
+    /// Whether settings offer the default Smoker Range: once the profile is
+    /// read, or once it is known there is none (saving creates it, #546).
+    public var canEditDefaultSmokerRange: Bool {
+        if user != nil { return true }
+        if case .noProfile = state { return true }
+        return false
+    }
+
+    /// Editing the default Smoker Range in settings (#371). PUT /users/me
+    /// needs a name and email: the profile's, or with no profile yet the
+    /// signed-in account's, so saving creates the profile (#546). Nil while
+    /// neither is known (`canEditDefaultSmokerRange`).
     public func editDefaultSmokerRange() -> DefaultSmokerRangeModel? {
-        guard let user else { return nil }
-        return DefaultSmokerRangeModel(user: user, session: session) { [weak self] saved in
+        let onSaved: (Components.Schemas.User) -> Void = { [weak self] saved in
             self?.user = saved
             self?.state = .loaded(displayName: saved.name)
         }
+        if let user {
+            return DefaultSmokerRangeModel(
+                name: user.name, email: user.email, range: user.preferences.defaultSmokerRange,
+                session: session, onSaved: onSaved
+            )
+        }
+        guard case .noProfile = state else { return nil }
+        // An account with no email sends a blank one: the API's 400 says why
+        // in the sheet.
+        return DefaultSmokerRangeModel(
+            name: accountName, email: account?.email ?? "", range: nil, session: session, onSaved: onSaved
+        )
+    }
+
+    private var account: SignedInAccount? {
+        if case .signedIn(let account) = session.state { return account }
+        return nil
     }
 
     private var accountName: String {
-        if case .signedIn(let account) = session.state { return account.displayName }
-        return ""
+        account?.displayName ?? ""
     }
 }

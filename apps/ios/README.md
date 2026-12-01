@@ -365,6 +365,10 @@ client, whatever the client id in the config (`AppComposition` checks UI test
 mode before it reads the config). Sign-in always succeeds, and
 `GET /users/me` returns "Pat Owner".
 `MEATGEEK_UI_TEST_NOT_CONFIGURED=1` starts on the not-configured screen.
+`MEATGEEK_UI_TEST_NO_PROFILE=1` signs in as an Owner with no MeatGeek profile:
+`GET /users/me` is 404 until `PUT /users/me` (saving the default smoker range)
+creates one with the account's name "UI Test Account" and email
+`ui-test@example.test`.
 
 The device routes are served by `StubDevices`, an actor holding one launch's
 devices in memory:

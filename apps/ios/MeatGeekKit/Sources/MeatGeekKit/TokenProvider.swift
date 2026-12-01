@@ -3,9 +3,14 @@ public struct SignedInAccount: Sendable, Equatable {
     /// The name to show for the account (the token's `name` claim, or the
     /// username when there is none).
     public let displayName: String
+    /// The account's email (the token's `email` claim, or the username, which
+    /// for an Entra account is its sign-in address); nil when there is none.
+    /// What a new MeatGeek profile is created with (#546).
+    public let email: String?
 
-    public init(displayName: String) {
+    public init(displayName: String, email: String? = nil) {
         self.displayName = displayName
+        self.email = email
     }
 }
 

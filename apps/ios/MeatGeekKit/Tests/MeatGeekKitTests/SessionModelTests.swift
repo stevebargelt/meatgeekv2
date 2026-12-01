@@ -412,11 +412,36 @@ struct UITestModeTests {
         #expect(session.state == .signedOut(message: nil))
 
         await session.signIn()
-        #expect(session.state == .signedIn(SignedInAccount(displayName: UITestMode.accountName)))
+        #expect(session.state == .signedIn(SignedInAccount(displayName: UITestMode.accountName, email: UITestMode.accountEmail)))
 
         let profile = ProfileModel(session: session)
         await profile.load()
         #expect(profile.state == .loaded(displayName: StubAPI.uiTestUserName))
+    }
+
+    @Test("MEATGEEK_UI_TEST_NO_PROFILE=1: GET /users/me is 404 until saving the default range creates the profile (#546)")
+    func noProfile() async throws {
+        let (session, _, _, _, _) = UITestMode.makeApp(environment: [
+            "MEATGEEK_UI_TEST": "1", "MEATGEEK_UI_TEST_NO_PROFILE": "1",
+        ])
+        await session.restore()
+        await session.signIn()
+        #expect(session.state == .signedIn(SignedInAccount(displayName: UITestMode.accountName, email: UITestMode.accountEmail)))
+
+        let profile = ProfileModel(session: session)
+        await profile.load()
+        #expect(profile.state == .noProfile(displayName: UITestMode.accountName))
+        let edit = try #require(profile.editDefaultSmokerRange())
+        edit.smokerRange = "15"
+        let saved = try #require(await edit.save())
+        #expect(saved.name == UITestMode.accountName)
+        #expect(saved.email == UITestMode.accountEmail)
+        #expect(saved.preferences.defaultSmokerRange == 15)
+
+        let again = ProfileModel(session: session)
+        await again.load()
+        #expect(again.state == .loaded(displayName: UITestMode.accountName))
+        #expect(again.defaultSmokerRange == 15)
     }
 
     @Test("MEATGEEK_UI_TEST_NOT_CONFIGURED=1 starts not configured")

@@ -213,10 +213,11 @@ extension StubAPI {
     /// `uiTest()` plus the SignalR side: `POST /negotiate` and
     /// `GET /temperatures/current/{deviceId}` are served by the returned
     /// `StubLive`, which pushes readings for the cooks this stub starts. Every
-    /// timestamp comes from `clock`.
+    /// timestamp comes from `clock`. With `profile` false the Owner has no
+    /// profile until `PUT /users/me` creates one (`UITestMode.noProfileKey`).
     @MainActor
-    public static func uiTestWithLive(clock: StubClock) -> (api: StubAPI, live: StubLive) {
-        let parts = uiTestParts(now: { clock.now })
+    public static func uiTestWithLive(clock: StubClock, profile: Bool = true) -> (api: StubAPI, live: StubLive) {
+        let parts = uiTestParts(now: { clock.now }, profile: profile)
         var api = parts.api
         let cooks = parts.cooks
         let live = StubLive(cooks: cooks, clock: clock)
@@ -225,7 +226,9 @@ extension StubAPI {
         return (api, live)
     }
 
-    private static func uiTestParts(now: @escaping @Sendable () -> Date) -> (api: StubAPI, cooks: StubCooks) {
+    private static func uiTestParts(
+        now: @escaping @Sendable () -> Date, profile hasProfile: Bool = true
+    ) -> (api: StubAPI, cooks: StubCooks) {
         var api = StubAPI()
         let devices = StubDevices(now: now)
         api.getDevicesHandler = { _ in await devices.list() }
@@ -244,7 +247,7 @@ extension StubAPI {
         api.getCookChartHandler = { input in await cooks.chart(input) }
         // The fixed user decodes from a literal, so it never fails.
         // swiftlint:disable:next force_try
-        let profile = StubProfile(user: try! user(name: uiTestUserName)) { range in
+        let profile = StubProfile(user: hasProfile ? try! user(name: uiTestUserName) : nil) { range in
             await cooks.setOwnerDefaultSmokerRange(range)
         }
         api.getUserProfileHandler = { _ in await profile.get() }

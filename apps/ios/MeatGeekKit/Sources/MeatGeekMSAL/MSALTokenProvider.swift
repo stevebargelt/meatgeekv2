@@ -159,7 +159,8 @@ public final class MSALTokenProvider: TokenProvider {
 
     private nonisolated static func signedInAccount(_ account: MSALAccount) -> SignedInAccount {
         let name = account.accountClaims?["name"] as? String
-        return SignedInAccount(displayName: name ?? account.username ?? "Signed in")
+        let email = account.accountClaims?["email"] as? String
+        return SignedInAccount(displayName: name ?? account.username ?? "Signed in", email: email ?? account.username)
     }
 
     /// MSAL's errors as `TokenProviderError`.
