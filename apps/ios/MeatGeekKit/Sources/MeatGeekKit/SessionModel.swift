@@ -27,6 +27,10 @@ public final class SessionModel {
 
     /// Shown on the signed-out screen after a 401 or an expired session.
     public nonisolated static let sessionEndedMessage = "Your session ended. Sign in again."
+    /// What a cancelled request says if one ever reaches a screen. The loads
+    /// show nothing for one (#492); this keeps URLSession's "cancelled" off
+    /// the screen everywhere else.
+    public nonisolated static let interruptedMessage = "The request was interrupted. Try again."
 
     public private(set) var state: State
     /// How many times the session has become signed in. Tells one sign-in
@@ -136,8 +140,10 @@ public final class SessionModel {
 
     /// Runs `operation` against the API. If it fails because the session is
     /// over (a 401, or a token that needs sign-in), the state moves to
-    /// signed out and this throws `SessionError.sessionEnded`; other errors
-    /// are rethrown as they are. A documented 401 *response* is not an
+    /// signed out and this throws `SessionError.sessionEnded`. A cancelled
+    /// request (`isCancellation(_:)`) is rethrown as `CancellationError`, which
+    /// a load treats as no answer, not as a problem to show (#492). Other
+    /// errors are rethrown as they are. A documented 401 *response* is not an
     /// error: callers handle `.unauthorized` by calling `endSession()`.
     public func perform<Output>(
         _ operation: (any APIProtocol) async throws -> Output
@@ -150,6 +156,7 @@ public final class SessionModel {
                 endSession()
                 throw SessionError.sessionEnded
             }
+            if Self.isCancellation(error) { throw CancellationError() }
             throw error
         }
     }
@@ -167,7 +174,19 @@ public final class SessionModel {
         return false
     }
 
+    /// True for a request that was cancelled rather than answered: Swift's
+    /// `CancellationError` and URLSession's `NSURLErrorCancelled`, also when
+    /// the generated client wraps them in a `ClientError`.
+    public nonisolated static func isCancellation(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        if let error = error as? ClientError { return isCancellation(error.underlyingError) }
+        if let error = error as? URLError { return error.code == .cancelled }
+        let error = error as NSError
+        return error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
+    }
+
     nonisolated static func describe(_ error: any Error) -> String {
+        if isCancellation(error) { return interruptedMessage }
         if let error = error as? TokenProviderError {
             switch error {
             case .signInRequired: return sessionEndedMessage

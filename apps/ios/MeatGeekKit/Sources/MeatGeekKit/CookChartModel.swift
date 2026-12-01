@@ -120,6 +120,9 @@ public final class CookChartModel {
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
             return
+        } catch is CancellationError {
+            // No answer: the chart shown stays (#492).
+            return
         } catch {
             next = .failed(APIProblem(error: error))
         }

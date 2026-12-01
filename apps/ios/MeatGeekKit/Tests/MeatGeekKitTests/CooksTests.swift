@@ -360,6 +360,57 @@ struct CooksModelTests {
         #expect(model.cooks.map(\.id) == ["kettle-only"])
     }
 
+    @Test("a refresh cancelled mid-request shows no error and keeps the list; the next refresh shows page one (#492)")
+    func refreshCancelled() async {
+        let gate = Gate()
+        let calls = Calls()
+        var api = F.api { _ in
+            calls.record("list")
+            return F.page([F.cook("c\(calls.count("list"))")])
+        }
+        let plain = api.listCooksHandler
+        api.listCooksHandler = { input in
+            if input.query.limit == CooksModel.pageSize, calls.count("list") == 1, calls.count("held") == 0 {
+                calls.record("held")
+                await gate.pass()
+                if Task.isCancelled { throw URLError(.cancelled) }
+            }
+            return try await plain(input)
+        }
+        let (_, _, model) = await F.models(api)
+        await model.start()
+
+        let pull = Task { await model.refresh() }
+        await gate.waitUntilEntered()
+        pull.cancel()
+        await pull.value
+        #expect(model.list == .loaded(cooks: [F.cook("c1")], continuationToken: nil, hasMore: false))
+
+        await model.refresh()
+        #expect(model.cooks.map(\.id) == ["c2"])
+    }
+
+    @Test("a first page whose caller went away still loads for the next caller, read once (#492)")
+    func startCallerCancelled() async {
+        let gate = Gate()
+        let queries = Recorder<F.Query>()
+        let (_, _, model) = await F.models(F.api(queries: queries) { _ in
+            await gate.pass()
+            return F.page([F.cook("c1")])
+        })
+
+        let gone = Task { await model.start() }
+        await gate.waitUntilEntered()
+        gone.cancel()
+        let shown = Task { await model.start() }
+        gate.open()
+        await gone.value
+        await shown.value
+
+        #expect(model.cooks.map(\.id) == ["c1"])
+        #expect(queries.all.count == 1)
+    }
+
     @Test("a cook started or stopped while Load more waits stays when the page arrives, and is not listed twice")
     func applyDuringLoadMore() async {
         let gate = Gate()
@@ -863,6 +914,34 @@ struct CookDetailModelTests {
         #expect(model.smokerTarget(of: cook) == "225 °F")
         #expect(model.smokerTarget(of: F.cook("old")) == nil)
         #expect(model.elapsedText(for: cook) == "1:02:03")
+    }
+
+    @Test("a first read whose caller went away still shows the cook; a cancelled reload keeps it (#492)")
+    func startCallerCancelled() async {
+        let gate = Gate()
+        let calls = Calls()
+        var api = Self.api()
+        api.getCookHandler = { _ in
+            calls.record("getCook")
+            if calls.count("getCook") == 1 { await gate.pass() }
+            if calls.count("getCook") == 2 { throw URLError(.cancelled) }
+            return .ok(.init(body: .json(Self.active)))
+        }
+        let (_, _, cooks) = await F.models(api)
+        let model = CookDetailModel(cookID: "c1", cooks: cooks)
+
+        let gone = Task { await model.start() }
+        await gate.waitUntilEntered()
+        gone.cancel()
+        let shown = Task { await model.start() }
+        gate.open()
+        await gone.value
+        await shown.value
+        #expect(model.state == .loaded(Self.active))
+
+        await model.reload()
+        #expect(model.state == .loaded(Self.active))
+        #expect(calls.count("getCook") == 2)
     }
 
     @Test("404: not found")
