@@ -2934,6 +2934,12 @@ if grep -qF "device_telemetry_principal_object_id = \"${H580_TEL_SP}\"" "$H82/ou
   ok "#580: the summary prints the dev.tfvars line Terraform reads and the client id"
 else bad "#580: the summary must print device_telemetry_principal_object_id and the client id (out: $(cat "$H82/out"))"; fi
 h580_tfvars_line="$(grep -F 'device_telemetry_principal_object_id = ' "$H82/out" | sed 's/^[[:space:]]*//' | head -1)"
+# Always, with or without terraform: the line must be exactly one quoted bare
+# GUID, what the variable's validation accepts. terraform fmt alone is not
+# enough: it parses an UNQUOTED GUID as a subtraction and passes it.
+if [[ "$h580_tfvars_line" =~ ^device_telemetry_principal_object_id\ =\ \"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\"$ ]]; then
+  ok "#580: the emitted dev.tfvars line is device_telemetry_principal_object_id = \"<bare GUID>\""
+else bad "#580: the emitted dev.tfvars line must be device_telemetry_principal_object_id = \"<GUID>\" (got '${h580_tfvars_line}')"; fi
 if command -v terraform >/dev/null 2>&1; then
   if [ -n "$h580_tfvars_line" ] && printf '%s\n' "$h580_tfvars_line" | terraform fmt - >/dev/null 2>&1; then
     ok "#580: the emitted dev.tfvars line is valid HCL"

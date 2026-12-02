@@ -30,7 +30,7 @@ BOOTSTRAP_SUITE_SHELL="${BOOTSTRAP_SUITE_SHELL:-bash}"
 # Floors, not equalities. Raise one in the same commit that adds assertions.
 # Never lower one to make a build pass: a drop means assertions stopped running.
 # If assertions were removed on purpose, say so in the commit and lower it there.
-EXPECTED_MIN_BOOTSTRAP_TEST=415                  # bootstrap.test.sh
+EXPECTED_MIN_BOOTSTRAP_TEST=434                 # bootstrap.test.sh
 EXPECTED_MIN_OIDC_SUBJECT_INTEGRATION=78         # bootstrap.oidc-subject.integration.test.sh
 
 # Bash 3.2 has no associative arrays — a case lookup is the portable form.
