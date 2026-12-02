@@ -168,6 +168,11 @@ The enrollment is disabled first, so a failure after that step still leaves
 the device unable to register again. The certificates are removed last; if
 that fails, run the script again. Nothing in DPS or IoT Hub is deleted.
 
+With a [host name](#host-names-no-arm) for `--dps` or `--hub`, it also needs
+`--resource-group` (only to name the app, since a host name does not say which
+environment it is) or `--skip-telemetry`; with neither it exits 2 before any
+`az` call.
+
 Releasing the device in the web app does not touch the certificate: the
 Device is unchanged, only its Owner is. Bringing a revoked Pi back with
 `REINSTATE=1 onboard-pi.sh` adds its certificate again.

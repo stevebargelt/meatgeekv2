@@ -35,7 +35,9 @@ resource group without -rg). Running it again changes nothing.
   --hub <name|host>        default: the only IoT hub in the resource group.
                            A host name (with a dot) for --dps or --hub is
                            used as given, with no ARM lookup and no
-                           --resource-group; it needs --auth-type login
+                           --resource-group; it needs --auth-type login.
+                           With one, pass --resource-group (it names the
+                           device-telemetry app) or --skip-telemetry
   --auth-type key|login    passed to az iot; default key
   --skip-telemetry         leave the device-telemetry app alone (for an
                            identity with no Microsoft Graph access, such as
@@ -50,6 +52,7 @@ EOF
 }
 
 SKIP_TELEMETRY=0
+RESOURCE_GROUP_GIVEN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h | --help)
@@ -59,6 +62,11 @@ while [[ $# -gt 0 ]]; do
     --skip-telemetry)
       SKIP_TELEMETRY=1
       shift
+      ;;
+    --resource-group)
+      RESOURCE_GROUP_GIVEN=1
+      parse_common_option "$1" "${2:-}"
+      shift 2
       ;;
     --*)
       parse_common_option "$1" "${2:-}" || usage_error "unknown option $1"
@@ -70,6 +78,11 @@ done
 
 validate_common_options
 if [[ $SKIP_TELEMETRY -eq 0 ]]; then
+  # A host name says nothing about the environment, so the default resource
+  # group (dev) would name the wrong app for any other one.
+  if [[ $RESOURCE_GROUP_GIVEN -eq 0 ]] && { is_host_name "$DPS_NAME" || is_host_name "$HUB_NAME"; }; then
+    usage_error "with a host name for --dps or --hub, pass --resource-group to name the device-telemetry app's environment, or --skip-telemetry to leave it alone"
+  fi
   telemetry_app_name ||
     usage_error "--resource-group '$RESOURCE_GROUP' does not end in -rg, so the device-telemetry app's name is unknown; pass --skip-telemetry to leave it alone"
 fi

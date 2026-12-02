@@ -1181,6 +1181,31 @@ func TestRevokeTelemetryAppFollowsTheResourceGroup(t *testing.T) {
 	assertCalls(t, r.calls, nil)
 }
 
+// A host name says nothing about the environment: without --resource-group,
+// revoke would take dev's app (the default group) for a device in any other.
+// It refuses before any call; with --resource-group it uses that group's app.
+func TestRevokeHostNamesNeedTheResourceGroupForTelemetry(t *testing.T) {
+	e := newEnv(t)
+	e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
+	e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
+	for _, args := range [][]string{hostArgs, {"--hub", hubHost, "--auth-type", "login"}, {"--dps", dpsHost, "--auth-type", "login"}} {
+		r := e.run(revoke, nil, append([]string{"--device-id", deviceID}, args...)...)
+		assertResult(t, r, 2, "")
+		if !strings.Contains(r.stderr, "pass --resource-group") || !strings.Contains(r.stderr, "--skip-telemetry") {
+			t.Errorf("%v: stderr:\n%s", args, r.stderr)
+		}
+		assertCalls(t, r.calls, nil)
+	}
+	r := e.run(revoke, nil, append([]string{"--device-id", deviceID, "--resource-group", "meatgeek-v2-prod-rg"}, hostArgs...)...)
+	assertResult(t, r, 0, "revoked "+deviceID+"\n")
+	app := callsOf(r.calls, "ad")
+	want := append(split("ad app list --display-name meatgeek-v2-prod-device-telemetry --query"),
+		"[?displayName=='meatgeek-v2-prod-device-telemetry'].appId", "--output", "tsv")
+	if len(app) == 0 || !reflect.DeepEqual(app[0], want) {
+		t.Errorf("app lookup:%s", formatCalls(app))
+	}
+}
+
 // callsOf returns the calls whose first word is word.
 func callsOf(cs [][]string, word string) [][]string {
 	var got [][]string
@@ -1267,14 +1292,7 @@ func TestReleaseKeepsTheTelemetryCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, manifest := range []string{"../../../package.json", "../../api/package.json"} {
-		b, err := os.ReadFile(manifest)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(b), "microsoft-graph") {
+		if strings.Contains(string(mustRead(t, manifest)), "microsoft-graph") {
 			t.Errorf("%s depends on a Microsoft Graph client", manifest)
 		}
 	}

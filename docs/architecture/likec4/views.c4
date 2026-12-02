@@ -575,7 +575,7 @@ views {
       Azure Monitor (#585). It deletes nothing in DPS or IoT Hub, and running it again changes
       nothing. Ownership is untouched: release the device in the web app (see `claimDevice`);
       a Release keeps the telemetry certificate. `onboard-pi.sh` with `REINSTATE=1` brings it
-      back and adds a fresh certificate.
+      back and adds the Pi's certificate to the app again.
     '''
 
     operator -> meatgeek.cloud.ingest.dps 'revoke-device.sh: disable the enrollment' {
