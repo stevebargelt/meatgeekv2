@@ -122,13 +122,13 @@ class BaseTest(unittest.TestCase):
         # two lid screws' columns, but for its vent slots (#539, tests/test_finish.py).
         screws = lid_screws(self.w, self.seat)
         k = counterbore_radius() + d.LID_SCREW_SKIN
-        wall = box(self.o.right_inner_x, screws[1].y + k, self.w.floor_top_z, self.w.x1, screws[3].y - k,
-                   p.JACK_AXIS_Z)
+        whole = box(self.o.right_inner_x, screws[1].y + k, self.w.floor_top_z, self.w.x1, screws[3].y - k,
+                    p.JACK_AXIS_Z)
+        wall = whole
         for vent in base_vents(self.board):
             if vent.wall == "right":
                 wall = wall.cut(vent.solid())
-        self.assertLess(wall.Volume(), box(self.o.right_inner_x, screws[1].y + k, self.w.floor_top_z, self.w.x1,
-                                           screws[3].y - k, p.JACK_AXIS_Z).Volume() - 1, "no vent slots")
+        self.assertLess(wall.Volume(), whole.Volume() - 1, "no vent slots")
         self.assertSolid(wall, "a hole in the right end")
 
     def test_the_four_m25_holes_line_up_with_h1_to_h4_and_take_a_screw_from_below(self):

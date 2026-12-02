@@ -26,7 +26,7 @@ from case import design as d
 from case import parts as p
 from case.backwall import BackWall, jack_hole_radius, layout
 from case.board import HatBoard
-from case.buttonwall import seat
+from case.buttonwall import micro_sd_pocket_y, seat
 
 
 @dataclass(frozen=True)
@@ -95,11 +95,6 @@ def _between(lo: float, hi: float, keep_outs: list[tuple[float, float]]) -> list
     return [slot for a, b in spans for slot in _fill(a, b)]
 
 
-def micro_sd_pocket_y() -> tuple[float, float]:
-    half = p.MICRO_SD_CARD_WIDTH / 2 + d.MICRO_SD_POCKET_MARGIN
-    return p.PI_MICRO_SD_CENTRE_Y_ESTIMATE - half, p.PI_MICRO_SD_CENTRE_Y_ESTIMATE + half
-
-
 def base_vents(board: HatBoard) -> list[Vent]:
     """The slots low on the base's left and right walls: their outer mouths start at the floor's
     level inside, between the front lid screws' columns and the back-wall test piece's edge."""
@@ -129,7 +124,7 @@ def lid_vents(board: HatBoard) -> list[Vent]:
     lay = lid_layout(board)
     w = lay.wall
     inner_top = lay.face.top_z - d.TOP - d.VENT_CEILING_GAP
-    drop = d.WALL * math.tan(math.radians(d.VENT_SLOPE_DEGREES))
+    drop = (w.outer_y - w.inner_y) * math.tan(math.radians(d.VENT_SLOPE_DEGREES))
     z0 = inner_top - d.VENT_SLOT_HEIGHT - drop
     return [Vent("lid", "back", "y", 1, w.inner_y, w.outer_y, a0, a1, z0)
             for a0, a1 in _between(lay.inner_x0 + d.VENT_KEEP_OUT, lay.inner_x1 - d.VENT_KEEP_OUT, [])]
@@ -180,19 +175,20 @@ def port_labels(board: HatBoard) -> list[Label]:
     return [Label(j.label, j.axis_x, z0) for j in sorted(board.jacks.values(), key=lambda j: j.axis_x)]
 
 
-def label_cutters(board: HatBoard) -> cq.Shape:
+def label_cutter(board: HatBoard, label: Label) -> cq.Shape:
+    """The cutter for one Port label, reading upward from `label.z0` over its jack."""
     w: BackWall = layout(board)
     lean = math.radians(d.LETTERING_LEAN_DEGREES)
     # Into the wall (-y) and down: printed top down, that is up, so each letter's roof leans.
     into = cq.Vector(0, -math.cos(lean), -math.sin(lean))
     length = d.LETTERING_DEPTH / math.cos(lean)
-    cutters = []
-    for label in port_labels(board):
-        _, run = _glyphs(label.text, d.LABEL_SIZE)
-        centre = cq.Vector(label.x, w.outer_y, label.z0 + run / 2)
-        cutters.append(pressed(label.text, d.LABEL_SIZE, centre, cq.Vector(0, 0, 1), cq.Vector(0, 1, 0),
-                                into, length))
-    return cq.Compound.makeCompound(cutters)
+    _, run = _glyphs(label.text, d.LABEL_SIZE)
+    centre = cq.Vector(label.x, w.outer_y, label.z0 + run / 2)
+    return pressed(label.text, d.LABEL_SIZE, centre, cq.Vector(0, 0, 1), cq.Vector(0, 1, 0), into, length)
+
+
+def label_cutters(board: HatBoard) -> cq.Shape:
+    return cq.Compound.makeCompound([label_cutter(board, label) for label in port_labels(board)])
 
 
 # Seen from in front, the board frame's +x runs to the viewer's left (the frame is the real one mirrored).
@@ -209,7 +205,8 @@ def wordmark_centre(board: HatBoard) -> tuple[float, float]:
     return cu, (lay.plate_v0 + cv - lay.opening[1] / 2) / 2
 
 
-def wordmark_cutter(board: HatBoard) -> cq.Shape:
+def wordmark_cutter(board: HatBoard, text: str = d.WORDMARK) -> cq.Shape:
+    """The cutter for the wordmark, or for `text` in its place (the tests' handedness check)."""
     from case.lid import lid_layout
 
     f = lid_layout(board).face
@@ -217,5 +214,5 @@ def wordmark_cutter(board: HatBoard) -> cq.Shape:
     t = math.radians(f.tilt)
     out = cq.Vector(0, -math.cos(t), math.sin(t))
     # Straight down into the face: the letters' walls stand vertical however the lid lies.
-    return pressed(d.WORDMARK, d.WORDMARK_SIZE, f.point(u, v, 0), READS_ACROSS_THE_FRONT, out,
+    return pressed(text, d.WORDMARK_SIZE, f.point(u, v, 0), READS_ACROSS_THE_FRONT, out,
                     cq.Vector(0, 0, -1), d.LETTERING_DEPTH / math.sin(t))

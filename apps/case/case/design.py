@@ -98,4 +98,4 @@ LABEL_GAP = 2.0  # from the jack hole's top to the label's first letter
 WORDMARK = "MeatGeek"
 WORDMARK_SIZE = 9.0
 
-PRINT_BED =(250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z
+PRINT_BED = (250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z
