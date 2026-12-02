@@ -62,4 +62,7 @@ fetch(`${baseUrl}/otlp/v1/traces`, {
   if (response.status !== 200) console.log(await response.text());
   console.log(`trace id: ${traceId.toString('hex')}`);
   process.exitCode = response.status === 200 ? 0 : 1;
+}).catch(error => {
+  console.log(`POST /otlp/v1/traces failed: ${error.cause?.code ?? error.message}`);
+  process.exitCode = 1;
 });

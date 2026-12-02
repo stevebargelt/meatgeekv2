@@ -444,15 +444,18 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
       process.env = { ...saved };
     });
 
-    it('are built once per instance', () => {
-      expect(defaultOtlpIngestDeps()).toBe(defaultOtlpIngestDeps());
-    });
-
+    // First in the file to call defaultOtlpIngestDeps(): the deps are built
+    // once, so StrykerJS's per-test coverage credits their closures to the
+    // test that builds them, and this is the test that reads them.
     it('read each signal\'s ingestion URL from its app setting; empty is none', () => {
       process.env['MEATGEEK_OTLP_TRACES_ENDPOINT'] = TRACES_URL;
       process.env['MEATGEEK_OTLP_METRICS_ENDPOINT'] = '';
       expect(defaultOtlpIngestDeps().endpointFor('traces')).toBe(TRACES_URL);
       expect(defaultOtlpIngestDeps().endpointFor('metrics')).toBeUndefined();
+    });
+
+    it('are built once per instance', () => {
+      expect(defaultOtlpIngestDeps()).toBe(defaultOtlpIngestDeps());
     });
   });
 

@@ -7,7 +7,9 @@
  * exemplar). A removed attribute is counted in the holder's
  * `droppedAttributesCount` where OTLP has one, so the loss is visible.
  *
- * Values of an allowed key are kept as sent. Span names, event names, metric
+ * Values of an allowed key are kept as sent, unless they nest a key-value list
+ * (whose keys the allow-list never saw): then the attribute is removed. Free
+ * text under an allowed key (`exception.message`) is kept. Span names, event names, metric
  * names and status messages are kept too: they are code-chosen labels, not
  * attributes.
  *
@@ -75,9 +77,23 @@ export function isAllowedAttributeKey(key: string): boolean {
   return ALLOWED_ATTRIBUTE_KEYS.has(key) || key.startsWith(ALLOWED_ATTRIBUTE_PREFIX);
 }
 
+interface AnyValue {
+  stringValue?: string | null;
+  kvlistValue?: unknown;
+  arrayValue?: { values?: AnyValue[] | null } | null;
+}
+
 export interface KeyValue {
   key?: string | null;
-  value?: unknown;
+  value?: AnyValue | null;
+}
+
+/** A scalar, or a list of scalars. A key-value list carries keys of its own
+ *  that the allow-list never saw, so an attribute holding one, at any depth,
+ *  is removed with the rest. */
+function isFlat(value: AnyValue | null | undefined): boolean {
+  if (value?.kvlistValue) return false;
+  return (value?.arrayValue?.values ?? []).every(item => !item.kvlistValue && !item.arrayValue);
 }
 
 interface Attributed {
@@ -159,7 +175,9 @@ class Counter {
 
   keep(attributes: KeyValue[] | null | undefined): KeyValue[] {
     const list = attributes ?? [];
-    const kept = list.filter(kv => typeof kv.key === 'string' && isAllowedAttributeKey(kv.key));
+    const kept = list.filter(
+      kv => typeof kv.key === 'string' && isAllowedAttributeKey(kv.key) && isFlat(kv.value)
+    );
     this.removed += list.length - kept.length;
     return kept;
   }

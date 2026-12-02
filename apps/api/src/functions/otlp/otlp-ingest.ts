@@ -185,7 +185,7 @@ export async function otlpIngestHandler(
     );
   }
 
-  const contentType = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  const contentType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   const read: ReadBody =
     contentType === PROTOBUF ? await readBody(request) : { ok: false, status: 415 };
   const batch = read.ok ? scrubbed(signal, read.bytes) : undefined;

@@ -20,7 +20,7 @@ export type ForwardResult =
 export type FetchLike = (
   url: string,
   init: { method: 'POST'; headers: Record<string, string>; body: Uint8Array }
-) => Promise<{ status: number }>;
+) => Promise<{ status: number; body?: { cancel(): Promise<void> } | null }>;
 
 export interface ForwarderDeps {
   credential: TokenCredential;
@@ -44,14 +44,18 @@ export async function forwardOtlp(
 
   let status: number;
   try {
-    ({ status } = await deps.fetch(endpoint, {
+    const response = await deps.fetch(endpoint, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/x-protobuf',
       },
       body,
-    }));
+    });
+    status = response.status;
+    // Only the status is read. Node's fetch holds the connection until the
+    // body is read or cancelled, so a warm instance would otherwise pile them up.
+    await response.body?.cancel().catch(() => undefined);
   } catch {
     return { ok: false, kind: 'unavailable', reason: 'ingestion_unreachable' };
   }

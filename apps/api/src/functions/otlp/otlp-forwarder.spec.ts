@@ -93,6 +93,30 @@ describe('forwardOtlp (#595)', () => {
     expect(called).toBe(false);
   });
 
+  it.each([204, 400, 503])('releases the ingestion response body after a %i, so no connection is held', async status => {
+    let cancelled = 0;
+    await forwardOtlp(URL, BODY, {
+      credential: credential(tokenFor),
+      fetch: async () => ({
+        status,
+        body: {
+          cancel: async () => {
+            cancelled += 1;
+          },
+        },
+      }),
+    });
+    expect(cancelled).toBe(1);
+  });
+
+  it('still reports the status when releasing the body fails', async () => {
+    const result = await forwardOtlp(URL, BODY, {
+      credential: credential(tokenFor),
+      fetch: async () => ({ status: 204, body: { cancel: () => Promise.reject(new Error('already closed')) } }),
+    });
+    expect(result).toEqual({ ok: true });
+  });
+
   it('reports an unreachable ingestion URL as unavailable', async () => {
     const result = await forwardOtlp(URL, BODY, {
       credential: credential(tokenFor),
