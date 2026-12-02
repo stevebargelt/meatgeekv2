@@ -1,7 +1,8 @@
 // Package logging is device-controller's structured log: one JSON object per
 // line on stdout, which journald keeps and the Device's collector ships to
-// Azure Monitor (#433 decision 6). The shape matches data-pusher's logrus JSON
-// (time, level in lower case, msg, then fields), and a line logged with a
+// Azure Monitor (#433 decision 6). The keys match data-pusher's logrus JSON
+// (time, level in lower case, msg, an error under "error", then the line's
+// fields; logrus sorts its keys, so the order differs), and a line logged with a
 // context that carries a span has that span's trace_id and span_id, so it joins
 // its trace.
 package logging
@@ -17,11 +18,21 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// The fields that join a line to its trace; data-pusher writes the same two.
+// The fields that join a line to its trace; data-pusher writes the same two
+// (telemetry.LogFieldTraceID and LogFieldSpanID in apps/data-pusher).
 const (
 	TraceIDKey = "trace_id"
 	SpanIDKey  = "span_id"
 )
+
+// ErrorKey is the field an error is logged under, logrus's (data-pusher's
+// WithError) key, so one query reads both services' errors.
+const ErrorKey = "error"
+
+// Err is the error field of a line.
+func Err(err error) slog.Attr {
+	return slog.Any(ErrorKey, err)
+}
 
 // NewLogger returns a JSON logger writing to w at level and above.
 func NewLogger(w io.Writer, level slog.Leveler) *slog.Logger {
@@ -86,7 +97,8 @@ func (h traceHandler) WithGroup(name string) slog.Handler {
 }
 
 // Number is a float field that is null when v is NaN or Inf (a Probe with no
-// reading), which slog's JSON handler cannot encode and would drop the line.
+// reading), which slog's JSON handler cannot encode: it would write the field as
+// the string "!ERROR:json: unsupported value: NaN".
 func Number(key string, v float64) slog.Attr {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return slog.Any(key, nil)

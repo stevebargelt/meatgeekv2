@@ -3,6 +3,7 @@ package deviceapi
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"log/slog"
 	"strings"
 	"sync"
@@ -43,10 +44,15 @@ func (l *lockedBuffer) String() string {
 func TestRequestLines_CarryTheRequestSpanIDs(t *testing.T) {
 	logs := &lockedBuffer{}
 	prevLogger, prevProp := slog.Default(), otel.GetTextMapPropagator()
+	// slog.SetDefault also points the standard log at this logger; restoring
+	// the old default does not undo that, so restore log's output and flags too.
+	prevFlags, prevOut := log.Flags(), log.Writer()
 	slog.SetDefault(logging.NewLogger(logs, slog.LevelInfo))
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() {
 		slog.SetDefault(prevLogger)
+		log.SetFlags(prevFlags)
+		log.SetOutput(prevOut)
 		otel.SetTextMapPropagator(prevProp)
 	})
 

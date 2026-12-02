@@ -25,6 +25,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/logging"
+
 	"go.opentelemetry.io/otel/trace"
 	"gobot.io/x/gobot/v2"
 	"gobot.io/x/gobot/v2/api"
@@ -53,7 +55,7 @@ func NewRobot(src StatusSource, connections []gobot.Connection, devices []gobot.
 		if err != nil {
 			// gobot gives a command no request context, so this line has
 			// no trace ids. Temps marshals NaN as null; it does not fail.
-			slog.Error("get_temps: marshal failed", "err", err)
+			slog.Error("get_temps: marshal failed", logging.Err(err))
 		}
 		return string(res)
 	})
@@ -61,7 +63,7 @@ func NewRobot(src StatusSource, connections []gobot.Connection, devices []gobot.
 	robot.AddCommand("get_status", func(map[string]interface{}) interface{} {
 		res, err := json.Marshal(src.Status())
 		if err != nil {
-			slog.Error("get_status: marshal failed", "err", err)
+			slog.Error("get_status: marshal failed", logging.Err(err))
 		}
 		return string(res)
 	})

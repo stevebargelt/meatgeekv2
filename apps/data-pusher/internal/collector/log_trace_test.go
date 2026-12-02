@@ -73,3 +73,46 @@ func TestPollOnce_FailureLineCarriesThePollSpanIDs(t *testing.T) {
 		t.Errorf("span_id = %v, want collector.poll's %s", got, want)
 	}
 }
+
+// TestStart_InitialPollFailureIsAWarning: the first poll's failure is logged
+// as a warning ("Initial poll failed"), not as the ticker's "Poll failed"
+// error. ctx is already done, so Start polls once and returns.
+func TestStart_InitialPollFailureIsAWarning(t *testing.T) {
+	var buf bytes.Buffer
+	std := logrus.StandardLogger()
+	out, level, formatter := std.Out, std.GetLevel(), std.Formatter
+	std.SetOutput(&buf)
+	std.SetLevel(logrus.InfoLevel)
+	std.SetFormatter(&logrus.JSONFormatter{})
+	t.Cleanup(func() {
+		std.SetOutput(out)
+		std.SetLevel(level)
+		std.SetFormatter(formatter)
+	})
+
+	tp := sdktrace.NewTracerProvider()
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	c, err := New("http://127.0.0.1:1", time.Hour, tp.Tracer("t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Start(ctx); err == nil {
+		t.Fatal("Start returned nil with ctx done")
+	}
+
+	dec := json.NewDecoder(&buf)
+	for {
+		var line map[string]any
+		if err := dec.Decode(&line); err != nil {
+			t.Fatalf("no \"Initial poll failed\" line in %q (%v)", buf.String(), err)
+		}
+		if line["msg"] == "Initial poll failed" {
+			if line["level"] != "warning" {
+				t.Errorf("level = %v, want warning", line["level"])
+			}
+			return
+		}
+	}
+}

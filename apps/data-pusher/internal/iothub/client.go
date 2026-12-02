@@ -316,7 +316,7 @@ func (c *AzureClient) resolve(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if host != c.hostName {
-		logrus.WithFields(logrus.Fields{"from": c.hostName, "to": host}).Info("iothub: hub assigned")
+		logrus.WithContext(ctx).WithFields(logrus.Fields{"from": c.hostName, "to": host}).Info("iothub: hub assigned")
 		c.dropLocked()
 	}
 	c.hostName = host
@@ -371,7 +371,7 @@ func (c *AzureClient) supervise(ctx context.Context) {
 		var lost chan struct{}
 		if err == nil {
 			c.mu.Lock()
-			err = c.ensureConnectedLocked()
+			err = c.ensureConnectedLocked(ctx)
 			lost = c.lost
 			c.mu.Unlock()
 		}
@@ -415,8 +415,9 @@ func (c *AzureClient) supervise(ctx context.Context) {
 }
 
 // ensureConnectedLocked makes sure we have a live MQTT session. Each new
-// connection is handed to the twin. Caller must hold c.mu.
-func (c *AzureClient) ensureConnectedLocked() error {
+// connection is handed to the twin. Caller must hold c.mu. ctx only joins the
+// `connected` line to the caller's span (a publish's), when it has one.
+func (c *AzureClient) ensureConnectedLocked(ctx context.Context) error {
 	if c.mqttClient != nil && c.mqttClient.IsConnectionOpen() {
 		return nil
 	}
@@ -459,7 +460,7 @@ func (c *AzureClient) ensureConnectedLocked() error {
 	c.gen++
 	c.lost = lost
 	c.markLost = markLost
-	logrus.WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
+	logrus.WithContext(ctx).WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
 	if c.twin != nil {
 		c.twin.connected(twinConn{client: client, lost: lost})
 	}
@@ -537,7 +538,7 @@ func (c *AzureClient) connectForPublish(ctx context.Context) (publishConn, error
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	err := c.ensureConnectedLocked()
+	err := c.ensureConnectedLocked(ctx)
 	return publishConn{client: c.mqttClient, lost: c.lost, gen: c.gen}, err
 }
 

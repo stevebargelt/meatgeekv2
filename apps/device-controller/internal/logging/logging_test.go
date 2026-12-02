@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"log/slog"
 	"math"
 	"testing"
+	"time"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -70,9 +72,19 @@ func TestLogger_ShapeMatchesDataPusher(t *testing.T) {
 			t.Errorf("msg = %v", line["msg"])
 		}
 		ts, _ := line["time"].(string)
-		if len(ts) != len("2006-01-02T15:04:05Z07:00") && len(ts) != len("2006-01-02T15:04:05Z") {
-			t.Errorf("time = %q, want RFC 3339", ts)
+		if parsed, err := time.Parse(time.RFC3339, ts); err != nil || parsed.Format(time.RFC3339) != ts {
+			t.Errorf("time = %q, want RFC 3339 with whole seconds (logrus's TimestampFormat)", ts)
 		}
+	}
+}
+
+// An error goes under "error", the key data-pusher's WithError writes.
+func TestErr_IsLoggedUnderDataPushersKey(t *testing.T) {
+	var buf bytes.Buffer
+	NewLogger(&buf, slog.LevelInfo).Error("m", Err(errors.New("adc busy")))
+	line := decode(t, &buf)
+	if line["error"] != "adc busy" {
+		t.Errorf("line = %v, want error %q", line, "adc busy")
 	}
 }
 

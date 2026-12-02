@@ -75,7 +75,7 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := shutdownTelemetry(shutdownCtx); err != nil {
-			slog.Warn("telemetry shutdown failed", "err", err)
+			slog.Warn("telemetry shutdown failed", logging.Err(err))
 		}
 	}()
 
@@ -137,7 +137,7 @@ func main() {
 				result, err := adc.Read(probe.channel)
 
 				if err != nil {
-					slog.Error("ADC read failed", "port", probe.channel, "err", err)
+					slog.Error("ADC read failed", "port", probe.channel, logging.Err(err))
 				}
 				// A rail count (0 or 1023) converts to 0, which makes the
 				// whole window "no reading" (see rtd.Divider.Resistance).
@@ -214,7 +214,7 @@ func check(err error) {
 
 // fatal logs msg and err as one error line and exits 1, as log.Fatal did.
 func fatal(msg string, err error) {
-	slog.Error(msg, "err", err)
+	slog.Error(msg, logging.Err(err))
 	os.Exit(1)
 }
 

@@ -156,15 +156,17 @@ The Device's logs are in journald on the Pi: `journalctl -u meatgeek-pusher` and
 The collector reads only those two units and sends their lines as logs; `journalctl -u meatgeek-otelcol` shows the
 collector's own. See [the device runbook](../devices/runbook.md).
 
-Both services write one JSON object per line, with the same shape: `time` (RFC 3339), `level` (`debug`, `info`,
-`warning`, `error`), `msg`, then the line's fields. A line written inside a span also has `trace_id` and `span_id`
+Both services write one JSON object per line, with the same keys: `time` (RFC 3339), `level` (`debug`, `info`,
+`warning`, `error`), `msg`, an error (when the line has one) under `error`, then the line's fields. A line written inside a span also has `trace_id` and `span_id`
 (32 and 16 lowercase hex), the ids of that span, so it joins its trace: the line is the log record's body, and those
 two fields match the span's trace id and span id. Which lines are inside a span:
 
 - data-pusher: a failed poll (`Poll failed`, inside `collector.poll`), every line the enqueuer writes for a Reading
   (`out_of_range` and the drop errors, inside `reading.enqueue`), a refused publish (`publisher: PublishTelemetry
-  failed, will retry`, inside `publisher.publish`) and the IoT Hub client's `iothub: publish failed, retrying once`
-  under it. Lines from the twin, the connection and startup are outside any span and have neither field.
+  failed, will retry`, inside `publisher.publish`) and the IoT Hub client's lines under it: `iothub: publish failed,
+  retrying once`, and `iothub: hub assigned` and `iothub: connected` when that publish finds the hub or connects.
+  The same two lines from the connection loop, and the lines from the twin and startup, are outside any span and
+  have neither field.
 - device-controller: `deviceapi: request` and `deviceapi: recovered panic`, inside `device-controller <method>
   <path>`. gobot runs a command with no request context, so the two `marshal failed` lines from `get_status` and
   `get_temps` (which cannot happen: `Temps` encodes NaN as null) have neither field; nor have the hardware loop's
