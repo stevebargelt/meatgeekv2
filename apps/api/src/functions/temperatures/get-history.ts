@@ -1,7 +1,8 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
-import type { TemperatureHistoryResponse } from '@meatgeekv2/api-interfaces';
+import type { Cook, TemperatureHistoryResponse } from '@meatgeekv2/api-interfaces';
 
 import { principalFromRequest, unauthenticatedResponse } from '../../shared/auth/principal';
+import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { DEVICE_ID_PATTERN, getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import {
   getTemperaturesRepository,
@@ -50,6 +51,20 @@ import type { TemperaturesHandlerDeps } from './get-current';
  * never sees a reading from before their claim and paging stays right. A
  * device without `claimedAt` is not bounded. Every response that reached Cosmos carries
  * `x-meatgeek-request-charge` = the sum of the calls it made.
+ *
+ * #588: `cookId` selects the Readings that belong to the Cook BY TIME: from
+ * the Cook's Device, enqueued within `[startTime, endTime)` to the
+ * millisecond, open-ended while the Cook is Active. (Its chart,
+ * get-cook-chart.ts, reads minute rollups instead: it starts at the start of
+ * `startTime`'s minute and buckets on the reading's own timestamp.) The cook
+ * id a Device stamps on each Reading is NOT matched: it is missing for a few
+ * seconds after a start and can be stale after a stop. After the ownership
+ * read, the Cook is one point read in the caller's partition; absent, another
+ * user's, the device lock, or a Cook of another Device is 404 NOT_FOUND
+ * without reading temperatures. The Cook's window is intersected with the
+ * requested `startTime`/`endTime` and the claim bound, all inside the one page
+ * query, so it stays on the (`deviceId`, enqueued time) composite index (#505)
+ * and paging stays right. A Cook whose stored times do not parse is a 500.
  */
 
 export const HISTORY_DEFAULT_LIMIT = 100;
@@ -59,20 +74,25 @@ export const COOK_ID_MAX_LENGTH = 128;
 /** The repository surface this handler uses. */
 export type TemperatureHistoryRepositoryPort = Pick<TemperaturesRepository, 'getReadingsPage'>;
 
-/** Injection seam: the shared temperatures seam, with the history queries. */
+/** Injection seam: the shared temperatures seam, with the history queries and,
+ *  for `?cookId`, the Cook point read. */
 export interface TemperatureHistoryHandlerDeps
   extends Omit<TemperaturesHandlerDeps, 'getTemperaturesRepository'> {
   getTemperaturesRepository(): TemperatureHistoryRepositoryPort;
+  getCooksRepository(): Pick<CooksRepository, 'getCook'>;
 }
 
 export const defaultTemperatureHistoryDeps: TemperatureHistoryHandlerDeps = {
   resolvePrincipal: principalFromRequest,
   getDevicesRepository,
   getTemperaturesRepository,
+  getCooksRepository,
 };
 
 interface HistoryQuery {
   readonly filter: TemperatureHistoryFilter;
+  /** #588: the Cook whose time window bounds the page. */
+  readonly cookId?: string;
   readonly limit: number;
   readonly continuationToken?: string;
 }
@@ -164,14 +184,42 @@ function parseHistoryQuery(request: HttpRequest): HistoryQuery | string {
 
   const filter: TemperatureHistoryFilter = {
     deviceId,
-    ...(cookId !== null ? { cookId } : {}),
     ...(startTime !== undefined ? { startTime } : {}),
     ...(endTime !== undefined ? { endTime } : {}),
   };
   return {
     filter,
+    ...(cookId !== null ? { cookId } : {}),
     limit,
     ...(continuationToken !== null ? { continuationToken } : {}),
+  };
+}
+
+/** An optional time in epoch ms; absent is `absent` (±Infinity, so it never
+ *  wins a `Math.max`/`Math.min` against a real bound). */
+function timeMs(value: string | undefined, absent: number): number {
+  return value === undefined ? absent : Date.parse(value);
+}
+
+/**
+ * #588 — `filter` narrowed to the Cook's window: `startTime` is the later of
+ * the requested one and the Cook's, `endTime` the earlier of the requested one
+ * and the Cook's (none while the Cook is Active and none was requested). Never
+ * wider than the Cook. Both come back in the stored form (`toISOString()`). A
+ * stored Cook time that does not parse makes `toISOString()` throw a
+ * RangeError (data the API never writes), so the route answers 500 rather
+ * than an unbounded page.
+ */
+export function withinCookWindow(
+  filter: TemperatureHistoryFilter,
+  cook: Pick<Cook, 'startTime' | 'endTime'>
+): TemperatureHistoryFilter {
+  const startMs = Math.max(Date.parse(cook.startTime), timeMs(filter.startTime, -Infinity));
+  const endMs = Math.min(timeMs(cook.endTime, Infinity), timeMs(filter.endTime, Infinity));
+  return {
+    deviceId: filter.deviceId,
+    startTime: new Date(startMs).toISOString(),
+    ...(endMs === Infinity ? {} : { endTime: new Date(endMs).toISOString() }),
   };
 }
 
@@ -192,7 +240,7 @@ export async function getTemperatureHistoryHandler(
   if (typeof query === 'string') {
     return validationError(query, correlationId, context);
   }
-  const { filter, limit, continuationToken } = query;
+  const { filter, cookId, limit, continuationToken } = query;
 
   let spent: number | undefined;
   try {
@@ -211,11 +259,30 @@ export async function getTemperatureHistoryHandler(
       );
     }
 
+    let requested = filter;
+    if (cookId !== undefined) {
+      // #588: the Cook's time window on its Device, not the device's tag.
+      const { cook, requestCharge } = await deps
+        .getCooksRepository()
+        .getCook(principal.principal.userId, cookId);
+      spent += requestCharge;
+      if (!cook || cook.deviceId !== filter.deviceId) {
+        context.log(`getTemperatureHistory cook not found (requestCharge=${spent} RU)`);
+        return jsonResponse(
+          404,
+          errorBody('NOT_FOUND', 'Cook not found', context),
+          correlationId,
+          spent
+        );
+      }
+      requested = withinCookWindow(filter, cook);
+    }
+
     // HAR-136: only readings from the caller's claim onward. The effective
     // startTime is the later of the requested one and `claimedAt`.
-    const startTime = boundedStartTime(filter.startTime, claimedAtBound(ownership.device));
+    const startTime = boundedStartTime(requested.startTime, claimedAtBound(ownership.device));
     const bounded: TemperatureHistoryFilter = {
-      ...filter,
+      ...requested,
       ...(startTime !== undefined ? { startTime } : {}),
     };
     const page = await temperatures.getReadingsPage(bounded, { limit, continuationToken });
