@@ -1,0 +1,158 @@
+name: Deploy Web Production
+
+# The only path from this repository to the web app's production on Vercel
+# (#568). vercel.json turns Vercel's Git deployments off, so pushes and pull
+# requests deploy nothing; this workflow builds apps/web on the runner and
+# uploads the result with the Vercel CLI.
+#
+# Runs after a green CI/CD Pipeline run of a push to main, for the newest main
+# commit whose CI/CD Pipeline passed, and deploys only when a commit after the
+# one production serves (its /version.json), up to that one, changed something
+# the web build reads (tools/vercel/web-inputs.txt):
+# tools/vercel/should-deploy.sh decides, and logs both commits when it skips. Comparing with what production serves means
+# a deploy that failed or was skipped is caught up by the next one.
+# workflow_dispatch deploys main's tip whatever changed.
+#
+# Owner setup: the secrets VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID in
+# the vercel-production environment. See docs/development/ci-cd.md#web-deploy.
+on:
+  workflow_run:
+    workflows: ['CI/CD Pipeline']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # the newest green CI/CD Pipeline run on main
+
+env:
+  NODE_VERSION: '24'
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+  VERCEL_CLI_VERSION: '68.2.0'
+  VERSION_URL: https://meatgeekv2-web.vercel.app/version.json
+
+concurrency:
+  group: web-deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy-web:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The Vercel secrets live in this environment only, so no pull request run
+    # can read them.
+    environment: vercel-production
+    steps:
+      - name: Checkout main, with full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Not just the CI'd commit: the newest main commit with a green CI run.
+      # The concurrency group keeps one pending run and cancels an older pending
+      # one, and a later merge's CI can go red, so a run may be the last chance
+      # to deploy a web change it did not CI itself. should-deploy.sh skips when
+      # production already serves this commit or a later one.
+      # The green-runs listing lags and sorts by when a run was created, so
+      # tools/vercel/pick-head.sh takes the newest on main, by git ancestry,
+      # among the CI'd commit and the listed ones (#663).
+      - name: Pick the commit (newest green main, or main's tip by hand)
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            sha=$(git rev-parse HEAD)
+            echo "Run by hand: main's tip $sha."
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          else
+            listed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=20" \
+              --jq '.workflow_runs[].head_sha') || listed=""
+            # shellcheck disable=SC2086 # one argument per listed sha
+            bash tools/vercel/pick-head.sh HEAD "$CI_SHA" $listed
+          fi
+
+      - name: Checkout the picked commit
+        env:
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+        run: git checkout --quiet --detach "$HEAD_SHA"
+
+      - name: Decide whether the web build changed since production's commit
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "Run by hand: deploy $HEAD_SHA."
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            bash tools/vercel/should-deploy.sh "$VERSION_URL" "$HEAD_SHA"
+          fi
+
+      - name: Setup Node.js
+        if: steps.decide.outputs.deploy == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # `corepack enable` alone does not shim npm; naming npm does, so vercel
+      # build's `npm ci` runs package.json's packageManager npm.
+      - name: Enable corepack's npm (the packageManager-pinned npm)
+        if: steps.decide.outputs.deploy == 'true'
+        run: corepack enable npm
+
+      - name: Install the pinned Vercel CLI
+        if: steps.decide.outputs.deploy == 'true'
+        run: npm install --global "vercel@$VERCEL_CLI_VERSION"
+
+      - name: Pull the production project settings
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build on the runner
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          # apps/web/build/version-json.ts writes this into /version.json, which
+          # the next run and the live browser proof read.
+          VERCEL_GIT_COMMIT_SHA: ${{ steps.head.outputs.sha }}
+        run: vercel build --prod --token="$VERCEL_TOKEN"
+
+      - name: The build's version.json names the commit
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          built=$(jq -r .sha .vercel/output/static/version.json)
+          echo "version.json: $built"
+          [ "$built" = "$HEAD_SHA" ] || { echo "::error::the build reports $built, not $HEAD_SHA"; exit 1; }
+
+      - name: Deploy the build to production
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          url=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")
+          echo "Deployed $HEAD_SHA: $url"
+          echo "Deployed \`$HEAD_SHA\` to production: $url" >> "$GITHUB_STEP_SUMMARY"
