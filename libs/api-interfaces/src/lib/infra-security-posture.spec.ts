@@ -83,6 +83,19 @@ function stripComments(tf: string): string {
     .join('\n');
 }
 
+/**
+ * The browser RUM exception (#592, docs/adr/0005), as tf-static-checks.sh
+ * check 7 applies it: drop the output's name and the reference to that
+ * resource's own connection string, nothing else.
+ */
+function withoutBrowserRumOutput(tf: string): string {
+  return tf
+    .split('azurerm_application_insights.browser_rum[*].connection_string')
+    .join('')
+    .split('output "browser_rum_connection_string"')
+    .join('output');
+}
+
 describe('MG-24 S1: no plaintext runtime secrets in Terraform state', () => {
   it('no secret OUTPUTS (connection strings / keys / instrumentation keys) in any outputs.tf', () => {
     // Mirrors the tf-static-checks.sh check-7 pattern. A bare `connection_string`
@@ -92,19 +105,45 @@ describe('MG-24 S1: no plaintext runtime secrets in Terraform state', () => {
     // service's secret. No App Insights exemption for OUTPUTS: the corrected
     // coupled-invariant allowance is scoped to the Function App app_settings ONLY,
     // never to a Terraform output.
+    //
+    // One exception (#592, docs/adr/0005): the root outputs.tf names the
+    // browser RUM output and references that resource's own connection string.
+    // Only those two literal tokens are removed before the scan.
     const secretPattern =
       /connection_string|primary_key|secondary_key|access_key|shared_access_policy|instrumentation_key|InstrumentationKey=|AccountKey=|SharedAccessKey=/;
     const offenders: string[] = [];
     for (const file of outputsFiles()) {
-      const live = stripComments(fs.readFileSync(file, 'utf8'));
+      let live = stripComments(fs.readFileSync(file, 'utf8'));
+      if (path.relative(INFRA, file) === 'outputs.tf') live = withoutBrowserRumOutput(live);
       if (secretPattern.test(live)) offenders.push(path.relative(INFRA, file));
     }
     expect(offenders).toEqual([]);
   });
 
+  it('the browser RUM allowance removes only the RUM output, not another connection string', () => {
+    const rum =
+      'output "browser_rum_connection_string" {\n  value = one(azurerm_application_insights.browser_rum[*].connection_string)\n}';
+    expect(withoutBrowserRumOutput(rum)).not.toMatch(/connection_string/);
+    const swapped =
+      'output "browser_rum_connection_string" {\n  value = azurerm_application_insights.main.connection_string\n}';
+    expect(withoutBrowserRumOutput(swapped)).toMatch(/connection_string/);
+    const other = 'output "api_connection_string" {\n  value = azurerm_application_insights.main.connection_string\n}';
+    expect(withoutBrowserRumOutput(other)).toBe(other);
+  });
+
+  it('root outputs.tf exports exactly one connection string: the browser RUM one', () => {
+    const live = stripComments(read('outputs.tf'));
+    expect(live.match(/output\s+"[^"]*connection_string"/g)).toEqual([
+      'output "browser_rum_connection_string"',
+    ]);
+    expect(live).toMatch(
+      /output\s+"browser_rum_connection_string"\s*\{[^}]*value\s*=\s*one\(azurerm_application_insights\.browser_rum\[\*\]\.connection_string\)/
+    );
+  });
+
   it('root outputs.tf drops the former secret aggregate outputs', () => {
     const live = stripComments(read('outputs.tf'));
-    expect(live).not.toMatch(/output\s+"[^"]*connection_string"/);
+    expect(withoutBrowserRumOutput(live)).not.toMatch(/output\s+"[^"]*connection_string"/);
     expect(live).not.toMatch(/environment_config/);
     expect(live).not.toMatch(/device_configuration/);
   });

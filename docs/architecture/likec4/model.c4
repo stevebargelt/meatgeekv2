@@ -468,6 +468,15 @@ model {
         appinsights = service 'Application Insights' {
           technology 'workspace-based'
         }
+        webRum = service 'Browser RUM Application Insights' {
+          technology 'workspace-based, local auth on'
+          description '''
+            <prefix>-web-rum, dev only (browser_rum_enabled). The web app's JavaScript SDK cannot
+            use Entra, so this one resource keeps local auth on and its connection string (the
+            browser_rum_connection_string output) ships in the web bundle: public by design, it
+            can add telemetry here, never read it. Nothing sends to it yet (ADR 0005, #592).
+          '''
+        }
         logs = service 'Log Analytics' {
           technology '2 GB/day ingestion cap'
           description 'Diagnostic settings from IoT Hub, Cosmos, SignalR and the Function App. The daily cap (ingestion_cap_gb = 2) is the guardrail against runaway monitoring cost.'
@@ -510,6 +519,7 @@ model {
           #notBuilt
         }
         appinsights -> logs 'stores in'
+        webRum -> logs 'stores in'
         workbook -> appinsights 'queries'
         appinsights -> metricAlerts 'function-failure-rate'
         logAlerts -> logs 'queries: ingestion-cap-reached, ingestion-near-cap, device-silent-during-cook'
@@ -776,6 +786,9 @@ model {
       description 'The exporter is in the code; it is a no-op until OTEL_EXPORTER_OTLP_ENDPOINT is set. ADR 0022 points it at a collector on the Pi instead of this one.'
     }
     edge.controller -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
+      #notBuilt
+    }
+    web -[planned]-> cloud.observability.webRum 'page views, exceptions, fetch timing (JS SDK)' {
       #notBuilt
     }
     cloud.ingest.iothub -> cloud.observability.logs 'diagnostic settings'

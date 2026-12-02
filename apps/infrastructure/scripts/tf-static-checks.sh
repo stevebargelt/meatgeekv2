@@ -142,10 +142,20 @@ DIRECT_SECRET_RE='connection_string|primary_key|secondary_key|primary_access_key
 # A resource/module/data reference indexed by a built key or a secret-spelling
 # string literal. Numeric indexing (`.identity[0]`) does not match.
 INDIRECT_SECRET_RE='(azurerm_|module\.|data\.)[A-Za-z0-9_.]+\[[[:space:]]*(format|join|lookup|element|coalesce|try)\(|(azurerm_|module\.|data\.)[A-Za-z0-9_.]+\[[[:space:]]*"[^"]*(connection|string|primary_key|secondary_key|access_key|instrumentation|password|secret|shared_access)[^"]*"[[:space:]]*\]'
+# One exception (docs/adr/0005, #592): the root outputs.tf may name the browser
+# RUM output and reference that resource's own connection string, the two
+# literal tokens removed below; any other secret on those lines still fails.
+# The plan/state gate checks the value carries that resource's key.
+ROOT_OUTPUTS="${INFRA_DIR}/outputs.tf"
 secret_output_hits=""
 while IFS= read -r out_file; do
-  direct="$(grep -nE "${DIRECT_SECRET_RE}" "${out_file}" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
-  indirect="$(grep -nE "${INDIRECT_SECRET_RE}" "${out_file}" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+  out_text="$(cat "${out_file}" 2>/dev/null || true)"
+  if [[ "${out_file}" -ef "${ROOT_OUTPUTS}" ]]; then
+    out_text="${out_text//azurerm_application_insights.browser_rum\[\*\].connection_string/}"
+    out_text="${out_text//output \"browser_rum_connection_string\"/output}"
+  fi
+  direct="$(grep -nE "${DIRECT_SECRET_RE}" <<< "${out_text}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+  indirect="$(grep -nE "${INDIRECT_SECRET_RE}" <<< "${out_text}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
   hits="$(printf '%s\n%s' "${direct}" "${indirect}" | grep -v '^$' || true)"
   if [[ -n "${hits}" ]]; then
     secret_output_hits+="${out_file}:"$'\n'"${hits}"$'\n'
@@ -185,13 +195,14 @@ if [[ -f "${FUNC_MAIN}" ]]; then
   # App Insights resource, and only on a line carrying no other secret.
   APPSETTING_SECRET_RE='\.connection_string|\.instrumentation_key|\.primary_key|\.primary_access_key|\.primary_connection_string|\.secondary_[a-z_]*key|var\.[a-z_]*connection_string|var\.[a-z_]*instrumentation_key|InstrumentationKey=|AccountKey=|SharedAccessKey=|storage_account_access_key|storage_access_key[[:space:]]*=|StorageAccountConnectionString|COSMOSDB_CONNECTION_STRING|IOTHUB_CONNECTION_STRING|SIGNALR_CONNECTION_STRING|(azurerm_|module\.|data\.|local\.)[A-Za-z0-9_.]+\[[[:space:]]*(format|join|lookup|element|coalesce|try)\(|\[[[:space:]]*"[^"]*(connection|instrumentation|primary_key|secondary_key|access_key|shared_access|password)[^"]*"[[:space:]]*\]'
 
-  # The exception is unlocked only by the flag inside the App Insights resource
-  # block itself.
+  # The exception is unlocked only by the flag inside the API's App Insights
+  # resource block itself (azurerm_application_insights.main; the browser RUM
+  # resource keeps local auth on and never feeds the Function App).
   ROOT_MAIN="${INFRA_DIR}/main.tf"
   ai_local_auth_disabled=0
   ALLOWED_AI_VAR='var\.application_insights_connection_string'
   if [[ -f "${ROOT_MAIN}" ]]; then
-    ai_block="$(awk '/resource[[:space:]]+"azurerm_application_insights"/{f=1} f{print} f&&/^}/{f=0}' "${ROOT_MAIN}" 2>/dev/null || true)"
+    ai_block="$(awk '/resource[[:space:]]+"azurerm_application_insights"[[:space:]]+"main"/{f=1} f{print} f&&/^}/{f=0}' "${ROOT_MAIN}" 2>/dev/null || true)"
     if grep -qE 'local_authentication_enabled[[:space:]]*=[[:space:]]*false' <<< "${ai_block}"; then
       ai_local_auth_disabled=1
     fi

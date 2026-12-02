@@ -43,6 +43,23 @@ site would still be inspected.
 | `azapi-site-plan-sas-endpoint.json` | **nonzero** | a SAS token on the `functionAppConfig` deployment endpoint is caught |
 | `azapi-site-plan-foreign-ikey.json` | **nonzero** | an App Insights connection string carrying an ikey that is NOT the managed one is rejected |
 
+The `secret-gate-browser-rum-*.json` fixtures pin the browser RUM exception
+(#592, docs/adr/0005): root `azurerm_application_insights.browser_rum` may keep
+local auth on, and its own connection string may leave as the
+`browser_rum_connection_string` output, and nothing else. The runner's
+`[shape]` case checks the gate's names against `main.tf` and `outputs.tf`.
+
+| fixture | expected | proves |
+| --- | --- | --- |
+| `secret-gate-browser-rum-accepted.json` | **exit 0** | the dev shape passes: the RUM resource with local auth on, its connection string as `browser_rum_connection_string`, the API's resource Entra only and its connection string in the Function App |
+| `secret-gate-browser-rum-in-app-setting.json` | **nonzero** | the RUM connection string in the Function App's `APPLICATIONINSIGHTS_CONNECTION_STRING` is rejected: its ikey is not the API resource's |
+| `secret-gate-browser-rum-other-local-auth.json` | **nonzero** | another App Insights resource with local auth on is rejected: the exception is one address, not a type |
+| `secret-gate-browser-rum-api-local-auth.json` | **nonzero** | the API's resource with local auth on is rejected while the RUM resource exists |
+| `secret-gate-browser-rum-output-foreign-ikey.json` | **nonzero** | the RUM output carrying the API resource's connection string is rejected |
+| `secret-gate-browser-rum-output-extra-key.json` | **nonzero** | the RUM output with another credential appended is rejected |
+| `secret-gate-browser-rum-other-output.json` | **nonzero** | the RUM connection string under another output name is rejected |
+| `secret-gate-browser-rum-in-module.json` | **nonzero** | a `browser_rum` resource inside a module with local auth on is rejected: only the root address is allowed |
+
 
 ## assert-live-host-storage LIVE settings fixtures (MG-58)
 
