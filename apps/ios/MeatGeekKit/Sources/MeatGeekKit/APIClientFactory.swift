@@ -108,9 +108,13 @@ public struct BearerTokenMiddleware: ClientMiddleware {
         operationID: String,
         next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
+        // #656: which step a request given up on was waiting for.
+        let progress = RequestProgress.current
+        progress?.begin(.token)
         let token = try await accessToken()
         var request = request
         request.headerFields[.authorization] = "Bearer \(token)"
+        progress?.begin(.api)
         return try await next(request, body, baseURL)
     }
 }

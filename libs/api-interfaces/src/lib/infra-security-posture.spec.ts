@@ -1496,13 +1496,14 @@ describe('MG-23: the Terraform graph is appliable by a resource-group-scoped CI 
     return out;
   }
 
-  it('finds every role assignment in the graph (14 blocks over 11 distinct roles)', () => {
+  it('finds every role assignment in the graph (16 blocks over 11 distinct roles)', () => {
     // Premise guard: if this scan silently matched nothing, the two assertions
     // below would be vacuously green. Pin the shape the MG-23 allowlist is derived
-    // from — 14 azurerm_role_assignment blocks over 11 DISTINCT role definition
-    // names (Monitoring Metrics Publisher is granted three times: on App Insights
-    // to the Function App, and on the native-OTLP DCR to the Function App and to
-    // the device-telemetry app, #581, which removed the collector's grant; IoT Hub
+    // from — 16 azurerm_role_assignment blocks over 11 DISTINCT role definition
+    // names (Monitoring Metrics Publisher is granted five times: on App Insights
+    // to the Function App, on the native-OTLP DCR to the Function App and to the
+    // device-telemetry app (#581), and on the device-metrics DCR to the Function
+    // App and to the device-telemetry app (#582); IoT Hub
     // Registry Contributor is granted twice too, to the app-deploy identity and
     // to the DPS identity). HAR-41 added IoT Hub Registry Contributor,
     // count-disabled until simulated_device_id is set. HAR-56 added IoT Hub Twin
@@ -1512,9 +1513,11 @@ describe('MG-23: the Terraform graph is appliable by a resource-group-scoped CI 
     // CI enroller, count-disabled until dps_ci_enroller_enabled is set.
     // #241 added Key Vault Crypto User for the Function App on the APNs Key
     // Vault, count-disabled until apns_key_signer_enabled is set. #228 removed
-    // the Function App's Storage Queue Data Contributor grant.
+    // the Function App's Storage Queue Data Contributor grant. #582 added the two
+    // device-metrics DCR grants, on with device_metrics_enabled (the
+    // device-telemetry one also needs device_telemetry_principal_object_id).
     const found = roleAssignments();
-    expect(found.length).toBe(14);
+    expect(found.length).toBe(16);
 
     const roles = found.map(r => r.body.match(/role_definition_name\s*=\s*"([^"]+)"/)?.[1] ?? '');
     expect(roles).not.toContain('');
