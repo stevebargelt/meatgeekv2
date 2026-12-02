@@ -68,7 +68,7 @@ run_proof 'proof_restore_now; proof_restore_now'
   || bad "restore must run once: rc=${RC} restores=$(restores)"
 
 run_proof 'true' 3
-if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "FAIL 9.1 library test: done; but the restore FAILED"; then
+if [ "$RC" -ne 0 ] && [ "$OUT" = "FAIL 9.1 library test: done; but the restore FAILED, so dev may still be broken" ]; then
   ok "a failed restore turns PASS into FAIL"
 else bad "a failed restore must fail the proof: rc=${RC} out=${OUT}"; fi
 
@@ -83,6 +83,34 @@ run_proof 'proof_require host "$(printf "a.azurewebsites.net\nb.azurewebsites.ne
 printf '%s' "$OUT" | has -F "host is more than one value" && ok "proof_require stops on two values" || bad "proof_require multi-line: ${OUT}"
 run_proof 'proof_require host "example.com" "\.azurewebsites\.net$"'
 printf '%s' "$OUT" | has -F "host does not look right" && ok "proof_require stops on the wrong shape" || bad "proof_require shape: ${OUT}"
+
+# A second signal while the restore runs (a GitHub cancel sends SIGINT, then
+# SIGTERM) does not cut the restore short.
+cat > "$T/proof-sig.sh" <<'EOF2'
+#!/usr/bin/env bash
+set -euo pipefail
+. "$LIB"
+proof_begin 9.2 "signal test"
+restore_it() { echo restore-begin >> "$MARK"; kill -TERM $$; echo restore-end >> "$MARK"; }
+proof_on_restore restore_it
+kill -INT $$
+EOF2
+: > "$T/mark"
+OUT="$(LIB="$DIR/lib.sh" MARK="$T/mark" bash "$T/proof-sig.sh" 2>"$T/err")"; RC=$?
+if [ "$RC" -eq 130 ] && [ "$(tr '\n' ' ' < "$T/mark")" = "restore-begin restore-end " ] \
+   && printf '%s' "$OUT" | has -F "FAIL 9.2 signal test: stopped by SIGINT" && has -F "caught SIGTERM while restoring" "$T/err"; then
+  ok "a second signal during the restore lets the restore finish"
+else bad "signal during restore: rc=${RC} mark=$(cat "$T/mark") out=${OUT} err=$(cat "$T/err")"; fi
+
+# PROOF_PENDING_FILE exists from proof_on_restore until the restore succeeds.
+rm -f "$T/pending"
+run_proof_pending() { : > "$T/mark"; OUT="$(PROOF_PENDING_FILE="$T/pending" LIB="$DIR/lib.sh" MARK="$T/mark" BODY="$1" RESTORE_RC="${2:-0}" bash "$T/proof.sh" 2>"$T/err")"; RC=$?; }
+run_proof_pending '[ -f "$PROOF_PENDING_FILE" ] || exit 7'
+[ "$RC" -eq 0 ] && [ ! -e "$T/pending" ] && ok "the pending file exists after proof_on_restore and goes once the restore succeeds" \
+  || bad "pending file after success: rc=${RC} exists=$([ -e "$T/pending" ] && echo yes || echo no)"
+run_proof_pending 'true' 3
+[ "$RC" -ne 0 ] && [ -e "$T/pending" ] && ok "the pending file stays when the restore fails" || bad "pending file after a failed restore: rc=${RC}"
+rm -f "$T/pending"
 
 # proof_call: a command killed at its limit reports "timed out" and 124.
 mkdir -p "$T/tbin"
@@ -135,6 +163,10 @@ case "$*" in
   "functionapp stop"*) echo STOP >> "$S/log" ;;
   "functionapp start"*) echo START >> "$S/log"; : > "$S/started" ;;
   "rest --method get --url https://management.azure.com/"*)
+    [ "$(knob alerts_fail)" = yes ] && exit 1
+    # An alert from before this run, which must be ignored. Printed first, so a
+    # proof that does not filter by start time would pick it.
+    printf 'Fired\t2020-01-01T00:00:00Z\tNone\n'
     n=$(( $(knob alerts || echo 0) + 1 )); echo "$n" > "$S/alerts"
     fire_after="$(knob fire_after || echo 3)"
     [ "$fire_after" = never ] && exit 0
@@ -145,18 +177,35 @@ case "$*" in
       printf 'Resolved\t%s\t%s\n' "$start" "$(iso "$(cat "$PROOF_FAKE_CLOCK")")"
     else
       printf 'Fired\t%s\tNone\n' "$start"
-    fi
-    # An alert from before this run, which must be ignored.
-    printf 'Fired\t2020-01-01T00:00:00Z\tNone\n' ;;
+    fi ;;
   "monitor app-insights query -g meatgeek-v2-dev-rg --app meatgeek-v2-dev-appinsights"*)
     [ "$(knob ai_fails)" = yes ] && exit 1
-    printf 'instance-1\t%s\t4\n' "$(knob ai_bad || echo 0)" ;;
+    # ai_bad: every query sees that many failures. ai_bad_polls: the first N
+    # queries after the start each log a failure at that time, and a query counts
+    # the failures since its datetime(...), as App Insights would.
+    if [ -f "$S/started" ] && [ "$(knob ai_bad_polls || echo 0)" -gt 0 ]; then
+      echo $(( $(knob ai_bad_polls) - 1 )) > "$S/ai_bad_polls"
+      iso "$(cat "$PROOF_FAKE_CLOCK")" >> "$S/bad_times"
+    fi
+    all="$*"; since="${all#*datetime(}"; since="${since%%)*}"
+    late=0
+    if [ -f "$S/bad_times" ]; then
+      while read -r t; do [[ "$t" < "$since" ]] || late=$((late + 1)); done < "$S/bad_times"
+    fi
+    printf 'instance-1\t%s\t4\n' "$(( $(knob ai_bad || echo 0) + late ))" ;;
   *) echo "OTHER $*" >> "$S/log" ;;
 esac
 EOF
 cat > "$BIN/curl" <<'EOF'
 #!/usr/bin/env bash
 S="$FAKE_STATE"
+# 401 unless the request carries the proof's bearer token header file.
+auth=""
+while [ $# -gt 0 ]; do
+  case "$1" in -H) case "$2" in @*) auth="$(cat "${2#@}")" ;; esac; shift ;; esac
+  shift
+done
+case "$auth" in "Authorization: Bearer eyJ"*) ;; *) printf 401; exit 0 ;; esac
 if [ "$(cat "$S/endpoint")" = "https://meatgeek-unreachable.documents.azure.com:443/" ]; then
   [ -f "$S/broken_at" ] || cat "$PROOF_FAKE_CLOCK" > "$S/broken_at"
   printf 500
@@ -231,12 +280,45 @@ reset_state; echo yes > "$S/ai_fails"; run_api --dry-run
   && ok "preflight: no access to App Insights stops the proof (the restore could not judge health)" \
   || bad "App Insights preflight: ${OUT}"
 
+reset_state; echo yes > "$S/alerts_fail"; run_api --dry-run
+[ "$RC" -ne 0 ] && [ ! -s "$S/log" ] && printf '%s' "$OUT" | has -F "reading meatgeek-v2-dev-api-success's alerts (Microsoft.AlertsManagement) failed" \
+  && ok "preflight: no read access to the alert state stops the proof before any change" \
+  || bad "alert state preflight: rc=${RC} log=$(mutations) out=${OUT}"
+
+# Failures logged just after the start do not count once they leave the
+# 3-minute window: the restore waits them out and passes.
+reset_state; echo 4 > "$S/ai_bad_polls"; run_api
+if [ "$RC" -eq 0 ] && [ "$(mutations)" = "$RESTORED" ] && has -F "instance-1 had 1 bad" "$T/err" && printf '%s' "$OUT" | has -F "PASS 433.11"; then
+  ok "a failure just after the start keeps the restore waiting only until 3 quiet minutes have passed"
+else bad "early failures after the start: rc=${RC} out=${OUT} err=$(tail -5 "$T/err")"; fi
+
+# --restore: after a run killed mid-way, put the dev account's endpoint back,
+# stop and start, wait until healthy. Nothing else.
+reset_state; echo "$BADEP" > "$S/endpoint"; run_api --restore
+if [ "$RC" -eq 0 ] && [ "$(mutations)" = "SET ${GOOD} STOP START" ] && [ "$(cat "$S/endpoint")" = "$GOOD" ] \
+   && printf '%s' "$OUT" | has -F "PASS 433.11 api-success alert: put back"; then
+  ok "--restore puts the endpoint back, stops and starts the app and waits until healthy"
+else bad "--restore: rc=${RC} log=$(mutations) out=${OUT} err=$(tail -5 "$T/err")"; fi
+
 # An instance still reporting ENOTFOUND or 5xx keeps the restore waiting: here it
 # never stops, so the restore gives up and the proof fails loudly.
 reset_state; echo 2 > "$S/ai_bad"; run_api
 if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "the restore FAILED" && has -F "instance-1 had 2 bad" "$T/err"; then
   ok "an instance still failing after the start keeps dev unhealthy: the restore fails and names the instance"
 else bad "bad instance: rc=${RC} out=${OUT}"; fi
+
+# oidc-login.sh: a fresh GitHub OIDC token, then az login with it.
+OB="$T/obin"; mkdir -p "$OB"
+printf '#!/bin/sh\necho "{\\"value\\":\\"${FAKE_OIDC:-}\\"}"\n' > "$OB/curl"
+printf '#!/bin/sh\necho "$*" >> "$AZLOG"\n' > "$OB/az"
+chmod +x "$OB/curl" "$OB/az"
+run_login() { : > "$T/azlog"; OUT="$(PATH="$OB:$PATH" AZLOG="$T/azlog" FAKE_OIDC="$1" ACTIONS_ID_TOKEN_REQUEST_URL="https://x?a=1" ACTIONS_ID_TOKEN_REQUEST_TOKEN=t DEV_PROOF_CLIENT_ID=c AZURE_TENANT_ID=tn AZURE_SUBSCRIPTION_ID=s bash "$DIR/oidc-login.sh" 2>&1)"; RC=$?; }
+run_login jwt123
+if [ "$RC" -eq 0 ] && has -F "login --service-principal -u c -t tn --federated-token jwt123" "$T/azlog" && has -Fx "account set -s s" "$T/azlog"; then
+  ok "oidc-login signs az in with a fresh OIDC token and selects the subscription"
+else bad "oidc-login: rc=${RC} out=${OUT} az=$(cat "$T/azlog")"; fi
+run_login ""
+[ "$RC" -ne 0 ] && [ ! -s "$T/azlog" ] && ok "oidc-login stops when GitHub issues no token" || bad "oidc-login without a token: rc=${RC}"
 
 echo "-----------------------------------------"
 echo "passed=$pass failed=$fail"

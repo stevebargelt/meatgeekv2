@@ -4,18 +4,22 @@
 #
 #   tools/proofs/api-success.sh            # the whole proof, about an hour
 #   tools/proofs/api-success.sh --dry-run  # the preflight only: reads, changes nothing
+#   tools/proofs/api-success.sh --restore  # only step 4, with the dev Cosmos account's
+#                                          # endpoint: after a run killed mid-way
 #
 # Needs az signed in to the dev subscription: as the owner (az login), or as the
 # dev-proof identity in .github/workflows/proof.yml. What it does:
-#   1. Preflight: one Function App, its host, the alert rule, the Cosmos endpoint
-#      (it must be the dev account's), a token, and /api/devices answering 200.
+#   1. Preflight: one Function App, its host, the alert rule and its alert state,
+#      App Insights, the Cosmos endpoint (it must be the dev account's), a token,
+#      and /api/devices answering 200.
 #   2. Points COSMOSDB__accountEndpoint at a host that does not resolve.
 #   3. Sends authenticated GET /api/devices every 15 s until Azure reports the
 #      meatgeek-v2-dev-api-success alert Fired (alerts management API).
 #   4. Restores: sets the endpoint back and reads it back, stops and starts the
 #      app (a restart can leave an old instance on the broken endpoint), then
-#      waits for 5 answers of 200 in a row and 3 minutes in which App Insights
-#      shows no 5xx and no ENOTFOUND from any cloud_RoleInstance.
+#      waits for 5 answers of 200 in a row and for the last 3 minutes of App
+#      Insights to show requests but no 5xx and no ENOTFOUND from any
+#      cloud_RoleInstance.
 #   5. Waits for Azure to report the alert Resolved.
 # Step 4 runs on any exit after step 2: a failure, Ctrl-C, or a cancelled run.
 # The last stdout line is "PASS 433.11 ..." or "FAIL 433.11 ...".
@@ -48,11 +52,12 @@ HEALTH_EVERY=30
 RESOLVE_WITHIN=3600   # failures leave the 30-minute window, then one more run
 RESOLVE_EVERY=60
 
-DRY_RUN=0
+MODE=proof
 case "${1:-}" in
-  --dry-run) DRY_RUN=1 ;;
+  --dry-run) MODE=dry-run ;;
+  --restore) MODE=restore ;;
   "") ;;
-  *) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--dry-run | --restore]" >&2; exit 2 ;;
 esac
 
 proof_begin 433.11 "api-success alert"
@@ -126,10 +131,12 @@ app_insights_since() {
 
 STARTED_AT=0
 OK_IN_A_ROW=0
-QUIET_SINCE=""
 
+# Healthy: HEALTHY_OK_IN_A_ROW answers of 200 in a row, and App Insights shows
+# requests but no 5xx and no ENOTFOUND in the last HEALTHY_QUIET seconds (a
+# window that moves, so a failure just after the start does not count forever).
 healthy() {
-  local code rows bad requests now
+  local code rows bad requests now since
   code="$(get_devices)"
   if [ "$code" = "200" ]; then
     OK_IN_A_ROW=$((OK_IN_A_ROW + 1))
@@ -139,21 +146,17 @@ healthy() {
     [ "$code" = "401" ] && { fetch_token || proof_log "could not get a new token"; }
   fi
   now="$(proof_now)"
-  if ! rows="$(app_insights_since "$(proof_iso "$STARTED_AT")")"; then
+  since=$((now - HEALTHY_QUIET))
+  [ "$since" -ge "$STARTED_AT" ] || since="$STARTED_AT"
+  if ! rows="$(app_insights_since "$(proof_iso "$since")")"; then
     proof_log "App Insights query failed; not counted as quiet"
-    QUIET_SINCE=""
     return 1
   fi
   bad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF >= 3 { s += $2 } END { print s + 0 }')"
   requests="$(printf '%s\n' "$rows" | awk -F'\t' 'NF >= 3 { s += $3 } END { print s + 0 }')"
-  proof_log "GET /api/devices ${code} (${OK_IN_A_ROW} in a row); App Insights since start: ${bad} bad, ${requests} requests$(printf '%s\n' "$rows" | awk -F'\t' 'NF >= 3 && $2 > 0 { printf "; %s had %s bad", $1, $2 }')"
-  if [ "$bad" -ne 0 ] || [ "$requests" -eq 0 ]; then
-    QUIET_SINCE=""
-  elif [ -z "$QUIET_SINCE" ]; then
-    QUIET_SINCE="$now"
-  fi
-  [ "$OK_IN_A_ROW" -ge "$HEALTHY_OK_IN_A_ROW" ] && [ -n "$QUIET_SINCE" ] \
-    && [ $((now - QUIET_SINCE)) -ge "$HEALTHY_QUIET" ]
+  proof_log "GET /api/devices ${code} (${OK_IN_A_ROW} in a row); App Insights since $(proof_iso "$since"): ${bad} bad, ${requests} requests$(printf '%s\n' "$rows" | awk -F'\t' 'NF >= 3 && $2 > 0 { printf "; %s had %s bad", $1, $2 }')"
+  [ "$OK_IN_A_ROW" -ge "$HEALTHY_OK_IN_A_ROW" ] && [ "$bad" -eq 0 ] && [ "$requests" -gt 0 ] \
+    && [ $((now - STARTED_AT)) -ge "$HEALTHY_QUIET" ]
 }
 
 restore() {
@@ -174,7 +177,6 @@ restore() {
   az_tsv functionapp start -g "$RG" -n "$FUNC" >/dev/null || { proof_log "az functionapp start failed"; rc=1; }
   STARTED_AT="$(proof_now)"
   OK_IN_A_ROW=0
-  QUIET_SINCE=""
   if ! proof_wait_until "$HEALTHY_WITHIN" "$HEALTH_EVERY" "the API to answer 200 and App Insights to stay quiet" healthy; then
     proof_log "the API is not healthy ${HEALTHY_WITHIN}s after the start"
     rc=1
@@ -205,6 +207,20 @@ HOST="$(az_tsv resource show -g "$RG" -n "$FUNC" --resource-type Microsoft.Web/s
   --query properties.defaultHostName)" || proof_fail "reading ${FUNC}'s host failed"
 proof_require "the Function App host" "$HOST" '^[a-z0-9.-]+\.azurewebsites\.net$'
 
+COSMOS_ENDPOINT="$(az_tsv cosmosdb list -g "$RG" --query '[].documentEndpoint')" || proof_fail "listing Cosmos accounts in ${RG} failed"
+COSMOS_SHAPE='^https://[a-z0-9-]+\.documents\.azure\.com(:443)?/?$'
+proof_require "the Cosmos account's endpoint" "$COSMOS_ENDPOINT" "$COSMOS_SHAPE"
+
+if [ "$MODE" = restore ]; then
+  # Put dev back after a run that was killed before its own restore finished:
+  # the setting to the dev account's endpoint, stop, start, wait until healthy.
+  fetch_token || proof_fail "could not get a token for api://${API_CLIENT_ID}, so the restore could not tell when dev is healthy"
+  OLD_ENDPOINT="$COSMOS_ENDPOINT"
+  proof_on_restore restore
+  proof_restore_now || proof_fail "putting ${SETTING} back to ${COSMOS_ENDPOINT} on ${FUNC} failed"
+  proof_pass "put back: ${SETTING} is ${COSMOS_ENDPOINT}, ${FUNC} stopped and started, /api/devices answers 200"
+fi
+
 RULE_ID="$(az_tsv resource show -g "$RG" -n "$ALERT_RULE" \
   --resource-type Microsoft.Insights/scheduledQueryRules --query id)" \
   || proof_fail "the alert rule ${ALERT_RULE} was not found in ${RG}: has dev been applied?"
@@ -217,10 +233,14 @@ RULE_ENABLED="$(az_tsv resource show --ids "$RULE_ID" --query properties.enabled
 app_insights_since "$(proof_iso "$(( $(proof_now) - 600 ))")" >/dev/null \
   || proof_fail "querying ${APP_INSIGHTS} failed: the restore could not tell when dev is healthy again"
 
+# The alert state the proof waits on, read once now: a caller that cannot read
+# it must stop here, not after the break.
+BROKEN_AT_ISO="$(proof_iso "$(proof_now)")"
+alerts_since_start >/dev/null \
+  || proof_fail "reading ${ALERT_RULE}'s alerts (Microsoft.AlertsManagement) failed: the proof could not see it fire"
+
 OLD_ENDPOINT="$(current_endpoint)" || proof_fail "reading ${SETTING} failed"
-COSMOS_ENDPOINT="$(az_tsv cosmosdb list -g "$RG" --query '[].documentEndpoint')" || proof_fail "listing Cosmos accounts in ${RG} failed"
-proof_require "the Cosmos account's endpoint" "$COSMOS_ENDPOINT" '^https://[a-z0-9-]+\.documents\.azure\.com(:443)?/?$'
-proof_require "${SETTING}" "$OLD_ENDPOINT" '^https://[a-z0-9-]+\.documents\.azure\.com(:443)?/?$'
+proof_require "${SETTING}" "$OLD_ENDPOINT" "$COSMOS_SHAPE"
 strip_endpoint() { local e="${1%/}"; printf '%s' "${e%:443}"; }
 if [ "$(strip_endpoint "$OLD_ENDPOINT")" != "$(strip_endpoint "$COSMOS_ENDPOINT")" ]; then
   proof_fail "${SETTING} is '${OLD_ENDPOINT}', not the dev account's '${COSMOS_ENDPOINT}': an earlier run may not have restored it. Put it back first: az functionapp config appsettings set -g ${RG} -n ${FUNC} --settings ${SETTING}=${COSMOS_ENDPOINT}"
@@ -231,7 +251,7 @@ code="$(get_devices)"
 [ "$code" = "200" ] || proof_fail "GET https://${HOST}/api/devices answered ${code} before anything was changed; dev is not healthy, so the proof would show nothing"
 proof_log "ok: ${FUNC} (${HOST}), ${ALERT_RULE} enabled, ${SETTING} is the dev account's, /api/devices answers 200"
 
-if [ "$DRY_RUN" -eq 1 ]; then
+if [ "$MODE" = dry-run ]; then
   proof__result PASS "dry run: preflight passed, nothing changed (${FUNC}, ${HOST})"
   exit 0
 fi
@@ -274,7 +294,7 @@ fi
 
 # --- 4. restore ---------------------------------------------------------------------
 
-proof_restore_now || proof_fail "fired at ${FIRED_AT}, but the restore failed"
+proof_restore_now || proof_fail "first failure ${FIRST_FAILURE}, fired ${FIRED_AT}"
 
 # --- 5. resolve ---------------------------------------------------------------------
 

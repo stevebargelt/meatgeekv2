@@ -19,12 +19,15 @@
 #   command under `set -e`, proof_fail, Ctrl-C, SIGTERM from a cancelled run).
 # - Exactly one result line goes to stdout: "PASS <id> ..." or "FAIL <id> ...".
 #   A failed restore turns any result into FAIL. Logs go to stderr.
+# - A signal that arrives while the restore runs does not stop it.
+# - PROOF_PENDING_FILE, when set, exists while a change is not yet put back.
 
 PROOF_ID="${PROOF_ID:-}"
 PROOF_TITLE="${PROOF_TITLE:-}"
 PROOF_STEP="start"
 PROOF_RESTORE_FN=""
 PROOF_RESTORE_DONE=0
+PROOF_RESTORING=0
 PROOF_RESTORE_RC=0
 PROOF_RESULT_PRINTED=0
 PROOF_CLEANUP_FN=""
@@ -126,9 +129,12 @@ proof_wait_until() {
 }
 
 # Register the restore. Call it before the first change: the trap can only put
-# back what it knows about.
+# back what it knows about. When PROOF_PENDING_FILE is set, that file exists from
+# here until the restore succeeds, so a later step can tell that a proof killed
+# mid-way (a cancelled or timed-out run) left dev to be put back.
 proof_on_restore() {
   PROOF_RESTORE_FN="$1"
+  [ -z "${PROOF_PENDING_FILE:-}" ] || : > "$PROOF_PENDING_FILE"
 }
 
 # A function that runs last on every exit, after the restore: removes local
@@ -146,16 +152,19 @@ proof_restore_now() {
     return "$PROOF_RESTORE_RC"
   fi
   PROOF_RESTORE_DONE=1
+  PROOF_RESTORING=1
   local saved_step="$PROOF_STEP"
   PROOF_STEP="restore"
   proof_log "putting dev back (${PROOF_RESTORE_FN})"
   if "$PROOF_RESTORE_FN"; then
     PROOF_RESTORE_RC=0
     proof_log "restored"
+    [ -z "${PROOF_PENDING_FILE:-}" ] || rm -f "$PROOF_PENDING_FILE"
   else
     PROOF_RESTORE_RC=$?
     proof_log "RESTORE FAILED (status ${PROOF_RESTORE_RC}): dev may still be broken. Read the lines above, and put it back by hand."
   fi
+  PROOF_RESTORING=0
   PROOF_STEP="$saved_step"
   return "$PROOF_RESTORE_RC"
 }
@@ -166,9 +175,12 @@ proof__result() {
   printf '%s %s %s: %s\n' "$1" "$PROOF_ID" "$PROOF_TITLE" "$2"
 }
 
+PROOF_RESTORE_FAILED_NOTE="the restore FAILED, so dev may still be broken"
+
 proof_pass() {
   if ! proof_restore_now; then
-    proof_fail "$1; but the restore FAILED, so dev may still be broken"
+    proof__result FAIL "$1; but ${PROOF_RESTORE_FAILED_NOTE}"
+    exit 1
   fi
   proof__result PASS "$1"
   exit 0
@@ -177,13 +189,19 @@ proof_pass() {
 proof_fail() {
   local why="$1"
   if ! proof_restore_now; then
-    why="${why}; and the restore FAILED, so dev may still be broken"
+    why="${why}; and ${PROOF_RESTORE_FAILED_NOTE}"
   fi
   proof__result FAIL "$why"
   exit 1
 }
 
 proof__on_signal() {
+  # A second signal while the restore runs (a cancelled GitHub run sends SIGINT,
+  # then SIGTERM) must not cut it short: carry on restoring.
+  if [ "$PROOF_RESTORING" -eq 1 ]; then
+    proof_log "caught SIG$1 while restoring; finishing the restore first"
+    return 0
+  fi
   proof_log "caught SIG$1"
   proof__result_on_exit "stopped by SIG$1 during step '${PROOF_STEP}'"
   exit "$2"
@@ -192,7 +210,7 @@ proof__on_signal() {
 proof__result_on_exit() {
   if [ "$PROOF_RESULT_PRINTED" -eq 0 ]; then
     if ! proof_restore_now; then
-      proof__result FAIL "$1; and the restore FAILED, so dev may still be broken"
+      proof__result FAIL "$1; and ${PROOF_RESTORE_FAILED_NOTE}"
     else
       proof__result FAIL "$1"
     fi

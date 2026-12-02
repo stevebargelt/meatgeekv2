@@ -32,8 +32,11 @@ jobs:
   proof:
     runs-on: ubuntu-latest
     # The longest proof (433.11) waits up to 45 min to fire, 25 to recover and
-    # 60 to resolve. Cancelling sends SIGTERM, and the proof restores dev.
-    timeout-minutes: 150
+    # 60 to resolve. A cancelled run kills the proof seconds after its signal, too
+    # soon for its own restore, so "Put dev back" finishes the job: it runs when
+    # the proof left a change unrestored (PROOF_PENDING_FILE). The proof's own
+    # step limit is lower than the job's, so a timed-out proof is put back too.
+    timeout-minutes: 200
     environment: dev-proof
     permissions:
       contents: read
@@ -58,6 +61,7 @@ jobs:
           echo "script=${script}" >> "$GITHUB_OUTPUT"
 
       - name: Azure login (OIDC, dev proof identity)
+        id: login
         uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ vars.DEV_PROOF_CLIENT_ID }}
@@ -66,10 +70,21 @@ jobs:
 
       - name: Run the proof
         id: run
+        timeout-minutes: 150
         env:
           SCRIPT: ${{ steps.pick.outputs.script }}
+          DEV_PROOF_CLIENT_ID: ${{ vars.DEV_PROOF_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: |
           set -uo pipefail
+          export PROOF_PENDING_FILE="$RUNNER_TEMP/restore-pending"
+          # The OIDC sign-in lasts about an hour; sign in again every 4 minutes.
+          ( while sleep 240; do
+              bash tools/proofs/oidc-login.sh || echo "::warning::signing in again failed; the next try is in 4 minutes"
+            done ) &
+          refresher=$!
+          trap 'kill "$refresher" 2>/dev/null || true' EXIT
           rc=0
           bash "$SCRIPT" > "$RUNNER_TEMP/result.txt" 2> >(tee "$RUNNER_TEMP/proof.log" >&2) || rc=$?
           cat "$RUNNER_TEMP/result.txt"
@@ -82,6 +97,27 @@ jobs:
           printf '%s\n' "$result" > "$RUNNER_TEMP/result-line.txt"
           case "$result" in PASS\ *) exit 0 ;; *) exit 1 ;; esac
 
+      - name: Put dev back
+        id: putback
+        if: always() && steps.login.outcome == 'success'
+        timeout-minutes: 40
+        env:
+          SCRIPT: ${{ steps.pick.outputs.script }}
+          DEV_PROOF_CLIENT_ID: ${{ vars.DEV_PROOF_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -uo pipefail
+          if [ ! -f "$RUNNER_TEMP/restore-pending" ]; then
+            echo "The proof left nothing to put back."
+            exit 0
+          fi
+          bash tools/proofs/oidc-login.sh
+          rc=0
+          bash "$SCRIPT" --restore > "$RUNNER_TEMP/putback.txt" 2> >(tee -a "$RUNNER_TEMP/proof.log" >&2) || rc=$?
+          cat "$RUNNER_TEMP/putback.txt"
+          exit "$rc"
+
       - name: Post the result on the Owner checks issue
         if: always() && steps.pick.outcome == 'success'
         env:
@@ -92,7 +128,8 @@ jobs:
         run: |
           set -euo pipefail
           result="$(cat "$RUNNER_TEMP/result-line.txt" 2>/dev/null || true)"
-          [ -n "$result" ] || result="FAIL ${CHECK}: the proof did not finish (cancelled, or the sign-in failed)"
+          [ -n "$result" ] || result="FAIL ${CHECK}: the proof did not finish (cancelled, timed out, or the sign-in failed)"
+          putback="$(grep -E '^(PASS|FAIL) ' "$RUNNER_TEMP/putback.txt" 2>/dev/null | tail -n 1 || true)"
           issue="$(gh issue list --label owner-checks --state open --limit 1 --json number --jq '.[0].number // empty')"
           if [ -z "$issue" ]; then
             echo "No open issue labelled owner-checks; the result is only in this run." >&2
@@ -100,6 +137,7 @@ jobs:
           fi
           {
             printf 'Proof of **%s**: `%s`\n\n' "$CHECK" "$result"
+            [ -z "$putback" ] || printf 'Put dev back after it: `%s`\n\n' "$putback"
             printf 'Run: %s\n\n' "$RUN_URL"
             printf '<details><summary>The last 60 log lines</summary>\n\n```\n'
             tail -n 60 "$RUNNER_TEMP/proof.log" 2>/dev/null || true
@@ -107,10 +145,5 @@ jobs:
           } > "$RUNNER_TEMP/comment.md"
           gh issue comment "$issue" --body-file "$RUNNER_TEMP/comment.md"
           case "$result" in
-            PASS\ *)
-              if [ -f .github/agent-runner/owner-checks.py ]; then
-                python3 .github/agent-runner/owner-checks.py set "$CHECK" "done" --note "$RUN_URL"
-              else
-                echo "::warning::.github/agent-runner/owner-checks.py is not in this checkout, so ${CHECK} was not marked done; tick it on #${issue}."
-              fi ;;
+            PASS\ *) python3 .github/agent-runner/owner-checks.py set "$CHECK" "done" --note "$RUN_URL" ;;
           esac
