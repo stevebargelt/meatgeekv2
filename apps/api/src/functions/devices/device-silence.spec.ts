@@ -1,6 +1,10 @@
 import type { InvocationContext } from '@azure/functions';
 
-import { FakeTwinHub } from '../../shared/iothub/fake-device-twin.testing';
+import {
+  FakeTemperaturesContainer,
+  routedDocument,
+} from '../../shared/cosmos/fake-temperatures-container.testing';
+import { TemperaturesRepository } from '../../shared/cosmos/temperatures-repository';
 import {
   DEVICE_SILENCE_MARKER,
   DEVICE_SILENCE_SCHEDULE,
@@ -15,12 +19,26 @@ import {
 const NOW = new Date('2026-11-28T12:00:00.000Z');
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 
-function deps(hub: FakeTwinHub, deviceIds: string[]): DeviceSilenceDeps {
+/** Seeds one routed Reading for `deviceId`, enqueued and device-stamped `minutes` ago. */
+function seedReading(
+  temperatures: FakeTemperaturesContainer,
+  deviceId: string,
+  minutes: number
+): void {
+  temperatures.seed(routedDocument({ deviceId, enqueuedTime: minutesAgo(minutes) }));
+}
+
+function deps(temperatures: FakeTemperaturesContainer, deviceIds: string[]): DeviceSilenceDeps {
   return {
     listActiveCookDevices: async () => deviceIds,
-    getTwins: () => hub,
+    getTemperatures: () => new TemperaturesRepository(temperatures.asContainer()),
     now: () => NOW,
   };
+}
+
+/** The devices whose newest Reading the check asked for, in order. */
+function readDevices(temperatures: FakeTemperaturesContainer): unknown[] {
+  return temperatures.queries.map(q => q.options['partitionKey']);
 }
 
 function fakeContext(): InvocationContext & { lines: string[]; errors: string[] } {
@@ -36,78 +54,163 @@ function fakeContext(): InvocationContext & { lines: string[]; errors: string[] 
 }
 
 describe('isSilent', () => {
-  it('is silent when disconnected and last heard from at least SILENT_AFTER_MS ago', () => {
+  it('is silent when the newest Reading is at least SILENT_AFTER_MS old', () => {
     expect(SILENT_AFTER_MS).toBe(10 * 60_000);
-    expect(isSilent({ state: 'disconnected', lastActivityAt: minutesAgo(10) }, NOW)).toBe(true);
-    expect(isSilent({ state: 'disconnected', lastActivityAt: minutesAgo(45) }, NOW)).toBe(true);
+    expect(isSilent(minutesAgo(10), NOW)).toBe(true);
+    expect(isSilent(minutesAgo(45), NOW)).toBe(true);
   });
 
-  it('is silent when disconnected and never heard from', () => {
-    expect(isSilent({ state: 'disconnected', lastActivityAt: null }, NOW)).toBe(true);
+  it('is silent when the device has no Reading at all', () => {
+    expect(isSilent(null, NOW)).toBe(true);
   });
 
-  it('is not silent for a short drop (a network blip the device reconnects from)', () => {
-    expect(isSilent({ state: 'disconnected', lastActivityAt: minutesAgo(9) }, NOW)).toBe(false);
+  it('is not silent while the newest Reading is under SILENT_AFTER_MS old', () => {
+    expect(isSilent(new Date(NOW.getTime() - SILENT_AFTER_MS + 1).toISOString(), NOW)).toBe(false);
+    expect(isSilent(minutesAgo(0), NOW)).toBe(false);
   });
 
-  it('is never silent while connected, however stale lastActivityAt is (it lags by minutes)', () => {
-    expect(isSilent({ state: 'connected', lastActivityAt: minutesAgo(60) }, NOW)).toBe(false);
-    expect(isSilent({ state: 'connected', lastActivityAt: null }, NOW)).toBe(false);
-  });
-
-  it('is not silent when the twin could not be read', () => {
-    expect(isSilent({ state: 'unknown', lastActivityAt: null }, NOW)).toBe(false);
+  it('is not silent when the device clock stamps the Reading ahead of now', () => {
+    expect(isSilent(minutesAgo(-2), NOW)).toBe(false);
   });
 });
 
 describe('checkDeviceSilence', () => {
-  it('counts only devices that hold an active cook', async () => {
-    const hub = new FakeTwinHub()
-      .addDevice('pi-cooking-ok')
-      .setConnection('pi-cooking-ok', {
-        connectionState: 'Connected',
-        lastActivityTime: minutesAgo(1),
-      })
-      .addDevice('pi-cooking-dead')
-      .setConnection('pi-cooking-dead', {
-        connectionState: 'Disconnected',
-        lastActivityTime: minutesAgo(20),
-      })
-      .addDevice('pi-blip')
-      .setConnection('pi-blip', {
-        connectionState: 'Disconnected',
-        lastActivityTime: minutesAgo(2),
-      })
-      // Off between cooks: silent for days, but holds no active cook, so the
-      // listing never returns it. That the listing returns only `active` cooks is
-      // proven in shared/cosmos/active-cook-devices.spec.ts; this proves the
-      // check reads only what the listing returns.
-      .addDevice('pi-off')
-      .setConnection('pi-off', {
-        connectionState: 'Disconnected',
-        lastActivityTime: minutesAgo(3000),
-      });
+  it('counts a device that sent no Reading for SILENT_AFTER_MS as silent, connected or not (#427)', async () => {
+    // pi-stuck stays connected to IoT Hub (the pusher runs) but its collector
+    // stopped: the twin would say Connected, the Readings say silent.
+    const temperatures = new FakeTemperaturesContainer();
+    seedReading(temperatures, 'pi-stuck', 30);
+    seedReading(temperatures, 'pi-stuck', 12);
+
+    const counts = await checkDeviceSilence(deps(temperatures, ['pi-stuck']));
+
+    expect(counts).toEqual({
+      activeCooks: 1,
+      silent: 1,
+      reporting: 0,
+      unknown: 0,
+      silentDevices: ['pi-stuck'],
+    });
+  });
+
+  it('does not count a device whose newest Reading is recent, even during a network blip', async () => {
+    // pi-blip's twin would say Disconnected right now; it sent a Reading
+    // 2 minutes ago and its queue resends what it buffers, so it is not silent.
+    const temperatures = new FakeTemperaturesContainer();
+    seedReading(temperatures, 'pi-blip', 20);
+    seedReading(temperatures, 'pi-blip', 2);
+
+    const counts = await checkDeviceSilence(deps(temperatures, ['pi-blip']));
+
+    expect(counts).toEqual({
+      activeCooks: 1,
+      silent: 0,
+      reporting: 1,
+      unknown: 0,
+      silentDevices: [],
+    });
+  });
+
+  it('reads only the devices that hold an active cook', async () => {
+    const temperatures = new FakeTemperaturesContainer();
+    seedReading(temperatures, 'pi-cooking-ok', 1);
+    seedReading(temperatures, 'pi-cooking-dead', 20);
+    // pi-never-sent holds an active cook and has no Reading at all.
+    // Off between cooks: quiet for days, but holds no active cook, so the
+    // listing never returns it. That the listing returns only `active` cooks is
+    // proven in shared/cosmos/active-cook-devices.spec.ts; this proves the
+    // check reads only what the listing returns.
+    seedReading(temperatures, 'pi-off', 3000);
 
     const counts = await checkDeviceSilence(
-      deps(hub, ['pi-cooking-ok', 'pi-cooking-dead', 'pi-blip'])
+      deps(temperatures, ['pi-cooking-ok', 'pi-cooking-dead', 'pi-never-sent'])
     );
 
     expect(counts).toEqual({
       activeCooks: 3,
-      silent: 1,
+      silent: 2,
+      reporting: 1,
+      unknown: 0,
+      silentDevices: ['pi-cooking-dead', 'pi-never-sent'],
+    });
+    expect(readDevices(temperatures)).toEqual([
+      'pi-cooking-ok',
+      'pi-cooking-dead',
+      'pi-never-sent',
+    ]);
+    expect(readDevices(temperatures)).not.toContain('pi-off');
+  });
+
+  it('measures from the newest Reading, not the newest document that fails to map', async () => {
+    const temperatures = new FakeTemperaturesContainer();
+    seedReading(temperatures, 'pi-1', 30);
+    // A newer document under another hub identity is not this device's Reading.
+    temperatures.seed(
+      routedDocument({ deviceId: 'pi-1', enqueuedTime: minutesAgo(1), systemDeviceId: 'pi-2' })
+    );
+
+    const counts = await checkDeviceSilence(deps(temperatures, ['pi-1']));
+
+    expect(counts.silentDevices).toEqual(['pi-1']);
+  });
+
+  it("measures the age from the Reading's own timestamp, else from its enqueued time", async () => {
+    const temperatures = new FakeTemperaturesContainer();
+    // Enqueued a minute ago, stamped 12 minutes ago by the device clock: silent.
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-clock-behind',
+        enqueuedTime: minutesAgo(1),
+        body: { timestamp: minutesAgo(12), smokerTemp: 225 },
+      })
+    );
+    // Enqueued 12 minutes ago, stamped a minute ago: reporting.
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-clock-ahead',
+        enqueuedTime: minutesAgo(12),
+        body: { timestamp: minutesAgo(1), smokerTemp: 225 },
+      })
+    );
+    // No timestamp in the body: the enqueued time counts.
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-no-clock-old',
+        enqueuedTime: minutesAgo(12),
+        body: { smokerTemp: 225 },
+      })
+    );
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-no-clock-new',
+        enqueuedTime: minutesAgo(1),
+        body: { smokerTemp: 225 },
+      })
+    );
+
+    const counts = await checkDeviceSilence(
+      deps(temperatures, [
+        'pi-clock-behind',
+        'pi-clock-ahead',
+        'pi-no-clock-old',
+        'pi-no-clock-new',
+      ])
+    );
+
+    expect(counts).toEqual({
+      activeCooks: 4,
+      silent: 2,
       reporting: 2,
       unknown: 0,
-      silentDevices: ['pi-cooking-dead'],
+      silentDevices: ['pi-clock-behind', 'pi-no-clock-old'],
     });
-    expect(hub.gets).not.toContain('pi-off');
   });
 
   it('reads each device once even when it holds more than one active cook', async () => {
-    const hub = new FakeTwinHub()
-      .addDevice('pi-1')
-      .setConnection('pi-1', { connectionState: 'Disconnected', lastActivityTime: minutesAgo(30) });
+    const temperatures = new FakeTemperaturesContainer();
+    seedReading(temperatures, 'pi-1', 30);
 
-    const counts = await checkDeviceSilence(deps(hub, ['pi-1', 'pi-1']));
+    const counts = await checkDeviceSilence(deps(temperatures, ['pi-1', 'pi-1']));
 
     expect(counts).toEqual({
       activeCooks: 2,
@@ -116,27 +219,28 @@ describe('checkDeviceSilence', () => {
       unknown: 0,
       silentDevices: ['pi-1'],
     });
-    expect(hub.gets).toEqual(['pi-1']);
+    expect(readDevices(temperatures)).toEqual(['pi-1']);
   });
 
-  it('counts a device whose twin cannot be read as unknown, not silent', async () => {
-    const hub = new FakeTwinHub().addDevice('pi-1');
-    hub.failNext('get_twin', 503);
+  it('counts a device whose Readings cannot be read as unknown, not silent, and reads the rest', async () => {
+    const temperatures = new FakeTemperaturesContainer();
+    seedReading(temperatures, 'pi-2', 30);
+    temperatures.failNext(503);
 
-    const counts = await checkDeviceSilence(deps(hub, ['pi-1', 'pi-missing']));
+    const counts = await checkDeviceSilence(deps(temperatures, ['pi-1', 'pi-2']));
 
     expect(counts).toEqual({
       activeCooks: 2,
-      silent: 0,
+      silent: 1,
       reporting: 0,
-      unknown: 2,
-      silentDevices: [],
+      unknown: 1,
+      silentDevices: ['pi-2'],
     });
   });
 
-  it('with no active cooks reads no twin', async () => {
-    const hub = new FakeTwinHub();
-    const counts = await checkDeviceSilence(deps(hub, []));
+  it('with no active cooks reads no Reading', async () => {
+    const temperatures = new FakeTemperaturesContainer();
+    const counts = await checkDeviceSilence(deps(temperatures, []));
     expect(counts).toEqual({
       activeCooks: 0,
       silent: 0,
@@ -144,7 +248,7 @@ describe('checkDeviceSilence', () => {
       unknown: 0,
       silentDevices: [],
     });
-    expect(hub.gets).toEqual([]);
+    expect(temperatures.queries).toEqual([]);
   });
 });
 
@@ -185,20 +289,16 @@ describe('deviceSilenceHandler', () => {
   });
 
   it('logs one line: the counts and the silent device ids, never a reporting one (#345)', async () => {
-    const hub = new FakeTwinHub()
-      .addDevice('sim-silent')
-      .setConnection('sim-silent', {
-        connectionState: 'Disconnected',
-        lastActivityTime: minutesAgo(20),
-      })
-      .addDevice('pi-reporting')
-      .setConnection('pi-reporting', {
-        connectionState: 'Connected',
-        lastActivityTime: minutesAgo(1),
-      });
+    const temperatures = new FakeTemperaturesContainer();
+    seedReading(temperatures, 'sim-silent', 20);
+    seedReading(temperatures, 'pi-reporting', 1);
     const context = fakeContext();
 
-    await deviceSilenceHandler({} as never, context, deps(hub, ['pi-reporting', 'sim-silent']));
+    await deviceSilenceHandler(
+      {} as never,
+      context,
+      deps(temperatures, ['pi-reporting', 'sim-silent'])
+    );
 
     expect(context.lines).toEqual([
       'deviceSilence activeCooks=2 silent=1 reporting=1 unknown=0 silentDevices=sim-silent',
@@ -212,7 +312,8 @@ describe('deviceSilenceHandler', () => {
       listActiveCookDevices: async () => {
         throw Object.assign(new Error('secret cosmos text'), { statusCode: 503 });
       },
-      getTwins: () => new FakeTwinHub(),
+      getTemperatures: () =>
+        new TemperaturesRepository(new FakeTemperaturesContainer().asContainer()),
       now: () => NOW,
     };
 

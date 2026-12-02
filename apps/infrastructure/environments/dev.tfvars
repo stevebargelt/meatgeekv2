@@ -15,6 +15,10 @@ location = "West US 2"
 appinsights_retention_days = 30
 log_retention_days         = 30
 
+# Keep every trace in dev (#433 decision 2): one Device and one User fit inside
+# Log Analytics' free 5 GB a month. prod keeps the variable's default, 50.
+trace_sampling_percentage = 100
+
 # IoT Hub - S1 required for message routing (parallel routes to Cosmos + EventHub); F1 does not support routing. ~$10-25/mo delta.
 iot_hub_sku_name     = "S1"
 iot_hub_sku_capacity = 1

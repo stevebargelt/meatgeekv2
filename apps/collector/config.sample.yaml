@@ -1,0 +1,89 @@
+# A sample configuration for the Device's collector: what onboarding (#433 ticket 6b) installs, with the values it
+# fills in left as environment variables. check.sh runs the built binary's `validate` command on it.
+#
+# Device services send OTLP to localhost; the collector reads the two MeatGeek units from journald, queues on disk
+# (file_storage) so telemetry survives an outage or a restart, and exports to Azure Monitor's OTLP ingestion signed
+# in as the device-telemetry Entra app with the Device's own RSA certificate.
+#
+#   AZURE_TENANT_ID, AZURE_CLIENT_ID  the tenant and the `meatgeek-<env>-device-telemetry` app
+#   AZURE_CLIENT_CERTIFICATE_PATH     one PEM holding the Device's RSA key and certificate
+#   AZURE_MONITOR_TRACES_ENDPOINT, AZURE_MONITOR_LOGS_ENDPOINT, AZURE_MONITOR_METRICS_ENDPOINT
+#                                     the ingestion URLs of the DCE/DCR streams (#433 tickets 5b, 5c)
+#   MEATGEEK_COLLECTOR_STORAGE        the queue's directory, e.g. /var/lib/meatgeek-otelcol
+
+extensions:
+  # Outbound only: an exporter authenticator. Never name azure_auth under a receiver's `auth:` (GHSA-pjv4-3c63-699f)
+  # and never give it a `server` block; tests/config.test.mjs fails on either.
+  azure_auth:
+    service_principal:
+      tenant_id: ${env:AZURE_TENANT_ID}
+      client_id: ${env:AZURE_CLIENT_ID}
+      client_certificate_path: ${env:AZURE_CLIENT_CERTIFICATE_PATH}
+    scopes:
+      - https://monitor.azure.com/.default
+  file_storage:
+    directory: ${env:MEATGEEK_COLLECTOR_STORAGE}
+    create_directory: true
+    compaction:
+      on_start: true
+      on_rebound: true
+      directory: ${env:MEATGEEK_COLLECTOR_STORAGE}
+
+receivers:
+  otlp:
+    protocols:
+      # Loopback only: the Device's services are the only senders.
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+  journald:
+    units:
+      - meatgeek-pusher
+      - meatgeek-controller
+    start_at: end
+    # Remembers where it got to in the journal across restarts.
+    storage: file_storage
+
+processors:
+  # First in every pipeline: refuses data before the Pi runs short of memory.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 64
+    spike_limit_mib: 16
+  batch:
+    timeout: 10s
+    send_batch_size: 512
+
+exporters:
+  otlp_http/azuremonitor:
+    traces_endpoint: ${env:AZURE_MONITOR_TRACES_ENDPOINT}
+    logs_endpoint: ${env:AZURE_MONITOR_LOGS_ENDPOINT}
+    metrics_endpoint: ${env:AZURE_MONITOR_METRICS_ENDPOINT}
+    compression: gzip
+    auth:
+      authenticator: azure_auth
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0s
+    # The disk-backed queue: batches wait in file_storage until Azure Monitor takes them.
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      queue_size: 5000
+
+service:
+  extensions: [azure_auth, file_storage]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/azuremonitor]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/azuremonitor]
+    logs:
+      receivers: [otlp, journald]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/azuremonitor]

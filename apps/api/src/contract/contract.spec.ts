@@ -58,6 +58,7 @@ import {
   type HttpRegistrationLike,
   type Operation,
 } from './contract-drift.testing';
+import { stampTraceRequestId } from '../shared/telemetry/trace-request-id';
 
 const SPEC_PATH = path.resolve(__dirname, '../../../../libs/api-specs/spec/openapi.yaml');
 const API_SOURCE = path.resolve(__dirname, '..');
@@ -69,6 +70,7 @@ const API_SOURCE = path.resolve(__dirname, '..');
 const itOnSourceText = process.env['STRYKER_MUTATOR_WORKER'] ? it.skip : it;
 
 const mockHttpRegistrations = new Map<string, HttpRegistrationLike>();
+const mockPostInvocationHooks: unknown[] = [];
 
 jest.mock('@azure/functions', () => {
   const actual = jest.requireActual('@azure/functions');
@@ -84,6 +86,11 @@ jest.mock('@azure/functions', () => {
       // rollup-temperatures.integration.spec.ts.
       cosmosDB: () => undefined,
       timer: () => undefined,
+      hook: {
+        postInvocation: (handler: unknown) => {
+          mockPostInvocationHooks.push(handler);
+        },
+      },
     },
   };
 });
@@ -132,6 +139,12 @@ function expectValid(validate: ValidateFunction, value: unknown): void {
   const valid = validate(value);
   expect({ valid, errors: validate.errors ?? null }).toEqual({ valid: true, errors: null });
 }
+
+describe('X-Request-ID: main.ts stamps the trace id on every HTTP response', () => {
+  it('registers stampTraceRequestId as its one post-invocation hook', () => {
+    expect(mockPostInvocationHooks).toEqual([stampTraceRequestId]);
+  });
+});
 
 describe('(a) routes: main.ts registrations equal the spec operations', () => {
   it('main.ts registers HTTP routes (the capture works)', () => {
