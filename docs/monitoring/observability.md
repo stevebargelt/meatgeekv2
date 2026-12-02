@@ -339,10 +339,12 @@ short, none of this exists yet:
   them ([Metrics](#metrics)).
 - The web and iOS apps quoting the `X-Request-ID` trace id to a User, and CORS exposing `X-Request-ID`. The API
   already returns it ([The API](#the-api)); the Function App's CORS already allows `traceparent`.
-- Device traces, metrics and logs in Azure Monitor, through a collector on the Pi. `modules/native-otlp` and
-  `apps/infrastructure/otel-collector/` hold an earlier design of that path; `enable_native_otlp` is false, so
-  nothing of it is deployed ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md),
-  proposed).
+- Device traces, metrics and logs in Azure Monitor, through a collector on the Pi
+  ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)). In dev, `modules/native-otlp`
+  already accepts traces and logs over OTLP (a DCE and a DCR into the workspace; the `otlp_traces_endpoint` and
+  `otlp_logs_endpoint` outputs), from the device-telemetry app and the Function App only. No Pi sends to it yet, and
+  metrics have no stream. `apps/infrastructure/otel-collector/` holds the config of an earlier, Container App design
+  that Terraform no longer deploys.
 - Web vitals and Reading-to-screen latency from `web`; OpenTelemetry for the iOS app, sending `traceparent` on every
   API call.
 - Alerts from client RUM: sign-in success, and Reading to screen measured on the screen instead of at the API's push.

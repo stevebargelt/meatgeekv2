@@ -993,7 +993,9 @@ device_telemetry_principal_object_id = "<DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_I
 ```
 
 The variable accepts only an empty string or a bare GUID. Bootstrap does not
-edit `dev.tfvars`; the role grant that reads the variable sets it.
+edit `dev.tfvars`: replace the empty value on that line there. While it is
+empty, `modules/native-otlp` skips the app's Monitoring Metrics Publisher grant
+on the DCR, and every Device's telemetry is rejected (#581).
 
 ---
 

@@ -154,6 +154,20 @@ output "apns_key_name" {
   value       = var.apns_key_vault_enabled ? module.apns_key_vault[0].key_name : null
 }
 
+# Device trace and log ingestion (#581): the URLs a collector's otlphttp
+# exporter posts to, signed in as the device-telemetry app. Not secret: a POST
+# needs a token for a principal holding Monitoring Metrics Publisher on the DCR.
+# Null when enable_native_otlp is false.
+output "otlp_traces_endpoint" {
+  description = "Native OTLP traces ingestion URL (otlphttp traces_endpoint; null when enable_native_otlp is false)"
+  value       = one(module.native_otlp[*].otlp_traces_endpoint)
+}
+
+output "otlp_logs_endpoint" {
+  description = "Native OTLP logs ingestion URL (otlphttp logs_endpoint; null when enable_native_otlp is false)"
+  value       = one(module.native_otlp[*].otlp_logs_endpoint)
+}
+
 # Browser RUM (#592, docs/adr/0005). The web build's Application Insights
 # connection string, for its Vercel environment (the web SDK that reads it is
 # #433's next web ticket). It ships in the web bundle, so it is public by design: its key can only add

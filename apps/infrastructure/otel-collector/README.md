@@ -3,14 +3,13 @@
 The **required translation hop** between the Go edge services and Azure
 Application Insights.
 
-> **Status (MG-33 F1/F3): AUTHORED + STATIC-VALIDATED ONLY — NOT operational.**
-> The native-OTLP path below is authored, `terraform validate`-clean, and passes
-> a CI `otelcol-contrib validate --config` check. No Go span has been shown
-> landing in App Insights through it. It is **default-off** (`enable_native_otlp`)
-> and **fail-closed** (no ingress; loopback-only receiver), so edges cannot reach
-> it yet **by design**. Standing it up live is gated on MG-24 + MG-25 + MG-34 —
-> see [Gate chain](#gate-chain). Do not read a green validate as "telemetry
-> flows."
+> **Superseded; Terraform does not deploy it.** #581 removed the collector
+> Container App and its identity from `modules/native-otlp`
+> ([ADR 0022](../../../docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)).
+> The Device's collector runs on the Pi ([`apps/collector`](../../collector/README.md))
+> and posts straight to the DCE, signed in as the device-telemetry app. This
+> config is kept only because CI still validates it; the rest of this page
+> describes the old design.
 
 ## Purpose (MG-33)
 
