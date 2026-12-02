@@ -26,9 +26,11 @@ provider "azurerm" {
   subscription_id = var.subscription_id
 
   # The CI apply identity has no subscription scope, so the provider must not
-  # register resource providers. Bootstrap registers them (Microsoft.Devices,
-  # DocumentDB, Web, SignalRService, Storage, Insights, OperationalInsights,
-  # EventHub, App, Consumption, KeyVault, Monitor). Never fix a missing provider by widening
+  # register resource providers. The operator registers each once, by hand
+  # (`az provider register --namespace Microsoft.<X>`; bootstrap does not):
+  # Microsoft.Devices, DocumentDB, Web, SignalRService, Storage, Insights,
+  # OperationalInsights, EventHub, App, Consumption, KeyVault, Monitor. An
+  # unregistered one fails the apply. Never fix that by widening
   # the apply identity. See docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md.
   resource_provider_registrations = "none"
 
