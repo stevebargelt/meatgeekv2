@@ -144,17 +144,21 @@ export function makeCook(overrides: Partial<Cook> = {}): Cook {
  * state it sets) runs first. That is a wait on an event, not on time.
  */
 export function trackGets(client: ApiClient) {
-  const sent: { path: string; answer: Promise<unknown> }[] = [];
+  const sent: { path: string; init: unknown; answer: Promise<unknown> }[] = [];
   const get = client.GET as (path: string, init?: unknown) => Promise<unknown>;
   const GET = ((path: string, init?: unknown) => {
     const answer = get(path, init);
-    sent.push({ path, answer });
+    sent.push({ path, init, answer });
     return answer;
   }) as ApiClient['GET'];
   return {
     client: { ...client, GET } as ApiClient,
-    /** The answers to each GET of `path` so far, in the order they were sent. */
-    gets: (path: string) => sent.filter(s => s.path === path).map(s => s.answer),
+    /**
+     * The answers to each GET of `path` so far, in the order they were sent;
+     * with `where`, only those whose init (`{ params }`) it accepts.
+     */
+    gets: (path: string, where: (init: unknown) => boolean = () => true) =>
+      sent.filter(s => s.path === path && where(s.init)).map(s => s.answer),
   };
 }
 
