@@ -571,9 +571,11 @@ views {
     title 'Revoke a device'
     description '''
       `apps/data-pusher/deploy/revoke-device.sh --device-id <id>` (HAR-135), for a lost or stolen
-      device: IoT Hub accepts nothing more from it. It deletes nothing and running it again
-      changes nothing. Ownership is untouched: release the device in the web app (see
-      `claimDevice`). `enrol-device.sh` with `REINSTATE=1` brings it back.
+      device: IoT Hub accepts nothing more from it, and its collector can no longer sign in to
+      Azure Monitor (#585). It deletes nothing in DPS or IoT Hub, and running it again changes
+      nothing. Ownership is untouched: release the device in the web app (see `claimDevice`);
+      a Release keeps the telemetry certificate. `onboard-pi.sh` with `REINSTATE=1` brings it
+      back and adds the Pi's certificate to the app again.
     '''
 
     operator -> meatgeek.cloud.ingest.dps 'revoke-device.sh: disable the enrollment' {
@@ -581,6 +583,9 @@ views {
     }
     operator -> meatgeek.cloud.ingest.iothub 'disable the device identity (reason revoked)' {
       notes 'IoT Hub refuses a disabled identity at connect and drops its open connections.'
+    }
+    operator -> entra 'remove the Device\'s telemetry certificate from the device-telemetry app' {
+      notes 'Every certificate named by the device id. --skip-telemetry leaves the app alone (CI: no Graph access).'
     }
     meatgeek.edge.pusher -> meatgeek.cloud.ingest.iothub 'reconnect: refused'
     meatgeek.edge.pusher -> meatgeek.cloud.ingest.dps 're-register: refused' {

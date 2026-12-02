@@ -351,3 +351,26 @@ func TestOnboardResourceGroupNamesTheTelemetryResources(t *testing.T) {
 		t.Errorf("exit %d, calls %v\nstderr:\n%s", r.code, r.calls, r.stderr)
 	}
 }
+
+// #585: revoke removed the Device's certificate from the app. Bringing the
+// Pi back (REINSTATE=1) finds none under its name and adds the Pi's
+// certificate again.
+func TestOnboardAfterRevokeRegistersTheCertificateAgain(t *testing.T) {
+	t.Parallel()
+	e := newOnboardEnv(t)
+	e.reply("iot_dps_enrollment_show", enrollmentOut("disabled", certThumbprint(t, e.cert)), 0, "")
+	e.reply("iot_hub_device-identity_show", "disabled\n", 0, "")
+	e.reply("ad_app_credential_list", "", 0, "")
+	r := e.run([]string{"REINSTATE=1"}, piHost)
+	if r.code != 0 || r.stdout != unclaimedOutput(derivedID) || !strings.Contains(r.stderr, "reinstated "+derivedID) {
+		t.Fatalf("exit %d, stdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
+	}
+	got := telemetryWrites(r.calls)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "ad app credential reset --id "+telemetryAppID+" --cert @") ||
+		!strings.HasSuffix(got[0], " --append --display-name "+derivedID+" --output none") {
+		t.Errorf("telemetry app writes: %v", got)
+	}
+	if !strings.Contains(r.stderr, "telemetry certificate added "+derivedID) {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+}
