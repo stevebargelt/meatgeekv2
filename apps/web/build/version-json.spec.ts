@@ -58,11 +58,19 @@ describe('buildSha', () => {
 });
 
 describe('vercel.json', () => {
+  const vercel = JSON.parse(readFileSync(resolve(__dirname, '../../../vercel.json'), 'utf8')) as {
+    headers?: { source: string; headers: { key: string; value: string }[] }[];
+    git?: { deploymentEnabled?: unknown };
+    ignoreCommand?: unknown;
+  };
+
   it('serves version.json with Cache-Control: no-store', () => {
-    const vercel = JSON.parse(readFileSync(resolve(__dirname, '../../../vercel.json'), 'utf8')) as {
-      headers?: { source: string; headers: { key: string; value: string }[] }[];
-    };
     const rule = vercel.headers?.find(entry => entry.source === '/version.json');
     expect(rule?.headers).toContainEqual({ key: 'Cache-Control', value: 'no-store' });
+  });
+
+  it("turns off Vercel's Git deployments: web-deploy-prod.yml deploys production (#568)", () => {
+    expect(vercel.git).toEqual({ deploymentEnabled: false });
+    expect(vercel.ignoreCommand).toBeUndefined();
   });
 });
