@@ -644,6 +644,10 @@ jobs:
       - name: shellcheck every tracked *.sh
         run: bash tools/shell-checks/shellcheck.sh
 
+      - name: Which pull requests run shell-portability
+        # tools/shell-checks/needs-portability.sh, which shell-changes runs.
+        run: bash tools/shell-checks/needs-portability.test.sh
+
       - name: Vercel ignore-build step
         # vercel.json's ignoreCommand: previews build only for web changes,
         # production always builds. Throwaway git repositories, no network.
@@ -669,12 +673,10 @@ jobs:
         run: bash tools/shell-checks/workflows.sh
 
   # Whether shell-portability has anything to find (#643). On a pull request it
-  # runs only when the pull request changes what portability.sh reads: a
-  # tracked *.sh anywhere, the suites it runs and their fixtures
-  # (apps/infrastructure/bootstrap/, apps/infrastructure/scripts/), the suite
-  # list (tools/test-repeat/), tools/shell-checks/ itself, or this workflow.
-  # On a push to main it always runs. A Linux job, so a pull request with no
-  # shell change never waits for a macOS runner.
+  # runs only when the pull request changes what portability.sh parses, runs or
+  # its suites read: tools/shell-checks/needs-portability.sh decides, and lists
+  # the paths. On a push to main it always runs. A Linux job, so a pull request
+  # with no shell change never waits for a macOS runner.
   shell-changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -684,6 +686,11 @@ jobs:
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
       - name: Decide whether shell-portability runs
         id: decide
         env:
@@ -698,9 +705,7 @@ jobs:
             run=true
           else
             files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"
-            if printf '%s\n' "$files" | grep -qE '\.sh$|^tools/shell-checks/|^tools/test-repeat/|^apps/infrastructure/(bootstrap|scripts)/|^\.github/workflows/ci\.yml$'; then
-              run=true
-            fi
+            run="$(printf '%s\n' "$files" | bash tools/shell-checks/needs-portability.sh)"
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "shell-portability runs: $run"
