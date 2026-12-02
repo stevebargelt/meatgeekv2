@@ -52,9 +52,11 @@ import type { TemperaturesHandlerDeps } from './get-current';
  * device without `claimedAt` is not bounded. Every response that reached Cosmos carries
  * `x-meatgeek-request-charge` = the sum of the calls it made.
  *
- * #588: `cookId` selects the Readings that belong to the Cook BY TIME, the
- * same ones its chart uses (get-cook-chart.ts): from the Cook's Device, enqueued
- * within `[startTime, endTime)`, open-ended while the Cook is Active. The cook
+ * #588: `cookId` selects the Readings that belong to the Cook BY TIME: from
+ * the Cook's Device, enqueued within `[startTime, endTime)` to the
+ * millisecond, open-ended while the Cook is Active. (Its chart,
+ * get-cook-chart.ts, reads minute rollups instead: it starts at the start of
+ * `startTime`'s minute and buckets on the reading's own timestamp.) The cook
  * id a Device stamps on each Reading is NOT matched: it is missing for a few
  * seconds after a start and can be stale after a stop. After the ownership
  * read, the Cook is one point read in the caller's partition; absent, another
@@ -193,37 +195,31 @@ function parseHistoryQuery(request: HttpRequest): HistoryQuery | string {
   };
 }
 
-/** A stored time normalised to the form the query compares. `toISOString()`
- *  throws a RangeError on one that does not parse (data the API never writes),
- *  so the route answers 500 rather than an unbounded page. */
-function storedTime(value: string): string {
-  return new Date(value).toISOString();
+/** An optional time in epoch ms; absent is `absent` (±Infinity, so it never
+ *  wins a `Math.max`/`Math.min` against a real bound). */
+function timeMs(value: string | undefined, absent: number): number {
+  return value === undefined ? absent : Date.parse(value);
 }
 
 /**
  * #588 — `filter` narrowed to the Cook's window: `startTime` is the later of
  * the requested one and the Cook's, `endTime` the earlier of the requested one
- * and the Cook's (none while the Cook is Active). Never wider than the Cook.
- * Both sides are `toISOString()` strings, so string order is time order.
+ * and the Cook's (none while the Cook is Active and none was requested). Never
+ * wider than the Cook. Both come back in the stored form (`toISOString()`). A
+ * stored Cook time that does not parse makes `toISOString()` throw a
+ * RangeError (data the API never writes), so the route answers 500 rather
+ * than an unbounded page.
  */
 export function withinCookWindow(
   filter: TemperatureHistoryFilter,
   cook: Pick<Cook, 'startTime' | 'endTime'>
 ): TemperatureHistoryFilter {
-  const cookStart = storedTime(cook.startTime);
-  const cookEnd = cook.endTime === undefined ? undefined : storedTime(cook.endTime);
-  const startTime =
-    // Stryker disable next-line EqualityOperator: equal bounds pick the same string either way
-    filter.startTime === undefined || filter.startTime < cookStart ? cookStart : filter.startTime;
-  const endTime =
-    // Stryker disable next-line EqualityOperator: equal bounds pick the same string either way
-    cookEnd === undefined || (filter.endTime !== undefined && filter.endTime < cookEnd)
-      ? filter.endTime
-      : cookEnd;
+  const startMs = Math.max(Date.parse(cook.startTime), timeMs(filter.startTime, -Infinity));
+  const endMs = Math.min(timeMs(cook.endTime, Infinity), timeMs(filter.endTime, Infinity));
   return {
     deviceId: filter.deviceId,
-    startTime,
-    ...(endTime !== undefined ? { endTime } : {}),
+    startTime: new Date(startMs).toISOString(),
+    ...(endMs === Infinity ? {} : { endTime: new Date(endMs).toISOString() }),
   };
 }
 

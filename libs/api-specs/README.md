@@ -134,8 +134,9 @@ as it is now. A path or method the spec does not declare fails `tsc`.
 ### Decision: temperature query semantics (cookId is a time window, #588)
 
 `GET /temperatures/history?cookId=X` returns the readings from cook `X`'s device
-enqueued within `[startTime, endTime)` (open while the cook is active): the same
-readings `GET /cooks/{cookId}/chart` uses. The `cookId` a device stamps on a
+enqueued within `[startTime, endTime)` to the millisecond (open while the cook is
+active). `GET /cooks/{cookId}/chart` reads minute rollups instead, so its edges
+can differ by up to a minute. The `cookId` a device stamps on a
 reading is not matched. It is missing for a few seconds after a start and can be
 stale after a stop, so a tag match dropped readings that were the cook's and
 kept ones that were not. A device runs one cook at a time (the MG-84 device

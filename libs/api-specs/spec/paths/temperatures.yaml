@@ -6,7 +6,7 @@
 #                                (HAR-35 / MG-79 part 2)
 #
 # #588: a history `?cookId=X` returns the readings in cook X's time window on
-# its device, the ones GET /cooks/{cookId}/chart uses. The `cookId` a device
+# its device, `[startTime, endTime)` to the millisecond. The `cookId` a device
 # stamps on a reading is a hint only and is never matched.
 
 temperatures-current:
@@ -181,8 +181,11 @@ temperatures-history:
           (#588): only readings from the cook's device (which must be
           `deviceId`) enqueued at or after the cook's `startTime` and before
           its `endTime` are returned; an active cook has no `endTime`, so its
-          window is open. These are the readings GET /cooks/{cookId}/chart
-          uses. The `cookId` a reading carries is the device's tag, a hint
+          window is open. The bounds are exact to the millisecond on the
+          enqueued time (GET /cooks/{cookId}/chart, built from minute
+          rollups, starts at the start of `startTime`'s minute and buckets
+          on the reading's own timestamp, so it can hold a few more
+          readings at the edges). The `cookId` a reading carries is the device's tag, a hint
           only, and is NOT matched: a reading just after the start with no
           tag is included, and one just after the stop still tagged with
           the stopped cook is excluded.

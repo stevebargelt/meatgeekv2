@@ -1447,8 +1447,11 @@ paths:
             (#588): only readings from the cook's device (which must be
             `deviceId`) enqueued at or after the cook's `startTime` and before
             its `endTime` are returned; an active cook has no `endTime`, so its
-            window is open. These are the readings GET /cooks/{cookId}/chart
-            uses. The `cookId` a reading carries is the device's tag, a hint
+            window is open. The bounds are exact to the millisecond on the
+            enqueued time (GET /cooks/{cookId}/chart, built from minute
+            rollups, starts at the start of `startTime`'s minute and buckets
+            on the reading's own timestamp, so it can hold a few more
+            readings at the edges). The `cookId` a reading carries is the device's tag, a hint
             only, and is NOT matched: a reading just after the start with no
             tag is included, and one just after the stop still tagged with
             the stopped cook is excluded.
