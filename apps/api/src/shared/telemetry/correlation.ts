@@ -102,10 +102,10 @@ export function remoteParentContext(
   return trace.setSpanContext(base, spanContext);
 }
 
-/** Known processing paths (see docs/monitoring/observability.md). */
+/** Processing paths a span may name. Only `realtime` is set today. */
 export type ProcessingPath = 'storage' | 'realtime' | 'api';
 
-/** Known component identifiers (see docs/monitoring/observability.md). */
+/** Components a span may name. Only `function` is set today. */
 export type Component = 'device' | 'iot-hub' | 'function' | 'client';
 
 /** Inputs for building the six standard custom dimensions. */
@@ -124,7 +124,7 @@ export interface StandardDimensionsContext {
   environment?: string;
 }
 
-/** The six standard custom dimensions attached to every telemetry span. */
+/** The six standard custom dimensions a span may carry (see getStandardDimensions). */
 export interface StandardDimensions {
   'device.id': string;
   'cook.id': string;
@@ -135,10 +135,10 @@ export interface StandardDimensions {
 }
 
 /**
- * Build the six standard custom dimensions shared by every span across both the
- * storage and realtime processing paths. The key set is fixed at exactly these
- * six so dashboards and KQL queries (see docs/monitoring/observability.md) can
- * rely on their presence.
+ * Build the six standard custom dimensions. The key set is fixed at exactly
+ * these six so KQL queries can rely on their presence. Today only the
+ * `broadcastTemperature reading` span carries them, with the defaults
+ * `realtime` and `function` (docs/monitoring/observability.md).
  */
 export function getStandardDimensions(context: StandardDimensionsContext): StandardDimensions {
   return {
