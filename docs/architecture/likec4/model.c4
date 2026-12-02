@@ -474,7 +474,8 @@ model {
             <prefix>-web-rum, dev only (browser_rum_enabled). The web app's JavaScript SDK cannot
             use Entra, so this one resource keeps local auth on and its connection string (the
             browser_rum_connection_string output) ships in the web bundle: public by design, it
-            can add telemetry here, never read it. Nothing sends to it yet (ADR 0005, #592).
+            can add telemetry here, never read it. The web app sends to it when config.json has
+            rumConnectionString (ADR 0005, #592, #593).
           '''
         }
         logs = service 'Log Analytics' {
@@ -625,8 +626,8 @@ model {
       link https://github.com/stevebargelt/meatgeekv2/tree/main/apps/web 'Source'
 
       shell = component 'shell' {
-        technology '@azure/msal-browser, openapi-fetch'
-        description 'Fetches and validates `/config.json`, signs in with MSAL (auth code + PKCE, no client secret) and builds the one API client, which adds `Authorization: Bearer <token>` from `acquireTokenSilent` and an `X-Request-ID` to every call.'
+        technology '@azure/msal-browser, openapi-fetch, @microsoft/applicationinsights-web'
+        description 'Fetches and validates `/config.json`, signs in with MSAL (auth code + PKCE, no client secret) and builds the one API client, which adds `Authorization: Bearer <token>` from `acquireTokenSilent` and a new W3C `traceparent` to every call (POST /negotiate included). Starts browser RUM first when config.json names it.'
       }
       devices = component 'devices' {
         description 'Devices page: GET /devices with one GET /cooks?status=active for the page, rename (PATCH /devices/{id}) and release (DELETE /devices/{id}). A device is added only on the claim page, with the code it shows (POST /devices/claim).'
@@ -788,9 +789,7 @@ model {
     edge.controller -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
       #notBuilt
     }
-    web -[planned]-> cloud.observability.webRum 'page views, exceptions, fetch timing (JS SDK)' {
-      #notBuilt
-    }
+    web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing (JS SDK)'
     cloud.ingest.iothub -> cloud.observability.logs 'diagnostic settings'
     cloud.data -> cloud.observability.logs 'diagnostic settings'
     cloud.realtime -> cloud.observability.logs 'diagnostic settings'

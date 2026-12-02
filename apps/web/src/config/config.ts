@@ -12,6 +12,13 @@ export interface AppConfig {
   clientId: string;
   /** The API's delegated scope, e.g. api://<api-app-id>/access_as_user. */
   apiScope: string;
+  /**
+   * The browser RUM Application Insights resource's connection string (the
+   * Terraform output `browser_rum_connection_string`). Absent: no browser
+   * telemetry, as locally and in tests. Its key can only write to that
+   * browser-only resource, never read (ADR 0005).
+   */
+  rumConnectionString?: string;
 }
 
 export type ConfigResult =
@@ -42,6 +49,10 @@ export function parseConfig(raw: unknown): ConfigResult {
   if (typeof apiBaseUrl === 'string' && apiBaseUrl.trim() !== '' && !isHttpUrl(apiBaseUrl)) {
     problems.push(`"apiBaseUrl" is not an http(s) URL: ${apiBaseUrl}`);
   }
+  const rumConnectionString = value['rumConnectionString'];
+  if (rumConnectionString !== undefined) {
+    problems.push(...rumConnectionStringProblems(rumConnectionString));
+  }
   if (problems.length > 0) {
     return { kind: 'invalid', problems };
   }
@@ -52,6 +63,10 @@ export function parseConfig(raw: unknown): ConfigResult {
     clientId: (value['clientId'] as string).trim(),
     apiScope: (value['apiScope'] as string).trim(),
   };
+  const rum = typeof rumConnectionString === 'string' ? rumConnectionString.trim() : '';
+  if (rum !== '') {
+    config.rumConnectionString = rum;
+  }
   return config.clientId === '' ? { kind: 'not-configured', config } : { kind: 'ready', config };
 }
 
@@ -78,6 +93,43 @@ export async function loadConfig(
     return { kind: 'invalid', problems: [`/config.json is not valid JSON: ${describe(err)}`] };
   }
   return parseConfig(raw);
+}
+
+/**
+ * One `Key=value` field of an Application Insights connection string, or
+ * undefined. Keys match case-insensitively, as the SDK reads them.
+ */
+export function connectionStringField(connectionString: string, key: string): string | undefined {
+  for (const part of connectionString.split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim().toLowerCase() === key.toLowerCase()) {
+      const field = part.slice(at + 1).trim();
+      return field === '' ? undefined : field;
+    }
+  }
+  return undefined;
+}
+
+function rumConnectionStringProblems(raw: unknown): string[] {
+  if (typeof raw !== 'string') {
+    return ['"rumConnectionString" is not a string.'];
+  }
+  if (raw.trim() === '') {
+    return [];
+  }
+  const problems: string[] = [];
+  if (!connectionStringField(raw, 'InstrumentationKey')) {
+    problems.push('"rumConnectionString" has no InstrumentationKey.');
+  }
+  const endpoint = connectionStringField(raw, 'IngestionEndpoint');
+  if (!endpoint || !isHttpsUrl(endpoint)) {
+    problems.push('"rumConnectionString" has no https IngestionEndpoint.');
+  }
+  return problems;
+}
+
+function isHttpsUrl(value: string): boolean {
+  return isHttpUrl(value) && new URL(value).protocol === 'https:';
 }
 
 function isHttpUrl(value: string): boolean {

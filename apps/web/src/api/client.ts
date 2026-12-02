@@ -1,6 +1,7 @@
 import createClient, { type Client, type Middleware } from 'openapi-fetch';
 import type { components, paths } from '@meatgeekv2/api-specs/types';
 import type { TokenGetter } from '../auth/token';
+import { newTraceparent } from '../telemetry/traceparent';
 
 /**
  * A client typed by libs/api-specs/spec/openapi.yaml. The types are generated
@@ -29,21 +30,27 @@ export interface ApiClientOptions {
 
 export function createApiClient({ baseUrl, getToken }: ApiClientOptions): ApiClient {
   const client = createClient<paths>({ baseUrl });
-  client.use(authAndRequestIdMiddleware(getToken));
+  client.use(authAndTraceMiddleware(getToken));
   return client;
 }
 
 /**
- * Adds `Authorization: Bearer <token>` and a fresh `X-Request-ID` to every
- * request. The token comes from the token getter on each call, so an expired
- * token is refreshed silently (or by redirect) rather than reused.
+ * Adds `Authorization: Bearer <token>` and a new W3C `traceparent` to every
+ * request, POST /negotiate included, so each call starts a trace the API
+ * continues and returns as `X-Request-ID`. The token comes from the token
+ * getter on each call, so an expired token is refreshed silently (or by
+ * redirect) rather than reused.
+ *
+ * When browser RUM is on (src/telemetry/rum.ts), its fetch tracking runs
+ * after this and replaces the `traceparent` with its own dependency's, so
+ * the browser dependency and the API request share one trace id.
  */
-export function authAndRequestIdMiddleware(getToken: TokenGetter): Middleware {
+export function authAndTraceMiddleware(getToken: TokenGetter): Middleware {
   return {
     async onRequest({ request }) {
       const token = await getToken();
       request.headers.set('Authorization', `Bearer ${token}`);
-      request.headers.set('X-Request-ID', crypto.randomUUID());
+      request.headers.set('traceparent', newTraceparent());
       return request;
     },
   };
