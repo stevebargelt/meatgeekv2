@@ -54,7 +54,8 @@ export async function checkApnsHealth(
   ): ApnsHealthResult => ({ status: 'unhealthy', responseTime: now() - startedAt, error, ...extra });
 
   try {
-    const result = await clientFactory().send({
+    // probe, not send: the made-up token is not a push the metrics count (#578).
+    const result = await clientFactory().probe({
       deviceToken: MADE_UP_DEVICE_TOKEN,
       pushType: 'alert',
       priority: 5,

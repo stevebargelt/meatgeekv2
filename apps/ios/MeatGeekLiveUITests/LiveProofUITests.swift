@@ -255,7 +255,8 @@ final class Proof {
         onClaimForm = true
         let deviceID = app.textFields[ID.claimDeviceID]
         try Live.waitFor(deviceID, "the claim form")
-        deviceID.tap()
+        // The form opens with the caret in Device ID (#560).
+        try Live.waitFocused(deviceID, "Device ID on the claim form")
         deviceID.typeText(inputs.deviceID)
         try Live.paste(code, into: app.textFields[ID.claimCode], of: app, "the claim code field", shown: .reformatted)
         let name = app.textFields[ID.claimName]

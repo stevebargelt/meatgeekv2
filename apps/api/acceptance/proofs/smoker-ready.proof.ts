@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 
 import type {
+  Alarm,
   Cook,
   StartCookRequest,
   UpdateSmokerRangeRequest,
@@ -61,10 +62,26 @@ import {
  *      gone: the Smoker Ready Notification was sent to Apple, which answered
  *      BadDeviceToken. `METRIC smoker-ready-token-gone-ms`: Smoker Ready being
  *      readable to the token being gone;
- *  10. `POST /cooks/{cookId}/stop` is 200 and the stopped Cook keeps its
- *      history and Smoker Ready;
- *  11. always, whatever failed before: no Cook is left active on the device,
+ *  10. #296 Smoker out of Range: `simdevice --twin --count 6 --interval 30s
+ *      --smoker 350` keeps the Smoker Probe outside {@link NEW_SMOKER_TARGET}
+ *      ± {@link SMOKER_RANGE} for over 2 minutes (real
+ *      time: the rule counts the Readings' own timestamps);
+ *  11. `GET /cooks/{cookId}` is polled until it has one open Smoker out of
+ *      Range Alarm, raised at the first reading 2 minutes after the first one, at
+ *      {@link OUT_OF_RANGE_SMOKER}. `METRIC smoker-alarm-ms`: simdevice's exit
+ *      to the Alarm being readable;
+ *  12. `POST /cooks/{cookId}/alarms/{alarmId}/acknowledge` is 200: the Alarm
+ *      is acknowledged and still open;
+ *  13. `simdevice --twin --count 2 --interval 30s --smoker 300` brings the
+ *      Smoker Probe back inside on two readings, and `GET /cooks/{cookId}` is
+ *      polled until the Alarm is cleared at the second one's timestamp;
+ *  14. `POST /cooks/{cookId}/stop` is 200 and the stopped Cook keeps its
+ *      history, Smoker Ready and the acknowledged, cleared Alarm;
+ *  15. always, whatever failed before: no Cook is left active on the device,
  *      and the made-up token is removed if it is still there.
+ *
+ * The Alarm's Notification is not proved here: the made-up token is gone
+ * after step 9, and the timer (alarm-notifications.ts) has its own unit tests.
  */
 
 /** °F: the Smoker Target the Cook starts with. */
@@ -92,6 +109,48 @@ export const SIMDEVICE_ARGS = [
   '60s',
 ];
 const SIMDEVICE_KILL_MS = 120_000;
+
+/** °F: the Smoker Probe of the excursion, outside {@link NEW_SMOKER_TARGET} ± {@link SMOKER_RANGE}. */
+export const OUT_OF_RANGE_SMOKER = 350;
+
+/** alarm-rule.ts OUT_OF_RANGE_MS: the first reading this long after the
+ *  excursion's first one raises the Alarm. */
+export const OUT_OF_RANGE_MS = 2 * 60 * 1000;
+
+/** Six readings 30 s apart: the fifth is about 2 minutes after the first, and
+ *  the sixth surely is, whatever the sends' jitter. */
+export const EXCURSION_ARGS = [
+  '--twin',
+  '--count',
+  '6',
+  '--interval',
+  '30s',
+  '--smoker',
+  String(OUT_OF_RANGE_SMOKER),
+  '--timeout',
+  '60s',
+];
+const EXCURSION_READINGS = 6;
+
+/** Two readings back inside: the second clears the Alarm. */
+export const RETURN_ARGS = [
+  '--twin',
+  '--count',
+  '2',
+  '--interval',
+  '30s',
+  '--smoker',
+  String(NEW_SMOKER_TARGET),
+  '--timeout',
+  '60s',
+];
+const EXCURSION_KILL_MS = 240_000;
+
+/** Poll pacing for the Alarm to be raised and cleared, on the injected clock. */
+export const ALARM_POLL: { readonly intervalMs: number; readonly capMs: number } = {
+  intervalMs: 2_000,
+  capMs: 90_000,
+};
 
 const show = (value: unknown) => (value === undefined ? 'absent' : JSON.stringify(value));
 
@@ -157,6 +216,96 @@ function readyAtSecondReading(
   return true;
 }
 
+/** Runs `simdevice --twin <args>` and returns its `count` readings; fails
+ *  unless it applied cook `id` and printed the twin line and those readings. */
+async function sendTagged(
+  api: AcceptanceApi,
+  id: string,
+  args: string[],
+  count: number,
+  timeoutMs: number
+): Promise<SentReading[]> {
+  const run = await api.runSimDevice(args, { timeoutMs });
+  expectSimDeviceExit0(run);
+  const [twin, ...readings] = run.messages;
+  if (run.unparsedLines !== 0 || readings.length !== count) {
+    throw new ProofFailure(
+      `simdevice printed ${run.messages.length} JSON line(s) and ${run.unparsedLines} ` +
+        `other line(s) on stdout, expected the twin line and ${count} reading lines`
+    );
+  }
+  const applied =
+    isObject(twin) && isObject(twin['reported']) ? twin['reported']['activeCookId'] : undefined;
+  if (applied !== id) {
+    throw new ProofFailure(
+      `the device applied cook ${show(applied)}, not ${id}: its readings are not tagged ` +
+        'with the cook'
+    );
+  }
+  return readings.map(reading => parseSentReading(api, reading));
+}
+
+/** Polls `GET /cooks/{cookId}` until `done` holds for it, at most `ALARM_POLL.capMs`. */
+async function pollCook(
+  api: AcceptanceApi,
+  id: string,
+  done: (response: AcceptanceResponse<Cook>) => boolean,
+  what: string
+): Promise<AcceptanceResponse<Cook>> {
+  const deadline = clock().now() + ALARM_POLL.capMs;
+  for (;;) {
+    const response = await api.request<Cook>({
+      method: 'GET',
+      path: `/cooks/${encodeURIComponent(id)}`,
+      route: '/cooks/{cookId}',
+    });
+    api.expectStatus(response, 200);
+    if (done(response)) {
+      return response;
+    }
+    if (clock().now() + ALARM_POLL.intervalMs > deadline) {
+      throw new ProofFailure(
+        `${what} within the ${ALARM_POLL.capMs / 1000} s cap; last alarms ` +
+          show(response.body?.alarms),
+        response
+      );
+    }
+    await clock().sleep(ALARM_POLL.intervalMs);
+  }
+}
+
+/** The cook's only Alarm, or `undefined` while it has none; fails on more
+ *  than one or on one that is not Smoker out of Range at `raisedAt` and
+ *  {@link OUT_OF_RANGE_SMOKER}. */
+function onlyAlarm(
+  api: AcceptanceApi,
+  response: AcceptanceResponse<Cook>,
+  raisedAt: string
+): Alarm | undefined {
+  const alarms = response.body?.alarms ?? [];
+  if (alarms.length === 0) {
+    return undefined;
+  }
+  api.check(response, alarms.length === 1, `the cook has ${alarms.length} Alarms, not one`);
+  const alarm = alarms[0];
+  api.check(
+    response,
+    alarm.kind === 'smokerOutOfRange',
+    `the Alarm's kind is ${show(alarm.kind)}, not smokerOutOfRange`
+  );
+  api.check(
+    response,
+    sameInstant(alarm.raisedAt, raisedAt),
+    `the Alarm was raised at ${show(alarm.raisedAt)}, not at the timestamp of the first reading 2 minutes into the excursion, ${raisedAt}`
+  );
+  api.check(
+    response,
+    alarm.temperature === OUT_OF_RANGE_SMOKER,
+    `the Alarm is at ${show(alarm.temperature)} °F, not the readings' ${OUT_OF_RANGE_SMOKER} °F`
+  );
+  return alarm;
+}
+
 export default defineProofs('smoker ready', () => {
   let registered = false;
   let phoneRegistered = false;
@@ -167,6 +316,11 @@ export default defineProofs('smoker ready', () => {
   let sentAt: number | undefined;
   let readyReadableAt: number | undefined;
   let ready: Cook['smokerReady'];
+  let excursionEnd: SentReading | undefined;
+  let excursionSentAt: number | undefined;
+  let raised: Alarm | undefined;
+  let acknowledged: Alarm | undefined;
+  let cleared: Alarm | undefined;
 
   const startedCook = (): string => {
     if (!cookId) {
@@ -296,25 +450,8 @@ export default defineProofs('smoker ready', () => {
         if (!changed) {
           throw new Error('the Smoker Target was not changed by an earlier proof');
         }
-        const run = await api.runSimDevice(SIMDEVICE_ARGS, { timeoutMs: SIMDEVICE_KILL_MS });
-        expectSimDeviceExit0(run);
-        const [twin, ...readings] = run.messages;
-        if (run.unparsedLines !== 0 || readings.length !== 2) {
-          throw new ProofFailure(
-            `simdevice printed ${run.messages.length} JSON line(s) and ${run.unparsedLines} ` +
-              'other line(s) on stdout, expected the twin line and 2 reading lines'
-          );
-        }
-        const applied =
-          isObject(twin) && isObject(twin['reported']) ? twin['reported']['activeCookId'] : undefined;
-        if (applied !== id) {
-          throw new ProofFailure(
-            `the device applied cook ${show(applied)}, not ${id}: its readings are not tagged ` +
-              'with the cook'
-          );
-        }
-        parseSentReading(api, readings[0]);
-        second = parseSentReading(api, readings[1]);
+        const readings = await sendTagged(api, id, SIMDEVICE_ARGS, 2, SIMDEVICE_KILL_MS);
+        second = readings[1];
         sentAt = clock().now();
       },
     },
@@ -358,7 +495,9 @@ export default defineProofs('smoker ready', () => {
       name: 'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the Smoker Ready Notification BadDeviceToken',
       async run(api: AcceptanceApi) {
         if (!phoneRegistered || readyReadableAt === undefined) {
-          throw new Error('no phone was registered, or Smoker Ready did not fire, in an earlier proof');
+          throw new Error(
+            'no phone was registered, or Smoker Ready did not fire, in an earlier proof'
+          );
         }
         const deadline = clock().now() + TOKEN_GONE_POLL.capMs;
         for (;;) {
@@ -380,11 +519,118 @@ export default defineProofs('smoker ready', () => {
       },
     },
     {
-      name: 'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its Smoker Target history and Smoker Ready',
+      name: `simdevice --twin --count 6 --interval 30s --smoker ${OUT_OF_RANGE_SMOKER} keeps the Smoker out of Range for 2 minutes`,
       async run(api: AcceptanceApi) {
         const id = startedCook();
         if (ready === undefined) {
           throw new Error('Smoker Ready did not fire in an earlier proof');
+        }
+        const readings = await sendTagged(
+          api,
+          id,
+          EXCURSION_ARGS,
+          EXCURSION_READINGS,
+          EXCURSION_KILL_MS
+        );
+        const first = Date.parse(readings[0].timestamp);
+        excursionEnd = readings.find(r => Date.parse(r.timestamp) - first >= OUT_OF_RANGE_MS);
+        if (!excursionEnd) {
+          throw new ProofFailure(
+            `simdevice's ${readings.length} readings span less than 2 minutes: ` +
+              `${readings[0].timestamp} to ${readings[readings.length - 1].timestamp}`
+          );
+        }
+        excursionSentAt = clock().now();
+      },
+    },
+    {
+      name: 'GET /cooks/{cookId} shows a Smoker out of Range Alarm raised 2 minutes into the excursion',
+      async run(api: AcceptanceApi) {
+        const id = startedCook();
+        if (!excursionEnd || excursionSentAt === undefined) {
+          throw new Error('no excursion was sent by an earlier proof');
+        }
+        const raisedAt = excursionEnd.timestamp;
+        const response = await pollCook(
+          api,
+          id,
+          r => onlyAlarm(api, r, raisedAt) !== undefined,
+          'no Alarm was raised'
+        );
+        const alarm = onlyAlarm(api, response, raisedAt)!;
+        api.check(
+          response,
+          alarm.acknowledgedAt === undefined && alarm.clearedAt === undefined,
+          `the new Alarm is ${show(alarm)}, not open and unacknowledged`
+        );
+        api.metric('smoker-alarm-ms', clock().now() - excursionSentAt);
+        raised = alarm;
+      },
+    },
+    {
+      name: 'POST /cooks/{cookId}/alarms/{alarmId}/acknowledge acknowledges the Alarm, which stays open: 200',
+      async run(api: AcceptanceApi) {
+        const id = startedCook();
+        if (!raised) {
+          throw new Error('no Alarm was raised in an earlier proof');
+        }
+        const response = await api.request<Cook>({
+          method: 'POST',
+          path: `/cooks/${encodeURIComponent(id)}/alarms/${encodeURIComponent(raised.id)}/acknowledge`,
+          route: '/cooks/{cookId}/alarms/{alarmId}/acknowledge',
+        });
+        api.expectStatus(response, 200);
+        const alarm = onlyAlarm(api, response, raised.raisedAt);
+        api.check(
+          response,
+          alarm?.id === raised.id &&
+            alarm.acknowledgedAt !== undefined &&
+            alarm.clearedAt === undefined,
+          `the Alarm is ${show(alarm)} after the acknowledge, not acknowledged and open`
+        );
+        acknowledged = alarm;
+      },
+    },
+    {
+      name: `simdevice --twin --count 2 --smoker ${NEW_SMOKER_TARGET} brings the Smoker back in Range, and GET /cooks/{cookId} shows the Alarm cleared at the second reading`,
+      async run(api: AcceptanceApi) {
+        const id = startedCook();
+        if (!acknowledged) {
+          throw new Error('no Alarm was acknowledged in an earlier proof');
+        }
+        const readings = await sendTagged(api, id, RETURN_ARGS, 2, EXCURSION_KILL_MS);
+        const clearedAt = readings[1].timestamp;
+        const response = await pollCook(
+          api,
+          id,
+          r => onlyAlarm(api, r, acknowledged!.raisedAt)?.clearedAt !== undefined,
+          'the Alarm was not cleared'
+        );
+        const alarm = onlyAlarm(api, response, acknowledged.raisedAt)!;
+        api.check(
+          response,
+          sameInstant(alarm.clearedAt!, clearedAt),
+          `the Alarm was cleared at ${show(alarm.clearedAt)}, not at the second reading's ` +
+            `timestamp ${clearedAt}`
+        );
+        api.check(
+          response,
+          alarm.acknowledgedAt === acknowledged.acknowledgedAt,
+          `the cleared Alarm's acknowledgedAt is ${show(alarm.acknowledgedAt)}, not ` +
+            show(acknowledged.acknowledgedAt)
+        );
+        cleared = alarm;
+      },
+    },
+    {
+      name: 'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its Smoker Target history, Smoker Ready and Alarm',
+      async run(api: AcceptanceApi) {
+        const id = startedCook();
+        if (ready === undefined) {
+          throw new Error('Smoker Ready did not fire in an earlier proof');
+        }
+        if (cleared === undefined) {
+          throw new Error('the Alarm was not cleared in an earlier proof');
         }
         const response = await stopCook(api, id);
         api.check(
@@ -397,6 +643,11 @@ export default defineProofs('smoker ready', () => {
           response,
           JSON.stringify(response.body.smokerReady) === JSON.stringify(ready),
           `the stopped cook's smokerReady is ${show(response.body.smokerReady)}, not ${show(ready)}`
+        );
+        api.check(
+          response,
+          JSON.stringify(response.body.alarms) === JSON.stringify([cleared]),
+          `the stopped cook's alarms are ${show(response.body.alarms)}, not ${show([cleared])}`
         );
       },
     },

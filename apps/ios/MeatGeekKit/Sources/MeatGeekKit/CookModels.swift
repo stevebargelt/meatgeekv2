@@ -5,9 +5,17 @@ import Observation
 /// Starting a cook on one device: a name, a Smoker Target and the Cuts with
 /// their Milestones (#357), checked before `POST /cooks`.
 ///
+/// Two entry points share it: a Device row's Start cook, with that device
+/// fixed (`init(device:cooks:)`), and the Cooks tab's Start a cook (#572),
+/// with a picker of the free devices (`init(choosingFrom:cooks:)`,
+/// `CooksModel.startCook()`).
+///
 /// The cook id is made once, with the model (one start intent), and sent on
 /// every submit and retry of it: it is the API's idempotency key. A new form
-/// is a new model and a new id.
+/// is a new model and a new id. Choosing another device after the API
+/// refused a request is a new intent too, so it gets a new id: the API would
+/// replay the first device's answer for the old one. After an answer that
+/// may mean the cook exists, the device cannot change (`canChooseDevice`).
 @MainActor
 @Observable
 public final class StartCookModel {
@@ -38,10 +46,25 @@ public final class StartCookModel {
     /// Start ends within `attemptTimeout * attempts`.
     public nonisolated static let attempts = 2
 
-    public let deviceID: String
-    public let deviceName: String
+    public nonisolated static let chooseDeviceMessage = "Choose a device."
+
+    /// The picker's line for a device: its name, and " · Offline" when the
+    /// hub reports it disconnected. An Offline device can still be chosen:
+    /// it picks the cook up when it reconnects.
+    public nonisolated static func choiceLabel(_ device: Device) -> String {
+        device.connection?.state == .disconnected ? "\(device.name) · \(ConnectionText.offline)" : device.name
+    }
+
+    /// The devices the form can start on: the picker's choices, or the one
+    /// fixed device.
+    public let choices: [Device]
+    /// Whether the form shows a device picker (the Cooks tab), rather than
+    /// starting on a fixed device (a Device row).
+    public let picksDevice: Bool
+    /// The device the cook starts on; nil until one is chosen.
+    public private(set) var deviceID: String?
     /// The start intent's id, sent on every submit and retry.
-    public let cookID: String
+    public private(set) var cookID: String
     public var input = StartCookInput()
 
     public private(set) var fieldErrors = StartCookFieldErrors()
@@ -49,22 +72,84 @@ public final class StartCookModel {
     public private(set) var sending = false
 
     @ObservationIgnored private let cooks: CooksModel
+    @ObservationIgnored private let makeID: () -> String
     /// What `attemptTimeout` is measured with.
     @ObservationIgnored private let sleep: LiveSleep
     /// The body last sent, for Retry after a 503.
     @ObservationIgnored private var sent: Components.Schemas.StartCookRequest?
 
-    public init(
+    /// A Device row's form: `device` fixed, no picker.
+    public convenience init(
         device: Device,
         cooks: CooksModel,
-        makeID: () -> String = { UUID().uuidString.lowercased() },
+        makeID: @escaping () -> String = { UUID().uuidString.lowercased() },
         sleep: @escaping LiveSleep = LiveServices.realSleep
     ) {
-        self.deviceID = device.id
-        self.deviceName = device.name
+        self.init(choices: [device], picksDevice: false, chosen: device.id, cooks: cooks, makeID: makeID, sleep: sleep)
+    }
+
+    /// The Cooks tab's form (#572): a picker of `devices`, the free ones.
+    /// With exactly one, it is chosen already.
+    public convenience init(
+        choosingFrom devices: [Device],
+        cooks: CooksModel,
+        makeID: @escaping () -> String = { UUID().uuidString.lowercased() },
+        sleep: @escaping LiveSleep = LiveServices.realSleep
+    ) {
+        self.init(
+            choices: devices, picksDevice: true, chosen: devices.count == 1 ? devices[0].id : nil,
+            cooks: cooks, makeID: makeID, sleep: sleep
+        )
+    }
+
+    private init(
+        choices: [Device], picksDevice: Bool, chosen: String?, cooks: CooksModel,
+        makeID: @escaping () -> String, sleep: @escaping LiveSleep
+    ) {
+        self.choices = choices
+        self.picksDevice = picksDevice
+        self.deviceID = chosen
         self.cookID = makeID()
         self.cooks = cooks
+        self.makeID = makeID
         self.sleep = sleep
+    }
+
+    /// The chosen device's name; nil until one is chosen.
+    public var deviceName: String? {
+        choices.first { $0.id == deviceID }?.name
+    }
+
+    /// Whether the picker can change the device: on the Cooks tab's form,
+    /// not while a start is under way, and, once a request has gone out,
+    /// only after the API refused it (a 4xx, such as the 409 for a busy
+    /// device), when no cook was made. After a 503, a 5xx, no answer or an
+    /// interruption the cook may exist on the chosen device, so the form
+    /// stays on it: Retry or Start again replays that cook under the same id
+    /// rather than leaving it behind and starting a second one elsewhere.
+    public var canChooseDevice: Bool {
+        guard picksDevice, !sending else { return false }
+        guard sent != nil else { return true }
+        switch outcome {
+        case .alreadyActive: return true
+        case .problem(let problem): return problem.status.map { (400..<500).contains($0) } ?? false
+        case .twinFailed, nil: return false
+        }
+    }
+
+    /// The picker's choice. Nothing changes when `canChooseDevice` is false
+    /// or for a device not offered. Once a request has gone out, another
+    /// device is a new start intent: a new id, and the last answer (about
+    /// the other device) is cleared.
+    public func choose(deviceID id: String) {
+        guard canChooseDevice, id != deviceID, choices.contains(where: { $0.id == id }) else { return }
+        deviceID = id
+        fieldErrors.device = nil
+        if sent != nil {
+            sent = nil
+            outcome = nil
+            cookID = makeID()
+        }
     }
 
     /// Checks the fields, then starts the cook. Returns it once started
@@ -73,7 +158,8 @@ public final class StartCookModel {
     public func submit() async -> Cook? {
         guard !sending else { return nil }
         fieldErrors = CookValidation.validate(input)
-        guard fieldErrors.isEmpty else { return nil }
+        if deviceID == nil { fieldErrors.device = Self.chooseDeviceMessage }
+        guard fieldErrors.isEmpty, let deviceID else { return nil }
         return await send(CookValidation.request(id: cookID, deviceID: deviceID, input: input))
     }
 
@@ -260,6 +346,9 @@ public final class EditTargetsModel {
 
 /// A sheet's item: one edit per sheet.
 extension EditTargetsModel: Identifiable {}
+
+/// A sheet's item: one start form per sheet.
+extension StartCookModel: Identifiable {}
 
 /// One cook: its fields, Stop while it is active, the live panel of an
 /// active cook, and the chart. Mirrors apps/web/src/cooks/cook-detail-page.tsx.

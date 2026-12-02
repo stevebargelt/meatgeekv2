@@ -22,6 +22,7 @@ public struct CookActivityLockScreenView: View {
                 Spacer(minLength: 8)
                 CookActivityTimeView(presentation: presentation)
             }
+            CookActivityAlarmView(presentation: presentation)
             CookActivityReadingsView(presentation: presentation)
         }
         .padding()
@@ -44,6 +45,22 @@ struct CookActivityTimeView: View {
                 .font(.subheadline.monospacedDigit())
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: 90, alignment: .trailing)
+        }
+    }
+}
+
+/// The open Alarm (#296), above the readings: red until it is
+/// acknowledged, then the secondary colour. Nothing with none.
+struct CookActivityAlarmView: View {
+    let presentation: CookActivityPresentation
+
+    var body: some View {
+        if let alarm = presentation.alarm {
+            Label(alarm.text, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(alarm.acknowledged ? Color.secondary : Color.red)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
         }
     }
 }
@@ -151,6 +168,7 @@ public struct CookActivityIslandExpandedView: View {
                 Spacer(minLength: 8)
                 CookActivityTimeView(presentation: presentation)
             }
+            CookActivityAlarmView(presentation: presentation)
             CookActivityReadingsView(presentation: presentation)
         }
     }

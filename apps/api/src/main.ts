@@ -12,6 +12,11 @@ import { stampTraceRequestId } from './shared/telemetry/trace-request-id';
 
 app.hook.postInvocation(stampTraceRequestId);
 
+// #578: every non-HTTP trigger below is wrapped in withTriggerMetrics, so each
+// invocation is counted and timed by outcome (meatgeek.trigger.*). HTTP
+// requests are already counted by the host's request telemetry.
+import { withTriggerMetrics } from './shared/telemetry/metrics';
+
 import { getCookHandler } from './functions/cooks/get-cook';
 import {
   recordTargetsReachedHandler,
@@ -193,7 +198,7 @@ app.eventHub('broadcastTemperature', {
   consumerGroup: '%TEMPERATURE_BROADCAST_CONSUMER_GROUP%',
   cardinality: 'many',
   extraOutputs: [signalROutput],
-  handler: broadcastTemperatureHandler,
+  handler: withTriggerMetrics('broadcastTemperature', broadcastTemperatureHandler),
 });
 
 // The target rule: records on each running cook which channels have reached
@@ -209,7 +214,7 @@ app.eventHub('recordTargetsReached', {
   consumerGroup: '%TARGETS_CONSUMER_GROUP%',
   cardinality: 'many',
   retry: TARGETS_RETRY,
-  handler: recordTargetsReachedHandler,
+  handler: withTriggerMetrics('recordTargetsReached', recordTargetsReachedHandler),
 });
 
 // HAR-86: the cook chart's read model. A change-feed trigger on `temperatures`
@@ -230,7 +235,7 @@ app.cosmosDB('rollupTemperatures', {
   startFromBeginning: true,
   maxItemsPerInvocation: ROLLUP_TRIGGER_SETTINGS.maxItemsPerInvocation,
   feedPollDelay: ROLLUP_TRIGGER_SETTINGS.feedPollDelay,
-  handler: rollupTemperaturesHandler,
+  handler: withTriggerMetrics('rollupTemperatures', rollupTemperaturesHandler),
 });
 
 app.http('getCurrentTemperatures', {
@@ -407,7 +412,7 @@ app.http('apnsHealth', {
 // Hub partition leases and checkpoints); the heartbeat stays the dedicated proof.
 app.timer('storageHeartbeat', {
   schedule: STORAGE_HEARTBEAT_SCHEDULE,
-  handler: storageHeartbeatHandler,
+  handler: withTriggerMetrics('storageHeartbeat', storageHeartbeatHandler),
 });
 
 // Device silence (#231): every 5 minutes, counts the devices with an active cook
@@ -415,21 +420,21 @@ app.timer('storageHeartbeat', {
 // log search alert reads its line from FunctionAppLogs.
 app.timer('deviceSilence', {
   schedule: DEVICE_SILENCE_SCHEDULE,
-  handler: deviceSilenceHandler,
+  handler: withTriggerMetrics('deviceSilence', deviceSilenceHandler),
 });
 
 // #252: restarts each long cook's lock-screen activity before iOS's 8 hours,
 // on a timer so it is on time when no readings arrive.
 app.timer('restartCookActivities', {
   schedule: ACTIVITY_RESTART_SCHEDULE,
-  handler: restartCookActivitiesHandler,
+  handler: withTriggerMetrics('restartCookActivities', restartCookActivitiesHandler),
 });
 
 // #296: sends each open Alarm's Notification and repeats it every 2 minutes
 // until it is acknowledged or cleared, on a timer so no Reading is needed.
 app.timer('alarmNotifications', {
   schedule: ALARM_NOTIFICATIONS_SCHEDULE,
-  handler: alarmNotificationsHandler,
+  handler: withTriggerMetrics('alarmNotifications', alarmNotificationsHandler),
 });
 
 console.log('MeatGeek V2 API Functions registered successfully');

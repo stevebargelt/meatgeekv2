@@ -9,7 +9,7 @@
  * and returns documents with the system properties the mapping must strip.
  *
  * HAR-35 (MG-79 part 2) adds the history page query: the real engine evaluates
- * the predicate (hub identity, `IS_OBJECT(c.Body)`, strict `Body.cookId`), the
+ * the predicate (hub identity, `IS_OBJECT(c.Body)`), the
  * string window on `iothub-enqueuedtime` and the ascending ORDER BY. HAR-75
  * pages it by the SDK continuation token (no OFFSET, no COUNT), and a token
  * the engine refuses becomes InvalidContinuationTokenError.
@@ -414,7 +414,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
             },
           })
         ),
-        // A cookId that only shares a prefix: not a match for cook-a.
+        // Another cook's tag: the window, not the tag, decides (#588).
         routed({
           partitionDeviceId: deviceId,
           enqueuedTime: at(25),
@@ -449,7 +449,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
 
     /** Every page of a filter, walked by continuation token. */
     async function history(
-      filter: { cookId?: string; startTime?: string; endTime?: string },
+      filter: { startTime?: string; endTime?: string },
       limit = 100
     ) {
       const full = { deviceId, ...filter };
@@ -483,13 +483,10 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
       expect((await history({ endTime: at(10) })).temps).toEqual([200]);
     });
 
-    it('matches cookId strictly', async () => {
-      expect((await history({ cookId: 'cook-a' })).temps).toEqual([200, 220, 240]);
-      expect((await history({ cookId: 'cook-ab' })).temps).toEqual([225]);
-      expect((await history({ cookId: 'cook' })).temps).toEqual([]);
-      expect(
-        (await history({ cookId: 'cook-a', startTime: at(10), endTime: at(40) })).temps
-      ).toEqual([220]);
+    it('never filters on the device tag: tagged, untagged and other-cook readings in the window all come back (#588)', async () => {
+      expect((await history({ startTime: at(20), endTime: at(41) })).temps).toEqual([
+        220, 225, 230, 240,
+      ]);
     });
 
     it('pages by continuation token, maxItemCount at a time', async () => {

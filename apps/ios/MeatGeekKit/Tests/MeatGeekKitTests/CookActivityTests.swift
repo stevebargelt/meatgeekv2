@@ -212,6 +212,36 @@ struct CookActivityPresenterTests {
         #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).smokerRange == nil)
     }
 
+    @Test("#296: the cook's open Alarm goes into the content as the server sends it; a cleared one, or a stopped cook's, does not")
+    func alarmFromCook() {
+        var cook = CookFixtures.cook("cook-1", status: .active, name: "Brisket", started: fixedNow)
+        cook.smokerTarget = 300
+        let raised = Components.Schemas.Alarm(
+            id: "smokerOutOfRange:x", kind: .smokerOutOfRange, raisedAt: fixedNow, temperature: 350
+        )
+        cook.alarms = [raised]
+        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == .init(
+            kind: .smokerOutOfRange, raisedAt: "2026-11-22T18:00:00.000Z", temperature: 350
+        ))
+
+        var acknowledged = raised
+        acknowledged.acknowledgedAt = fixedNow.addingTimeInterval(30)
+        cook.alarms = [acknowledged]
+        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == .init(
+            kind: .smokerOutOfRange, raisedAt: "2026-11-22T18:00:00.000Z", temperature: 350,
+            acknowledgedAt: "2026-11-22T18:00:30.000Z"
+        ))
+
+        var cleared = raised
+        cleared.clearedAt = fixedNow.addingTimeInterval(60)
+        cook.alarms = [cleared]
+        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == nil)
+
+        cook.alarms = [raised]
+        cook.status = .completed
+        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == nil)
+    }
+
     @Test("a Cut's newest reached Milestone goes into the content with its time, as its target when none is pending; an acknowledged one does not; a stopped cook is ended")
     func reachedAndEndedFromCook() {
         var cook = CookFixtures.cook("cook-1", status: .active, name: "Brisket", started: fixedNow)
@@ -345,6 +375,40 @@ struct CookActivityStatesTests {
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(Components.Schemas.CookActivityContentState.self, from: added)
         }
+    }
+
+    @Test("#296: an open Alarm shows at the top in the device's unit, \"Acknowledged\" once it is; none once the cook has ended")
+    func alarm() {
+        var state = Self.state(smoker: 350, targets: .init(grill: 300))
+        #expect(Self.present(state).alarm == nil)
+
+        state.alarm = .init(kind: .smokerOutOfRange, raisedAt: Self.iso(0), temperature: 350)
+        let open = CookActivityPresentation.Alarm(text: "Smoker out of Range at 350° (target 300°)", acknowledged: false)
+        #expect(Self.present(state).alarm == open)
+        #expect(Self.present(state, isStale: true).alarm == open)
+
+        state.alarm?.acknowledgedAt = Self.iso(30)
+        #expect(Self.present(state).alarm == .init(text: "Smoker out of Range at 350° (target 300°) · Acknowledged", acknowledged: true))
+
+        state.temperatureUnit = .celsius
+        #expect(Self.present(state).alarm?.text == "Smoker out of Range at 177° (target 149°) · Acknowledged")
+
+        var untargeted = Self.state(smoker: 350)
+        untargeted.alarm = .init(kind: .smokerOutOfRange, raisedAt: Self.iso(0), temperature: 350)
+        #expect(Self.present(untargeted).alarm?.text == "Smoker out of Range at 350°")
+
+        state.ended = true
+        #expect(Self.present(state).alarm == nil)
+        state.ended = nil
+        state.replaced = true
+        #expect(Self.present(state).alarm == nil)
+    }
+
+    @Test("#296: a content state with an Alarm decodes")
+    func decodesAlarm() throws {
+        let json = Data(#"{"temperatureUnit":"fahrenheit","alarm":{"kind":"smokerOutOfRange","raisedAt":"2026-11-22T18:00:00.000Z","temperature":350}}"#.utf8)
+        let state = try JSONDecoder().decode(Components.Schemas.CookActivityContentState.self, from: json)
+        #expect(state.alarm == .init(kind: .smokerOutOfRange, raisedAt: "2026-11-22T18:00:00.000Z", temperature: 350))
     }
 
     @Test("a probe that re-armed (no longer reached) loses the mark; a reached probe with no target shows none")

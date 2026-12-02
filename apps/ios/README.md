@@ -439,13 +439,15 @@ The Devices tab (HAR-165) ports the web app's devices page
   ticking clock. Active cooks come from one `GET /cooks?status=active&limit=100`;
   if that fails the list still shows, under "Could not check which devices
   are cooking: …".
-- **Claim** (the + button): device ID, claim code (`XXXX-XXXX-XXXX`, formatted
+- **Claim** (the + button): opens with the caret in Device ID (#560). Device
+  ID, claim code (`XXXX-XXXX-XXXX`, formatted
   as typed by a `UITextField` wrapper so the caret stays put), name and
   location, checked as the web checks them (`DeviceValidation`). A 403, 409 or
   503 gets the web's message; a 400 keeps the API's. The code is cleared once
   the API has answered, accepted or refused. A claim re-reads the list.
 - **Rename and release**: swipe a row, long-press it, or open its detail
-  screen. Rename checks 1–100 characters after trimming, then re-reads the
+  screen. Rename opens with the caret in Name and checks 1–100 characters
+  after trimming, then re-reads the
   list. Release asks first; a 204 takes the row off without a re-read. A 404
   on either says "Device <id> was not found. The list has been refreshed." and
   re-reads the list.
@@ -481,11 +483,25 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   status (Active, Completed), which go to the API as `deviceId` and `status`
   and restart at page one; a page that arrives for an old filter is dropped.
   Pull to refresh restarts at page one. Empty: "You have no cooks yet. Start
-  one from a device on the Devices tab." or, filtered, "No cooks match these
-  filters."
+  one with Start a cook (+)." (just "You have no cooks yet." when the Owner
+  has no devices) or, filtered, "No cooks match these filters."
 - **Start** (`StartCookModel`): from a device's detail screen ("Start cook"),
   its row's leading swipe or its context menu, hidden while the device has an
-  active cook. A sheet with name, an optional Smoker target and the Cuts
+  active cook; or from the Cooks tab's "Start a cook" (+, #572), whose form
+  opens with a Device picker (`CooksModel.startCook()`). The picker offers the
+  devices with no active cook (`CooksModel.startChoice`), an Offline one
+  marked "Offline" (it picks the cook up when it reconnects); with one free
+  device it is chosen already. The button is greyed out, with no note, while
+  the devices and their active cooks load and when the devices could not be
+  read (the Devices tab says why); and, with a note at the top of the list, when the
+  Owner has none ("Claim a Device to start a Cook") or every one is cooking
+  ("Every Device has an Active Cook"). If the active-cook lookup failed, every
+  device is offered and the API's 409 says which are busy. Choosing another
+  device after the API refused a request (a 4xx, such as that 409) makes a new
+  cook id; after a 503, a 5xx, no answer or an interruption the cook may exist,
+  so the picker stays on its device (`canChooseDevice`) and Retry or Start
+  replays it. The same sheet serves
+  both: name, an optional Smoker target and the Cuts
   (#357: "Add cut" puts one on the first free Food Port; each has a name,
   meat, optional weight, its Food Port and Milestones: temperature, action
   and an optional Smoker Target applied on acknowledge; `CutDraft`,
@@ -696,6 +712,14 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   local time it was reached (`204° · 203° ✓ 3:42 PM`) until it re-arms; the
   smoker never shows a mark. Whole degrees in the device's unit, converted
   from °F as the live panel converts.
+  - **Alarm** (#296): an open Alarm shows above the readings on the lock
+    screen and in the expanded Dynamic Island, `Smoker out of Range at 350°
+    (target 300°)`, in red, then `… · Acknowledged` in the secondary colour
+    once acknowledged, until it clears. None once the cook has ended. The
+    server sends an update at once when an Alarm is raised or cleared; an
+    acknowledgement shows with the next minute's update. An iOS build from
+    before this cannot decode a content state with `alarm`, so it drops
+    those pushes while an Alarm is open, until the app is updated.
   - The **Dynamic Island** shows the probe closest to a target it has not
     reached (a tie goes to the lower probe); when every shown probe with a
     target has reached it, the most recently reached one with the mark and

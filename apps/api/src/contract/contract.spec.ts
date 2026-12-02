@@ -24,7 +24,7 @@ import { createNoopMeter } from '@opentelemetry/api';
 import { ERROR_CODES, type Cook } from '@meatgeekv2/api-interfaces';
 import type { OpenAPIV3 } from 'openapi-types';
 
-import { endCookActivity } from '../functions/cooks/cook-activity';
+import { activityContentState, endCookActivity } from '../functions/cooks/cook-activity';
 import { activityStartPayload } from '../functions/cooks/cook-activity-start';
 import { restartCookActivity } from '../functions/cooks/cook-activity-restart';
 import { DEVICE_NOT_OWNED } from '../functions/cooks/device-ownership';
@@ -47,6 +47,7 @@ import {
 } from '../shared/auth/principal';
 import { FakeDevicesContainer } from '../shared/cosmos/fake-devices-container.testing';
 import { PushTokensRepository } from '../shared/cosmos/push-tokens-repository';
+import type { StoredCookDocument } from '../shared/cosmos/cooks-repository';
 import {
   compareRoutes,
   formatRouteDrift,
@@ -702,6 +703,41 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
       expectValid(validate, state);
     }
     expect(states[states.length - 1]).toMatchObject({ ended: true });
+  });
+
+  it('#296: an update carrying the open Alarm, acknowledged or not, validates', () => {
+    const validate = compile(schemaAt('CookActivityContentState'));
+    const cook: StoredCookDocument = {
+      id: COOK,
+      userId: OWNER,
+      deviceId: 'smoker-a',
+      name: 'Brisket',
+      status: 'active',
+      startTime: at(0),
+      targetTemps: { grill: 225 },
+    };
+    const alarm = {
+      id: `smokerOutOfRange:${at(27)}`,
+      kind: 'smokerOutOfRange' as const,
+      raisedAt: at(27),
+      temperature: 300,
+    };
+    for (const open of [alarm, { ...alarm, acknowledgedAt: at(30) }]) {
+      const state = activityContentState(
+        { ...cook, alarms: [open] },
+        undefined,
+        'fahrenheit',
+        new Date(at(31))
+      );
+      expect(state.alarm).toBeDefined();
+      expectValid(validate, state);
+    }
+    expect(
+      validate({
+        temperatureUnit: 'fahrenheit',
+        alarm: { kind: 'smokerOutOfRange', raisedAt: at(27) },
+      })
+    ).toBe(false);
   });
 
   it('the cook carries its broadcast channel as the spec describes', async () => {

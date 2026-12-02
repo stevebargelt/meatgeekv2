@@ -4,6 +4,7 @@ import { ValueType, type Meter } from '@opentelemetry/api';
 import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
+import { API_METRICS } from '../../shared/telemetry/metrics';
 import { milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
 
 /**
@@ -63,7 +64,7 @@ export type TemperatureUnit = DeviceConfiguration['temperatureUnit'];
 export const LATE_READING_MS = 2 * 60 * 1000;
 
 /** The time from a reach to Apple accepting its alert. Source-fixed name. */
-export const ALERT_ACCEPT_LAG_METRIC = 'meatgeek.alert.accept_lag_ms';
+export const ALERT_ACCEPT_LAG_METRIC = API_METRICS.alertAcceptLag.name;
 
 /**
  * A °F value in the device's unit, as the live panel shows it
@@ -346,8 +347,8 @@ interface Histogram {
 function acceptLagHistogram(meter: Meter): Histogram | undefined {
   try {
     return meter.createHistogram(ALERT_ACCEPT_LAG_METRIC, {
-      description: 'Time from a target being reached (device clock) to APNs accepting its alert',
-      unit: 'ms',
+      description: API_METRICS.alertAcceptLag.description,
+      unit: API_METRICS.alertAcceptLag.unit,
       valueType: ValueType.INT,
     });
   } catch {

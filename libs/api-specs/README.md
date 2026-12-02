@@ -131,13 +131,17 @@ The web app imports them as `@meatgeekv2/api-specs/types` (a path in
 `api-specs:generate-types`, so the web app is always compiled against the spec
 as it is now. A path or method the spec does not declare fails `tsc`.
 
-### Decision: temperature query semantics (strict cookId tag-match)
+### Decision: temperature query semantics (cookId is a time window, #588)
 
-`GET /temperatures/history?cookId=X` returns only readings whose `cookId` tag
-equals `X`, never every reading inside the cook's time window. Untagged readings
-from outside the cook, and an overlapping cook on the same device, would otherwise
-be conflated. The constraint is in the parameter's description in
-`spec/paths/temperatures.yaml`.
+`GET /temperatures/history?cookId=X` returns the readings from cook `X`'s device
+enqueued within `[startTime, endTime)` to the millisecond (open while the cook is
+active). `GET /cooks/{cookId}/chart` reads minute rollups instead, so its edges
+can differ by up to a minute. The `cookId` a device stamps on a
+reading is not matched. It is missing for a few seconds after a start and can be
+stale after a stop, so a tag match dropped readings that were the cook's and
+kept ones that were not. A device runs one cook at a time (the MG-84 device
+lock), so a cook's window on its device holds only that cook's readings. The
+contract is in the parameter's description in `spec/paths/temperatures.yaml`.
 
 ### Decision: no mock server (HAR-72)
 

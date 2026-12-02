@@ -1,11 +1,21 @@
 import { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { broadcastTemperatureHandler } from '../signalr/broadcast-temperature';
 import {
+  readingsOfCook,
   recordTargetsReachedHandler,
   TargetsNotRecordedError,
   type RecordTargetsReachedDeps,
 } from './record-targets-reached';
-import { at, batchOf, COOK, DEVICE, Harness, noopMeter, OWNER } from './targets-harness.testing';
+import {
+  at,
+  batchOf,
+  COOK,
+  DEVICE,
+  Harness,
+  logsOf,
+  noopMeter,
+  OWNER,
+} from './targets-harness.testing';
 
 /**
  * The target rule, driven the way the Functions host drives the Event Hub
@@ -326,14 +336,135 @@ describe('recordTargetsReachedHandler', () => {
     expect((await h.cook()).targetsReached).toBeUndefined();
   });
 
-  it('attributes no untagged reading to a cook', async () => {
-    const h = new Harness();
-    h.startCook({ probe1: 203 });
+  describe('readingsOfCook (#586)', () => {
+    const reading = (n: number, cookId?: string) => ({ timestamp: at(n), cookId });
 
-    await h.send({ n: 1, food1Temp: 204, cookId: '' }, { n: 2, food1Temp: 205, cookId: '' });
+    it('keeps the Readings taken inside [startTime, endTime), whatever their tag', () => {
+      const cook = { startTime: at(2), endTime: at(4) };
+      const readings = [reading(1, COOK), reading(2), reading(3, 'other'), reading(4, COOK)];
 
-    expect((await h.cook()).targetsReached).toBeUndefined();
-    expect(h.container.reads).toEqual([{ id: COOK, partitionKey: OWNER }]);
+      expect(readingsOfCook(cook, readings as never)).toEqual([reading(2), reading(3, 'other')]);
+    });
+
+    it('keeps every Reading from the start on while the Cook is Active', () => {
+      const readings = [reading(1, COOK), reading(2), reading(900)];
+
+      expect(readingsOfCook({ startTime: at(2) }, readings as never)).toEqual([
+        reading(2),
+        reading(900),
+      ]);
+    });
+  });
+
+  describe('which Cook a Reading counts for: the one Active on its Device when it was taken (#586)', () => {
+    /** Starts a second cook on the same device, as POST /cooks does, at reading `n`. */
+    async function startNext(h: Harness, n: number, targetTemps: Record<string, number>) {
+      const started = await h.repository.startCook({
+        id: 'cook-2',
+        userId: OWNER,
+        deviceId: DEVICE,
+        name: 'Ribs',
+        status: 'active',
+        startTime: at(n),
+        targetTemps,
+      } as never);
+      expect(started.outcome).toBe('created');
+    }
+
+    it('counts an untagged Reading taken after the start toward a Milestone and Smoker Ready', async () => {
+      const h = new Harness();
+      h.startCook({ probe1: 203, grill: 225 });
+
+      // The device has not yet read the cook from its twin: no cook id.
+      await h.send(
+        { n: 1, food1Temp: 204, smokerTemp: 226, cookId: '' },
+        { n: 2, food1Temp: 205, smokerTemp: 227, cookId: '' }
+      );
+
+      expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
+      expect(smokerReadyOf(h)).toEqual({ state: 'ready', readyAt: at(2), temperature: 227 });
+    });
+
+    it('counts a Reading tagged with the stopped Cook, taken after the next one started, for the next one', async () => {
+      const h = new Harness();
+      h.startCook({ probe1: 203 });
+      await h.repository.stopCook(OWNER, COOK, at(2));
+      await startNext(h, 5, { probe1: 190, grill: 225 });
+
+      // For a few seconds after each change the device stamps the old cook id.
+      await h.send(
+        { n: 6, food1Temp: 204, smokerTemp: 226, cookId: COOK },
+        { n: 7, food1Temp: 205, smokerTemp: 227, cookId: COOK }
+      );
+
+      const next = h.container.peek(OWNER, 'cook-2') as Record<string, unknown>;
+      expect(next['targetsReached']).toEqual({ probe1: { reachedAt: at(7) } });
+      expect(next['smokerReady']).toEqual({ state: 'ready', readyAt: at(7), temperature: 227 });
+      expect((await h.cook()).targetsReached).toBeUndefined();
+    });
+
+    it('counts no Reading taken after the stop, though it carries the Cook id', async () => {
+      const h = new Harness();
+      h.startCook({ probe1: 203 });
+      await h.send({ n: 1, food1Temp: 204 });
+      await h.repository.stopCook(OWNER, COOK, at(2));
+      const writesBefore = h.container.replaces.length;
+
+      await h.send({ n: 3, food1Temp: 205, cookId: COOK }, { n: 4, food1Temp: 206, cookId: COOK });
+
+      expect(h.container.replaces).toHaveLength(writesBefore);
+      expect((await h.cook()).targetsReached).toBeUndefined();
+    });
+
+    it('counts no Reading taken between a stop and the next start, nor before the start', async () => {
+      const h = new Harness();
+      h.startCook({ probe1: 203 });
+      await h.repository.stopCook(OWNER, COOK, at(2));
+      await startNext(h, 10, { probe1: 190 });
+
+      // Taken before cook-2 started, delivered after: they belong to no Cook.
+      await h.send(
+        { n: 3, food1Temp: 204, cookId: COOK },
+        { n: 4, food1Temp: 205, cookId: '' },
+        { n: 9, food1Temp: 205, cookId: 'cook-2' }
+      );
+
+      expect(h.container.peek(OWNER, 'cook-2')).not.toHaveProperty('milestonesPending');
+      expect(h.lockScreen.sent).toEqual([]);
+      // The first Reading inside the window is one Reading, not the second of two.
+      await h.send({ n: 10, food1Temp: 205 });
+      const next = h.container.peek(OWNER, 'cook-2') as Record<string, unknown>;
+      expect(next['targetsReached']).toBeUndefined();
+      expect(next['milestonesPending']).toEqual({ probe1: at(10) });
+    });
+
+    it('counts nothing for a Cook on another Device, though the lock names it', async () => {
+      const h = new Harness();
+      h.startCook({ probe1: 203 });
+      // A lock that should not exist: smoker-b's names this Cook, on smoker-a.
+      h.container.seedLock(OWNER, 'smoker-b', COOK);
+
+      const { events, context } = batchOf([
+        { n: 1, food1Temp: 204, deviceId: 'smoker-b' },
+        { n: 2, food1Temp: 205, deviceId: 'smoker-b' },
+      ]);
+      await recordTargetsReachedHandler(events, context, { ...h.deps, ownerOf: async () => OWNER });
+
+      expect(h.container.replaces).toHaveLength(0);
+      expect(h.lockScreen.sent).toEqual([]);
+      expect((await h.cook()).targetsReached).toBeUndefined();
+    });
+
+    it('counts a Reading from a Device with no Active Cook for nothing, with one read', async () => {
+      const h = new Harness();
+
+      await h.send({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
+
+      expect(h.container.reads).toEqual([
+        { id: `active-device:${DEVICE}`, partitionKey: OWNER },
+      ]);
+      expect(h.container.replaces).toHaveLength(0);
+    });
   });
 
   it("reads only the device owner, the cook and the owner's phones, never a notification preference", async () => {
@@ -358,9 +489,9 @@ describe('recordTargetsReachedHandler', () => {
     });
 
     expect(lookups).toEqual([DEVICE]);
-    // The rule's read, the alert's record of the reach, then the lock-screen
-    // activity's record of its update (#250).
-    expect(h.container.reads.map(r => r.id)).toEqual([COOK, COOK, COOK]);
+    // The device's lock (#586), the rule's read, the alert's record of the
+    // reach, then the lock-screen activity's record of its update (#250).
+    expect(h.container.reads.map(r => r.id)).toEqual([`active-device:${DEVICE}`, COOK, COOK, COOK]);
     expect(h.usersContainer.calls.map(c => [c.operation, c.id])).toEqual([
       ['read', `push-tokens:${OWNER}`],
     ]);
@@ -397,18 +528,30 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     const { events, context } = batchOf([
+      // Taken before the start: counted for no Cook (#586).
+      { n: -1, food1Temp: 150 },
       { n: 1, food1Temp: 204 },
       { n: 2, food1Temp: 205, cookId: '' },
+      // Counted for this Cook though the device tagged another (#586).
+      { n: 3, food1Temp: 205, cookId: 'cook-9' },
+      { n: 4, food1Temp: 205, cookId: 'cook-9' },
+      // The owner's other device, with no Active Cook, and a device no one owns.
+      { n: 1, food1Temp: 100, deviceId: 'smoker-b' },
+      { n: 1, food1Temp: 100, deviceId: 'smoker-x' },
     ]);
 
-    await recordTargetsReachedHandler(events, context, h.deps);
+    await recordTargetsReachedHandler(events, context, {
+      ...h.deps,
+      ownerOf: async deviceId => (deviceId === 'smoker-x' ? undefined : OWNER),
+    });
 
     // The channel calls have their own lines (#510), with the cook id.
     const logs = (context as unknown as { logs: string[] }).logs.filter(line =>
       line.startsWith('recordTargetsReached ')
     );
     expect(logs).toEqual([
-      'recordTargetsReached cooks=1 updated=1 notActive=0 failed=0 untagged=1 skipped=0 unowned=0 lookupFailed=0' +
+      'recordTargetsReached cooks=1 updated=1 failed=0 noCook=2 untagged=1 tagMismatch=2' +
+        ' skipped=0 unowned=1 lookupFailed=0' +
         ' alertsAccepted=0 alertsUnanswered=0 alertsRefused=0 deadTokens=0 alertsUnconfigured=0' +
         ' activityUpdates=1',
     ]);
@@ -463,6 +606,7 @@ describe('recordTargetsReachedHandler', () => {
         startTime: at(0),
         targetTemps: { probe1: 190 },
       });
+      h.container.seedLock('owner-b', 'smoker-b', 'cook-2');
       h.container.beforeReplace = id => {
         if (id === 'cook-2') {
           throw Object.assign(new Error('https://acct.documents.azure.com 503'), { code: 503 });
@@ -491,6 +635,32 @@ describe('recordTargetsReachedHandler', () => {
       await recordTargetsReachedHandler(events, context, deps);
       const cook = h.container.peek('owner-b', 'cook-2') as { targetsReached?: unknown };
       expect(cook.targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
+      expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
+    });
+
+    it('throws when the device lock read fails, and the retry counts the batch (#586)', async () => {
+      const h = new Harness();
+      h.startCook({ probe1: 203 });
+      const { events, context } = batchOf([
+        { n: 1, food1Temp: 204, cookId: '' },
+        { n: 2, food1Temp: 205, cookId: '' },
+      ]);
+      const failing = Object.create(h.repository) as CooksRepository;
+      failing.lockedCookIdOf = async () => {
+        throw Object.assign(new Error('https://acct.documents.azure.com 503'), { code: 503 });
+      };
+
+      const run = recordTargetsReachedHandler(events, context, {
+        ...h.deps,
+        getRepository: () => failing,
+      });
+      await expect(run).rejects.toThrow(TargetsNotRecordedError);
+      expect(h.container.replaces).toHaveLength(0);
+      expect(logsOf(context)).toContainEqual(
+        expect.stringMatching(/^recordTargetsReached cooks=0 updated=0 failed=1 noCook=0 /)
+      );
+
+      await recordTargetsReachedHandler(events, context, h.deps);
       expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
     });
 
