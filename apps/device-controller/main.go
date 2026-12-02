@@ -7,15 +7,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
 	dc_i2c "github.com/davecheney/i2c"
 	queue "github.com/stevebargelt/meatgeekv2/apps/device-controller/goqueue"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/deviceapi"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/logging"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/telemetry"
 
@@ -45,6 +47,11 @@ var smoker = deviceapi.NewStore(deviceapi.Status{
 })
 
 func main() {
+	// One JSON object per line on stdout, as data-pusher logs: journald keeps
+	// it and the Device's collector ships it to Azure Monitor. A line logged
+	// with a request's context carries its trace_id and span_id.
+	logging.Setup(os.Stdout)
+
 	// --divider says which side of the MCP3008 divider the Probe is on:
 	// probe-low (the HAT, the default) or probe-high (the hand-wired Device).
 	// internal/rtd owns the conversion and the per-Port corrections.
@@ -53,9 +60,9 @@ func main() {
 	flag.Parse()
 	divider, err := rtd.ParseDivider(*dividerFlag)
 	if err != nil {
-		log.Fatalf("--divider: %v", err)
+		fatal("--divider", err)
 	}
-	log.Printf("Starting MeatGeek controller: divider %s", divider)
+	slog.Info("Starting MeatGeek controller", "divider", divider.String())
 
 	// Re-add observability (MG-6). Telemetry is configured from the environment
 	// (OTEL_EXPORTER_OTLP_ENDPOINT); an empty value runs a no-op exporter so
@@ -68,7 +75,7 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := shutdownTelemetry(shutdownCtx); err != nil {
-			log.Printf("telemetry shutdown: %v", err)
+			slog.Warn("telemetry shutdown failed", logging.Err(err))
 		}
 	}()
 
@@ -89,8 +96,8 @@ func main() {
 			Handler:           handler,
 			ReadHeaderTimeout: 30 * time.Second,
 		}
-		log.Println("Initializing API on :" + deviceapi.Port + "...")
-		log.Fatal(server.ListenAndServe())
+		slog.Info("Initializing API", "port", deviceapi.Port)
+		fatal("API server stopped", server.ListenAndServe())
 	}()
 
 	a := raspi.NewAdaptor()
@@ -130,7 +137,7 @@ func main() {
 				result, err := adc.Read(probe.channel)
 
 				if err != nil {
-					fmt.Println("ERROR: ", err.Error())
+					slog.Error("ADC read failed", "port", probe.channel, logging.Err(err))
 				}
 				// A rail count (0 or 1023) converts to 0, which makes the
 				// whole window "no reading" (see rtd.Divider.Resistance).
@@ -139,14 +146,19 @@ func main() {
 
 		})
 		gobot.Every(5000*time.Millisecond, func() {
+			window := make([]any, 0, len(RTDs))
 			for _, probe := range RTDs {
 				// A window gives a temperature only if every sample is a
 				// plausible probe resistance; otherwise the probe has no
 				// reading (NaN: null in get_status, "unplg" on the LCD). The
 				// previous value is never kept (HAR-151).
 				probe.temp = rtd.Reading(rtd.Samples(probe.resistanceQueue.Values()), probe.tempCorrection)
-				fmt.Printf("%s resAverageQueue %f temp %f\n", probe.title, probe.resistanceQueue.Average(), probe.temp)
+				window = append(window, slog.Group(probe.title,
+					logging.Number("resAverageQueue", probe.resistanceQueue.Average()),
+					logging.Number("temp", probe.temp)))
 			}
+			// One line per window for all five Ports: {"Smoker":{"resAverageQueue":…,"temp":…},"Food1":…}.
+			slog.Info("probe window", window...)
 			smoker.Update(func(s *deviceapi.Status) {
 				s.Temps.SmokerTemp = RTDs[0].temp
 				s.Temps.Food1Temp = RTDs[1].temp
@@ -159,18 +171,15 @@ func main() {
 			left := formatCell(RTDs[1].title, RTDs[1].temp)
 			right := formatCell(RTDs[2].title, RTDs[2].temp)
 			line := justifyWithSpaces(left, right, 20)
-			fmt.Println(line)
 			SetPosition(*lcd, 1, 0)
 			fmt.Fprint(lcd, line)
 			left = formatCell(RTDs[3].title, RTDs[3].temp)
 			right = formatCell(RTDs[4].title, RTDs[4].temp)
 			line = justifyWithSpaces(left, right, 20)
-			fmt.Println(line)
 			SetPosition(*lcd, 2, 0)
 			fmt.Fprint(lcd, justifyWithSpaces(left, right, 20))
 			SetPosition(*lcd, 3, 0)
 			fmt.Fprint(lcd, formatTemp(RTDs[0].title, RTDs[0].temp))
-			fmt.Println(formatTemp(RTDs[0].title, RTDs[0].temp))
 			SetPosition(*lcd, 4, 0)
 			t := time.Now()
 			fmt.Fprint(lcd, t.Format("Mon Jan 2 15:04"))
@@ -184,7 +193,7 @@ func main() {
 
 	manager.AddRobot(robot)
 	if err := manager.Start(); err != nil {
-		log.Fatal(err)
+		fatal("gobot manager stopped", err)
 	}
 }
 
@@ -199,8 +208,14 @@ type RTD struct {
 
 func check(err error) {
 	if err != nil {
-		log.Fatal(err)
+		fatal("startup failed", err)
 	}
+}
+
+// fatal logs msg and err as one error line and exits 1, as log.Fatal did.
+func fatal(msg string, err error) {
+	slog.Error(msg, logging.Err(err))
+	os.Exit(1)
 }
 
 // I had to rewrite the SetPosition becuase the original from the Dave Cheney
