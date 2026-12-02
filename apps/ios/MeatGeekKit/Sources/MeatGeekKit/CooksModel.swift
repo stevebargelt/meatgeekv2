@@ -31,6 +31,7 @@ public final class CooksModel {
     /// The statuses the list can be filtered by (STATUS_FILTERS).
     public nonisolated static let statusFilters: [Components.Schemas.CookStatus] = [.active, .completed]
     public nonisolated static let emptyMessage = "You have no cooks yet. Start one with Start a cook (+)."
+    public nonisolated static let noDevicesEmptyMessage = "You have no cooks yet."
     public nonisolated static let filteredEmptyMessage = "No cooks match these filters."
 
     public private(set) var list: ListState = .loading
@@ -191,7 +192,12 @@ public final class CooksModel {
     public var isFiltered: Bool { deviceFilter != nil || statusFilter != nil }
 
     /// What an empty list says: no cooks at all, or none for these filters.
-    public var emptyText: String { isFiltered ? Self.filteredEmptyMessage : Self.emptyMessage }
+    /// With no devices, Start a cook is greyed out and the note above the
+    /// list says to claim one, so the empty text does not point at it.
+    public var emptyText: String {
+        if isFiltered { return Self.filteredEmptyMessage }
+        return startChoice == .noDevices ? Self.noDevicesEmptyMessage : Self.emptyMessage
+    }
 
     /// The device's name, or its id when it is not one of the caller's
     /// devices (released, or the devices are not read yet): `deviceLabel`.

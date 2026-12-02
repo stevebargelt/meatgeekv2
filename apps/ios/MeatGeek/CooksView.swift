@@ -520,7 +520,7 @@ struct StartCookView: View {
                                 Text(StartCookModel.choiceLabel(device)).tag(Optional(device.id))
                             }
                         }
-                        .disabled(model.sending)
+                        .disabled(!model.canChooseDevice)
                         .accessibilityIdentifier(AccessibilityID.startDevice)
                         FieldError(message: model.fieldErrors.device)
                     } footer: {

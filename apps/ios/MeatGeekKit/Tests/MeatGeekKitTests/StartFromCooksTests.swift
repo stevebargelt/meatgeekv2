@@ -62,6 +62,16 @@ struct StartFromCooksTests {
         #expect(cooks.startCook() == nil)
     }
 
+    @Test("no Devices and no Cooks: the empty list does not point at the greyed-out Start a cook")
+    func noDevicesEmptyText() async {
+        var api = F.api { _ in F.page([]) }
+        api.getDevicesHandler = { _ in .ok(.init(body: .json(.init(devices: [])))) }
+        let cooks = await F.models(api).2
+        await cooks.start()
+        #expect(cooks.emptyText == "You have no cooks yet.")
+        #expect(CooksModel.noDevicesEmptyMessage == "You have no cooks yet.")
+    }
+
     @Test("every Device busy: greyed out, \"Every Device has an Active Cook\"")
     func allBusy() async {
         let cooks = await Self.cooks(active: [
@@ -187,6 +197,66 @@ struct StartFromCooksTests {
         #expect(bodies.all.map(\.deviceId) == ["box", "kettle"])
     }
 
+    /// An answer after which the Cook may exist on the chosen Device.
+    enum MayExist: String, CaseIterable, Sendable {
+        case twinFailed, serverError, transportError
+    }
+
+    @Test("after an answer that may mean the Cook exists, the Device stays: Start again replays it", arguments: MayExist.allCases)
+    func deviceStaysWhenCookMayExist(answer: MayExist) async {
+        let bodies = Recorder<Components.Schemas.StartCookRequest>()
+        var api = StartCookModelTests.api(bodies: bodies) { _ in .ok(.init(body: .json(F.cook("x")))) }
+        api.startCookHandler = { input in
+            guard case .json(let body) = input.body else { return .undocumented(statusCode: 415, .init()) }
+            bodies.record(body)
+            switch answer {
+            case .twinFailed:
+                return .serviceUnavailable(.init(body: .json(.init(
+                    error: .deviceTwinUpdateFailed, message: "Twin update failed", cookId: body.id,
+                    reason: "iothub_failure", requestId: "req-503"
+                ))))
+            case .serverError:
+                return .internalServerError(.init(body: .json(F.error(.internalServerError, "Boom"))))
+            case .transportError:
+                throw URLError(.networkConnectionLost)
+            }
+        }
+        let cooks = await F.models(api).2
+        let form = StartCookModel(choosingFrom: [D.box, D.kettle], cooks: cooks) { "id-1" }
+        form.choose(deviceID: "box")
+        #expect(form.canChooseDevice)
+        form.input = StartCookInput(name: "a")
+        _ = await form.submit()
+        #expect(form.outcome != nil)
+
+        #expect(!form.canChooseDevice)
+        form.choose(deviceID: "kettle")
+        #expect(form.deviceID == "box")
+        #expect(form.cookID == "id-1")
+        #expect(form.outcome != nil)
+    }
+
+    @Test("after the API refused the start (4xx), another Device can be chosen")
+    func deviceChangesAfterRefusal() async {
+        let cooks = await F.models(StartCookModelTests.api(bodies: Recorder()) { _ in
+            .unprocessableContent(.init(body: .json(F.error(.cookIdReused, "Cook id reused"))))
+        }).2
+        let ids = Recorder<String>()
+        let form = StartCookModel(choosingFrom: [D.box, D.kettle], cooks: cooks) {
+            ids.record("made")
+            return "id-\(ids.all.count)"
+        }
+        form.choose(deviceID: "box")
+        form.input = StartCookInput(name: "a")
+        _ = await form.submit()
+        #expect(form.outcome != nil)
+
+        #expect(form.canChooseDevice)
+        form.choose(deviceID: "kettle")
+        #expect(form.deviceID == "kettle")
+        #expect(form.cookID == "id-2")
+    }
+
     @Test("a Device row's form has its Device fixed, with no picker")
     func fixedDevice() async {
         let cooks = await Self.cooks()
@@ -194,6 +264,7 @@ struct StartFromCooksTests {
         #expect(!form.picksDevice)
         #expect(form.deviceID == "kettle")
         #expect(form.deviceName == "Kettle")
+        #expect(!form.canChooseDevice)
         form.choose(deviceID: "box")
         #expect(form.deviceID == "kettle")
     }

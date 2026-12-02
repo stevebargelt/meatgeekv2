@@ -12,9 +12,10 @@ import Observation
 ///
 /// The cook id is made once, with the model (one start intent), and sent on
 /// every submit and retry of it: it is the API's idempotency key. A new form
-/// is a new model and a new id. Choosing another device after a request
-/// went out is a new intent too, so it gets a new id: the API would replay
-/// the first device's cook for the old one.
+/// is a new model and a new id. Choosing another device after the API
+/// refused a request is a new intent too, so it gets a new id: the API would
+/// replay the first device's answer for the old one. After an answer that
+/// may mean the cook exists, the device cannot change (`canChooseDevice`).
 @MainActor
 @Observable
 public final class StartCookModel {
@@ -119,12 +120,29 @@ public final class StartCookModel {
         choices.first { $0.id == deviceID }?.name
     }
 
-    /// The picker's choice. Nothing changes on a fixed-device form, while a
-    /// start is under way, or for a device not offered. Once a request has
-    /// gone out, another device is a new start intent: a new id, and the
-    /// last answer (about the other device) is cleared.
+    /// Whether the picker can change the device: on the Cooks tab's form,
+    /// not while a start is under way, and, once a request has gone out,
+    /// only after the API refused it (a 4xx, such as the 409 for a busy
+    /// device), when no cook was made. After a 503, a 5xx, no answer or an
+    /// interruption the cook may exist on the chosen device, so the form
+    /// stays on it: Retry or Start again replays that cook under the same id
+    /// rather than leaving it behind and starting a second one elsewhere.
+    public var canChooseDevice: Bool {
+        guard picksDevice, !sending else { return false }
+        guard sent != nil else { return true }
+        switch outcome {
+        case .alreadyActive: return true
+        case .problem(let problem): return problem.status.map { (400..<500).contains($0) } ?? false
+        case .twinFailed, nil: return false
+        }
+    }
+
+    /// The picker's choice. Nothing changes when `canChooseDevice` is false
+    /// or for a device not offered. Once a request has gone out, another
+    /// device is a new start intent: a new id, and the last answer (about
+    /// the other device) is cleared.
     public func choose(deviceID id: String) {
-        guard picksDevice, !sending, id != deviceID, choices.contains(where: { $0.id == id }) else { return }
+        guard canChooseDevice, id != deviceID, choices.contains(where: { $0.id == id }) else { return }
         deviceID = id
         fieldErrors.device = nil
         if sent != nil {
