@@ -350,12 +350,14 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "device_silent_during_
 # User-journey objectives, measured server-side (#433 decision 10, #598). Log
 # search rules on Application Insights, in its classic tables (requests,
 # customMetrics, traces), every 5 minutes, severity 2, stateful: one email when
-# an objective breaks, one when it holds again. Metrics are never sampled.
+# an objective breaks, one when it holds again. customMetrics is never sampled;
+# requests and traces are, like the rest of App Insights.
 # -----------------------------------------------------------------------------
 
 # API success >= 99% over 30 minutes, for every route. A 4xx is the User's (bad
-# input, not signed in, not theirs, gone, conflict: every 4xx the contract
-# declares), so it counts neither way. Any other result is a failure: a 5xx, or
+# input, not signed in, not theirs, not found, conflict: 400, 401, 403, 404, 409
+# and 422, every 4xx the contract declares), so it counts neither way. So a
+# misconfiguration that answers 401 to everyone is not seen here. Any other result is a failure: a 5xx, or
 # a request with no numeric result code. Only HTTP rows have a url, so trigger
 # invocations and the per-Reading span rows are left out. Split by route
 # (operation_Name), so a quiet route that fails cannot hide behind a busy one.
@@ -401,6 +403,8 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "api_success" {
 # no accepted update is counted from the minute before to 3 minutes after (the
 # exporter sends a count up to a minute after the push). Only minutes 5 to 20
 # minutes old are judged, so a count still in flight is not taken for a miss.
+# Fleet-wide: neither the line nor the counter names a Cook, so with two Cooks
+# running, an accepted update for one covers a miss on the other.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "lock_screen_activity_updates" {
   name                = "${var.resource_prefix}-lock-screen-activity-updates"
   resource_group_name = var.resource_group_name

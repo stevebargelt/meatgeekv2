@@ -284,18 +284,21 @@ client RUM.
 
 #### `api-success` (severity 2)
 
-- **Condition:** per route (`operation_Name`, the alert's `Route` dimension), HTTP `requests` (rows with a `url`) that succeeded (result code 200–399) over all of them except 4xx, < `99`% over 30 minutes. Every 4xx the contract declares (400, 401, 403, 404, 409, 410, 412, 422) is the User's, so it counts neither way; a 5xx or a request with no numeric code is a failure. A route with no requests is not judged.
+- **Condition:** per route (`operation_Name`, the alert's `Route` dimension), HTTP `requests` (rows with a `url`) that succeeded (result code 200–399) over all of them except 4xx, < `99`% over 30 minutes. Every 4xx the contract declares (400, 401, 403, 404, 409, 422) is the User's, so it counts neither way; a 5xx or a request with no numeric code is a failure. A route with no requests is not judged. So a misconfiguration that answers 401 (or any 4xx) to everyone is not seen by this alert.
 - **Do:** App Insights → Failures, filtered to the route the alert names, grouped by result code; check `function-failure-rate` and whether a deploy was running (`gh run list --workflow "Deploy Dev App"`).
+- **Proof:** not yet shown on dev. The steps: make one route answer 5xx for a few minutes of traffic (for example by pointing the dev Function App at a Cosmos account it cannot reach); within about 10 minutes the email names that route; put it back and the resolved email follows.
 
 #### `lock-screen-activity-updates` (severity 2)
 
-- **Condition:** a minute, 5 to 20 minutes old, with a `recordTargetsReached` line whose `cooks=` is above 0 (Readings counted for an Active Cook), and no `meatgeek.apns.pushes` count with `delivery=broadcast`, `push_type=liveactivity`, `outcome=accepted` from the minute before it to 3 minutes after (2 minutes, plus up to a minute before the exporter sends the count). Fires on one such minute.
+- **Condition:** a minute, 5 to 20 minutes old, with a `recordTargetsReached` line whose `cooks=` is above 0 (Readings counted for an Active Cook), and no `meatgeek.apns.pushes` count with `delivery=broadcast`, `push_type=liveactivity`, `outcome=accepted` from the minute before it to 3 minutes after (2 minutes, plus up to a minute before the exporter sends the count). Fires on one such minute. Fleet-wide: neither the line nor the counter names a Cook, so with two Cooks running, an accepted update for one covers a miss on the other; and a gap of up to about 4 minutes between updates is not seen, only updates that stop.
 - **Do:** run the cook's query in [every channel call](#lock-screen-activity-every-channel-call-510) for the cook that was running: an `activity channel call failed` warning gives Apple's reason ([refused calls](#lock-screen-activity-refused-apns-channel-calls-329) says what each means), and `activity update failed` means the update failed before reaching Apple; check `GET /api/health/apns`. The `traces` it reads are sampled like the rest of App Insights, so a missing line can hide a minute; it can never invent one.
+- **Proof:** not yet shown on dev. The steps: start a cook on `simdevice` with the dev APNs key unset or wrong, so Apple refuses every broadcast; within about 10 to 25 minutes the email arrives; put the key back and the resolved email follows.
 
 #### `reading-to-screen` (severity 2)
 
 - **Condition:** of the `meatgeek.reading.push_lag_ms` measurements in 30 minutes (the API's push to the Owner, until web and iOS measure the screen itself), the share not marked `late: true` (over 10 s) is < `95`%. The exporter sends no percentiles, so `broadcastTemperature` marks each late lag and the rule counts them.
 - **Do:** split the lag with the [latency query](../devices/runbook.md#measuring-latency): a high `hub_lag_ms` is the Device or its network (or a Pi sending Readings it buffered while offline, or a wrong Pi clock), a low `hub_lag_ms` with a high `push_lag_ms` is the API's IoT Hub receiver (look at `meatgeek.trigger.duration_ms` for `broadcastTemperature`).
+- **Proof:** not yet shown on dev. The steps: run `simdevice` on a host whose clock is 30 s behind, so every push lag is over 10 s; `customMetrics | where name == "meatgeek.reading.push_lag_ms" | summarize sum(valueCount) by tostring(customDimensions["late"])` shows `true`, and within about 10 minutes the email arrives; fix the clock and the resolved email follows within 30 minutes.
 
 ### `role-assignment-write`, `user-assigned-identity-write`, `cosmos-sql-role-assignment-write` (activity log)
 

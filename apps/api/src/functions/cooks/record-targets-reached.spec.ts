@@ -561,7 +561,7 @@ describe('recordTargetsReachedHandler', () => {
     expect(/\bcooks=(\d+)/.exec(logs[0] ?? '')?.[1]).toBe('1');
   });
 
-  it('#510:logs each lock-screen channel call it makes, with the cook id', async () => {
+  it('#510: logs each lock-screen channel call it makes, with the cook id', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     const { events, context } = batchOf([{ n: 1, food1Temp: 204 }]);

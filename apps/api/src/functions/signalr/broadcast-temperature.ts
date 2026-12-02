@@ -218,7 +218,7 @@ export const PUSH_LAG_METRIC = API_METRICS.readingPushLag.name;
 /** The Reading-to-screen objective (#433 decision 10): a push lag over this is
  *  recorded with `late: true`. The `reading-to-screen` alert in
  *  apps/infrastructure/modules/monitoring/main.tf counts those. */
-export const READING_TO_SCREEN_MS = 10 * 1000;
+export const READING_TO_SCREEN_MS = 10_000;
 /** Hub lag: `iothub-enqueuedtime` minus the reading's timestamp. Source-fixed name. */
 export const HUB_LAG_METRIC = API_METRICS.readingHubLag.name;
 
