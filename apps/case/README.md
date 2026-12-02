@@ -64,9 +64,15 @@ will be; the tests check each piece is exactly the base within its bounds.
   no more than 45°. The top is flat and has no openings.
 - A **front plate** for each display profile (`case/displays.py`): it seats in the lid's rebate from
   inside and is held by four M3 × 6 mm screws. Its window is the display's viewing area, so it shows
-  the whole active area. The display hangs on four posts on its back, held by M2.5 countersunk screws
-  through the plate's front and nuts behind the display's board; the display's bezel lies against the
-  plate's back. Every plate has the same outline, so any plate fits the same lid.
+  the whole active area, and the display's viewing area is centred under the lid's opening. The
+  display's bezel or glass lies against the plate's back. Every plate has the same outline, so any
+  plate fits the same lid. A display mounts one of two ways:
+  - **screws** (the LCD): it hangs on four posts on the plate's back, held by M2.5 countersunk screws
+    through the plate's front and nuts behind the display's board;
+  - **clips** (the OLED and the e-ink, whose glass covers their own mounting holes, so no screw can
+    pass from the front): four posts stand beside the board's edges, and on each a printed clip, a
+    turn button on an M2.5 × 6 mm pan head screw, lies on the board's back over the corner round its
+    hole. Turned off the board, the clips let the display in and out.
 
 ## Display profiles
 
@@ -80,10 +86,33 @@ profile.
 | Profile | Board | Holes | Viewing / active area | Depth behind the board | Cable to | Confirmed |
 |---|---|---|---|---|---|---|
 | `lcd-2004`: TC2004A-01 with a PCF8574 backpack | 98.0 × 60.0 | 4× Ø3.0, 93.0 × 55.0 apart | 76.0 × 26.0 / 70.4 × 20.8, centred | 2.0 of rear parts; 12.0 at the backpack | J8, straight 4-wire | Yes (#534's numbers) |
+| `oled-242`: 2.42″ SSD1309 OLED, I2C, Waveshare SKU 25742; clips, mounted upside down | 61.5 × 39.5, R1.25 | 4× M2.5, 55.5 × 32.5 apart, 3.0 from the sides and 3.5 from the top | 57.01 × 29.49 / 55.01 × 27.49, 1.75 / 1.08 and 2.75 / 2.08 in from the 60.5 × 37.0 glass's top-left | 3.0 at the right-angle header (4.0 in front, 8.6 in all) | J8, SDA and SCL crossed | No: [Waveshare's drawing](https://files.waveshare.com/wiki/2.42inch%20OLED%20Module/2_42inch_oled_module-sku25742.pdf), not yet checked on a print |
+| `eink-213`: Waveshare 2.13″ e-Paper HAT V4; clips | 65.0 × 30.2 | assumed 4× M2.5 in the Pi Zero pattern, 58 × 23 apart; Waveshare doesn't publish them | active area 1 mm round / 48.55 × 23.71, centred on the 59.2 × 29.2 panel | 8.5 at the 40-pin socket on its back | J9, by label | No: [Waveshare's wiki](https://www.waveshare.com/wiki/2.13inch_e-Paper_HAT_Manual), not yet checked on a print |
 
-For each profile the tests check that the plate's window shows its whole active area, that its
-mounting holes line up with the plate's, that the module and its cable's plug overlap neither the
-stack, the base nor the lid, and that a straight path from the plug to its header (J8 or J9) is clear.
+A profile is confirmed once a test print of its plate has been checked against the real panel:
+then correct its numbers in `case/displays.py` and set `confirmed=True`.
+
+For each profile the tests check that the plate's window shows its whole active area, that the
+plate overlaps no part of the display, that its mounting holes line up with the plate's (or, for a
+clipped display, that each clip lines up with its post and lies on the board's back round its hole),
+that the module, its clips and its cable's plug overlap neither the stack, the base nor the lid, and
+that a straight path from the plug to its header (J8 or J9) is clear.
+
+### Which plate, and its cable
+
+| Display | Plate | Clips | Cable |
+|---|---|---|---|
+| 20×4 LCD with a PCF8574 backpack | `plate-lcd-2004` | none | A straight 10 cm 4-wire female-to-female Dupont cable to J8, GND to GND through to SCL to SCL |
+| 2.42″ SSD1309 OLED | `plate-oled-242` | four `clip-oled-242` | A 10 cm 4-wire female-to-female Dupont cable to J8 with SDA and SCL crossed over: the module's order is GND VCC SCL SDA and J8's is GND VCC SDA SCL, so GND and VCC run straight and the module's SCL goes to J8's SCL, its SDA to J8's SDA |
+| Waveshare 2.13″ e-Paper HAT V4 | `plate-eink-213` | four `clip-eink-213` | The PH2.0 8-pin cable Waveshare ships with it, into the HAT's PH2.0 socket; its Dupont ends onto J9 by label (VCC, GND, DIN, CLK, CS, DC, RST, BUSY), each to the pin of the same name on J9's silkscreen |
+
+Wire every cable by its labels, not by position, and check them against J8's or J9's silkscreen
+before power: Waveshare's wiki lists the OLED's pins as VCC GND DIN CLK CS DC RES, which may not be
+the order on the module in hand.
+
+The OLED mounts upside down from its drawing, so its header and plug sit on the left, toward J8 at
+the HAT's left end; the display driver (#390) turns the image back (the SSD1309's segment remap and
+COM scan direction; `rotate=2` in luma.oled).
 
 Like `apps/hat`, this is not an Nx project.
 
@@ -107,7 +136,8 @@ print orientation:
 - `button-wall-test-piece.stl`, `button-wall-test-piece.3mf`
 - `button-cap.stl`, `button-cap.3mf`
 - `lid.stl`, `lid.3mf`
-- `plate-lcd-2004.stl`, `plate-lcd-2004.3mf`: one plate per display profile
+- `plate-lcd-2004`, `plate-oled-242`, `plate-eink-213` (`.stl` and `.3mf`): one plate per display profile
+- `clip-oled-242`, `clip-eink-213` (`.stl` and `.3mf`): the clip for each clipped display; print four
 
 `build/` is git-ignored: print files are never committed.
 
@@ -136,7 +166,7 @@ For every part, on a Prusa MK3S+. The tests check that each part fits its 250 ×
 | Material | Red PETG |
 | Layer height | 0.2 mm |
 | Walls | 2.4 mm: six 0.4 mm perimeters |
-| Orientation | As exported: the flat face on the bed. For the base and the test pieces, the floor down; for the button cap, its flange; for the lid, its top (the face then rises at 40° from vertical, inside a 45° overhang); for a plate, its front |
+| Orientation | As exported: the flat face on the bed. For the base and the test pieces, the floor down; for the button cap, its flange; for the lid, its top (the face then rises at 40° from vertical, inside a 45° overhang); for a plate, its front; for a clip, flat |
 | Supports | None |
 
 ## Buy list
@@ -153,7 +183,10 @@ For five **Devices**; the counts per **Device** are in brackets.
 - M3 × 6 mm socket head screws, ISO 4762 (4, for the display plate).
 - M2.5 × 20 mm countersunk screws, ISO 10642, and M2.5 nuts (4 each, for the display): each passes
   the plate's 3 mm, its 10.4 mm post and the display's 1.6 mm board, and leaves 5 mm for the nut.
-- A straight 10 cm 4-wire female-to-female Dupont cable (1, for the LCD on J8).
+- A straight 10 cm 4-wire female-to-female Dupont cable (1, for the LCD or the OLED on J8). For the
+  OLED, its ends must be single-pin housings, so its SDA and SCL can cross over.
+- For a clipped display (the OLED or the e-ink): M2.5 × 6 mm pan head screws, ISO 7045 (4, one per
+  clip). Each passes the 2 mm clip and cuts its own thread 4 mm into its post's 2.2 mm pilot hole.
 - 10 mm stick-on silicone feet, about 2.5 mm thick (4).
 - A Pi 4 heatsink no taller than 7 mm (1, on the processor): it has to fit under the HAT.
 - Red PETG filament.
@@ -193,6 +226,8 @@ the face's inside, at the corners of the rebate. Fit them before anything else g
 
 ## Assemble the lid and the plate
 
+For the LCD:
+
 1. Lay the plate face down. Push four M2.5 × 20 mm countersunk screws through its front, into the
    posts on its back; the heads sit flush in their countersinks.
 2. Lower the display onto the posts, bezel first, its holes over the screws, and fasten it with the
@@ -207,6 +242,21 @@ the face's inside, at the corners of the rebate. Fit them before anything else g
    lugs into the lid's inserts.
 7. Check: the lid sits on the base all round with no gap, each jack nose sits centred in its full
    round hole, and the display's whole screen shows through the window.
+
+For the OLED or the e-ink, steps 1–3 are instead:
+
+1. Drive an M2.5 × 6 mm pan head screw through each clip's hole into a post on the plate's back, a
+   few turns, so the clip still turns. Turn each clip to point away from the board's place.
+2. Lay the plate face down and set the display in, glass first, between the four posts: the OLED
+   upside down (its pin header on the left, seen from the front), the e-ink with its 40-pin socket at
+   the top. The glass lies against the plate and the window shows the screen.
+3. Turn each clip over the board's corner and tighten its screw until the clip holds the board
+   without bending it. Plug the cable onto the display: for the OLED, a 4-wire cable onto VCC, GND,
+   SDA and SCL by label; for the e-ink, Waveshare's PH2.0 cable into its socket.
+
+Then set the plate into the lid (step 4), and plug the cable's other end onto the header by label,
+checked against the silkscreen before power: the OLED's onto J8, its SDA and SCL crossed over (the
+module's order is GND VCC SCL SDA, J8's GND VCC SDA SCL); the e-ink's eight Dupont ends onto J9.
 
 ## Check the back-wall test piece on the soldered HAT
 
@@ -269,7 +319,7 @@ is not the 0.45 mm worst case assumed.
 | `case/backwall.py` | The back wall: where it sits, its jack half-holes, USB-C opening and pockets, and the bosses |
 | `case/buttonwall.py` | The left wall's button hole and microSD pocket, and the button cap, in their assembled positions |
 | `case/lid.py` | The lid, each display's front plate, and the display module as solids, in their assembled positions; the face's own frame (u along x, v up the slope, n out of the face) |
-| `case/displays.py` | The display profiles: each display module as one data entry, with its source and whether it's confirmed |
+| `case/displays.py` | The display profiles: each display module as one data entry, with its source, how it mounts (screws or clips) and whether it's confirmed |
 | `case/stack.py` | The **Device**'s stack as boxes, for collision tests: the Pi 4 and its ports, the standoffs, the HAT and its jacks, headers and SW1, a 7 mm heatsink and a Dupont plug on J8. Grown by the clearance, it overlaps no case part |
 | `case/build.py` | Lays each part on the bed and writes its STL and 3MF |
 | `case/stl.py` | Reads an STL and finds its open edges, for the watertight test |
@@ -311,6 +361,11 @@ The official Pi 4 drawing doesn't give these; the test piece is where they get c
 - the LCD's bezel height (10.4 mm: the module's 14.0 mm less its 1.6 mm board and an estimated 2.0 mm
   of rear parts), and where its viewing and active areas sit (centred on the board), which place the
   plate's window and posts;
+- every number in the OLED and e-ink profiles, until a test print of each plate has been checked
+  against its panel (see [Display profiles](#display-profiles)): above all the e-ink's mounting holes
+  (assumed, not published), where its panel, PH2.0 socket and 40-pin socket sit, its panel's
+  thickness (1.2 mm with its tape), the OLED's header and rear parts, and the 7 × 7 mm corners each
+  board is taken to keep free round its holes for the clips;
 - the PCF8574 backpack's size and place (41.5 × 19.3 mm along the LCD's top edge) and where its
   I2C plug sits, which the lid's room and the cable path are checked against;
 - SW1's travel: the PTS645 series' 0.25 +0.2/−0.1 mm, taken at its 0.45 mm worst case. The

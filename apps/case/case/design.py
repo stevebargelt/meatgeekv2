@@ -76,3 +76,12 @@ FOOT_INSET = 8.0  # each foot's centre, in from the front or back face
 FOOT_GAP = 0.5  # from a foot's recess to the nearest screw hole on the bottom
 
 PRINT_BED = (250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z
+
+# The clips (#540) that hold a display whose panel covers its holes against the plate: each a bar
+# lying on the board's back, from round its post beside the board's edge to this far past the board's
+# hole, over the corner the board keeps free round it. The M2.5 screw cuts its own thread in the
+# post's pilot hole.
+CLIP_THICKNESS = 2.0
+CLIP_WIDTH = 5.0
+CLIP_REACH = 1.5
+CLIP_PILOT_DIAMETER = 2.2
