@@ -190,8 +190,9 @@ variable "app_deploy_principal_object_id" {
 # The Device telemetry app's service principal OBJECT id (not its client id),
 # created by bootstrap (bootstrap_dev_device_telemetry_registration, #580). A
 # variable, not a Graph lookup, because CI's apply identity has no Graph
-# permission (ADR 0017). The native-otlp module grants it Monitoring Metrics
-# Publisher on the DCR; empty, that grant is skipped.
+# permission (ADR 0017). The native-otlp module (#581) and the device-metrics
+# module (#582) each grant it Monitoring Metrics Publisher on their DCR; empty,
+# those grants are skipped.
 variable "device_telemetry_principal_object_id" {
   description = "Service principal OBJECT ID of the meatgeek-v2-<env>-device-telemetry Entra app every Device's collector signs in as (bootstrap-emitted DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID). Empty (default) means the app is not wired into this environment."
   type        = string
@@ -333,6 +334,13 @@ variable "dps_ci_enroller_enabled" {
 # (#592). Dev only for now: prod's web build has no RUM yet.
 variable "browser_rum_enabled" {
   description = "When true, creates the browser-only Application Insights resource (local auth on, same Log Analytics workspace; docs/adr/0005) and outputs its connection string as browser_rum_connection_string for the web build. Default false creates nothing and outputs null."
+  type        = bool
+  default     = false
+}
+
+# Device metric ingestion (#433 ticket 5c, #582). Dev only for now.
+variable "device_metrics_enabled" {
+  description = "When true, creates modules/device-metrics: an Azure Monitor workspace and the OTLP metrics DCE and DCR, with Monitoring Metrics Publisher on the DCR for the Function App's identity and, when device_telemetry_principal_object_id is set, for the device-telemetry app. Needs Microsoft.Monitor registered on the subscription. Default false creates nothing."
   type        = bool
   default     = false
 }

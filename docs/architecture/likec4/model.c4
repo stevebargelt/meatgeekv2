@@ -478,6 +478,16 @@ model {
             rumConnectionString (ADR 0005, #592, #593).
           '''
         }
+        deviceMetrics = service 'Device metrics workspace' {
+          technology 'Azure Monitor workspace, OTLP metrics DCE and DCR'
+          description '''
+            <prefix>-amw, dev only (device_metrics_enabled, #582). Takes OTLP metrics at the
+            device_metrics_otlp_endpoint output (stream Custom-Metrics-Otel) and answers PromQL.
+            The Function App's identity and the device-telemetry app
+            (device_telemetry_principal_object_id) hold Monitoring Metrics Publisher on the DCR.
+            Nothing sends to it yet.
+          '''
+        }
         logs = service 'Log Analytics' {
           technology '2 GB/day ingestion cap'
           description 'Diagnostic settings from IoT Hub, Cosmos, SignalR and the Function App. The daily cap (ingestion_cap_gb = 2) is the guardrail against runaway monitoring cost.'
