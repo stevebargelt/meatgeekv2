@@ -86,6 +86,8 @@ describe('start a cook from a device', () => {
     renderPages('/');
 
     const form = await openStartForm();
+    // The device is the row's: no picker (#573).
+    expect(within(form).queryByLabelText('Device')).toBeNull();
     await fill(form, {
       Name: '  Saturday brisket ',
       'Smoker target': '225',

@@ -66,13 +66,13 @@ Errors follow the API's flat `{error, message, requestId}` body. The UI shows
 
 ## Pages
 
-| Route            | File                                | What it does                                                      |
-| ---------------- | ----------------------------------- | ----------------------------------------------------------------- |
-| `/`              | `src/devices/devices-page.tsx`      | Devices: list, rename, release, start a cook                      |
-| `/devices/claim` | `src/devices/claim-device-page.tsx` | Claim a device with its claim code (`?deviceId=` prefills the id) |
-| `/cooks`         | `src/cooks/cooks-page.tsx`          | Cooks list, newest first, with device and status filters          |
-| `/cooks/:id`     | `src/cooks/cook-detail-page.tsx`    | One cook, its chart, and Stop while it is active                  |
-| `*`              |                                     | Redirects to `/`                                                  |
+| Route            | File                                | What it does                                                       |
+| ---------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| `/`              | `src/devices/devices-page.tsx`      | Devices: list, rename, release, start a cook                       |
+| `/devices/claim` | `src/devices/claim-device-page.tsx` | Claim a device with its claim code (`?deviceId=` prefills the id)  |
+| `/cooks`         | `src/cooks/cooks-page.tsx`          | Cooks list, newest first, with filters; start a cook on any device |
+| `/cooks/:id`     | `src/cooks/cook-detail-page.tsx`    | One cook, its chart, and Stop while it is active                   |
+| `*`              |                                     | Redirects to `/`                                                   |
 
 Times show in the browser's local time zone.
 
@@ -143,6 +143,26 @@ one call per device) when it opens. A device with an active cook shows
 "Cooking: <name>" linking to it instead of **Start cook**. If that lookup fails
 the page says so and still offers **Start cook**; the API's 409 catches a
 device that is already cooking.
+
+### Start a cook (Cooks page)
+
+**Start a cook**, above the cooks list (`src/cooks/start-cook-entry.tsx`), opens
+the same form with a **Device** picker first. The picker lists the Owner's
+devices with no active cook (from the page's `GET /devices` and its own
+`GET /cooks?status=active&limit=100`); an Offline one reads "<name> (Offline)"
+and can still be chosen, since the device picks the cook up when it
+reconnects. With exactly one free device it is preselected; otherwise
+submitting with none chosen says "Choose a Device." The answers are the ones
+above, and a start goes to `/cooks/<id>`. If the active-cook lookup fails, or
+its answer says there are more pages (`hasMore`), every device is offered and
+the API's 409 catches a busy one.
+
+| When                         | **Start a cook**                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| Devices or active cooks load | Disabled, no note                                                                    |
+| The Owner has no devices     | Disabled; tooltip and note "Claim a Device to start a Cook", the note linking to `/` |
+| Every device is cooking      | Disabled; tooltip and note "Every Device has an Active Cook"                         |
+| `GET /devices` failed        | Disabled; tooltip and note "Could not read your Devices"                             |
 
 ### Cooks list (`/cooks`)
 
@@ -273,11 +293,13 @@ If Nx fails with a socket path that is too long (deep worktree paths), set
 
 ## Browser tests
 
-`apps/web-e2e` is a Playwright project (Chromium only) with one test,
-`src/main-path.spec.ts`, of the main path in a real browser against the built
-app: sign in, claim the device (a wrong code refused first), start a cook, the
-live panel waiting, one pushed reading making it live, the chart, stop,
-completed, release the device.
+`apps/web-e2e` is a Playwright project (Chromium only). `src/main-path.spec.ts`
+tests the main path in a real browser against the built app: sign in, claim
+the device (a wrong code refused first), start a cook, the live panel waiting,
+one pushed reading making it live, the chart, stop, completed, release the
+device. `src/start-cook-from-cooks-page.spec.ts` starts a cook from the Cooks
+page on the one (Offline) device, then sees the button disabled because every
+device is cooking.
 
 ```bash
 npx playwright install chromium        # once per machine
