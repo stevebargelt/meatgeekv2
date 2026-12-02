@@ -12,7 +12,7 @@ from case import design as d
 from case.base import back_wall_test_piece, base, button_wall_test_piece
 from case.buttonwall import button_cap
 from case.displays import PROFILES
-from case.lid import lid, plate
+from case.lid import clip, lid, plate
 
 # STL tessellation: fine enough that a 6.6 mm jack hole prints round.
 LINEAR_TOLERANCE = 0.01
@@ -27,6 +27,8 @@ PARTS: dict[str, Callable[[], cq.Workplane]] = {
     "lid": lid,
     # One front plate per display profile: plate-lcd-2004, ...
     **{f"plate-{name}": (lambda pr=pr: plate(pr)) for name, pr in PROFILES.items()},
+    # A clipped display's clip, alike at each of its four posts: print four. clip-oled-242, ...
+    **{f"clip-{name}": (lambda pr=pr: clip(pr)) for name, pr in PROFILES.items() if pr.mount == "clips"},
 }
 
 # Parts that don't print in their assembled orientation: degrees to turn each about the y axis, then
@@ -34,7 +36,8 @@ PARTS: dict[str, Callable[[], cq.Workplane]] = {
 # flange's flat face) faces down. The lid turns over onto its flat top. A plate's front faces out of
 # the sloped face, (90 + tilt) degrees from straight down: turned that far about x, it faces down.
 TURN_ABOUT_Y: dict[str, float] = {"button-cap": 90.0, "lid": 180.0}
-TURN_ABOUT_X: dict[str, float] = {f"plate-{name}": 90.0 + d.DISPLAY_TILT_DEGREES for name in PROFILES}
+TURN_ABOUT_X: dict[str, float] = {f"{kind}-{name}": 90.0 + d.DISPLAY_TILT_DEGREES
+                                  for name in PROFILES for kind in ("plate", "clip")}
 
 
 def on_the_bed(part: cq.Workplane, turn_about_y: float = 0.0, turn_about_x: float = 0.0) -> cq.Workplane:

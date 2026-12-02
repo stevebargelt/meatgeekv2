@@ -23,11 +23,14 @@ from case.base import base, lid_screws  # noqa: E402
 from case.board import read_board  # noqa: E402
 from case.build import PARTS, TURN_ABOUT_Y, on_the_bed  # noqa: E402
 from case.buttonwall import seat  # noqa: E402
-from case.displays import LCD_2004, PROFILES  # noqa: E402
+from case.displays import EINK_213, LCD_2004, OLED_242, OLED_242_DRAWN, PROFILES, clip_posts  # noqa: E402
 from case.lid import (  # noqa: E402
     TIP,
+    board_back_n,
     cable_exit,
+    clip,
     display_holes,
+    display_holes_at,
     display_module,
     lid,
     lid_layout,
@@ -208,9 +211,65 @@ class ProfileTest(unittest.TestCase):
         self.assertIn("TC2004A-01", lcd.title)
         self.assertIn("PCF8574", lcd.title)
 
-    def test_the_build_writes_a_plate_for_every_profile(self):
-        for name in PROFILES:
+    def test_the_oled_profile_uses_the_waveshare_25742_drawing(self):
+        o = OLED_242_DRAWN
+        self.assertEqual(o.board, (61.5, 39.5))
+        self.assertEqual(o.corner_radius, 1.25)
+        self.assertEqual(sorted(o.holes), [(3.0, 3.5), (3.0, 36.0), (58.5, 3.5), (58.5, 36.0)])
+        self.assertEqual(o.hole_diameter, 2.5)
+        # The drawing measures the active area from the panel's top-left corner, 2.75 / 2.08 in.
+        px0, py0, _, _ = o.bezel
+        self.assertEqual((o.bezel[2] - px0, o.bezel[3] - py0), (60.5, 37.0))
+        x0, y0, x1, y1 = o.active_area
+        self.assertAlmostEqual(x1 - x0, 55.01)
+        self.assertAlmostEqual(y1 - y0, 27.49)
+        self.assertAlmostEqual(x0 - px0, 2.75)
+        self.assertAlmostEqual(y0 - py0, 2.08)
+        self.assertAlmostEqual(o.front_height + o.board_thickness + o.depth, 8.6)
+        self.assertEqual(o.header, "J8")
+        self.assertIn("SDA and SCL crossed", o.cable)
+
+    def test_the_oled_mounts_upside_down_with_its_plug_toward_j8(self):
+        drawn, o = OLED_242_DRAWN, OLED_242
+        w, h = o.board
+        self.assertEqual(sorted(o.holes), sorted(drawn.holes))  # the pattern is symmetric
+        self.assertEqual(o.active_area, (w - drawn.active_area[2], h - drawn.active_area[3],
+                                         w - drawn.active_area[0], h - drawn.active_area[1]))
+        self.assertLess(o.plug[0][0], 0.0, "the plug isn't past the board's left edge")
+        self.assertGreater(drawn.plug[0][2], w)
+        self.assertIn("upside down", o.title)
+
+    def test_the_eink_profile_uses_waveshares_wiki(self):
+        e = EINK_213
+        self.assertEqual(e.board, (65.0, 30.2))
+        self.assertAlmostEqual(e.bezel[2] - e.bezel[0], 59.2)
+        self.assertAlmostEqual(e.bezel[3] - e.bezel[1], 29.2)
+        self.assertAlmostEqual(e.active_area[2] - e.active_area[0], 48.55)
+        self.assertAlmostEqual(e.active_area[3] - e.active_area[1], 23.71)
+        xs = sorted({x for x, _ in e.holes})
+        ys = sorted({y for _, y in e.holes})
+        self.assertEqual(len(e.holes), 4)
+        self.assertAlmostEqual(xs[1] - xs[0], 58.0)  # the Pi Zero pattern, assumed
+        self.assertAlmostEqual(ys[1] - ys[0], 23.0)
+        self.assertEqual(e.hole_diameter, 2.5)
+        # Its deepest part is the 40-pin socket on its back.
+        self.assertGreaterEqual(e.depth, p.FEMALE_HEADER_HEIGHT)
+        self.assertEqual(e.header, "J9")
+        self.assertIn("by label", e.cable)
+
+    def test_only_the_lcds_numbers_are_confirmed_until_a_test_print(self):
+        self.assertTrue(LCD_2004.confirmed)
+        self.assertFalse(OLED_242.confirmed)
+        self.assertFalse(EINK_213.confirmed)
+        self.assertEqual(set(PROFILES), {"lcd-2004", "oled-242", "eink-213"})
+
+    def test_the_build_writes_a_plate_for_every_profile_and_a_clip_where_it_clips(self):
+        for name, pr in PROFILES.items():
             self.assertIn(f"plate-{name}", PARTS)
+            self.assertEqual(f"clip-{name}" in PARTS, pr.mount == "clips")
+        self.assertEqual(LCD_2004.mount, "screws")
+        self.assertEqual(OLED_242.mount, "clips")
+        self.assertEqual(EINK_213.mount, "clips")
         self.assertIn("lid", PARTS)
 
 
@@ -257,15 +316,61 @@ class PlateTest(LidCase):
             self.assertSolid(pl, self.face_box(wu0 - 1.0, wv0 - 1.0, -self.lay.face_thickness + 0.01,
                                                wu0 - 0.1, wv1 + 1.0, -d.FACE_SKIN - 0.01), "the window is too wide")
 
-    def test_the_displays_holes_line_up_with_the_plates(self):
+    def test_the_plate_meets_its_display_only_where_they_touch(self):
+        # Posts through a panel that covers the board's holes would overlap it here.
+        for pr, pl in self.each():
+            for name, part in display_module(pr, self.board, -EPS).items():
+                self.assertClear(pl, part, f"the plate overlaps the display's {name}")
+
+    def test_a_screwed_displays_holes_line_up_with_the_plates(self):
         nf = -self.lay.face_thickness - 1
         for pr, pl in self.each():
+            if pr.mount != "screws":
+                continue
             r = p.M25_CLEARANCE_DIAMETER / 2
             for u, v in display_holes(pr, self.board):
                 self.assertClear(pl, self.face_cylinder(u, v, r - EPS, -50, 1), "an M2.5 screw can't pass")
                 self.assertSolid(pl, self.face_cylinder(u, v, d.DISPLAY_POST_DIAMETER / 2 - 0.1, nf - 1, nf).cut(
                     self.face_cylinder(u, v, r + 0.1, -60, 2)), "no post round the hole")
             self.assertLessEqual(pr.hole_diameter, p.M25_CLEARANCE_DIAMETER + 0.2)
+
+    def test_a_clipped_display_is_held_by_four_clips_on_posts_beside_its_board(self):
+        t = self.lay.face_thickness
+        for pr, pl in self.each():
+            if pr.mount != "clips":
+                continue
+            nb = board_back_n(self.lay, pr)
+            module = display_module(pr, self.board)
+            posts = clip_posts(pr)
+            self.assertEqual(len(posts), 4)
+            for i, (x, y) in enumerate(posts):
+                (u, v), = display_holes_at(pr, [(x, y)], self.board)
+                # The post stands from the plate's back to the board's back, beside the board.
+                ring = self.face_cylinder(u, v, d.DISPLAY_POST_DIAMETER / 2 - 0.1, nb + EPS, -t - EPS).cut(
+                    self.face_cylinder(u, v, d.CLIP_PILOT_DIAMETER / 2 + 0.1, -60, 2))
+                self.assertSolid(pl, ring, "no post beside the board")
+                # Its pilot hole takes the screw's whole reach past the clip.
+                tip = nb + p.CLIP_SCREW_LENGTH - d.CLIP_THICKNESS
+                self.assertClear(pl, self.face_cylinder(u, v, d.CLIP_PILOT_DIAMETER / 2 - EPS, nb - 1, tip),
+                                 "the clip screw's pilot hole is short or blocked")
+                self.assertGreater(d.CLIP_PILOT_DIAMETER, p.M25_CORE_DIAMETER)
+                self.assertLess(d.CLIP_PILOT_DIAMETER, 2.5)
+                # The plate's front stays whole in front of the hole.
+                self.assertSolid(pl, self.face_cylinder(u, v, 1.0, -d.FACE_SKIN - 0.5, -d.FACE_SKIN - EPS),
+                                 "the pilot hole breaks through the plate's front")
+                c = clip(pr, i, self.board).val()
+                self.assertTrue(c.isValid())
+                self.assertClear(c, self.face_cylinder(u, v, p.M25_CLEARANCE_DIAMETER / 2 - EPS, nb - 5, nb + 1),
+                                 "the clip's hole doesn't line up with its post")
+                self.assertClear(c, pl, "the clip overlaps the plate")
+                for name, part in module.items():
+                    if not name.startswith("clip"):
+                        self.assertClear(c, part, f"the clip overlaps the display's {name}")
+                # It lies on the board's back over the corner, round the board's own hole.
+                hx, hy = pr.holes[i]
+                (hu, hv), = display_holes_at(pr, [(hx, hy)], self.board)
+                self.assertGreater(c.intersect(self.face_cylinder(hu, hv, 2.0, nb - 1, nb)).Volume(), 1.0,
+                                   "the clip doesn't hold the board's corner")
 
     def test_four_m3_screws_hold_the_plate_into_the_lids_inserts(self):
         t = self.lay.face_thickness

@@ -5,13 +5,22 @@ corner seen from the front, x to the right, y down, depth measured back from the
 `case.lid` places the module behind the lid's sloped face and generates its front plate from it, so
 adding a display means adding a profile here and no case code.
 
+A display mounts one of two ways (`Display.mount`):
+- "screws": M2.5 countersunk screws through the plate's front, its posts and the board's holes, with
+  nuts behind. It needs the board's holes clear of its glass, as the 20x4 LCD's are.
+- "clips": the panel covers the board's holes (the OLED and the e-ink), so nothing passes through
+  them from the front. The plate has four posts beside the board's edges, and a printed clip on each
+  post, a turn button on an M2.5 screw, lies on the board's back over the corner round its hole and
+  holds the panel against the plate. Turned off the board, the clips let the display in and out.
+
 The lid's opening and the room inside are sized for the largest profile (`case.lid`).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from case import design as d
 from case import parts as p
 
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1 on the board
@@ -39,10 +48,27 @@ class Display:
     cable_exit: tuple[float, float, float]  # where the cable leaves the plug: x, y on the board, depth
     header: str  # the HAT header the cable goes to
     cable: str
+    mount: str = "screws"  # or "clips": see the module's docstring
+    rear_parts: tuple[Box, ...] | None = None  # where rear_depth of parts stand; None: the whole board
 
 
 def _box(x, y, w, h) -> Box:
     return x, y, x + w, y + h
+
+
+def _turned(pr: Display) -> Display:
+    """The profile turned 180 degrees on the plate: upside down, its image flipped back by the driver."""
+    w, h = pr.board
+
+    def b(box: Box) -> Box:
+        return w - box[2], h - box[3], w - box[0], h - box[1]
+
+    plug, d0, d1 = pr.plug
+    x, y, depth = pr.cable_exit
+    return replace(pr, active_area=b(pr.active_area), viewing_area=b(pr.viewing_area), bezel=b(pr.bezel),
+                   holes=tuple((w - hx, h - hy) for hx, hy in pr.holes), backpack=b(pr.backpack),
+                   plug=(b(plug), d0, d1), cable_exit=(w - x, h - y, depth),
+                   rear_parts=None if pr.rear_parts is None else tuple(b(r) for r in pr.rear_parts))
 
 
 def _centred(board: tuple[float, float], w: float, h: float) -> Box:
@@ -84,17 +110,124 @@ LCD_2004 = Display(
     cable="a straight 10 cm 4-wire female-to-female Dupont cable, GND to GND through to SCL to SCL",
 )
 
-PROFILES: dict[str, Display] = {pr.name: pr for pr in (LCD_2004,)}
+# --- 2.42" SSD1309 OLED, I2C, Waveshare SKU 25742 ---------------------------------------------------
+# https://files.waveshare.com/wiki/2.42inch%20OLED%20Module/2_42inch_oled_module-sku25742.pdf (#540).
+# The glass panel, 60.5 x 37.0, lies on the board's front, centred across it and flush with its top,
+# over all four holes: it clips. The drawing measures the viewing and active areas from the panel's
+# top-left corner. Its side view gives 4.0 in front of the board and 3.0 behind; #534 reads the
+# module as about 8.6 deep, with the 1.6 mm board. The 7-pin right-angle header is on the back near
+# the right edge seen from the front, its pins pointing right; a 4-wire Dupont plug on its first
+# four pins (13.6 mm down, 2.54 apart) reaches past the board's right edge. The header's x and the
+# parts away from the corners are read off the drawing's back view, not dimensioned.
+# The numbers below are the drawing's, seen from the front the right way up. The module mounts upside
+# down, turned 180 degrees, so its plug is on the left, toward J8 at the HAT's left end; the driver
+# turns the image back (SSD1309 segment remap and COM scan direction; luma.oled's rotate=2).
+_OLED_BOARD = (61.5, 39.5)
+_OLED_PANEL = _box(0.5, 0.0, 60.5, 37.0)
+_OLED_PIN1_Y = 3.5 + 10.1
+_OLED_HEADER_X = 48.5  # the header's plastic, from here to 51.5
+_PITCH = 2.54
+# Each mounting hole has a 7 x 7 mm corner free of parts on the back, where a clip lies.
+_CORNER = 7.0
+
+
+def _clear_corners(board: tuple[float, float]) -> tuple[Box, ...]:
+    w, h = board
+    return _box(0.0, _CORNER, w, h - 2 * _CORNER), _box(_CORNER, 0.0, w - 2 * _CORNER, h)
+
+
+OLED_242_DRAWN = Display(
+    name="oled-242",
+    title='2.42" SSD1309 OLED, I2C (Waveshare SKU 25742), mounted upside down',
+    source="Waveshare SKU 25742 2D drawing; the header's place estimated from its back view (#540)",
+    confirmed=False,
+    board=_OLED_BOARD,
+    corner_radius=1.25,
+    board_thickness=1.6,
+    active_area=_box(_OLED_PANEL[0] + 2.75, 2.08, 55.01, 27.49),
+    viewing_area=_box(_OLED_PANEL[0] + 1.75, 1.08, 57.01, 29.49),
+    bezel=_OLED_PANEL,
+    front_height=4.0,
+    hole_diameter=2.5,
+    holes=((3.0, 3.5), (58.5, 3.5), (3.0, 36.0), (58.5, 36.0)),  # 55.5 x 32.5 apart
+    rear_depth=2.0,  # the SMD parts and the 6-pin 1.25 mm connector; an estimate
+    depth=3.0,  # the right-angle header
+    backpack=_box(_OLED_HEADER_X, _OLED_PIN1_Y - _PITCH / 2, 3.0, 7 * _PITCH),
+    plug=(_box(_OLED_HEADER_X + 3.0, _OLED_PIN1_Y - _PITCH / 2, p.DUPONT_HOUSING_LENGTH, 4 * _PITCH), 0.23, 2.77),
+    cable_exit=(_OLED_HEADER_X + 3.0 + p.DUPONT_HOUSING_LENGTH, _OLED_PIN1_Y + 1.5 * _PITCH, 1.5),
+    header="J8",
+    cable="a 10 cm 4-wire female-to-female Dupont cable with SDA and SCL crossed: the module's order is "
+          "GND VCC SCL SDA and J8's is GND VCC SDA SCL",
+    mount="clips",
+    rear_parts=_clear_corners(_OLED_BOARD),
+)
+OLED_242 = _turned(OLED_242_DRAWN)
+
+# --- Waveshare 2.13" e-Paper HAT V4 ------------------------------------------------------------------
+# https://www.waveshare.com/wiki/2.13inch_e-Paper_HAT_Manual (#540): board 65.0 x 30.2, panel 59.2 x
+# 29.2, active area 48.55 x 23.71. Waveshare doesn't publish the holes; they're taken as the Pi Zero
+# pattern it is sized for, 58 x 23 apart and 3.5 in from the sides. The panel covers them: it clips.
+# The panel and its active area are taken as centred, and no viewing area is published: the window is
+# the active area and 1 mm round it. On its back: the 40-pin female socket (8.5 mm tall) along the
+# top edge, where a Pi Zero's header is, and the PH2.0 8-pin socket for the cable Waveshare ships,
+# whose wires end in labelled Dupont plugs. Where the PH2.0 socket sits is an estimate.
+_EINK_BOARD = (65.0, 30.2)
+_EINK_PANEL = _centred(_EINK_BOARD, 59.2, 29.2)
+_EINK_ACTIVE = _centred(_EINK_BOARD, 48.55, 23.71)
+_EINK_PH = _box(52.0, 6.15, 6.0, 17.9)  # 8 pins 2.0 apart, along y
+EINK_213 = Display(
+    name="eink-213",
+    title='Waveshare 2.13" e-Paper HAT V4',
+    source="Waveshare's wiki; holes assumed in the Pi Zero pattern, PH2.0 socket's place estimated (#540)",
+    confirmed=False,
+    board=_EINK_BOARD,
+    corner_radius=0.0,
+    board_thickness=1.6,
+    active_area=_EINK_ACTIVE,
+    viewing_area=(_EINK_ACTIVE[0] - 1.0, _EINK_ACTIVE[1] - 1.0, _EINK_ACTIVE[2] + 1.0, _EINK_ACTIVE[3] + 1.0),
+    bezel=_EINK_PANEL,
+    front_height=1.2,  # the panel and its tape
+    hole_diameter=2.5,
+    holes=((3.5, 3.6), (61.5, 3.6), (3.5, 26.6), (61.5, 26.6)),
+    rear_depth=2.0,
+    depth=p.FEMALE_HEADER_HEIGHT,  # the 40-pin socket
+    backpack=_box(7.0, 3.6 - 2.55, 51.0, 5.1),
+    plug=(_EINK_PH, 2.0, 10.0),  # the PH2.0 plug in its socket, and its wires' first bend
+    cable_exit=((_EINK_PH[0] + _EINK_PH[2]) / 2, (_EINK_PH[1] + _EINK_PH[3]) / 2, 10.0),
+    header="J9",
+    cable="Waveshare's PH2.0 8-pin cable, its Dupont ends on J9 by label: VCC, GND, DIN, CLK, CS, DC, RST, BUSY",
+    mount="clips",
+    rear_parts=_clear_corners(_EINK_BOARD),
+)
+
+PROFILES: dict[str, Display] = {pr.name: pr for pr in (LCD_2004, OLED_242, EINK_213)}
+
+
+def clip_posts(profile: Display) -> list[tuple[float, float]]:
+    """A clipped display's four posts, on the board (x, y), each beside the board's edge at a hole's y."""
+    w, _ = profile.board
+    off = d.CLEARANCE + d.DISPLAY_POST_DIAMETER / 2
+    return [(-off if x < w / 2 else w + off, y) for x, y in profile.holes]
+
+
+def clip_boxes(profile: Display) -> list[Box]:
+    """Each clip's outline on the board, in place: from round its post to past the board's hole."""
+    out = []
+    half = d.CLIP_WIDTH / 2
+    for (hx, hy), (px, _) in zip(profile.holes, clip_posts(profile), strict=True):
+        x0, x1 = (px - half, hx + d.CLIP_REACH) if px < hx else (hx - d.CLIP_REACH, px + half)
+        out.append((x0, hy - half, x1, hy + half))
+    return out
 
 
 def envelope(profile: Display) -> Box:
     """The module's whole outline seen from the front: its board, the plug past its edge, and the nuts
-    behind its holes, which reach past the board's edge when a hole is close to it."""
-    (px0, py0, px1, py1), _, _ = profile.plug
+    behind its holes, which reach past the board's edge when a hole is close to it, or its clips."""
     w, h = profile.board
-    r = p.M25_NUT_CORNER_RADIUS
-    nx0 = min(x for x, _ in profile.holes) - r
-    ny0 = min(y for _, y in profile.holes) - r
-    nx1 = max(x for x, _ in profile.holes) + r
-    ny1 = max(y for _, y in profile.holes) + r
-    return min(0.0, px0, nx0), min(0.0, py0, ny0), max(w, px1, nx1), max(h, py1, ny1)
+    if profile.mount == "clips":
+        extra = clip_boxes(profile)
+    else:
+        r = p.M25_NUT_CORNER_RADIUS
+        extra = [(x - r, y - r, x + r, y + r) for x, y in profile.holes]
+    boxes = [(0.0, 0.0, w, h), profile.plug[0], *extra]
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
