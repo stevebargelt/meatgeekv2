@@ -271,8 +271,8 @@ func TestMetricInterval_IsThirtySeconds(t *testing.T) {
 	// docs/monitoring/observability.md promises the RED metrics every 30 s.
 	// The PeriodicReader ignores an interval of 0 or less and falls back to
 	// the SDK's 60 s, so a wrong constant would halve freshness silently.
-	if metricInterval != 30*time.Second {
-		t.Fatalf("metricInterval = %v, want 30s", metricInterval)
+	if got := metricInterval(); got != 30*time.Second {
+		t.Fatalf("metricInterval() = %v, want 30s", got)
 	}
 }
 

@@ -63,12 +63,15 @@ const (
 	// still emitted so the six-dimension set has a stable shape in Azure
 	// Monitor, matching the other services.
 	unsetDimension = "none"
-
-	// metricInterval is how often the MeterProvider exports. The collector
-	// on the Pi batches and queues on disk, so this only sets how fresh the
-	// RED metrics are in Azure Monitor.
-	metricInterval = 30 * time.Second
 )
+
+// metricInterval is how often the MeterProvider exports. The collector on the
+// Pi batches and queues on disk, so this only sets how fresh the RED metrics
+// are in Azure Monitor. A func, not a const: Gremlins counts a constant
+// expression as never run, so no test could kill a mutant of it.
+func metricInterval() time.Duration {
+	return 30 * time.Second
+}
 
 // Environment variables read by ConfigFromEnv.
 //
@@ -156,7 +159,7 @@ func newMeterProvider(ctx context.Context, cfg Config) (*sdkmetric.MeterProvider
 	opts := []sdkmetric.Option{sdkmetric.WithResource(newResource(cfg))}
 	if exporter != nil {
 		opts = append(opts, sdkmetric.WithReader(
-			sdkmetric.NewPeriodicReader(exporter, sdkmetric.WithInterval(metricInterval))))
+			sdkmetric.NewPeriodicReader(exporter, sdkmetric.WithInterval(metricInterval()))))
 	}
 	return sdkmetric.NewMeterProvider(opts...), nil
 }
