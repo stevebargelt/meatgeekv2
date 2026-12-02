@@ -592,6 +592,22 @@ describe("Active Cook: the Owner's commands (#668)", () => {
       writes: 1,
     },
     {
+      // #668: the acknowledgement now carries the module's legacy cleanup too.
+      name: "Alarm acknowledged: drops #237's targetsAlerted, carrying its smoker alert",
+      cook: {
+        targetTemps: { grill: 225 },
+        alarms: [OPEN],
+        targetsAlerted: { grill: at(2) },
+      } as Partial<StoredCookDocument>,
+      steps: [ackAlarm(OPEN.id, 12)],
+      expected: {
+        alarms: [{ ...OPEN, acknowledgedAt: at(12) }],
+        targetsAlerted: undefined,
+        smokerReadyAlerted: at(2),
+      },
+      writes: 1,
+    },
+    {
       name: 'Alarm acknowledged: no write for an Alarm already acknowledged',
       cook: { alarms: [{ ...OPEN, acknowledgedAt: at(11) }] },
       steps: [ackAlarm(OPEN.id, 12)],

@@ -274,7 +274,8 @@ describe('PUT /cooks/{cookId}/targets', () => {
       await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
       expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F']);
 
-      await h.put({ probe1: 203 });
+      // The watermark (milestonesSeen) is stored only, never returned.
+      expect(bodyOf(await h.put({ probe1: 203 }))).not.toHaveProperty('milestonesSeen');
       await h.readings({ n: 3, food1Temp: 190 });
       expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F']);
 

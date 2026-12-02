@@ -21,9 +21,10 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  *
  * The Alarm gets `acknowledgedAt` at the server's clock (the Active Cook
  * module's Alarm acknowledged, ./active-cook/active-cook.ts), which stops its
- * Notification repeating; it stays open until it clears. An Alarm already acknowledged or cleared changes nothing
- * and answers 200, so a retried notification action is safe; one the cook
- * does not have is 404.
+ * Notification repeating; it stays open until it clears. Like every write of
+ * the module, it also drops #237's smoker reach. An Alarm already acknowledged
+ * or cleared changes nothing and answers 200, so a retried notification action
+ * is safe; one the cook does not have is 404.
  *
  * Order of checks and the conditional write are those of
  * ./acknowledge-milestone.ts.
