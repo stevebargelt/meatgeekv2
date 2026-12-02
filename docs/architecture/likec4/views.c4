@@ -99,13 +99,13 @@ views {
     title 'Observability'
     description '''
       The API exports straight to Application Insights at a 0.5 sampling ratio. The Go
-      services sample every span (`AlwaysSample`); with no `OTEL_EXPORTER_OTLP_ENDPOINT` they
-      export nothing. Azure Monitor's native OTLP ingestion (DCE and DCR, on in dev) is where a
-      collector on each Pi will send them. Three metric alerts, three log search alerts and three activity-log
+      services sample every span (`AlwaysSample`) and export to the telemetry collector on
+      their Pi (127.0.0.1:4318), which onboarding installs (#584) and which sends to Azure
+      Monitor's native OTLP ingestion (DCE and DCR, on in dev). Three metric alerts, three log search alerts and three activity-log
       alerts notify one action group; the budgets email through their own `contact_emails`.
     '''
     include *
-    include meatgeek.cloud.api, meatgeek.edge.pusher, meatgeek.edge.controller
+    include meatgeek.cloud.api, meatgeek.edge.pusher, meatgeek.edge.controller, meatgeek.edge.otelcol
     include meatgeek.cloud.ingest.iothub, meatgeek.cloud.data, meatgeek.cloud.realtime, operator
   }
 

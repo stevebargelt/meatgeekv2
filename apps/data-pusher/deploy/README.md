@@ -25,7 +25,9 @@ Hub device id are all the same value: the device id. The certificate's
 subject CN must be that id too.
 
 `onboard-pi.sh` installs `meatgeek-controller.service`,
-`meatgeek-pusher.service` and `99-meatgeek.rules` from this directory.
+`meatgeek-pusher.service`, `meatgeek-otelcol.service` and `99-meatgeek.rules`
+from this directory, and the collector's config from
+`apps/collector/config.sample.yaml`.
 
 ## Requirements
 
@@ -216,6 +218,7 @@ apps/data-pusher/deploy/delete-device.sh --auth-type login \
 ```
 onboard-pi.sh <user@host> [--device-id <id>] [--resource-group <name>]
               [--web-origin <url>] [--dps <name>] [--hub <name>] [--auth-type key|login]
+              [--collector <path>]
 ```
 
 It runs on the owner's laptop, from a checkout of the repository. The
@@ -226,7 +229,15 @@ output and the exit codes. In order, it:
    directive of the two `go.mod` files), `az` and `az account show`, and the
    azure-iot extension. It resolves the DPS and hub with `device-common.sh`
    (exactly one of each, or the names given) and reads the DPS ID scope
-   (`az iot dps show --query properties.idScope`). Then it checks
+   (`az iot dps show --query properties.idScope`). For telemetry (#584) it
+   reads the tenant (`az account show`), the appId of
+   `<prefix>-device-telemetry` (`<prefix>` is `--resource-group` without
+   `-rg`; a missing app prints `fix: bash apps/infrastructure/bootstrap/bootstrap.sh`)
+   and, with `az resource show`, the ingestion hosts and immutable ids of
+   `<prefix>-otlp-dce`, `<prefix>-otlp-dcr`, `<prefix>-otlp-metrics-dce` and
+   `<prefix>-otlp-metrics-dcr`, from which it builds the same three URLs as
+   Terraform's `otlp_traces_endpoint`, `otlp_logs_endpoint` and
+   `device_metrics_otlp_endpoint` outputs. Then it checks
    `ssh -o BatchMode=yes <host> true`, that `uname -m` is `aarch64`, and that
    `/dev/spidev0.0` exists. A failed check prints `fix: <command>`.
 2. **Device id.** Without `--device-id`, it is `meatgeek-` plus the last 8 hex
@@ -234,13 +245,24 @@ output and the exit codes. In order, it:
    of `Serial` in `/proc/cpuinfo`. Both are read over ssh without sudo.
 3. **Build.** It builds `apps/device-controller` and `apps/data-pusher/cmd`
    with `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath`. Both build
-   without cgo. It copies the binaries, the units, the rule and
+   without cgo. Without `--collector`, it downloads
+   `meatgeek-otelcol_<version>_linux_arm64` and `SHA256SUMS` from the release
+   `collector-v<version>` (`BUILDER_VERSION` in `apps/collector/build.sh`)
+   with `curl` and stops unless the binary's SHA-256 matches. It copies the
+   binaries, the collector's config, the units, the rule and
    `remote-install.sh` to `/tmp/meatgeek-onboard/` on the Pi with `scp`.
 4. **Install.** `ssh -t <host> sudo bash /tmp/meatgeek-onboard/remote-install.sh install --device-id <id>`.
 5. **Enrol.** It fetches `/tmp/meatgeek-onboard/device.crt` with `scp` and runs
    `enrol-device.sh` with it. `REINSTATE=1` and `--auth-type` pass through.
    If the device is revoked, it stops with exit 4.
-6. **Start.** `ssh -t <host> sudo bash /tmp/meatgeek-onboard/remote-install.sh start --device-id <id> --id-scope <scope>`.
+   It fetches `/tmp/meatgeek-onboard/telemetry.crt`, refuses one that is not
+   RSA, and lists the app's certificate credentials named by the device id
+   (`az ad app credential list --cert`). If none has this certificate's SHA-1
+   thumbprint as its `customKeyIdentifier` (hex, or base64 of the bytes), it
+   adds it with `az ad app credential reset --cert @telemetry.crt --append
+   --display-name <id>`; then it deletes the others with that name
+   (`az ad app credential delete --key-id`).
+6. **Start.** `ssh -t <host> sudo bash /tmp/meatgeek-onboard/remote-install.sh start --device-id <id> --id-scope <scope> --tenant-id <uuid> --client-id <appId> --traces-endpoint <url> --logs-endpoint <url> --metrics-endpoint <url>`.
    It parses the claim line between the `MEATGEEK-CLAIM-BEGIN` and
    `MEATGEEK-CLAIM-END` markers and prints the device id with either the
    claim code, its expiry and `<web-origin>/devices/claim?deviceId=<id>`, or
@@ -273,6 +295,16 @@ the owner types the password once per phase. No sudoers change is made.
     existing key. It writes the printed certificate, and nothing else, to
     `/tmp/meatgeek-onboard/device.crt` (`0644`). It refuses output that is not
     a certificate or that holds a private key.
+  - **Collector (#584):** it installs `/usr/local/bin/meatgeek-otelcol`
+    (`0755`), `/etc/meatgeek-otelcol/config.yaml` (`0644`) and
+    `meatgeek-otelcol.service`, each only if it changed. It creates
+    `/var/lib/meatgeek-otelcol/identity` (`0700`, `meatgeek`) and, if
+    `telemetry.pem` is not there yet, runs `runuser -u meatgeek -- openssl req
+    -x509 -newkey rsa:2048` (CN = device id, 10 years) under `umask 077` and
+    writes the key then the certificate to `telemetry.pem` (`0600`). An
+    existing one is kept. It writes the certificate alone to
+    `/tmp/meatgeek-onboard/telemetry.crt` (`0644`), refusing anything that
+    holds a private key. It does not start the collector.
   - It enables and starts the controller, or restarts it when its binary or
     unit changed. It does not start the pusher.
   - **Wi-Fi (#531):** for each NetworkManager connection of type
@@ -291,6 +323,10 @@ the owner types the password once per phase. No sudoers change is made.
     the two units changed; a new script needs no restart, because the timer
     starts it afresh each minute.
 - **`start`:**
+  - It writes `/etc/meatgeek-otelcol/env` (`0640`, `root:meatgeek`): the
+    tenant, the client id, the path of `telemetry.pem`, the three ingestion
+    URLs and the queue directory. No secret. Then it enables and restarts the
+    collector, before the pusher, so the pusher's first spans have a receiver.
   - It writes `/etc/meatgeek-pusher/env` (`0640`, `root:meatgeek`) with the
     ID scope, the device id, the state dir and `DEVICE_URL`. It holds no
     secret: no shared key and no connection string. An older env file is
@@ -299,7 +335,7 @@ the owner types the password once per phase. No sudoers change is made.
   - It polls once a second, at most 120 times, until `identity/assignment.json`
     exists and `meatgeek-pusher claim-code` reports `unclaimed` or `claimed`.
   - It prints the claim line between the markers and `systemctl is-active`
-    for both units.
+    for the controller, the pusher and the collector.
   - On timeout, it prints the last 30 lines of `journalctl -u meatgeek-pusher`
     and exits 5.
   - It always removes `/tmp/meatgeek-onboard`.
@@ -369,7 +405,13 @@ tests check the order of the run. They cover each preflight failure with its
 fix line and no change to the Pi, the device id from each source and an
 invalid one, enrol's exit 4 stopping before `start`, the I2C reboot, the
 claimed and unclaimed output, and that the claim code is never in a file, a
-URL or a command's arguments.
+URL or a command's arguments. `onboard_telemetry_test.go` adds a fake `curl`
+for the collector release and covers telemetry (#584): a fresh Pi and an
+enrolled Pi from before #584 get the certificate added and the collector's
+settings passed to `start`; a certificate the app already holds (hex or
+base64 thumbprint) changes nothing; a replaced one is added before the old one
+is deleted; a non-RSA certificate, a missing app, tenant or endpoint, and a
+download that does not match `SHA256SUMS` stop before anything changes.
 
 `remote_install_test.go` runs `remote-install.sh` against a temporary root
 (`MEATGEEK_ROOT`), with fake `systemctl`, `useradd`, `getent`, `udevadm`,
@@ -377,6 +419,9 @@ URL or a command's arguments.
 `meatgeek-pusher`. Some tests add a fake `nmcli`. It checks these:
 
 - a second `install` changes no file (by mtime) and runs no changing command;
+- the telemetry key is RSA, made by `meatgeek` with `openssl`, kept by a second
+  run, `0600`, and never copied: only its certificate reaches the bundle; the
+  collector's env file holds every variable the installed config reads;
 - every Wi-Fi connection, and no other, is set to retry forever once; a Pi
   without `nmcli`, with NetworkManager stopped or with no Wi-Fi connection is
   left alone; a failed list, read or modify exits 1;
