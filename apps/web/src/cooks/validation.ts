@@ -5,7 +5,9 @@ import { toDisplayUnit, toFahrenheit, unitSymbol, type TemperatureUnit } from '.
 /**
  * Client-side checks that mirror the API's StartCookRequest
  * (libs/api-specs/spec/components/schemas/cook.yaml) and its Cut rules
- * (apps/api/src/functions/cooks/milestone-rule.ts). The server stays
+ * (apps/api/src/functions/cooks/: milestone-rule.ts `invalidCuts`, the length
+ * and weight limits of cook-requests.ts `cuts`, and smoker-rule.ts
+ * `invalidSmokerTarget` for a Milestone's Smoker Target). The server stays
  * authoritative; these only save a round trip.
  */
 
@@ -55,14 +57,13 @@ export function cutErrorKey(cutKey: string, field?: CutField): string {
   return field ? `cuts.${cutKey}.${field}` : `cuts.${cutKey}`;
 }
 
-/** The error key of a Milestone's field, or of the Milestone itself. */
+/** The error key of a Milestone's field. */
 export function milestoneErrorKey(
   cutKey: string,
   milestoneKey: string,
-  field?: MilestoneField
+  field: MilestoneField
 ): string {
-  const base = `cuts.${cutKey}.milestones.${milestoneKey}`;
-  return field ? `${base}.${field}` : base;
+  return `cuts.${cutKey}.milestones.${milestoneKey}.${field}`;
 }
 
 /**
@@ -112,7 +113,7 @@ export function validateStartCook(
   const target = parseNumber(input.smokerTarget);
   if (target === 'invalid' || (target !== undefined && !inRange(toFahrenheit(target, unit), 0))) {
     errors['smokerTarget'] =
-      `Smoker target must be a number from ${toDisplayUnit(0, unit)} to ${toDisplayUnit(SMOKER_TARGET_MAX, unit)}.`;
+      `Smoker target must be a number from ${toDisplayUnit(0, unit)} to ${toDisplayUnit(SMOKER_TARGET_MAX, unit)} ${unitSymbol(unit)}.`;
   }
 
   const ports = new Set<string>();
@@ -202,7 +203,7 @@ function toCutInput(cut: CutDraft, unit: TemperatureUnit): CutInput {
 function toMilestoneInput(m: MilestoneDraft, unit: TemperatureUnit): MilestoneInput {
   const out: MilestoneInput = {
     id: m.key,
-    temperature: toFahrenheit(Number(m.temperature.trim()), unit),
+    temperature: toFahrenheit(Number(m.temperature), unit),
     action: m.action.trim(),
   };
   const smoker = parseNumber(m.smokerTarget);

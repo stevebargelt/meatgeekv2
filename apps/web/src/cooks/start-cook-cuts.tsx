@@ -16,7 +16,8 @@ import {
 /**
  * The start form's Cuts (#623), as on iOS's start sheet: each Cut's name, kind
  * of meat, optional weight and Food Port, and its Milestones (temperature,
- * action, optional Smoker Target). A Food Port another Cut has is not offered.
+ * action, optional Smoker Target). A Food Port another Cut has is not offered,
+ * and Add cut is disabled once every Food Port has a Cut (as iOS's canAddCut).
  * Temperatures are typed in the device's `unit`.
  */
 export function CutsEditor({
@@ -51,6 +52,7 @@ export function CutsEditor({
       <button
         type="button"
         className="secondary"
+        disabled={cuts.length >= FOOD_PORTS.length}
         onClick={() => onChange([...cuts, newCut(crypto.randomUUID(), cuts)])}
       >
         Add cut
@@ -90,7 +92,7 @@ function CutEditor({
   const replace = (key: string, m: MilestoneDraft) =>
     onChange({ ...cut, milestones: cut.milestones.map(x => (x.key === key ? m : x)) });
   return (
-    <fieldset className="card start-cut" aria-label={`Cut ${number}`}>
+    <fieldset className="card">
       <legend>Cut {number}</legend>
       {errors[cutErrorKey(cut.key)] && (
         <p className="field-error">{errors[cutErrorKey(cut.key)]}</p>
@@ -105,7 +107,6 @@ function CutEditor({
             onChange={e => onChange({ ...cut, foodPort: e.target.value })}
             aria-invalid={error('foodPort') ? true : undefined}
           >
-            {cut.foodPort === '' && <option value="">Choose a Food Port</option>}
             {FOOD_PORTS.map(port => (
               <option key={port} value={String(port)} disabled={takenPorts.includes(String(port))}>
                 Food {port}
@@ -176,11 +177,8 @@ function MilestoneEditor({
     </Field>
   );
   return (
-    <fieldset className="start-milestone" aria-label={`Milestone ${number}`}>
+    <fieldset className="start-milestone">
       <legend>Milestone {number}</legend>
-      {errors[milestoneErrorKey(cutKey, milestone.key)] && (
-        <p className="field-error">{errors[milestoneErrorKey(cutKey, milestone.key)]}</p>
-      )}
       <div className="field-grid">
         {input('temperature', `Temperature (${symbol})`, true)}
         {input('action', 'Action', false)}

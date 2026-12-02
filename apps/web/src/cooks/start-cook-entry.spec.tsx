@@ -136,6 +136,19 @@ describe('start a cook from the Cooks page', () => {
     expect(await screen.findByRole('heading', { name: 'Overnight brisket' })).toBeTruthy();
   });
 
+  it("takes temperatures in the chosen device's unit (#623)", async () => {
+    const celsius: Device = { ...OFFSET, configuration: { temperatureUnit: 'celsius' } };
+    fakeApi({ devices: devicesAre(BRISKET_BOX, celsius) });
+    renderPages('/cooks');
+
+    const form = await openForm();
+    const picker = within(form).getByLabelText('Device');
+    await userEvent.selectOptions(picker, celsius.id);
+    expect(within(form).getByLabelText(/^Smoker target \(°C\)/)).toBeTruthy();
+    await userEvent.selectOptions(picker, BRISKET_BOX.id);
+    expect(within(form).getByLabelText(/^Smoker target \(°F\)/)).toBeTruthy();
+  });
+
   it('preselects the one free device', async () => {
     const { requests } = fakeApi({ activeCooks: cooking(makeCook({ deviceId: OFFSET.id })) });
     renderPages('/cooks');

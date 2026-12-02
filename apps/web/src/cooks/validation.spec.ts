@@ -1,5 +1,10 @@
 import type { components } from '@meatgeekv2/api-specs/types';
-import { createApiClient, type StartCookRequest } from '../api/client';
+import {
+  createApiClient,
+  type CutInput,
+  type MilestoneInput,
+  type StartCookRequest,
+} from '../api/client';
 import { installFetch, jsonResponse } from '../test/fakes';
 import { formatElapsed } from './time';
 import {
@@ -21,13 +26,13 @@ describe('validateStartCook', () => {
   it('applies the StartCookRequest rules', () => {
     expect(validateStartCook({ ...EMPTY_START_COOK, name: ' ', smokerTarget: '-1' })).toEqual({
       name: 'Name is required.',
-      smokerTarget: 'Smoker target must be a number from 0 to 1000.',
+      smokerTarget: 'Smoker target must be a number from 0 to 1000 °F.',
     });
     expect(validateStartCook({ ...EMPTY_START_COOK, name: 'a', smokerTarget: 'hot' })).toEqual({
-      smokerTarget: 'Smoker target must be a number from 0 to 1000.',
+      smokerTarget: 'Smoker target must be a number from 0 to 1000 °F.',
     });
     expect(validateStartCook({ ...EMPTY_START_COOK, name: 'a', smokerTarget: '1000.5' })).toEqual({
-      smokerTarget: 'Smoker target must be a number from 0 to 1000.',
+      smokerTarget: 'Smoker target must be a number from 0 to 1000 °F.',
     });
     expect(validateStartCook({ ...EMPTY_START_COOK, name: 'a', smokerTarget: '1000' })).toEqual({});
     expect(validateStartCook({ ...EMPTY_START_COOK, name: 'a', smokerTarget: '0' })).toEqual({});
@@ -69,6 +74,11 @@ describe('Cuts in the start form (#623)', () => {
   it('accepts a valid Cut, and a Cook with no Cuts', () => {
     expect(validateStartCook({ ...EMPTY_START_COOK, name: 'a', cuts: [BRISKET] })).toEqual({});
     expect(validateStartCook({ ...EMPTY_START_COOK, name: 'a', cuts: [] })).toEqual({});
+  });
+
+  it('accepts a weight of exactly 1000 lb (the API keeps it)', () => {
+    const heaviest: CutDraft = { ...BRISKET, weight: '1000' };
+    expect(validateStartCook({ ...EMPTY_START_COOK, name: 'a', cuts: [heaviest] })).toEqual({});
   });
 
   it('applies the CutInput and MilestoneInput rules, by field', () => {
@@ -113,7 +123,7 @@ describe('Cuts in the start form (#623)', () => {
       milestones: [{ key: 'm', temperature: '74', action: 'Pull', smokerTarget: '538' }],
     };
     expect(validateStartCook({ name: 'a', smokerTarget: '538', cuts: [cut] }, 'celsius')).toEqual({
-      smokerTarget: 'Smoker target must be a number from -17.8 to 537.8.',
+      smokerTarget: 'Smoker target must be a number from -17.8 to 537.8 °C.',
       'cuts.cut-a.milestones.m.smokerTarget':
         'Smoker target must be a number above -17.8 and at most 537.8 °C.',
     });
@@ -244,6 +254,54 @@ describe("cutProblemKey: where the API's 400 about a Cut goes", () => {
     expect(cutProblemKey('cuts: A Milestone Smoker Target must be above 0', hot)).toBe(
       'cuts.c2.milestones.m2.smokerTarget'
     );
+  });
+
+  // The first Cut or Milestone sits on the rule's edge (which the API keeps), the
+  // second breaks it, so each rule's bound and trimming pick the second.
+  const edge = (first: Partial<CutInput>, second: Partial<CutInput>): CutInput[] => [
+    { ...cuts[0], ...first },
+    { ...cuts[1], ...second },
+  ];
+  const milestones = (a: Partial<MilestoneInput>, b: Partial<MilestoneInput>) => ({
+    milestones: [
+      { ...cuts[1].milestones[0], ...a },
+      { ...cuts[1].milestones[0], id: 'm2', ...b },
+    ],
+  });
+  it.each([
+    [
+      'cuts: a Cut name must be at most 100 characters',
+      edge({ name: ` ${'a'.repeat(100)} ` }, { name: 'a'.repeat(101) }),
+      'cuts.c2.name',
+    ],
+    ['cuts: Each Cut needs a kind of meat', edge({}, { meatType: ' ' }), 'cuts.c2.meatType'],
+    [
+      'cuts: a kind of meat must be at most 100 characters',
+      edge({ meatType: 'a'.repeat(100) }, { meatType: 'a'.repeat(101) }),
+      'cuts.c2.meatType',
+    ],
+    [
+      'cuts: A Cut weight must be a positive number',
+      edge({ weight: 0.5 }, { weight: 0 }),
+      'cuts.c2.weight',
+    ],
+    [
+      'cuts: a Cut weight must be at most 1000',
+      edge({ weight: 1000 }, { weight: 1001 }),
+      'cuts.c2.weight',
+    ],
+    [
+      'cuts: Each Milestone needs a temperature',
+      edge({}, milestones({ temperature: -10 }, { temperature: NaN })),
+      'cuts.c2.milestones.m2.temperature',
+    ],
+    [
+      'cuts: A Milestone Smoker Target must be above 0 and at most 1000 °F',
+      edge({}, milestones({ smokerTarget: 1000 }, { smokerTarget: 1000.5 })),
+      'cuts.c2.milestones.m2.smokerTarget',
+    ],
+  ])('puts "%s" on the one past the edge', (message, sent, key) => {
+    expect(cutProblemKey(message, sent)).toBe(key);
   });
 
   it('is undefined for another message, or a body with no Cuts', () => {

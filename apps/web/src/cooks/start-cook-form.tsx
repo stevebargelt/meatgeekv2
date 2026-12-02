@@ -78,13 +78,12 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
           ? cutProblemKey(problem.message, body.cuts ?? [])
           : undefined;
       if (cutKey) {
+        // A 400 about a Cut shows next to its field, in place of any earlier outcome.
         setOutcome(null);
         setFieldErrors({ [cutKey]: problem.message });
-      } else if (
-        response.status === 409 &&
-        problem.code === 'COOK_ALREADY_ACTIVE' &&
-        activeCookId
-      ) {
+        return;
+      }
+      if (response.status === 409 && problem.code === 'COOK_ALREADY_ACTIVE' && activeCookId) {
         setOutcome({ kind: 'already-active', problem, activeCookId });
       } else if (response.status === 503 && problem.code === 'DEVICE_TWIN_UPDATE_FAILED') {
         setOutcome({ kind: 'twin-failed', problem, body });
