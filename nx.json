@@ -40,8 +40,11 @@
     "lint": {
       "inputs": [
         "default",
+        "^production",
         "{workspaceRoot}/.eslintrc.json",
-        "{workspaceRoot}/eslint.config.js"
+        "{workspaceRoot}/.eslintrc.type-aware.json",
+        "{workspaceRoot}/eslint.config.js",
+        "{workspaceRoot}/tools/lint-baseline/**/*"
       ],
       "cache": true
     },
