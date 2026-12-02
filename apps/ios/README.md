@@ -439,13 +439,15 @@ The Devices tab (HAR-165) ports the web app's devices page
   ticking clock. Active cooks come from one `GET /cooks?status=active&limit=100`;
   if that fails the list still shows, under "Could not check which devices
   are cooking: …".
-- **Claim** (the + button): device ID, claim code (`XXXX-XXXX-XXXX`, formatted
+- **Claim** (the + button): opens with the caret in Device ID (#560). Device
+  ID, claim code (`XXXX-XXXX-XXXX`, formatted
   as typed by a `UITextField` wrapper so the caret stays put), name and
   location, checked as the web checks them (`DeviceValidation`). A 403, 409 or
   503 gets the web's message; a 400 keeps the API's. The code is cleared once
   the API has answered, accepted or refused. A claim re-reads the list.
 - **Rename and release**: swipe a row, long-press it, or open its detail
-  screen. Rename checks 1–100 characters after trimming, then re-reads the
+  screen. Rename opens with the caret in Name and checks 1–100 characters
+  after trimming, then re-reads the
   list. Release asks first; a 204 takes the row off without a re-read. A 404
   on either says "Device <id> was not found. The list has been refreshed." and
   re-reads the list.
