@@ -151,10 +151,13 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
 - Secrets never enter the repository. Local API settings go in the untracked `apps/api/local.settings.json` or in
   environment variables.
 - Check required to merge (branch protection on `main`): `check` alone, the last job in `ci.yml`. It needs every other
-  CI/CD Pipeline job and fails when any of them failed or was cancelled; a skipped job counts as passing. A new job in
-  `ci.yml` goes in `check`'s `needs` (`libs/api-interfaces/src/lib/ci-check-job.spec.ts` fails until it does), and
-  `check` is never renamed. Outside CI/CD Pipeline nothing gates the merge: `ios.yml` runs on the iOS paths only,
-  and `mutation.yml` (a comment of surviving mutants) on `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
+  CI/CD Pipeline job and fails when any of them failed or was cancelled; a skipped job counts as passing
+  (`shell-portability` runs on a pull request only when it changes a shell script; see
+  [shell checks](docs/development/ci-cd.md#shell-and-workflow-checks)). A new job in `ci.yml` goes in `check`'s
+  `needs` (`libs/api-interfaces/src/lib/ci-check-job.spec.ts` fails until it does), and `check` is never renamed.
+  Outside CI/CD Pipeline nothing gates the merge: `ios.yml` runs on the iOS paths only (one run per pull request or
+  per push to `main`: a newer push cancels the older run), and `mutation.yml` (a comment of surviving mutants) on
+  `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
   staged `tools/mutation/workflow/mutation.yml`). `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 

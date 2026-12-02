@@ -644,6 +644,10 @@ jobs:
       - name: shellcheck every tracked *.sh
         run: bash tools/shell-checks/shellcheck.sh
 
+      - name: Which pull requests run shell-portability
+        # tools/shell-checks/needs-portability.sh, which shell-changes runs.
+        run: bash tools/shell-checks/needs-portability.test.sh
+
       - name: Web production deploy decision
         # tools/vercel/should-deploy.sh: web-deploy-prod.yml deploys only when
         # the web build's inputs changed since production's commit (#568).
@@ -669,9 +673,50 @@ jobs:
       - name: actionlint and zizmor on .github/workflows
         run: bash tools/shell-checks/workflows.sh
 
+  # Whether shell-portability has anything to find (#643). On a pull request it
+  # runs only when the pull request changes what portability.sh parses, runs or
+  # its suites read: tools/shell-checks/needs-portability.sh decides, and lists
+  # the paths. On a push to main it always runs. A Linux job, so a pull request
+  # with no shell change never waits for a macOS runner.
+  shell-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Decide whether shell-portability runs
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT" != pull_request ]; then
+            run=true
+          else
+            files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"
+            run="$(printf '%s\n' "$files" | bash tools/shell-checks/needs-portability.sh)"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "shell-portability runs: $run"
+
   shell-portability:
     # macOS's /bin/bash is 3.2, which operators run the scripts with. The
-    # scripts' own Linux jobs only ever see bash 5.
+    # scripts' own Linux jobs only ever see bash 5. Skipped on a pull request
+    # that changes no shell script; see shell-changes.
+    needs: shell-changes
+    if: needs.shell-changes.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
