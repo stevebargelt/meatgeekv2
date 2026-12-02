@@ -282,6 +282,8 @@ resource "azapi_resource" "function_app" {
         ]
 
         # Explicit origins, no wildcard; an empty list allows no cross-origin access.
+        # App Service CORS has no header list: a preflight gets back the headers it
+        # asked for, so the web app's Authorization, traceparent and tracestate pass.
         cors = {
           allowedOrigins     = var.cors_allowed_origins
           supportCredentials = false
