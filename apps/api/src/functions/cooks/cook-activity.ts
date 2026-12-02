@@ -1,4 +1,4 @@
-import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type { AlarmKind, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client';
 import { ApnsConfigError } from '../../shared/apns/apns-config';
@@ -7,6 +7,8 @@ import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { TemperatureUnit } from './target-alerts';
 import { cutNamesOf, milestoneStateOf, nextPendingTargets, probesReachedOf } from './cook-milestones';
 import { smokerStateOf } from './cook-smoker';
+import { alarmStateOf } from './cook-alarms';
+import { openAlarm } from './alarm-rule';
 
 /**
  * #250 — the server keeps each running cook's lock-screen activity current
@@ -27,7 +29,8 @@ import { smokerStateOf } from './cook-smoker';
  * last accepted one is {@link ACTIVITY_UPDATE_INTERVAL_MS} old or more, never
  * one per reading. A target reached since the last update goes at once, at
  * high priority (10), with no alert of its own: the normal notification
- * (./target-alerts.ts) is the alert.
+ * (./target-alerts.ts) is the alert. So does an Alarm raised or cleared since
+ * the last update (#296); an acknowledgement alone waits for the next one.
  *
  * STALE. Each update sets `stale-date` {@link ACTIVITY_STALE_AFTER_MS} ahead,
  * so the activity shows "as of" by itself when updates stop.
@@ -74,6 +77,16 @@ export interface CookActivityContentState {
   endedAt?: string;
   /** #252: ended and replaced by a fresh activity; "Open MeatGeek to resume". */
   replaced?: boolean;
+  /** #296: the cook's open Alarm, the spec's `CookActivityAlarm`. */
+  alarm?: CookActivityAlarm;
+}
+
+/** The spec's `CookActivityAlarm`: an open Alarm without its id. */
+export interface CookActivityAlarm {
+  kind: AlarmKind;
+  raisedAt: string;
+  temperature: number;
+  acknowledgedAt?: string;
 }
 
 const PROBES = ['probe1', 'probe2', 'probe3', 'probe4'] as const;
@@ -87,7 +100,7 @@ const TEMPS = ['smokerTemp', 'food1Temp', 'food2Temp', 'food3Temp', 'food4Temp']
  * reach only next to a target), `targetsReached.probeN` the `reachedAt` of its reached,
  * unacknowledged Milestone. `cutNames.probeN` is the name of the Cut on Food
  * Port N (#380). `smokerRange` is the cook's Smoker Range, sent only with a
- * Smoker Target (#371).
+ * Smoker Target (#371). `alarm` is the cook's open Alarm (#296).
  */
 export function activityContentState(
   cook: StoredCookDocument,
@@ -133,6 +146,15 @@ export function activityContentState(
   const names = cutNamesOf(cuts);
   if (Object.keys(names).length > 0) {
     state.cutNames = names;
+  }
+  const open = openAlarm(alarmStateOf(cook));
+  if (open !== undefined) {
+    state.alarm = {
+      kind: open.kind,
+      raisedAt: open.raisedAt,
+      temperature: open.temperature,
+      ...(open.acknowledgedAt === undefined ? {} : { acknowledgedAt: open.acknowledgedAt }),
+    };
   }
   state.updatedAt = now.toISOString();
   return state;
@@ -186,9 +208,19 @@ export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
   });
 }
 
+/**
+ * #296: an Alarm raised or cleared since the last accepted update: the open
+ * Alarm's `raisedAt` differs from the one that update carried (none on
+ * either side included). An acknowledgement alone is not one.
+ */
+export function alarmChangedSinceLastUpdate(cook: StoredCookDocument): boolean {
+  const sent = (cook.activityState as CookActivityContentState | undefined)?.alarm?.raisedAt;
+  return openAlarm(alarmStateOf(cook))?.raisedAt !== sent;
+}
+
 /** What to send now: nothing, a low-priority update, or a high-priority one. */
 export function updatePriority(cook: StoredCookDocument, now: Date): 5 | 10 | undefined {
-  if (reachedSinceLastUpdate(cook)) {
+  if (reachedSinceLastUpdate(cook) || alarmChangedSinceLastUpdate(cook)) {
     return 10;
   }
   if (

@@ -4398,6 +4398,8 @@ components:
           $ref: '#/components/schemas/CookActivityTargetsReached'
         cutNames:
           $ref: '#/components/schemas/CookActivityCutNames'
+        alarm:
+          $ref: '#/components/schemas/CookActivityAlarm'
         updatedAt:
           type: string
           description: |
@@ -4467,3 +4469,35 @@ components:
         probe4:
           type: string
           description: The name of the Cut on Food Port 4.
+    CookActivityAlarm:
+      type: object
+      description: |
+        The cook's open Alarm (#296), shown at the top of the activity until it
+        clears, acknowledged or not. Absent with no open Alarm, and on the end
+        (stopping a cook clears its Alarm). The server sends an update at high
+        priority as soon as an Alarm is raised or cleared. A cook running when
+        this shipped carries none in its last stored content until its next
+        update. An iOS build from before #296's lock-screen change cannot read a
+        content state that has this field: `CookActivityContentState` allows no
+        other properties, so its generated decoder throws, and the phone drops
+        every push for a cook with an open Alarm until the app is updated.
+      required:
+        - kind
+        - raisedAt
+        - temperature
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/AlarmKind'
+        raisedAt:
+          type: string
+          description: The Alarm's `raisedAt`, ISO-8601 UTC (device clock).
+        temperature:
+          type: number
+          format: double
+          description: Degrees F, the Smoker Probe on the Reading that raised it.
+        acknowledgedAt:
+          type: string
+          description: |
+            When the Owner acknowledged it, ISO-8601 UTC. Absent while it is not
+            acknowledged.

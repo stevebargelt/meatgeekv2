@@ -319,3 +319,135 @@ describe('#371: the Smoker Range on the lock screen', () => {
     expect(last(broadcasts(h.lockScreen.sent))?.state['smokerRange']).toBe(25);
   });
 });
+
+describe('#296: the open Alarm on the lock screen', () => {
+  const now = new Date(at(40));
+  const cook = (fields: Partial<StoredCookDocument>): StoredCookDocument => ({
+    id: COOK,
+    userId: OWNER,
+    deviceId: 'smoker-a',
+    name: 'Brisket',
+    status: 'active',
+    startTime: at(0),
+    targetTemps: { grill: 225 },
+    ...fields,
+  });
+  const raised = {
+    id: `smokerOutOfRange:${at(27)}`,
+    kind: 'smokerOutOfRange' as const,
+    raisedAt: at(27),
+    temperature: 300,
+  };
+
+  it('carries the open Alarm, without its id', () => {
+    const state = activityContentState(cook({ alarms: [raised] }), undefined, 'fahrenheit', now);
+    expect(state.alarm).toEqual({ kind: 'smokerOutOfRange', raisedAt: at(27), temperature: 300 });
+  });
+
+  it('carries when an open Alarm was acknowledged', () => {
+    const state = activityContentState(
+      cook({ alarms: [{ ...raised, acknowledgedAt: at(30) }] }),
+      undefined,
+      'fahrenheit',
+      now
+    );
+    expect(state.alarm).toEqual({
+      kind: 'smokerOutOfRange',
+      raisedAt: at(27),
+      temperature: 300,
+      acknowledgedAt: at(30),
+    });
+  });
+
+  it('carries no Alarm once it has cleared, nor with none', () => {
+    const cleared = activityContentState(
+      cook({ alarms: [{ ...raised, clearedAt: at(29) }] }),
+      undefined,
+      'fahrenheit',
+      now
+    );
+    expect(cleared).not.toHaveProperty('alarm');
+    expect(activityContentState(cook({}), undefined, 'fahrenheit', now)).not.toHaveProperty(
+      'alarm'
+    );
+  });
+
+  it('carries the open one of a history', () => {
+    const second = {
+      ...raised,
+      id: `smokerOutOfRange:${at(35)}`,
+      raisedAt: at(35),
+      temperature: 160,
+    };
+    const state = activityContentState(
+      cook({ alarms: [{ ...raised, clearedAt: at(29) }, second] }),
+      undefined,
+      'fahrenheit',
+      now
+    );
+    expect(state.alarm).toEqual({ kind: 'smokerOutOfRange', raisedAt: at(35), temperature: 160 });
+  });
+
+  it('sends a raised Alarm at once at high priority, and its clearing at once too', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+
+    // Smoker Ready at reading 2, then out of Range from reading 3: the Alarm
+    // is raised at reading 27, 2 minutes later.
+    await h.send({ n: 1, smokerTemp: 225 });
+    await h.send({ n: 2, smokerTemp: 225 });
+    for (let n = 3; n <= 28; n++) {
+      await h.send({ n, smokerTemp: 300 });
+    }
+    // Back inside on two readings: cleared at reading 30.
+    await h.send({ n: 29, smokerTemp: 225 });
+    await h.send({ n: 30, smokerTemp: 225 });
+    await h.send({ n: 31, smokerTemp: 225 });
+
+    const updates = broadcasts(h.lockScreen.sent);
+    expect(
+      updates.map(u => [
+        u.timestamp,
+        u.priority,
+        (u.state['alarm'] as { raisedAt?: string } | undefined)?.raisedAt,
+      ])
+    ).toEqual([
+      [secondsAt(1), '5', undefined],
+      [secondsAt(13), '5', undefined],
+      [secondsAt(25), '5', undefined],
+      [secondsAt(27), '10', at(27)],
+      [secondsAt(30), '10', undefined],
+    ]);
+    expect(updates[3].state['alarm']).toEqual({
+      kind: 'smokerOutOfRange',
+      raisedAt: at(27),
+      temperature: 300,
+    });
+    expect(updates.every(u => !u.hasAlert)).toBe(true);
+  });
+
+  it('an acknowledgement alone waits for the next minute update', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    await h.send({ n: 1, smokerTemp: 225 });
+    await h.send({ n: 2, smokerTemp: 225 });
+    for (let n = 3; n <= 27; n++) {
+      await h.send({ n, smokerTemp: 300 });
+    }
+    const stored = await h.cook();
+    await h.repository.updateActiveCook(OWNER, COOK, current => ({
+      alarms: (current.alarms ?? []).map(a => ({ ...a, acknowledgedAt: at(28) })),
+    }));
+    expect(stored.alarms).toHaveLength(1);
+
+    await h.send({ n: 28, smokerTemp: 300 });
+    await h.send({ n: 39, smokerTemp: 300 });
+
+    const updates = broadcasts(h.lockScreen.sent);
+    expect(updates.slice(3).map(u => [u.timestamp, u.priority])).toEqual([
+      [secondsAt(27), '10'],
+      [secondsAt(39), '5'],
+    ]);
+    expect(updates[4].state['alarm']).toMatchObject({ acknowledgedAt: at(28) });
+  });
+});
