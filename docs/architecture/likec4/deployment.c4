@@ -45,6 +45,7 @@ deployment {
       }
       appinsights = instanceOf meatgeek.cloud.observability.appinsights
       webRum = instanceOf meatgeek.cloud.observability.webRum
+      deviceMetrics = instanceOf meatgeek.cloud.observability.deviceMetrics
       logs = instanceOf meatgeek.cloud.observability.logs
       workbook = instanceOf meatgeek.cloud.observability.workbook
       actionGroup = instanceOf meatgeek.cloud.observability.actionGroup

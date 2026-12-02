@@ -221,6 +221,7 @@ Activation of the dev loop is operator-gated: see
 | `modules/monitoring/` | Alerts, budgets, Log Analytics wiring                                                                                                                                                  |
 | `modules/dps/`        | IoT Hub Device Provisioning Service (azapi `Microsoft.Devices/provisioningServices`, HAR-131), linked to the IoT Hub by managed identity; behind `dps_enabled`                          |
 | `modules/apns-key-vault/` | Key Vault for the APNs signing key (azapi `Microsoft.KeyVault/vaults`, #241): RBAC only, soft delete 7 days, no purge protection, created empty; the Function App's `Key Vault Crypto User` grant; behind `apns_key_vault_enabled` |
+| `modules/device-metrics/` | OTLP metric ingestion for Devices (#582): Azure Monitor workspace, metrics DCE, azapi DCR (`directDataSources.otelMetrics`, stream `Custom-Metrics-Otel`); Monitoring Metrics Publisher on the DCR for the Function App and the device-telemetry app; behind `device_metrics_enabled` |
 
 The Cosmos module **creates** the account (`azurerm_cosmosdb_account`) — it does
 **not** read a shared V1 account via a data source. There is no adoption of a pre-existing shared Cosmos account

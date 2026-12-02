@@ -1,0 +1,124 @@
+# Plan-level test for Device metric ingestion (#582, #433 ticket 5c).
+#
+# Runs the ROOT module with MOCKED providers: no live Azure, no credentials, no
+# apply (static check 15). It pins:
+#
+#   - device_metrics_enabled defaults to false (prod): no module, null outputs;
+#   - dev.tfvars turns it on, prod.tfvars does not;
+#   - on: the root outputs carry the module's endpoints, and the module gets the
+#     Function App's identity and the device-telemetry object id.
+#
+# What the module builds (the DCR, its stream and destination, the grants) is
+# pinned by modules/device-metrics/tests/device_metrics.tftest.hcl.
+#
+# Run:  terraform -chdir=apps/infrastructure test
+# (init with `terraform init -backend=false` first).
+
+mock_provider "azurerm" {}
+mock_provider "time" {}
+mock_provider "azapi" {}
+
+override_module {
+  target = module.iot_hub
+  outputs = {
+    iot_hub_id                                = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Devices/IotHubs/meatgeek-v2-dev-iothub"
+    iot_hub_name                              = "meatgeek-v2-dev-iothub"
+    hostname                                  = "meatgeek-v2-dev-iothub.azure-devices.net"
+    identity_principal_id                     = "33333333-3333-3333-3333-333333333333"
+    eventhub_namespace_id                     = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.EventHub/namespaces/meatgeek-v2-dev-ehns"
+    eventhub_namespace_fqdn                   = "meatgeek-v2-dev-ehns.servicebus.windows.net"
+    temperature_broadcast_consumer_group_name = "api-broadcast"
+    targets_consumer_group_name               = "api-targets"
+  }
+}
+
+# Resource attributes computed by Azure are unknown at plan, and CI's Terraform
+# ~1.9 has no `override_during = plan`, so the module's outputs are fixed here.
+# How the module builds the endpoint is asserted in the module's own test.
+override_module {
+  target = module.device_metrics
+  outputs = {
+    otlp_metrics_endpoint            = "https://meatgeek-v2-dev-otlp-metrics-dce-abcd.westus2-1.metrics.ingest.monitor.azure.com/datacollectionRules/dcr-00000000000000000000000000000000/streams/Custom-Metrics-Otel/otlp/v1/metrics"
+    monitor_workspace_query_endpoint = "https://meatgeek-v2-dev-amw-abcd.westus2.prometheus.monitor.azure.com"
+    data_collection_rule_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Insights/dataCollectionRules/meatgeek-v2-dev-otlp-metrics-dcr"
+  }
+}
+
+# Placeholder ids only. The functions_auth_* values are here because
+# modules/functions refuses, by precondition, to plan a Function App without
+# Easy Auth; they are not what this test is about.
+variables {
+  environment                      = "dev"
+  functions_auth_client_id         = "11111111-1111-1111-1111-111111111111"
+  functions_auth_tenant_id         = "00000000-0000-0000-0000-000000000000"
+  functions_auth_allowed_audiences = ["api://11111111-1111-1111-1111-111111111111"]
+}
+
+run "off_by_default" {
+  command = plan
+
+  assert {
+    condition     = var.device_metrics_enabled == false
+    error_message = "device_metrics_enabled must default to false, so prod creates no metrics ingestion"
+  }
+
+  assert {
+    condition     = length(module.device_metrics) == 0
+    error_message = "no device-metrics module may be created while device_metrics_enabled is false"
+  }
+
+  assert {
+    condition     = output.device_metrics_otlp_endpoint == null && output.device_metrics_query_endpoint == null
+    error_message = "the device metrics outputs must be null when the module is off"
+  }
+}
+
+run "dev_tfvars_turns_it_on" {
+  command = plan
+
+  assert {
+    condition     = can(regex("(?m)^device_metrics_enabled[[:space:]]*=[[:space:]]*true[[:space:]]*(#.*)?$", file("${path.module}/environments/dev.tfvars")))
+    error_message = "environments/dev.tfvars must set device_metrics_enabled = true"
+  }
+
+  assert {
+    condition     = !can(regex("(?m)^device_metrics_enabled", file("${path.module}/environments/prod.tfvars")))
+    error_message = "environments/prod.tfvars must leave device_metrics_enabled at its default (false)"
+  }
+}
+
+run "on_wires_the_module" {
+  command = plan
+
+  variables {
+    device_metrics_enabled               = true
+    device_telemetry_principal_object_id = "44444444-4444-4444-4444-444444444444"
+  }
+
+  assert {
+    condition     = length(module.device_metrics) == 1
+    error_message = "device_metrics_enabled = true must create the device-metrics module once"
+  }
+
+  assert {
+    condition     = output.device_metrics_otlp_endpoint == "https://meatgeek-v2-dev-otlp-metrics-dce-abcd.westus2-1.metrics.ingest.monitor.azure.com/datacollectionRules/dcr-00000000000000000000000000000000/streams/Custom-Metrics-Otel/otlp/v1/metrics"
+    error_message = "device_metrics_otlp_endpoint must be <DCE metrics host>/datacollectionRules/<DCR immutable id>/streams/Custom-Metrics-Otel/otlp/v1/metrics"
+  }
+
+  assert {
+    condition     = output.device_metrics_query_endpoint == "https://meatgeek-v2-dev-amw-abcd.westus2.prometheus.monitor.azure.com"
+    error_message = "device_metrics_query_endpoint must be the module's workspace query endpoint"
+  }
+
+  # Which principals the module grants is visible only inside the module, so
+  # the wiring is read from the source; the module test asserts the grants.
+  assert {
+    condition     = can(regex("module \"device_metrics\" \\{[^}]*function_app_principal_id[[:space:]]*=[[:space:]]*module\\.azure_functions\\.identity_principal_id", file("${path.module}/main.tf")))
+    error_message = "main.tf must pass module.azure_functions.identity_principal_id as the device-metrics module's function_app_principal_id"
+  }
+
+  assert {
+    condition     = can(regex("module \"device_metrics\" \\{[^}]*device_telemetry_principal_object_id[[:space:]]*=[[:space:]]*var\\.device_telemetry_principal_object_id", file("${path.module}/main.tf")))
+    error_message = "main.tf must pass var.device_telemetry_principal_object_id to the device-metrics module"
+  }
+}

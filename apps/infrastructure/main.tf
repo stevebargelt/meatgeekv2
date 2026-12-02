@@ -28,7 +28,7 @@ provider "azurerm" {
   # The CI apply identity has no subscription scope, so the provider must not
   # register resource providers. Bootstrap registers them (Microsoft.Devices,
   # DocumentDB, Web, SignalRService, Storage, Insights, OperationalInsights,
-  # EventHub, App, Consumption, KeyVault). Never fix a missing provider by widening
+  # EventHub, App, Consumption, KeyVault, Monitor). Never fix a missing provider by widening
   # the apply identity. See docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md.
   resource_provider_registrations = "none"
 
@@ -510,6 +510,27 @@ module "native_otlp" {
   collector_storage_name       = var.otlp_collector_storage_name
 
   tags = local.common_tags
+}
+
+# Device metric ingestion (#433 decision 4, #582): an Azure Monitor workspace and
+# the OTLP metrics DCE and DCR, writable by the device-telemetry app and the
+# Function App's identity. On in dev (var.device_metrics_enabled).
+module "device_metrics" {
+  count  = var.device_metrics_enabled ? 1 : 0
+  source = "./modules/device-metrics"
+
+  resource_prefix     = local.resource_prefix
+  resource_group_name = azurerm_resource_group.main.name
+  resource_group_id   = azurerm_resource_group.main.id
+  location            = azurerm_resource_group.main.location
+
+  application_insights_id              = azurerm_application_insights.main.id
+  function_app_principal_id            = module.azure_functions.identity_principal_id
+  device_telemetry_principal_object_id = var.device_telemetry_principal_object_id
+
+  tags = merge(local.common_tags, {
+    Service = "Monitoring"
+  })
 }
 
 module "monitoring" {
