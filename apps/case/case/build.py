@@ -36,8 +36,8 @@ PARTS: dict[str, Callable[[], cq.Workplane]] = {
 # flange's flat face) faces down. The lid turns over onto its flat top. A plate's front faces out of
 # the sloped face, (90 + tilt) degrees from straight down: turned that far about x, it faces down.
 TURN_ABOUT_Y: dict[str, float] = {"button-cap": 90.0, "lid": 180.0}
-TURN_ABOUT_X: dict[str, float] = {f"{kind}-{name}": 90.0 + d.DISPLAY_TILT_DEGREES
-                                  for name in PROFILES for kind in ("plate", "clip")}
+TURN_ABOUT_X: dict[str, float] = {name: 90.0 + d.DISPLAY_TILT_DEGREES
+                                  for name in PARTS if name.startswith(("plate-", "clip-"))}
 
 
 def on_the_bed(part: cq.Workplane, turn_about_y: float = 0.0, turn_about_x: float = 0.0) -> cq.Workplane:

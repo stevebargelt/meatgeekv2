@@ -183,7 +183,8 @@ For five **Devices**; the counts per **Device** are in brackets.
 - M3 × 6 mm socket head screws, ISO 4762 (4, for the display plate).
 - M2.5 × 20 mm countersunk screws, ISO 10642, and M2.5 nuts (4 each, for the display): each passes
   the plate's 3 mm, its 10.4 mm post and the display's 1.6 mm board, and leaves 5 mm for the nut.
-- A straight 10 cm 4-wire female-to-female Dupont cable (1, for the LCD or the OLED on J8).
+- A straight 10 cm 4-wire female-to-female Dupont cable (1, for the LCD or the OLED on J8). For the
+  OLED, its ends must be single-pin housings, so its SDA and SCL can cross over.
 - For a clipped display (the OLED or the e-ink): M2.5 × 6 mm pan head screws, ISO 7045 (4, one per
   clip). Each passes the 2 mm clip and cuts its own thread 4 mm into its post's 2.2 mm pilot hole.
 - 10 mm stick-on silicone feet, about 2.5 mm thick (4).

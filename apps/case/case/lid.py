@@ -68,7 +68,7 @@ class Layout:
     face: Face
     inner_x0: float  # the lid's side walls' inner faces
     inner_x1: float
-    plate_u: float  # the plate's centre across the face: the widest display's board centre
+    plate_u: float  # the plate's centre across the face: the widest display's viewing-area centre
     plate_size: tuple[float, float]  # u, v
     plate_v0: float  # the plate's lower edge, up the face
     opening: tuple[float, float]  # u, v: the opening through the skin, centred on the plate

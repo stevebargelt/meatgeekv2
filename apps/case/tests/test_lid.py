@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -21,9 +22,17 @@ from case import parts as p  # noqa: E402
 from case.backwall import jack_hole_radius  # noqa: E402
 from case.base import base, lid_screws  # noqa: E402
 from case.board import read_board  # noqa: E402
-from case.build import PARTS, TURN_ABOUT_Y, on_the_bed  # noqa: E402
+from case.build import PARTS, TURN_ABOUT_X, TURN_ABOUT_Y, on_the_bed  # noqa: E402
 from case.buttonwall import seat  # noqa: E402
-from case.displays import EINK_213, LCD_2004, OLED_242, OLED_242_DRAWN, PROFILES, clip_posts  # noqa: E402
+from case.displays import (  # noqa: E402
+    EINK_213,
+    LCD_2004,
+    OLED_242,
+    OLED_242_DRAWN,
+    PROFILES,
+    clip_boxes,
+    clip_posts,
+)
 from case.lid import (  # noqa: E402
     TIP,
     board_back_n,
@@ -271,6 +280,24 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(OLED_242.mount, "clips")
         self.assertEqual(EINK_213.mount, "clips")
         self.assertIn("lid", PARTS)
+        self.assertLessEqual(set(TURN_ABOUT_X) | set(TURN_ABOUT_Y), set(PARTS), "a turn for a part not built")
+
+    def test_a_clipped_displays_four_clips_are_alike_so_the_one_printed_fits_every_post(self):
+        def shapes(pr):
+            # Each clip's length and width, and its post's distance in from the clip's outer end.
+            out = set()
+            for (x0, y0, x1, y1), (px, py) in zip(clip_boxes(pr), clip_posts(pr), strict=True):
+                out.add((round(x1 - x0, 6), round(y1 - y0, 6), round(min(px - x0, x1 - px), 6),
+                         round(py - (y0 + y1) / 2, 6)))
+            return out
+
+        for pr in PROFILES.values():
+            if pr.mount == "clips":
+                self.assertEqual(len(shapes(pr)), 1, f"{pr.name}'s clips differ: {shapes(pr)}")
+        # The check fails when one hole sits further in from its edge than the others.
+        (x, y), *rest = OLED_242.holes
+        uneven = replace(OLED_242, holes=((x + 1.0 if x < OLED_242.board[0] / 2 else x - 1.0, y), *rest))
+        self.assertGreater(len(shapes(uneven)), 1)
 
 
 class PlateTest(LidCase):
