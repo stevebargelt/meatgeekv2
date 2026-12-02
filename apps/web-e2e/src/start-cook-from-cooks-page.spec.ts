@@ -18,7 +18,7 @@ const DEVICE: Device = {
   configuration: { temperatureUnit: 'fahrenheit', pollingInterval: 30 },
 };
 
-test('start a cook from the Cooks page on the one free device, then the button says every device is busy', async ({
+test('start a cook with one Cut and one Milestone from the Cooks page on the one free device, then the button says every device is busy', async ({
   page,
   baseURL,
 }) => {
@@ -58,14 +58,51 @@ test('start a cook from the Cooks page on the one free device, then the button s
   ]);
   await form.getByLabel('Name', { exact: true }).fill('Pork shoulder');
   await form.getByLabel('Smoker target (°F)').fill('250');
+  // One Cut with one Milestone (#623).
+  await form.getByRole('button', { name: 'Add cut' }).click();
+  const cut = form.getByRole('group', { name: 'Cut 1' });
+  await cut.getByLabel('Name', { exact: true }).fill('Shoulder');
+  await cut.getByLabel('Kind of meat').fill('pork');
+  await cut.getByLabel('Weight (lb)').fill('8');
+  await cut.getByLabel('Food Port').selectOption('3');
+  await cut.getByRole('button', { name: 'Add milestone' }).click();
+  const milestone = cut.getByRole('group', { name: 'Milestone 1' });
+  await milestone.getByLabel('Temperature (°F)').fill('165');
+  await milestone.getByLabel('Action').fill('Wrap');
+  await milestone.getByLabel('Smoker target (°F)').fill('275');
   await form.getByRole('button', { name: 'Start', exact: true }).click();
 
   await expect(page).toHaveURL(/\/cooks\/[^/]+$/);
   const cookId = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() as string);
   expect(cookId).toMatch(UUID);
   await expect(page.getByRole('heading', { name: 'Pork shoulder' })).toBeVisible();
+  await expect(page.getByRole('listitem', { name: 'Food 3: Shoulder' })).toContainText(
+    '165 °F · Wrap · smoker to 275 °F'
+  );
   expect(api.calls('POST', '/cooks').map(r => r.body)).toEqual([
-    { id: cookId, deviceId: DEVICE.id, name: 'Pork shoulder', smokerTarget: 250 },
+    {
+      id: cookId,
+      deviceId: DEVICE.id,
+      name: 'Pork shoulder',
+      smokerTarget: 250,
+      cuts: [
+        {
+          id: expect.stringMatching(UUID),
+          name: 'Shoulder',
+          meatType: 'pork',
+          weight: 8,
+          foodPort: 3,
+          milestones: [
+            {
+              id: expect.stringMatching(UUID),
+              temperature: 165,
+              action: 'Wrap',
+              smokerTarget: 275,
+            },
+          ],
+        },
+      ],
+    },
   ]);
 
   // Back on the Cooks page: the only device is cooking, so the button is disabled and says why.

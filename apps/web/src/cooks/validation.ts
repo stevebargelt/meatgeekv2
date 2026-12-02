@@ -1,24 +1,94 @@
-import type { StartCookRequest } from '../api/client';
+import type { CutInput, FoodPort, MilestoneInput, StartCookRequest } from '../api/client';
 import { validateLabel } from '../devices/validation';
+import { toDisplayUnit, toFahrenheit, unitSymbol, type TemperatureUnit } from '../live/format';
 
 /**
  * Client-side checks that mirror the API's StartCookRequest
- * (libs/api-specs/spec/components/schemas/cook.yaml). The server stays
+ * (libs/api-specs/spec/components/schemas/cook.yaml) and its Cut rules
+ * (apps/api/src/functions/cooks/: milestone-rule.ts `invalidCuts`, the length
+ * and weight limits of cook-requests.ts `cuts`, and smoker-rule.ts
+ * `invalidSmokerTarget` for a Milestone's Smoker Target). The server stays
  * authoritative; these only save a round trip.
  */
+
+/** The Food Ports a Cut can be on (the spec's FoodPort). */
+export const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
+
+/** The upper bound of the Smoker Target and of a Cut's weight, °F and lb (the API's). */
+const SMOKER_TARGET_MAX = 1000;
+const WEIGHT_MAX = 1000;
+
+/** A Milestone as typed. `key` is also the id sent: unique and stable while editing. */
+export interface MilestoneDraft {
+  key: string;
+  temperature: string;
+  action: string;
+  smokerTarget: string;
+}
+
+/** A Cut as typed. `foodPort` is '' until one is chosen. */
+export interface CutDraft {
+  key: string;
+  name: string;
+  meatType: string;
+  weight: string;
+  foodPort: string;
+  milestones: MilestoneDraft[];
+}
 
 /** What the start form holds: every field as typed. */
 export interface StartCookInput {
   name: string;
   smokerTarget: string;
+  cuts: CutDraft[];
 }
 
 export const EMPTY_START_COOK: StartCookInput = {
   name: '',
   smokerTarget: '',
+  cuts: [],
 };
 
-export type StartCookErrors = Partial<Record<keyof StartCookInput, string>>;
+export type CutField = 'name' | 'meatType' | 'weight' | 'foodPort';
+export type MilestoneField = 'temperature' | 'action' | 'smokerTarget';
+
+/** The error key of a Cut's field, or of the Cut itself. */
+export function cutErrorKey(cutKey: string, field?: CutField): string {
+  return field ? `cuts.${cutKey}.${field}` : `cuts.${cutKey}`;
+}
+
+/** The error key of a Milestone's field. */
+export function milestoneErrorKey(
+  cutKey: string,
+  milestoneKey: string,
+  field: MilestoneField
+): string {
+  return `cuts.${cutKey}.milestones.${milestoneKey}.${field}`;
+}
+
+/**
+ * Messages by field: `name`, `smokerTarget`, and the keys of cutErrorKey and
+ * milestoneErrorKey.
+ */
+export type StartCookErrors = Record<string, string>;
+
+export function newMilestone(key: string): MilestoneDraft {
+  return { key, temperature: '', action: '', smokerTarget: '' };
+}
+
+/** A new Cut on the first Food Port no other Cut has ('' when all four are taken). */
+export function newCut(key: string, others: readonly CutDraft[]): CutDraft {
+  const taken = new Set(others.map(cut => cut.foodPort));
+  const port = FOOD_PORTS.find(p => !taken.has(String(p)));
+  return {
+    key,
+    name: '',
+    meatType: '',
+    weight: '',
+    foodPort: port === undefined ? '' : String(port),
+    milestones: [],
+  };
+}
 
 /** A blank field is absent; anything else must be a finite number. */
 function parseNumber(value: string): number | undefined | 'invalid' {
@@ -28,29 +98,82 @@ function parseNumber(value: string): number | undefined | 'invalid' {
   return Number.isFinite(parsed) ? parsed : 'invalid';
 }
 
-export function validateStartCook(input: StartCookInput): StartCookErrors {
-  const errors: StartCookErrors = {
+function parseFoodPort(value: string): FoodPort | undefined {
+  return FOOD_PORTS.find(port => String(port) === value);
+}
+
+export function validateStartCook(
+  input: StartCookInput,
+  unit: TemperatureUnit = 'fahrenheit'
+): StartCookErrors {
+  const errors: Record<string, string | undefined> = {
     name: validateLabel('Name', input.name),
   };
 
   const target = parseNumber(input.smokerTarget);
-  if (target === 'invalid' || (target !== undefined && (target < 0 || target > 1000))) {
-    errors.smokerTarget = 'Smoker target must be a number from 0 to 1000.';
+  if (target === 'invalid' || (target !== undefined && !inRange(toFahrenheit(target, unit), 0))) {
+    errors['smokerTarget'] =
+      `Smoker target must be a number from ${toDisplayUnit(0, unit)} to ${toDisplayUnit(SMOKER_TARGET_MAX, unit)} ${unitSymbol(unit)}.`;
+  }
+
+  const ports = new Set<string>();
+  for (const cut of input.cuts) {
+    errors[cutErrorKey(cut.key, 'name')] = validateLabel('Name', cut.name);
+    errors[cutErrorKey(cut.key, 'meatType')] = validateLabel('Kind of meat', cut.meatType);
+    const weight = parseNumber(cut.weight);
+    if (weight === 'invalid' || (weight !== undefined && !(weight > 0 && weight <= WEIGHT_MAX))) {
+      errors[cutErrorKey(cut.key, 'weight')] =
+        `Weight must be a number above 0 and at most ${WEIGHT_MAX}.`;
+    }
+    if (parseFoodPort(cut.foodPort) === undefined) {
+      errors[cutErrorKey(cut.key, 'foodPort')] = 'Choose a Food Port.';
+    } else if (ports.has(cut.foodPort)) {
+      errors[cutErrorKey(cut.key, 'foodPort')] = `Food Port ${cut.foodPort} has more than one Cut.`;
+    }
+    ports.add(cut.foodPort);
+
+    for (const m of cut.milestones) {
+      const temperature = parseNumber(m.temperature);
+      if (temperature === undefined) {
+        errors[milestoneErrorKey(cut.key, m.key, 'temperature')] = 'Temperature is required.';
+      } else if (temperature === 'invalid') {
+        errors[milestoneErrorKey(cut.key, m.key, 'temperature')] = 'Temperature must be a number.';
+      }
+      if (m.action.trim() === '') {
+        errors[milestoneErrorKey(cut.key, m.key, 'action')] = 'Action is required.';
+      }
+      const smoker = parseNumber(m.smokerTarget);
+      if (
+        smoker === 'invalid' ||
+        (smoker !== undefined && !inRange(toFahrenheit(smoker, unit), 0, true))
+      ) {
+        errors[milestoneErrorKey(cut.key, m.key, 'smokerTarget')] =
+          `Smoker target must be a number above ${toDisplayUnit(0, unit)} and at most ${toDisplayUnit(SMOKER_TARGET_MAX, unit)} ${unitSymbol(unit)}.`;
+      }
+    }
   }
 
   return Object.fromEntries(
-    Object.entries(errors).filter(([, message]) => message !== undefined)
-  ) as StartCookErrors;
+    Object.entries(errors).filter((entry): entry is [string, string] => entry[1] !== undefined)
+  );
+}
+
+/** Within [min, SMOKER_TARGET_MAX] °F; above min, not at it, when `exclusive`. */
+function inRange(fahrenheit: number, min: number, exclusive = false): boolean {
+  return (exclusive ? fahrenheit > min : fahrenheit >= min) && fahrenheit <= SMOKER_TARGET_MAX;
 }
 
 /**
  * The POST /cooks body for a valid input. `id` is the start intent's
- * idempotency key; a blank smoker target is left out.
+ * idempotency key; a blank smoker target, weight or Milestone Smoker Target is
+ * left out, and so is `cuts` when there are none. Temperatures are typed in
+ * the device's `unit` and sent in °F.
  */
 export function toStartCookRequest(
   id: string,
   deviceId: string,
-  input: StartCookInput
+  input: StartCookInput,
+  unit: TemperatureUnit = 'fahrenheit'
 ): StartCookRequest {
   const body: StartCookRequest = {
     id,
@@ -58,6 +181,122 @@ export function toStartCookRequest(
     name: input.name.trim(),
   };
   const target = parseNumber(input.smokerTarget);
-  if (typeof target === 'number') body.smokerTarget = target;
+  if (typeof target === 'number') body.smokerTarget = toFahrenheit(target, unit);
+  if (input.cuts.length > 0) body.cuts = input.cuts.map(cut => toCutInput(cut, unit));
   return body;
 }
+
+function toCutInput(cut: CutDraft, unit: TemperatureUnit): CutInput {
+  const out: CutInput = {
+    id: cut.key,
+    name: cut.name.trim(),
+    meatType: cut.meatType.trim(),
+    // validateStartCook has checked the port; 1 is never reached for a valid input.
+    foodPort: parseFoodPort(cut.foodPort) ?? 1,
+    milestones: cut.milestones.map(m => toMilestoneInput(m, unit)),
+  };
+  const weight = parseNumber(cut.weight);
+  if (typeof weight === 'number') out.weight = weight;
+  return out;
+}
+
+function toMilestoneInput(m: MilestoneDraft, unit: TemperatureUnit): MilestoneInput {
+  const out: MilestoneInput = {
+    id: m.key,
+    temperature: toFahrenheit(Number(m.temperature), unit),
+    action: m.action.trim(),
+  };
+  const smoker = parseNumber(m.smokerTarget);
+  if (typeof smoker === 'number') out.smokerTarget = toFahrenheit(smoker, unit);
+  return out;
+}
+
+/**
+ * Where a 400 VALIDATION_ERROR about `cuts` belongs on the form: the error key
+ * of the field it names (cutErrorKey / milestoneErrorKey), or undefined when
+ * the message is not about a Cut. The API names the rule, not the Cut, so the
+ * Cut or Milestone is the first in `cuts` (the body sent) that breaks it, in
+ * the API's order; the first one when none does by the form's reading.
+ */
+export function cutProblemKey(message: string, cuts: readonly CutInput[]): string | undefined {
+  if (!message.startsWith('cuts') || cuts.length === 0) return undefined;
+  const cutRule = CUT_RULES.find(rule => rule.pattern.test(message));
+  if (cutRule) {
+    const seen = new Set<number>();
+    const cut =
+      cuts.find(c => {
+        const broken = cutRule.breaks(c, seen);
+        seen.add(c.foodPort);
+        return broken;
+      }) ?? cuts[0];
+    return cutErrorKey(cut.id, cutRule.field);
+  }
+  const milestoneRule = MILESTONE_RULES.find(rule => rule.pattern.test(message));
+  if (milestoneRule) {
+    for (const cut of cuts) {
+      const m = cut.milestones.find(milestoneRule.breaks);
+      if (m) return milestoneErrorKey(cut.id, m.id, milestoneRule.field);
+    }
+    const first = cuts.find(cut => cut.milestones.length > 0);
+    return first
+      ? milestoneErrorKey(first.id, first.milestones[0].id, milestoneRule.field)
+      : cutErrorKey(cuts[0].id);
+  }
+  return cutErrorKey(cuts[0].id);
+}
+
+const blank = (value: unknown) => typeof value !== 'string' || value.trim() === '';
+const tooLong = (value: unknown) => typeof value === 'string' && value.trim().length > 100;
+
+const CUT_RULES: {
+  pattern: RegExp;
+  field: CutField;
+  breaks: (cut: CutInput, seenPorts: Set<number>) => boolean;
+}[] = [
+  {
+    pattern: /Cut name|Cut needs a name/,
+    field: 'name',
+    breaks: c => blank(c.name) || tooLong(c.name),
+  },
+  {
+    pattern: /kind of meat/,
+    field: 'meatType',
+    breaks: c => blank(c.meatType) || tooLong(c.meatType),
+  },
+  {
+    pattern: /Cut weight/,
+    field: 'weight',
+    breaks: c =>
+      c.weight !== undefined &&
+      !(Number.isFinite(c.weight) && c.weight > 0 && c.weight <= WEIGHT_MAX),
+  },
+  {
+    pattern: /Food Port/,
+    field: 'foodPort',
+    breaks: (c, seen) => !FOOD_PORTS.includes(c.foodPort) || seen.has(c.foodPort),
+  },
+];
+
+const MILESTONE_RULES: {
+  pattern: RegExp;
+  field: MilestoneField;
+  breaks: (m: MilestoneInput) => boolean;
+}[] = [
+  {
+    pattern: /Milestone needs a temperature/,
+    field: 'temperature',
+    breaks: m => !Number.isFinite(m.temperature),
+  },
+  { pattern: /Milestone needs an action/, field: 'action', breaks: m => blank(m.action) },
+  {
+    pattern: /Milestone Smoker Target/,
+    field: 'smokerTarget',
+    breaks: m =>
+      m.smokerTarget !== undefined &&
+      !(
+        Number.isFinite(m.smokerTarget) &&
+        m.smokerTarget > 0 &&
+        m.smokerTarget <= SMOKER_TARGET_MAX
+      ),
+  },
+];
