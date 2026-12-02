@@ -6,8 +6,8 @@ devices (list, claim with the code the device shows, rename, release) and cooks 
 stop), shows an active cook's readings live over SignalR, and draws each
 cook's temperatures as one chart.
 
-Production: `https://meatgeekv2-web.vercel.app`, built from `main`
-by Vercel.
+Production: `https://meatgeekv2-web.vercel.app`, served by Vercel and deployed
+from `main` by `web-deploy-prod.yml`.
 
 ## Runtime config
 
@@ -394,9 +394,10 @@ differ: change them together.
 
 ## Deploy
 
-Vercel's Git integration builds every push to `main` with the repo-root
-`vercel.json`: `npm ci`, `npx nx build web --skip-nx-cache`, output
+`web-deploy-prod.yml` builds a `main` commit that changes the web on the runner
+and deploys it to Vercel production (see
+[CI/CD → Web deploy](../development/ci-cd.md#web-deploy)); Vercel's Git
+deployments are off. The build follows the repo-root `vercel.json`: `npm ci`, `npx nx build web --skip-nx-cache`, output
 `dist/apps/web`, a rewrite of every path to `/index.html` for client-side
 routing, and the Content-Security-Policy header above. Vercel serves real files before applying rewrites, so `/config.json`
-and `/assets/*` still resolve. No GitHub workflow deploys the web app, and
-there is no `nx deploy web` target.
+and `/assets/*` still resolve. There is no `nx deploy web` target.

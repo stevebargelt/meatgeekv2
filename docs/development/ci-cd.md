@@ -266,6 +266,45 @@ Any failed request, failed login or empty token fails the step with a message na
 
 **When it fails.** Read the run summary's `FAIL` line (it names the step and what was on screen) and the `ios-acceptance-screenshots` artifact (`failure.png` when the failure came before Microsoft's sign-in sheet opened or after sign-in). Nothing else waits on it; the owner re-runs it from the Actions tab (`workflow_dispatch`) once the cause is fixed.
 
+### Web deploy
+
+`web-deploy-prod.yml` (Deploy Web Production, #568) is the only path to the web app's production,
+<https://meatgeekv2-web.vercel.app>. Vercel's Git integration is off (`vercel.json`: `"git": { "deploymentEnabled":
+false }`), so no push and no pull request makes a Vercel deployment, and there are no previews: CI tests the web
+offline (`web-e2e`) and the live browser proof runs against production.
+
+- **When.** `workflow_run` after a green CI/CD Pipeline run of a push to `main`, for the current `main` tip only (a run
+  for a commit `main` has moved past skips; the newer run decides). `workflow_dispatch` on `main` deploys the tip
+  whatever changed.
+- **Whether.** `tools/vercel/should-deploy.sh <version.json URL> <head>` reads the commit production serves from
+  `/version.json` and deploys when anything in `tools/vercel/web-inputs.txt` (`apps/web`, `libs/api-specs`,
+  `vercel.json`, the root `package*.json`, `nx.json`, `tsconfig.base.json`, the workflow itself) differs between that
+  commit and the head. Otherwise it skips, with a line naming both commits. Comparing with what production serves,
+  not the head's parent, means a deploy that failed or was skipped is caught up by the next web change. Any doubt
+  deploys: production unreachable, no sha in `version.json`, or a served commit that is not the head or an ancestor
+  of it. `ci.yml`'s `shellcheck` job runs its tests (`tools/vercel/should-deploy.test.sh`, throwaway git repositories,
+  no network).
+- **How.** On the runner, with the Vercel CLI pinned in `VERCEL_CLI_VERSION`: `vercel pull --yes
+  --environment=production`, `vercel build --prod` (the `vercel.json` install and build commands, with
+  `VERCEL_GIT_COMMIT_SHA` set to the head so `/version.json` names it; a step fails the run if the built
+  `version.json` names another commit), then `vercel deploy --prebuilt --prod`.
+- **Secrets.** `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are secrets of the GitHub environment
+  `vercel-production`, which only this job names, so no pull request run can read them.
+- **The live browser proof.** Deploy Dev App's `web-acceptance` waits for production to serve the newest commit at or
+  before the pushed one that changes `tools/vercel/web-inputs.txt` (`helpers.ts`'s `WEB_BUILD_PATHS`, which a test
+  keeps equal to that file), not the pushed commit itself. See
+  [live acceptance](live-acceptance.md).
+
+Owner setup, once:
+
+1. Vercel → Account Settings → Tokens: create a token scoped to the project's team.
+2. `vercel link` in a clone (it writes `.vercel/project.json`), or Vercel → Project Settings → General: the team id
+   (`orgId`) and the project id.
+3. GitHub → Settings → Environments → `vercel-production` (create it; set **Deployment branches** to `main` only): add
+   the secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
+4. Actions → Deploy Web Production → Run workflow on `main`. It worked when
+   `curl -s https://meatgeekv2-web.vercel.app/version.json` shows the `main` tip's sha.
+
 ### Prod
 
 Production deployment is **not** in `ci.yml`. It lives in two standalone workflows so infrastructure and the app can be deployed independently:
@@ -275,7 +314,7 @@ Production deployment is **not** in `ci.yml`. It lives in two standalone workflo
 | `infra-deploy-prod.yml` | `workflow_dispatch` only (manual / recovery)                                                               | Terraform infrastructure — **plan-only** (`terraform init` binding the prod remote backend + `terraform plan`, **no `apply`**); the prod apply is still the operator's out-of-band step until **MG-25** activates CI-run prod reconciliation |
 | `app-deploy-prod.yml`   | `workflow_run` — after the **CI/CD Pipeline** workflow completes (no push trigger, no `workflow_dispatch`) | Functions API only, via `nx deploy api --functionApp=<prod Function App name>`                                                                                                                                                               |
 
-Prod is **API-only** — no workflow in this repo deploys the web frontend, in prod or in dev. The web app ships through **Vercel's Git integration**, outside GitHub Actions: Vercel builds every push to `main` with the repo-root `vercel.json` (`npm ci`, `npx nx build web --skip-nx-cache`, output `dist/apps/web`) and reports a `Vercel` commit status on the commit. Pull request previews build only when the newest commit changes what the web build reads (`apps/web`, `libs/api-specs`, `vercel.json`, the root `package*.json`, `nx.json`, `tsconfig.base.json`): `vercel.json`'s `ignoreCommand` runs `tools/vercel/ignore-build.sh`, which builds every production push (the live browser proof waits for production to serve the pushed commit or a later one) and builds whenever git cannot compare. A skipped preview reports its `Vercel` status as canceled; `ci.yml`'s `shellcheck` job tests the script. The old `nx deploy web` target (`az staticwebapp deploy`) is gone; there is no Static Web App. See [Web app](../applications/web-app.md).
+Prod is **API-only** on Azure. The web app's one production is Vercel's, deployed by `web-deploy-prod.yml` (see [Web deploy](#web-deploy)). The old `nx deploy web` target (`az staticwebapp deploy`) is gone; there is no Static Web App.
 
 MG-23 removed the plan-only `deploy-dev` job and the CI **upload** of the web bundle; nothing in this repo runs `download-artifact`. `nx build web` still runs in CI, so the web app keeps its compile-time signal, and it now type-checks too (`web:build` depends on `web:typecheck`).
 

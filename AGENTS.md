@@ -13,7 +13,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | Path | What it is | Toolchain |
 |---|---|---|
 | `apps/api` | Azure Functions API (Node v4 programming model) | TypeScript, webpack, Jest |
-| `apps/web` | Web client; Vercel builds and serves it | React 18, Vite, Jest |
+| `apps/web` | Web client; Vercel serves it, `web-deploy-prod.yml` deploys it | React 18, Vite, Jest |
 | `apps/web-e2e` | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`) | Playwright; Jest for helpers |
 | `apps/ios` | Native iPhone client. Not an Nx project | Swift, Xcode 26, SwiftPM |
 | `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 10 |
@@ -167,7 +167,11 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
    the live browser proof against it.
 5. `app-deploy-prod.yml`, after green CI: deploys the API to prod only when the repository variable
    `PROD_DEPLOY_ENABLED` is `true`. It is not set, so the job skips.
-6. Vercel, outside GitHub Actions, builds `apps/web` from `vercel.json` for <https://meatgeekv2-web.vercel.app>.
+6. `web-deploy-prod.yml`, once CI on that push is green: builds `apps/web` on the runner and deploys it to Vercel
+   production, <https://meatgeekv2-web.vercel.app>, only when the web build's inputs (`tools/vercel/web-inputs.txt`)
+   changed since the commit production serves (`/version.json`); otherwise it skips. Vercel's Git deployments are off
+   (`vercel.json`), so nothing else deploys the web and pull requests get no previews. Its secrets live in the
+   `vercel-production` environment; see [web deploy](docs/development/ci-cd.md#web-deploy).
 
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it.
