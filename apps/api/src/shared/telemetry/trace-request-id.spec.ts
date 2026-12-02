@@ -1,11 +1,32 @@
-import { HttpResponse, InvocationContext, PostInvocationContext } from '@azure/functions';
-import { stampTraceRequestId, traceIdOf, withRequestId } from './trace-request-id';
+import type { InvocationContext } from '@azure/functions';
+
+// randomBytes is the real one unless a test queues another result.
+const mockRandomBytes = jest.fn();
+jest.mock('node:crypto', () => {
+  const actual = jest.requireActual('node:crypto');
+  mockRandomBytes.mockImplementation(actual.randomBytes);
+  return { ...actual, randomBytes: (size: number) => mockRandomBytes(size) };
+});
+
+// The module is loaded inside each test (beforeEach), not when this file loads.
+// StrykerJS counts a module-level constant (the traceparent regex, the header
+// name) as covered only by the tests that load its module. Loaded at file load,
+// those constants would count as covered only by suites that load main.ts in a
+// test, and these tests would never run against their mutants.
+let fns: typeof import('@azure/functions');
+let subject: typeof import('./trace-request-id');
+beforeEach(() => {
+  jest.isolateModules(() => {
+    fns = require('@azure/functions');
+    subject = require('./trace-request-id');
+  });
+});
 
 const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
 const TRACEPARENT = `00-${TRACE_ID}-00f067aa0ba902b7-01`;
 
 function invocation(trigger: string, traceParent?: string): InvocationContext {
-  return new InvocationContext({
+  return new fns.InvocationContext({
     invocationId: 'inv-1',
     functionName: 'getCooks',
     traceContext: traceParent === undefined ? undefined : { traceParent },
@@ -14,22 +35,28 @@ function invocation(trigger: string, traceParent?: string): InvocationContext {
 }
 
 function postInvocation(result: unknown, trigger = 'httpTrigger', traceParent?: string) {
-  return new PostInvocationContext({
+  return new fns.PostInvocationContext({
     invocationContext: invocation(trigger, traceParent),
     inputs: [],
     result,
   });
 }
 
+function headerOf(result: unknown, name: string): string | null {
+  return new fns.HttpResponse(result as ConstructorParameters<typeof fns.HttpResponse>[0]).headers.get(name);
+}
+
 function requestIdOf(result: unknown): string | null {
-  return new HttpResponse(result as ConstructorParameters<typeof HttpResponse>[0]).headers.get(
-    'X-Request-ID'
-  );
+  return headerOf(result, 'X-Request-ID');
 }
 
 describe('traceIdOf', () => {
   it('reads the trace id from a W3C traceparent', () => {
-    expect(traceIdOf(TRACEPARENT)).toBe(TRACE_ID);
+    expect(subject.traceIdOf(TRACEPARENT)).toBe(TRACE_ID);
+  });
+
+  it('reads it from a traceparent with surrounding whitespace', () => {
+    expect(subject.traceIdOf(` ${TRACEPARENT}\t`)).toBe(TRACE_ID);
   });
 
   it.each([
@@ -39,8 +66,15 @@ describe('traceIdOf', () => {
     `00-${'0'.repeat(32)}-00f067aa0ba902b7-01`,
     `00-${TRACE_ID.toUpperCase()}-00f067aa0ba902b7-01`,
     `ff-${TRACE_ID}-00f067aa0ba902b7-01`,
+    // The whole-string anchors, and each field's length.
+    `x${TRACEPARENT}`,
+    `${TRACEPARENT}-extra`,
+    `0-${TRACE_ID}-00f067aa0ba902b7-01`,
+    `00-a-00f067aa0ba902b7-01`,
+    `00-${TRACE_ID}-a-01`,
+    `00-${TRACE_ID}-00f067aa0ba902b7-1`,
   ])('returns undefined for %p', (value) => {
-    expect(traceIdOf(value)).toBeUndefined();
+    expect(subject.traceIdOf(value)).toBeUndefined();
   });
 });
 
@@ -52,10 +86,10 @@ describe('stampTraceRequestId', () => {
       TRACEPARENT
     );
 
-    stampTraceRequestId(hook);
+    subject.stampTraceRequestId(hook);
 
     expect(requestIdOf(hook.result)).toBe(TRACE_ID);
-    expect(new HttpResponse(hook.result as never).headers.get('Content-Type')).toBe('application/json');
+    expect(headerOf(hook.result, 'Content-Type')).toBe('application/json');
     expect((hook.result as { status: number }).status).toBe(200);
   });
 
@@ -63,8 +97,8 @@ describe('stampTraceRequestId', () => {
     const first = postInvocation({ status: 204 });
     const second = postInvocation({ status: 204 });
 
-    stampTraceRequestId(first);
-    stampTraceRequestId(second);
+    subject.stampTraceRequestId(first);
+    subject.stampTraceRequestId(second);
 
     const id = requestIdOf(first.result);
     expect(id).toMatch(/^[0-9a-f]{32}$/);
@@ -72,18 +106,30 @@ describe('stampTraceRequestId', () => {
     expect(requestIdOf(second.result)).not.toBe(id);
   });
 
+  it('never returns the all-zero trace id, which W3C reserves as invalid', () => {
+    mockRandomBytes
+      .mockImplementationOnce(() => Buffer.alloc(16))
+      .mockImplementationOnce(() => Buffer.from(TRACE_ID, 'hex'));
+    const hook = postInvocation({ status: 204 });
+
+    subject.stampTraceRequestId(hook);
+
+    expect(requestIdOf(hook.result)).toBe(TRACE_ID);
+  });
+
   it('stamps an HttpResponse instance', () => {
-    const hook = postInvocation(new HttpResponse({ status: 401 }), 'httpTrigger', TRACEPARENT);
+    const hook = postInvocation(new fns.HttpResponse({ status: 401 }), 'httpTrigger', TRACEPARENT);
 
-    stampTraceRequestId(hook);
+    subject.stampTraceRequestId(hook);
 
-    expect((hook.result as HttpResponse).headers.get('X-Request-ID')).toBe(TRACE_ID);
+    expect(hook.result).toBeInstanceOf(fns.HttpResponse);
+    expect((hook.result as InstanceType<typeof fns.HttpResponse>).headers.get('X-Request-ID')).toBe(TRACE_ID);
   });
 
   it('stamps a handler that returned nothing', () => {
     const hook = postInvocation(undefined, 'httpTrigger', TRACEPARENT);
 
-    stampTraceRequestId(hook);
+    subject.stampTraceRequestId(hook);
 
     expect(requestIdOf(hook.result)).toBe(TRACE_ID);
   });
@@ -92,7 +138,7 @@ describe('stampTraceRequestId', () => {
     const result = { anything: 1 };
     const hook = postInvocation(result, 'timerTrigger', TRACEPARENT);
 
-    stampTraceRequestId(hook);
+    subject.stampTraceRequestId(hook);
 
     expect(hook.result).toBe(result);
   });
@@ -100,7 +146,7 @@ describe('stampTraceRequestId', () => {
 
 describe('withRequestId', () => {
   it('keeps the body and every other header', () => {
-    const result = withRequestId(
+    const result = subject.withRequestId(
       { status: 409, jsonBody: { error: 'CONFLICT' }, headers: [['x-meatgeek-request-charge', '1.5']] },
       TRACE_ID
     ) as { status: number; jsonBody: unknown };
@@ -108,6 +154,10 @@ describe('withRequestId', () => {
     expect(result.status).toBe(409);
     expect(result.jsonBody).toEqual({ error: 'CONFLICT' });
     expect(requestIdOf(result)).toBe(TRACE_ID);
-    expect(new HttpResponse(result as never).headers.get('x-meatgeek-request-charge')).toBe('1.5');
+    expect(headerOf(result, 'x-meatgeek-request-charge')).toBe('1.5');
+  });
+
+  it('names the header X-Request-ID', () => {
+    expect(subject.REQUEST_ID_HEADER).toBe('X-Request-ID');
   });
 });
