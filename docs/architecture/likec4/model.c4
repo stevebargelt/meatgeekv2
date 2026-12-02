@@ -34,10 +34,10 @@ model {
 
   vercel = external 'Vercel' {
     description '''
-      Hosts the web app. Hobby plan ($0, personal non-commercial use), Git integration,
-      production branch `main`: Vercel builds `apps/web` on every push to `main` by itself, with
-      no Vercel token in GitHub. It reports to GitHub only through the `Vercel` commit status (no
-      GitHub Deployments).
+      Hosts the web app. Hobby plan ($0, personal non-commercial use). Its Git deployments are
+      off (`vercel.json`): `web-deploy-prod.yml` builds `apps/web` on a GitHub runner and uploads
+      it with the Vercel CLI when a `main` merge changes the web, with a token kept in the
+      `vercel-production` GitHub environment (#568).
     '''
   }
 
@@ -619,8 +619,9 @@ model {
         Sign in with Entra; claim a device with its code, list, rename and release devices, and
         see whether each is connected; start and stop a cook; list cooks,
         paged by continuation token; a cook's detail page with a live panel by push and a chart of
-        the whole cook. Hosted on Vercel production (`https://meatgeekv2-web.vercel.app`), built by
-        Vercel's Git integration from `main`; there is no Vercel token in GitHub. Its runtime
+        the whole cook. Hosted on Vercel production (`https://meatgeekv2-web.vercel.app`), built on
+        a GitHub runner and uploaded by `web-deploy-prod.yml` when a `main` merge changes the web
+        (#568); Vercel's Git deployments are off. Its runtime
         config is `/config.json`, fetched before the app renders.
       '''
       link https://github.com/stevebargelt/meatgeekv2/tree/main/apps/web 'Source'
@@ -1086,7 +1087,7 @@ model {
   delivery.deploy -> meatgeek.cloud.api 'publishes the bundle'
   delivery.acceptance -> meatgeek.cloud.api 'live acceptance probes'
   delivery.acceptance -> entra 'app-only token (OIDC)'
-  vercel -> meatgeek.web 'builds apps/web on every push to main, serves production'
+  vercel -> meatgeek.web 'serves production, uploaded by web-deploy-prod.yml when a main merge changes the web'
   delivery.webAcceptance -> meatgeek.web 'Playwright, production'
   delivery.webAcceptance -> entra 'signs in as the test user'
   delivery.webAcceptance -> meatgeek.cloud.ingest.iothub 'enrol <sim>-web through DPS (enrol-device.sh), register it with simdevice' {

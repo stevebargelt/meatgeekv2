@@ -525,10 +525,11 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The live browser proof on the production web app (Vercel builds main): the
-  # acceptance user signs in with a TOTP code, starts a cook on the web device,
-  # sees a reading simdevice pushes, and stops it. It waits up to 15 min for
-  # Vercel to serve this commit.
+  # The live browser proof on the production web app (web-deploy-prod.yml
+  # deploys it): the acceptance user signs in with a TOTP code, starts a cook on
+  # the web device, sees a reading simdevice pushes, and stops it. It waits up
+  # to 15 min for production to serve the newest commit at or before this one
+  # that changes the web build (web-deploy-prod.yml skips the others).
   web-acceptance:
     needs: deploy
     # Skipped when the deploy job published nothing, as `acceptance` is.

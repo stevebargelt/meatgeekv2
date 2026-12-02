@@ -1,8 +1,9 @@
 name: Deploy Prod App
 
-# Prod is API-only: this workflow deploys the Function App and nothing else. No
-# workflow deploys the web app; Vercel builds apps/web itself (vercel.json), and
-# there is no prod web app. ci.yml's build job says the same; keep them in step.
+# Prod is API-only: this workflow deploys the Function App and nothing else.
+# The web app's one production is Vercel's, deployed by web-deploy-prod.yml;
+# there is no prod web app on Azure. ci.yml's build job says the same; keep
+# them in step.
 #
 # Runs only after a green CI/CD Pipeline run of a push to main, and only when
 # vars.PROD_DEPLOY_ENABLED is 'true'. No push trigger, no dispatch. Stale-SHA
