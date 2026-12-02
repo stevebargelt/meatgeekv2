@@ -35,7 +35,7 @@ const toPosix = p => p.split(path.sep).join('/');
  * Splits ESLint results (the shape of `ESLint#lintFiles`) into baseline counts
  * and the messages that fail outright.
  *
- * @param {Array<{filePath: string, messages: Array<{ruleId: string|null, severity: number, line?: number, column?: number, message: string}>}>} results
+ * @param {Array<{filePath: string, messages: Array<{ruleId: string|null, severity: number, line?: number, column?: number, message: string}>, suppressedMessages?: Array<{ruleId: string|null, severity: number, line?: number, column?: number, message: string}>}>} results
  * @param {string} root the repository root; baseline keys are paths relative to it
  * @returns {{counts: Record<string, Record<string, number>>, locations: Record<string, Record<string, string[]>>, errors:Array<{file: string, line?: number, column?: number, ruleId: string|null, message: string}>, warnings: number}}
  */
@@ -46,7 +46,12 @@ export function tally(results, root) {
   let warnings = 0;
   for (const result of results) {
     const file = toPosix(path.relative(root, result.filePath));
-    for (const m of result.messages) {
+    // A baseline rule silenced by an eslint-disable comment still counts, or a
+    // disable comment would add a violation the baseline never sees.
+    const silenced = (result.suppressedMessages ?? []).filter(
+      m => m.ruleId !== null && BASELINE_RULES.includes(m.ruleId)
+    );
+    for (const m of [...result.messages, ...silenced]) {
       if (m.ruleId !== null && BASELINE_RULES.includes(m.ruleId)) {
         counts[file] ??= {};
         counts[file][m.ruleId] = (counts[file][m.ruleId] ?? 0) + 1;

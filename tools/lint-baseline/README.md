@@ -16,7 +16,8 @@ node tools/lint-baseline/run-tests.mjs             # its own tests (plain Node, 
 
 - any rule outside the baseline reports an error, or a file does not parse;
 - a file holds more violations of a baseline rule than `baseline.json` records for it (a file or rule it does not
-  name records 0). The message lists where that rule fires in the file;
+  name records 0). A violation an `eslint-disable` comment silences still counts. The message lists where that
+  rule fires in the file;
 - `baseline.json` records more than the file holds now, a deleted or now-clean file included. Run `--prune` and
   commit the lower baseline.
 

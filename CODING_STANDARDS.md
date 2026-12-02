@@ -24,7 +24,8 @@ These are errors in every TypeScript project (`api`, `web`, `web-e2e`, `api-inte
 
 The violations that existed when these were turned on are recorded per file and rule in
 `tools/lint-baseline/baseline.json`, and the baseline only shrinks. Enforced by `tools/lint-baseline/check.mjs`, which
-each project's `nx lint` runs: a file that holds more of a rule than recorded fails, and so does a record above
+each project's `nx lint` runs: a file that holds more of a rule than recorded fails (an `eslint-disable` comment
+does not hide one), and so does a record above
 today's count until `node tools/lint-baseline/check.mjs --prune` lowers it. A file a change touches leaves with fewer
 violations than it came with, and the baseline is never raised by hand. See
 [tools/lint-baseline](tools/lint-baseline/README.md).
