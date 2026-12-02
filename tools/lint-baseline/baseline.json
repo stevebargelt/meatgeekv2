@@ -79,6 +79,9 @@
   "apps/api/acceptance/proofs/volume-cook-chart.proof.ts": {
     "@typescript-eslint/consistent-type-assertions": 3
   },
+  "apps/api/src/active-cook-private.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 1
+  },
   "apps/api/src/contract/contract-drift.testing.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
   },
@@ -96,14 +99,27 @@
     "@typescript-eslint/consistent-type-assertions": 9
   },
   "apps/api/src/functions/cooks/active-cook/active-cook.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 16
+    "@typescript-eslint/consistent-type-assertions": 21
+  },
+  "apps/api/src/functions/cooks/active-cook/alarm-rule.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 1,
+    "@typescript-eslint/no-non-null-assertion": 3
+  },
+  "apps/api/src/functions/cooks/active-cook/cook-alarms.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 1
+  },
+  "apps/api/src/functions/cooks/active-cook/cook-milestones.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 7
+  },
+  "apps/api/src/functions/cooks/active-cook/food-probe-alarm.spec.ts": {
+    "@typescript-eslint/no-non-null-assertion": 1
+  },
+  "apps/api/src/functions/cooks/active-cook/milestone-rule.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 9,
+    "@typescript-eslint/no-non-null-assertion": 3
   },
   "apps/api/src/functions/cooks/alarm-notifications.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 7
-  },
-  "apps/api/src/functions/cooks/alarm-rule.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 1,
-    "@typescript-eslint/no-non-null-assertion": 3
   },
   "apps/api/src/functions/cooks/cook-activity-restart.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 11
@@ -121,17 +137,8 @@
   "apps/api/src/functions/cooks/cook-activity.ts": {
     "@typescript-eslint/consistent-type-assertions": 7
   },
-  "apps/api/src/functions/cooks/cook-alarms.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 1
-  },
-  "apps/api/src/functions/cooks/cook-milestones.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 7
-  },
   "apps/api/src/functions/cooks/cook-requests.ts": {
     "@typescript-eslint/consistent-type-assertions": 3
-  },
-  "apps/api/src/functions/cooks/food-probe-alarm.spec.ts": {
-    "@typescript-eslint/no-non-null-assertion": 1
   },
   "apps/api/src/functions/cooks/get-cook-chart.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 11
@@ -145,10 +152,6 @@
   },
   "apps/api/src/functions/cooks/list-cooks.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 18
-  },
-  "apps/api/src/functions/cooks/milestone-rule.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 9,
-    "@typescript-eslint/no-non-null-assertion": 3
   },
   "apps/api/src/functions/cooks/record-targets-reached.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 16
@@ -297,7 +300,7 @@
     "@typescript-eslint/only-throw-error": 2
   },
   "apps/api/src/shared/cosmos/cooks-repository.ts": {
-    "@typescript-eslint/consistent-type-assertions": 21
+    "@typescript-eslint/consistent-type-assertions": 20
   },
   "apps/api/src/shared/cosmos/cosmos-adapter.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 14
