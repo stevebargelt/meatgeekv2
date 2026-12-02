@@ -6,11 +6,7 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import {
-  getCooksRepository,
-  type CooksRepository,
-  type StoredCookDocument,
-} from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import {
@@ -20,12 +16,9 @@ import {
   readJsonBody,
   validationError,
 } from '../devices/devices-http';
-import { validateCookTargets, type ValidCookTargets } from './cook-requests';
+import { changeOn } from './active-cook/active-cook';
+import { validateCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
-import { milestoneFields, milestoneStateOf } from './cook-milestones';
-import { alarmsOnSmokerTargetChange } from './cook-alarms';
-import { smokerFields, smokerReachDropped, smokerStateOf, smokerTargetChange } from './cook-smoker';
-import { editCuts } from './milestone-rule';
 
 /**
  * #240, #294 — PUT /cooks/{cookId}/targets: set, change and remove the Cuts,
@@ -35,11 +28,12 @@ import { editCuts } from './milestone-rule';
  * `smokerTarget` its Smoker Target (left out: cleared), with the rules POST
  * /cooks applies. Saves are not merged, so the last save wins.
  *
- * ./milestone-rule.ts `editCuts` makes an edited Milestone (temperature, or
- * its Cut's Food Port) pending again. A new Smoker Target joins the Smoker
+ * The save is the Active Cook module's Cuts edited
+ * (./active-cook/active-cook.ts): an edited Milestone (temperature, or its
+ * Cut's Food Port) is pending again. A new Smoker Target joins the Smoker
  * Target history at the server's clock and makes Smoker Ready pending again
- * (#368, ./cook-smoker.ts); a save without one clears the current Smoker
- * Target and keeps the history. A Milestone already met is
+ * (#368); a save without one clears the current Smoker Target and keeps the
+ * history. A Milestone already met is
  * reached under the ordinary rule, on the next two readings. A save that
  * changes nothing writes nothing.
  *
@@ -74,33 +68,6 @@ const defaultDeps: UpdateCookTargetsDeps = {
   getRepository: getCooksRepository,
   getDeviceOwnership,
 };
-
-/** The fields to write for `targets`, or `undefined` when nothing changes. */
-function targetChange(
-  cook: StoredCookDocument,
-  targets: ValidCookTargets,
-  at: string
-): Partial<StoredCookDocument> | undefined {
-  const milestonesBefore = milestoneStateOf(cook);
-  const milestonesAfter = editCuts(milestonesBefore, targets.cuts);
-  const sameSmoker = cook.targetTemps?.grill === targets.smokerTarget;
-  if (sameSmoker && milestonesAfter === milestonesBefore) {
-    return undefined;
-  }
-  // Cleared: the history, Smoker Range and Smoker Ready are kept as they are.
-  // Clearing the Smoker Target also clears its open Alarm (#296).
-  const smoker =
-    targets.smokerTarget === undefined
-      ? { ...smokerFields(smokerStateOf(cook)), ...alarmsOnSmokerTargetChange(cook, undefined, at) }
-      : smokerTargetChange(cook, targets.smokerTarget, at);
-  return {
-    ...smoker,
-    targetTemps: targets.smokerTarget === undefined ? undefined : { grill: targets.smokerTarget },
-    ...milestoneFields(milestonesAfter),
-    // #237's smoker reach is gone (#368); the probes' moved to the Milestones.
-    ...smokerReachDropped(cook),
-  };
-}
 
 export async function updateCookTargetsHandler(
   request: HttpRequest,
@@ -161,8 +128,10 @@ export async function updateCookTargetsHandler(
     }
 
     const at = (deps.now ?? (() => new Date()))().toISOString();
-    const result = await repository.updateActiveCook(userId, cookId, cook =>
-      targetChange(cook, targets, at)
+    const result = await repository.updateActiveCook(
+      userId,
+      cookId,
+      changeOn({ kind: 'cutsEdited', cuts: targets.cuts, smokerTarget: targets.smokerTarget, at })
     );
     spent += result.requestCharge;
     context.log(`updateCookTargets outcome=${result.outcome} requestCharge=${spent}`);
