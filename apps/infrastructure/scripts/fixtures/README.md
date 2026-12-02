@@ -59,6 +59,8 @@ local auth on, and its own connection string may leave as the
 | `secret-gate-browser-rum-output-extra-key.json` | **nonzero** | the RUM output with another credential appended is rejected |
 | `secret-gate-browser-rum-other-output.json` | **nonzero** | the RUM connection string under another output name is rejected |
 | `secret-gate-browser-rum-in-module.json` | **nonzero** | a `browser_rum` resource inside a module with local auth on is rejected: only the root address is allowed |
+| `secret-gate-browser-rum-output-api-ikey-tail.json` | **nonzero** | the RUM output with the API resource's ikey appended under a non-credential keyword (`Extra=`) is rejected: the output may carry the RUM key only |
+| `secret-gate-browser-rum-bare-ikey.json` | **nonzero** | the RUM resource's bare ikey in a Function App setting is rejected, like any bare ikey |
 
 
 ## assert-live-host-storage LIVE settings fixtures (MG-58)

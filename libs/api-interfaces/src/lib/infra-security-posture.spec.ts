@@ -85,15 +85,14 @@ function stripComments(tf: string): string {
 
 /**
  * The browser RUM exception (#592, docs/adr/0005), as tf-static-checks.sh
- * check 7 applies it: drop the output's name and the reference to that
- * resource's own connection string, nothing else.
+ * check 7 applies it: inside the `output "browser_rum_connection_string"`
+ * block only (header to its closing `}` at column 0), drop the output's name
+ * and the reference to that resource's own connection string, nothing else.
  */
 function withoutBrowserRumOutput(tf: string): string {
-  return tf
-    .split('azurerm_application_insights.browser_rum[*].connection_string')
-    .join('')
-    .split('output "browser_rum_connection_string"')
-    .join('output');
+  return tf.replace(/^output\s+"browser_rum_connection_string"(\s*\{[\s\S]*?^\})/m, (_block, body: string) =>
+    'output' + body.split('azurerm_application_insights.browser_rum[*].connection_string').join('')
+  );
 }
 
 describe('MG-24 S1: no plaintext runtime secrets in Terraform state', () => {
@@ -108,7 +107,8 @@ describe('MG-24 S1: no plaintext runtime secrets in Terraform state', () => {
     //
     // One exception (#592, docs/adr/0005): the root outputs.tf names the
     // browser RUM output and references that resource's own connection string.
-    // Only those two literal tokens are removed before the scan.
+    // Only those two literal tokens, and only inside that output's block, are
+    // removed before the scan.
     const secretPattern =
       /connection_string|primary_key|secondary_key|access_key|shared_access_policy|instrumentation_key|InstrumentationKey=|AccountKey=|SharedAccessKey=/;
     const offenders: string[] = [];
@@ -129,6 +129,10 @@ describe('MG-24 S1: no plaintext runtime secrets in Terraform state', () => {
     expect(withoutBrowserRumOutput(swapped)).toMatch(/connection_string/);
     const other = 'output "api_connection_string" {\n  value = azurerm_application_insights.main.connection_string\n}';
     expect(withoutBrowserRumOutput(other)).toBe(other);
+    const renamed = 'output "web_cfg" {\n  value = one(azurerm_application_insights.browser_rum[*].connection_string)\n}';
+    expect(withoutBrowserRumOutput(renamed)).toBe(renamed);
+    const both = `${rum}\n\n${renamed}`;
+    expect(withoutBrowserRumOutput(both)).toBe(`output {\n  value = one()\n}\n\n${renamed}`);
   });
 
   it('root outputs.tf exports exactly one connection string: the browser RUM one', () => {

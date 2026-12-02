@@ -379,6 +379,27 @@ ikey_in_list() {
 # Is <ikey> one of the API App Insights resources' ikeys?
 ikey_is_managed() { ikey_in_list "${1:-}" "${ai_ikeys}"; }
 
+# Does <value> carry an API App Insights ikey anywhere, under any keyword or
+# none? Case-insensitive. The browser RUM output may hold only the RUM key, so
+# `InstrumentationKey=<rum>;X=<api ikey>` must not pass as one marker.
+value_contains_api_ikey() {
+  local v ik oldifs
+  v="$(lc "${1:-}")"
+  [ -z "${ai_ikeys}" ] && return 1
+  oldifs="${IFS}"
+  IFS='
+'
+  set -f
+  for ik in ${ai_ikeys}; do
+    [ -z "${ik}" ] && continue
+    case "${v}" in
+      *"$(lc "${ik}")"*) IFS="${oldifs}"; set +f; return 0 ;;
+    esac
+  done
+  IFS="${oldifs}"; set +f
+  return 1
+}
+
 # A sink value equal to any App Insights ikey, the browser RUM one included:
 # prohibited whatever the local-auth state.
 value_is_bare_ikey() {
@@ -450,6 +471,7 @@ EOF
         ikey_count="$(printf '%s' "${value}" | grep -oiE 'InstrumentationKey[[:space:]]*=' | wc -l | tr -d ' ')"
         rest="$(printf '%s' "${value}" | sed 's/[Ii][Nn][Ss][Tt][Rr][Uu][Mm][Ee][Nn][Tt][Aa][Tt][Ii][Oo][Nn][Kk][Ee][Yy][[:space:]]*=//g')"
         if [ "${ikey_count}" = "1" ] && [ -n "${embedded_ikey}" ] && ikey_in_list "${embedded_ikey}" "${rum_ikeys}" \
+           && ! value_contains_api_ikey "${value}" \
            && ! grep -qiE "${CRED_MARKER_RE}" <<EOF
 ${rest}
 EOF

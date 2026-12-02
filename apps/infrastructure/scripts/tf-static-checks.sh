@@ -142,17 +142,23 @@ DIRECT_SECRET_RE='connection_string|primary_key|secondary_key|primary_access_key
 # A resource/module/data reference indexed by a built key or a secret-spelling
 # string literal. Numeric indexing (`.identity[0]`) does not match.
 INDIRECT_SECRET_RE='(azurerm_|module\.|data\.)[A-Za-z0-9_.]+\[[[:space:]]*(format|join|lookup|element|coalesce|try)\(|(azurerm_|module\.|data\.)[A-Za-z0-9_.]+\[[[:space:]]*"[^"]*(connection|string|primary_key|secondary_key|access_key|instrumentation|password|secret|shared_access)[^"]*"[[:space:]]*\]'
-# One exception (docs/adr/0005, #592): the root outputs.tf may name the browser
-# RUM output and reference that resource's own connection string, the two
-# literal tokens removed below; any other secret on those lines still fails.
-# The plan/state gate checks the value carries that resource's key.
+# One exception (docs/adr/0005, #592): in the root outputs.tf, inside the
+# `output "browser_rum_connection_string"` block only (header to its closing
+# `}` at column 0), the output's name and the reference to that resource's own
+# connection string are removed before the scan. The same reference under any
+# other output name, and any other secret in that block, still fail. The
+# plan/state gate checks the value carries that resource's key.
 ROOT_OUTPUTS="${INFRA_DIR}/outputs.tf"
 secret_output_hits=""
 while IFS= read -r out_file; do
   out_text="$(cat "${out_file}" 2>/dev/null || true)"
   if [[ "${out_file}" -ef "${ROOT_OUTPUTS}" ]]; then
-    out_text="${out_text//azurerm_application_insights.browser_rum\[\*\].connection_string/}"
-    out_text="${out_text//output \"browser_rum_connection_string\"/output}"
+    out_text="$(awk '
+      /^output[[:space:]]+"browser_rum_connection_string"[[:space:]]*[{]/ { rum = 1; sub(/"browser_rum_connection_string"/, "") }
+      rum { gsub(/azurerm_application_insights[.]browser_rum[[][*][]][.]connection_string/, "") }
+      { print }
+      rum && /^[}]/ { rum = 0 }
+    ' <<< "${out_text}")"
   fi
   direct="$(grep -nE "${DIRECT_SECRET_RE}" <<< "${out_text}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
   indirect="$(grep -nE "${INDIRECT_SECRET_RE}" <<< "${out_text}" | grep -vE '^[0-9]+:[[:space:]]*#' || true)"

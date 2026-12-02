@@ -64,10 +64,12 @@ secret-gate-browser-rum-output-foreign-ikey.json fail auto
 secret-gate-browser-rum-output-extra-key.json fail auto
 secret-gate-browser-rum-other-output.json fail auto
 secret-gate-browser-rum-in-module.json fail auto
+secret-gate-browser-rum-output-api-ikey-tail.json fail auto
+secret-gate-browser-rum-bare-ikey.json fail auto
 "
 
 # Raise the floor whenever a case is added.
-MIN_CHECKS_PER_SHELL=27
+MIN_CHECKS_PER_SHELL=29
 
 # Absolute paths: the PATH-stripped case cannot look up its interpreter.
 SHELL_BINS=""
@@ -183,8 +185,10 @@ for shell_bin in ${SHELL_BINS}; do
   checks=$((checks + 1))
   INFRA_DIR="${HERE}/../.."
   rum_err=""
-  if ! grep -q "^RUM_AI_ADDRESS_RE='\\^azurerm_application_insights\\[.\\]browser_rum" "${GATE}"; then
-    rum_err="the gate no longer names azurerm_application_insights.browser_rum as the browser RUM resource"
+  # The whole line, so a loosened pattern (browser_rum.*, a dropped anchor)
+  # fails here and not only in review.
+  if ! grep -qxF "RUM_AI_ADDRESS_RE='^azurerm_application_insights[.]browser_rum(\\[0\\])?\$'" "${GATE}"; then
+    rum_err="the gate's RUM_AI_ADDRESS_RE is no longer exactly ^azurerm_application_insights[.]browser_rum(\\[0\\])?\$ (the root resource, unindexed or [0])"
   elif ! grep -q '^RUM_OUTPUT_PATH="output.browser_rum_connection_string"' "${GATE}"; then
     rum_err="the gate no longer names output.browser_rum_connection_string as the browser RUM output"
   elif ! grep -qE '^resource[[:space:]]+"azurerm_application_insights"[[:space:]]+"browser_rum"' "${INFRA_DIR}/main.tf"; then
