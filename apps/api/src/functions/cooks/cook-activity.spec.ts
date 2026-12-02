@@ -1,6 +1,6 @@
 import type { ApnsRequest } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import { activityContentState, endCookActivity } from './cook-activity';
+import { activityContentState, endCookActivity, updatePriority } from './cook-activity';
 import { at, COOK, Harness, logsOf, OWNER, phoneToken } from './targets-harness.testing';
 
 /**
@@ -386,6 +386,24 @@ describe('#296: the open Alarm on the lock screen', () => {
       now
     );
     expect(state.alarm).toEqual({ kind: 'smokerOutOfRange', raisedAt: at(35), temperature: 160 });
+  });
+
+  it('a cook running at deploy, whose last update carried no alarm, sends its open Alarm at once', () => {
+    const sentBefore = { temperatureUnit: 'fahrenheit', updatedAt: at(39) };
+    const running = cook({ activityState: sentBefore, activityUpdatedAt: at(39) });
+    expect(updatePriority(running, now)).toBeUndefined();
+    expect(updatePriority({ ...running, alarms: [raised] }, now)).toBe(10);
+    // Sent once, it waits for the next minute update.
+    const sent = activityContentState(
+      { ...running, alarms: [raised] },
+      undefined,
+      'fahrenheit',
+      now
+    );
+    const stored = sent as unknown as Record<string, unknown>;
+    expect(
+      updatePriority({ ...running, alarms: [raised], activityState: stored }, now)
+    ).toBeUndefined();
   });
 
   it('sends a raised Alarm at once at high priority, and its clearing at once too', async () => {

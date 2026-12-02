@@ -1634,9 +1634,10 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       }
       // #296: POST /cooks/{cookId}/alarms/{alarmId}/acknowledge
       // (acknowledge-alarm.ts). Not a StubRoute: only the smoker-ready group
-      // sends it. 404 for a cook the caller does not hold or an Alarm it does
-      // not have, 409 COOK_NOT_ACTIVE; an Alarm already acknowledged or
-      // cleared changes nothing.
+      // sends it. Checks in the handler's order: 404 for a cook the caller
+      // does not hold, 409 COOK_NOT_ACTIVE, 403 DEVICE_NOT_OWNED, 404 for an
+      // Alarm the cook does not have; an Alarm already acknowledged or
+      // cleared changes nothing and answers 200.
       const alarmMatch = /^\/api\/cooks\/([^/]+)\/alarms\/([^/]+)\/acknowledge$/.exec(url.pathname);
       if (request.method === 'POST' && alarmMatch) {
         const reply = (status: number, body: unknown) => {
@@ -1650,13 +1651,21 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         const cook = cooks.find(
           c => c.id === decodeURIComponent(alarmMatch[1]) && c.userId === STUB_OWNER_USER
         );
-        const alarm = cook?.alarms?.find(a => a.id === decodeURIComponent(alarmMatch[2]));
-        if (caller !== 'owner' || !cook || !alarm || options.alarmAcknowledgeFault === 'refused') {
+        if (caller !== 'owner' || !cook) {
           reply(404, errorBody('NOT_FOUND'));
           return;
         }
         if (cook.status !== 'active') {
           reply(409, errorBody('COOK_NOT_ACTIVE'));
+          return;
+        }
+        if (devices.get(cook.deviceId)?.userId !== STUB_OWNER_USER) {
+          reply(403, errorBody('DEVICE_NOT_OWNED'));
+          return;
+        }
+        const alarm = cook.alarms?.find(a => a.id === decodeURIComponent(alarmMatch[2]));
+        if (!alarm || options.alarmAcknowledgeFault === 'refused') {
+          reply(404, errorBody('NOT_FOUND'));
           return;
         }
         if (
@@ -5404,6 +5413,59 @@ describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-ra
     };
     expect(ranged.smokerRange).toBe(30);
     expect(ranged.smokerTargets.map(t => t.temperature)).toEqual([225, 300]);
+  });
+});
+
+describe('the stub stands in for POST /cooks/{cookId}/alarms/{alarmId}/acknowledge (#296)', () => {
+  const acknowledge = (cookId: string, alarmId: string, token = TOKEN) =>
+    fetch(`${stub!.baseUrl}/cooks/${cookId}/alarms/${encodeURIComponent(alarmId)}/acknowledge`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  const startCook = async (deviceId = SIM_DEVICE) => {
+    const id = randomUUID();
+    const response = await fetch(`${stub!.baseUrl}/cooks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name: 'stub check', deviceId, smokerTarget: 225 }),
+    });
+    expect(response.status).toBe(201);
+    return id;
+  };
+  const answer = async (response: Response) => [
+    response.status,
+    ((await response.json()) as { error: string }).error,
+  ];
+
+  beforeEach(async () => {
+    stub = await startStub({ allowAnyDevice: true });
+  });
+
+  it("answers in acknowledge-alarm.ts's order: 404 for another caller's or an unknown cook, 409 for a stopped one, 403 for a device the caller no longer owns, then 404 for an unknown Alarm", async () => {
+    const id = await startCook();
+    expect(await answer(await acknowledge(id, 'smokerOutOfRange:x', PEER_TOKEN))).toEqual([
+      404,
+      'NOT_FOUND',
+    ]);
+    expect(await answer(await acknowledge(randomUUID(), 'smokerOutOfRange:x'))).toEqual([
+      404,
+      'NOT_FOUND',
+    ]);
+    // The device is checked before the Alarm, as the handler does.
+    const unowned = await startCook('not-the-owners-device');
+    expect(await answer(await acknowledge(unowned, 'smokerOutOfRange:x'))).toEqual([
+      403,
+      'DEVICE_NOT_OWNED',
+    ]);
+    expect(await answer(await acknowledge(id, 'smokerOutOfRange:x'))).toEqual([404, 'NOT_FOUND']);
+    await fetch(`${stub!.baseUrl}/cooks/${id}/stop`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(await answer(await acknowledge(id, 'smokerOutOfRange:x'))).toEqual([
+      409,
+      'COOK_NOT_ACTIVE',
+    ]);
   });
 });
 
