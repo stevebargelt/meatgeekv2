@@ -125,6 +125,7 @@ describe('Cuts and Milestones on the reading stream (#355)', () => {
       targetsPending: { probe2: at(2) },
       targetsAlerted: { probe1: at(2) },
     } as never);
+    h.container.seedLock(OWNER, 'smoker-a', COOK);
     await h.registerPhone(PHONE);
 
     await h.send({ n: 3, food1Temp: 204, food2Temp: 170 });
@@ -151,6 +152,7 @@ describe('Cuts and Milestones on the reading stream (#355)', () => {
       targetTemps: { probe1: 160 },
       targetsSeen: { probe1: at(2) },
     } as never);
+    h.container.seedLock(OWNER, 'smoker-a', COOK);
     await h.registerPhone(PHONE);
 
     await h.send({ n: 1, food1Temp: 166 }, { n: 2, food1Temp: 167 });

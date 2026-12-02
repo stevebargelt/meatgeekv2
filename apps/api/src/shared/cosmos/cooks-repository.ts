@@ -603,6 +603,17 @@ export class CooksRepository {
   }
 
   /**
+   * #586 — the cook the MG-84 lock of `deviceId` names, in one point read,
+   * without reading the cook: it may be stale (its cook completed or
+   * cancelled). For a caller that reads the cook next anyway and checks it is
+   * running, as {@link updateActiveCook} does. `undefined` when there is no lock.
+   */
+  async lockedCookIdOf(userId: string, deviceId: string): Promise<string | undefined> {
+    const lock = await this.readDocument<ActiveDeviceLock>(userId, activeDeviceLockId(deviceId));
+    return lock.document?.cookId;
+  }
+
+  /**
    * Read-then-update stop transition with OPTIMISTIC CONCURRENCY. Point-reads the
    * cook in the caller's partition; if it is absent there, returns `cook:
    * undefined` (a 404 for the handler) WITHOUT writing. Otherwise transitions it

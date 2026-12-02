@@ -30,9 +30,10 @@ import { invalidSmokerTarget } from './smoker-rule';
  *
  * Time is always a Reading's own timestamp (the device clock). Readings are
  * applied oldest first. A Reading no newer than a Milestone's pending, reached
- * or seen time is ignored, as in #237. Whether a Reading counts for a Cook at
- * all (a late Reading after stop, a Reading from another Device) is decided by
- * the caller, exactly as for #237's rule.
+ * or seen time is ignored, as in #237. Which Readings reach the rule is decided
+ * by the caller, by time (#586): a Reading counts for a Cook when it comes from
+ * the Cook's Device and was taken within `[startTime, endTime)`, whatever cook
+ * id the Device stamped on it (./record-targets-reached.ts `readingsOfCook`).
  *
  * `editCuts` and `applyMilestoneReadings` return the same object when nothing
  * changed, so the caller can skip the write; `acknowledgeMilestone` returns

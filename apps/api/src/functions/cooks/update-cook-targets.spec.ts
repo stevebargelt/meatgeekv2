@@ -118,6 +118,7 @@ class Harness {
       targetTemps: { grill: 225, probe1: 203 },
       ...overrides,
     });
+    this.container.seedLock(USER_ID, DEVICE, COOK_ID);
   }
 
   /** Saves `grill` as the Smoker Target and each `probeN` as a Cut on Food
