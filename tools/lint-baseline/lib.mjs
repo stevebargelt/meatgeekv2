@@ -37,7 +37,7 @@ const toPosix = p => p.split(path.sep).join('/');
  *
  * @param {Array<{filePath: string, messages: Array<{ruleId: string|null, severity: number, line?: number, column?: number, message: string}>}>} results
  * @param {string} root the repository root; baseline keys are paths relative to it
- * @returns {{counts: Record<string, Record<string, number>>, errors: Array<{file: string, line?: number, column?: number, ruleId: string|null, message: string}>, warnings: number}}
+ * @returns {{counts: Record<string, Record<string, number>>, locations: Record<string, Record<string, string[]>>, errors:Array<{file: string, line?: number, column?: number, ruleId: string|null, message: string}>, warnings: number}}
  */
 export function tally(results, root) {
   const counts = {};
@@ -60,6 +60,15 @@ export function tally(results, root) {
     }
   }
   return { counts, locations, errors, warnings };
+}
+
+/**
+ * The scopes the caller named (`apps/web`, `./apps/web/`, an absolute path, or
+ * a path relative to `cwd`) as directories relative to the repository root,
+ * the form baseline keys use, so no spelling of a root silently judges nothing.
+ */
+export function toScopes(args, cwd, root) {
+  return args.map(a => toPosix(path.relative(root, path.resolve(cwd, a))));
 }
 
 /** True when `file` lies in one of `scopes` (directories relative to the root). */

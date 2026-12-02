@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
-import { PROJECT_ROOTS, compare, prune, report, tally } from './lib.mjs';
+import { PROJECT_ROOTS, compare, prune, report, tally, toScopes } from './lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BASELINE = path.join(ROOT, 'tools/lint-baseline/baseline.json');
@@ -27,7 +27,11 @@ if (unknown.length > 0) {
   console.error(`lint-baseline: unknown option ${unknown.join(' ')}`);
   process.exit(2);
 }
-const scopes = args.filter(a => !a.startsWith('--')).map(a => a.replace(/\/$/, ''));
+const scopes = toScopes(
+  args.filter(a => !a.startsWith('--')),
+  process.cwd(),
+  ROOT
+);
 const roots = scopes.length > 0 ? scopes : PROJECT_ROOTS;
 
 process.chdir(ROOT);

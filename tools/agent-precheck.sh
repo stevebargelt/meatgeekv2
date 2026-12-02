@@ -12,6 +12,9 @@ cd "$(dirname "$0")/.."
 git fetch -q origin main
 npx nx affected -t lint test typecheck build --base=origin/main
 node tools/lint-baseline/run-tests.mjs
+# web and web-e2e import api-specs' generated types; without them their
+# type-aware counts shift. nx affected above writes them only when web is affected.
+npx nx run api-specs:generate-types
 node tools/lint-baseline/check.mjs
 node tools/no-real-time/check.mjs
 echo "agent-precheck: passed"

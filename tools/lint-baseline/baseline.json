@@ -95,6 +95,9 @@
   "apps/api/src/functions/cooks/acknowledge-milestone.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 11
   },
+  "apps/api/src/functions/cooks/active-cook/active-cook.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 7
+  },
   "apps/api/src/functions/cooks/alarm-notifications.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 7
   },
@@ -148,7 +151,7 @@
     "@typescript-eslint/no-non-null-assertion": 3
   },
   "apps/api/src/functions/cooks/record-targets-reached.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 20
+    "@typescript-eslint/consistent-type-assertions": 16
   },
   "apps/api/src/functions/cooks/start-cook.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 48,

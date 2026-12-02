@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BASELINE_RULES, compare, inScope, prune, report, tally } from '../lib.mjs';
+import { BASELINE_RULES, compare, inScope, prune, report, tally, toScopes } from '../lib.mjs';
 
 const ROOT = '/repo';
 const ASSERT = '@typescript-eslint/consistent-type-assertions';
@@ -107,6 +107,16 @@ test('scopes match whole directories, not prefixes', () => {
   assert.equal(inScope('apps/web/src/a.ts', ['apps/web']), true);
   assert.equal(inScope('apps/web-e2e/src/a.ts', ['apps/web']), false);
   assert.equal(inScope('apps/web-e2e/src/a.ts', ['apps/web-e2e/']), true);
+});
+
+test('a root named with ./, a trailing slash, an absolute path or from a subdirectory still judges its files', () => {
+  const want = ['apps/web'];
+  assert.deepEqual(toScopes(['apps/web'], ROOT, ROOT), want);
+  assert.deepEqual(toScopes(['./apps/web/'], ROOT, ROOT), want);
+  assert.deepEqual(toScopes(['/repo/apps/web'], '/elsewhere', ROOT), want);
+  assert.deepEqual(toScopes(['web'], '/repo/apps', ROOT), want);
+  const results = [{ filePath: '/repo/apps/web/src/a.ts', messages: [msg(ASSERT)] }];
+  assert.equal(check(results, {}, toScopes(['./apps/web/'], ROOT, ROOT)).ok, false);
 });
 
 test('any other error fails without a baseline, a warning does not', () => {
