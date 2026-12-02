@@ -70,9 +70,12 @@ import {
  *   the reading's timestamp.
  * Together they split device→hub time from hub→push time. Metrics are
  * pre-aggregated by the exporter and never sampled, unlike requests and traces.
- * They carry no device or user attribute; the only attribute is
+ * They carry no device or user attribute; the only attributes are
  * `negative: true` on a reading stamped after the time it is compared with
- * (clock skew), recorded as 0.
+ * (clock skew), recorded as 0, and, on the push lag only, `late: true` when it
+ * is over {@link READING_TO_SCREEN_MS} (#598): the Reading-to-screen objective
+ * counts late pushes by that attribute, since the exporter sends a histogram as
+ * count, sum, min and max per minute, never its percentiles.
  *
  * TRACES (#222). Each valid reading gets one CONSUMER span,
  * `broadcastTemperature reading`, whose parent is the message's `traceparent`
@@ -212,6 +215,10 @@ function arrayOrEmpty(value: unknown): unknown[] {
 
 /** Push lag: push time minus the reading's timestamp. Source-fixed name. */
 export const PUSH_LAG_METRIC = API_METRICS.readingPushLag.name;
+/** The Reading-to-screen objective (#433 decision 10): a push lag over this is
+ *  recorded with `late: true`. The `reading-to-screen` alert in
+ *  apps/infrastructure/modules/monitoring/main.tf counts those. */
+export const READING_TO_SCREEN_MS = 10 * 1000;
 /** Hub lag: `iothub-enqueuedtime` minus the reading's timestamp. Source-fixed name. */
 export const HUB_LAG_METRIC = API_METRICS.readingHubLag.name;
 
@@ -322,7 +329,10 @@ function recordReadingLatency(
         continue;
       }
       const push = lag(pushedMs, readingMs);
-      pushLag.record(push.value, push.attributes);
+      pushLag.record(
+        push.value,
+        push.value > READING_TO_SCREEN_MS ? { ...push.attributes, late: true } : push.attributes
+      );
       if (iothubEnqueuedTime !== undefined) {
         const hub = lag(Date.parse(iothubEnqueuedTime), readingMs);
         hubLag.record(hub.value, hub.attributes);
