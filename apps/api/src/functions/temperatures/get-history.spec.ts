@@ -13,7 +13,12 @@ import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/fu
 import type { Device, TemperatureHistoryResponse } from '@meatgeekv2/api-interfaces';
 
 import { principalFromRequest } from '../../shared/auth/principal';
+import { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { DevicesRepository } from '../../shared/cosmos/devices-repository';
+import {
+  COOKS_READ_CHARGE,
+  FakeCooksContainer,
+} from '../../shared/cosmos/fake-cooks-container.testing';
 import {
   FAKE_ACCOUNT_ENDPOINT,
   FakeDevicesContainer,
@@ -26,7 +31,11 @@ import {
 } from '../../shared/cosmos/fake-temperatures-container.testing';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { TemperaturesRepository } from '../../shared/cosmos/temperatures-repository';
-import { getTemperatureHistoryHandler, type TemperatureHistoryHandlerDeps } from './get-history';
+import {
+  getTemperatureHistoryHandler,
+  withinCookWindow,
+  type TemperatureHistoryHandlerDeps,
+} from './get-history';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -89,7 +98,9 @@ function device(overrides: Partial<Device> = {}): Device {
 function setup() {
   const devices = new FakeDevicesContainer();
   const temperatures = new FakeTemperaturesContainer();
+  const cooks = new FakeCooksContainer();
   const getDevicesRepository = jest.fn(() => new DevicesRepository(devices.asContainer()));
+  const getCooksRepository = jest.fn(() => new CooksRepository(cooks.asContainer()));
   const getTemperaturesRepository = jest.fn(
     () => new TemperaturesRepository(temperatures.asContainer())
   );
@@ -97,8 +108,17 @@ function setup() {
     resolvePrincipal: principalFromRequest,
     getDevicesRepository,
     getTemperaturesRepository,
+    getCooksRepository,
   };
-  return { devices, temperatures, deps, getDevicesRepository, getTemperaturesRepository };
+  return {
+    devices,
+    temperatures,
+    cooks,
+    deps,
+    getDevicesRepository,
+    getTemperaturesRepository,
+    getCooksRepository,
+  };
 }
 
 /** An owned device with `count` readings, one second apart from 16:00:00. */
@@ -177,7 +197,6 @@ describe('GET /temperatures/history', () => {
     await getTemperatureHistoryHandler(
       request({
         deviceId: DEVICE,
-        cookId: 'cook-7',
         // Offsets and second precision normalise to UTC with milliseconds.
         startTime: '2026-08-14T18:00:00+02:00',
         endTime: '2026-08-14T17:00:00Z',
@@ -189,7 +208,7 @@ describe('GET /temperatures/history', () => {
 
     const where =
       'c.deviceId = @deviceId AND c.SystemProperties["iothub-connection-device-id"] = @deviceId ' +
-      'AND IS_OBJECT(c.Body) AND c.Body.cookId = @cookId ' +
+      'AND IS_OBJECT(c.Body) ' +
       'AND c.SystemProperties["iothub-enqueuedtime"] >= @startTime ' +
       'AND c.SystemProperties["iothub-enqueuedtime"] < @endTime';
     expect(temperatures.queries).toHaveLength(1);
@@ -200,7 +219,6 @@ describe('GET /temperatures/history', () => {
     );
     expect(pageQuery.parameters).toEqual([
       { name: '@deviceId', value: DEVICE },
-      { name: '@cookId', value: 'cook-7' },
       { name: '@startTime', value: '2026-08-14T16:00:00.000Z' },
       { name: '@endTime', value: '2026-08-14T17:00:00.000Z' },
     ]);
@@ -298,7 +316,11 @@ describe('GET /temperatures/history', () => {
       routedDocument({
         deviceId: DEVICE,
         enqueuedTime: '2026-08-14T16:00:01.000Z',
-        body: { deviceId: 'spoofed-device', timestamp: '2026-08-14T16:00:01.000Z', smokerTemp: 250 },
+        body: {
+          deviceId: 'spoofed-device',
+          timestamp: '2026-08-14T16:00:01.000Z',
+          smokerTemp: 250,
+        },
       })
     );
 
@@ -700,5 +722,335 @@ describe('GET /temperatures/history: the claim bound (HAR-136)', () => {
 
     expect(times(response)).toHaveLength(3);
     expect(temperatures.queries[0].parameters).toEqual([{ name: '@deviceId', value: DEVICE }]);
+  });
+});
+
+describe("GET /temperatures/history?cookId: the Cook's time window (#588)", () => {
+  const COOK_ID = 'cook-588';
+  const times = (response: HttpResponseInit) => page(response).readings.map(r => r.timestamp);
+
+  /**
+   * Readings at 16:00:00 … 16:00:09. The first two after the start carry no
+   * cook id (the device has not heard of the Cook yet); the rest carry
+   * `tagged`. The Cook ran from 16:00:02 to 16:00:06.
+   */
+  function cookOnDevice(
+    cookOverrides: Record<string, unknown> = {},
+    tagged: (second: number) => string | undefined = s => (s >= 4 ? COOK_ID : undefined)
+  ) {
+    const fixture = setup();
+    fixture.devices.seed(device());
+    for (let second = 0; second < 10; second += 1) {
+      const enqueuedTime = new Date(Date.UTC(2026, 7, 14, 16, 0, second)).toISOString();
+      const cookId = tagged(second);
+      fixture.temperatures.seed(
+        routedDocument({
+          deviceId: DEVICE,
+          enqueuedTime,
+          body: {
+            deviceId: DEVICE,
+            timestamp: enqueuedTime,
+            smokerTemp: 200 + second,
+            ...(cookId !== undefined ? { cookId } : {}),
+          },
+        })
+      );
+    }
+    fixture.cooks.seed({
+      id: COOK_ID,
+      userId: USER_ID,
+      deviceId: DEVICE,
+      status: 'completed',
+      startTime: '2026-08-14T16:00:02.000Z',
+      endTime: '2026-08-14T16:00:06.000Z',
+      ...cookOverrides,
+    });
+    return fixture;
+  }
+
+  it("returns every Reading in [startTime, endTime) from the Cook's Device, tagged or not", async () => {
+    // Untagged just after the start; tagged with the stopped Cook just after the stop.
+    const { deps, temperatures } = cookOnDevice();
+
+    const response = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID }),
+      context().ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(times(response)).toEqual([
+      '2026-08-14T16:00:02.000Z',
+      '2026-08-14T16:00:03.000Z',
+      '2026-08-14T16:00:04.000Z',
+      '2026-08-14T16:00:05.000Z',
+    ]);
+    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
+      String(READ_CHARGE + COOKS_READ_CHARGE + TEMPERATURES_QUERY_CHARGE)
+    );
+    // The window is in the one query, on the (deviceId, enqueued time) index.
+    expect(temperatures.queries).toHaveLength(1);
+    const [pageQuery] = temperatures.queries;
+    expect(pageQuery.query).not.toContain('cookId');
+    expect(pageQuery.query).toContain(
+      'ORDER BY c.deviceId ASC, c.SystemProperties["iothub-enqueuedtime"] ASC'
+    );
+    expect(pageQuery.parameters).toEqual([
+      { name: '@deviceId', value: DEVICE },
+      { name: '@startTime', value: '2026-08-14T16:00:02.000Z' },
+      { name: '@endTime', value: '2026-08-14T16:00:06.000Z' },
+    ]);
+  });
+
+  it('ignores the device tag: a Reading tagged with another cook inside the window is included', async () => {
+    const { deps } = cookOnDevice({}, () => 'some-other-cook');
+
+    const response = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID }),
+      context().ctx,
+      deps
+    );
+
+    expect(times(response)).toHaveLength(4);
+    expect(page(response).readings[0].cookId).toBe('some-other-cook');
+  });
+
+  it('an Active Cook is open: every Reading from its startTime on', async () => {
+    const { deps, temperatures } = cookOnDevice({ status: 'active', endTime: undefined });
+
+    const response = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID }),
+      context().ctx,
+      deps
+    );
+
+    expect(times(response)).toHaveLength(8);
+    expect(times(response)[0]).toBe('2026-08-14T16:00:02.000Z');
+    expect(temperatures.queries[0].parameters).toEqual([
+      { name: '@deviceId', value: DEVICE },
+      { name: '@startTime', value: '2026-08-14T16:00:02.000Z' },
+    ]);
+  });
+
+  it('narrows to the requested startTime and endTime inside the window, never widens it', async () => {
+    const { deps } = cookOnDevice();
+
+    const narrower = await getTemperatureHistoryHandler(
+      request({
+        deviceId: DEVICE,
+        cookId: COOK_ID,
+        startTime: '2026-08-14T16:00:03.000Z',
+        endTime: '2026-08-14T16:00:05.000Z',
+      }),
+      context().ctx,
+      deps
+    );
+    const wider = await getTemperatureHistoryHandler(
+      request({
+        deviceId: DEVICE,
+        cookId: COOK_ID,
+        startTime: '2026-08-14T15:00:00.000Z',
+        endTime: '2026-08-14T17:00:00.000Z',
+      }),
+      context().ctx,
+      deps
+    );
+
+    expect(times(narrower)).toEqual(['2026-08-14T16:00:03.000Z', '2026-08-14T16:00:04.000Z']);
+    expect(times(wider)).toEqual([
+      '2026-08-14T16:00:02.000Z',
+      '2026-08-14T16:00:03.000Z',
+      '2026-08-14T16:00:04.000Z',
+      '2026-08-14T16:00:05.000Z',
+    ]);
+  });
+
+  it('a requested window outside the Cook is an empty page', async () => {
+    const { deps } = cookOnDevice();
+
+    const response = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID, startTime: '2026-08-14T16:00:07.000Z' }),
+      context().ctx,
+      deps
+    );
+
+    expect(response.status).toBe(200);
+    expect(page(response)).toEqual({ readings: [], limit: 100, hasMore: false });
+  });
+
+  it('still starts no earlier than the claim (HAR-136)', async () => {
+    const { deps, devices } = cookOnDevice();
+    devices.seed(device({ claimedAt: '2026-08-14T16:00:04.000Z' }));
+
+    const response = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID }),
+      context().ctx,
+      deps
+    );
+
+    expect(times(response)).toEqual(['2026-08-14T16:00:04.000Z', '2026-08-14T16:00:05.000Z']);
+  });
+
+  it('pages through the window with the continuation token', async () => {
+    const { deps } = cookOnDevice();
+
+    const first = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID, limit: '3' }),
+      context().ctx,
+      deps
+    );
+    const second = await getTemperatureHistoryHandler(
+      request({
+        deviceId: DEVICE,
+        cookId: COOK_ID,
+        limit: '3',
+        continuationToken: page(first).continuationToken ?? '',
+      }),
+      context().ctx,
+      deps
+    );
+
+    expect(times(first)).toHaveLength(3);
+    expect(page(first).hasMore).toBe(true);
+    expect(times(second)).toEqual(['2026-08-14T16:00:05.000Z']);
+    expect(page(second).hasMore).toBe(false);
+  });
+
+  const NOT_FOUND_CASES: Array<[string, string, (fixture: ReturnType<typeof setup>) => void]> = [
+    ['an unknown cook id', COOK_ID, () => undefined],
+    [
+      "another user's cook",
+      COOK_ID,
+      fixture =>
+        fixture.cooks.seed({
+          id: COOK_ID,
+          userId: OTHER_USER_ID,
+          deviceId: DEVICE,
+          status: 'active',
+          startTime: '2026-08-14T16:00:02.000Z',
+        }),
+    ],
+    [
+      'a cook of another device',
+      COOK_ID,
+      fixture =>
+        fixture.cooks.seed({
+          id: COOK_ID,
+          userId: USER_ID,
+          deviceId: 'smoker-2',
+          status: 'active',
+          startTime: '2026-08-14T16:00:02.000Z',
+        }),
+    ],
+    [
+      'the device lock id',
+      `active-device:${DEVICE}`,
+      fixture => fixture.cooks.seedCookWithLock(USER_ID, DEVICE, 'cook-locked'),
+    ],
+  ];
+
+  it.each(NOT_FOUND_CASES)(
+    '404 NOT_FOUND for %s, charging both reads and never reading temperatures',
+    async (_name, cookId, arrange) => {
+      const fixture = setup();
+      fixture.devices.seed(device());
+      fixture.temperatures.seed(
+        routedDocument({ deviceId: DEVICE, enqueuedTime: '2026-08-14T16:00:03.000Z' })
+      );
+      arrange(fixture);
+
+      const { ctx, logs } = context();
+
+      const response = await getTemperatureHistoryHandler(
+        request({ deviceId: DEVICE, cookId }),
+        ctx,
+        fixture.deps
+      );
+
+      expect(response.status).toBe(404);
+      expect(logs).toContain(
+        `getTemperatureHistory cook not found (requestCharge=${READ_CHARGE + COOKS_READ_CHARGE} RU)`
+      );
+      expect(response.jsonBody).toEqual({
+        error: 'NOT_FOUND',
+        message: 'Cook not found',
+        requestId: 'inv-9',
+      });
+      expect(header(response, REQUEST_CHARGE_HEADER)).toBe(String(READ_CHARGE + COOKS_READ_CHARGE));
+      expect(fixture.cooks.reads).toEqual([{ id: cookId, partitionKey: USER_ID }]);
+      expect(fixture.temperatures.queries).toEqual([]);
+    }
+  );
+
+  it('404 DEVICE_NOT_FOUND for a device the caller does not own, before reading the cook', async () => {
+    const fixture = cookOnDevice();
+    fixture.devices.seed(device({ userId: OTHER_USER_ID }));
+
+    const response = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID }),
+      context().ctx,
+      fixture.deps
+    );
+
+    expect(response.status).toBe(404);
+    expect((response.jsonBody as { error: string }).error).toBe('DEVICE_NOT_FOUND');
+    expect(fixture.cooks.reads).toEqual([]);
+  });
+
+  it('without cookId, the cooks container is never read', async () => {
+    const { deps, getCooksRepository } = ownedWithReadings(2);
+
+    await getTemperatureHistoryHandler(request({ deviceId: DEVICE }), context().ctx, deps);
+
+    expect(getCooksRepository).not.toHaveBeenCalled();
+  });
+
+  it('500 for a stored cook whose startTime does not parse, never an unbounded page', async () => {
+    const { deps, temperatures } = cookOnDevice({ startTime: 'not-a-date' });
+
+    const response = await getTemperatureHistoryHandler(
+      request({ deviceId: DEVICE, cookId: COOK_ID }),
+      context().ctx,
+      deps
+    );
+
+    expect(response.status).toBe(500);
+    expect(temperatures.queries).toEqual([]);
+  });
+});
+
+describe('withinCookWindow (#588)', () => {
+  const START = '2026-08-14T16:00:02.000Z';
+  const END = '2026-08-14T16:00:06.000Z';
+
+  it('an Active Cook with no requested endTime has no endTime key at all', () => {
+    expect(withinCookWindow({ deviceId: DEVICE }, { startTime: START })).toStrictEqual({
+      deviceId: DEVICE,
+      startTime: START,
+    });
+  });
+
+  it("normalises the Cook's stored times to the queried form", () => {
+    expect(
+      withinCookWindow(
+        { deviceId: DEVICE },
+        { startTime: '2026-08-14T18:00:02+02:00', endTime: '2026-08-14T16:00:06Z' }
+      )
+    ).toStrictEqual({ deviceId: DEVICE, startTime: START, endTime: END });
+  });
+
+  it('a requested endTime closes an Active Cook', () => {
+    expect(
+      withinCookWindow({ deviceId: DEVICE, endTime: END }, { startTime: START })
+    ).toStrictEqual({ deviceId: DEVICE, startTime: START, endTime: END });
+  });
+
+  it('throws on a stored time that does not parse', () => {
+    expect(() => withinCookWindow({ deviceId: DEVICE }, { startTime: 'not-a-date' })).toThrow(
+      RangeError
+    );
+    expect(() =>
+      withinCookWindow({ deviceId: DEVICE }, { startTime: START, endTime: 'never' })
+    ).toThrow(RangeError);
   });
 });

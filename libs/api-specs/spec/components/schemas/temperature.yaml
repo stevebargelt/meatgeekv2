@@ -28,8 +28,10 @@ TemperatureReading:
       type: string
       minLength: 1
       description: |
-        Cook session this reading belongs to, when the device tagged it.
-        Strict tag-match semantics: see the GET /temperatures/history `cookId`
+        The cook the device believed was running when it sent this reading,
+        when it tagged it. A hint only: it is missing for a few seconds after
+        a start and can be stale after a stop. A reading belongs to a cook by
+        the cook's time window; see the GET /temperatures/history `cookId`
         query parameter.
     smokerTemp:
       type: number
@@ -56,7 +58,7 @@ TemperatureHistoryResponse:
   type: object
   description: |
     Response for GET /temperatures/history (HAR-35). See
-    paths/temperatures.yaml for the strict cookId tag-match contract and the
+    paths/temperatures.yaml for the `cookId` time-window contract and the
     enqueued-time window and ordering.
   required:
     - readings
