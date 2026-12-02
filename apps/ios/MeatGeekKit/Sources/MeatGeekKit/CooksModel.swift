@@ -30,7 +30,7 @@ public final class CooksModel {
     public nonisolated static let pageSize = 20
     /// The statuses the list can be filtered by (STATUS_FILTERS).
     public nonisolated static let statusFilters: [Components.Schemas.CookStatus] = [.active, .completed]
-    public nonisolated static let emptyMessage = "You have no cooks yet. Start one from a device on the Devices tab."
+    public nonisolated static let emptyMessage = "You have no cooks yet. Start one with Start a cook (+)."
     public nonisolated static let filteredEmptyMessage = "No cooks match these filters."
 
     public private(set) var list: ListState = .loading
@@ -197,6 +197,61 @@ public final class CooksModel {
     /// devices (released, or the devices are not read yet): `deviceLabel`.
     public func deviceName(for deviceID: String) -> String {
         devices.device(id: deviceID)?.name ?? deviceID
+    }
+
+    /// Which devices the Cooks tab's Start a cook offers (#572), or why it is
+    /// greyed out.
+    public enum StartChoice: Equatable, Sendable {
+        /// The devices, or which of them are cooking, are not known yet (or
+        /// the devices could not be read: the Devices tab says why).
+        case loading
+        /// The Owner has no devices.
+        case noDevices
+        /// Every device has an Active Cook.
+        case allBusy
+        /// The devices with no Active Cook, in the devices list's order.
+        case devices([Device])
+
+        public nonisolated static let noDevicesNote = "Claim a Device to start a Cook"
+        public nonisolated static let allBusyNote = "Every Device has an Active Cook"
+
+        public var canStart: Bool {
+            if case .devices = self { return true }
+            return false
+        }
+
+        /// The line at the top of the Cooks list saying why Start a cook is
+        /// greyed out; nil while it is on, or while the devices load.
+        public var note: String? {
+            switch self {
+            case .noDevices: Self.noDevicesNote
+            case .allBusy: Self.allBusyNote
+            case .loading, .devices: nil
+            }
+        }
+    }
+
+    /// The Cooks tab's Start a cook: the devices with no Active Cook. When
+    /// the Active Cooks lookup failed, every device is offered, as the
+    /// Devices tab then offers Start cook on each; the API refuses a busy
+    /// one with 409, which the form shows.
+    public var startChoice: StartChoice {
+        guard case .loaded(let all, _) = devices.list else { return .loading }
+        let free: [Device]
+        switch devices.activeCooks {
+        case .loading: return .loading
+        case .failed: free = all
+        case .loaded: free = all.filter { devices.activeCook(for: $0) == nil }
+        }
+        if all.isEmpty { return .noDevices }
+        return free.isEmpty ? .allBusy : .devices(free)
+    }
+
+    /// The Cooks tab's start form, with a picker of `startChoice`'s devices;
+    /// nil while Start a cook is greyed out.
+    public func startCook() -> StartCookModel? {
+        guard case .devices(let free) = startChoice else { return nil }
+        return StartCookModel(choosingFrom: free, cooks: self)
     }
 
     /// The caller's devices, plus the filtered one when it is not among them
