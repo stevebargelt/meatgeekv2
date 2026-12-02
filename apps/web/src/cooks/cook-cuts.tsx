@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useApi } from '../api/api-context';
-import type { Cook, Cut, Milestone, UpdateCookTargetsRequest } from '../api/client';
+import type { Cook, Cut, Milestone } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { ProblemMessage, ProblemText } from '../api/problem-message';
 import { formatTemperature, type TemperatureUnit } from '../live/format';
@@ -80,8 +80,9 @@ export function CookCuts({
 }
 
 /**
- * The Cuts editor filled with the Cook's Cuts. Save sends every Cut, with the
- * Cook's Smoker Target as it is (one left out would be cleared); the API
+ * The Cuts editor filled with the Cook's Cuts. Save reads the Cook again and
+ * sends every Cut, with that read's Smoker Target (one left out would be
+ * cleared); the API
  * decides which Milestones stay reached. A 400 about a Cut shows next to its
  * field, as on the start form.
  */
@@ -102,10 +103,22 @@ function ChangeCuts({
   const [problem, setProblem] = useState<ApiProblem | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
-  async function save(body: UpdateCookTargetsRequest) {
+  async function save() {
     setSaving(true);
     setProblem(undefined);
     try {
+      // The route has no If-Match and clears a Smoker Target the body leaves
+      // out, so the body takes the Smoker Target and the stored Milestones
+      // from the Cook as it is now, not as the page loaded it: another device
+      // may have changed them since (an acknowledged Milestone sets one).
+      const latest = await api.GET('/cooks/{cookId}', {
+        params: { path: { cookId: cook.id } },
+      });
+      if (latest.data === undefined) {
+        setProblem(problemFromResponse(latest.error, latest.response));
+        return;
+      }
+      const body = toUpdateTargetsRequest(cuts, latest.data, unit);
       const { data, error, response } = await api.PUT('/cooks/{cookId}/targets', {
         params: { path: { cookId: cook.id } },
         body,
@@ -133,7 +146,7 @@ function ChangeCuts({
     const found = validateCuts(cuts, unit);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
-    void save(toUpdateTargetsRequest(cuts, cook, unit));
+    void save();
   }
 
   return (

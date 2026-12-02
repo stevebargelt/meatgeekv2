@@ -265,7 +265,8 @@ describe('Change cuts on the Cook page (#624)', () => {
         { smokerTarget: 250, cuts: STORED },
         unit
       );
-      expect(body).toEqual({
+      // Strict: a Milestone with no Smoker Target has no smokerTarget key at all.
+      expect(body).toStrictEqual({
         smokerTarget: 250,
         cuts: [
           {

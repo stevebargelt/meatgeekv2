@@ -1,6 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Page, Route } from '@playwright/test';
 import type { components, operations } from '@meatgeekv2/api-specs/types';
+// The route's own body rules (CODING_STANDARDS.md, "Fakes mirror the API"), so
+// the fake cannot accept a body the API refuses. A test fake reaching into the
+// API's source is the point here, so the project boundary is waived for it.
+// eslint-disable-next-line @nx/enforce-module-boundaries
+import {
+  validateCookTargets,
+  type ValidCookTargets,
+} from '../../../api/src/functions/cooks/cook-requests';
 import { FROZEN_NOW_MS, frozenIso } from './clock';
 import { corsHeaders, fulfillPreflight } from './http';
 
@@ -172,20 +180,27 @@ export class FakeApi {
       return cook ? reply(200, this.stopCook(cook)) : reply(404, notFound('NOT_FOUND'));
     }
     if (method === 'PUT' && (params = match(/^\/cooks\/([^/]+)\/targets$/))) {
+      // As update-cook-targets.ts: the body's rules first (the route's own
+      // validateCookTargets), then 404, then 409.
+      const validated = validateCookTargets(recorded.body);
+      if (!validated.ok) return reply(400, validationError(validated.message));
       const cook = this.cooks.get(params[0]);
       if (!cook) return reply(404, notFound('NOT_FOUND'));
       if (cook.status !== 'active') return reply(409, cookNotActive());
-      return reply(200, this.updateTargets(cook, recorded.body as UpdateCookTargetsRequest));
+      return reply(200, this.updateTargets(cook, validated.value));
     }
     if (
       method === 'POST' &&
       (params = match(/^\/cooks\/([^/]+)\/milestones\/([^/]+)\/acknowledge$/))
     ) {
+      // As acknowledge-milestone.ts: an unknown Cook is 404, one not running
+      // 409, and only then an unknown Milestone 404.
       const cook = this.cooks.get(params[0]);
-      const milestoneId = params[1];
-      const milestone = cook?.cuts?.flatMap(c => c.milestones).find(m => m.id === milestoneId);
-      if (!cook || !milestone) return reply(404, notFound('NOT_FOUND'));
+      if (!cook) return reply(404, notFound('NOT_FOUND'));
       if (cook.status !== 'active') return reply(409, cookNotActive());
+      const milestoneId = params[1];
+      const milestone = cook.cuts?.flatMap(c => c.milestones).find(m => m.id === milestoneId);
+      if (!milestone) return reply(404, notFound('NOT_FOUND'));
       return reply(200, this.acknowledgeMilestone(cook, milestone));
     }
     if (method === 'GET' && (params = match(/^\/cooks\/([^/]+)\/chart$/))) {
@@ -311,10 +326,7 @@ export class FakeApi {
    * apps/api/src/functions/cooks/milestone-rule.ts). A new Smoker
    * Target joins the history; one left out is cleared.
    */
-  private updateTargets(
-    cook: Cook,
-    body: UpdateCookTargetsRequest
-  ): Json<'updateCookTargets', 200> {
+  private updateTargets(cook: Cook, body: ValidCookTargets): Json<'updateCookTargets', 200> {
     const stored = new Map(
       (cook.cuts ?? []).flatMap(cut =>
         cut.milestones.map(m => [m.id, { milestone: m, foodPort: cut.foodPort }] as const)
@@ -425,6 +437,10 @@ function cookActive(): Json<'deleteDevice', 409> {
     message: 'Stop the active cook before releasing this device',
     requestId: randomUUID(),
   };
+}
+
+function validationError(message: string): Json<'updateCookTargets', 400> {
+  return { error: 'VALIDATION_ERROR', message, requestId: randomUUID() };
 }
 
 function cookNotActive(): Json<'updateCookTargets', 409> {
