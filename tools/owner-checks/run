@@ -1,0 +1,4 @@
+#!/bin/sh
+# The owner-check runner: tools/owner-checks/run <check id>, or --sitting phone.
+# See docs/development/owner-checks.md.
+exec node "$(dirname "$0")/run.mjs" "$@"

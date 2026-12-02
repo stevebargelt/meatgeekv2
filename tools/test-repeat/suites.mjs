@@ -310,6 +310,15 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The owner-check runner (#661) ------------------------------------------
+  {
+    id: 'owner-checks',
+    command: ['node', 'tools/owner-checks/run-tests.mjs'],
+    paths: ['tools/owner-checks/**'],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The iOS hand-push sender (#248) ----------------------------------------
   {
     id: 'ios-live-activity-push',
