@@ -1,437 +1,67 @@
-# Observability Strategy
-
-## Overview
-
-MeatGeek V2 uses **OpenTelemetry as the default instrumentation discipline** for everything server- and device-side, exporting to **Azure Application Insights** as the single backend for backend/device telemetry. There are exactly **two deliberate exemptions** from OTel — the two client surfaces — because each has a first-party SDK that fits its platform better than a generic OTel pipeline. The rule is: OTel unless you are one of the two named client exemptions.
-
-## OTel with Two Exemptions
-
-Observability in MeatGeek V2 runs in **three lanes**. Two of the three lanes are OTel-native; the client lanes are the exemptions.
-
-| Lane | Surfaces | Instrumentation | Backend |
-| --- | --- | --- | --- |
-| **1. Server + Device (OTel)** | `data-pusher` (Go), `device-controller` (Go), `api` Azure Functions (TypeScript) | **OpenTelemetry** — OTel Go SDK on the two Go services; `@azure/monitor-opentelemetry` distribution on the Functions app | **Azure Application Insights** — the Functions app exports through the `@azure/monitor-opentelemetry` (Azure Monitor) exporter; the two Go services export **OTLP → OTel Collector (`otlphttp` exporter + `azure_auth` extension with an explicit `https://monitor.azure.com/.default` scope, authenticating via a user-assigned Container App managed identity) → Azure Monitor native OTLP ingestion (DCE + `azapi` DCR) → App Insights** (App Insights does not accept raw OTLP, so the collector is the required translation hop; this native-OTLP forwarding leg is **authored + static-validated, not operational** — see Bucket A/C caveats and MG-34) |
-| **2. React web (exemption #1)** | Web dashboard (React) | **Application Insights JavaScript SDK** (`@microsoft/applicationinsights-web`) — *not* OTel | **Azure Application Insights** |
-| **3. Native iOS (exemption #2)** | Mobile app (native iOS, Swift, in `apps/ios`) | **Sentry** (Sentry Cocoa SDK, `sentry-cocoa`) — *not* OTel, *not* App Insights | **Sentry** |
-
-Why the exemptions:
-
-- **React web → App Insights JS SDK.** The App Insights JS SDK gives page-view, AJAX-dependency, and browser-exception correlation out of the box and lands in the same App Insights resource as the backend, so a web request and the Function it calls already correlate without a bridge. Wrapping the browser in generic OTel would add work and lose the first-party page instrumentation.
-- **Native iOS → Sentry.** Mobile crash and app-hang grouping, release health, and symbolicated native stack traces are Sentry's core competency and have no equivalent in App Insights. iOS telemetry therefore lands in **Sentry**, a separate backend. The iOS app in `apps/ios` (goal HAR-157) has no Sentry SDK yet; it shares only the OpenAPI contract with the web app.
-
-Lanes 1 and 2 share one Application Insights resource, so backend and web correlate natively. Lane 3 (Sentry) is a **separate backend by design** — see [Sentry vs Application Insights: Ownership Boundary](#sentry-vs-application-insights-ownership-boundary) and the [Trace-ID Copy-Paste Join Workflow](#trace-id-copy-paste-join-workflow-mobile--backend) for how mobile↔backend debugging crosses that boundary.
-
-## MG-6 Implementation Status
-
-MG-6 lands observability in three buckets. This section is the authoritative status; the rest of the document describes the target design, some of which is shipped and some of which is still gated.
-
-- **Bucket A — OTel instrumentation (IMPLEMENTED).** The OTel discipline described here is shipped across `data-pusher`, `device-controller`, and the `api` Functions app, plus this document. Both Go services run an OTel `TracerProvider` with `AlwaysSample` and a swappable span exporter (a no-op exporter offline; an OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), and set W3C Trace Context as the global propagator. The Go OTLP exporter's operational target is the **OTel Collector** (`apps/infrastructure/otel-collector/`), reached via `OTEL_EXPORTER_OTLP_ENDPOINT`; the collector's `otlphttp` exporter posts to the full native-OTLP `traces_endpoint` URL on a **Data Collection Endpoint (DCE)** — routed by URL path to a **Data Collection Rule (DCR)** that lands in the workspace-based App Insights tables — authenticated by the `azure_auth` extension via a **user-assigned Container App managed identity** with an explicitly-configured `https://monitor.azure.com/.default` scope (Entra-only; App Insights `local_authentication_enabled` stays `false`) — App Insights does not accept raw OTLP, so the collector is the required translation hop. This native-OTLP forwarding leg is **authored + static-validated only, not operational**: live Go-span-to-App-Insights proof is gated on **MG-34** (secure off-VNet edge ingress + the live proof and negative RBAC check), which is itself **MG-24** (Container Apps environment)/**MG-25** (native-OTLP preview acceptance)-gated. The native-OTLP `traces_endpoint`, the explicit `azure_auth` scope (`https://monitor.azure.com/.default`), the `azapi` native-OTLP DCR shape (built-in `Microsoft-OTel-Traces-*` streams), and the pinned Contrib collector version (`0.151.0` by tag + digest; floor `>=0.132.0` native OTLP / `>=0.148.0` `azure_auth` syntax / `>0.150.0` outside advisory `GHSA-pjv4-3c63-699f`) are **DOC-VERIFIED against Microsoft primary sources but operationally unverified — to confirm at MG-25**. The Functions app runs the `@azure/monitor-opentelemetry` distribution with fixed-ratio 50% sampling. **Cross-hop propagation is built on both sides; the device leg is not exported yet (#222).** Both Go services install the W3C propagator and inject a `traceparent` onto outbound IoT Hub messages (a per-reading W3C trace is minted device-side). On the Functions side, the live IoT Hub receiver `broadcastTemperature` (`apps/api/src/functions/signalr/broadcast-temperature.ts`) starts one CONSUMER span per reading, `broadcastTemperature reading`. Its parent is the message's `traceparent` application property (restored by `extractCorrelation` and `remoteParentContext` in `apps/api/src/shared/telemetry/correlation.ts`), and it carries the six standard dimensions, so the Function's span joins the device's TraceId. That span is a zero-length marker, started and ended before the owner lookup and the SignalR push; those stay in the invocation's own trace. The Functions app samples traces at 50% by a hash of the TraceId (`ApplicationInsightsSampler`, which ignores the parent's sampled flag), so about half the device traces carry the Function span. A missing or malformed `traceparent` leaves the span in the invocation's own trace. The device-side spans do not reach App Insights yet, because no Pi has an `OTEL_EXPORTER_OTLP_ENDPOINT` to send them to. See Bucket C.
-- **Bucket B — Sentry org / project architecture (PENDING operator decision).** The iOS lane's `traceparent` injection contract is designable now (see [Sentry (iOS lane)](#sentry-ios-lane)), but the Sentry organization, project structure, and DSN specifics await an operator decision and are not yet wired.
-- **Bucket C — the device-to-collector leg and the live end-to-end trace (NOT LIVE, #222).** Live Azure Monitor alerts are no longer part of this bucket: the alerts in [Live alerts](#live-alerts-what-each-one-means-and-what-to-do) are live in dev, Terraform-managed in `apps/infrastructure/modules/monitoring/main.tf`. The live IoT Hub receiver is built and continues the device's trace (Bucket A). Still not live: the collector (`modules/native-otlp/`, count-guarded off by `enable_native_otlp = false`; no Container Apps environment exists in Terraform, and the collector has no ingress by design); a secure way for off-Azure Pis to reach it; onboarding writing `OTEL_EXPORTER_OTLP_ENDPOINT` to the Pi's env file (`apps/data-pusher/deploy/remote-install.sh` writes only the DPS scope, device id, state dir and controller URL); and the live proof that one reading's trace is queryable by TraceId in App Insights. The MG-24 bootstrap these were waiting on has landed; the open work is tracked in #222. The KQL and dashboard definitions below, and the KQL alerts under [Alerting Strategy](#alerting-strategy), are authored against the standard dimensions; queries over device spans return nothing until the collector is live.
-
-> **Env var by runtime — the connection string is not shared with the edge services.** The Functions app reads the Azure-standard `APPLICATIONINSIGHTS_CONNECTION_STRING` (Terraform-managed via the Flex `site_config.application_insights_connection_string` field, which Azure surfaces to the host as this env var — not an app setting) from the environment — never hardcoded — because it exports straight to App Insights through the Azure Monitor exporter. The two Go edge services do **not** read the connection string at all: they select export-vs-no-op on the presence of `OTEL_EXPORTER_OTLP_ENDPOINT` and, when it is set, send OTLP to the collector. The **collector** does **not** use `APPLICATIONINSIGHTS_CONNECTION_STRING` either: under the native-OTLP path its `otlphttp` exporter authenticates to Azure Monitor via the `azure_auth` extension (explicit `https://monitor.azure.com/.default` scope) backed by a **user-assigned managed identity** (Entra-only), so neither tier carries the App Insights connection string on the Go path. (The connection string is used only by the Functions app, for its own Azure Monitor exporter.)
-
-## Architecture
-
-### **Three Pillars of Observability**
-
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│     TRACES      │    │     METRICS     │    │      LOGS       │
-│                 │    │                 │    │                 │
-│ Request flows   │    │ Performance     │    │ Structured      │
-│ Distributed     │    │ counters        │    │ events          │
-│ correlation     │    │ Custom metrics  │    │ Error details   │
-│ Latency         │    │ System health   │    │ Debug info      │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-          │                       │                       │
-          └───────────────────────┼───────────────────────┘
-                                  ▼
-                    ┌─────────────────────────────┐
-                    │    Azure Application        │
-                    │        Insights            │
-                    │                            │
-                    │  Unified correlation and   │
-                    │      analysis platform    │
-                    └─────────────────────────────┘
-```
-
-### **Correlation Strategy for Parallel Architecture**
-
-Since MeatGeek V2 routes each reading down parallel paths (storage today, real-time planned), correlation is critical.
-
-Target: the storage and real-time paths share one `correlation.id` for end-to-end tracing. Device-side injection is implemented (Bucket A): the data pusher puts the cook-scoped `correlation.id` and a per-message `traceparent` on every IoT Hub message, as the [`telemetry`](https://stevebargelt.github.io/meatgeekv2/#/view/telemetry/) view shows. On the backend, `broadcastTemperature` restores both onto its per-reading span (Bucket A, #222); the storage path has no Function, so nothing restores them there; see the [`observability`](https://stevebargelt.github.io/meatgeekv2/#/view/observability/) view for what exports telemetry today.
-
-## Azure Monitor OpenTelemetry Distribution
-
-### **Why Use Azure Monitor Distribution**
-
-Instead of generic OpenTelemetry exporters, we use Azure Monitor's distribution for:
-
-- ✅ **Pre-configured for Azure**: Optimized batching, compression, retry logic
-- ✅ **Automatic correlation**: Built-in correlation between traces, metrics, and logs
-- ✅ **Native integration**: Better performance with Application Insights  
-- ✅ **Less configuration**: Reduces boilerplate setup code
-- ✅ **Automatic dependency tracking**: CosmosDB, Event Hub, SignalR calls traced automatically
-
-### **Implementation by Component**
-
-#### **Azure Functions (TypeScript)**
-
-```typescript
-// apps/api/src/shared/telemetry/setup.ts
-import { useAzureMonitor } from '@azure/monitor-opentelemetry';
-import { Resource } from '@opentelemetry/resources';
-import { SemanticResourceAttributes } from '@opentelemetry/semantic-conventions';
-
-export function initializeTelemetry() {
-  // Use Azure Monitor OpenTelemetry Distribution
-  useAzureMonitor({
-    azureMonitorExporterOptions: {
-      connectionString: process.env.APPLICATIONINSIGHTS_CONNECTION_STRING
-    },
-    resource: new Resource({
-      [SemanticResourceAttributes.SERVICE_NAME]: 'meatgeek-api',
-      [SemanticResourceAttributes.SERVICE_VERSION]: process.env.API_VERSION || '1.0.0',
-      [SemanticResourceAttributes.DEPLOYMENT_ENVIRONMENT]: process.env.ENVIRONMENT || 'dev'
-    }),
-    // 50% trace sampling on the Functions app lives HERE, in the OTel
-    // distribution, as a fixed-ratio sampler — NOT in host.json.
-    samplingRatio: 0.5,
-    enableLiveMetrics: true
-  });
-}
-```
-
-> **Where the 50% Functions sampling actually lives.** The Functions app samples at 50% via **`samplingRatio: 0.5`** in the `@azure/monitor-opentelemetry` `useAzureMonitor()` call above — a fixed-ratio OTel sampler. This is **not** configured through `host.json` adaptive sampling. The `logging.applicationInsights.samplingSettings` block in `apps/api/host.json` governs the *classic* Functions host SDK's adaptive sampling and does **not** control the OpenTelemetry distribution's trace sampler; the two are independent, and the OTel `samplingRatio` is the authoritative knob for OTel traces. The Go services (`data-pusher`, `device-controller`) use `AlwaysSample` — their telemetry volume is small enough that under-sampling would lose signal.
-
-#### **Go services — `data-pusher` and `device-controller`**
-
-Both Go services share one setup pattern. The canonical implementation is the tracing bootstrap at `apps/data-pusher/internal/telemetry/tracing.go`; `device-controller` mirrors it. The snippet below reflects the **shipped implementation** — an OTel `TracerProvider` with `AlwaysSample`, a swappable span exporter (a no-op exporter offline; an OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), and W3C Trace Context set as the global propagator so the `traceparent` injected onto IoT Hub messages is continued downstream by the `broadcastTemperature` receiver. The OTLP exporter's operational target is the **OTel Collector** (set via `OTEL_EXPORTER_OTLP_ENDPOINT`), whose `otlphttp` exporter forwards to **Azure Monitor native OTLP ingestion** (via the `traces_endpoint` on a DCE + `azapi` DCR → workspace-based App Insights tables), authenticated by the `azure_auth` extension (explicit `https://monitor.azure.com/.default` scope) via a user-assigned managed identity — App Insights does not accept raw OTLP, so exporting straight at its ingestion endpoint does not deliver telemetry. The edges are unchanged by this: they still just set `OTEL_EXPORTER_OTLP_ENDPOINT`. The collector's native-OTLP leg is **authored + static-validated, not operational** (live proof MG-34-gated; see Bucket A/C).
-
-```go
-// apps/data-pusher/internal/telemetry/tracing.go
-package telemetry
-
-import (
-    "context"
-    "fmt"
-    "os"
-    "strings"
-
-    "go.opentelemetry.io/otel"
-    "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-    "go.opentelemetry.io/otel/propagation"
-    "go.opentelemetry.io/otel/sdk/resource"
-    "go.opentelemetry.io/otel/sdk/trace"
-    semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
-)
-
-// SetupTracing initializes OpenTelemetry tracing with Azure Monitor.
-func SetupTracing(ctx context.Context, _ string) (func(), error) {
-    res, err := resource.New(ctx,
-        resource.WithAttributes(
-            semconv.ServiceName("meatgeek-pusher"),
-            semconv.ServiceVersion("1.0.0"),
-            semconv.ServiceInstanceID("meatgeek-pusher-1"),
-        ),
-    )
-    if err != nil {
-        return nil, fmt.Errorf("failed to create resource: %w", err)
-    }
-
-    var exporter trace.SpanExporter
-    if strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")) != "" {
-        // Real export path: an OTLP/HTTP span exporter. Its operational target
-        // is the OTel Collector, named by OTEL_EXPORTER_OTLP_ENDPOINT; the
-        // collector's otlphttp exporter forwards to Azure Monitor native OTLP
-        // ingestion (DCE/DCR), authenticated by the azure_auth extension via a
-        // user-assigned managed identity. (App Insights does not accept raw
-        // OTLP, so pointing this exporter straight at the ingestion endpoint
-        // does not deliver telemetry.) Export vs. no-op is selected SOLELY on
-        // the presence of OTEL_EXPORTER_OTLP_ENDPOINT — no App Insights
-        // connection string is ever read here, and the collector no longer uses
-        // one either (managed-identity auth). Swappable by design until the
-        // Azure Monitor Go exporter is GA.
-        exporter, err = otlptracehttp.New(ctx) // reads endpoint from OTEL_EXPORTER_OTLP_ENDPOINT
-        if err != nil {
-            return nil, fmt.Errorf("failed to create exporter: %w", err)
-        }
-    } else {
-        // Dev / offline mode — no OTLP endpoint configured, spans dropped locally.
-        exporter = &noOpExporter{}
-    }
-
-    tp := trace.NewTracerProvider(
-        trace.WithBatcher(exporter),
-        trace.WithResource(res),
-        trace.WithSampler(trace.AlwaysSample()), // volume is small; never under-sample
-    )
-    otel.SetTracerProvider(tp)
-
-    // W3C Trace Context: makes the traceparent injected onto IoT Hub messages
-    // interoperate with the downstream Functions / API layers.
-    otel.SetTextMapPropagator(propagation.TraceContext{})
-
-    return func() { _ = tp.Shutdown(context.Background()) }, nil
-}
-```
-
-> **Status (MG-6, Bucket A — implemented):** the Go services ship an OTel `TracerProvider` with `AlwaysSample`, a swappable OTLP/HTTP span exporter (no-op offline; when configured, aimed at the OTel Collector via `OTEL_EXPORTER_OTLP_ENDPOINT`, whose `otlphttp` exporter forwards to Azure Monitor native OTLP ingestion (DCE + `azapi` DCR) authenticated by the `azure_auth` extension (explicit `https://monitor.azure.com/.default` scope) via a user-assigned managed identity — **authored + static-validated, not operational**; live proof MG-34-gated), and the W3C Trace Context propagator installed so a `traceparent` is injected onto outbound IoT Hub messages. The Functions layer continues it: `broadcastTemperature` starts its per-reading span under the message's `traceparent` (#222). The device spans are not exported yet (Bucket C). The OTLP endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT`) is supplied **via environment variables only** — with no hardcoded values; the edge services never read an App Insights connection string. Dimension placement differs by service: the environment-invariant dimensions (`service.name`, `component`, `environment`) are copied onto the OTel **resource** (so they ride every span/metric of that service); `data-pusher` attaches `device.id`/`cook.id`/`correlation.id`/`processing.path` **per span** when values exist, while `device-controller` stamps all six on its resource with `"none"` placeholders for the dimensions that have no device-level value (`cook.id`, `correlation.id`).
-
-## Custom Dimensions Standard
-
-### **The Six Standard Dimensions (target contract)**
-
-These six keys are the **target** standard custom-dimension set that KQL, workbooks, and alerts are written against — MG-6 AC: *"Standard custom dimensions enforced everywhere."* They must be named exactly as below. How much of the set is actually present today varies by service and by dimension — do not assume all six on every span/metric:
-
-- **Resource-level, always present (`service.name`, `component`, `environment`).** These environment-invariant dimensions are set on the OTel *resource*, so they ride every span and metric a service emits.
-- **Per-span/per-reading, present when a live value exists (`device.id`, `cook.id`, `correlation.id`, `processing.path`).** `data-pusher` attaches these on individual spans when it has a value; `device-controller` stamps them on its resource but uses the `"none"` placeholder for `cook.id` and `correlation.id`, which have no device-level value (`processing.path` is fixed to `device`). So a key being *present* does not guarantee a *meaningful* value.
-- **The realtime receiver restores them; other hops do not.** `broadcastTemperature` restores `correlation.id`/`traceparent` from each inbound message and stamps all six standard dimensions on its `broadcastTemperature reading` span (`extractCorrelation` / `getStandardDimensions` in `apps/api/src/shared/telemetry/correlation.ts`; the invocation id stands in when `correlation.id` is absent). The storage path has no Function, and the Function's other spans (owner lookup, SignalR push) do not carry them, so the standard set is **not** enforced across every hop.
-
-```typescript
-interface StandardDimensions {
-  'device.id': string;        // e.g. "meatgeek3" — physical device identity
-  'cook.id': string;          // e.g. "cook-abc-123", or "none" when no cook is active
-  'correlation.id': string;   // W3C-trace-derived id joining every hop of one reading
-  'processing.path': string;  // 'storage' | 'realtime' | 'api'
-  'component': string;        // 'device' | 'iot-hub' | 'function' | 'client'
-  'environment': string;      // 'dev' | 'staging' | 'prod'
-}
-```
-
-Notes on the contract:
-
-- **`correlation.id` is trace-context-derived.** It rides device→backend as the IoT Hub message property `correlation.id` (constant `CorrelationIDPropertyName = "correlation.id"` in `apps/data-pusher/internal/iothub/client.go`), alongside the injected `traceparent` (`TraceParentPropertyName = "traceparent"`). The receiving Function, `broadcastTemperature`, restores it onto its per-reading span with `extractCorrelation` (#222). MG-6 defines the target as **W3C Trace Context** propagation across `device-controller → data-pusher → IoT Hub → Functions → CosmosDB → SignalR`; today the device→IoT-Hub half emits the trace context and the receiver's per-reading span continues it; the device spans are not exported until the collector is live (Bucket C, #222), and the Cosmos DB and SignalR hops are not in the device's trace.
-- **These six are the standard set — not the *only* attributes.** Individual spans still attach span-local detail (`sensor.type`, `temperature.value`, `message.type`, `message.count`, etc.). Those are useful extras but are **not** part of the enforced standard-dimension contract and must not be relied on as universally present. Earlier drafts of this doc also listed `user.id` and `message.type` as "standard" dimensions — they are **not** in the canonical six and have been demoted to optional span-local attributes.
-
-### **Implementation Example**
-
-```typescript
-// libs/tracing/src/lib/correlation-helper.ts
-export class CorrelationHelper {
-  // Generate correlation ID for new temperature reading
-  static generateCorrelationId(deviceId: string, timestamp: Date): string {
-    const ts = timestamp.getTime().toString(36);
-    const random = Math.random().toString(36).substring(2, 8);
-    return `${deviceId}-${ts}-${random}`;
-  }
-
-  // Add the six standard dimensions to all telemetry
-  static getStandardDimensions(context: {
-    deviceId: string;
-    cookId?: string;
-    correlationId: string;
-    processingPath: 'storage' | 'realtime' | 'api';
-    component: string;
-  }): Record<string, string> {
-    return {
-      'device.id': context.deviceId,
-      'cook.id': context.cookId || 'none',
-      'correlation.id': context.correlationId,
-      'processing.path': context.processingPath,
-      'component': context.component,
-      'environment': process.env.ENVIRONMENT || 'dev'
-    };
-  }
-
-  // Extract correlation ID from trace context
-  static getCorrelationIdFromTrace(span: Span): string | null {
-    return span.getContext().traceId || null;
-  }
-}
-```
-
-## Tracing Strategy
-
-### **End-to-End Tracing Flow**
-
-> **⚠️ Not yet operational end-to-end (Bucket C / MG-24-gated).** The target is one trace from the device through every backend hop. Only the device-side half is scaffolded today: `device-controller` and `data-pusher` mint a per-reading W3C trace and **inject a `traceparent` (and `correlation.id`) onto the outbound IoT Hub message** (Bucket A — implemented). On the backend, the live receiver `broadcastTemperature` continues the trace with one zero-length `broadcastTemperature reading` span per reading (#222; about half survive the Functions app's 50% sampling). The SignalR push and the Cosmos DB reads are **not** in the device's trace, and the device spans do not reach App Insights until the collector is live (Bucket C). So the end-to-end trace is **not yet live**.
-
-The [`telemetry`](https://stevebargelt.github.io/meatgeekv2/#/view/telemetry/) view shows one reading's path and where `traceparent` and `correlation.id` ride on it; the [`observability`](https://stevebargelt.github.io/meatgeekv2/#/view/observability/) view shows where each service exports its telemetry.
-
-### **Trace Implementation**
-
-#### **Device Controller Tracing**
-
-```go
-// apps/device-controller/internal/sensors/rtd.go
-func (r *RTD) ReadTemperatureWithTracing(ctx context.Context) (float64, error) {
-    tracer := otel.Tracer("meatgeek.device-controller")
-    
-    return tracer.Start(ctx, "temperature.read", func(ctx context.Context, span trace.Span) (float64, error) {
-        // Add standard attributes
-        span.SetAttributes(
-            attribute.String("device.id", r.deviceID),
-            attribute.String("sensor.type", "rtd"),
-            attribute.Int("sensor.channel", r.channel),
-            attribute.String("component", "device"),
-        )
-        
-        // Read temperature
-        temp, err := r.readTemperature()
-        if err != nil {
-            span.RecordError(err)
-            span.SetStatus(codes.Error, err.Error())
-            return 0, err
-        }
-        
-        // Record temperature as metric
-        span.SetAttributes(
-            attribute.Float64("temperature.value", temp),
-            attribute.String("temperature.unit", "fahrenheit"),
-        )
-        
-        return temp, nil
-    })
-}
-```
-
-#### **Azure Functions Tracing**
-
-```typescript
-// apps/api/src/functions/temperatures/broadcast-temperature.ts
-export const broadcastTemperature: EventHubHandler = async (messages, context) => {
-  const tracer = trace.getTracer('meatgeek.realtime');
-  
-  return tracer.startActiveSpan('temperature.broadcast.batch', async (batchSpan) => {
-    const dimensions = CorrelationHelper.getStandardDimensions({
-      deviceId: 'batch',
-      processingPath: 'realtime',
-      correlationId: context.invocationId,
-      component: 'function'
-    });
-    
-    batchSpan.setAttributes(dimensions);
-    batchSpan.setAttributes({
-      'message.count': messages.length,
-      'function.type': 'realtime'
-    });
-
-    // Process each message with individual spans
-    const promises = messages.map(async (eventData, index) => {
-      return tracer.startActiveSpan(`temperature.broadcast.${index}`, async (msgSpan) => {
-        try {
-          // Extract correlation from message
-          const correlationId = eventData.properties?.['correlation.id'] || 
-                               eventData.applicationProperties?.['correlation.id'];
-          
-          const temp = EventDataAdapter.extractTemperatureData(eventData);
-          const deviceMetadata = EventDataAdapter.getDeviceMetadata(eventData);
-          
-          const msgDimensions = CorrelationHelper.getStandardDimensions({
-            deviceId: deviceMetadata.deviceId,
-            cookId: temp.cookId,
-            processingPath: 'realtime',
-            messageType: 'temperature',
-            correlationId: correlationId || context.invocationId,
-            component: 'function'
-          });
-          
-          msgSpan.setAttributes(msgDimensions);
-          msgSpan.setAttributes({
-            'temperature.smoker': temp.smokerTemp || 0,
-            'temperature.food1': temp.food1Temp || 0,
-            'processing.latency': Date.now() - temp.timestamp.getTime()
-          });
-
-          // Broadcast with tracing
-          await signalRService.sendToGroupWithTracing(
-            `device-${temp.deviceId}`, 
-            'temperatureUpdate', 
-            temp,
-            msgSpan
-          );
-
-          msgSpan.addEvent('temperature.broadcasted');
-        } catch (error) {
-          msgSpan.recordException(error);
-          msgSpan.setStatus({ code: SpanStatusCode.ERROR });
-          throw error;
-        }
-      });
-    });
-
-    await Promise.all(promises);
-    batchSpan.setAttributes({ 'broadcast.success_count': promises.length });
-  });
-};
-```
-
-## Metrics Strategy
-
-### **Shipped metrics**
-
-Recorded by the `api` Functions app through the global OpenTelemetry meter
-(`meatgeek-api`) and exported by the Azure Monitor distro to `customMetrics`.
-Metrics are pre-aggregated (one count/sum/min/max row per metric, attribute set
-and minute) and are never sampled: the distro's `samplingRatio: 0.5` is a trace
-sampler only, and the exporter stamps every metric envelope `sampleRate: 100`.
-
-| Metric | Unit | Recorded by | Value | Attributes |
-|---|---|---|---|---|
-| `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per reading pushed to an owner (HAR-150) | push time − the reading's timestamp (device clock) | none, or `negative: true` when the reading is ahead of the push time (recorded as 0) |
-| `meatgeek.reading.hub_lag_ms` | ms | `broadcastTemperature`, per reading pushed to an owner that carries `iothub-enqueuedtime` (HAR-150) | `iothub-enqueuedtime` − the reading's timestamp | none, or `negative: true` when the reading is ahead of the hub time (recorded as 0) |
-
-Like the broadcaster's log line (MG-73 / HAR-60), these carry no device, user or
-cook attribute. The query to read them is in
-[the device runbook](../devices/runbook.md#measuring-latency). The pusher's
-side of the cook round trip is a log field, not a metric: `applyLagMs` on the
-"applied and reported desired properties" line, measured from the desired
-`cookUpdatedAt` the API stamps on every cook PATCH (HAR-152).
-
-### **Custom Metrics (target design)**
-
-```typescript
-// libs/tracing/src/lib/metrics.ts
-import { metrics } from '@opentelemetry/api';
-
-export class MeatGeekMetrics {
-  private static meter = metrics.getMeter('meatgeek', '1.0.0');
-  
-  // Temperature metrics
-  static temperatureGauge = this.meter.createUpDownCounter('meatgeek_temperature', {
-    description: 'Current temperature readings',
-    unit: 'fahrenheit'
-  });
-  
-  static temperatureProcessingLatency = this.meter.createHistogram('meatgeek_processing_latency', {
-    description: 'Time from sensor reading to client update',
-    unit: 'milliseconds'
-  });
-  
-  static cookSessionDuration = this.meter.createHistogram('meatgeek_cook_duration', {
-    description: 'Duration of cook sessions',
-    unit: 'minutes'
-  });
-  
-  static deviceConnectivity = this.meter.createUpDownCounter('meatgeek_device_connectivity', {
-    description: 'Device connectivity status (1=connected, 0=disconnected)'
-  });
-
-  // Record temperature with dimensions
-  static recordTemperature(temp: number, sensor: string, deviceId: string, cookId?: string) {
-    this.temperatureGauge.add(temp, {
-      'sensor': sensor,
-      'device.id': deviceId,
-      'cook.id': cookId || 'none'
-    });
-  }
-  
-  // Record processing latency
-  static recordProcessingLatency(latencyMs: number, path: 'storage' | 'realtime') {
-    this.temperatureProcessingLatency.record(latencyMs, {
-      'processing.path': path
-    });
-  }
-}
-```
-
-## KQL Queries for Analysis
-
-### **Reading spans from `broadcastTemperature` (runnable today)**
-
-Each sampled reading lands as one `requests` row named `broadcastTemperature reading`. A CONSUMER span's row takes its `name` and `operation_Name` from the span's `ai.operation.name` attribute (the Azure Monitor exporter names only SERVER spans after the span itself), so the receiver sets that attribute; before #419 these rows had both empty.
+# Observability
+
+What MeatGeek V2 records about itself today, where it goes, and what to do when an alert fires. This page describes
+only what runs; what is not built yet is listed under [Planned](#planned) and specified in
+[#433](https://github.com/stevebargelt/meatgeekv2/issues/433). A change that adds or removes telemetry, a query or an
+alert updates this page in the same pull request.
+
+## What each part sends today
+
+| Part | What it records | Where it goes |
+| --- | --- | --- |
+| `api` (Azure Functions) | Requests, dependencies, logs, OpenTelemetry spans and three latency histograms, through `@azure/monitor-opentelemetry` | Application Insights `<prefix>-appinsights` (in dev, `meatgeek-v2-dev-appinsights`), workspace-based, in the Log Analytics workspace `<prefix>-logs` |
+| Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
+| `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans, created and then dropped: no Device has an exporter configured | nowhere; logs go to the Pi's journald only |
+| `web` | nothing | — |
+| iOS app | nothing | — |
+
+The workspace has a daily ingestion cap (`ingestion_cap_gb`, 2 GB in dev). The two [ingestion alerts](#ingestion-cap-reached-severity-1)
+watch it.
+
+## The API
+
+`initializeTelemetry` (`apps/api/src/shared/telemetry/setup.ts`) calls `useAzureMonitor` when
+`APPLICATIONINSIGHTS_CONNECTION_STRING` is set, and does nothing when it is not (local runs, CI, unit tests).
+
+- **Sign-in:** Application Insights has `local_authentication_enabled = false`, so the instrumentation key in the
+  connection string cannot write. The Function App sets `APPLICATIONINSIGHTS_AUTHENTICATION_STRING=Authorization=AAD`,
+  and `initializeTelemetry` then gives the exporter the Function App's managed identity, which holds Monitoring
+  Metrics Publisher on the resource.
+- **Resource attributes:** `service.name=meatgeek-api`, `component=function`, `environment` (from `ENVIRONMENT`,
+  default `dev`).
+- **Sampling:** the OpenTelemetry sampler keeps 50% of traces (`samplingRatio: 0.5`), chosen by a hash of the trace
+  id; it ignores the sampled flag of an incoming `traceparent`. The Application Insights resource also has
+  `sampling_percentage = 50` (`apps/infrastructure/main.tf`). `apps/api/host.json` turns on the Functions host's own
+  adaptive sampling with `excludedTypes: Request`, so the host keeps every request row it writes. Metrics are never
+  sampled.
+- **Incoming trace context:** an HTTP request's `traceparent` is continued by the Functions host, so its trace id is
+  the request's `operation_Id`. No client sends one today.
+
+### One span per Reading: `broadcastTemperature`
+
+The IoT Hub receiver `broadcastTemperature` (`apps/api/src/functions/signalr/broadcast-temperature.ts`) starts one
+CONSUMER span per valid Reading, `broadcastTemperature reading`. Its parent is the message's `traceparent`
+application property, which data-pusher sets (restored by `extractCorrelation` and `remoteParentContext` in
+`apps/api/src/shared/telemetry/correlation.ts`), so the span carries the Device's trace id. A missing or malformed
+`traceparent` leaves it in the invocation's own trace. The span is zero-length, started and ended before the Owner
+lookup and the SignalR push; those stay in the invocation's trace. About half the spans are kept (50% sampling).
+
+The span carries six attributes, from `getStandardDimensions` in `correlation.ts`:
+
+| Attribute | Value |
+| --- | --- |
+| `device.id` | the Device id IoT Hub stamped on the message |
+| `cook.id` | the Reading's `cookId`, or `none` |
+| `correlation.id` | the message's `correlation.id` property, or the invocation id when there is none |
+| `processing.path` | `realtime` |
+| `component` | `function` |
+| `environment` | `ENVIRONMENT`, default `dev` |
+
+No other API span or log carries them. The storage path (IoT Hub routing Readings into Cosmos DB) runs no Function,
+so it records nothing of its own.
+
+The span lands as one `requests` row. The Azure Monitor exporter names a CONSUMER span's row after its
+`ai.operation.name` attribute, which the receiver sets (#419):
 
 ```kql
 requests
@@ -441,137 +71,43 @@ requests
 | take 5
 ```
 
-Each row carries `device.id`, `correlation.id`, `cook.id` (`none` when the reading has no cook) and `processing.path=realtime` in `customDimensions`. When the message had a `traceparent`, `operation_Id` is its TraceId. About half the readings appear (50% sampling by TraceId).
+When the message had a `traceparent`, `operation_Id` is the Device's trace id; `customDimensions` holds the six
+attributes above.
 
-### **End-to-End Trace Analysis**
+### Metrics
 
-> **⚠️ Backend half is not yet live (Bucket C / MG-24-gated).** This query assumes every hop's spans carry a shared `correlation.id` in App Insights. Today only the receiver's `broadcastTemperature reading` spans carry it in App Insights (#222). The device-side spans (`device-controller`, `data-pusher`) are not exported until the collector is live (Bucket C), and the `iot-hub`/downstream rows this query expects do not exist. Treat this KQL as authored-against-target, not runnable end-to-end yet.
+Recorded through the meter `meatgeek-api` and exported to `customMetrics`, pre-aggregated per minute (one
+count/sum/min/max row per metric and attribute set). None carries a Device, User or Cook id.
 
-```kql
-// Trace a single temperature reading through both paths
-let correlationId = "meatgeek3-abc123-456";
-traces
-| where customDimensions['correlation.id'] == correlationId
-| project 
-    timestamp,
-    component = customDimensions['component'],
-    processing_path = customDimensions['processing.path'],
-    operation_Name,
-    duration
-| order by timestamp asc
-| extend 
-    path_latency = duration,
-    total_latency = datetime_diff('millisecond', timestamp, first(timestamp))
-```
+| Metric | Unit | Recorded by | Value | Attributes |
+|---|---|---|---|---|
+| `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner | push time − the Reading's timestamp (Device clock) | none, or `negative: true` when the Reading is ahead of the push time (recorded as 0) |
+| `meatgeek.reading.hub_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner that carries `iothub-enqueuedtime` | `iothub-enqueuedtime` − the Reading's timestamp | none, or `negative: true` when the Reading is ahead of the hub time (recorded as 0) |
+| `meatgeek.alert.accept_lag_ms` | ms | `recordTargetsReached`, in `sendAlerts` (`apps/api/src/functions/cooks/target-alerts.ts`), per target alert APNs accepted | APNs acceptance time − the time the target was reached (Device clock) | none, or `late: true` when that is over 2 minutes (`LATE_READING_MS`); a negative lag is recorded as 0 |
 
-### **Parallel Path Comparison**
+The queries to read them are in [the device runbook](../devices/runbook.md#measuring-latency). The pusher's side of
+the Cook round trip is a log field, not a metric: `applyLagMs` on its "applied and reported desired properties" line,
+in journald on the Pi.
 
-```kql
-// Compare storage vs real-time path performance
-traces
-| where customDimensions['message.type'] == 'temperature'
-| where isnotempty(customDimensions['processing.path'])
-| summarize 
-    avg_latency = avg(duration),
-    p95_latency = percentile(duration, 95),
-    success_rate = countif(success == true) * 100.0 / count()
-    by processing_path = tostring(customDimensions['processing.path'])
-| order by processing_path
-```
+## The Device
 
-### **Cook Session Analysis**
+Both Go services run an OpenTelemetry tracer provider that samples every span and sets W3C Trace Context as the
+propagator (`apps/data-pusher/internal/telemetry/tracing.go`, `apps/device-controller/internal/telemetry/setup.go`).
+They export over OTLP/HTTP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; otherwise a no-op exporter drops every
+span. Onboarding (`apps/data-pusher/deploy/remote-install.sh`) does not set it, so no Device exports anything.
 
-```kql
-// Analyze complete cook session traces
-let cookId = "cook-abc-123";
-traces
-| where customDimensions['cook.id'] == cookId
-| project 
-    timestamp,
-    component = customDimensions['component'],
-    operation_Name,
-    temperature_smoker = todouble(customDimensions['temperature.smoker']),
-    duration
-| order by timestamp asc
-| extend cook_progress = row_number()
-```
+What the trace context does today: data-pusher puts a `traceparent` (from its publish span) and a `correlation.id`
+on every Reading it sends to IoT Hub (`apps/data-pusher/internal/iothub/client.go`), and its poll of
+device-controller sends a `traceparent` header that device-controller continues (`internal/httptrace`). Only the
+first of these reaches Azure: it is what makes `broadcastTemperature reading` join the Device's trace id. `simdevice`
+does the same for its own Readings.
 
-### **Device Health Monitoring**
+Spans created (and dropped): data-pusher `collector.poll`, `collector.fetchDeviceStatus`, `reading.enqueue`,
+`publisher.publish` (service `meatgeek-pusher`); device-controller `device-controller <method> <path>` (service
+`device-controller`); simdevice `simdevice.publish`.
 
-Target design: nothing emits `meatgeek_device_connectivity` today, so this query returns nothing. Device silence during a cook is watched by the live [`device-silent-during-cook`](#device-silent-during-cook-severity-2) alert.
-
-```kql
-// Monitor device connectivity and performance
-customMetrics
-| where name == "meatgeek_device_connectivity"
-| extend device_id = tostring(customDimensions['device.id'])
-| summarize 
-    connectivity_score = avg(value),
-    last_seen = max(timestamp)
-    by device_id
-| where connectivity_score < 1.0 or last_seen < ago(5m)
-```
-
-## Dashboards and Alerts
-
-### **1. System Overview Dashboard**
-
-**Widgets:**
-- **Path Health Comparison**: Storage vs Real-time success rates
-- **End-to-End Latency**: P95 latency from device to client
-- **Active Cook Sessions**: Current active cooks with temperature trends
-- **Device Connectivity**: Real-time device status map
-- **Error Rate by Component**: Error distribution across system
-
-**KQL Queries:**
-```kql
-// Real-time system health
-traces
-| where timestamp > ago(5m)
-| summarize 
-    total_requests = count(),
-    error_rate = countif(success != true) * 100.0 / count(),
-    avg_latency = avg(duration)
-    by bin(timestamp, 1m), component = tostring(customDimensions['component'])
-```
-
-### **2. Cook Session Analytics Dashboard**
-
-**Widgets:**
-- **Active Cook Details**: Live temperature charts per cook
-- **Cook History**: Completed cook summaries
-- **Temperature Trends**: Historical temperature patterns
-- **Cook Performance**: Average cook times by meat type
-- **User Engagement**: Cook interaction metrics
-
-**KQL Queries:**
-```kql
-// Cook session temperature progression
-customMetrics
-| where name == "meatgeek_temperature"
-| where customDimensions['cook.id'] != "none"
-| extend 
-    cook_id = tostring(customDimensions['cook.id']),
-    sensor = tostring(customDimensions['sensor'])
-| summarize avg(value) by bin(timestamp, 5m), cook_id, sensor
-```
-
-### **3. Device Performance Dashboard**
-
-**Widgets:**
-- **Device Status Grid**: All devices with health status
-- **Temperature Sensor Health**: Individual sensor performance
-- **Message Rate**: Telemetry rate per device
-- **Network Connectivity**: Connection quality metrics
-- **Hardware Metrics**: CPU, memory, disk usage on Raspberry Pi
-
-### **4. Error Correlation Dashboard**
-
-**Widgets:**
-- **Error Distribution**: Errors by component and type
-- **Failed Traces**: Incomplete end-to-end traces
-- **Dependency Failures**: CosmosDB, SignalR, IoT Hub failures
-- **Recovery Metrics**: Auto-recovery success rates
+The Device's logs stay on the Pi: `journalctl -u meatgeek-pusher` and `journalctl -u meatgeek-controller`. See
+[the device runbook](../devices/runbook.md).
 
 ## Lock-screen activity: refused APNs channel calls (#329)
 
@@ -633,6 +169,19 @@ About one `op=broadcast … status=200 event=update` a minute while readings arr
 ## Live alerts: what each one means and what to do
 
 These are the alerts live in dev today. All of them except the subscription budget are Terraform-managed in `apps/infrastructure/modules/monitoring/main.tf`; the subscription budget is created by an operator script, see [Budgets](#budgets). Every alert emails the action group `<prefix>-alerts` (in dev, `meatgeek-v2-dev-alerts`), except the resource-group budget, which emails the same address (`admin_email`) directly. The conditions below are copied from `main.tf`.
+
+| Alert (`<prefix>-…`) | Terraform resource | Kind | Severity |
+| --- | --- | --- | --- |
+| `function-failure-rate` | `azurerm_monitor_metric_alert.function_failure_rate` | metric, App Insights | 2 |
+| `cosmos-429-rate` | `azurerm_monitor_metric_alert.cosmos_429_rate` | metric, Cosmos DB | 2 |
+| `signalr-connection-failure-rate` | `azurerm_monitor_metric_alert.signalr_connection_failure_rate` | metric, SignalR | 2 |
+| `ingestion-cap-reached` | `azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_cap_reached` | log search, workspace | 1 |
+| `ingestion-near-cap` | `azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_near_cap` | log search, workspace | 2 |
+| `device-silent-during-cook` | `azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook` | log search, workspace | 2 |
+| `role-assignment-write` | `azurerm_monitor_activity_log_alert.role_assignment_write` | activity log | — |
+| `user-assigned-identity-write` | `azurerm_monitor_activity_log_alert.user_assigned_identity_write` | activity log | — |
+| `cosmos-sql-role-assignment-write` | `azurerm_monitor_activity_log_alert.cosmos_sql_role_assignment_write` | activity log | — |
+| `budget` | `azurerm_consumption_budget_resource_group.main` | budget, resource group | — |
 
 ### `cosmos-429-rate` (severity 2)
 
@@ -708,148 +257,20 @@ Cost data reaches budgets several hours late, and Azure evaluates them a few tim
 - **Do, when the subscription is disabled (`check-state` exits 3):** with a spending limit, it stays disabled until the credit resets at the start of the next billing period, unless the owner removes the limit (portal: Subscriptions → the subscription → Remove spending limit). After it is re-enabled, rerun `check-state`.
 - **Do, when the resource-group budget fires:** Cost Management → Cost analysis, cost by resource, in `meatgeek-v2-dev-rg`.
 
-## Alerting Strategy
 
-The KQL alerts in this section are the target design and are not deployed; the live set is [Live alerts](#live-alerts-what-each-one-means-and-what-to-do) above.
+## Planned
 
-### **Critical Alerts**
+[#433](https://github.com/stevebargelt/meatgeekv2/issues/433) specifies the rest and splits it into tickets. In
+short, none of this exists yet:
 
-The former "Device disconnected" query read a `meatgeek_device_connectivity` metric that nothing emits. It is removed; the live [`device-silent-during-cook`](#device-silent-during-cook-severity-2) alert replaces it.
-
-```kql
-// High error rate in real-time path
-traces
-| where customDimensions['processing.path'] == "realtime"
-| where timestamp > ago(5m)
-| summarize error_rate = countif(success != true) * 100.0 / count()
-| where error_rate > 10 // Alert if >10% error rate
-```
-
-```kql
-// Temperature out of safe range
-customMetrics
-| where name == "meatgeek_temperature"
-| where value > 500 or value < 32 // Dangerous temperatures
-| where timestamp > ago(1m)
-```
-
-### **Warning Alerts**
-
-```kql
-// High latency in storage path
-traces
-| where customDimensions['processing.path'] == "storage"
-| where duration > 5000 // >5 seconds
-| where timestamp > ago(5m)
-```
-
-```kql
-// Cook session without temperature updates
-traces
-| where customDimensions['cook.id'] != "none"
-| where customDimensions['message.type'] == "temperature"
-| summarize last_update = max(timestamp) by cook_id = tostring(customDimensions['cook.id'])
-| where last_update < ago(2m) // No updates for 2+ minutes
-```
-
-## Sentry vs Application Insights: Ownership Boundary
-
-Because lane 3 (native iOS) reports to **Sentry** and lanes 1–2 (backend, device, web) report to **Application Insights**, there is a hard ownership boundary. Keeping it hard is a feature, not a limitation — each tool owns the signal it is best at, and neither is asked to be the other.
-
-| Signal | Owner | Never put it in |
-| --- | --- | --- |
-| Backend / device errors and exceptions (Go services, Functions) | **Application Insights** | Sentry |
-| Server-side traces, dependencies, metrics, correlation | **Application Insights** | Sentry |
-| Web (React) page views, browser exceptions, AJAX deps | **Application Insights** (JS SDK) | Sentry |
-| **Mobile (native iOS) crashes, app hangs, release health, native stack traces** | **Sentry** | Application Insights |
-
-Rules:
-
-- **Backend errors → Application Insights. Mobile crashes → Sentry. Do not bridge them.** There is no automated forwarder that copies Sentry issues into App Insights or vice versa, and none should be built. A mobile crash is a Sentry issue; a Function throwing is an App Insights exception. Duplicating either across the boundary produces double-counted, half-correlated noise.
-- The **only** sanctioned crossing of the boundary is a **human carrying a trace id** during a debugging session — see the join workflow below. That is deliberate manual correlation for a specific investigation, not a data pipeline.
-- Do not give the iOS app an OTel or App Insights connection string, and do not add App Insights to the iOS app. The mobile lane is Sentry-only.
-
-## Trace-ID Copy-Paste Join Workflow (mobile ↔ backend)
-
-> **Not exercisable yet — this is the runbook for the *live* system.** The workflow below is the procedure you will follow once the system is deployed; **it cannot be run today.** It requires **both** prerequisites to ship: **(1)** the backend is deployed (Bucket C / **MG-24**) — until then the Functions app is not running, so there is no App Insights telemetry to query; and **(2)** the iOS app's Sentry client injects the outbound `traceparent` (**ticket #7**, a later phase — not yet implemented), so there is no mobile trace id to carry across. `operation_Id` correlation is the correct standard-distro mechanism and becomes the **live join key once both land** — it is target-until-deployed, consistent with the rest of this document. The steps stand as the reference procedure to follow then.
-
-When a bug spans the mobile app and the backend (e.g. "I hit *Start Cook* on my phone and nothing happened"), the two halves live in two different tools. You will join them **manually** by carrying one id across the boundary. This works because the iOS client **will inject** a **W3C `traceparent`** on its outbound HTTP calls (ticket #7, once built), and the Functions app's default OTel propagator (in `@azure/monitor-opentelemetry`) **continues** that inbound HTTP trace rather than starting a new one — so the mobile trace id will land on the standard App Insights `operation_Id` automatically (see [Sentry — traceparent injection contract](#sentry-ios-lane) below). Full preservation *through* the backend (`Functions → CosmosDB → SignalR`) is not yet verified in a running system — there is no live backend until MG-24 — so once live the reliable join key is the inbound-request `operation_Id`.
-
-Step by step (once both prerequisites above have shipped):
-
-1. **Reproduce (or locate) the failing action in Sentry.** Open the Sentry issue / transaction for the mobile event. Sentry records the outbound request's trace context on the event.
-2. **Copy the trace id.** From the Sentry event, copy the **trace id** (the 32-hex-char id, i.e. the middle field of the `traceparent` the client sent: `00-<trace-id>-<span-id>-01`). This is the join key.
-3. **Switch to Application Insights** for the backend resource (lanes 1–2).
-4. **Paste the trace id into a Transaction Search / Logs query.** Because the distro continues the inbound trace, the backend will surface it on the standard **`operation_Id`** dimension automatically — that becomes the live join key once the backend is deployed. (Restoring the same id onto the `correlation.id` custom dimension is *target* state: `extractCorrelation` runs only in the IoT Hub receiver `broadcastTemperature`, not on HTTP requests — see the Bucket-C caveats above. Match `correlation.id` too, but treat any hit on it as target-state, not guaranteed today.)
-
-   ```kql
-   // Backend half of a mobile-initiated request — paste the trace id from Sentry
-   let traceId = "PASTE_TRACE_ID_FROM_SENTRY";
-   union traces, requests, dependencies, exceptions
-   // operation_Id is the LIVE match (distro continues the inbound HTTP trace).
-   // correlation.id is TARGET-STATE for HTTP requests — extractCorrelation runs
-   // only in the IoT Hub receiver; it may return nothing today.
-   | where operation_Id == traceId
-       or customDimensions['correlation.id'] == traceId
-   | project timestamp, itemType, operation_Name,
-             component = tostring(customDimensions['component']),
-             processing_path = tostring(customDimensions['processing.path']),
-             success, duration
-   | order by timestamp asc
-   ```
-
-5. **Read the backend timeline.** Once live, that means the **inbound Functions request trace** the distro continues onto `operation_Id`, plus whatever the distribution auto-instruments **in-process** for that request (including any exception) — matched alongside the Sentry-side mobile view. The mobile symptom and the backend cause are correlated by hand, through the shared trace id. The **full** `device → iot-hub → function → downstream` hop timeline — every hop carrying the shared id — is **target-state**: the receiver continues the trace (#222), but the device spans need the live collector, so it is not available until Bucket C.
-6. **Annotate both sides.** When you resolve it, note the trace id on both the Sentry issue and the App Insights investigation so the join is reproducible. The tools stay separate; the trace id is the durable link.
-
-> The join key is the **W3C trace id**, surfaced on the backend as `operation_Id` (the distro continues the inbound trace); the matching `correlation.id` dimension is target-state until the restore helper is wired (Bucket C / MG-24). It is *not* a Sentry↔App-Insights integration and requires no cross-tool credentials — just copy-paste.
-
-## Sentry (iOS lane)
-
-Sentry is the observability backend for the **native iOS (Swift)** mobile app only. This lane is a **Phase 1 architecture-establishment** effort under MG-6 (Sentry Developer **free tier, $0**); the client SDK **implementation** is a later phase (ticket #7). The iOS app itself (`apps/ios`, goal HAR-157) has no Sentry SDK; the React Native app this lane first targeted was removed in HAR-71. This section documents what is **designable now** — the `traceparent` injection contract that makes the mobile↔backend join above work — and explicitly fences off what requires an **operator decision**.
-
-### Designable now — `traceparent` injection contract
-
-This contract can and should be nailed down now, independent of Sentry org/project shape:
-
-- **Outbound injection (client).** Per this contract, once the client SDK is built (ticket #7) the iOS client **will inject** a **W3C `traceparent`** header on every outbound HTTP request to the backend, format `00-<trace-id>-<span-id>-<flags>`. The client **will derive** it from the active Sentry transaction and **will attach** it to the API request headers (Sentry Cocoa SDK network tracing with `tracePropagationTargets` scoped to the API host, or set explicitly if the SDK does not emit `traceparent` itself). This is the required behavior the client must satisfy, not a running claim today.
-- **Backend preservation.** The Functions app runs W3C Trace Context propagation (the default OTel propagator in `@azure/monitor-opentelemetry`). It **continues** the incoming trace rather than starting a new one, so the mobile-originated `trace-id` lands on the standard App Insights **`operation_Id`** automatically — this is live distro behavior and needs no custom wiring. Two things are **not** yet operational: (1) restoring that id onto the **`correlation.id`** span dimension is scaffolding only — the `extractCorrelation` helper (same mechanism the device→IoT-Hub path documents via the `correlation.id` message property) is **not wired** into a running receiver (Bucket C / MG-24); and (2) preservation *through* `Functions → CosmosDB → SignalR` is a target that is **not yet verified in a running system** (no live backend until MG-24).
-- **Join semantics.** The direct id match is on **`operation_Id`** — once the client injects it (ticket #7), the client's `trace-id` is what the distro will record there, so the copy-paste workflow above will need no translation table. Matching the same id on `correlation.id` becomes available once the restore helper is wired (target state, Bucket C / MG-24). Trace context is the contract; the two backends never talk to each other.
-- **DSN management (contract, not values).** Each Sentry project/environment is addressed by a **DSN supplied via environment variable** (e.g. `SENTRY_DSN`), never hardcoded in the iOS app's source — the same env-var-only discipline the backend uses for `APPLICATIONINSIGHTS_CONNECTION_STRING`. The *number* of DSNs depends on the project-structure decision below.
-
-### ⚠️ PENDING OPERATOR DECISION — Sentry org / project structure / DSN specifics
-
-**Do not guess these.** The following are deliberately left unspecified until the operator chooses; MG-6 AC records this as decided "during implementation."
-
-- **Sentry organization:** the org name / slug for the single-user free-tier org — **TBD by operator.**
-- **Project structure — choose ONE model:**
-  - **(a) One project + environments** — a single Sentry project with `environment` tags (`dev` / `staging` / `prod`). Fewer projects to manage; one DSN with per-environment tagging. **— or —**
-  - **(b) One project per app** — a separate Sentry project per client app/surface. Cleaner per-app issue ownership and quota isolation; one DSN per project.
-  - *The trade-off is issue/quota isolation (b) vs. management simplicity (a). No default is assumed here.*
-- **DSN specifics:** the concrete DSN value(s) and how many exist follow directly from the model chosen above — **TBD by operator.** The *contract* (env-var-only, one DSN per project/environment addressed) is fixed; the *values and count* are not.
-- **Free-tier quotas:** verify current error/transaction/replay quotas against the live Sentry pricing page at implementation time before committing to model (a) vs (b) — **operator to confirm.**
-
-Until the operator records this decision, treat the project-structure and DSN details as **unresolved**; wire the Sentry Cocoa SDK against a single env-var DSN placeholder and finalize once the model is chosen.
-
-## Benefits of This Observability Strategy
-
-> These are the benefits at **full realization** of the strategy, not a claim that all of them are operational today. Device-side trace injection is live (Bucket A) and the Functions distro continues an inbound HTTP trace onto `operation_Id`; **cross-service correlation and complete end-to-end visibility across the parallel paths** land with the live IoT-Hub receiver + collector (Bucket C / MG-24).
-
-### **For Development:**
-- ✅ **Complete visibility** into parallel processing paths
-- ✅ **Correlation across services** for debugging
-- ✅ **Performance bottleneck identification**
-- ✅ **Automatic dependency tracking**
-
-### **For Operations:**
-- ✅ **Proactive alerting** on system issues
-- ✅ **Device health monitoring**
-- ✅ **Cook session analytics**
-- ✅ **Cost optimization** through metrics analysis
-
-### **For Users:**
-- ✅ **Improved reliability** through better monitoring
-- ✅ **Faster issue resolution**
-- ✅ **Performance optimization**
-- ✅ **Enhanced user experience**
-
-This comprehensive observability strategy ensures that the MeatGeek V2 system is fully monitored, easily debuggable, and continuously optimized for performance and reliability.
+- RED metrics (rate, errors, duration) for every API trigger and both Device services.
+- 100% trace sampling in dev, and the trace id returned to clients as `X-Request-ID`, so a User can quote it.
+- Device traces, metrics and logs in Azure Monitor, through a collector on the Pi. `modules/native-otlp` and
+  `apps/infrastructure/otel-collector/` hold an earlier design of that path; `enable_native_otlp` is false, so
+  nothing of it is deployed ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md),
+  proposed).
+- Browser telemetry for `web` and OpenTelemetry for the iOS app, both sending `traceparent` on every API call.
+- Alerts on what a User sees (Reading to screen, API success, sign-in success, Lock-screen Activity updates), each
+  with a runbook entry on this page.
+- One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only an empty stub,
+  `<prefix>-observability`.

@@ -30,7 +30,7 @@ A comprehensive BBQ temperature monitoring and cook management system built with
 - **[Shared Libraries](api/shared-libraries.md)** - TypeScript libraries for consistent API interfaces
 
 ### Monitoring & Observability
-- **[Observability Strategy](monitoring/observability.md)** - Azure Monitor integration replacing NewRelic
+- **[Observability](monitoring/observability.md)** - What is recorded today, the live alerts and what to do when one fires
 - **[Distributed Tracing](monitoring/distributed-tracing.md)** - End-to-end OpenTelemetry tracing implementation
 - **[Dashboards & Alerts](monitoring/dashboards.md)** - KQL queries, dashboards, and monitoring setup
 
