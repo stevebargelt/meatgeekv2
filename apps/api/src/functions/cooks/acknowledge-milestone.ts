@@ -6,7 +6,8 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';

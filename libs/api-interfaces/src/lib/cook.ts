@@ -130,6 +130,28 @@ export interface SmokerReadyStored {
   seen?: string;
 }
 
+/**
+ * Stored on a Cook and never returned (#296): the Alarm rule's excursion,
+ * clear-run, newest-seen and Notification times
+ * (apps/api/src/functions/cooks/alarm-rule.ts).
+ */
+export interface AlarmRuleStored {
+  /** The first Reading of the current excursion while no Alarm is open. */
+  readonly outSince?: string;
+  /** The first Reading back inside while an Alarm is open. */
+  readonly insideSince?: string;
+  /** The newest Reading time looked at. */
+  readonly seen?: string;
+  /** Food Port → the first Reading without a temperature, while no Alarm is open for it. */
+  readonly foodLostSince?: Readonly<Partial<Record<`${FoodPort}`, string>>>;
+  /** Food Port → the first Reading back with a temperature, while an Alarm is open for it. */
+  readonly foodBackSince?: Readonly<Partial<Record<`${FoodPort}`, string>>>;
+  /** The newest Reading time the Food Probe Lost rule looked at. */
+  readonly foodSeen?: string;
+  /** Alarm id → when its last Notification was sent (server clock). */
+  readonly notifiedAt?: Readonly<Record<string, string>>;
+}
+
 /** What an Alarm is about (#296). */
 export type AlarmKind = 'smokerOutOfRange' | 'foodProbeLost';
 

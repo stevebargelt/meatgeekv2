@@ -25,6 +25,7 @@ import { DevicesRepository } from '../shared/cosmos/devices-repository';
 import { FakeDevicesContainer } from '../shared/cosmos/fake-devices-container.testing';
 import { syncDeviceTwinWith } from '../shared/iothub/device-twin-sync';
 import { FakeTwinHub } from '../shared/iothub/fake-device-twin.testing';
+import { storedCookRules } from '../functions/cooks/active-cook/active-cook';
 
 const OWNER = { tenantId: 'tenant-owner', objectId: 'owner-oid' };
 const OTHER = { tenantId: 'tenant-other', objectId: 'other-oid' };
@@ -265,7 +266,7 @@ function containerContract() {
 
   // HAR-66: every OWNER device has a twin; the sync runs for real against the
   // real repository and this in-memory hub.
-  const repository = new CooksRepository(container as unknown as Container);
+  const repository = new CooksRepository(container as unknown as Container, storedCookRules);
   const twins = new FakeTwinHub();
   for (const id of OWNER_DEVICES) {
     twins.addDevice(id);

@@ -4,11 +4,8 @@ import { metrics, type Meter } from '@opentelemetry/api';
 
 import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client';
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
-import {
-  getCooksRepository,
-  type CooksRepository,
-  type StoredCookDocument,
-} from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository, StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import {
   getPushTokensRepository,
@@ -16,12 +13,7 @@ import {
 } from '../../shared/cosmos/push-tokens-repository';
 import { readingsOfBatch, resolveOwners } from '../signalr/broadcast-temperature';
 import { alertsDue, changeOn, readingsOfCook } from './active-cook/active-cook';
-import {
-  recordAlerted,
-  sendAlerts,
-  type AlertOutcome,
-  type TemperatureUnit,
-} from './target-alerts';
+import { sendAlerts, type AlertOutcome, type TemperatureUnit } from './target-alerts';
 import { updateCookActivity, updateFailedMessage } from './cook-activity';
 
 /**
@@ -218,8 +210,10 @@ async function updateActivity(
       // stored a different one since the cook was read.
       const used = cook.liveActivityChannelId;
       step = 'write';
-      await repository.updateActiveCook(group.userId, group.cookId, current =>
-        current.liveActivityChannelId === used ? write : undefined
+      await repository.updateActiveCook(
+        group.userId,
+        group.cookId,
+        changeOn({ kind: 'activityUpdated', channelId: used, fields: write })
       );
     }
     return outcome.sent === undefined ? 0 : 1;
@@ -281,13 +275,11 @@ async function alertCook(
   let unanswered = outcome.unanswered;
   if (outcome.done.length > 0) {
     try {
-      await repository.updateActiveCook(group.userId, group.cookId, current => {
-        const next = recordAlerted(current, outcome.done);
-        return next.smokerReadyAlerted === current.smokerReadyAlerted &&
-          JSON.stringify(next.milestonesAlerted) === JSON.stringify(current.milestonesAlerted)
-          ? undefined
-          : next;
-      });
+      await repository.updateActiveCook(
+        group.userId,
+        group.cookId,
+        changeOn({ kind: 'alertsNotified', sent: outcome.done })
+      );
     } catch {
       // The alerts went out but are not recorded: the retry sends them again.
       unanswered += outcome.done.length;

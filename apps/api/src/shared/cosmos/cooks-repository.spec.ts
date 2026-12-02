@@ -8,14 +8,14 @@
  * offset), the stop transition mutates the correctly-addressed document, and the
  * RU charge is read from the response for measurement.
  *
- * The repository's factory (getCooksRepository) imports the shared adapter,
- * whose module-load config guard throws without env. So, exactly as the adapter
- * spec does, valid env is arranged BEFORE the module is required; the tests then
- * inject a fake container into the CooksRepository class and never touch Azure.
+ * Valid env is arranged BEFORE the module is required, exactly as the adapter
+ * spec does; the tests then inject a fake container and the Active Cook
+ * module's rules (#667) into the CooksRepository class and never touch Azure.
  */
 import type { Container } from '@azure/cosmos';
 import type { Cook } from '@meatgeekv2/api-interfaces';
 
+import { storedCookRules } from '../../functions/cooks/active-cook/active-cook';
 import type { ListCooksOptions } from './cooks-repository';
 
 const VALID_ENV = {
@@ -226,7 +226,7 @@ describe('MG-59 cooks repository', () => {
 
     it('creates the cook and the device lock in one batch in the caller partition', async () => {
       const { container, calls } = fakeContainer();
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.startCook(newCook());
 
@@ -249,7 +249,7 @@ describe('MG-59 cooks repository', () => {
       const { container, calls, staged } = fakeContainer();
       staged.batchResults = [[{ statusCode: 409 }, { statusCode: 424 }]];
       staged.readResponse = { resource: newCook(), statusCode: 200, requestCharge: 1 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.startCook(newCook());
 
@@ -267,7 +267,7 @@ describe('MG-59 cooks repository', () => {
         resource: sampleCook({ id: 'cook-0', status: 'active' }),
         statusCode: 200,
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.startCook(newCook());
 
@@ -286,7 +286,7 @@ describe('MG-59 cooks repository', () => {
         staged.batchResults = [[{ statusCode: 424 }, { statusCode: 409 }]];
         staged.locks.set(LOCK_ID, { resource: lockFor('cook-0'), etag: 'lock-v1' });
         staged.readResponse = holderRead;
-        const repo = new mod.CooksRepository(container);
+        const repo = new mod.CooksRepository(container, storedCookRules);
 
         const result = await repo.startCook(newCook());
 
@@ -304,7 +304,7 @@ describe('MG-59 cooks repository', () => {
     it('a lock that vanished between the batch and the read is created on the next batch', async () => {
       const { container, calls, staged } = fakeContainer();
       staged.batchResults = [[{ statusCode: 424 }, { statusCode: 409 }]];
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.startCook(newCook());
 
@@ -324,7 +324,7 @@ describe('MG-59 cooks repository', () => {
       ]);
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-0'), etag: 'lock-v1' });
       staged.readResponse = { resource: undefined, statusCode: 404 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await expect(repo.startCook(newCook())).rejects.toMatchObject({ statusCode: 412 });
       expect(calls.batches).toHaveLength(mod.START_COOK_MAX_ATTEMPTS);
@@ -333,7 +333,7 @@ describe('MG-59 cooks repository', () => {
     it('any other batch failure propagates without a retry (the handler sanitises it)', async () => {
       const { container, calls, staged } = fakeContainer();
       staged.batchResults = [[{ statusCode: 429 }, { statusCode: 424 }]];
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await expect(repo.startCook(newCook())).rejects.toMatchObject({ statusCode: 429 });
       expect(calls.batches).toHaveLength(1);
@@ -357,7 +357,7 @@ describe('MG-59 cooks repository', () => {
         resource: sampleCook({ id: 'cook-7', status: 'active' }),
         requestCharge: 1.25,
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.getActiveCookIdForDevice(USER_A, 'meatgeek3');
 
@@ -374,7 +374,7 @@ describe('MG-59 cooks repository', () => {
       const { container, staged } = fakeContainer();
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-7') });
       staged.readResponse = { resource: sampleCook({ id: 'cook-7', status: 'active' }) };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
       expect((await repo.getActiveCookIdForDevice(USER_A, 'meatgeek3')).cookId).toBe('cook-7');
     });
 
@@ -386,13 +386,13 @@ describe('MG-59 cooks repository', () => {
       const { container, staged } = fakeContainer();
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-7') });
       staged.readResponse = holderRead;
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
       expect((await repo.getActiveCookIdForDevice(USER_A, 'meatgeek3')).cookId).toBeUndefined();
     });
 
     it('no lock means no active cook, after one read', async () => {
       const { container, calls } = fakeContainer();
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.getActiveCookIdForDevice(USER_A, 'meatgeek3');
 
@@ -403,7 +403,7 @@ describe('MG-59 cooks repository', () => {
     it('propagates a read failure other than 404', async () => {
       const { container, staged } = fakeContainer();
       staged.readError = Object.assign(new Error('throttled'), { statusCode: 429 });
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
       await expect(repo.getActiveCookIdForDevice(USER_A, 'meatgeek3')).rejects.toMatchObject({
         statusCode: 429,
       });
@@ -413,7 +413,7 @@ describe('MG-59 cooks repository', () => {
       it('names the cook of the lock without reading the cook, stale or not', async () => {
         const { container, calls, staged } = fakeContainer();
         staged.locks.set(LOCK_ID, { resource: lockFor('cook-7') });
-        const repo = new mod.CooksRepository(container);
+        const repo = new mod.CooksRepository(container, storedCookRules);
 
         expect(await repo.lockedCookIdOf(USER_A, 'meatgeek3')).toBe('cook-7');
         expect(calls.itemAddresses).toEqual([{ id: LOCK_ID, partitionKey: USER_A }]);
@@ -422,14 +422,14 @@ describe('MG-59 cooks repository', () => {
 
       it('is undefined with no lock', async () => {
         const { container } = fakeContainer();
-        const repo = new mod.CooksRepository(container);
+        const repo = new mod.CooksRepository(container, storedCookRules);
         expect(await repo.lockedCookIdOf(USER_A, 'meatgeek3')).toBeUndefined();
       });
 
       it('propagates a read failure other than 404', async () => {
         const { container, staged } = fakeContainer();
         staged.readError = Object.assign(new Error('throttled'), { statusCode: 429 });
-        const repo = new mod.CooksRepository(container);
+        const repo = new mod.CooksRepository(container, storedCookRules);
         await expect(repo.lockedCookIdOf(USER_A, 'meatgeek3')).rejects.toMatchObject({
           statusCode: 429,
         });
@@ -441,7 +441,7 @@ describe('MG-59 cooks repository', () => {
     it('addresses the document by (id, userId) — no cross-partition scan', async () => {
       const { container, calls, staged } = fakeContainer();
       staged.readResponse = { resource: sampleCook(), statusCode: 200, requestCharge: 1.0 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.getCook(USER_A, 'cook-1');
 
@@ -455,7 +455,7 @@ describe('MG-59 cooks repository', () => {
     it('a 404 (absent in the partition) is a miss, not a throw', async () => {
       const { container, staged } = fakeContainer();
       staged.readResponse = { resource: undefined, statusCode: 404, requestCharge: 1 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.getCook(USER_A, 'missing');
 
@@ -465,7 +465,7 @@ describe('MG-59 cooks repository', () => {
     it('a 404 raised as an error is also a miss, not a throw', async () => {
       const { container, staged } = fakeContainer();
       staged.readError = { code: 404, message: 'Not Found' };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.getCook(USER_A, 'missing');
       expect(result.cook).toBeUndefined();
@@ -475,7 +475,7 @@ describe('MG-59 cooks repository', () => {
       const { container, calls, staged } = fakeContainer();
       // The container is asked for USER_B's partition; it holds nothing there.
       staged.readResponse = { resource: undefined, statusCode: 404, requestCharge: 1 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.getCook(USER_B, 'cook-1');
 
@@ -486,7 +486,7 @@ describe('MG-59 cooks repository', () => {
     it('a non-404 Cosmos error propagates (handler sanitises it)', async () => {
       const { container, staged } = fakeContainer();
       staged.readError = { code: 503, message: 'Service Unavailable' };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await expect(repo.getCook(USER_A, 'cook-1')).rejects.toBeDefined();
     });
@@ -503,7 +503,7 @@ describe('MG-59 cooks repository', () => {
           cookId: 'cook-1',
         },
       });
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.getCook(USER_A, lockId);
 
@@ -517,7 +517,7 @@ describe('MG-59 cooks repository', () => {
       const { container, calls, staged } = fakeContainer();
       staged.readResponse = { resource: sampleCook(), statusCode: 200, requestCharge: 1.1 };
       staged.replaceResponse = { requestCharge: 5.4 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T20:00:00Z');
 
@@ -541,7 +541,7 @@ describe('MG-59 cooks repository', () => {
     it('a cook absent in the caller partition is a 404 miss — no write is issued', async () => {
       const { container, calls, staged } = fakeContainer();
       staged.readResponse = { resource: undefined, statusCode: 404, requestCharge: 1 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'missing', '2026-08-24T20:00:00Z');
 
@@ -559,7 +559,7 @@ describe('MG-59 cooks repository', () => {
         requestCharge: 1,
         etag: 'etag-v2',
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T21:00:00Z');
 
@@ -577,7 +577,7 @@ describe('MG-59 cooks repository', () => {
         etag: 'etag-v1',
       };
       staged.replaceResponse = { requestCharge: 5.4 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await repo.stopCook(USER_A, 'cook-1', '2026-08-24T20:00:00Z');
 
@@ -605,7 +605,7 @@ describe('MG-59 cooks repository', () => {
         },
       ];
       staged.replaceErrors = [Object.assign(new Error('Precondition Failed'), { statusCode: 412 })];
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T21:59:59Z');
 
@@ -635,7 +635,7 @@ describe('MG-59 cooks repository', () => {
       staged.replaceErrors = Array.from({ length: mod.STOP_COOK_MAX_ATTEMPTS }, () =>
         Object.assign(new Error('Precondition Failed'), { statusCode: 412 })
       );
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await expect(repo.stopCook(USER_A, 'cook-1', '2026-08-24T20:00:00Z')).rejects.toBeDefined();
       expect(calls.replaces).toHaveLength(mod.STOP_COOK_MAX_ATTEMPTS);
@@ -656,7 +656,7 @@ describe('MG-59 cooks repository', () => {
       const { container, calls, staged } = fakeContainer();
       staged.readResponse = { resource: sampleCook(), statusCode: 200, etag: 'etag-v1' };
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-1'), etag: 'lock-v1' });
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T20:00:00Z');
 
@@ -685,7 +685,7 @@ describe('MG-59 cooks repository', () => {
       const { container, calls, staged } = fakeContainer();
       staged.readResponse = { resource: sampleCook(), statusCode: 200, etag: 'etag-v1' };
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-other'), etag: 'lock-v1' });
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T20:00:00Z');
 
@@ -707,7 +707,7 @@ describe('MG-59 cooks repository', () => {
       ];
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-1'), etag: 'lock-v1' });
       staged.batchResults = [[{ statusCode: 412 }, { statusCode: 424 }]];
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T21:00:00Z');
 
@@ -721,7 +721,7 @@ describe('MG-59 cooks repository', () => {
       staged.readResponse = { resource: sampleCook(), statusCode: 200, etag: 'etag-v1' };
       staged.locks.set(LOCK_ID, { resource: lockFor('cook-1'), etag: 'lock-v1' });
       staged.batchResults = [[{ statusCode: 429 }, { statusCode: 424 }]];
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await expect(repo.stopCook(USER_A, 'cook-1', '2026-08-24T20:00:00Z')).rejects.toMatchObject({
         statusCode: 429,
@@ -755,7 +755,7 @@ describe('MG-59 cooks repository', () => {
       const { container, queries } = pagedContainer([[listed(1)]]);
 
       await expect(
-        new mod.CooksRepository(container).listCooksWithUnacknowledgedAlarms(25)
+        new mod.CooksRepository(container, storedCookRules).listCooksWithUnacknowledgedAlarms(25)
       ).resolves.toEqual([listed(1)]);
 
       expect(queries).toEqual([
@@ -775,7 +775,7 @@ describe('MG-59 cooks repository', () => {
       const { container, fetches } = pagedContainer([[listed(1)], [], [listed(2), listed(3)]]);
 
       await expect(
-        new mod.CooksRepository(container).listCooksWithUnacknowledgedAlarms(10)
+        new mod.CooksRepository(container, storedCookRules).listCooksWithUnacknowledgedAlarms(10)
       ).resolves.toEqual([listed(1), listed(2), listed(3)]);
       expect(fetches()).toBe(3);
     });
@@ -783,13 +783,13 @@ describe('MG-59 cooks repository', () => {
     it('stops reading at the cap, and returns no more than it', async () => {
       const full = pagedContainer([[listed(1), listed(2)], [listed(3)]]);
       await expect(
-        new mod.CooksRepository(full.container).listCooksWithUnacknowledgedAlarms(2)
+        new mod.CooksRepository(full.container, storedCookRules).listCooksWithUnacknowledgedAlarms(2)
       ).resolves.toEqual([listed(1), listed(2)]);
       expect(full.fetches()).toBe(1);
 
       const over = pagedContainer([[listed(1), listed(2)], [listed(3), listed(4)]]);
       await expect(
-        new mod.CooksRepository(over.container).listCooksWithUnacknowledgedAlarms(3)
+        new mod.CooksRepository(over.container, storedCookRules).listCooksWithUnacknowledgedAlarms(3)
       ).resolves.toEqual([listed(1), listed(2), listed(3)]);
     });
   });
@@ -803,7 +803,7 @@ describe('MG-59 cooks repository', () => {
         continuationToken: 'ct-next',
         requestCharge: 2.71,
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const page = await repo.listCooksByUser(USER_A, { maxItemCount: 25 });
 
@@ -828,7 +828,7 @@ describe('MG-59 cooks repository', () => {
 
     it('clamps an unbounded/huge page size to the shared-pool cap', async () => {
       const { container, calls } = fakeContainer();
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await repo.listCooksByUser(USER_A, { maxItemCount: 100000 });
 
@@ -837,7 +837,7 @@ describe('MG-59 cooks repository', () => {
 
     it('defaults the page size when none is supplied', async () => {
       const { container, calls } = fakeContainer();
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await repo.listCooksByUser(USER_A);
 
@@ -846,7 +846,7 @@ describe('MG-59 cooks repository', () => {
 
     it('passes the caller continuation token through unchanged', async () => {
       const { container, calls } = fakeContainer();
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await repo.listCooksByUser(USER_A, { continuationToken: 'ct-prev' });
 
@@ -861,7 +861,7 @@ describe('MG-59 cooks repository', () => {
         continuationToken: 'ignored-when-drained',
         requestCharge: 2.0,
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const page = await repo.listCooksByUser(USER_A);
       expect(page.continuationToken).toBeUndefined();
@@ -869,7 +869,7 @@ describe('MG-59 cooks repository', () => {
 
     it('the query is scoped by userId alone — a second user gets a different partition, never a widened scan', async () => {
       const { container, calls } = fakeContainer();
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       await repo.listCooksByUser(USER_B);
 
@@ -882,7 +882,7 @@ describe('MG-59 cooks repository', () => {
 
       async function specFor(options: ListCooksOptions) {
         const { container, calls } = fakeContainer();
-        await new mod.CooksRepository(container).listCooksByUser(USER_A, options);
+        await new mod.CooksRepository(container, storedCookRules).listCooksByUser(USER_A, options);
         expect(calls.queries[0].options.partitionKey).toBe(USER_A);
         return calls.queries[0].spec as Spec;
       }
@@ -944,7 +944,7 @@ describe('MG-59 cooks repository', () => {
       } as unknown as Cook;
     }
 
-    it('toCook keeps every Cook field and drops everything else', () => {
+    it('projectCook keeps every Cook field and drops everything else', () => {
       const full: Cook = {
         ...sampleCook(),
         endTime: '2026-08-24T18:00:00Z',
@@ -979,7 +979,7 @@ describe('MG-59 cooks repository', () => {
         alarmsStored: { seen: '2026-08-24T16:00:00Z' },
       } as Cook;
 
-      expect(mod.toCook(stored)).toEqual(full);
+      expect(mod.projectCook(stored, storedCookRules)).toEqual(full);
       // #362: the stored smoker target and reach, and the pre-Cuts fields, stay inside.
       const legacy = {
         ...storedCook(),
@@ -990,7 +990,7 @@ describe('MG-59 cooks repository', () => {
         maxTemps: { grill: 270 },
       } as unknown as Cook;
       // Its probe target is returned as the bridge's Cut (#355), never as targetTemps.
-      expect(mod.toCook(legacy)).toEqual({
+      expect(mod.projectCook(legacy, storedCookRules)).toEqual({
         ...sampleCook(),
         smokerTarget: 240,
         cuts: [
@@ -1013,14 +1013,14 @@ describe('MG-59 cooks repository', () => {
         smokerRange: undefined,
         smokerReady: undefined,
       } as unknown as Cook;
-      expect(mod.toCook(beforeSmokerReady)).toMatchObject({
+      expect(mod.projectCook(beforeSmokerReady, storedCookRules)).toMatchObject({
         smokerTarget: 240,
         smokerTargets: [{ temperature: 240, setAt: '2026-08-24T06:00:00Z' }],
         smokerRange: 25,
         smokerReady: { state: 'ready', readyAt: '2026-08-24T07:10:05Z', temperature: 240 },
       });
       // Absent optional fields stay absent — no undefined keys are introduced.
-      expect(Object.keys(mod.toCook(sampleCook()))).toEqual(Object.keys(sampleCook()));
+      expect(Object.keys(mod.projectCook(sampleCook(), storedCookRules))).toEqual(Object.keys(sampleCook()));
     });
 
     it('startCook returns the projected cook, created or replayed', async () => {
@@ -1030,7 +1030,7 @@ describe('MG-59 cooks repository', () => {
         [{ statusCode: 409 }, { statusCode: 424 }],
       ];
       staged.readResponse = { resource: storedCook(), statusCode: 200, requestCharge: 1 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const created = await repo.startCook(storedCook());
       const replayed = await repo.startCook(storedCook());
@@ -1042,7 +1042,7 @@ describe('MG-59 cooks repository', () => {
     it('getCook returns the projected cook', async () => {
       const { container, staged } = fakeContainer();
       staged.readResponse = { resource: storedCook(), statusCode: 200, requestCharge: 1 };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       expect((await repo.getCook(USER_A, 'cook-1')).cook).toEqual(sampleCook());
     });
@@ -1059,7 +1059,7 @@ describe('MG-59 cooks repository', () => {
         resource: storedCook({ status: 'completed', endTime: '2026-08-24T18:00:00Z' }),
         requestCharge: 5,
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T18:00:00Z');
 
@@ -1078,7 +1078,7 @@ describe('MG-59 cooks repository', () => {
         statusCode: 200,
         requestCharge: 1,
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const result = await repo.stopCook(USER_A, 'cook-1', '2026-08-24T19:00:00Z');
 
@@ -1096,7 +1096,7 @@ describe('MG-59 cooks repository', () => {
         continuationToken: undefined,
         requestCharge: 3,
       };
-      const repo = new mod.CooksRepository(container);
+      const repo = new mod.CooksRepository(container, storedCookRules);
 
       const page = await repo.listCooksByUser(USER_A);
 
