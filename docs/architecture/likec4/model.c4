@@ -495,10 +495,10 @@ model {
         workbook = service 'Workbook' {
           description 'An Application Insights workbook over the same data.'
         }
-        collector = service 'OTLP collector' {
+        collector = service 'OTLP ingestion' {
           #scaffold
-          technology 'Container App, native-otlp module'
-          description 'Terraform is on main but count-guarded off (enable_native_otlp = false). No span from the Pi has reached App Insights. ADR 0022 replaces this Container App with a collector on each Pi, so it goes away.'
+          technology 'DCE and DCR, native-otlp module'
+          description 'Azure Monitor native OTLP ingestion for traces and logs, on in dev (enable_native_otlp). Monitoring Metrics Publisher on the DCR for the device-telemetry app (every Pi collector, ADR 0022) and the Function App (the API /otlp endpoint). Nothing of ours listens. No span from the Pi has reached it yet.'
         }
         metricAlerts = service 'Metric alerts' {
           description 'function-failure-rate (App Insights requests/failed > 5 in 5 min), cosmos-429-rate (Cosmos 429s > 50 in 15 min), signalr-connection-failure-rate (SignalR SystemErrors > 5%).'
@@ -526,9 +526,7 @@ model {
           description 'A resource-group budget, and a subscription credit budget only when manage_subscription_budget is set (false in dev and prod). They email through their own contact_emails, not the action group.'
         }
 
-        collector -[planned]-> appinsights 'native OTLP' {
-          #notBuilt
-        }
+        collector -> logs 'OTel traces and logs'
         appinsights -> logs 'stores in'
         webRum -> logs 'stores in'
         workbook -> appinsights 'queries'
@@ -795,7 +793,7 @@ model {
     }
     edge.pusher.tracing -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
       #notBuilt
-      description 'The exporter is in the code; it is a no-op until OTEL_EXPORTER_OTLP_ENDPOINT is set. ADR 0022 points it at a collector on the Pi instead of this one.'
+      description 'The exporter is in the code; it is a no-op until OTEL_EXPORTER_OTLP_ENDPOINT is set. ADR 0022 points it at a collector on the Pi, which signs in as the device-telemetry app and posts here.'
     }
     edge.controller -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
       #notBuilt

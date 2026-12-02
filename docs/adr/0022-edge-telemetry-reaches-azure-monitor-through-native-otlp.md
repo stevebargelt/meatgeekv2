@@ -6,7 +6,7 @@ The collector signs in to Entra as one app for all Devices, `meatgeek-v2-<env>-d
 
 **One app, one certificate per Device.** The app carries one certificate credential per Device, named by its Device id (Entra caps an app at about 1,200 credentials). Bootstrap creates the app. Onboarding, run by an operator who has Graph, adds the Device's certificate. `apps/data-pusher/deploy/revoke-device.sh` removes it, next to disabling the DPS enrollment. A **Release** keeps it: the Device is unchanged, only its Owner is. CI's apply identity never gets a Graph permission, so it never creates the app or its credentials ([0017](0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md)).
 
-Decided in #433, not yet built: `enable_native_otlp` is false in every environment, and `modules/native-otlp` still holds the Container App until the infrastructure ticket that removes it.
+In dev, `modules/native-otlp` creates the DCE and a DCR with trace and log streams into the Log Analytics workspace, and grants Monitoring Metrics Publisher on the DCR to the device-telemetry app and to the Function App's managed identity (for the API's `/otlp` endpoint, #433). The Container App is gone (#581). Metric streams and the collector on the Pi are later #433 tickets.
 
 ## Considered Options
 

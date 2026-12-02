@@ -486,9 +486,9 @@ module "signalr" {
   tags = local.common_tags
 }
 
-# Native Azure Monitor OTLP path: off (var.enable_native_otlp = false), so nothing
-# is created. Proposed: docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md;
-# how it changes is decided in #433.
+# Azure Monitor's native OTLP ingestion for Device traces and logs (#581,
+# docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md):
+# a DCE and a DCR, and who may write to it. Nothing here listens.
 module "native_otlp" {
   count  = var.enable_native_otlp ? 1 : 0
   source = "./modules/native-otlp"
@@ -498,18 +498,16 @@ module "native_otlp" {
   resource_group_id   = azurerm_resource_group.main.id
   location            = azurerm_resource_group.main.location
 
-  # The DCR routes OTLP traces into the workspace-based App Insights tables, so
-  # it targets the SAME Log Analytics workspace App Insights is bound to.
+  # The same workspace App Insights is bound to, and App Insights itself as the
+  # DCR's enrichment reference.
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+  application_insights_id    = azurerm_application_insights.main.id
 
-  # The native-OTLP DCR references App Insights (references.applicationInsights)
-  # to enrich traces and resolve the destination resource.
-  application_insights_id = azurerm_application_insights.main.id
-
-  # MG-24 handles: the Container Apps environment + its Azure File storage
-  # association. Empty until then; REQUIRED before the flag can be flipped on.
-  container_app_environment_id = var.container_app_environment_id
-  collector_storage_name       = var.otlp_collector_storage_name
+  # Monitoring Metrics Publisher on the DCR: every Device's collector (the
+  # device-telemetry app, from bootstrap) and the API's /otlp endpoint (the
+  # Function App's managed identity).
+  device_telemetry_principal_object_id = var.device_telemetry_principal_object_id
+  function_app_principal_id            = module.azure_functions.identity_principal_id
 
   tags = local.common_tags
 }

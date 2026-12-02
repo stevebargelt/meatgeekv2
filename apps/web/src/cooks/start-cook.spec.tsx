@@ -629,7 +629,8 @@ describe('Cuts on the start form (#623)', () => {
     expect(body.cuts?.[0].milestones).toEqual([
       { id: expect.stringMatching(UUID), temperature: 203, action: 'Pull', smokerTarget: 225 },
     ]);
-    // The detail page shows °F until it has loaded the device and read its unit.
+    // The Cook page shows °F until it has read the Device's unit, so wait for °C
+    // rather than reading the list item the moment it appears (#641).
     await waitFor(() =>
       expect(screen.getByRole('listitem', { name: 'Food 1: Brisket' }).textContent).toContain(
         '95 °C · Pull · smoker to 107.2 °C',

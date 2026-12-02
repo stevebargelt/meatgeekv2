@@ -134,6 +134,12 @@ apns_key_signer_enabled = true
 # browser_rum_connection_string output.
 browser_rum_enabled = true
 
+# Device trace and log ingestion (#581, docs/adr/0022): a DCE and a DCR with
+# trace and log streams into the workspace. Monitoring Metrics Publisher on the
+# DCR for the Function App, and for the device-telemetry app once
+# device_telemetry_principal_object_id below is set.
+enable_native_otlp = true
+
 # Device metric ingestion (#582): Azure Monitor workspace, OTLP metrics DCE and
 # DCR. Needs Microsoft.Monitor registered on the subscription (ADR 0017).
 # Monitoring Metrics Publisher on the DCR for the Function App, and for the
