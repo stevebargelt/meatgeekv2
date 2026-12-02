@@ -11,10 +11,11 @@ import {
  *
  * #427: SILENT is GLOSSARY.md's Device Silent: the device holds a cook whose
  * status is `active` and is not Live, that is, its newest Reading is at least
- * {@link SILENT_AFTER_MS} old, or it has none. The newest Reading is the one
- * `GET /devices/{id}/temperatures/current` would answer
- * ({@link TemperaturesRepository.getLatestReading}: newest enqueued time
- * first), and its age is measured from the Reading's own `timestamp` (the
+ * {@link SILENT_AFTER_MS} old, or it has none. The newest Reading comes from
+ * {@link TemperaturesRepository.getLatestReading} (newest enqueued time first),
+ * the query `GET /devices/{id}/temperatures/current` uses, but without that
+ * route's claim-time bound: a Reading from before the device's current claim
+ * counts here. Its age is measured from the Reading's own `timestamp` (the
  * device clock, or the hub's enqueued time when the body carries none). The
  * IoT Hub twin is not read: a device that stays connected while its collector
  * sends nothing is silent, and a short network drop that leaves a recent

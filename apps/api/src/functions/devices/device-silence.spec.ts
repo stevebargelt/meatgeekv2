@@ -154,6 +154,58 @@ describe('checkDeviceSilence', () => {
     expect(counts.silentDevices).toEqual(['pi-1']);
   });
 
+  it("measures the age from the Reading's own timestamp, else from its enqueued time", async () => {
+    const temperatures = new FakeTemperaturesContainer();
+    // Enqueued a minute ago, stamped 12 minutes ago by the device clock: silent.
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-clock-behind',
+        enqueuedTime: minutesAgo(1),
+        body: { timestamp: minutesAgo(12), smokerTemp: 225 },
+      })
+    );
+    // Enqueued 12 minutes ago, stamped a minute ago: reporting.
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-clock-ahead',
+        enqueuedTime: minutesAgo(12),
+        body: { timestamp: minutesAgo(1), smokerTemp: 225 },
+      })
+    );
+    // No timestamp in the body: the enqueued time counts.
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-no-clock-old',
+        enqueuedTime: minutesAgo(12),
+        body: { smokerTemp: 225 },
+      })
+    );
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'pi-no-clock-new',
+        enqueuedTime: minutesAgo(1),
+        body: { smokerTemp: 225 },
+      })
+    );
+
+    const counts = await checkDeviceSilence(
+      deps(temperatures, [
+        'pi-clock-behind',
+        'pi-clock-ahead',
+        'pi-no-clock-old',
+        'pi-no-clock-new',
+      ])
+    );
+
+    expect(counts).toEqual({
+      activeCooks: 4,
+      silent: 2,
+      reporting: 2,
+      unknown: 0,
+      silentDevices: ['pi-clock-behind', 'pi-no-clock-old'],
+    });
+  });
+
   it('reads each device once even when it holds more than one active cook', async () => {
     const temperatures = new FakeTemperaturesContainer();
     seedReading(temperatures, 'pi-1', 30);
