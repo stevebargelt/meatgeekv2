@@ -87,35 +87,9 @@ export function activityRestartAlert(cook: Pick<StoredCookDocument, 'name'>): {
   return { title: `Still cooking: ${cook.name}`, body: RESTART_ALERT_BODY };
 }
 
-/** When the cook's current activity started: its last restart, else the cook's start. */
-export function activityStartedAt(cook: Pick<StoredCookDocument, 'activityStartedAt' | 'startTime'>): number {
-  return Date.parse(cook.activityStartedAt ?? cook.startTime);
-}
-
 /** The latest `activityStartedAt` a cook can have and be due now. */
 export function restartCutoff(now: Date, afterMs: number): string {
   return new Date(now.getTime() - afterMs).toISOString();
-}
-
-/**
- * Due when the activity is `afterMs` old, or at once when its cook holds a
- * channel no activity subscribed to (`activityResubscribe`: the cook had no
- * channel when it started, or Apple dropped it and an update made another),
- * since an activity takes its channel only when it starts.
- */
-export function restartDue(
-  cook: Pick<StoredCookDocument, 'status' | 'activityStartedAt' | 'startTime' | 'activityResubscribe'>,
-  now: Date,
-  afterMs: number
-): boolean {
-  if (cook.status !== 'active') {
-    return false;
-  }
-  if (cook.activityResubscribe === true) {
-    return true;
-  }
-  const started = activityStartedAt(cook);
-  return Number.isFinite(started) && now.getTime() - started >= afterMs;
 }
 
 export interface ActivityRestartDeps {

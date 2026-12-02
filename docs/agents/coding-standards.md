@@ -6,6 +6,8 @@ These apply in every one of the owner's app repositories, to the owner and to an
 
 Where a repository's own docs are stricter or more specific, follow the repository.
 
+A rule that a tool can check is enforced by that tool (a lint rule, a CI job), and says so: "Enforced by …". The rest are judgement calls the reviewer holds. A new lint rule on old code starts with a baseline of today's violations that only shrinks: new code meets it at once, and old code is fixed as it is touched.
+
 ## The repository comes first
 
 - Read the repository's README and development docs before changing code you have not seen.
@@ -14,12 +16,21 @@ Where a repository's own docs are stricter or more specific, follow the reposito
 ## Tests
 
 - Changed behaviour carries a test that would fail if the behaviour regressed.
+- Test through the module's interface, not its implementation: a test should only break when behaviour changes. Mock only at system boundaries (external services, time, randomness, a file system or database with no practical local stand-in); never mock your own modules. A module that is hard to test without mocking its internals has the wrong interface.
+- Every test can fail for a real bug a caller would see. If you cannot name that bug, do not write the test.
 - No test depends on real time: no fixed sleep, no short real timeout racing the code under test, no assertion on the wall clock. Wait on the event the test is about, or use a fake clock.
 - A test that fails once in repeated runs is broken, not unlucky. Find the cause. Raising a timeout or adding a retry is not a fix.
 - A skipped or unrun suite is not a pass. Say which suites were not run and why.
 - A new project or check script gets a CI job that runs it in the same pull request. Green CI that never ran the new check proves nothing.
 - Every language in a repository has a formatter or linter check in CI, not only its tests.
 - Every CI job sets `timeout-minutes` near its usual length, so a hang fails in minutes, not after GitHub's 6 hours. An Nx repo sets `NX_DAEMON=false` in CI.
+
+## Design
+
+- **Prefer deep modules**: a lot of behaviour behind a small interface. A module's interface is everything a caller must know to use it, not just its types. Before adding a module, apply the deletion test: if deleting it would make its complexity vanish, it is a pass-through and should not exist. Vocabulary: the `codebase-design` skill.
+- **An optional parameter is a bug waiting for an omission.** Leaving it out must never silently change behaviour that matters (no logging, no validation, no retry). Make it required, or make its default the safe one, and test the default.
+- **Accept dependencies, don't create them; return results, don't cause side effects.** Both make a module testable through its interface.
+- **Global APIs have one owner.** `process.env`, `fetch`, the clock (`Date`, timers), randomness and the console are read in one module per app, and everything else takes what it needs from there. This is what makes the no-real-time rule possible.
 
 ## Pull requests
 

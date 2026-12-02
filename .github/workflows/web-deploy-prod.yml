@@ -49,11 +49,21 @@ jobs:
     # can read them.
     environment: vercel-production
     steps:
+      - name: Checkout main, with full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
       # Not just the CI'd commit: the newest main commit with a green CI run.
       # The concurrency group keeps one pending run and cancels an older pending
       # one, and a later merge's CI can go red, so a run may be the last chance
       # to deploy a web change it did not CI itself. should-deploy.sh skips when
       # production already serves this commit or a later one.
+      # The green-runs listing lags and sorts by when a run was created, so
+      # tools/vercel/pick-head.sh takes the newest on main, by git ancestry,
+      # among the CI'd commit and the listed ones (#663).
       - name: Pick the commit (newest green main, or main's tip by hand)
         id: head
         env:
@@ -63,22 +73,27 @@ jobs:
           CI_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then
-            sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
+            sha=$(git rev-parse HEAD)
             echo "Run by hand: main's tip $sha."
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
           else
-            sha=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
-              --jq '.workflow_runs[0].head_sha // empty')
-            echo "CI'd commit: $CI_SHA; newest main commit with a green CI/CD Pipeline: ${sha:-none}"
-            sha=${sha:-$CI_SHA}
+            # One page is enough: CI_SHA is always a candidate, so the listing
+            # only matters for a newer commit, and a newer commit's run was
+            # created after CI_SHA's; the listing puts the newest-created runs
+            # first, so it is on this page unless 20 green main runs came after.
+            if ! listed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=20" \
+              --jq '.workflow_runs[].head_sha'); then
+              echo "::warning::Could not list green CI/CD Pipeline runs on main; picking among $CI_SHA alone."
+              listed=""
+            fi
+            # shellcheck disable=SC2086 # one argument per listed sha
+            bash tools/vercel/pick-head.sh HEAD "$CI_SHA" $listed
           fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout the commit, with full history
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ steps.head.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Checkout the picked commit
+        env:
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+        run: git checkout --quiet --detach "$HEAD_SHA"
 
       - name: Decide whether the web build changed since production's commit
         id: decide

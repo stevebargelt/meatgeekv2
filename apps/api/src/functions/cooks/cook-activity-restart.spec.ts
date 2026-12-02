@@ -11,8 +11,8 @@ import {
   activityRestartAfterMs,
   restartCookActivity,
   restartCutoff,
-  restartDue,
 } from './cook-activity-restart';
+import { activityRestartDue } from './active-cook/active-cook';
 import type { InvocationContext, Timer } from '@azure/functions';
 
 import {
@@ -76,29 +76,6 @@ function fakeApple(options: { channel?: string | undefined; startAccepted?: bool
 }
 
 describe('when a restart is due', () => {
-  it('is due half an hour before iOS ends the activity at 8 hours', () => {
-    expect(ACTIVITY_RESTART_AFTER_MS).toBe(7.5 * 60 * 60 * 1000);
-    expect(restartDue(cook(), at(7.49), ACTIVITY_RESTART_AFTER_MS)).toBe(false);
-    expect(restartDue(cook(), at(7.5), ACTIVITY_RESTART_AFTER_MS)).toBe(true);
-  });
-
-  it('counts from the last restart once there has been one', () => {
-    const restarted = cook({ activityStartedAt: at(7.5).toISOString() });
-    expect(restartDue(restarted, at(14.9), ACTIVITY_RESTART_AFTER_MS)).toBe(false);
-    expect(restartDue(restarted, at(15), ACTIVITY_RESTART_AFTER_MS)).toBe(true);
-  });
-
-  it('is never due for a stopped cook', () => {
-    expect(restartDue(cook({ status: 'completed' }), at(9), ACTIVITY_RESTART_AFTER_MS)).toBe(false);
-  });
-
-  it('is due at once when the cook holds a channel no activity subscribed to', () => {
-    expect(restartDue(cook({ activityResubscribe: true }), at(0.1), ACTIVITY_RESTART_AFTER_MS)).toBe(true);
-    expect(
-      restartDue(cook({ activityResubscribe: true, status: 'completed' }), at(0.1), ACTIVITY_RESTART_AFTER_MS)
-    ).toBe(false);
-  });
-
   it('runs every minute', () => {
     expect(ACTIVITY_RESTART_SCHEDULE).toBe('0 * * * * *');
   });
@@ -260,7 +237,7 @@ describe('restartDueCookActivities (the timer)', () => {
       getRepository: () => ({
         listActivityRestartsDue: async (cutoff: string) => {
           cutoffs.push(cutoff);
-          return restartDue(current, now, activityRestartAfterMs(env))
+          return activityRestartDue(current, now, activityRestartAfterMs(env))
             ? [{ id: current.id, userId: current.userId, deviceId: current.deviceId }]
             : [];
         },

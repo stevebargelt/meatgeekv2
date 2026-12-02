@@ -33,7 +33,7 @@ import { invalidSmokerTarget } from './smoker-rule';
  * or seen time is ignored, as in #237. Which Readings reach the rule is decided
  * by the caller, by time (#586): a Reading counts for a Cook when it comes from
  * the Cook's Device and was taken within `[startTime, endTime)`, whatever cook
- * id the Device stamped on it (./record-targets-reached.ts `readingsOfCook`).
+ * id the Device stamped on it (./active-cook/active-cook.ts `readingsOfCook`).
  *
  * `editCuts` and `applyMilestoneReadings` return the same object when nothing
  * changed, so the caller can skip the write; `acknowledgeMilestone` returns
