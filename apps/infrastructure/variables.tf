@@ -27,6 +27,16 @@ variable "appinsights_retention_days" {
   default     = 90
 }
 
+variable "trace_sampling_percentage" {
+  description = "Percentage of traces kept: the App Insights resource's sampling_percentage and the API's OpenTelemetry sampling ratio (as a fraction). Sampling is parent-based, so this decides only traces the API starts; an inbound traceparent's sampled flag wins. dev keeps every trace (100); the default 50 is prod's."
+  type        = number
+  default     = 50
+  validation {
+    condition     = var.trace_sampling_percentage > 0 && var.trace_sampling_percentage <= 100
+    error_message = "trace_sampling_percentage must be greater than 0 and at most 100."
+  }
+}
+
 variable "log_retention_days" {
   description = "Retention period in days for Log Analytics data"
   type        = number
@@ -177,6 +187,22 @@ variable "app_deploy_principal_object_id" {
   default     = ""
 }
 
+# The Device telemetry app's service principal OBJECT id (not its client id),
+# created by bootstrap (bootstrap_dev_device_telemetry_registration, #580). A
+# variable, not a Graph lookup, because CI's apply identity has no Graph
+# permission (ADR 0017). The DCR's Monitoring Metrics Publisher grant reads it
+# (#433 ticket 5b); until that grant exists, nothing does.
+variable "device_telemetry_principal_object_id" {
+  description = "Service principal OBJECT ID of the meatgeek-v2-<env>-device-telemetry Entra app every Device's collector signs in as (bootstrap-emitted DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID). Empty (default) means the app is not wired into this environment."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.device_telemetry_principal_object_id == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.device_telemetry_principal_object_id))
+    error_message = "device_telemetry_principal_object_id must be empty or a bare GUID (the service principal object id bootstrap prints)."
+  }
+}
+
 # Security Configuration
 variable "allowed_ip_ranges" {
   description = "IP ranges allowed to access resources (CIDR notation)"
@@ -311,6 +337,14 @@ variable "dps_enabled" {
 # ABAC allowlist includes the role.
 variable "dps_ci_enroller_enabled" {
   description = "When true AND dps_enabled AND app_deploy_principal_object_id is non-empty, grants the app-deploy identity Device Provisioning Service Data Contributor on the DPS so CI can manage enrollments. Default false skips the grant. Requires a bootstrap.sh re-run first (role allowlist)."
+  type        = bool
+  default     = false
+}
+
+# The browser-only Application Insights resource the web app's RUM sends to
+# (#592). Dev only for now: prod's web build has no RUM yet.
+variable "browser_rum_enabled" {
+  description = "When true, creates the browser-only Application Insights resource (local auth on, same Log Analytics workspace; docs/adr/0005) and outputs its connection string as browser_rum_connection_string for the web build. Default false creates nothing and outputs null."
   type        = bool
   default     = false
 }

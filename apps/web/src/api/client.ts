@@ -13,9 +13,13 @@ export type ClaimDeviceRequest = components['schemas']['ClaimDeviceRequest'];
 export type Cook = components['schemas']['Cook'];
 export type Cut = components['schemas']['Cut'];
 export type Milestone = components['schemas']['Milestone'];
+export type CutInput = components['schemas']['CutInput'];
+export type MilestoneInput = components['schemas']['MilestoneInput'];
+export type FoodPort = components['schemas']['FoodPort'];
 export type Alarm = components['schemas']['Alarm'];
 export type CookStatus = components['schemas']['CookStatus'];
 export type StartCookRequest = components['schemas']['StartCookRequest'];
+export type UpdateCookTargetsRequest = components['schemas']['UpdateCookTargetsRequest'];
 export type CookListResponse = components['schemas']['CookListResponse'];
 
 export interface ApiClientOptions {

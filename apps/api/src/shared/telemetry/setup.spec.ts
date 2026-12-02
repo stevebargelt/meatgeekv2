@@ -21,6 +21,8 @@ describe('initializeTelemetry', () => {
     delete process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'];
     delete process.env['ENVIRONMENT'];
     delete process.env['APPLICATIONINSIGHTS_AUTHENTICATION_STRING'];
+    delete process.env['OTEL_TRACES_SAMPLER'];
+    delete process.env['OTEL_TRACES_SAMPLER_ARG'];
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
   });
 
@@ -53,13 +55,76 @@ describe('initializeTelemetry', () => {
     );
   });
 
-  it('calls useAzureMonitor with samplingRatio 0.5', () => {
+  it('defaults to a parent-based sampler at ratio 0.5 when the app sets none', () => {
     process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
 
     initializeTelemetry();
 
-    const options = mockUseAzureMonitor.mock.calls[0][0];
-    expect(options.samplingRatio).toBe(0.5);
+    expect(process.env['OTEL_TRACES_SAMPLER']).toBe('parentbased_trace_id_ratio');
+    expect(process.env['OTEL_TRACES_SAMPLER_ARG']).toBe('0.5');
+    expect(mockUseAzureMonitor.mock.calls[0][0].samplingRatio).toBe(0.5);
+  });
+
+  it("keeps the environment's ratio (dev sets 1) and makes the sampler parent-based", () => {
+    process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
+    process.env['OTEL_TRACES_SAMPLER_ARG'] = '1';
+
+    initializeTelemetry();
+
+    expect(process.env['OTEL_TRACES_SAMPLER']).toBe('parentbased_trace_id_ratio');
+    expect(process.env['OTEL_TRACES_SAMPLER_ARG']).toBe('1');
+    expect(mockUseAzureMonitor.mock.calls[0][0].samplingRatio).toBe(1);
+  });
+
+  it('keeps a ratio of 0, the lower bound', () => {
+    process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
+    process.env['OTEL_TRACES_SAMPLER_ARG'] = '0';
+
+    initializeTelemetry();
+
+    expect(process.env['OTEL_TRACES_SAMPLER_ARG']).toBe('0');
+    expect(mockUseAzureMonitor.mock.calls[0][0].samplingRatio).toBe(0);
+  });
+
+  // '  ' is blank once trimmed; untrimmed, Number('  ') would read it as 0.
+  it.each(['abc', '', '  ', '1.5', '-0.1'])('falls back to 0.5 for an invalid ratio %p', (arg) => {
+    process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
+    process.env['OTEL_TRACES_SAMPLER_ARG'] = arg;
+
+    initializeTelemetry();
+
+    expect(process.env['OTEL_TRACES_SAMPLER_ARG']).toBe('0.5');
+    expect(mockUseAzureMonitor.mock.calls[0][0].samplingRatio).toBe(0.5);
+  });
+
+  it('overrides a sampler that is not parent-based', () => {
+    process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
+    process.env['OTEL_TRACES_SAMPLER'] = 'trace_id_ratio';
+    process.env['OTEL_TRACES_SAMPLER_ARG'] = '1';
+
+    initializeTelemetry();
+
+    expect(process.env['OTEL_TRACES_SAMPLER']).toBe('parentbased_trace_id_ratio');
+  });
+
+  it('logs the sampler, its ratio and the ingestion auth it started with', () => {
+    process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
+    process.env['OTEL_TRACES_SAMPLER_ARG'] = '1';
+
+    initializeTelemetry();
+
+    expect(console.log).toHaveBeenCalledWith(
+      'initializeTelemetry: Azure Monitor initialised (service.name=meatgeek-api, component=function, environment=dev, sampler=parentbased_trace_id_ratio, samplingRatio=1, auth=none)'
+    );
+  });
+
+  it('logs auth=aad when ingestion uses Entra', () => {
+    process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
+    process.env['APPLICATIONINSIGHTS_AUTHENTICATION_STRING'] = 'Authorization=AAD';
+
+    initializeTelemetry({ credentialFactory: () => ({ getToken: async () => null }) });
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/samplingRatio=0\.5, auth=aad\)$/));
   });
 
   it('carries a resource with the static standard dimensions: service.name, component, and environment', () => {

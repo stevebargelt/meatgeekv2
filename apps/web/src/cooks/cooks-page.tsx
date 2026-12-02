@@ -5,7 +5,8 @@ import type { Cook, Device } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
 import { formatDateTime } from './time';
-import { deviceLabel, useDevices } from './use-devices';
+import { StartCookEntry } from './start-cook-entry';
+import { deviceLabel, devicesForLabels, useDeviceList } from './use-devices';
 
 export const PAGE_SIZE = 20;
 
@@ -33,7 +34,8 @@ type ListState =
  */
 export function CooksPage() {
   const api = useApi();
-  const devices = useDevices();
+  const deviceList = useDeviceList();
+  const devices = devicesForLabels(deviceList);
   const [searchParams, setSearchParams] = useSearchParams();
   const deviceId = searchParams.get('deviceId') || undefined;
   const statusParam = searchParams.get('status');
@@ -110,6 +112,7 @@ export function CooksPage() {
   return (
     <section className="cooks">
       <h1>Cooks</h1>
+      <StartCookEntry devices={deviceList} />
       <form className="filters" aria-label="Filter cooks" onSubmit={e => e.preventDefault()}>
         <label className="field">
           <span>Device</span>
@@ -171,9 +174,7 @@ function CookList({
   if (state.cooks.length === 0) {
     return (
       <p className="muted">
-        {filtered
-          ? 'No cooks match these filters.'
-          : 'You have no cooks yet. Start one from a device on the Devices page.'}
+        {filtered ? 'No cooks match these filters.' : 'You have no cooks yet.'}
       </p>
     );
   }

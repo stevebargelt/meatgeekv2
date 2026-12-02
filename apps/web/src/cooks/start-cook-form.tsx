@@ -4,8 +4,11 @@ import { useApi } from '../api/api-context';
 import type { Device, StartCookRequest } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { ProblemMessage, ProblemText } from '../api/problem-message';
+import { unitSymbol } from '../live/format';
+import { CutsEditor } from './start-cook-cuts';
 import {
   EMPTY_START_COOK,
+  cutProblemKey,
   toStartCookRequest,
   validateStartCook,
   type StartCookErrors,
@@ -17,12 +20,25 @@ type Outcome =
   | { kind: 'already-active'; problem: ApiProblem; activeCookId: string }
   | { kind: 'twin-failed'; problem: ApiProblem; body: StartCookRequest };
 
-const FIELDS: { key: keyof StartCookInput; label: string; optional?: boolean }[] = [
+type CookField = Exclude<keyof StartCookInput, 'cuts'>;
+
+const FIELDS: { key: CookField; label: string; optional?: boolean; numeric?: boolean }[] = [
   { key: 'name', label: 'Name' },
-  { key: 'smokerTarget', label: 'Smoker target (°F)', optional: true },
+  { key: 'smokerTarget', label: 'Smoker target', optional: true, numeric: true },
 ];
 
-const NUMERIC = new Set<keyof StartCookInput>(['smokerTarget']);
+/** What a picker option says after an Offline device's name. */
+export const OFFLINE_MARK = ' (Offline)';
+
+/** The picker's error when no device is chosen. */
+export const CHOOSE_DEVICE = 'Choose a Device.';
+
+/**
+ * Where the cook starts: one fixed device (its row on the Devices page), or a
+ * picker over `devices` (the Cooks page's free devices, #573). The picker
+ * preselects the only device when there is exactly one.
+ */
+export type StartCookTarget = { device: Device } | { devices: Device[] };
 
 /**
  * Starts a cook on one device. The cook id is generated once, when the form
@@ -30,14 +46,22 @@ const NUMERIC = new Set<keyof StartCookInput>(['smokerTarget']);
  * the API's idempotency key. Closing the form unmounts it, so reopening is a
  * new intent with a new id.
  */
-export function StartCookForm({ device, onClose }: { device: Device; onClose: () => void }) {
+export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClose: () => void }) {
   const api = useApi();
   const navigate = useNavigate();
   const [cookId] = useState(() => crypto.randomUUID());
+  const picker = 'devices' in target ? target.devices : undefined;
+  const fixed = 'device' in target ? target.device : undefined;
+  const [deviceId, setDeviceId] = useState(
+    () => fixed?.id ?? (picker?.length === 1 ? picker[0].id : '')
+  );
+  const [deviceError, setDeviceError] = useState<string | undefined>(undefined);
   const [input, setInput] = useState<StartCookInput>(EMPTY_START_COOK);
   const [fieldErrors, setFieldErrors] = useState<StartCookErrors>({});
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [sending, setSending] = useState(false);
+  const device = fixed ?? picker?.find(d => d.id === deviceId);
+  const unit = device?.configuration?.temperatureUnit ?? 'fahrenheit';
 
   async function send(body: StartCookRequest) {
     setSending(true);
@@ -49,6 +73,16 @@ export function StartCookForm({ device, onClose }: { device: Device; onClose: ()
       }
       const problem = problemFromResponse(error, response);
       const activeCookId = stringField(error, 'activeCookId');
+      const cutKey =
+        response.status === 400 && problem.code === 'VALIDATION_ERROR'
+          ? cutProblemKey(problem.message, body.cuts ?? [])
+          : undefined;
+      if (cutKey) {
+        // A 400 about a Cut shows next to its field, in place of any earlier outcome.
+        setOutcome(null);
+        setFieldErrors({ [cutKey]: problem.message });
+        return;
+      }
       if (response.status === 409 && problem.code === 'COOK_ALREADY_ACTIVE' && activeCookId) {
         setOutcome({ kind: 'already-active', problem, activeCookId });
       } else if (response.status === 503 && problem.code === 'DEVICE_TWIN_UPDATE_FAILED') {
@@ -65,31 +99,49 @@ export function StartCookForm({ device, onClose }: { device: Device; onClose: ()
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const errors = validateStartCook(input);
+    const errors = validateStartCook(input, unit);
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) return;
-    void send(toStartCookRequest(cookId, device.id, input));
+    const noDevice = deviceId === '' ? CHOOSE_DEVICE : undefined;
+    setDeviceError(noDevice);
+    if (Object.keys(errors).length > 0 || noDevice) return;
+    void send(toStartCookRequest(cookId, deviceId, input, unit));
   }
 
+  const title = fixed ? `Start a cook on ${fixed.name}` : 'Start a cook';
+
   return (
-    <form
-      className="card start-cook-form"
-      onSubmit={submit}
-      noValidate
-      aria-label={`Start a cook on ${device.name}`}
-    >
-      <h2>Start a cook on {device.name}</h2>
+    <form className="card start-cook-form" onSubmit={submit} noValidate aria-label={title}>
+      <h2>{title}</h2>
       <div className="field-grid">
-        {FIELDS.map(({ key, label, optional }) => (
+        {picker && (
+          <label className="field">
+            <span>Device</span>
+            <select
+              name="deviceId"
+              value={deviceId}
+              onChange={e => setDeviceId(e.target.value)}
+              aria-invalid={deviceError ? true : undefined}
+            >
+              {picker.length !== 1 && <option value="">Choose a device</option>}
+              {picker.map(device => (
+                <option key={device.id} value={device.id}>
+                  {`${device.name}${device.connection?.state === 'disconnected' ? OFFLINE_MARK : ''}`}
+                </option>
+              ))}
+            </select>
+            {deviceError && <span className="field-error">{deviceError}</span>}
+          </label>
+        )}
+        {FIELDS.map(({ key, label, optional, numeric }) => (
           <label key={key} className="field">
             <span>
-              {label}
+              {numeric ? `${label} (${unitSymbol(unit)})` : label}
               {optional && <span className="muted"> (optional)</span>}
             </span>
             <input
               name={key}
               value={input[key]}
-              inputMode={NUMERIC.has(key) ? 'decimal' : undefined}
+              inputMode={numeric ? 'decimal' : undefined}
               onChange={e => setInput({ ...input, [key]: e.target.value })}
               aria-invalid={fieldErrors[key] ? true : undefined}
             />
@@ -97,6 +149,12 @@ export function StartCookForm({ device, onClose }: { device: Device; onClose: ()
           </label>
         ))}
       </div>
+      <CutsEditor
+        cuts={input.cuts}
+        unit={unit}
+        errors={fieldErrors}
+        onChange={cuts => setInput({ ...input, cuts })}
+      />
 
       {outcome?.kind === 'already-active' && (
         <div className="problem" role="alert">

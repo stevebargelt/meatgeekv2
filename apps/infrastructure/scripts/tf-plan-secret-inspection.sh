@@ -16,12 +16,15 @@
 #      site_config and deployment-storage fields, and outputs.
 #   4. A value carrying a credential marker (CRED_MARKER_RE) is a violation,
 #      except the full App Insights connection string in a Function App
-#      telemetry sink, accepted only while every App Insights resource has
-#      local auth off and its InstrumentationKey is one of this document's own
-#      (docs/adr/0005). As an output it is always a violation.
+#      telemetry sink, accepted only while every API App Insights resource has
+#      local auth off and its InstrumentationKey is one of theirs
+#      (docs/adr/0005). As an output it is a violation, with one exception: the
+#      browser RUM resource's own connection string as the
+#      browser_rum_connection_string output, for the web build.
 #   5. Data-service resources keep their own keys in state; that residual is
-#      accepted only when local/key auth is off on the resource. IoT Hub is the
-#      documented exception (docs/adr/0005).
+#      accepted only when local/key auth is off on the resource. IoT Hub and the
+#      browser RUM App Insights resource (root azurerm_application_insights.
+#      browser_rum, and only it) are the documented exceptions (docs/adr/0005).
 #
 # Exit codes: 0 when the inspection ran to the end and found nothing; 1 on any
 # violation and on anything that stops it running (no jq or mktemp, bad input,
@@ -157,17 +160,32 @@ RESOURCES="$(printf '%s\n' "${JSON}" | jq -c '
   ]
 ' 2>/dev/null)" || die "cannot inspect: failed to collect the resource universe from ${SRC}"
 
-# Local auth must be off on every App Insights resource, and there must be at
-# least one (`all` over an empty set is true). select(. != null) keeps a real
-# false.
-ai_count="$(printf '%s\n' "${RESOURCES}" | jq '[.[] | select(.type=="azurerm_application_insights")] | length' 2>/dev/null)" || die "cannot inspect: failed to collect App Insights count from ${SRC}"
-ai_local_auth_disabled="$(printf '%s\n' "${RESOURCES}" | jq '[.[] | select(.type=="azurerm_application_insights") | .values.local_authentication_enabled | select(. != null)] | (length > 0) and all(. == false)' 2>/dev/null)" || die "cannot inspect: failed to collect App Insights local-auth-disabled from ${SRC}"
+# The browser RUM resource (docs/adr/0005, #592): the one App Insights resource
+# allowed local auth on, because the browser's JavaScript SDK cannot use Entra.
+# Matched by its root-module address, so the same name in a module, or any
+# other App Insights resource, gets no allowance. Its connection string may
+# leave only as RUM_OUTPUT_PATH, for the web build. The fixture runner checks
+# both names against main.tf and outputs.tf.
+RUM_AI_ADDRESS_RE='^azurerm_application_insights[.]browser_rum(\[0\])?$'
+RUM_OUTPUT_PATH="output.browser_rum_connection_string"
 
-# Managed ikeys, so a bare ikey copied into a sink is caught. The App Insights
-# resource's own key in state is handled in 2b like any data service. Empty
+# Local auth must be off on every API App Insights resource (all but the
+# browser RUM one), and there must be at least one (`all` over an empty set is
+# true). select(. != null) keeps a real false.
+ai_count="$(printf '%s\n' "${RESOURCES}" | jq --arg rum "${RUM_AI_ADDRESS_RE}" '[.[] | select(.type=="azurerm_application_insights" and ((.address // "") | test($rum) | not))] | length' 2>/dev/null)" || die "cannot inspect: failed to collect App Insights count from ${SRC}"
+ai_local_auth_disabled="$(printf '%s\n' "${RESOURCES}" | jq --arg rum "${RUM_AI_ADDRESS_RE}" '[.[] | select(.type=="azurerm_application_insights" and ((.address // "") | test($rum) | not)) | .values.local_authentication_enabled | select(. != null)] | (length > 0) and all(. == false)' 2>/dev/null)" || die "cannot inspect: failed to collect App Insights local-auth-disabled from ${SRC}"
+
+# ikeys, so a connection string can be tied to its resource and a bare ikey
+# copied into a sink is caught. ai_ikeys: the API resources', the only ones a
+# Function App may carry. rum_ikeys: the browser RUM resource's, the only ones
+# its output may carry. all_ai_ikeys: both, for the bare-ikey check. The
+# resources' own keys in state are handled in 2b like any data service. Empty
 # before apply when the ikey is still unknown; a jq failure dies.
-ai_ikeys="$(printf '%s\n' "${RESOURCES}" | jq -r '[.[] | select(.type=="azurerm_application_insights") | .values.instrumentation_key] | map(select(. != null and . != "")) | .[]' 2>/dev/null)" || die "cannot inspect: failed to collect App Insights instrumentation keys from ${SRC}"
+ai_ikeys="$(printf '%s\n' "${RESOURCES}" | jq -r --arg rum "${RUM_AI_ADDRESS_RE}" '[.[] | select(.type=="azurerm_application_insights" and ((.address // "") | test($rum) | not)) | .values.instrumentation_key] | map(select(. != null and . != "")) | .[]' 2>/dev/null)" || die "cannot inspect: failed to collect App Insights instrumentation keys from ${SRC}"
 ai_ikeys="$(printf '%s\n' "${ai_ikeys}" | sort -u)"
+rum_ikeys="$(printf '%s\n' "${RESOURCES}" | jq -r --arg rum "${RUM_AI_ADDRESS_RE}" '[.[] | select(.type=="azurerm_application_insights" and ((.address // "") | test($rum))) | .values.instrumentation_key] | map(select(. != null and . != "")) | .[]' 2>/dev/null)" || die "cannot inspect: failed to collect the browser RUM instrumentation keys from ${SRC}"
+rum_ikeys="$(printf '%s\n' "${rum_ikeys}" | sort -u)"
+all_ai_ikeys="$(printf '%s\n%s\n' "${ai_ikeys}" "${rum_ikeys}" | grep -v '^$' | sort -u || true)"
 
 # --- 2b. Collect the INHERENT-KEY data-service resources ---------------------
 # These resources keep their own keys in state; the residual is accepted only
@@ -177,10 +195,11 @@ ai_ikeys="$(printf '%s\n' "${ai_ikeys}" | sort -u)"
 #     azurerm_signalr_service      -> local_auth_enabled            == false
 #     azurerm_eventhub_namespace   -> local_authentication_enabled  == false
 #     azurerm_application_insights -> local_authentication_enabled  == false
-# IoT Hub keeps SAS on for Devices and is accepted with a note. One row per
-# address (<type> TAB <address> TAB <disabled>); a flag known in either source
-# proves it, and an unknown flag is a violation.
-data_service_rows="$(printf '%s\n' "${RESOURCES}" | jq -r '
+# IoT Hub keeps SAS on for Devices and is accepted with a note; so is the
+# browser RUM resource, whose row type is "browser_rum". One row per address
+# (<type> TAB <address> TAB <disabled>); a flag known in either source proves
+# it, and an unknown flag is a violation.
+data_service_rows="$(printf '%s\n' "${RESOURCES}" | jq -r --arg rum "${RUM_AI_ADDRESS_RE}" '
   [ .[]
     | select(.type=="azurerm_cosmosdb_account"
           or .type=="azurerm_storage_account"
@@ -188,7 +207,8 @@ data_service_rows="$(printf '%s\n' "${RESOURCES}" | jq -r '
           or .type=="azurerm_eventhub_namespace"
           or .type=="azurerm_application_insights"
           or .type=="azurerm_iothub")
-    | { type: .type,
+    | { type: (if .type=="azurerm_application_insights" and ((.address // "") | test($rum))
+               then "browser_rum" else .type end),
         address: .address,
         disabled: (
           if   .type=="azurerm_cosmosdb_account"     then (.values.local_authentication_enabled == false)
@@ -333,19 +353,20 @@ report() {
   violations=$((violations + 1))
 }
 
-# Is <ikey> one of this document's managed App Insights ikeys? Case-insensitive.
-# An empty needle or an empty list is "not managed", so the caller reports a
-# violation. The loop splits on newlines in this shell (no here-string).
-ikey_is_managed() {
-  local needle ik oldifs
+# Is <ikey> in the newline-separated <list>? Case-insensitive. An empty needle
+# or an empty list is "no", so the caller reports a violation. The loop splits
+# on newlines in this shell (no here-string).
+ikey_in_list() {
+  local needle list ik oldifs
   needle="$(lc "${1:-}")"
+  list="${2:-}"
   [ -z "${needle}" ] && return 1
-  [ -z "${ai_ikeys}" ] && return 1
+  [ -z "${list}" ] && return 1
   oldifs="${IFS}"
   IFS='
 '
   set -f
-  for ik in ${ai_ikeys}; do
+  for ik in ${list}; do
     [ -z "${ik}" ] && continue
     if [ "${needle}" = "$(lc "${ik}")" ]; then
       IFS="${oldifs}"; set +f; return 0
@@ -355,16 +376,41 @@ ikey_is_managed() {
   return 1
 }
 
-# A sink value equal to a managed ikey: prohibited whatever the local-auth state.
-value_is_bare_ikey() {
+# Is <ikey> one of the API App Insights resources' ikeys?
+ikey_is_managed() { ikey_in_list "${1:-}" "${ai_ikeys}"; }
+
+# Does <value> carry an API App Insights ikey anywhere, under any keyword or
+# none? Case-insensitive. The browser RUM output may hold only the RUM key, so
+# `InstrumentationKey=<rum>;X=<api ikey>` must not pass as one marker.
+value_contains_api_ikey() {
   local v ik oldifs
-  v="$1"
+  v="$(lc "${1:-}")"
   [ -z "${ai_ikeys}" ] && return 1
   oldifs="${IFS}"
   IFS='
 '
   set -f
   for ik in ${ai_ikeys}; do
+    [ -z "${ik}" ] && continue
+    case "${v}" in
+      *"$(lc "${ik}")"*) IFS="${oldifs}"; set +f; return 0 ;;
+    esac
+  done
+  IFS="${oldifs}"; set +f
+  return 1
+}
+
+# A sink value equal to any App Insights ikey, the browser RUM one included:
+# prohibited whatever the local-auth state.
+value_is_bare_ikey() {
+  local v ik oldifs
+  v="$1"
+  [ -z "${all_ai_ikeys}" ] && return 1
+  oldifs="${IFS}"
+  IFS='
+'
+  set -f
+  for ik in ${all_ai_ikeys}; do
     [ -z "${ik}" ] && continue
     if [ "${v}" = "${ik}" ]; then
       IFS="${oldifs}"; set +f; return 0
@@ -377,7 +423,7 @@ value_is_bare_ikey() {
 inspect_rows() {
   # Rows on stdin: kind TAB path TAB value. Called with `< file`, so the violation
   # counter survives.
-  local kind path value embedded_ikey ikey_state
+  local kind path value embedded_ikey ikey_state ikey_count rest
   while IFS="${TAB}" read -r kind path value; do
     [ -z "${kind}" ] && continue
 
@@ -417,6 +463,23 @@ EOF
 ${value}
 EOF
     then
+      # The browser RUM exception (docs/adr/0005, #592): its own connection
+      # string, carrying one of its ikeys and no other credential marker, as
+      # the one output the web build reads. Anything else falls through.
+      if [ "${kind}" = "output" ] && [ "${path}" = "${RUM_OUTPUT_PATH}" ]; then
+        embedded_ikey="$(printf '%s' "${value}" | grep -oiE 'InstrumentationKey=[^;"]+' | head -n1 | cut -d= -f2)"
+        ikey_count="$(printf '%s' "${value}" | grep -oiE 'InstrumentationKey[[:space:]]*=' | wc -l | tr -d ' ')"
+        rest="$(printf '%s' "${value}" | sed 's/[Ii][Nn][Ss][Tt][Rr][Uu][Mm][Ee][Nn][Tt][Aa][Tt][Ii][Oo][Nn][Kk][Ee][Yy][[:space:]]*=//g')"
+        if [ "${ikey_count}" = "1" ] && [ -n "${embedded_ikey}" ] && ikey_in_list "${embedded_ikey}" "${rum_ikeys}" \
+           && ! value_contains_api_ikey "${value}" \
+           && ! grep -qiE "${CRED_MARKER_RE}" <<EOF
+${rest}
+EOF
+        then
+          echo "  · accepted browser RUM connection string as ${path} (its key is public by design and can only write to that resource; docs/adr/0005, #592)"
+          continue
+        fi
+      fi
       if { [ "${kind}" = "app_setting" ] || [ "${kind}" = "site_config" ]; } && [ "${ai_local_auth_disabled}" = "true" ]; then
         # Bound to the managed resource: the embedded ikey must be non-empty and one of
         # this document's own. A lookalike with a foreign or missing ikey is a violation.
@@ -435,7 +498,7 @@ EOF
         continue
       fi
       if [ "${kind}" != "app_setting" ] && [ "${kind}" != "site_config" ]; then
-        report "${kind}" "${path}" "App Insights connection string exported as an ${kind} (export surface — never accepted, even under local-auth-disabled)"
+        report "${kind}" "${path}" "App Insights connection string exported as an ${kind} (export surface — never accepted, even under local-auth-disabled; the one exception is the browser RUM resource's own connection string, alone, as ${RUM_OUTPUT_PATH})"
         continue
       fi
       # app_setting or site_config with local auth on.
@@ -457,6 +520,10 @@ inspect_data_services() {
     rdisabled="$(lc "${rdisabled}")"
     if [ "${rtype}" = "azurerm_iothub" ]; then
       echo "  · accepted IoT Hub key residual (DOCUMENTED EXCEPTION: devices/data-pusher/device-controller authenticate with SAS keys, so key auth is intentionally kept enabled; mitigated by restricted, container-scoped state access — MG-24 ADR): ${raddr}"
+      continue
+    fi
+    if [ "${rtype}" = "browser_rum" ]; then
+      echo "  · accepted browser RUM App Insights key residual (DOCUMENTED EXCEPTION: the browser's JavaScript SDK cannot use Entra, so this one resource keeps local auth on; its key ships in the web bundle and can write telemetry to it, never read — docs/adr/0005, #592; local auth disabled=${rdisabled}): ${raddr}"
       continue
     fi
     if [ "${rdisabled}" = "true" ]; then
@@ -482,7 +549,7 @@ inspect_azapi_storage() {
   done
 }
 
-echo "tf-plan-secret-inspection: inspecting ${SRC} (App Insights resources: ${ai_count}, local-auth-disabled(all)=${ai_local_auth_disabled})"
+echo "tf-plan-secret-inspection: inspecting ${SRC} (API App Insights resources: ${ai_count}, local-auth-disabled(all)=${ai_local_auth_disabled})"
 
 # Rows are staged in temp files and read with `< file`, so the loops run in this
 # shell (no pipe or process substitution: dash). mktemp must succeed with a

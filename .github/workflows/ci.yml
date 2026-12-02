@@ -13,8 +13,8 @@ env:
   GO_VERSION: '1.21'
   # Let corepack download the packageManager-pinned npm without an interactive prompt.
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-  # No Nx daemon in CI: about 1 in 5 runs on 2026-11-30 hung in `nx lint api-specs`
-  # with no output until GitHub's 6-hour limit, holding back infra-apply-dev.
+  # No Nx daemon in CI (#403). It did not stop the `nx lint api-specs` hangs
+  # (#405); lint-and-test's Lint step bounds those with tools/bounded-run.
   NX_DAEMON: 'false'
 
 jobs:
@@ -81,7 +81,11 @@ jobs:
         run: npm ci
 
       - name: Lint ${{ matrix.project }}
-        run: npx nx lint ${{ matrix.project }}
+        # A Lint step takes seconds, but `nx lint api-specs` stops making
+        # progress in about 1 run in 20 (#405). Past 3 minutes bounded-run prints
+        # every thread of the stuck processes, kills them and lints once more.
+        # See docs/development/ci-cd.md#a-hung-lint-step-405.
+        run: node tools/bounded-run/bounded-run.mjs --limit-seconds 180 --attempts 2 -- npx nx lint ${{ matrix.project }}
 
       - name: Test ${{ matrix.project }}
         run: npx nx test ${{ matrix.project }} --coverage
@@ -612,6 +616,10 @@ jobs:
         # Node, no install. Without this a spec change broke only the nightly
         # test-repeat run (#439 and STRYKER_MUTATOR_WORKER).
         run: node tools/test-repeat/run-tests.mjs
+
+      - name: bounded-run's tests
+        # The time limit on lint-and-test's Lint step (#405). Plain Node, no install.
+        run: node tools/bounded-run/run-tests.mjs
 
   # Shell and workflow checks (#464). Credential-less: contents: read, no
   # secret, no Azure identity. Not required checks yet. Tool versions and

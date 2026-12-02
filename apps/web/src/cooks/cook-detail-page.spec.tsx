@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { ApiProvider } from '../api/api-context';
-import type { ApiClient, Cook, Device } from '../api/client';
+import type { ApiClient, Cook, Cut, Device, Milestone } from '../api/client';
 import { AppRoutes } from '../app/app';
 import { HubFactoryProvider } from '../live/hub-context';
 import {
@@ -328,9 +328,19 @@ describe('cook detail: Cuts and Milestones', () => {
         .getAllByRole('listitem')
         .map(m => m.getAttribute('data-state'))
     ).toEqual(['pending']);
-    // Read-only: no control to edit or acknowledge.
-    expect(within(screen.getByRole('region', { name: 'Cuts' })).queryByRole('button')).toBeNull();
   });
+
+  it.each(['completed', 'cancelled'] as const)(
+    'a %s Cook has no Change cuts and no Acknowledge',
+    async status => {
+      fakeApi({ ...CUTS_COOK, status, endTime: STOPPED_AT });
+      renderPages('/cooks/cook-1');
+      await screen.findByRole('heading', { name: 'Saturday brisket' });
+      const region = screen.getByRole('region', { name: 'Cuts' });
+      expect(within(region).getByText(/^Reached/)).toBeTruthy();
+      expect(within(region).queryByRole('button')).toBeNull();
+    }
+  );
 
   it('says so when the cook has no Cuts, or a Cut has no Milestones', async () => {
     fakeApi(makeCook({ id: 'cook-1' }));
@@ -379,6 +389,394 @@ describe('cook detail: Cuts and Milestones', () => {
   });
 });
 
+describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
+  const REACHED_AT = '2026-11-20T18:00:00.000Z';
+  const ACKNOWLEDGED_AT = '2026-11-20T18:05:00.000Z';
+  const WRAP: Milestone = {
+    id: 'm-wrap',
+    temperature: 165,
+    action: 'wrap',
+    smokerTarget: 275,
+    state: 'reached',
+    reachedAt: REACHED_AT,
+  };
+  const FLAT: Cut = {
+    id: 'cut-flat',
+    name: 'Brisket flat',
+    meatType: 'brisket',
+    weight: 12.5,
+    foodPort: 1,
+    milestones: [WRAP, { id: 'm-pull', temperature: 203, action: 'pull', state: 'pending' }],
+  };
+  const CUT_COOK: Cook = { ...COOK, cuts: [FLAT] };
+  const targetsPath = '/cooks/cook-1/targets';
+  const ackPath = '/cooks/cook-1/milestones/m-wrap/acknowledge';
+
+  /** fakeApi(cook), with `method path` answered by `respond`. */
+  function withRoute(
+    cook: Cook,
+    method: string,
+    path: string,
+    respond: (req: RecordedRequest) => Response | Promise<Response>,
+    device: Device = BRISKET_BOX
+  ) {
+    const { requests, fetchMock } = fakeApi(cook, undefined, device);
+    const others = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (input: Request) => {
+      const text = await input.clone().text();
+      const recorded: RecordedRequest = {
+        method: input.method,
+        url: input.url,
+        headers: input.headers,
+        body: text === '' ? undefined : JSON.parse(text),
+      };
+      if (input.method === method && apiPath(recorded) === path) {
+        requests.push(recorded);
+        return respond(recorded);
+      }
+      return others!(input);
+    });
+    return {
+      requests: () => requests.filter(r => r.method === method && apiPath(r) === path),
+      all: () => requests,
+    };
+  }
+
+  async function openPage() {
+    renderPages('/cooks/cook-1');
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    await waitFor(() => expect(field('Device')).toBe('Brisket Box'));
+    return screen.getByRole('region', { name: 'Cuts' });
+  }
+
+  it("opens the start form's Cuts editor filled with the Cook's Cuts, and Cancel leaves them as they were", async () => {
+    withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(500, {}));
+    const region = await openPage();
+
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+
+    const form = within(region).getByRole('form', { name: 'Change cuts' });
+    const cut = within(form).getByRole('group', { name: 'Cut 1' });
+    expect((within(cut).getByLabelText('Name') as HTMLInputElement).value).toBe('Brisket flat');
+    expect((within(cut).getByLabelText('Kind of meat') as HTMLInputElement).value).toBe('brisket');
+    expect((within(cut).getByLabelText(/Weight/) as HTMLInputElement).value).toBe('12.5');
+    expect((within(cut).getByLabelText('Food Port') as HTMLSelectElement).value).toBe('1');
+    const first = within(cut).getByRole('group', { name: 'Milestone 1' });
+    expect((within(first).getByLabelText('Temperature (°F)') as HTMLInputElement).value).toBe(
+      '165'
+    );
+    expect((within(first).getByLabelText('Action') as HTMLInputElement).value).toBe('wrap');
+    expect((within(first).getByLabelText(/Smoker target/) as HTMLInputElement).value).toBe('275');
+    // The same editor as the start form: Add cut, Add milestone, Remove.
+    expect(within(form).getByRole('button', { name: 'Add cut' })).toBeTruthy();
+    expect(within(cut).getByRole('button', { name: 'Add milestone' })).toBeTruthy();
+
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(within(region).queryByRole('form')).toBeNull();
+    expect(within(region).getByRole('listitem', { name: 'Food 1: Brisket flat' })).toBeTruthy();
+  });
+
+  it('saves every Cut with PUT targets, keeps the Smoker Target, and shows the Cook the API returns', async () => {
+    const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(200, {
+        ...CUT_COOK,
+        cuts: [
+          { ...FLAT, name: 'Whole brisket' },
+          { id: 'x', name: 'Butt', meatType: 'pork', foodPort: 2, milestones: [] },
+        ],
+      })
+    );
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    const form = within(region).getByRole('form', { name: 'Change cuts' });
+    const name = within(within(form).getByRole('group', { name: 'Cut 1' })).getByLabelText('Name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Whole brisket');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add cut' }));
+    const added = within(form).getByRole('group', { name: 'Cut 2' });
+    await userEvent.type(within(added).getByLabelText('Name'), 'Butt');
+    await userEvent.type(within(added).getByLabelText('Kind of meat'), 'pork');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save cuts' }));
+
+    await waitFor(() => expect(within(region).queryByRole('form')).toBeNull());
+    expect(requests()).toHaveLength(1);
+    const body = requests()[0].body as { cuts: { id: string }[] };
+    expect(body).toEqual({
+      smokerTarget: 225,
+      cuts: [
+        {
+          id: 'cut-flat',
+          name: 'Whole brisket',
+          meatType: 'brisket',
+          weight: 12.5,
+          foodPort: 1,
+          milestones: [
+            { id: 'm-wrap', temperature: 165, action: 'wrap', smokerTarget: 275 },
+            { id: 'm-pull', temperature: 203, action: 'pull' },
+          ],
+        },
+        { id: body.cuts[1].id, name: 'Butt', meatType: 'pork', foodPort: 2, milestones: [] },
+      ],
+    });
+    expect(
+      within(region)
+        .getAllByRole('listitem', { name: /^Food \d/ })
+        .map(cut => cut.getAttribute('aria-label'))
+    ).toEqual(['Food 1: Whole brisket', 'Food 2: Butt']);
+  });
+
+  it('removing every Cut sends cuts: []', async () => {
+    const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(200, { ...CUT_COOK, cuts: [] })
+    );
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Remove cut 1' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    await waitFor(() => expect(within(region).getByText('No cuts.')).toBeTruthy());
+    expect(requests()[0].body).toEqual({ smokerTarget: 225, cuts: [] });
+  });
+
+  it('checks the Cut rules before sending', async () => {
+    const { requests } = withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(500, {}));
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    const cut = within(region).getByRole('group', { name: 'Cut 1' });
+    await userEvent.clear(within(cut).getByLabelText('Kind of meat'));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    expect(within(cut).getByText('Kind of meat is required.')).toBeTruthy();
+    expect(requests()).toHaveLength(0);
+  });
+
+  it("shows the API's 400 about a Cut next to its field", async () => {
+    withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(400, {
+        error: 'VALIDATION_ERROR',
+        message: 'cuts: Each Milestone needs an action',
+        requestId: 'r',
+      })
+    );
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    const first = within(region).getByRole('group', { name: 'Milestone 1' });
+    expect(await within(first).findByText('cuts: Each Milestone needs an action')).toBeTruthy();
+    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+  });
+
+  it('shows another failure as the problem, keeping the form, and disables Save while saving', async () => {
+    const late = deferred<Response>();
+    withRoute(CUT_COOK, 'PUT', targetsPath, () => late.promise);
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    const saving = within(region).getByRole('button', { name: 'Saving…' }) as HTMLButtonElement;
+    expect(saving.disabled).toBe(true);
+
+    late.resolve(
+      jsonResponse(409, { error: 'COOK_NOT_ACTIVE', message: 'not running', requestId: 'r' })
+    );
+
+    expect(await within(region).findByText(/not running/)).toBeTruthy();
+    const save = within(region).getByRole('button', { name: 'Save cuts' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+  });
+
+  it('takes the Smoker Target and the stored Milestones from the Cook as it is at Save, not as it loaded', async () => {
+    // fakeApi answers GET /cooks/cook-1 with this object as it is at each call.
+    const live: Cook = structuredClone(CUT_COOK);
+    const { requests } = withRoute(live, 'PUT', targetsPath, () => jsonResponse(200, live));
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    // Meanwhile the iPhone acknowledges a Milestone that sets 275 °F, and the
+    // pull Milestone's temperature is now stored as 203.04.
+    live.smokerTarget = 275;
+    live.cuts![0].milestones[1].temperature = 203.04;
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    const body = requests()[0].body as { smokerTarget: number; cuts: { milestones: unknown[] }[] };
+    expect(body.smokerTarget).toBe(275);
+    expect(body.cuts[0].milestones[1]).toEqual({
+      id: 'm-pull',
+      temperature: 203.04,
+      action: 'pull',
+    });
+  });
+
+  it('a failed read before the PUT shows as the problem and sends nothing', async () => {
+    let failReads = false;
+    const reads = withRoute(CUT_COOK, 'GET', '/cooks/cook-1', () =>
+      failReads
+        ? jsonResponse(503, {
+            error: 'SERVICE_UNAVAILABLE',
+            message: 'cosmos down',
+            requestId: 'r',
+          })
+        : jsonResponse(200, CUT_COOK)
+    );
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    failReads = true;
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    expect((await within(region).findByRole('alert')).textContent).toMatch(/cosmos down/);
+    expect(reads.requests().length).toBeGreaterThan(1);
+    expect(reads.all().filter(r => r.method === 'PUT')).toHaveLength(0);
+    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+  });
+
+  it('shows a network failure as the problem, keeping the form', async () => {
+    withRoute(CUT_COOK, 'PUT', targetsPath, () => Promise.reject(new TypeError('Failed to fetch')));
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    expect((await within(region).findByRole('alert')).textContent).toMatch(/Failed to fetch/);
+    expect(within(region).getByRole('form', { name: 'Change cuts' })).toBeTruthy();
+  });
+
+  it('a second Save clears the first one’s problem', async () => {
+    const message = 'cuts: Each Milestone needs an action';
+    let answers = 0;
+    withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      answers++ === 0
+        ? jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'r' })
+        : jsonResponse(400, { error: 'VALIDATION_ERROR', message, requestId: 'r' })
+    );
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+    expect((await within(region).findByRole('alert')).textContent).toMatch(/boom/);
+
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    const first = within(region).getByRole('group', { name: 'Milestone 1' });
+    expect(await within(first).findByText(message)).toBeTruthy();
+    expect(within(region).queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    [422, 'VALIDATION_ERROR'],
+    [400, 'BAD_REQUEST'],
+  ])('shows a %i %s that names a field as the problem, not on the field', async (status, code) => {
+    const message = 'cuts: Each Milestone needs an action';
+    withRoute(CUT_COOK, 'PUT', targetsPath, () =>
+      jsonResponse(status, { error: code, message, requestId: 'r' })
+    );
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    expect((await within(region).findByRole('alert')).textContent).toMatch(message);
+    const first = within(region).getByRole('group', { name: 'Milestone 1' });
+    expect(within(first).queryByText(message)).toBeNull();
+  });
+
+  it('Save cuts stays on the page: the form submit does not navigate', async () => {
+    withRoute(CUT_COOK, 'PUT', targetsPath, () => jsonResponse(200, CUT_COOK));
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    const form = within(region).getByRole('form', { name: 'Change cuts' });
+
+    // fireEvent returns false when the handler prevented the default.
+    expect(fireEvent.submit(form)).toBe(false);
+    await waitFor(() => expect(within(region).queryByRole('form')).toBeNull());
+  });
+
+  it("edits a celsius device's Cuts in °C and sends an untouched temperature as stored", async () => {
+    const odd: Cook = {
+      ...CUT_COOK,
+      cuts: [{ ...FLAT, milestones: [{ ...WRAP, temperature: 165.3 }] }],
+    };
+    const { requests } = withRoute(odd, 'PUT', targetsPath, () => jsonResponse(200, odd), {
+      ...BRISKET_BOX,
+      configuration: { temperatureUnit: 'celsius' },
+    });
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Change cuts' }));
+    const first = within(region).getByRole('group', { name: 'Milestone 1' });
+    expect((within(first).getByLabelText('Temperature (°C)') as HTMLInputElement).value).toBe(
+      '74.1'
+    );
+    await userEvent.click(within(region).getByRole('button', { name: 'Save cuts' }));
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    const body = requests()[0].body as { cuts: { milestones: unknown[] }[] };
+    expect(body.cuts[0].milestones).toEqual([
+      { id: 'm-wrap', temperature: 165.3, action: 'wrap', smokerTarget: 275 },
+    ]);
+  });
+
+  it("acknowledges a reached Milestone, then shows its time and the Milestone's Smoker Target", async () => {
+    const { requests } = withRoute(CUT_COOK, 'POST', ackPath, () =>
+      jsonResponse(200, {
+        ...CUT_COOK,
+        smokerTarget: 275,
+        cuts: [
+          {
+            ...FLAT,
+            milestones: [
+              { ...WRAP, state: 'acknowledged', acknowledgedAt: ACKNOWLEDGED_AT },
+              FLAT.milestones[1],
+            ],
+          },
+        ],
+      })
+    );
+    const region = await openPage();
+    expect(field('Smoker target')).toBe('225 °F');
+    // Only the reached Milestone has the button.
+    expect(within(region).getAllByRole('button', { name: /^Acknowledge/ })).toHaveLength(1);
+
+    await userEvent.click(within(region).getByRole('button', { name: 'Acknowledge wrap' }));
+
+    await waitFor(() => expect(field('Smoker target')).toBe('275 °F'));
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0].body).toBeUndefined();
+    expect(
+      within(region).getByText(`Acknowledged ${formatDateTime(ACKNOWLEDGED_AT)}`)
+    ).toBeTruthy();
+    expect(within(region).queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
+  });
+
+  it('shows the problem when acknowledging fails, keeps the button, and disables it while sending', async () => {
+    const late = deferred<Response>();
+    withRoute(CUT_COOK, 'POST', ackPath, () => late.promise);
+    const region = await openPage();
+    const button = within(region).getByRole('button', {
+      name: 'Acknowledge wrap',
+    }) as HTMLButtonElement;
+    await userEvent.click(button);
+    await waitFor(() => expect(button.disabled).toBe(true));
+
+    late.resolve(
+      jsonResponse(404, { error: 'NOT_FOUND', message: 'no milestone', requestId: 'r' })
+    );
+
+    expect(await within(region).findByText(/no milestone/)).toBeTruthy();
+    expect(button.disabled).toBe(false);
+  });
+
+  it('shows a network failure as the problem, and clears it when a later Acknowledge works', async () => {
+    let fail = true;
+    withRoute(CUT_COOK, 'POST', ackPath, () => {
+      if (fail) throw new TypeError('Failed to fetch');
+      return jsonResponse(200, CUT_COOK);
+    });
+    const region = await openPage();
+    await userEvent.click(within(region).getByRole('button', { name: 'Acknowledge wrap' }));
+    expect(await within(region).findByText(/Failed to fetch/)).toBeTruthy();
+
+    fail = false;
+    await userEvent.click(within(region).getByRole('button', { name: 'Acknowledge wrap' }));
+    await waitFor(() => expect(within(region).queryByText(/Failed to fetch/)).toBeNull());
+  });
+});
+
 describe('cook detail: Alarms (#296)', () => {
   const RAISED_AT = '2026-11-20T18:00:00.000Z';
   const ALARM_ID = `smokerOutOfRange:${RAISED_AT}`;
@@ -396,7 +794,12 @@ describe('cook detail: Alarms (#296)', () => {
     const { requests, fetchMock } = fakeApi(cook);
     const others = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (input: Request) => {
-      const recorded = { method: input.method, url: input.url, headers: input.headers, body: undefined };
+      const recorded = {
+        method: input.method,
+        url: input.url,
+        headers: input.headers,
+        body: undefined,
+      };
       if (input.method === 'POST' && apiPath(recorded) === ackPath) {
         requests.push(recorded);
         return ack();
@@ -428,6 +831,35 @@ describe('cook detail: Alarms (#296)', () => {
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
   });
 
+  it('names the Cut and its Food Port on a Food Probe Lost Alarm (#298)', async () => {
+    const lost = {
+      id: `foodProbeLost:2:${RAISED_AT}`,
+      kind: 'foodProbeLost' as const,
+      raisedAt: RAISED_AT,
+      foodPort: 2 as const,
+      cutId: 'cut-butt',
+    };
+    const gone = {
+      ...lost,
+      id: `foodProbeLost:3:${RAISED_AT}`,
+      foodPort: 3 as const,
+      cutId: 'cut-old',
+    };
+    const cuts = [
+      { id: 'cut-butt', name: 'Pork butt', meatType: 'pork', foodPort: 2 as const, milestones: [] },
+    ];
+    alarmApi({ ...COOK, cuts, alarms: [lost, gone] }, () => jsonResponse(500, {}));
+    renderPages('/cooks/cook-1');
+
+    await screen.findAllByRole('alert', { name: 'Alarm' });
+    const [first, second] = screen.getAllByRole('alert', { name: 'Alarm' });
+    expect(first.textContent).toContain('Food Probe Lost for Pork butt on Food Port 2');
+    expect(first.textContent).toContain(`since ${formatDateTime(RAISED_AT)}`);
+    expect(first.textContent).not.toContain('°');
+    expect(second.textContent).toContain('Food Probe Lost on Food Port 3');
+    expect(within(first).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();
+  });
+
   it('shows the problem when acknowledging fails, and keeps the button', async () => {
     alarmApi({ ...COOK, alarms: [OPEN] }, () =>
       jsonResponse(409, { error: 'COOK_NOT_ACTIVE', message: 'not running', requestId: 'r' })
@@ -455,7 +887,9 @@ describe('cook detail: Alarms (#296)', () => {
     await userEvent.click(button);
     await waitFor(() => expect(button.disabled).toBe(true));
 
-    answer(jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'try later', requestId: 'r' }));
+    answer(
+      jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'try later', requestId: 'r' })
+    );
 
     await waitFor(() => expect(alarm.textContent).toContain('try later'));
     expect(button.disabled).toBe(false);
@@ -500,6 +934,17 @@ describe('cook detail: Alarms (#296)', () => {
     const alarm = await screen.findByRole('alert', { name: 'Alarm' });
     expect(alarm.querySelector('p')?.textContent).toBe(
       `Smoker out of Range at 300 °F, since ${formatDateTime(RAISED_AT)}`
+    );
+  });
+
+  it('leaves the reading out of a Smoker out of Range Alarm that has no temperature (#298)', async () => {
+    const { temperature: _none, ...noTemperature } = OPEN;
+    fakeApi({ ...COOK, alarms: [noTemperature] });
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    expect(alarm.querySelector('p')?.textContent).toBe(
+      `Smoker out of Range (target 225 °F), since ${formatDateTime(RAISED_AT)}`
     );
   });
 

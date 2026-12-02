@@ -76,7 +76,14 @@ locals {
     # secret-inspection gate enforces that coupling (ADR 0005).
     "APPLICATIONINSIGHTS_CONNECTION_STRING"     = var.application_insights_connection_string
     "APPLICATIONINSIGHTS_AUTHENTICATION_STRING" = "Authorization=AAD"
-    "APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE"   = "50"
+    "APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE"   = tostring(var.trace_sampling_percentage)
+
+    # The API's OpenTelemetry sampler (read by @azure/monitor-opentelemetry):
+    # parent-based, so a trace continued from an inbound traceparent follows
+    # that header's sampled flag, and only a trace the API starts is kept at
+    # this ratio (#433 decision 2).
+    "OTEL_TRACES_SAMPLER"     = "parentbased_trace_id_ratio"
+    "OTEL_TRACES_SAMPLER_ARG" = tostring(var.trace_sampling_percentage / 100)
 
     # Cosmos DB — identity-based. Endpoint is non-secret; data-plane access is
     # granted via the Cosmos SQL role assignment in the root module.

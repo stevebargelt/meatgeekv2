@@ -13,10 +13,12 @@ import {
   alarmPayload,
   alarmText,
   dueAlarmNotifications,
+  foodProbeLostText,
   recordAlarmNotified,
   type Alarm,
 } from './alarm-rule';
 import { alarmFields, alarmStateOf } from './cook-alarms';
+import { milestoneStateOf } from './cook-milestones';
 import { isDeadToken, type TemperatureUnit } from './target-alerts';
 
 /**
@@ -153,10 +155,18 @@ export async function sendDueAlarmNotifications(
           .catch((): TemperatureUnit => 'fahrenheit');
         const target = typeof cook.targetTemps?.grill === 'number' ? cook.targetTemps.grill : undefined;
         for (const alarm of due) {
+          const temperature = alarm.temperature;
           const title =
-            target === undefined
-              ? `${cook.name}: Smoker out of Range`
-              : alarmText({ alarm, cookName: cook.name, target, unit });
+            alarm.kind === 'foodProbeLost'
+              ? foodProbeLostText({ alarm, cookName: cook.name, cuts: milestoneStateOf(cook).cuts })
+              : target === undefined || temperature === undefined
+                ? `${cook.name}: Smoker out of Range`
+                : alarmText({
+                    alarm: { ...alarm, temperature },
+                    cookName: cook.name,
+                    target,
+                    unit,
+                  });
           const outcome = await sendToPhones(
             alarmPayload(cook.id, alarm, title),
             tokens,

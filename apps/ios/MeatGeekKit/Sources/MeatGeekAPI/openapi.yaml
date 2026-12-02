@@ -1422,8 +1422,9 @@ paths:
 
         Every response carries X-Request-ID: the caller's when sent, else the
         invocation id. Every response that reached Cosmos, the 404 included,
-        carries x-meatgeek-request-charge: the device ownership read plus, for
-        a 200 or a refused token, the page query. A 401, and a 400 for a query
+        carries x-meatgeek-request-charge: the device ownership read, plus
+        the cook read when `cookId` is given, plus, for a 200 or a refused
+        token, the page query. A 401, and a 400 for a query
         parameter, is answered before any Cosmos call and carries none.
       tags:
         - temperatures
@@ -1442,17 +1443,28 @@ paths:
           in: query
           required: false
           description: |
-            STRICT TAG-MATCH semantics: when present, only readings whose
-            `cookId` field equals this value are returned. This is NOT a
-            time-window shorthand — readings that fall inside the cook's
-            start/end interval but lack the cookId tag (e.g., reading
-            recorded before the cook session was created) are EXCLUDED.
+            A cook of the caller's. Membership is by the cook's TIME WINDOW
+            (#588): only readings from the cook's device (which must be
+            `deviceId`) enqueued at or after the cook's `startTime` and before
+            its `endTime` are returned; an active cook has no `endTime`, so its
+            window is open. The bounds are exact to the millisecond on the
+            enqueued time (GET /cooks/{cookId}/chart, built from minute
+            rollups, starts at the start of `startTime`'s minute and buckets
+            on the reading's own timestamp, so it can hold a few more
+            readings at the edges). The `cookId` a reading carries is the device's tag, a hint
+            only, and is NOT matched: a reading just after the start with no
+            tag is included, and one just after the stop still tagged with
+            the stopped cook is excluded.
 
-            The strict semantic is load-bearing for ticket #1 (CosmosDB
-            partitioning); do not silently relax it without coordination
-            with the API team.
+            `startTime` and `endTime`, when given, narrow the cook's window and
+            never widen it; a window outside the cook is an empty page. The
+            claim bound (HAR-136) still applies.
 
-            1-128 characters. Not checked against the cooks container.
+            The cook is one point read in the caller's partition, made after
+            the device ownership read. An unknown cook id, another user's
+            cook, or a cook on another device is 404 NOT_FOUND.
+
+            1-128 characters, otherwise 400.
           schema:
             type: string
             minLength: 1
@@ -1538,6 +1550,9 @@ paths:
           description: |
             DEVICE_NOT_FOUND: no such device, or it belongs to someone else (the
             two are indistinguishable on purpose).
+
+            NOT_FOUND (#588, with `cookId`): no such cook for the caller, or
+            the cook is on another device. No reading is read.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -2465,13 +2480,18 @@ components:
   headers:
     X-Request-ID:
       description: |
-        Correlation handle for the call. Handlers echo the caller's
-        `X-Request-ID` request header when it is sent and otherwise use the
-        Functions invocation id. GET /health/cosmos always sends the invocation
-        id. An error body's `requestId` is the invocation id (the shared 401 body
-        carries the same value as this header). Every response that declares it
-        sends it; the live acceptance run checks that (HAR-77). The shared 401
-        does not declare it: App Service Authentication's own 401 lacks it.
+        The W3C trace id of the call's trace: 32 lowercase hex characters, the id
+        a User quotes and the one Application Insights finds the request by
+        (`operation_Id`). When the request carries a W3C `traceparent` header,
+        the call continues that trace and this is its trace id; otherwise it is
+        the id of a new trace. Sampling is parent-based, so the API records none
+        of its own spans for a `traceparent` whose sampled flag is off (whether the
+        Functions host still logs its request row is its own setting). The caller's `X-Request-ID` request
+        header is not echoed here; handlers still use it (else the Functions
+        invocation id) as an error body's `requestId` and in their logs. Every
+        response that declares it sends it; the live acceptance run checks that
+        (HAR-77). The shared 401 does not declare it: App Service
+        Authentication's own 401 lacks it.
       schema:
         type: string
     RequestCharge:
@@ -2948,9 +2968,12 @@ components:
       description: |
         What an Alarm is about (GLOSSARY.md). `smokerOutOfRange` (#296): the
         Smoker Probe stayed outside Smoker Target ± Smoker Range for 2 minutes
-        after Smoker Ready.
+        after Smoker Ready. `foodProbeLost` (#298): a Food Port that has a Cut
+        sent no temperature (unplugged or open circuit) on every Reading for 30
+        seconds.
       enum:
         - smokerOutOfRange
+        - foodProbeLost
     Alarm:
       type: object
       description: |
@@ -2962,7 +2985,6 @@ components:
         - id
         - kind
         - raisedAt
-        - temperature
       additionalProperties: false
       properties:
         id:
@@ -2977,7 +2999,16 @@ components:
         temperature:
           type: number
           format: double
-          description: Degrees F, the Smoker Probe on that Reading.
+          description: |
+            Degrees F, the Smoker Probe on that Reading. Present on
+            `smokerOutOfRange` only.
+        foodPort:
+          $ref: '#/components/schemas/FoodPort'
+        cutId:
+          type: string
+          description: |
+            `foodProbeLost` only, with `foodPort`: the Cut on that Food Port when
+            it was raised. The Cut may since have been removed from the Cook.
         acknowledgedAt:
           type: string
           format: date-time
@@ -2986,9 +3017,11 @@ components:
           type: string
           format: date-time
           description: |
-            When it cleared: the second Reading back inside the Smoker Range
-            (device clock), or a Smoker Target change or the Cook's stop (server
-            clock).
+            When it cleared: the second Reading back inside the Smoker Range,
+            or the second Reading in a row with a temperature for the Food Port,
+            or the first Reading after the Food Port lost its Cut (device clock);
+            or a Smoker Target change (`smokerOutOfRange` only) or the Cook's
+            stop (server clock).
     Cut:
       type: object
       description: |
@@ -3474,8 +3507,10 @@ components:
           type: string
           minLength: 1
           description: |
-            Cook session this reading belongs to, when the device tagged it.
-            Strict tag-match semantics: see the GET /temperatures/history `cookId`
+            The cook the device believed was running when it sent this reading,
+            when it tagged it. A hint only: it is missing for a few seconds after
+            a start and can be stale after a stop. A reading belongs to a cook by
+            the cook's time window; see the GET /temperatures/history `cookId`
             query parameter.
         smokerTemp:
           type: number
@@ -3501,7 +3536,7 @@ components:
       type: object
       description: |
         Response for GET /temperatures/history (HAR-35). See
-        paths/temperatures.yaml for the strict cookId tag-match contract and the
+        paths/temperatures.yaml for the `cookId` time-window contract and the
         enqueued-time window and ordering.
       required:
         - readings
@@ -4205,8 +4240,10 @@ components:
           type: string
           minLength: 1
           description: |
-            Cook session this reading belongs to, when the device tagged it.
-            Strict tag-match semantics: see the GET /temperatures/history `cookId`
+            The cook the device believed was running when it sent this reading,
+            when it tagged it. A hint only: it is missing for a few seconds after
+            a start and can be stale after a stop. A reading belongs to a cook by
+            the cook's time window; see the GET /temperatures/history `cookId`
             query parameter.
         smokerTemp:
           type: number

@@ -498,6 +498,30 @@ describe('recordTargetsReachedHandler', () => {
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
 
+  it('raises Food Probe Lost for a Food Port with a Cut that sends nothing for 30 s, and clears it (#298)', async () => {
+    const h = new Harness();
+    h.startCookWithCuts([
+      { id: 'cut-butt', name: 'Pork butt', meatType: 'pork', foodPort: 1, milestones: [] },
+    ]);
+    // Reading 0 to reading 5 is 25 s; reading 6 is 30 s. Food Port 2 has no Cut.
+    for (let n = 0; n <= 5; n += 1) await h.send({ n, smokerTemp: 225 });
+    expect((await h.cook()).alarms).toBeUndefined();
+
+    await h.send({ n: 6, smokerTemp: 225 });
+    expect((await h.cook()).alarms).toEqual([
+      {
+        id: `foodProbeLost:1:${at(6)}`,
+        kind: 'foodProbeLost',
+        raisedAt: at(6),
+        foodPort: 1,
+        cutId: 'cut-butt',
+      },
+    ]);
+
+    await h.send({ n: 7, smokerTemp: 225, food1Temp: 150 }, { n: 8, smokerTemp: 225, food1Temp: 151 });
+    expect((await h.cook()).alarms?.[0].clearedAt).toBe(at(8));
+  });
+
   it('writes the cook only when its state changes', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
@@ -556,6 +580,9 @@ describe('recordTargetsReachedHandler', () => {
         ' activityUpdates=1',
     ]);
     expect(logs.join('\n')).not.toMatch(/smoker|owner|cook-1/);
+    // The lock-screen-activity-updates alert's query, in
+    // apps/infrastructure/modules/monitoring/main.tf (#598), reads cooks=.
+    expect(/\bcooks=(\d+)/.exec(logs[0] ?? '')?.[1]).toBe('1');
   });
 
   it('#510: logs each lock-screen channel call it makes, with the cook id', async () => {

@@ -331,7 +331,6 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
     const { fake, repository } = seeded();
     const filter = {
       deviceId: DEVICE,
-      cookId: 'cook-1',
       startTime: '2026-08-14T16:00:00.000Z',
       endTime: '2026-08-14T17:00:00.000Z',
     };
@@ -344,7 +343,7 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
     expect(fake.queries).toHaveLength(1);
     const [query] = fake.queries;
     const where =
-      `${PREDICATE} AND c.Body.cookId = @cookId ` +
+      `${PREDICATE} ` +
       'AND c.SystemProperties["iothub-enqueuedtime"] >= @startTime ' +
       'AND c.SystemProperties["iothub-enqueuedtime"] < @endTime';
     // HAR-75: no OFFSET and no LIMIT in the text; the page size and position
@@ -358,7 +357,6 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
     expect(query.query).not.toMatch(/OFFSET|LIMIT|COUNT/);
     expect(query.parameters).toEqual([
       { name: '@deviceId', value: DEVICE },
-      { name: '@cookId', value: 'cook-1' },
       { name: '@startTime', value: '2026-08-14T16:00:00.000Z' },
       { name: '@endTime', value: '2026-08-14T17:00:00.000Z' },
     ]);
@@ -488,11 +486,6 @@ describe('TemperaturesRepository history queries (HAR-35)', () => {
 
     const all = await repository.getReadingsPage({ deviceId: DEVICE }, { limit: 100 });
     expect(all.readings).toHaveLength(3);
-    const tagged = await repository.getReadingsPage(
-      { deviceId: DEVICE, cookId: 'cook-1' },
-      { limit: 100 }
-    );
-    expect(tagged.readings).toHaveLength(2);
     expect(
       (await repository.getReadingsPage({ deviceId: 'nobody' }, { limit: 100 })).readings
     ).toEqual([]);

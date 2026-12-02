@@ -25,6 +25,7 @@ import {
   HUB_LAG_METRIC,
   PUSH_LAG_METRIC,
   READING_SPAN,
+  READING_TO_SCREEN_MS,
   type BroadcastTemperatureDeps,
 } from './broadcast-temperature';
 import { signalROutput, SignalRTemperatureMessage, TEMPERATURE } from './envelope';
@@ -527,8 +528,8 @@ describe('broadcastTemperatureHandler', () => {
       await run;
 
       expect(captured.recorded.get(PUSH_LAG_METRIC)).toEqual([
-        { value: 30_000, attributes: {} },
-        { value: 25_000, attributes: {} },
+        { value: 30_000, attributes: { late: true } },
+        { value: 25_000, attributes: { late: true } },
       ]);
       expect(captured.recorded.get(HUB_LAG_METRIC)).toEqual([
         { value: 2_000, attributes: {} },
@@ -553,8 +554,33 @@ describe('broadcastTemperatureHandler', () => {
       );
       await run;
 
-      expect(captured.recorded.get(PUSH_LAG_METRIC)).toEqual([{ value: 25_000, attributes: {} }]);
+      expect(captured.recorded.get(PUSH_LAG_METRIC)).toEqual([
+        { value: 25_000, attributes: { late: true } },
+      ]);
       expect(captured.recorded.get(HUB_LAG_METRIC)).toEqual([{ value: 0, attributes: {} }]);
+    });
+
+    it('marks a push lag over 10 s late: true (#598, the Reading-to-screen objective), and only the push lag', async () => {
+      const { run, captured } = invoke([
+        // Pushed at 10:00:30: exactly 10 s, then 10.001 s, then 30 s.
+        { deviceId: 'smoker-a', iothubEnqueuedTime: T0, body: { timestamp: '2026-11-19T10:00:20.000Z' } },
+        { deviceId: 'smoker-a', iothubEnqueuedTime: T0, body: { timestamp: '2026-11-19T10:00:19.999Z' } },
+        { deviceId: 'smoker-a', iothubEnqueuedTime: '2026-11-19T10:00:29.000Z', body: { timestamp: T0 } },
+      ]);
+      await run;
+
+      expect(READING_TO_SCREEN_MS).toBe(10_000);
+      expect(captured.recorded.get(PUSH_LAG_METRIC)).toEqual([
+        { value: 10_000, attributes: {} },
+        { value: 10_001, attributes: { late: true } },
+        { value: 30_000, attributes: { late: true } },
+      ]);
+      // The hub lag of 29 s is not marked: the objective is about the push.
+      expect(captured.recorded.get(HUB_LAG_METRIC)).toEqual([
+        { value: 0, attributes: { negative: true } },
+        { value: 0, attributes: { negative: true } },
+        { value: 29_000, attributes: {} },
+      ]);
     });
 
     it('clamps a reading stamped ahead of the push or hub time to 0 with negative: true', async () => {
@@ -590,7 +616,7 @@ describe('broadcastTemperatureHandler', () => {
       const all = [...captured.recorded.values()].flat();
       expect(all).toHaveLength(4);
       for (const { attributes } of all) {
-        expect(Object.keys(attributes).every(key => key === 'negative')).toBe(true);
+        expect(Object.keys(attributes).every(key => key === 'negative' || key === 'late')).toBe(true);
         expect(Object.values(attributes).every(value => value === true)).toBe(true);
       }
       const text = JSON.stringify(all);
@@ -605,7 +631,9 @@ describe('broadcastTemperatureHandler', () => {
       ]);
       await run;
 
-      expect(captured.recorded.get(PUSH_LAG_METRIC)).toEqual([{ value: 30_000, attributes: {} }]);
+      expect(captured.recorded.get(PUSH_LAG_METRIC)).toEqual([
+        { value: 30_000, attributes: { late: true } },
+      ]);
       expect(captured.recorded.get(HUB_LAG_METRIC)).toEqual([]);
     });
 
