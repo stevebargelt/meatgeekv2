@@ -439,7 +439,10 @@ The Devices tab (HAR-165) ports the web app's devices page
   ticking clock. Active cooks come from one `GET /cooks?status=active&limit=100`;
   if that fails the list still shows, under "Could not check which devices
   are cooking: …".
-- **Claim** (the + button): device ID, claim code (`XXXX-XXXX-XXXX`, formatted
+- **Claim** (the + button): opens with the caret in Device ID (#560: a
+  test's tap on the field while the sheet was still being presented could be
+  swallowed, so the UI tests wait for that focus and type), then device ID,
+  claim code (`XXXX-XXXX-XXXX`, formatted
   as typed by a `UITextField` wrapper so the caret stays put), name and
   location, checked as the web checks them (`DeviceValidation`). A 403, 409 or
   503 gets the web's message; a 400 keeps the API's. The code is cleared once

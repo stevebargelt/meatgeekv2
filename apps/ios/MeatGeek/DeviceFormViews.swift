@@ -2,10 +2,15 @@ import MeatGeekKit
 import SwiftUI
 import UIKit
 
-/// Claim a device with the ID and code it prints. A sheet over the devices list.
+/// Claim a device with the ID and code it prints. A sheet over the devices
+/// list, open with the caret in Device ID (#560).
 struct ClaimDeviceView: View {
     @State var model: ClaimDeviceModel
     @Environment(\.dismiss) private var dismiss
+    /// Set when the form appears; SwiftUI focuses the field once the sheet can
+    /// take it. A tap on the field while the sheet is still being presented
+    /// can be swallowed and leave it without focus (#560).
+    @FocusState private var deviceIDFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -18,6 +23,7 @@ struct ClaimDeviceView: View {
                     TextField("Device ID", text: $model.deviceID)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($deviceIDFocused)
                         .accessibilityIdentifier(AccessibilityID.claimDeviceID)
                     FieldError(message: model.fieldErrors.deviceID)
                     LabeledContent("Claim code") {
@@ -56,6 +62,7 @@ struct ClaimDeviceView: View {
                 }
             }
             .interactiveDismissDisabled(model.submitting)
+            .onAppear { deviceIDFocused = true }
         }
     }
 }

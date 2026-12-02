@@ -131,6 +131,16 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(result, .completed, "\(what) never became \(value): \(element.value ?? "nil")")
     }
 
+    /// Waits for `element` to have keyboard focus, bounded like `waitUntilExists`.
+    @MainActor
+    func waitUntilFocused(_ element: XCUIElement, _ what: String) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: element
+        )
+        let result = XCTWaiter().wait(for: [expectation], timeout: 24 * 60 * 60)
+        XCTAssertEqual(result, .completed, "\(what) never had keyboard focus")
+    }
+
     /// Waits for `element`'s label to contain `text`, bounded like `waitUntilExists`.
     @MainActor
     func waitUntilLabelContains(_ element: XCUIElement, _ text: String, _ what: String) {
@@ -379,7 +389,9 @@ final class MeatGeekUITests: XCTestCase {
         app.buttons[ID.claimDevice].tap()
         let deviceID = app.textFields[ID.claimDeviceID]
         waitUntilExists(deviceID, "the claim form")
-        deviceID.tap()
+        // The form opens with the caret in Device ID; no tap, which the
+        // sheet's presentation could swallow (#560).
+        waitUntilFocused(deviceID, "Device ID on the claim form")
         deviceID.typeText(Stub.claimableID)
         let code = app.textFields[ID.claimCode]
         code.tap()
