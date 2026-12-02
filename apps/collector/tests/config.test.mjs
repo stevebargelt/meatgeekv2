@@ -63,6 +63,11 @@ test('every pipeline starts with memory_limiter and sends to the exporter', () =
   }
 });
 
+test("the metrics pipeline takes the services' OTLP metrics (data-pusher's RED metrics, #590)", () => {
+  assert.deepEqual(config.service.pipelines.metrics.receivers, ['otlp']);
+  assert.ok(config.exporters['otlp_http/azuremonitor'].metrics_endpoint);
+});
+
 test('journald reads only the two MeatGeek units', () => {
   assert.deepEqual(config.receivers.journald.units, ['meatgeek-pusher', 'meatgeek-controller']);
   assert.ok(config.service.pipelines.logs.receivers.includes('journald'));

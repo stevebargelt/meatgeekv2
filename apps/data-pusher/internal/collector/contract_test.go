@@ -38,7 +38,7 @@ func TestContract_ControllerGetStatusGolden_MapsToReading(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c, err := New(srv.URL, time.Second, noop.NewTracerProvider().Tracer(""))
+	c, err := New(srv.URL, time.Second, noop.NewTracerProvider().Tracer(""), testMetrics(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

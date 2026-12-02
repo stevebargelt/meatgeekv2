@@ -56,6 +56,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -113,9 +114,15 @@ func main() {
 	}
 	defer shutdown()
 
+	meters, shutdownMetrics, err := telemetry.SetupMetrics(ctx)
+	if err != nil {
+		logrus.WithError(err).Fatal("Failed to set up metrics")
+	}
+	defer shutdownMetrics()
+
 	tracer := otel.Tracer("meatgeek-pusher")
 
-	if err := run(ctx, config, tracer); err != nil {
+	if err := run(ctx, config, tracer, meters); err != nil {
 		logrus.WithError(err).Fatal("Service failed")
 	}
 
@@ -262,7 +269,10 @@ func startReadingSpan(ctx context.Context, tracer trace.Tracer, sampleTraceparen
 	return tracer.Start(parent, "reading.enqueue")
 }
 
-func run(ctx context.Context, config Config, tracer trace.Tracer) error {
+// run is the service. meters receives its RED metrics (#433 decision 7): each
+// poll, publish and twin apply, the queue and the IoT Hub connection, tagged
+// with the Device id.
+func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.MeterProvider) error {
 	// No long-lived process-scoped span is opened here. Rooting every worker's
 	// work in a single "main.run" span is exactly what produced one giant
 	// trace per process lifetime (F3). Instead, each reading opens its own
@@ -299,23 +309,28 @@ func run(ctx context.Context, config Config, tracer trace.Tracer) error {
 	// IoT Hub client. The deviceId is DPS mode's device id in production;
 	// for --mock-iot it is the configured mock id.
 	var (
-		iotClient interface {
-			PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error
-			Close() error
-		}
-		deviceID string
+		iotClient publishClient
+		deviceID  string
 	)
 
 	mode, err := config.iotMode()
 	if err != nil {
 		return err
 	}
+	metricsDeviceID := config.MockDeviceID
+	if mode == modeDPS {
+		metricsDeviceID = config.DPS.DeviceID
+	}
+	metrics, err := telemetry.NewMetrics(meters, metricsDeviceID, clock.Real())
+	if err != nil {
+		return fmt.Errorf("create metrics: %w", err)
+	}
 	if mode == modeMock {
 		logrus.Info("Using mock IoT Hub client for development (no device twin: the cook session keeps its persisted state)")
 		iotClient = iothub.NewMockClient()
 		deviceID = config.MockDeviceID
 	} else {
-		azureClient, err := newIoTHubClient(config, sess, clock.Real(), nil)
+		azureClient, err := newIoTHubClient(config, sess, clock.Real(), metrics, nil)
 		if err != nil {
 			return fmt.Errorf("failed to create IoT Hub client: %w", err)
 		}
@@ -365,7 +380,21 @@ func run(ctx context.Context, config Config, tracer trace.Tracer) error {
 		}
 	}()
 
-	tempCollector, err := collector.New(config.DeviceURL, config.PollInterval, tracer)
+	unobserve, err := metrics.ObserveGauges(telemetry.GaugeSources{
+		Queue:     func() telemetry.QueueState { return queueState(q) },
+		Connected: iotClient.Connected,
+	})
+	if err != nil {
+		return fmt.Errorf("observe gauges: %w", err)
+	}
+	// Runs before the queue's deferred Close: a closed queue reads as empty.
+	defer func() {
+		if err := unobserve(); err != nil {
+			logrus.WithError(err).Warn("metrics: unregistering the gauges failed")
+		}
+	}()
+
+	tempCollector, err := collector.New(config.DeviceURL, config.PollInterval, tracer, metrics)
 	if err != nil {
 		return fmt.Errorf("failed to create temperature collector: %w", err)
 	}
@@ -405,7 +434,7 @@ func run(ctx context.Context, config Config, tracer trace.Tracer) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		runPublisher(ctx, q, iotClient, deviceID, tracer)
+		runPublisher(ctx, q, iotClient, deviceID, tracer, metrics)
 	}()
 
 	// Wait for ctx cancellation. The collector closes its samples
@@ -424,9 +453,10 @@ func run(ctx context.Context, config Config, tracer trace.Tracer) error {
 
 // newIoTHubClient builds the DPS-mode IoT Hub client, with the device twin
 // writing sess. clk times every wait and provOpts go to the DPS client; opts go
-// to the IoT Hub client (tests point both at fakes).
-func newIoTHubClient(config Config, sess iothub.CookState, clk clock.Clock, provOpts []provision.Option, opts ...iothub.Option) (*iothub.AzureClient, error) {
-	opts = append(opts, iothub.WithCookTwin(sess))
+// to the IoT Hub client (tests point both at fakes). metrics counts and times
+// each twin apply.
+func newIoTHubClient(config Config, sess iothub.CookState, clk clock.Clock, metrics *telemetry.Metrics, provOpts []provision.Option, opts ...iothub.Option) (*iothub.AzureClient, error) {
+	opts = append(opts, iothub.WithCookTwin(sess), iothub.WithMetrics(metrics))
 	logrus.WithFields(logrus.Fields{
 		"deviceId":    config.DPS.DeviceID,
 		"dpsEndpoint": config.DPS.Endpoint,
@@ -535,19 +565,43 @@ func cookIDFromPayload(payload json.RawMessage) string {
 	return *reading.CookID
 }
 
+// publishClient is how the publisher reaches IoT Hub: the AzureClient, or
+// iothub.MockClient under --mock-iot.
+type publishClient interface {
+	PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error
+	Connected() bool
+	Close() error
+}
+
+// queueState is what the queue gauges read: how many readings wait and when
+// the oldest of them was read. Oldest is zero (age unknown) when the head
+// record cannot be read or decoded.
+func queueState(q *queue.Queue) telemetry.QueueState {
+	state := telemetry.QueueState{Depth: q.Len()}
+	if state.Depth == 0 {
+		return state
+	}
+	if _, payload, ok := q.Peek(); ok {
+		var rec queueRecord
+		if json.Unmarshal(payload, &rec) == nil {
+			state.Oldest = rec.Timestamp
+		}
+	}
+	return state
+}
+
 // runPublisher drains the queue head-first, publishing each record and
 // only Ack'ing on success. On publish failure the record stays at the
 // head; the loop sleeps publishRetryDelay before trying again. On a fully
-// empty queue the loop polls every publishPollInterval.
+// empty queue the loop polls every publishPollInterval. Each publish attempt
+// is counted and timed on metrics as a telemetry.OpPublish.
 func runPublisher(
 	ctx context.Context,
 	q *queue.Queue,
-	client interface {
-		PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error
-		Close() error
-	},
+	client publishClient,
 	deviceID string,
 	tracer trace.Tracer,
+	metrics *telemetry.Metrics,
 ) {
 	for {
 		if ctx.Err() != nil {
@@ -601,7 +655,9 @@ func runPublisher(
 		}.Attributes()...)
 
 		timeoutCtx, cancel := context.WithTimeout(publishCtx, 30*time.Second)
+		done := metrics.Start(telemetry.OpPublish)
 		err := client.PublishTelemetry(timeoutCtx, rec.Payload, props)
+		done(err)
 		cancel()
 		span.End()
 

@@ -91,7 +91,7 @@ func TestConfig_RefusesNoIDScope(t *testing.T) {
 		}
 	}
 	cfg.CookSessionStatePath = t.TempDir() + "/cooksession.json"
-	if err := run(context.Background(), cfg, nil); !errors.Is(err, errNoIDScope) {
+	if err := run(context.Background(), cfg, nil, nil); !errors.Is(err, errNoIDScope) {
 		t.Errorf("run = %v, want the refusal", err)
 	}
 }
@@ -137,7 +137,7 @@ func TestDPSMode_NotAuthorisedReregistersExactlyOnce(t *testing.T) {
 	if _, err := cfg.iotMode(); err != nil {
 		t.Fatal(err)
 	}
-	client, err := newIoTHubClient(cfg, cooksession.NewMemory(), clk,
+	client, err := newIoTHubClient(cfg, cooksession.NewMemory(), clk, testMetrics(t),
 		[]provision.Option{provision.WithRootCAs(dps.RootCAs())},
 		iothub.WithBrokerURL(broker.URL()))
 	if err != nil {
