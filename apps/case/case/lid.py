@@ -7,7 +7,8 @@ a rebate in its inside takes the plate, the skin in front of the rebate has the 
 four M3 inserts that hold the plate, and the wordmark below the opening. The back wall carries the
 Port labels above the jacks and the vent slots high under the top (`case.finish`). The plate goes in
 from inside, held by four M3 screws; the display hangs on posts on its back, held by M2.5 screws and
-nuts, its bezel against the plate.
+nuts, its bezel against the plate, or, when its glass covers its holes, by clips on posts beside its
+board (`case.displays`).
 
 The opening, the rebate and the room inside are sized for the largest profile, so every plate fits
 the same lid. Everything is built in its assembled position in the HAT board frame (see
@@ -30,11 +31,12 @@ from case.backwall import BackWall, jack_hole_radius, layout
 from case.base import column_radius, lid_screws, outline
 from case.board import HatBoard, read_board
 from case.buttonwall import seat
-from case.displays import PROFILES, Display, envelope
+from case.displays import PROFILES, Display, clip_boxes, clip_posts, envelope
 from case.finish import label_cutters, lid_vents, wordmark_cutter
 
 FAR = 1000.0
 TIP = 0.5  # a cone's flat tip: a point would leave the STL open there
+CLIP_PILOT_FRONT = 1.0  # the plate left whole in front of a clip post's pilot hole
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,7 @@ class Layout:
     face: Face
     inner_x0: float  # the lid's side walls' inner faces
     inner_x1: float
-    plate_u: float  # the plate's centre across the face: the widest display's board centre
+    plate_u: float  # the plate's centre across the face: the widest display's viewing-area centre
     plate_size: tuple[float, float]  # u, v
     plate_v0: float  # the plate's lower edge, up the face
     opening: tuple[float, float]  # u, v: the opening through the skin, centred on the plate
@@ -81,6 +83,12 @@ class Layout:
     @property
     def plate_centre(self) -> tuple[float, float]:
         return self.plate_u, self.plate_v0 + self.plate_size[1] / 2
+
+
+def window_centre(profile: Display) -> tuple[float, float]:
+    """The viewing area's centre on the display board: it lies on the plate's centre, under the opening."""
+    x0, y0, x1, y1 = profile.viewing_area
+    return (x0 + x1) / 2, (y0 + y1) / 2
 
 
 def _uv_size(b) -> tuple[float, float]:
@@ -97,10 +105,10 @@ def lid_layout(board: HatBoard) -> Layout:
     length = v0 + plate[1] + d.CLEARANCE + d.PLATE_REBATE_TOP_MARGIN
     windows = [_uv_size(pr.viewing_area) for pr in PROFILES.values()]
     # The widest display stands its cable's room and the clearance in from the left wall; every
-    # display's board is centred on the plate where that one's is.
+    # display's viewing area is centred on the plate where that one's is.
     widest = max(PROFILES.values(), key=lambda pr: envelope(pr)[2] - envelope(pr)[0])
     inner_x0 = w.x0 + d.WALL
-    plate_u = inner_x0 + d.CLEARANCE + d.CABLE_ROOM - envelope(widest)[0] + widest.board[0] / 2
+    plate_u = inner_x0 + d.CLEARANCE + d.CABLE_ROOM - envelope(widest)[0] + window_centre(widest)[0]
     opening = (max(ww for ww, _ in windows) + 2 * d.OPENING_MARGIN, max(h for _, h in windows) + 2 * d.OPENING_MARGIN)
     return Layout(
         wall=w,
@@ -203,12 +211,11 @@ def _edge_lean(u0, u1, v_edge, n_from, n_to) -> cq.Shape:
 
 def _to_face(lay: Layout, profile: Display):
     """Board coordinates (x right, y down from the top-left, seen from the front) to face (u, v)."""
-    w, h = profile.board
+    cx, cy = window_centre(profile)
     cu, cv = lay.plate_centre
-    left = cu - w / 2
 
     def uv(x, y):
-        return left + x, cv + h / 2 - y
+        return cu + x - cx, cv + cy - y
 
     return uv
 
@@ -230,8 +237,13 @@ def board_front_n(lay: Layout, profile: Display) -> float:
     return -lay.face_thickness - profile.front_height
 
 
+def board_back_n(lay: Layout, profile: Display) -> float:
+    return board_front_n(lay, profile) - profile.board_thickness
+
+
 def display_module(profile: Display, board: HatBoard | None = None, clearance: float = 0.0) -> dict[str, cq.Shape]:
-    """The display module in its assembled position, by part, each box grown by `clearance`."""
+    """The display module in its assembled position, by part, each box grown by `clearance`: with its
+    screws' nuts, or with its clips and their screws' heads."""
     lay = lid_layout(board or read_board())
     nf = board_front_n(lay, profile)
     nb = nf - profile.board_thickness
@@ -239,17 +251,26 @@ def display_module(profile: Display, board: HatBoard | None = None, clearance: f
     local = {
         "bezel": _board_box(lay, profile, profile.bezel, nf, -lay.face_thickness),
         "board": _board_box(lay, profile, (0, 0, w, h), nb, nf),
-        "rear parts": _board_box(lay, profile, (0, 0, w, h), nb - profile.rear_depth, nb),
         "backpack": _board_box(lay, profile, profile.backpack, nb - profile.depth, nb),
     }
+    for i, b in enumerate(profile.rear_parts or ((0, 0, w, h),)):
+        local["rear parts" + (f" {i + 1}" if i else "")] = _board_box(lay, profile, b, nb - profile.rear_depth, nb)
     plug, d0, d1 = profile.plug
     local["plug"] = _board_box(lay, profile, plug, nb - d1, nb - d0)
-    # The M2.5 screws' nuts and tails behind the board: a screw's head lies flush in the plate's front.
-    tail = -d.FACE_SKIN - p.DISPLAY_SCREW_LENGTH
-    r = p.M25_NUT_CORNER_RADIUS
-    for i, (x, y) in enumerate(profile.holes):
-        local[f"nut {i + 1}"] = _board_box(lay, profile, (x - r, y - r, x + r, y + r),
-                                           min(tail, nb - p.M25_NUT_THICKNESS), nb)
+    if profile.mount == "clips":
+        nc = nb - d.CLIP_THICKNESS
+        r = p.M25_PAN_HEAD_DIAMETER / 2
+        for i, (b, (x, y)) in enumerate(zip(clip_boxes(profile), clip_posts(profile), strict=True)):
+            local[f"clip {i + 1}"] = _board_box(lay, profile, b, nc, nb)
+            local[f"clip screw head {i + 1}"] = _board_box(lay, profile, (x - r, y - r, x + r, y + r),
+                                                           nc - p.M25_PAN_HEAD_HEIGHT, nc)
+    else:
+        # The M2.5 screws' nuts and tails behind the board: a screw's head lies flush in the plate's front.
+        tail = -d.FACE_SKIN - p.DISPLAY_SCREW_LENGTH
+        r = p.M25_NUT_CORNER_RADIUS
+        for i, (x, y) in enumerate(profile.holes):
+            local[f"nut {i + 1}"] = _board_box(lay, profile, (x - r, y - r, x + r, y + r),
+                                               min(tail, nb - p.M25_NUT_THICKNESS), nb)
     return {name: lay.face.place(_grow(s, clearance)) for name, s in local.items()}
 
 
@@ -268,6 +289,20 @@ def plate(profile: Display, board: HatBoard | None = None) -> cq.Workplane:
     pw, ph = lay.plate_size
     t = lay.face_thickness
     piece = _local_box(cu - pw / 2, lay.plate_v0, -t, cu + pw / 2, lay.plate_v0 + ph, -d.FACE_SKIN)
+    if profile.mount == "clips":
+        # Posts beside the board up to its back, where the clips lie, each with a blind pilot hole
+        # that leaves the plate's front whole.
+        nb = board_back_n(lay, profile)
+        for x, y in clip_posts(profile):
+            u, v = uv(x, y)
+            piece = piece.fuse(_n_cylinder(u, v, d.DISPLAY_POST_DIAMETER / 2, nb, -t))
+        piece = piece.cut(_board_box(lay, profile, profile.viewing_area, -t - 1, 1))
+        for u, v in plate_screws(lay):
+            piece = piece.cut(_n_cylinder(u, v, p.M3_CLEARANCE_DIAMETER / 2, -t - 1, 1))
+        for x, y in clip_posts(profile):
+            u, v = uv(x, y)
+            piece = piece.cut(_n_cylinder(u, v, d.CLIP_PILOT_DIAMETER / 2, nb - 1, -d.FACE_SKIN - CLIP_PILOT_FRONT))
+        return cq.Workplane().add(lay.face.place(piece.clean()))
     post_end = board_front_n(lay, profile)
     for x, y in profile.holes:
         u, v = uv(x, y)
@@ -284,6 +319,17 @@ def plate(profile: Display, board: HatBoard | None = None) -> cq.Workplane:
     return cq.Workplane().add(lay.face.place(piece.clean()))
 
 
+def clip(profile: Display, index: int = 0, board: HatBoard | None = None) -> cq.Workplane:
+    """One of a clipped display's clips in its assembled position: they're all alike, print four."""
+    lay = lid_layout(board or read_board())
+    nb = board_back_n(lay, profile)
+    x, y = clip_posts(profile)[index]
+    u, v = _to_face(lay, profile)(x, y)
+    piece = _board_box(lay, profile, clip_boxes(profile)[index], nb - d.CLIP_THICKNESS, nb)
+    piece = piece.cut(_n_cylinder(u, v, p.M25_CLEARANCE_DIAMETER / 2, nb - d.CLIP_THICKNESS - 1, nb + 1))
+    return cq.Workplane().add(lay.face.place(piece.clean()))
+
+
 def on_face(profile: Display, b, board: HatBoard | None = None) -> tuple[float, float, float, float]:
     """A box on the display board, (x0, y0, x1, y1), as (u0, v0, u1, v1) on the face."""
     uv = _to_face(lid_layout(board or read_board()), profile)
@@ -293,5 +339,10 @@ def on_face(profile: Display, b, board: HatBoard | None = None) -> tuple[float, 
 
 
 def display_holes(profile: Display, board: HatBoard | None = None) -> list[tuple[float, float]]:
+    return display_holes_at(profile, profile.holes, board)
+
+
+def display_holes_at(profile: Display, points, board: HatBoard | None = None) -> list[tuple[float, float]]:
+    """Points on the display board, (x, y), as (u, v) on the face."""
     uv = _to_face(lid_layout(board or read_board()), profile)
-    return [uv(x, y) for x, y in profile.holes]
+    return [uv(x, y) for x, y in points]

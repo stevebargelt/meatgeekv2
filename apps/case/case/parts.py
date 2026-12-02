@@ -127,3 +127,12 @@ DISPLAY_SCREW_LENGTH = 20.0  # M2.5 countersunk, head included: its head lies fl
 M25_NUT_ACROSS_FLATS = 5.0  # ISO 4032
 M25_NUT_THICKNESS = 2.0
 M25_NUT_CORNER_RADIUS = M25_NUT_ACROSS_FLATS / 2 / 0.8660254037844386  # across corners / 2: a nut turns
+# M2.5 x 6 mm pan head (ISO 7045) through a clip into its post's pilot hole, for a display whose panel
+# covers its own holes (case.displays: "clips"). An M2.5 thread's core is about 2.0 mm (ISO 965).
+CLIP_SCREW_LENGTH = 6.0  # under the head
+M25_PAN_HEAD_DIAMETER = 5.0  # ISO 7045 dk max
+M25_PAN_HEAD_HEIGHT = 1.7  # ISO 7045 k max
+M25_CORE_DIAMETER = 2.0
+
+# A 2 x 20 female socket, the 40-pin one on a Pi HAT's back: the standard 8.5 mm tall.
+FEMALE_HEADER_HEIGHT = 8.5
