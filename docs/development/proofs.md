@@ -7,6 +7,7 @@ restore) is a proof, not a list of steps for the owner: the owner's whole part i
 | Check | Script | What it proves |
 |---|---|---|
 | 433.11 | `tools/proofs/api-success.sh` | The `meatgeek-v2-dev-api-success` alert fires when `/api/devices` answers 5xx, and resolves when it recovers |
+| 433.16 | `tools/proofs/rum-output-key.sh` | The Terraform output `browser_rum_connection_string` (read from dev state) carries the `InstrumentationKey` of `meatgeek-v2-dev-web-rum` itself. Read-only: nothing to put back |
 
 ## Running one
 
@@ -22,6 +23,9 @@ restore) is a proof, not a list of steps for the owner: the owner's whole part i
   the preflight only and changes nothing. Without `--dry-run` it runs the whole proof (about an hour). Ctrl-C restores
   dev before it exits. `--restore` only puts dev back (the dev Cosmos account's endpoint, stop, start, wait until
   healthy), for after a run that was killed before its own restore finished.
+- A proof that only reads, like 433.16, changes nothing, registers no restore and so leaves nothing for **Put dev
+  back**; its `--restore` says so and exits. 433.16 reads dev state, so it needs the proof identity's Storage Blob
+  Data Reader on `tfstate-dev` (ADR 0023); locally the owner's own state access is enough.
 
 ## The rule: a proof restores what it changes
 

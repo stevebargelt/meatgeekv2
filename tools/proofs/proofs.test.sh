@@ -334,6 +334,113 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "the restore FAILED" && has -F
   ok "an instance still failing after the start keeps dev unhealthy: the restore fails and names the instance"
 else bad "bad instance: rc=${RC} out=${OUT}"; fi
 
+# --- rum-output-key.sh (433.16, #682) -------------------------------------------------
+
+RBIN="$T/rbin"; R="$T/rstate"
+mkdir -p "$RBIN"
+RUM_KEY="0a1b2c3d-1111-2222-3333-444455556666"
+API_KEY="9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff"
+# The fake az. Every call goes to $R/calls; knobs in $R/*: rum_key (the RUM
+# resource's key, "missing" for ResourceNotFound), state (the blob's content,
+# "fails" for a download that is refused).
+cat > "$RBIN/az" <<'EOF'
+#!/usr/bin/env bash
+R="$FAKE_STATE"
+echo "$*" >> "$R/calls"
+knob() { cat "$R/$1" 2>/dev/null; }
+case "$*" in
+  "account show --query id -o tsv") echo "11111111-1111-1111-1111-111111111111" ;;
+  "resource show -g meatgeek-v2-dev-rg -n meatgeek-v2-dev-web-rum --resource-type Microsoft.Insights/components --query properties.InstrumentationKey -o tsv")
+    [ "$(knob rum_key)" = missing ] && { echo "(ResourceNotFound)" >&2; exit 3; }
+    knob rum_key ;;
+  "storage blob download --auth-mode login --account-name meatgeekv2tf"*" --container-name tfstate-dev --name meatgeek-v2/dev.tfstate --file "*" -o none")
+    [ "$(knob state)" = fails ] && { echo "(AuthorizationPermissionMismatch)" >&2; exit 1; }
+    all="$*"; f="${all#*--file }"; f="${f%% -o none}"
+    knob state > "$f" ;;
+  *) echo "OTHER $*" >> "$R/calls"; exit 1 ;;
+esac
+EOF
+chmod +x "$RBIN/az"
+
+rum_state() { # the connection string as the output's value, or "null"
+  local v="$1"
+  [ "$v" = null ] || v="\"$v\""
+  printf '{"version":4,"outputs":{"function_app_name":{"value":"meatgeek-v2-dev-func-abc","type":"string"},"browser_rum_connection_string":{"value":%s,"type":"string","sensitive":true}}}\n' "$v"
+}
+rum_conn() { printf 'InstrumentationKey=%s;IngestionEndpoint=https://westus2-2.in.applicationinsights.azure.com/;ApplicationId=abc' "$1"; }
+reset_rum() {
+  rm -rf "$R"; mkdir -p "$R"; : > "$R/calls"
+  echo "$RUM_KEY" > "$R/rum_key"
+  rum_state "$(rum_conn "$RUM_KEY")" > "$R/state"
+}
+run_rum() {
+  echo 1796000000 > "$T/clock"
+  OUT="$(PATH="$RBIN:$PATH" FAKE_STATE="$R" PROOF_FAKE_CLOCK="$T/clock" TMPDIR="$T/rtmp" bash "$DIR/rum-output-key.sh" "$@" 2>"$T/err")"
+  RC=$?
+}
+mkdir -p "$T/rtmp"
+only_reads() { ! grep -Ev '^(account show|resource show|storage blob download) ' "$R/calls" >/dev/null; }
+
+reset_rum; run_rum
+if [ "$RC" -eq 0 ] && only_reads \
+   && [ "$OUT" = "PASS 433.16 browser_rum_connection_string carries the RUM resource's own key: browser_rum_connection_string in dev state (meatgeekv2tf$(printf '%s' 11111111-1111-1111-1111-111111111111 | { sha1sum 2>/dev/null || shasum -a 1; } | cut -c1-12)/tfstate-dev/meatgeek-v2/dev.tfstate) carries InstrumentationKey=${RUM_KEY}, and meatgeek-v2-dev-web-rum's own key is ${RUM_KEY}" ]; then
+  ok "433.16: the output's key is the RUM resource's: PASS with both keys, and only reads"
+else bad "433.16 pass: rc=${RC} out=${OUT} calls=$(cat "$R/calls") err=$(tail -5 "$T/err")"; fi
+[ -z "$(ls -A "$T/rtmp")" ] && ok "433.16: the downloaded state does not outlive the proof" \
+  || bad "433.16: left behind: $(ls -R "$T/rtmp")"
+
+reset_rum; rum_state "$(rum_conn "$API_KEY")" > "$R/state"; run_rum
+if [ "$RC" -ne 0 ] && [ "$OUT" = "FAIL 433.16 browser_rum_connection_string carries the RUM resource's own key: browser_rum_connection_string carries InstrumentationKey=${API_KEY}, but meatgeek-v2-dev-web-rum's key is ${RUM_KEY}" ]; then
+  ok "433.16: an output carrying another resource's key: FAIL naming both keys"
+else bad "433.16 mismatch: rc=${RC} out=${OUT}"; fi
+
+reset_rum; printf 'ABCDEF00-1111-2222-3333-444455556666\n' > "$R/rum_key"; rum_state "$(rum_conn abcdef00-1111-2222-3333-444455556666)" > "$R/state"; run_rum
+[ "$RC" -eq 0 ] && printf '%s' "$OUT" | has -F "PASS 433.16" \
+  && ok "433.16: the same GUID in another case is the same key" || bad "433.16 case: rc=${RC} out=${OUT}"
+
+reset_rum; rum_state null > "$R/state"; run_rum
+[ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "dev state has no browser_rum_connection_string output" \
+  && ok "433.16: a null output (browser_rum_enabled false) is a FAIL that says so" || bad "433.16 null output: rc=${RC} out=${OUT}"
+
+reset_rum; rum_state "$(rum_conn "$RUM_KEY");InstrumentationKey=${API_KEY}" > "$R/state"; run_rum
+[ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "the InstrumentationKey in browser_rum_connection_string is more than one value" \
+  && ok "433.16: an output carrying two keys is a FAIL" || bad "433.16 two keys: rc=${RC} out=${OUT}"
+
+reset_rum; rum_state "IngestionEndpoint=https://westus2-2.in.applicationinsights.azure.com/" > "$R/state"; run_rum
+[ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "the InstrumentationKey in browser_rum_connection_string is empty" \
+  && ok "433.16: an output with no InstrumentationKey is a FAIL" || bad "433.16 no key: rc=${RC} out=${OUT}"
+
+reset_rum; echo fails > "$R/state"; run_rum
+[ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "does this caller hold Storage Blob Data Reader on tfstate-dev" \
+  && ok "433.16: a refused state download names the role it needs" || bad "433.16 refused download: rc=${RC} out=${OUT}"
+
+reset_rum; echo missing > "$R/rum_key"; run_rum
+if [ "$RC" -ne 0 ] && ! grep -q '^storage blob download' "$R/calls" \
+   && printf '%s' "$OUT" | has -F "dev has not been applied with browser_rum_enabled"; then
+  ok "433.16: preflight: a missing RUM resource stops before reading state"
+else bad "433.16 missing RUM: rc=${RC} out=${OUT} calls=$(cat "$R/calls")"; fi
+
+reset_rum; echo "not-a-guid" > "$R/rum_key"; run_rum
+[ "$RC" -ne 0 ] && ! grep -q '^storage blob download' "$R/calls" \
+  && printf '%s' "$OUT" | has -F "meatgeek-v2-dev-web-rum's instrumentation key does not look right" \
+  && ok "433.16: preflight: a bad key from the resource stops before reading state" || bad "433.16 bad resource key: rc=${RC} out=${OUT}"
+
+reset_rum; run_rum --dry-run
+if [ "$RC" -eq 0 ] && only_reads && ! grep -q '^storage blob download' "$R/calls" \
+   && printf '%s' "$OUT" | has -F "PASS 433.16 browser_rum_connection_string carries the RUM resource's own key: dry run: preflight passed, nothing changed"; then
+  ok "433.16: --dry-run runs the preflight only and changes nothing"
+else bad "433.16 dry run: rc=${RC} out=${OUT} calls=$(cat "$R/calls")"; fi
+
+reset_rum; PROOF_PENDING_FILE="$T/rpending"; export PROOF_PENDING_FILE; run_rum; unset PROOF_PENDING_FILE
+[ "$RC" -eq 0 ] && [ ! -e "$T/rpending" ] \
+  && ok "433.16: a read-only proof leaves no pending file, so proof.yml's Put dev back does nothing" \
+  || bad "433.16 pending file: rc=${RC} exists=$([ -e "$T/rpending" ] && echo yes || echo no)"
+
+reset_rum; run_rum --restore
+if [ "$RC" -eq 0 ] && [ ! -s "$R/calls" ] && printf '%s' "$OUT" | has -F "PASS 433.16 browser_rum_connection_string carries the RUM resource's own key: nothing to put back"; then
+  ok "433.16: --restore works on its own: nothing to put back, no az call"
+else bad "433.16 --restore: rc=${RC} out=${OUT} calls=$(cat "$R/calls")"; fi
+
 # oidc-login.sh: a fresh GitHub OIDC token, then az login with it.
 OB="$T/obin"; mkdir -p "$OB"
 printf '#!/bin/sh\necho "{\\"value\\":\\"${FAKE_OIDC:-}\\"}"\n' > "$OB/curl"

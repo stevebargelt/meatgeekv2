@@ -1463,10 +1463,11 @@ rm -rf "$PATCH_DIR" 2>/dev/null
 grant_calls="$(sed -e ':a' -e '/\\$/N; s/\\\n/ /; ta' "$BOOT" \
   | grep -E '^[[:space:]]*ensure_(conditioned_)?role_assignment[[:space:]]' \
   | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//; s/ \|\| die .*$//' | sort -u)"
-# The container-scoped grants belong to three identities:
+# The container-scoped grants belong to four identities:
 #   "$state_role"                   -> the prod plan identity
 #   "Storage Blob Data Contributor" -> the infra-apply identity (writes state)
 #   "Storage Blob Data Reader"      -> the app-deploy identity (reads outputs)
+#   "$DEV_PROOF_STATE_ROLE"         -> the dev proof identity (reads dev state, #682)
 expected_grants="$(printf '%s\n' \
   'ensure_conditioned_role_assignment "$sp_id" ServicePrincipal "$INFRA_APPLY_RBAC_ROLE" "$rg_scope" "$condition"' \
   'ensure_role_assignment "$operator_oid" User "Storage Blob Data Contributor" "$state_sa_id"' \
@@ -1476,9 +1477,10 @@ expected_grants="$(printf '%s\n' \
   'ensure_role_assignment "$sp_id" ServicePrincipal "Storage Blob Data Contributor" "$container_scope"' \
   'ensure_role_assignment "$sp_id" ServicePrincipal "Storage Blob Data Reader" "$container_scope"' \
   'ensure_role_assignment "$sp_id" ServicePrincipal "$role" "$rg_scope"' \
+  'ensure_role_assignment "$sp_id" ServicePrincipal "$DEV_PROOF_STATE_ROLE" "$state_scope"' \
   | sort -u)"
 if [ "$grant_calls" = "$expected_grants" ]; then
-  ok "the bootstrap-managed role-grant inventory is exactly the expected set (8 distinct grants)"
+  ok "the bootstrap-managed role-grant inventory is exactly the expected set (9 distinct grants)"
 else
   bad "the bootstrap role-grant inventory CHANGED. Every grant here is a deliberate boundary decision — review the diff, then update this expectation.
 --- expected ---
@@ -1993,11 +1995,12 @@ if printf '%s\n' "$(grep -A3 'az_discover ' "$BOOT")" | matches 'az storage acco
   bad "az_discover must not be used with 'az storage account show' — az_discover is for LIST-style queries whose empty result means ABSENT, and 'show' returns non-zero for not-found, so absence and error become indistinguishable"
 else ok "no az_discover invocation wraps 'az storage account show' (single-value show reads go through state_account_id, which fails loud)"; fi
 
-# ...and the three grant summaries the runbook relies on survive, unconditional.
+# ...and the four grant summaries the runbook relies on survive, unconditional
+# (the fourth is the dev proof identity's, #682).
 sa_grant_oks="$(grep -c 'granted on container' "$BOOT" || true)"
-if [ "$sa_grant_oks" -eq 3 ]; then
-  ok "all three container-scoped grant confirmations survive the fallback removal (now unconditional)"
-else bad "expected exactly 3 'granted on container' confirmations after removing the unreachable fallback; got ${sa_grant_oks}"; fi
+if [ "$sa_grant_oks" -eq 4 ]; then
+  ok "all four container-scoped grant confirmations survive the fallback removal (now unconditional)"
+else bad "expected exactly 4 'granted on container' confirmations after removing the unreachable fallback; got ${sa_grant_oks}"; fi
 
 # ===========================================================================
 # Fail-fast preconditions and errexit-safe grants
@@ -3080,16 +3083,18 @@ unset h125_big h125_ps
 # ===========================================================================
 # #660: the dev proof identity (ADR 0023)
 # ===========================================================================
-# Website Contributor and Monitoring Reader on the dev RG, nothing else; one
-# credential on dev-proof, an environment with a required reviewer;
-# DEV_PROOF_CLIENT_ID set on it.
+# Website Contributor and Monitoring Reader on the dev RG and Storage Blob Data
+# Reader on the tfstate-dev container (#682), nothing else; one credential on
+# dev-proof, an environment with a required reviewer; DEV_PROOF_CLIENT_ID set on it.
 P660_LOG="$(mktemp)"
 P660_APP="77777777-7777-7777-7777-777777777777"
 P660_SP="88888888-8888-8888-8888-888888888888"
 P660_SUB="99999999-9999-9999-9999-999999999999"
 P660_TENANT="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+P660_SA_ID="/subscriptions/${P660_SUB}/resourceGroups/meatgeek-v2-tfstate-rg/providers/Microsoft.Storage/storageAccounts/meatgeekv2tf0123456789ab"
 az() {
   case "$*" in
+    *"storage account show"*) echo "$P660_SA_ID" ;;
     *"account show --query tenantId"*) echo "$P660_TENANT" ;;
     *"account show"*) echo "$P660_SUB" ;;
     *"ad app list"*)  printf '' ;;
@@ -3119,12 +3124,13 @@ if [ "$P660_RC" -eq 0 ] && grep -q "^APP-CREATE ad app create --display-name mea
   ok "#660: an absent dev proof identity is created (meatgeek-v2-github-dev-proof)"
 else bad "#660: an absent dev proof identity must be created (rc=${P660_RC}, log: $(cat "$P660_LOG"), out: ${P660_OUT})"; fi
 p660_roles="$(grep '^ROLE-CREATE' "$P660_LOG" | sed -E 's/.*--role (.*) --scope ([^ ]*) .*/\1@\2/' | sort | tr '\n' ';')"
-[ "$p660_roles" = "Monitoring Reader@${p660_scope};Website Contributor@${p660_scope};" ] \
-  && ok "#660: the dev proof identity gets exactly Website Contributor + Monitoring Reader on meatgeek-v2-dev-rg" \
-  || bad "#660: expected Website Contributor + Monitoring Reader on ${p660_scope} only (got ${p660_roles})"
-grep '^ROLE-CREATE' "$P660_LOG" | matches -E -- '--role (Contributor|Owner) ' \
-  && bad "#660: the dev proof identity must never get Contributor or Owner" \
-  || ok "#660: the dev proof identity gets no Contributor or Owner"
+p660_state="${P660_SA_ID}/blobServices/default/containers/tfstate-dev"
+[ "$p660_roles" = "Monitoring Reader@${p660_scope};Storage Blob Data Reader@${p660_state};Website Contributor@${p660_scope};" ] \
+  && ok "#660/#682: the dev proof identity gets exactly Website Contributor + Monitoring Reader on meatgeek-v2-dev-rg and Storage Blob Data Reader on tfstate-dev" \
+  || bad "#660/#682: expected Website Contributor + Monitoring Reader on ${p660_scope} and Storage Blob Data Reader on ${p660_state} only (got ${p660_roles})"
+grep '^ROLE-CREATE' "$P660_LOG" | matches -E -- '--role (Contributor|Owner|Storage Blob Data (Contributor|Owner)) ' \
+  && bad "#660: the dev proof identity must never get Contributor or Owner, nor write dev state" \
+  || ok "#660: the dev proof identity gets no Contributor or Owner, and cannot write dev state"
 if [ "$(grep -c '^FC-CREATE' "$P660_LOG" || true)" -eq 1 ] \
    && grep -A20 '^FC-CREATE' "$P660_LOG" | matches -F "\"subject\": \"repo:${GITHUB_REPO}:environment:dev-proof\""; then
   ok "#660: exactly one federated credential, on environment:dev-proof"
