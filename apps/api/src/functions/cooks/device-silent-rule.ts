@@ -8,10 +8,15 @@
  * arrived ({@link deviceSilentReadingArrived}). Arrival time, not the
  * Reading's own timestamp, because a Device back from a drop sends the
  * Readings it buffered: they arrive now but are stamped in the past, and they
- * must clear the Alarm without raising it again on the next check.
+ * must clear the Alarm without raising it again on the next check. This is a
+ * different clock from ../devices/device-state.ts, which ages the latest
+ * Reading by its own timestamp to show how old the data is. So just after a
+ * reconnect the Alarm can be cleared while `deviceState` still says Online or
+ * Offline. Keep the two apart.
  *
  * NOT LIVE SINCE. The Device stops being Live one Live window after it was
- * last heard (../devices/device-state.ts `liveWindowMs`, about 15 s), or at
+ * last heard (../devices/device-state.ts `liveWindowMs`: 3 reading intervals,
+ * 90 s at the default 30 s), or at
  * the Cook's start when it was not heard during the Cook's first Live
  * window. Whichever is later.
  *

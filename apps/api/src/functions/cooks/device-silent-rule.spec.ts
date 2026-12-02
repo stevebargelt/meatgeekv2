@@ -14,8 +14,8 @@ const T0 = Date.parse('2026-12-02T12:00:00.000Z');
 const at = (seconds: number): string => new Date(T0 + seconds * 1000).toISOString();
 const clock = (seconds: number): Date => new Date(T0 + seconds * 1000);
 
-/** A Cook started at 0 s, on a Device with the default 5 s interval (Live for 15 s). */
-const WATCH: DeviceSilentWatch = { startedAt: at(0), liveWindowMs: liveWindowMs() };
+/** A Cook started at 0 s, on a Device with a 5 s interval (Live for 15 s). */
+const WATCH: DeviceSilentWatch = { startedAt: at(0), liveWindowMs: liveWindowMs(5) };
 
 /** Heard at 0 s: Live until 15 s, so silent for 2 minutes at 135 s. */
 const heard = (): DeviceSilentState => deviceSilentReadingArrived(noDeviceSilence(), clock(0));
@@ -80,6 +80,17 @@ describe('Device Silent Alarm (#297)', () => {
     expect(again.alarms).toHaveLength(2);
     expect(openDeviceSilentAlarm(again)?.raisedAt).toBe(at(435));
     expect(again.alarms[0].clearedAt).toBe(at(300));
+  });
+
+  it('a Reading clears only the open Alarm, not one already cleared', () => {
+    const raised = checkDeviceSilent(heard(), WATCH, clock(135));
+    const again = checkDeviceSilent(
+      deviceSilentReadingArrived(raised, clock(200)),
+      WATCH,
+      clock(200 + 15 + 120)
+    );
+    const cleared = deviceSilentReadingArrived(again, clock(400));
+    expect(cleared.alarms.map(a => a.clearedAt)).toEqual([at(200), at(400)]);
   });
 
   it('keeps an acknowledged Alarm until a Reading clears it', () => {

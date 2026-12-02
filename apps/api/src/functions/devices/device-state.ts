@@ -1,10 +1,14 @@
 import type { DeviceConnectionState } from '@meatgeekv2/api-interfaces';
 
+import { DEFAULT_DEVICE_CONFIGURATION } from '../../shared/cosmos/devices-repository';
+
 /**
  * #297 — a Device's state (GLOSSARY.md): **Live**, **Online** or **Offline**.
  *
  * LIVE: the Device's latest Reading is at most {@link LIVE_AFTER_INTERVALS}
- * reading intervals old at `now` (about 15 s at the default 5 s interval).
+ * reading intervals old at `now`: 90 s at the API's default 30 s interval,
+ * 15 s at a 5 s interval. The web live panel uses the same 3 × interval
+ * (apps/web/src/live/live-panel.tsx `STALE_AFTER_INTERVALS`).
  * Live outranks Online, and it is judged on the Reading alone: a recent
  * Reading is Live even when IoT Hub's twin could not be read.
  * ONLINE: not Live, and IoT Hub says the Device is connected.
@@ -22,8 +26,11 @@ import type { DeviceConnectionState } from '@meatgeekv2/api-interfaces';
 
 export type DeviceState = 'live' | 'online' | 'offline';
 
-/** The reading interval a Device has before its Owner sets one (seconds). */
-export const DEFAULT_READING_INTERVAL_S = 5;
+/**
+ * The reading interval a Device has before its Owner sets one (seconds): the
+ * API's `DEFAULT_DEVICE_CONFIGURATION.pollingInterval`.
+ */
+export const DEFAULT_READING_INTERVAL_S = DEFAULT_DEVICE_CONFIGURATION.pollingInterval;
 
 /** How many reading intervals the latest Reading may be old and still Live. */
 export const LIVE_AFTER_INTERVALS = 3;
