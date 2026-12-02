@@ -57,6 +57,33 @@ resource "azapi_resource" "otlp_dcr" {
         ]
       }
 
+      # The Azure Monitor Agent sources, as in Microsoft's template. No agent is
+      # associated, so they collect nothing, but Azure counts only these (and
+      # direct otelMetrics) as using the reference: with otelTraces/otelLogs
+      # under directDataSources alone it rejects the rule with "Application
+      # Insights reference 'applicationInsightsResource' is not used" (#671).
+      dataSources = {
+        otelTraces = [
+          {
+            streams                        = local.otel_trace_streams
+            enrichWithResourceAttributes   = ["*"]
+            enrichWithReference            = "applicationInsightsResource"
+            replaceResourceIdWithReference = true
+            name                           = "otelTracesDataSource"
+          }
+        ]
+        otelLogs = [
+          {
+            streams                        = local.otel_log_streams
+            enrichWithResourceAttributes   = ["*"]
+            enrichWithReference            = "applicationInsightsResource"
+            replaceResourceIdWithReference = true
+            name                           = "otelLogsDataSource"
+          }
+        ]
+      }
+
+      # What the collectors and the API post to.
       directDataSources = {
         otelTraces = [
           {
