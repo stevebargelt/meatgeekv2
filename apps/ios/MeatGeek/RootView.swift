@@ -64,6 +64,8 @@ enum AccessibilityID {
     static func deviceRelease(_ id: String) -> String { "device.release.\(id)" }
     static let detailRename = "deviceDetail.rename"
     static let detailRelease = "deviceDetail.release"
+    static let detailTemperatureUnit = "deviceDetail.temperatureUnit"
+    static let detailTemperatureUnitProblem = "deviceDetail.temperatureUnitProblem"
     static let confirmRelease = "release.confirm"
     static let claimDeviceID = "claim.deviceID"
     static let claimCode = "claim.claimCode"

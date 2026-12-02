@@ -31,12 +31,14 @@ public actor StubDevices {
         devices = [
             Device(
                 id: Self.connectedID, userId: Self.userID, name: Self.connectedName, model: "MeatGeek V1",
-                location: "Patio", isActive: true, claimedAt: at.addingTimeInterval(-7 * 86_400),
+                location: "Patio", isActive: true, configuration: Self.defaultConfiguration,
+                claimedAt: at.addingTimeInterval(-7 * 86_400),
                 connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-12))
             ),
             Device(
                 id: Self.neverHeardID, userId: Self.userID, name: Self.neverHeardName, model: "MeatGeek V1",
-                isActive: true, claimedAt: at.addingTimeInterval(-86_400),
+                isActive: true, configuration: Self.defaultConfiguration,
+                claimedAt: at.addingTimeInterval(-86_400),
                 connection: .init(state: .disconnected, lastActivityAt: nil)
             ),
         ]
@@ -62,19 +64,28 @@ public actor StubDevices {
         if devices.contains(where: { $0.name == name }) {
             return .conflict(.init(body: .json(error(.deviceConflict, "You already have a device with this name."))))
         }
+        if let problem = Self.invalid(request.configuration) {
+            return .badRequest(.init(body: .json(error(.validationError, problem))))
+        }
         let at = now()
+        // claim-device.ts stores a configuration only when the claim sends one.
         let device = Device(
             id: request.deviceId, userId: Self.userID, name: name, model: request.model ?? "MeatGeek",
-            location: request.location, isActive: true, claimedAt: at,
+            location: request.location, isActive: true,
+            configuration: request.configuration.map { Self.merged(nil, $0) }, claimedAt: at,
             connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-3))
         )
         devices.append(device)
         return .created(.init(body: .json(device)))
     }
 
-    /// `PATCH /devices/{id}`: name and location.
+    /// `PATCH /devices/{id}`: name, location, and configuration merged field
+    /// by field over the stored one.
     public func update(_ input: Operations.UpdateDevice.Input) -> Operations.UpdateDevice.Output {
         guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }
+        if let problem = Self.invalid(request.configuration) {
+            return .badRequest(.init(body: .json(error(.validationError, problem))))
+        }
         guard let index = devices.firstIndex(where: { $0.id == input.path.id }) else {
             return .notFound(.init(body: .json(error(.deviceNotFound, "Device not found"))))
         }
@@ -85,6 +96,9 @@ public actor StubDevices {
             devices[index].name = name
         }
         if let location = request.location { devices[index].location = location }
+        if let patch = request.configuration {
+            devices[index].configuration = Self.merged(devices[index].configuration, patch)
+        }
         return .ok(.init(body: .json(devices[index])))
     }
 
@@ -100,6 +114,31 @@ public actor StubDevices {
     /// Whether the user has claimed `deviceID`, as `POST /cooks` checks.
     public func owns(_ deviceID: String) -> Bool {
         devices.contains { $0.id == deviceID }
+    }
+
+    /// The API's DEFAULT_DEVICE_CONFIGURATION: °F, polling every 30 s.
+    static let defaultConfiguration = Components.Schemas.DeviceConfiguration(
+        temperatureUnit: .fahrenheit, pollingInterval: 30
+    )
+
+    /// `patch` over `stored`: each field sent replaces only that field, and a
+    /// field neither has takes the default, as the API's
+    /// `mergeDeviceConfiguration` (shared/cosmos/devices-repository.ts) does.
+    static func merged(
+        _ stored: Components.Schemas.DeviceConfiguration?,
+        _ patch: Components.Schemas.DeviceConfigurationPatch?
+    ) -> Components.Schemas.DeviceConfiguration {
+        Components.Schemas.DeviceConfiguration(
+            temperatureUnit: patch?.temperatureUnit ?? stored?.temperatureUnit ?? defaultConfiguration.temperatureUnit,
+            pollingInterval: patch?.pollingInterval ?? stored?.pollingInterval ?? defaultConfiguration.pollingInterval
+        )
+    }
+
+    /// The 400 message the API's `configurationPatch` (device-requests.ts)
+    /// gives a polling interval outside 1-3600 s, or nil when `patch` is valid.
+    static func invalid(_ patch: Components.Schemas.DeviceConfigurationPatch?) -> String? {
+        guard let interval = patch?.pollingInterval, !(1...3600).contains(interval) else { return nil }
+        return "configuration.pollingInterval must be an integer from 1 to 3600"
     }
 
     private func normalized(_ code: String) -> String {

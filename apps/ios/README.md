@@ -376,7 +376,11 @@ devices in memory:
 
 Claiming `sim-device-3` with code `ABCD-EFGH-JKLM` (any case, spaces or
 hyphens) adds it, connected and last heard 3 s before the clock; any other
-device or code is 403. Rename and release change the list. The clock is
+device or code is 403. The two seeded devices are in °F, polling every 30 s
+(the API's default configuration); a claimed device has no configuration
+unless the claim sends one, as in the API. A `PATCH` merges `configuration`
+field by field, filling a field neither side has from that default, and a
+polling interval outside 1-3600 s is a 400. Rename, a unit change and release change the list. The clock is
 injected: in UI test mode both the stubs and the screens read
 `UITestMode.fixedNow` (2026-11-22T18:00:00Z), so "last heard" and elapsed
 text are the same on every run.
@@ -441,15 +445,25 @@ The Devices tab (HAR-165) ports the web app's devices page
   list. Release asks first; a 204 takes the row off without a re-read. A 404
   on either says "Device <id> was not found. The list has been refreshed." and
   re-reads the list.
+- **Temperature unit** (#547): the detail screen's Configuration section
+  offers Fahrenheit or Celsius (Fahrenheit when the device has no
+  configuration, the API's default). A choice shows at once and is sent as
+  `PATCH /devices/{id}` with only `configuration.temperatureUnit`, which the
+  API merges over the stored configuration; the device on the list takes the
+  saved configuration from the answer, so an open cook screen, its chart and
+  a Change smoker sheet opened after it are in the new unit. A failed save puts
+  the previous unit back and shows why under the picker; a 404 is handled as
+  for rename.
 - **Errors**: `APIProblem` maps an error body to the message and request id a
   screen shows (`apps/web/src/api/problem.ts`). A 401 from any call goes
   through `SessionModel.endSession()` and the signed-out screen.
 
-The logic is in `DevicesModel`, `ClaimDeviceModel` and `RenameDeviceModel`
+The logic is in `DevicesModel`, `ClaimDeviceModel`, `RenameDeviceModel` and
+`TemperatureUnitModel`
 (MeatGeekKit), unit tested in `DevicesTests.swift`; the views
 (`MeatGeek/DevicesView.swift`, `DeviceFormViews.swift`) only bind to them.
 `MeatGeekUITests.testDevicesClaimRenameRelease` drives the whole path on the
-stub.
+stub, and `testDeviceTemperatureUnitChangesToCelsius` the unit change.
 
 ## Cooks
 

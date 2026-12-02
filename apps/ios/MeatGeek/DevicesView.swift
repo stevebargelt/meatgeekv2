@@ -175,9 +175,10 @@ struct DeviceDetailView: View {
                             LabeledContent("Firmware update", value: firmware.updateAvailable ? "Available" : "None")
                         }
                     }
-                    if let configuration = device.configuration {
-                        ConfigurationSection(configuration: configuration)
-                    }
+                    ConfigurationSection(
+                        unit: TemperatureUnitModel(deviceID: device.id, devices: model),
+                        pollingInterval: device.configuration?.pollingInterval
+                    )
                     Section {
                         if let active = model.activeCook(for: device) {
                             Button("Open \(active.name)", systemImage: "list.bullet.rectangle") {
@@ -212,17 +213,36 @@ struct DeviceDetailView: View {
     }
 }
 
-/// A device's tunable settings.
+/// A device's tunable settings. The Temperature unit is the Owner's to
+/// change (#547); a failed save says why under it.
 private struct ConfigurationSection: View {
-    let configuration: Components.Schemas.DeviceConfiguration
+    @State private var unit: TemperatureUnitModel
+    let pollingInterval: Int?
+
+    /// The first `unit` is kept for the life of the screen: a re-render does
+    /// not replace it, so a save in flight and its problem stay shown.
+    init(unit: TemperatureUnitModel, pollingInterval: Int?) {
+        _unit = State(wrappedValue: unit)
+        self.pollingInterval = pollingInterval
+    }
 
     var body: some View {
         Section("Configuration") {
-            if let unit = configuration.temperatureUnit {
-                LabeledContent("Temperature unit", value: unit == .celsius ? "Celsius" : "Fahrenheit")
+            Picker(
+                "Temperature unit",
+                selection: Binding(get: { unit.selected }, set: { chosen in Task { await unit.choose(chosen) } })
+            ) {
+                Text("Fahrenheit").tag(TemperatureUnit.fahrenheit)
+                Text("Celsius").tag(TemperatureUnit.celsius)
             }
-            if let interval = configuration.pollingInterval {
-                LabeledContent("Polling interval", value: "\(interval) s")
+            .disabled(unit.saving)
+            .accessibilityIdentifier(AccessibilityID.detailTemperatureUnit)
+            if let problem = unit.problem {
+                ProblemText(problem: problem)
+                    .accessibilityIdentifier(AccessibilityID.detailTemperatureUnitProblem)
+            }
+            if let pollingInterval {
+                LabeledContent("Polling interval", value: "\(pollingInterval) s")
             }
         }
     }

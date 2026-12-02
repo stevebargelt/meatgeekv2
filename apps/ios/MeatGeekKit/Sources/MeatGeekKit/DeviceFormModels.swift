@@ -148,3 +148,46 @@ public final class RenameDeviceModel {
         }
     }
 }
+
+/// The Device screen's Temperature unit, Fahrenheit or Celsius (#547). A
+/// choice shows at once and is saved with `PATCH /devices/{id}`; a save that
+/// fails puts the previous unit back and says why.
+@MainActor
+@Observable
+public final class TemperatureUnitModel {
+    public let deviceID: String
+    /// The unit shown: the device's, or the one being saved.
+    public private(set) var selected: TemperatureUnit
+    /// Why the last choice was not saved.
+    public private(set) var problem: APIProblem?
+    public private(set) var saving = false
+
+    @ObservationIgnored private let devices: DevicesModel
+
+    /// A device with no configuration shows Fahrenheit, the API's default.
+    public init(deviceID: String, devices: DevicesModel) {
+        self.deviceID = deviceID
+        self.devices = devices
+        selected = devices.device(id: deviceID)?.configuration?.temperatureUnit ?? .fahrenheit
+    }
+
+    /// Saves `unit`. Nothing is sent while a save is under way or when
+    /// `unit` is already selected.
+    public func choose(_ unit: TemperatureUnit) async {
+        guard !saving, unit != selected else { return }
+        let previous = selected
+        selected = unit
+        problem = nil
+        saving = true
+        defer { saving = false }
+        switch await devices.setTemperatureUnit(deviceID: deviceID, to: unit) {
+        case .done:
+            selected = devices.device(id: deviceID)?.configuration?.temperatureUnit ?? unit
+        case .failed(let problem):
+            selected = previous
+            self.problem = problem
+        case .deviceGone, .sessionEnded:
+            selected = previous
+        }
+    }
+}
