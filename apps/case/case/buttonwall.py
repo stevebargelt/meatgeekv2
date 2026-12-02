@@ -52,13 +52,18 @@ def _x_cylinder(y, z, radius, x0, x1) -> cq.Workplane:
     return cq.Workplane(cq.Solid.makeCylinder(radius, x1 - x0, cq.Vector(x0, y, z), cq.Vector(1, 0, 0)))
 
 
+def micro_sd_pocket_y() -> tuple[float, float]:
+    """The microSD pocket's ends along y: the card's width and the pocket's margin each side."""
+    half = p.MICRO_SD_CARD_WIDTH / 2 + d.MICRO_SD_POCKET_MARGIN
+    return p.PI_MICRO_SD_CENTRE_Y_ESTIMATE - half, p.PI_MICRO_SD_CENTRE_Y_ESTIMATE + half
+
+
 def cut_button_wall(piece: cq.Workplane, w: BackWall, s: Seat) -> cq.Workplane:
     """The piece with the left wall's microSD pocket and button hole cut into it."""
     # The microSD card, under the Pi 4: a pocket in the inside face that leaves the wall's 2.4 mm skin.
     # The card's top is the Pi 4's underside; the pocket clears it by the clearance, like every side.
-    half = p.MICRO_SD_CARD_WIDTH / 2 + d.MICRO_SD_POCKET_MARGIN
-    cy = p.PI_MICRO_SD_CENTRE_Y_ESTIMATE
-    piece = piece.cut(box(s.outer_x + d.WALL, cy - half, w.floor_top_z, s.inner_x + 1, cy + half,
+    y0, y1 = micro_sd_pocket_y()
+    piece = piece.cut(box(s.outer_x + d.WALL, y0, w.floor_top_z, s.inner_x + 1, y1,
                           p.PI_UNDERSIDE_Z + d.CLEARANCE))
     return piece.cut(_x_cylinder(s.axis_y, s.axis_z, d.BUTTON_HOLE_DIAMETER / 2, s.outer_x - 1, s.inner_x + 1))
 

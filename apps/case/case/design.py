@@ -75,6 +75,29 @@ FOOT_RECESS_DEPTH = 1.0  # locates each 10 mm foot; a foot is about 2.5 mm thick
 FOOT_INSET = 8.0  # each foot's centre, in from the front or back face
 FOOT_GAP = 0.5  # from a foot's recess to the nearest screw hole on the bottom
 
+# Vents and lettering (#539).
+# Each vent slot runs through its wall sloping down toward the outside, this steep: its roof then leans
+# no more than MAX_OVERHANG_DEGREES from vertical, with a margin, both in the base (printed as
+# assembled) and in the lid (printed top down, where the slot's floor becomes its roof).
+VENT_SLOPE_DEGREES = MAX_OVERHANG_DEGREES + 5.0
+# A slot's height, up a wall face. Less than the drop across a 2.4 mm wall (2.4 x tan 50 = 2.9 mm), so
+# no level line passes straight through: wind-blown rain meets the slot's floor.
+VENT_SLOT_HEIGHT = 2.0
+VENT_SLOT_LENGTH = 10.0  # along the wall
+VENT_RIB = 3.0  # the wall left between two slots
+VENT_KEEP_OUT = 2.0  # from a slot to the button hole, the microSD pocket, a lid screw's column or a test piece's edge
+VENT_CEILING_GAP = 1.0  # the lid's back vents: from their inside mouth's top to the inside of the lid's top
+# Lettering: pressed LETTERING_DEPTH into the wall, measured square to it. The Port labels on the back
+# wall lean down into it this far from square, so printed top down no letter's roof overhangs past 45
+# degrees; the wordmark on the sloped face goes straight down into it, so its walls print vertical.
+LETTERING_LEAN_DEGREES = MAX_OVERHANG_DEGREES + 5.0
+LETTERING_FONT = "DejaVu Sans"  # bold; OCCT takes a close one where it is not installed
+# The Port labels read upward, one per jack: five 10 mm apart leave no room to read across.
+LABEL_SIZE = 5.0
+LABEL_GAP = 2.0  # from the jack hole's top to the label's first letter
+WORDMARK = "MeatGeek"
+WORDMARK_SIZE = 9.0
+
 PRINT_BED = (250.0, 210.0, 210.0)  # Prusa MK3S+: x, y, z
 
 # The clips (#540) that hold a display whose panel covers its holes against the plate: each a bar

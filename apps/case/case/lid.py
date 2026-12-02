@@ -4,9 +4,11 @@ The lid closes onto the base at the split (the jacks' axis): it carries the uppe
 jack holes, four bosses with M3 heat-set inserts over the base's lid screws, and the display face,
 leaning back `DISPLAY_TILT_DEGREES` from vertical. The face is `FACE_SKIN + PLATE_THICKNESS` thick:
 a rebate in its inside takes the plate, the skin in front of the rebate has the display opening and
-four M3 inserts that hold the plate. The plate goes in from inside, held by four M3 screws; the
-display hangs on posts on its back, held by M2.5 screws and nuts, its bezel against the plate, or,
-when its glass covers its holes, by clips on posts beside its board (`case.displays`).
+four M3 inserts that hold the plate, and the wordmark below the opening. The back wall carries the
+Port labels above the jacks and the vent slots high under the top (`case.finish`). The plate goes in
+from inside, held by four M3 screws; the display hangs on posts on its back, held by M2.5 screws and
+nuts, its bezel against the plate, or, when its glass covers its holes, by clips on posts beside its
+board (`case.displays`).
 
 The opening, the rebate and the room inside are sized for the largest profile, so every plate fits
 the same lid. Everything is built in its assembled position in the HAT board frame (see
@@ -30,6 +32,7 @@ from case.base import column_radius, lid_screws, outline
 from case.board import HatBoard, read_board
 from case.buttonwall import seat
 from case.displays import PROFILES, Display, clip_boxes, clip_posts, envelope
+from case.finish import label_cutters, lid_vents, wordmark_cutter
 
 FAR = 1000.0
 TIP = 0.5  # a cone's flat tip: a point would leave the STL open there
@@ -183,6 +186,11 @@ def lid(board: HatBoard | None = None) -> cq.Workplane:
     for u, v in plate_screws(lay):
         piece = piece.cut(f.place(_n_cylinder(u, v, d.INSERT_HOLE_DIAMETER / 2, -d.FACE_SKIN - 1,
                                               -d.FACE_SKIN + d.FACE_INSERT_HOLE_DEPTH)))
+    # The finishing details (case.finish): the vents high in the back wall, the Port labels above
+    # the jacks and the wordmark below the opening.
+    for vent in lid_vents(board):
+        piece = piece.cut(vent.solid())
+    piece = piece.cut(label_cutters(board)).cut(wordmark_cutter(board))
     return cq.Workplane().add(piece.clean())
 
 
