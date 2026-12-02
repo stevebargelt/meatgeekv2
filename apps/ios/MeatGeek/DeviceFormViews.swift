@@ -67,15 +67,18 @@ struct ClaimDeviceView: View {
     }
 }
 
-/// A new name for one device. A sheet over the list or the detail screen.
+/// A new name for one device. A sheet over the list or the detail screen,
+/// open with the caret in Name, as the claim form opens in Device ID (#560).
 struct RenameDeviceView: View {
     @State var model: RenameDeviceModel
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         NavigationStack {
             Form {
                 TextField("Name", text: $model.name)
+                    .focused($nameFocused)
                     .accessibilityIdentifier(AccessibilityID.renameName)
                 if let problem = model.problem {
                     ProblemText(problem: problem)
@@ -100,6 +103,7 @@ struct RenameDeviceView: View {
                 }
             }
             .interactiveDismissDisabled(model.saving)
+            .onAppear { nameFocused = true }
         }
         .presentationDetents([.medium])
     }

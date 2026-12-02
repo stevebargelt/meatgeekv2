@@ -419,7 +419,8 @@ final class MeatGeekUITests: XCTestCase {
         rename.tap()
         let newName = app.textFields[ID.renameName]
         waitUntilExists(newName, "the rename form")
-        newName.tap()
+        // As on the claim form: the sheet opens with the caret in Name (#560).
+        waitUntilFocused(newName, "Name on the rename form")
         let current = newName.value as? String ?? ""
         newName.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
         newName.typeText("Pork Shed")
