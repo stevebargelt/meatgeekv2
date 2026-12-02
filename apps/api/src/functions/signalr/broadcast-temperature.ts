@@ -18,6 +18,7 @@ import {
   remoteParentContext,
   type ApplicationProperties,
 } from '../../shared/telemetry/correlation';
+import { API_METRICS } from '../../shared/telemetry/metrics';
 import {
   LiveTemperaturePayload,
   signalROutput,
@@ -210,9 +211,9 @@ function arrayOrEmpty(value: unknown): unknown[] {
 }
 
 /** Push lag: push time minus the reading's timestamp. Source-fixed name. */
-export const PUSH_LAG_METRIC = 'meatgeek.reading.push_lag_ms';
+export const PUSH_LAG_METRIC = API_METRICS.readingPushLag.name;
 /** Hub lag: `iothub-enqueuedtime` minus the reading's timestamp. Source-fixed name. */
-export const HUB_LAG_METRIC = 'meatgeek.reading.hub_lag_ms';
+export const HUB_LAG_METRIC = API_METRICS.readingHubLag.name;
 
 /** Injection seam: production reads owners from the devices container, the
  *  wall clock and the global meter; tests pass a fake lookup, a fixed clock and
@@ -305,12 +306,12 @@ function recordReadingLatency(
 ): void {
   try {
     const pushLag = meter.createHistogram(PUSH_LAG_METRIC, {
-      description: 'Time from the reading timestamp (device clock) to its push to the owner',
+      description: API_METRICS.readingPushLag.description,
       unit: 'ms',
       valueType: ValueType.INT,
     });
     const hubLag = meter.createHistogram(HUB_LAG_METRIC, {
-      description: 'Time from the reading timestamp (device clock) to IoT Hub enqueuing it',
+      description: API_METRICS.readingHubLag.description,
       unit: 'ms',
       valueType: ValueType.INT,
     });

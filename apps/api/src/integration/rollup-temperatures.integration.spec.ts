@@ -19,6 +19,7 @@ import {
   ROLLUP_TRIGGER_SETTINGS,
   rollupTemperaturesHandler,
 } from '../functions/temperatures/rollup-temperatures';
+import { triggerMetricsOf } from '../shared/telemetry/metrics';
 
 interface CosmosDBRegistration {
   connection: string;
@@ -82,7 +83,10 @@ describe('rollupTemperatures registration (main.ts)', () => {
       maxItemsPerInvocation: ROLLUP_TRIGGER_SETTINGS.maxItemsPerInvocation,
       feedPollDelay: ROLLUP_TRIGGER_SETTINGS.feedPollDelay,
     });
-    expect(reg.handler).toBe(rollupTemperaturesHandler);
+    expect(triggerMetricsOf(reg.handler)).toEqual({
+      trigger: 'rollupTemperatures',
+      handler: rollupTemperaturesHandler,
+    });
   });
 
   it('names only app settings the functions Terraform module publishes', () => {

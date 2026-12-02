@@ -11,7 +11,13 @@ import type { TokenCredential } from '@azure/core-auth';
 
 import { ApnsClient } from './apns-client';
 import { ApnsConfigError, readApnsConfig } from './apns-config';
-import { Http2ApnsTransport, type ApnsRequest, type ApnsTransport } from './apns-transport';
+import {
+  ApnsTransportError,
+  Http2ApnsTransport,
+  type ApnsRequest,
+  type ApnsTransport,
+} from './apns-transport';
+import { inMemoryMetrics } from '../telemetry/metrics.testing';
 import {
   KEY_VAULT_API_VERSION,
   KEY_VAULT_TOKEN_SCOPE,
@@ -253,6 +259,137 @@ describe('ApnsClient', () => {
     expect(await client.send({ deviceToken: 'x', pushType: 'alert', payload: {} })).toEqual({
       accepted: false,
       status: 500,
+    });
+  });
+
+  describe('push metrics (#578)', () => {
+    function measuredClient(transport: ApnsTransport, tokenSource = tokens) {
+      const telemetry = inMemoryMetrics();
+      const client = new ApnsClient({
+        transport,
+        tokens: tokenSource,
+        host: 'h',
+        bundleId: 'b',
+        metrics: telemetry.deps,
+      });
+      return { client, telemetry };
+    }
+
+    function slowTransport(
+      telemetry: { deps: { time: number } },
+      answer: { status: number; body?: string }
+    ): ApnsTransport {
+      return {
+        async send() {
+          telemetry.deps.time += 120;
+          return { status: answer.status, body: answer.body ?? '' };
+        },
+      };
+    }
+
+    it('counts and times an accepted push, with no token in any attribute', async () => {
+      const telemetry = inMemoryMetrics();
+      const client = new ApnsClient({
+        transport: slowTransport(telemetry, { status: 200 }),
+        tokens,
+        host: 'h',
+        bundleId: 'b',
+        metrics: telemetry.deps,
+      });
+
+      await client.send({ deviceToken: 'devtok', pushType: 'alert', payload: {} });
+
+      const points = await telemetry.collect();
+      const attributes = { delivery: 'device', push_type: 'alert', outcome: 'accepted' };
+      expect(points).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'meatgeek.apns.pushes', attributes, value: 1 }),
+          expect.objectContaining({
+            name: 'meatgeek.apns.push_duration_ms',
+            attributes,
+            count: 1,
+            sum: 120,
+          }),
+        ])
+      );
+      expect(points).toHaveLength(2);
+      expect(JSON.stringify(points)).not.toMatch(/devtok|provider\.jwt\.token/);
+    });
+
+    it("tags a refusal with Apple's reason and status", async () => {
+      const { transport } = fakeTransport({ status: 410, body: '{"reason":"Unregistered"}' });
+      const { client, telemetry } = measuredClient(transport);
+
+      await client.startActivity('starttok', {});
+
+      const [count] = (await telemetry.collect()).filter(p => p.name === 'meatgeek.apns.pushes');
+      expect(count.attributes).toEqual({
+        delivery: 'device',
+        push_type: 'liveactivity',
+        outcome: 'rejected',
+        status: 410,
+        reason: 'Unregistered',
+      });
+    });
+
+    it('counts a broadcast without its channel id', async () => {
+      const { transport } = fakeTransport({ status: 200 });
+      const { client, telemetry } = measuredClient(transport);
+
+      await client.broadcast({ channelId: 'chan-123', payload: {}, priority: 10 });
+
+      const points = await telemetry.collect();
+      expect(points.find(p => p.name === 'meatgeek.apns.pushes')?.attributes).toEqual({
+        delivery: 'broadcast',
+        push_type: 'liveactivity',
+        outcome: 'accepted',
+      });
+      expect(JSON.stringify(points)).not.toContain('chan-123');
+    });
+
+    it('counts no answer, and no provider token, as an error and rethrows', async () => {
+      const unreachable: ApnsTransport = {
+        send: async () => {
+          throw new ApnsTransportError();
+        },
+      };
+      const noAnswer = measuredClient(unreachable);
+      await expect(
+        noAnswer.client.send({ deviceToken: 'x', pushType: 'alert', payload: {} })
+      ).rejects.toBeInstanceOf(ApnsTransportError);
+
+      const tokenFailure = new Error('key vault down');
+      const noToken = measuredClient(fakeTransport({ status: 200 }).transport, {
+        get: async () => {
+          throw tokenFailure;
+        },
+      });
+      await expect(
+        noToken.client.broadcast({ channelId: 'c', payload: {}, priority: 5 })
+      ).rejects.toBe(tokenFailure);
+
+      for (const [telemetry, delivery, pushType] of [
+        [noAnswer.telemetry, 'device', 'alert'],
+        [noToken.telemetry, 'broadcast', 'liveactivity'],
+      ] as const) {
+        const [count] = (await telemetry.collect()).filter(p => p.name === 'meatgeek.apns.pushes');
+        expect(count).toEqual(
+          expect.objectContaining({
+            attributes: { delivery, push_type: pushType, outcome: 'error' },
+            value: 1,
+          })
+        );
+      }
+    });
+
+    it('does not count channel management as a push', async () => {
+      const { transport } = fakeTransport({ status: 201 });
+      const { client, telemetry } = measuredClient(transport);
+
+      await client.createChannel();
+      await client.deleteChannel('c');
+
+      expect(await telemetry.collect()).toEqual([]);
     });
   });
 });
