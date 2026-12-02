@@ -408,6 +408,33 @@ describe('MG-59 cooks repository', () => {
         statusCode: 429,
       });
     });
+
+    describe('#586 lockedCookIdOf — the lock alone, one point read', () => {
+      it('names the cook of the lock without reading the cook, stale or not', async () => {
+        const { container, calls, staged } = fakeContainer();
+        staged.locks.set(LOCK_ID, { resource: lockFor('cook-7') });
+        const repo = new mod.CooksRepository(container);
+
+        expect(await repo.lockedCookIdOf(USER_A, 'meatgeek3')).toBe('cook-7');
+        expect(calls.itemAddresses).toEqual([{ id: LOCK_ID, partitionKey: USER_A }]);
+        expect(calls.queries).toHaveLength(0);
+      });
+
+      it('is undefined with no lock', async () => {
+        const { container } = fakeContainer();
+        const repo = new mod.CooksRepository(container);
+        expect(await repo.lockedCookIdOf(USER_A, 'meatgeek3')).toBeUndefined();
+      });
+
+      it('propagates a read failure other than 404', async () => {
+        const { container, staged } = fakeContainer();
+        staged.readError = Object.assign(new Error('throttled'), { statusCode: 429 });
+        const repo = new mod.CooksRepository(container);
+        await expect(repo.lockedCookIdOf(USER_A, 'meatgeek3')).rejects.toMatchObject({
+          statusCode: 429,
+        });
+      });
+    });
   });
 
   describe('getCook — single-partition point read', () => {

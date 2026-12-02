@@ -36,7 +36,10 @@ import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts
  * `stored.seen`, and a Reading no newer than it is skipped. So a Reading the
  * event hub redelivers, or one that arrives late, never counts: not for the
  * run of two, which a Reading outside the range has broken, and not for a new
- * Smoker Target after a change.
+ * Smoker Target after a change. As for Milestones, the caller passes only the
+ * Readings that belong to the Cook by time (#586): from its Device, taken
+ * within `[startTime, endTime)`, whatever cook id the Device stamped on them
+ * (./record-targets-reached.ts `readingsOfCook`).
  *
  * Every function returns the same object when nothing changed, so the caller
  * can skip the write. None mutates its arguments.
