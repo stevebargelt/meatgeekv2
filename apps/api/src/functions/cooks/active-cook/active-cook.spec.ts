@@ -14,6 +14,7 @@ import {
   hasAlarm,
   hasMilestone,
   readingsOfCook,
+  startedFields,
   storedCookRules,
   type ActiveCookEvent,
 } from './active-cook';
@@ -22,7 +23,7 @@ import {
  * The Active Cook module at its interface (#666): a stored Cook and an event
  * in, the fields `updateActiveCook` writes (or no write) out; a stored Cook in,
  * the timer functions' answers out. The rules behind it keep their own specs
- * (../smoker-rule.spec.ts, ../milestone-rule.spec.ts, ../alarm-rule.spec.ts);
+ * (./smoker-rule.spec.ts, ./milestone-rule.spec.ts, ./alarm-rule.spec.ts);
  * the handlers' specs keep the wiring.
  */
 
@@ -1082,6 +1083,37 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
       writes: 0,
     },
     {
+      name: 'Alerts notified: no write for Smoker Ready sent for another time, or a Milestone sent at its time',
+      cook: { ...AT_225, smokerReady: READY },
+      steps: [
+        {
+          kind: 'alertsNotified',
+          sent: [
+            { ...SMOKER_SENT, reachedAt: at(1) },
+            { ...MILESTONE_SENT, milestoneId: 'other', reachedAt: at(2) },
+          ],
+        },
+      ],
+      expected: { smokerReadyAlerted: undefined },
+      writes: 0,
+    },
+    {
+      name: 'Alerts notified: no write for a Milestone sent for another reach, another Milestone, or Smoker Ready at its time',
+      cook: { ...AT_225, smokerReady: { state: 'pending' }, cuts: [WRAP] },
+      steps: [
+        {
+          kind: 'alertsNotified',
+          sent: [
+            { ...MILESTONE_SENT, reachedAt: at(1) },
+            { ...MILESTONE_SENT, milestoneId: 'other' },
+            { ...SMOKER_SENT, reachedAt: at(5) },
+          ],
+        },
+      ],
+      expected: { milestonesAlerted: undefined },
+      writes: 0,
+    },
+    {
       name: 'Activity updated: recorded onto the channel the update used, with no #237 cleanup',
       cook: {
         liveActivityChannelId: 'ch-1',
@@ -1179,6 +1211,23 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
   });
 });
 
+describe('Active Cook: startedFields', () => {
+  it.each<{ name: string; smokerTarget?: number; targetTemps?: Record<string, number> }>([
+    {
+      name: 'stores the Smoker Target as targetTemps.grill',
+      smokerTarget: 225,
+      targetTemps: { grill: 225 },
+    },
+    { name: 'stores no targetTemps for a Cook started without one' },
+  ])('$name', ({ smokerTarget, targetTemps }) => {
+    const fields = startedFields({ smokerTarget, at: at(0) });
+    expect(Object.prototype.hasOwnProperty.call(fields, 'targetTemps')).toBe(
+      targetTemps !== undefined
+    );
+    expect(fields.targetTemps).toEqual(targetTemps);
+  });
+});
+
 describe('Active Cook: readingsOfCook (#586)', () => {
   const reading = (n: number, cookId?: string) => ({ deviceId: DEVICE, timestamp: at(n), cookId });
 
@@ -1237,6 +1286,18 @@ describe('Active Cook: the timer questions', () => {
       name: 'a Milestone reached again after its alert is due again',
       cook: { cuts: [wrap], milestonesAlerted: { 'm-wrap': at(1) } },
       due: [`milestone:m-wrap@${at(3)}`],
+    },
+    {
+      name: 'no alert for a Milestone acknowledged before its alert was sent',
+      cook: {
+        cuts: [
+          {
+            ...wrap,
+            milestones: [{ ...wrap.milestones[0], state: 'acknowledged' as const }],
+          },
+        ],
+      },
+      due: [],
     },
     {
       name: "a pre-Cuts cook's reach, through the bridge, not alerted twice for #237's record",

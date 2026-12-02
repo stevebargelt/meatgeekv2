@@ -89,7 +89,6 @@ export const ALARM_CATEGORY = 'ALARM_RAISED';
 
 export type { Alarm, AlarmKind };
 
-
 /** A Food Port as a stored record key. */
 export type FoodPortKey = `${FoodPort}`;
 

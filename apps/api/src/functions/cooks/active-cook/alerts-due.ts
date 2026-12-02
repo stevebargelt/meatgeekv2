@@ -57,10 +57,11 @@ export function recordAlerted(
   done: readonly DueAlert[]
 ): { smokerReadyAlerted?: string; milestonesAlerted?: Record<string, string> } {
   const readyAt = smokerReadyOf(cook)?.at;
-  const smokerReadyAlerted =
-    readyAt !== undefined && done.some(d => d.kind === 'smokerReady' && d.reachedAt === readyAt)
-      ? readyAt
-      : smokerReadyAlertedOf(cook);
+  // A sent alert's `reachedAt` is always a time, so none matches when the
+  // Smoker is not ready (`readyAt` undefined).
+  const smokerReadyAlerted = done.some(d => d.kind === 'smokerReady' && d.reachedAt === readyAt)
+    ? readyAt
+    : smokerReadyAlertedOf(cook);
   const before = milestonesAlertedOf(cook);
   const milestonesAlerted: Record<string, string> = {};
   for (const cut of milestoneStateOf(cook).cuts) {
@@ -77,4 +78,3 @@ export function recordAlerted(
     milestonesAlerted: Object.keys(milestonesAlerted).length > 0 ? milestonesAlerted : undefined,
   };
 }
-

@@ -50,7 +50,7 @@ export interface RecordedRequest {
 export const BUCKET_SECONDS = 60;
 /**
  * The Smoker Range a cook starts with when the Owner set no default, as POST
- * /cooks does (DEFAULT_SMOKER_RANGE in apps/api/src/functions/cooks/smoker-rule.ts).
+ * /cooks does (DEFAULT_SMOKER_RANGE in apps/api/src/functions/cooks/active-cook/smoker-rule.ts).
  * The fake user has none.
  */
 const DEFAULT_SMOKER_RANGE = 25;
@@ -323,7 +323,7 @@ export class FakeApi {
    * As PUT /cooks/{cookId}/targets (update-cook-targets.ts): the body's Cuts
    * replace the stored ones. A Milestone keeps its state while its temperature
    * and its Cut's Food Port stay; else it is pending again (`editCuts` in
-   * apps/api/src/functions/cooks/milestone-rule.ts). A new Smoker
+   * apps/api/src/functions/cooks/active-cook/milestone-rule.ts). A new Smoker
    * Target joins the history; one left out is cleared.
    */
   private updateTargets(cook: Cook, body: ValidCookTargets): Json<'updateCookTargets', 200> {

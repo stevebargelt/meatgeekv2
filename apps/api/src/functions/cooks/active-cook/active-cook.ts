@@ -41,6 +41,8 @@ import {
   type CutInput,
 } from './milestone-rule';
 import { changeSmokerRange, startSmoker } from './smoker-rule';
+import type { DueAlert } from '../target-alerts';
+import { dueAlerts, recordAlerted } from './alerts-due';
 
 /**
  * #669: the module's public surface. Everything else in this folder (the
@@ -58,8 +60,6 @@ export {
 } from './alarm-rule';
 export { invalidCuts, type CutInput, type MilestoneInput } from './milestone-rule';
 export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
-import type { DueAlert } from '../target-alerts';
-import { dueAlerts, recordAlerted } from './alerts-due';
 
 /**
  * #666 — the Active Cook module: the one place that decides what an Active
