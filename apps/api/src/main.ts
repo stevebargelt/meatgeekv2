@@ -415,8 +415,8 @@ app.timer('storageHeartbeat', {
   handler: withTriggerMetrics('storageHeartbeat', storageHeartbeatHandler),
 });
 
-// Device silence (#231): every 5 minutes, counts the devices with an active cook
-// that IoT Hub has not heard from for 10 minutes. The device-silent-during-cook
+// Device silence (#231, #427): every 5 minutes, counts the devices with an active
+// cook whose newest Reading is 10 minutes old or more. The device-silent-during-cook
 // log search alert reads its line from FunctionAppLogs.
 app.timer('deviceSilence', {
   schedule: DEVICE_SILENCE_SCHEDULE,
