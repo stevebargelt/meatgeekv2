@@ -15,30 +15,23 @@ import {
   type PushTokensRepository,
 } from '../../shared/cosmos/push-tokens-repository';
 import { readingsOfBatch, resolveOwners } from '../signalr/broadcast-temperature';
+import { alertsDue, changeOn, readingsOfCook } from './active-cook/active-cook';
 import {
-  dueAlerts,
   recordAlerted,
   sendAlerts,
   type AlertOutcome,
   type TemperatureUnit,
 } from './target-alerts';
 import { updateCookActivity, updateFailedMessage } from './cook-activity';
-import { milestoneFields, milestoneStateOf } from './cook-milestones';
-import { alarmFields, alarmsAfterReadings, alarmStateOf } from './cook-alarms';
-import {
-  hasSmokerTarget,
-  smokerAfterReadings,
-  smokerFields,
-  smokerReachDropped,
-  smokerStateOf,
-} from './cook-smoker';
-import { applyMilestoneReadings } from './milestone-rule';
 
 /**
  * The rules on the reading stream: records on each running cook whether the
  * Smoker is ready for its Smoker Target (./smoker-rule.ts, on the state of
  * ./cook-smoker.ts; #368) and which of its Milestones have been reached
  * (./milestone-rule.ts, on the Cuts of ./cook-milestones.ts), and when.
+ * The write is built by the Active Cook module (./active-cook/active-cook.ts,
+ * #666), which runs the rules in order and drops the legacy fields; this
+ * handler picks the Cook, calls the repository and sends what is due.
  *
  * WHERE IT RUNS. Its own Event Hub trigger on the temperature-data event hub,
  * on its own consumer group (`TARGETS_CONSUMER_GROUP`, "api-targets"), beside
@@ -147,23 +140,6 @@ export const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
   },
 };
 
-/**
- * #586: the Readings of a Cook's Device that belong to the Cook, by time:
- * taken at or after its `startTime` and, once it has stopped, before its
- * `endTime` (GLOSSARY.md, Reading). The Device's `cookId` tag plays no part.
- */
-export function readingsOfCook(
-  cook: Pick<StoredCookDocument, 'startTime' | 'endTime'>,
-  readings: readonly TemperatureReading[]
-): TemperatureReading[] {
-  const start = Date.parse(cook.startTime);
-  const end = cook.endTime === undefined ? Infinity : Date.parse(cook.endTime);
-  return readings.filter(r => {
-    const taken = Date.parse(r.timestamp);
-    return taken >= start && taken < end;
-  });
-}
-
 interface DeviceReadings {
   readonly userId: string;
   readonly deviceId: string;
@@ -267,7 +243,7 @@ async function alertCook(
   repository: CooksRepository,
   deps: RecordTargetsReachedDeps
 ): Promise<CookAlerts> {
-  const due = dueAlerts(cook);
+  const due = alertsDue(cook);
   if (due.length === 0) {
     return NO_ALERTS;
   }
@@ -367,43 +343,16 @@ export async function recordTargetsReachedHandler(
         if (cookId === undefined) {
           return noCook;
         }
-        const result = await repository.updateActiveCook(device.userId, cookId, cook => {
-          if (cook.deviceId !== device.deviceId) {
-            return undefined;
-          }
-          // No Reading inside the window leaves every rule as it was: no write.
-          const counted = readingsOfCook(cook, device.readings);
-          const smokerBefore = smokerStateOf(cook);
-          const smokerAfter = smokerAfterReadings(cook, smokerBefore, counted);
-          const milestonesBefore = milestoneStateOf(cook);
-          const milestonesAfter = applyMilestoneReadings(milestonesBefore, counted);
-          // #296: Smoker out of Range, judged against the Smoker after these
-          // Readings; #298: Food Probe Lost, for the Food Ports that have a Cut.
-          const alarmsBefore = alarmStateOf(cook);
-          const alarmsAfter = alarmsAfterReadings(
-            alarmsBefore,
-            smokerAfter,
-            hasSmokerTarget(cook),
-            milestonesAfter.cuts,
-            counted
-          );
-          // A cook stored before #355 has no Cuts yet: they are written with
-          // its first change.
-          if (
-            smokerAfter === smokerBefore &&
-            milestonesAfter === milestonesBefore &&
-            alarmsAfter === alarmsBefore
-          ) {
-            return undefined;
-          }
-          // #237's smoker reach is gone: Smoker Ready replaces it.
-          return {
-            ...milestoneFields(milestonesAfter),
-            ...smokerFields(smokerAfter),
-            ...alarmFields(alarmsAfter),
-            ...smokerReachDropped(cook),
-          };
-        });
+        // The Active Cook module builds the write (./active-cook/active-cook.ts).
+        const result = await repository.updateActiveCook(
+          device.userId,
+          cookId,
+          changeOn({
+            kind: 'readingsArrived',
+            deviceId: device.deviceId,
+            readings: device.readings,
+          })
+        );
         // A stale lock (its cook not running), or a cook on another device, counts nothing.
         if (result.outcome === 'notActive' || result.stored.deviceId !== device.deviceId) {
           return noCook;
