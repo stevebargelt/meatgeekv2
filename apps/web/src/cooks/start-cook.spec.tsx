@@ -629,7 +629,11 @@ describe('Cuts on the start form (#623)', () => {
     expect(body.cuts?.[0].milestones).toEqual([
       { id: expect.stringMatching(UUID), temperature: 203, action: 'Pull', smokerTarget: 225 },
     ]);
-    const shown = await screen.findByRole('listitem', { name: 'Food 1: Brisket' });
-    expect(shown.textContent).toContain('95 °C · Pull · smoker to 107.2 °C');
+    // The detail page shows °F until it has loaded the device and read its unit.
+    await waitFor(() =>
+      expect(screen.getByRole('listitem', { name: 'Food 1: Brisket' }).textContent).toContain(
+        '95 °C · Pull · smoker to 107.2 °C',
+      ),
+    );
   });
 });
