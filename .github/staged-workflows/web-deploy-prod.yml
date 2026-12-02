@@ -5,11 +5,11 @@ name: Deploy Web Production
 # requests deploy nothing; this workflow builds apps/web on the runner and
 # uploads the result with the Vercel CLI.
 #
-# Runs after a green CI/CD Pipeline run of a push to main, for the current main
-# tip only, and deploys only when something the web build reads
-# (tools/vercel/web-inputs.txt) differs between the commit production serves
-# (its /version.json) and that tip: tools/vercel/should-deploy.sh decides, and
-# logs both commits when it skips. Comparing with what production serves means
+# Runs after a green CI/CD Pipeline run of a push to main, for the newest main
+# commit whose CI/CD Pipeline passed, and deploys only when a commit after the
+# one production serves (its /version.json), up to that one, changed something
+# the web build reads (tools/vercel/web-inputs.txt):
+# tools/vercel/should-deploy.sh decides, and logs both commits when it skips. Comparing with what production serves means
 # a deploy that failed or was skipped is caught up by the next one.
 # workflow_dispatch deploys main's tip whatever changed.
 #
@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the newest green CI/CD Pipeline run on main
 
 env:
   NODE_VERSION: '24'
@@ -48,7 +49,12 @@ jobs:
     # can read them.
     environment: vercel-production
     steps:
-      - name: Pick the commit (the current main tip only)
+      # Not just the CI'd commit: the newest main commit with a green CI run.
+      # The concurrency group keeps one pending run and cancels an older pending
+      # one, and a later merge's CI can go red, so a run may be the last chance
+      # to deploy a web change it did not CI itself. should-deploy.sh skips when
+      # production already serves this commit or a later one.
+      - name: Pick the commit (newest green main, or main's tip by hand)
         id: head
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,22 +62,18 @@ jobs:
           EVENT: ${{ github.event_name }}
           CI_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          echo "Current main: $tip"
           if [ "$EVENT" = workflow_dispatch ]; then
-            echo "sha=$tip" >> "$GITHUB_OUTPUT"
-            echo "fresh=true" >> "$GITHUB_OUTPUT"
-          elif [ "$CI_SHA" = "$tip" ]; then
-            echo "CI'd commit $CI_SHA is the main tip: go on."
-            echo "sha=$CI_SHA" >> "$GITHUB_OUTPUT"
-            echo "fresh=true" >> "$GITHUB_OUTPUT"
+            sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
+            echo "Run by hand: main's tip $sha."
           else
-            echo "main has moved past the CI'd commit $CI_SHA; the run for $tip decides. Skip (not a failure)."
-            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            sha=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')
+            echo "CI'd commit: $CI_SHA; newest main commit with a green CI/CD Pipeline: ${sha:-none}"
+            sha=${sha:-$CI_SHA}
           fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Checkout the commit, with full history
-        if: steps.head.outputs.fresh == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.head.outputs.sha }}
@@ -79,7 +81,6 @@ jobs:
           persist-credentials: false
 
       - name: Decide whether the web build changed since production's commit
-        if: steps.head.outputs.fresh == 'true'
         id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -98,9 +99,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Enable corepack (use packageManager-pinned npm)
+      # `corepack enable` alone does not shim npm; naming npm does, so vercel
+      # build's `npm ci` runs package.json's packageManager npm.
+      - name: Enable corepack's npm (the packageManager-pinned npm)
         if: steps.decide.outputs.deploy == 'true'
-        run: corepack enable
+        run: corepack enable npm
 
       - name: Install the pinned Vercel CLI
         if: steps.decide.outputs.deploy == 'true'

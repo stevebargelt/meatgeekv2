@@ -542,7 +542,8 @@ describe('WEB_BUILD_PATHS', () => {
         const path = resolve(dir, entry.name);
         if (entry.isDirectory()) walk(path);
         else if (/\.tsx?$/.test(entry.name)) {
-          for (const match of readFileSync(path, 'utf8').matchAll(/from '@meatgeekv2\/([^/']+)/g)) {
+          // Any quote, so `from '…'`, `import('…')` and `import '…'` all count.
+          for (const match of readFileSync(path, 'utf8').matchAll(/['"`]@meatgeekv2\/([^/'"`]+)/g)) {
             imported.add(`libs/${match[1]}`);
           }
         }

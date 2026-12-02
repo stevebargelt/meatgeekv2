@@ -83,9 +83,39 @@ expect false "no web change since the served commit: skip, naming both commits" 
   "$served"
 expect false "the skip line names the head" "$URL" "$(git rev-parse HEAD)"
 
+repo revert
+served="$(git rev-parse HEAD)"; serve "$served"
+echo b > apps/web/a.ts; git commit -qam web
+echo a > apps/web/a.ts; git commit -qam revert
+expect true "a web change and its revert since the served commit (the live proof waits for the revert): deploy" \
+  "$URL" "inputs changed"
+
 repo same
 serve "$(git rev-parse HEAD)"
 expect false "production already serves the head: skip" "$URL"
+
+repo upper
+served="$(git rev-parse HEAD)"; serve "$(printf '%s' "$served" | tr 'a-f' 'A-F')"
+echo b > docs/a.md; git commit -qam docs
+expect false "version.json reports the sha in upper case: compared in lower case" "$URL" "$served"
+
+repo later
+echo b > apps/web/a.ts; git commit -qam web
+serve "$(git rev-parse HEAD)"
+git checkout -q HEAD~1
+expect false "production already serves a later commit than the head (a run by hand): skip" "$URL" \
+  "a later commit"
+
+repo git-error
+served="$(git rev-parse HEAD)"; serve "$served"
+echo b > apps/web/a.ts; git commit -qam web
+mkdir -p "$WORK/fakebin"
+real_git="$(command -v git)"
+# shellcheck disable=SC2016 # $1 and $@ belong to the fake git, not to this script.
+printf '#!/usr/bin/env bash\n[ "$1" = rev-list ] && { echo "fatal: broken" >&2; exit 128; }\nexec "%s" "$@"\n' \
+  "$real_git" > "$WORK/fakebin/git"
+chmod +x "$WORK/fakebin/git"
+PATH="$WORK/fakebin:$PATH" expect true "git fails to compare: deploy" "$URL" "git could not compare"
 
 repo unreachable
 expect true "production unreachable: deploy" "file://$WORK/missing/version.json" "could not read"
