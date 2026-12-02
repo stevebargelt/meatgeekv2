@@ -22,7 +22,7 @@ The acceptance holds only while local auth stays off. `tf-plan-secret-inspection
 
 - **The JavaScript SDK with Entra on the API's resource.** Not possible: the SDK has no Entra sign-in, and a browser holds no credential we could give it.
 - **Turn local auth on for the API's resource**, so one resource serves both. Rejected: its key sits in the Function App's settings and in state, and would become a live credential for the API's telemetry.
-- **Browser telemetry through an endpoint on the API**, as iOS does (#433, decision 9). Rejected for the web: the JavaScript SDK gives sessions, page views, exceptions and fetch timing that a hand-built OpenTelemetry pipeline would have to rebuild.
+- **Browser telemetry through an endpoint on the API**, the way iOS is to send it (#433, decision 9; not built yet). Rejected for the web: the JavaScript SDK gives sessions, page views, exceptions and fetch timing that a hand-built OpenTelemetry pipeline would have to rebuild.
 - **Move Application Insights to a separate platform stack** so its key lives in another state file. Rejected: a second state, cross-stack wiring and split ownership, to protect a value that cannot authenticate.
 
 History: MG-24; the browser RUM exception, #433.
