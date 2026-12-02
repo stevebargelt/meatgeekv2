@@ -79,9 +79,6 @@
   "apps/api/acceptance/proofs/volume-cook-chart.proof.ts": {
     "@typescript-eslint/consistent-type-assertions": 3
   },
-  "apps/api/src/active-cook-private.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 1
-  },
   "apps/api/src/contract/contract-drift.testing.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
   },
@@ -99,7 +96,7 @@
     "@typescript-eslint/consistent-type-assertions": 9
   },
   "apps/api/src/functions/cooks/active-cook/active-cook.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 21
+    "@typescript-eslint/consistent-type-assertions": 9
   },
   "apps/api/src/functions/cooks/active-cook/alarm-rule.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 1,

@@ -19,7 +19,7 @@ interface ESLintApi {
   ): Promise<Array<{ messages: LintMessage[] }>>;
 }
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { ESLint } = require('eslint') as { ESLint: new (options: { cwd: string }) => ESLintApi };
+const { ESLint }: { ESLint: new (options: { cwd: string }) => ESLintApi } = require('eslint');
 
 const API_ROOT = path.resolve(__dirname, '..');
 
