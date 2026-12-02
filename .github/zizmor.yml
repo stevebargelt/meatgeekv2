@@ -21,6 +21,9 @@ rules:
       # DESIGN: issue_comment and review triggers start the agent, and
       # claude-code-action runs only for users with write access.
       - agent-mention.yml
+      # DESIGN: agent-checks.yml runs main's copy after the dev deploy (workflow_run) and
+      # acts on issue comments only from the repository owner (install-agent-action).
+      - agent-checks.yml
 
   adhoc-packages:
     ignore:
@@ -40,6 +43,8 @@ rules:
       - agent-mention.yml
       - agent-review.yml
       - agent-update-branch.yml
+      - agent-checks.yml
+      - agent-architecture.yml
 
   excessive-permissions:
     ignore:
