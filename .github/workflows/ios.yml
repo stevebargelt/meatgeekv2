@@ -25,6 +25,14 @@ on:
 permissions:
   contents: read
 
+# One run per branch or pull request: a newer push to main cancels main's
+# older run that has not finished, and a new commit on a pull request cancels
+# that pull request's older run (#643). Only the newest commit's result
+# matters, and macOS runners are the pipeline's scarcest.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # The Node scripts under apps/ios/scripts (the Live Activity test-push kit,
   # #248) and their tests: Node built-ins only, so no install. On Linux, not
@@ -128,13 +136,23 @@ jobs:
       - name: Cache SwiftPM checkouts
         # Keyed on the committed Package.resolved (HAR-161: the
         # swift-openapi-* packages). Skipped if the project has none.
+        # Only the resolved packages: checkouts, binary artifacts and
+        # workspace-state.json, about 46 MB compressed. Not
+        # SourcePackages/repositories, the git clones SwiftPM resolved them
+        # from (566 MB, most of the old 1.2 GB cache): with the checkouts and
+        # workspace state present, resolving reads neither the clones nor the
+        # network. Measured for #643: the whole SourcePackages cache cost about
+        # 3.5 minutes to restore, no cache 45 seconds of cloning, this one
+        # seconds; the build then resolves in 9 seconds.
         if: hashFiles('apps/ios/**/Package.resolved') != ''
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
-            ${{ runner.temp }}/DerivedData/SourcePackages
-          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ios/**/Package.resolved') }}
+            ${{ runner.temp }}/DerivedData/SourcePackages/checkouts
+            ${{ runner.temp }}/DerivedData/SourcePackages/artifacts
+            ${{ runner.temp }}/DerivedData/SourcePackages/workspace-state.json
+          key: swiftpm-resolved-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ios/**/Package.resolved') }}
 
       - name: Build for testing (MeatGeek scheme)
         # -skipPackagePluginValidation: MeatGeekKit's MeatGeekAPI target runs

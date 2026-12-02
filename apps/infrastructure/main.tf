@@ -26,9 +26,11 @@ provider "azurerm" {
   subscription_id = var.subscription_id
 
   # The CI apply identity has no subscription scope, so the provider must not
-  # register resource providers. Bootstrap registers them (Microsoft.Devices,
-  # DocumentDB, Web, SignalRService, Storage, Insights, OperationalInsights,
-  # EventHub, App, Consumption, KeyVault). Never fix a missing provider by widening
+  # register resource providers. The operator registers each once, by hand
+  # (`az provider register --namespace Microsoft.<X>`; bootstrap does not):
+  # Microsoft.Devices, DocumentDB, Web, SignalRService, Storage, Insights,
+  # OperationalInsights, EventHub, App, Consumption, KeyVault, Monitor. An
+  # unregistered one fails the apply. Never fix that by widening
   # the apply identity. See docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md.
   resource_provider_registrations = "none"
 
@@ -484,9 +486,9 @@ module "signalr" {
   tags = local.common_tags
 }
 
-# Native Azure Monitor OTLP path: off (var.enable_native_otlp = false), so nothing
-# is created. Proposed: docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md;
-# how it changes is decided in #433.
+# Azure Monitor's native OTLP ingestion for Device traces and logs (#581,
+# docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md):
+# a DCE and a DCR, and who may write to it. Nothing here listens.
 module "native_otlp" {
   count  = var.enable_native_otlp ? 1 : 0
   source = "./modules/native-otlp"
@@ -496,20 +498,39 @@ module "native_otlp" {
   resource_group_id   = azurerm_resource_group.main.id
   location            = azurerm_resource_group.main.location
 
-  # The DCR routes OTLP traces into the workspace-based App Insights tables, so
-  # it targets the SAME Log Analytics workspace App Insights is bound to.
+  # The same workspace App Insights is bound to, and App Insights itself as the
+  # DCR's enrichment reference.
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+  application_insights_id    = azurerm_application_insights.main.id
 
-  # The native-OTLP DCR references App Insights (references.applicationInsights)
-  # to enrich traces and resolve the destination resource.
-  application_insights_id = azurerm_application_insights.main.id
-
-  # MG-24 handles: the Container Apps environment + its Azure File storage
-  # association. Empty until then; REQUIRED before the flag can be flipped on.
-  container_app_environment_id = var.container_app_environment_id
-  collector_storage_name       = var.otlp_collector_storage_name
+  # Monitoring Metrics Publisher on the DCR: every Device's collector (the
+  # device-telemetry app, from bootstrap) and the API's /otlp endpoint (the
+  # Function App's managed identity).
+  device_telemetry_principal_object_id = var.device_telemetry_principal_object_id
+  function_app_principal_id            = module.azure_functions.identity_principal_id
 
   tags = local.common_tags
+}
+
+# Device metric ingestion (#433 decision 4, #582): an Azure Monitor workspace and
+# the OTLP metrics DCE and DCR, writable by the device-telemetry app and the
+# Function App's identity. On in dev (var.device_metrics_enabled).
+module "device_metrics" {
+  count  = var.device_metrics_enabled ? 1 : 0
+  source = "./modules/device-metrics"
+
+  resource_prefix     = local.resource_prefix
+  resource_group_name = azurerm_resource_group.main.name
+  resource_group_id   = azurerm_resource_group.main.id
+  location            = azurerm_resource_group.main.location
+
+  application_insights_id              = azurerm_application_insights.main.id
+  function_app_principal_id            = module.azure_functions.identity_principal_id
+  device_telemetry_principal_object_id = var.device_telemetry_principal_object_id
+
+  tags = merge(local.common_tags, {
+    Service = "Monitoring"
+  })
 }
 
 module "monitoring" {

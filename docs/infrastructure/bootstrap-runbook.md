@@ -993,7 +993,9 @@ device_telemetry_principal_object_id = "<DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_I
 ```
 
 The variable accepts only an empty string or a bare GUID. Bootstrap does not
-edit `dev.tfvars`; the role grant that reads the variable sets it.
+edit `dev.tfvars`: put the printed id on that line there (dev's is set; change
+it only if bootstrap recreates the app). While it is empty, `modules/native-otlp` skips the app's Monitoring Metrics Publisher grant
+on the DCR, and every Device's telemetry is rejected (#581).
 
 ---
 
@@ -1165,7 +1167,7 @@ intention, in **both** workflows and in two different ways:
   `scripts/fixtures/run-flex-secret-gate-fixtures.sh` (bash *and* dash), so the
   secret-gate regression lives in `lint-and-test`, **not** in
   `validate-infrastructure` — that job runs the *destroy-guard* fixtures
-  (`run-destroy-guard-fixtures.sh`). Both jobs are required checks.
+  (`run-destroy-guard-fixtures.sh`). Both jobs gate the merge through `check`.
 
 ### Step 6 — Apply (greenfield creation — operator-run)
 

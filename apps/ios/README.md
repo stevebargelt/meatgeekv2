@@ -522,7 +522,12 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   a second that does not answer either says "Starting the cook got no
   answer…", so the sheet leaves "Starting…" within 20 s. Neither MSAL's
   silent token nor URLSession (60 s per request) has a shorter bound of its
-  own, and the live proof waits 30 s.
+  own, and the live proof waits 30 s. #656: the message ends with the step
+  each attempt was stuck in, "(Attempt 1: no access token. Attempt 2: no
+  answer from the API.)": `BearerTokenMiddleware` marks the token step and
+  then the request on the attempt's `RequestProgress` (a task local), so the
+  live proof's failure line tells a silent token from a `POST /cooks` that
+  never came back.
 - **Detail** (`CookDetailModel`): status, device, start, end (or the
   elapsed time while active, `H:MM:SS` on the injected clock), the Smoker
   Target, notes, then the Cuts in Food Port order with each Milestone's state

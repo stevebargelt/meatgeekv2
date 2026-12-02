@@ -13,7 +13,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | Path | What it is | Toolchain |
 |---|---|---|
 | `apps/api` | Azure Functions API (Node v4 programming model) | TypeScript, webpack, Jest |
-| `apps/web` | Web client; Vercel builds and serves it | React 18, Vite, Jest |
+| `apps/web` | Web client; Vercel serves it, `web-deploy-prod.yml` deploys it | React 18, Vite, Jest |
 | `apps/web-e2e` | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`) | Playwright; Jest for helpers |
 | `apps/ios` | Native iPhone client. Not an Nx project | Swift, Xcode 26, SwiftPM |
 | `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 10 |
@@ -150,11 +150,14 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   with `-lockfile=readonly`, so a provider change updates the lock file in the same pull request.
 - Secrets never enter the repository. Local API settings go in the untracked `apps/api/local.settings.json` or in
   environment variables.
-- Checks required to merge (branch protection on `main`): `setup`, `lint-and-test` for `api`, `web` and
-  `api-interfaces`, both `build-typescript` and both `build-go` legs, `validate-infrastructure`, `security-scan`.
-  Every other CI/CD Pipeline job, including the other `lint-and-test` legs and `web-e2e`, runs on each pull request
-  without gating the merge; so does `ios.yml`, on the iOS paths only, and `mutation.yml` (a comment of surviving
-  mutants), on `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
+- Check required to merge (branch protection on `main`): `check` alone, the last job in `ci.yml`. It needs every other
+  CI/CD Pipeline job and fails when any of them failed or was cancelled; a skipped job counts as passing
+  (`shell-portability` runs on a pull request only when it changes a shell script; see
+  [shell checks](docs/development/ci-cd.md#shell-and-workflow-checks)). A new job in `ci.yml` goes in `check`'s
+  `needs` (`libs/api-interfaces/src/lib/ci-check-job.spec.ts` fails until it does), and `check` is never renamed.
+  Outside CI/CD Pipeline nothing gates the merge: `ios.yml` runs on the iOS paths only (one run per pull request or
+  per push to `main`: a newer push cancels the older run), and `mutation.yml` (a comment of surviving mutants) on
+  `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
   staged `tools/mutation/workflow/mutation.yml`). `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
@@ -168,7 +171,11 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
    the live browser proof against it.
 5. `app-deploy-prod.yml`, after green CI: deploys the API to prod only when the repository variable
    `PROD_DEPLOY_ENABLED` is `true`. It is not set, so the job skips.
-6. Vercel, outside GitHub Actions, builds `apps/web` from `vercel.json` for <https://meatgeekv2-web.vercel.app>.
+6. `web-deploy-prod.yml`, once CI on that push is green: builds `apps/web` on the runner and deploys it to Vercel
+   production, <https://meatgeekv2-web.vercel.app>, only when the web build's inputs (`tools/vercel/web-inputs.txt`)
+   changed since the commit production serves (`/version.json`); otherwise it skips. Vercel's Git deployments are off
+   (`vercel.json`), so nothing else deploys the web and pull requests get no previews. Its secrets live in the
+   `vercel-production` environment; see [web deploy](docs/development/ci-cd.md#web-deploy).
 
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it. On a merge that touches `apps/collector/**`:

@@ -99,9 +99,9 @@ views {
     title 'Observability'
     description '''
       The API exports straight to Application Insights at a 0.5 sampling ratio. The Go
-      services sample every span (`AlwaysSample`) and export OTLP/HTTP to the collector, which
-      is off by default (`enable_native_otlp = false`); with no `OTEL_EXPORTER_OTLP_ENDPOINT`
-      they export nothing. Three metric alerts, three log search alerts and three activity-log
+      services sample every span (`AlwaysSample`); with no `OTEL_EXPORTER_OTLP_ENDPOINT` they
+      export nothing. Azure Monitor's native OTLP ingestion (DCE and DCR, on in dev) is where a
+      collector on each Pi will send them. Three metric alerts, three log search alerts and three activity-log
       alerts notify one action group; the budgets email through their own `contact_emails`.
     '''
     include *
@@ -401,14 +401,14 @@ views {
 
   dynamic view mergeToDeploy {
     title 'Flow: a merge reaches dev'
-    description 'What happens after the Reviewer merges a pull request. Vercel builds the web app from the same push, in parallel with the Azure path. The live iOS proof is not in this path: it is its own workflow, run once a day, and does not gate a deploy (HAR-170).'
+    description 'What happens after the Reviewer merges a pull request. Once CI is green, Deploy Web Production deploys the web app to Vercel when the merge changes it, in parallel with the Azure path. The live iOS proof is not in this path: it is its own workflow, run once a day, and does not gate a deploy (HAR-170).'
 
     parallel {
       team -> delivery.ci 'merge to main' {
         notes 'The push to `main` starts CI/CD Pipeline.'
       }
-      vercel -> meatgeek.web 'builds main, serves production' {
-        notes 'The Vercel Git integration, on its own: no workflow and no Vercel token in GitHub. It reports back only through the `Vercel` commit status.'
+      vercel -> meatgeek.web 'serves production, uploaded by web-deploy-prod.yml when a main merge changes the web' {
+        notes '`web-deploy-prod.yml` runs after a green CI/CD Pipeline, builds on the runner and uploads with the Vercel CLI, only when a commit since the one production serves changed what the web build reads (#568). Vercel Git deployments are off.'
       }
     }
     delivery.ci -> delivery.apply 'green on main' {

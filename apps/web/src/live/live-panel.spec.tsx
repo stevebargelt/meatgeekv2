@@ -17,6 +17,7 @@ import {
 } from '../test/fakes';
 import { createTestClient, renderPages } from '../test/render';
 import type { components } from '@meatgeekv2/api-specs/types';
+import { TRACEPARENT } from '../telemetry/traceparent';
 import { HubFactoryProvider } from './hub-context';
 import { LivePanel } from './live-panel';
 
@@ -328,6 +329,24 @@ describe('live cook panel', () => {
     await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
     await waitFor(() => expect(state()).toBe('waiting'));
     await waitFor(() => expect(api.backfills()).toBe(2));
+  });
+
+  it('sends a traceparent on POST /negotiate, a new trace on each negotiate', async () => {
+    fakeTimers();
+    const { api, hubs } = await openCook({ cook: COOK, device: device() });
+    act(() => hubs.latest().close());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2_000);
+    });
+    await waitFor(() => expect(api.negotiations()).toBe(2));
+
+    const traceparents = api.requests
+      .filter(r => r.method === 'POST' && apiPath(r) === '/negotiate')
+      .map(r => r.headers.get('traceparent') ?? '');
+    for (const traceparent of traceparents) {
+      expect(traceparent).toMatch(TRACEPARENT);
+    }
+    expect(new Set(traceparents.map(t => t.split('-')[1])).size).toBe(2);
   });
 
   it('retries a 503 or 429 from negotiate, and connects when it succeeds', async () => {

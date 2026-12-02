@@ -17,9 +17,13 @@ rules:
       - app-deploy-dev.yml
       - app-deploy-prod.yml
       - infra-apply-dev.yml
+      - web-deploy-prod.yml
       # DESIGN: issue_comment and review triggers start the agent, and
       # claude-code-action runs only for users with write access.
       - agent-mention.yml
+      # DESIGN: agent-checks.yml runs main's copy after the dev deploy (workflow_run) and
+      # acts on issue comments only from the repository owner (install-agent-action).
+      - agent-checks.yml
 
   adhoc-packages:
     ignore:
@@ -27,6 +31,9 @@ rules:
       # FUNC_CORE_TOOLS_VERSION; no lockfile covers a global CLI.
       - app-deploy-dev.yml
       - app-deploy-prod.yml
+      # DESIGN: the Vercel CLI is installed at the exact version in
+      # VERCEL_CLI_VERSION, the same way.
+      - web-deploy-prod.yml
 
   unpinned-uses:
     ignore:
@@ -36,6 +43,8 @@ rules:
       - agent-mention.yml
       - agent-review.yml
       - agent-update-branch.yml
+      - agent-checks.yml
+      - agent-architecture.yml
 
   excessive-permissions:
     ignore:

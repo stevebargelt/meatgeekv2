@@ -190,8 +190,9 @@ variable "app_deploy_principal_object_id" {
 # The Device telemetry app's service principal OBJECT id (not its client id),
 # created by bootstrap (bootstrap_dev_device_telemetry_registration, #580). A
 # variable, not a Graph lookup, because CI's apply identity has no Graph
-# permission (ADR 0017). The DCR's Monitoring Metrics Publisher grant reads it
-# (#433 ticket 5b); until that grant exists, nothing does.
+# permission (ADR 0017). The native-otlp module (#581) and the device-metrics
+# module (#582) each grant it Monitoring Metrics Publisher on their DCR; empty,
+# those grants are skipped.
 variable "device_telemetry_principal_object_id" {
   description = "Service principal OBJECT ID of the meatgeek-v2-<env>-device-telemetry Entra app every Device's collector signs in as (bootstrap-emitted DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID). Empty (default) means the app is not wired into this environment."
   type        = string
@@ -265,24 +266,12 @@ variable "ingestion_cap_gb" {
   }
 }
 
-# Gates the whole native-otlp module; false creates nothing. Proposed:
-# docs/adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md and #433.
+# Gates the whole native-otlp module (Device trace and log ingestion, #581);
+# false creates nothing. On in dev.
 variable "enable_native_otlp" {
-  description = "Enable the native Azure Monitor OTLP telemetry path (MG-33 F1/F3). Default false: no resources created; validate/plan unchanged. Flip on only after MG-24/MG-25/MG-34."
+  description = "Create Azure Monitor's native OTLP ingestion (DCE, DCR with trace and log streams, Monitoring Metrics Publisher on it for the device-telemetry app and the Function App). Default false: nothing is created."
   type        = bool
   default     = false
-}
-
-variable "container_app_environment_id" {
-  description = "Resource id of the Container Apps managed environment (created by MG-24 bootstrap) that hosts the native-OTLP collector. Empty until MG-24 lands; required (non-empty) before enable_native_otlp can be flipped on."
-  type        = string
-  default     = ""
-}
-
-variable "otlp_collector_storage_name" {
-  description = "Name of the Container Apps environment storage (Azure File share) association backing the native-OTLP collector's persistent spool. Provisioned under MG-24; empty until then."
-  type        = string
-  default     = ""
 }
 
 variable "admin_email" {
@@ -345,6 +334,13 @@ variable "dps_ci_enroller_enabled" {
 # (#592). Dev only for now: prod's web build has no RUM yet.
 variable "browser_rum_enabled" {
   description = "When true, creates the browser-only Application Insights resource (local auth on, same Log Analytics workspace; docs/adr/0005) and outputs its connection string as browser_rum_connection_string for the web build. Default false creates nothing and outputs null."
+  type        = bool
+  default     = false
+}
+
+# Device metric ingestion (#433 ticket 5c, #582). Dev only for now.
+variable "device_metrics_enabled" {
+  description = "When true, creates modules/device-metrics: an Azure Monitor workspace and the OTLP metrics DCE and DCR, with Monitoring Metrics Publisher on the DCR for the Function App's identity and, when device_telemetry_principal_object_id is set, for the device-telemetry app. Needs Microsoft.Monitor registered on the subscription. Default false creates nothing."
   type        = bool
   default     = false
 }

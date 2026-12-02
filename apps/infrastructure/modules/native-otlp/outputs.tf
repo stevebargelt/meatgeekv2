@@ -1,33 +1,26 @@
-# native-otlp module outputs (non-secret only — MG-24 S1: no keys/connection
-# strings leave via state). These are ingestion coordinates + identity ids the
-# operator uses to verify the path once activated (MG-25/MG-34).
-
-output "collector_uai_client_id" {
-  description = "Client id of the collector's user-assigned managed identity (matches AZURE_OTLP_UAI_CLIENT_ID)."
-  value       = azurerm_user_assigned_identity.collector.client_id
-}
-
-output "collector_uai_principal_id" {
-  description = "Principal id of the collector's user-assigned managed identity (the DCR role assignment target)."
-  value       = azurerm_user_assigned_identity.collector.principal_id
-}
+# native-otlp module outputs: ingestion coordinates only, nothing secret.
 
 output "dce_logs_ingestion_endpoint" {
-  description = "DCE logs-ingestion host used to build the native-OTLP traces_endpoint. Non-secret."
+  description = "DCE logs-ingestion host both ingestion URLs are built on."
   value       = azurerm_monitor_data_collection_endpoint.otlp.logs_ingestion_endpoint
 }
 
 output "dcr_immutable_id" {
-  description = "Native-OTLP DCR immutable id (from the azapi resource) embedded in the traces_endpoint URL path. Non-secret."
+  description = "Native-OTLP DCR immutable id, part of both ingestion URLs."
   value       = local.dcr_immutable_id
 }
 
 output "dcr_id" {
-  description = "azapi DCR resource id — the SCOPE of the Monitoring Metrics Publisher role assignment (MG-34 AC3 negative check target)."
+  description = "Native-OTLP DCR resource id: the scope of the Monitoring Metrics Publisher grants."
   value       = azapi_resource.otlp_dcr.id
 }
 
 output "otlp_traces_endpoint" {
-  description = "Full native-OTLP traces ingestion URL (AZURE_MONITOR_OTLP_TRACES_ENDPOINT) built from the DCE ingestion host + DCR immutable id: https://<host>/dataCollectionRules/<immutable-id>/streams/Microsoft-OTLP-Traces/otlp/v1/traces. Non-secret."
+  description = "Traces ingestion URL (otlphttp traces_endpoint): https://<dce-host>/dataCollectionRules/<immutable-id>/streams/Microsoft-OTLP-Traces/otlp/v1/traces"
   value       = local.otlp_traces_endpoint
+}
+
+output "otlp_logs_endpoint" {
+  description = "Logs ingestion URL (otlphttp logs_endpoint): https://<dce-host>/dataCollectionRules/<immutable-id>/streams/Microsoft-OTLP-Logs/otlp/v1/logs"
+  value       = local.otlp_logs_endpoint
 }
