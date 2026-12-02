@@ -4,11 +4,13 @@
  * The handler runs over the REAL CooksRepository on the in-memory cooks
  * container (point reads and If-Match replaces), reads real base64
  * X-MS-CLIENT-PRINCIPAL headers through the real principal.ts, and is told who
- * owns a device by a fake. The re-arm cases then drive the real target rule
- * (recordTargetsReachedHandler) the way the Functions host does, so "reached
- * again on the next two readings" is the rule's own behaviour, not a copy.
- * Its alerts (#244) go to the owner's phones in a fake users container through
- * the real APNs client over a fake transport; nothing reads the wall clock.
+ * owns a device by a fake. What a save does to the Cook's Cuts, Milestones and
+ * Smoker Target is the Active Cook module's Cuts edited, specified in
+ * ./active-cook/active-cook.spec.ts (#668). The alert cases here then drive the
+ * real target rule (recordTargetsReachedHandler) the way the Functions host
+ * does. Its alerts (#244) go to the owner's phones in a fake users container
+ * through the real APNs client over a fake transport; nothing reads the wall
+ * clock.
  */
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 import type { Cook } from '@meatgeekv2/api-interfaces';
@@ -265,67 +267,6 @@ describe('PUT /cooks/{cookId}/targets', () => {
   });
 
   describe('re-arming', () => {
-    it('re-arms a channel whose target changes, and clears what it had pending', async () => {
-      const h = new Harness();
-      h.seed({
-        targetsReached: { probe1: { reachedAt: at(2) } },
-        targetsPending: { grill: at(3) },
-      });
-
-      const response = await h.put({ grill: 250, probe1: 165 });
-
-      expect(bodyOf(response)['targetsReached']).toBeUndefined();
-      expect(h.stored()['targetsReached']).toBeUndefined();
-      expect(h.stored()['targetsPending']).toBeUndefined();
-    });
-
-    it('changes nothing when a target is saved with the value it has', async () => {
-      const h = new Harness();
-      h.seed({
-        targetsReached: { probe1: { reachedAt: at(2) } },
-        targetsPending: { grill: at(3) },
-      });
-
-      const response = await h.put({ grill: 225, probe1: 203 });
-
-      expect(response.status).toBe(200);
-      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(2) } });
-      expect(h.container.replaces).toEqual([]);
-    });
-
-    it('drops #237\'s smoker reach with the first change: Smoker Ready replaced it (#368)', async () => {
-      const h = new Harness();
-      h.seed({ targetsReached: { grill: { reachedAt: at(2) }, probe1: { reachedAt: at(2) } } });
-
-      await h.put({ grill: 225, probe1: 165 });
-
-      expect(h.stored()['targetsReached']).toBeUndefined();
-    });
-
-    it('clears the reached state of a cleared target', async () => {
-      const h = new Harness();
-      h.seed({ targetsReached: { probe1: { reachedAt: at(2) } } });
-
-      await h.put({ grill: 225 });
-
-      expect(h.stored()['targetsReached']).toBeUndefined();
-    });
-
-    it('lets a changed target be reached again, at the second reading after the change', async () => {
-      const h = new Harness();
-      h.seed({ targetTemps: { probe1: 165 } });
-      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
-      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(2) } });
-
-      // Wrap done: the finish target is set. It is not met yet.
-      await h.put({ probe1: 203 });
-      await h.readings({ n: 3, food1Temp: 190 });
-      expect(h.stored()['targetsReached']).toBeUndefined();
-
-      await h.readings({ n: 4, food1Temp: 203 }, { n: 5, food1Temp: 204 });
-      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(5) } });
-    });
-
     it('alerts the new target when a changed target is reached again (#244)', async () => {
       const h = new Harness();
       await h.pushTokens.register(USER_ID, phoneToken(1));
@@ -358,86 +299,6 @@ describe('PUT /cooks/{cookId}/targets', () => {
       await h.readings({ n: 3, food1Temp: 172 });
 
       expect(h.apple.titles()).toEqual(['Food 1 reached 165 °F']);
-    });
-
-    it('reaches a new target that is already met on the next two readings, not on one', async () => {
-      const h = new Harness();
-      h.seed({ targetTemps: { probe1: 203 } });
-      // The probe sits at 181, below its target: nothing is pending.
-      await h.readings({ n: 1, food1Temp: 181 });
-
-      await h.put({ probe1: 175 });
-      await h.readings({ n: 2, food1Temp: 181 });
-      expect(h.stored()['targetsReached']).toBeUndefined();
-
-      await h.readings({ n: 3, food1Temp: 181 });
-      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(3) } });
-    });
-
-    it('does not let a reading pending under the old target count towards the new one', async () => {
-      const h = new Harness();
-      h.seed({ targetTemps: { probe1: 180 } });
-      await h.readings({ n: 1, food1Temp: 185 });
-      expect(h.stored()['milestonesPending']).toEqual({ probe1: at(1) });
-
-      await h.put({ probe1: 182 });
-      await h.readings({ n: 2, food1Temp: 185 });
-      expect(h.stored()['targetsReached']).toBeUndefined();
-
-      await h.readings({ n: 3, food1Temp: 185 });
-      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(3) } });
-    });
-
-    it('does not count a redelivered reading already counted under the old target', async () => {
-      const h = new Harness();
-      h.seed({ targetTemps: { probe1: 165 } });
-      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
-      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(2) } });
-
-      const response = await h.put({ probe1: 168 });
-      // The watermark is stored only, never returned.
-      expect(bodyOf(response)).not.toHaveProperty('targetsSeen');
-      expect(h.stored()['milestonesSeen']).toEqual({ probe1: at(2) });
-
-      // The event hub delivers the same batch again: nothing new was read.
-      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
-      expect(h.stored()['targetsReached']).toBeUndefined();
-      expect(h.stored()['milestonesPending']).toBeUndefined();
-
-      await h.readings({ n: 3, food1Temp: 172 });
-      expect(h.stored()['targetsReached']).toBeUndefined();
-      await h.readings({ n: 4, food1Temp: 172 });
-      expect(h.stored()['targetsReached']).toEqual({ probe1: { reachedAt: at(4) } });
-      expect(h.stored()['milestonesSeen']).toBeUndefined();
-    });
-
-    it('keeps the watermark while a new reading is pending, even when the next falls short', async () => {
-      const h = new Harness();
-      h.seed({ targetTemps: { probe1: 165 } });
-      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
-      await h.put({ probe1: 168 });
-
-      await h.readings({ n: 3, food1Temp: 170 });
-      await h.readings({ n: 4, food1Temp: 160 });
-      expect(h.stored()['milestonesPending']).toBeUndefined();
-
-      // The old batch is delivered again after the pending reading went.
-      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
-      expect(h.stored()['targetsReached']).toBeUndefined();
-      expect(h.stored()['milestonesPending']).toBeUndefined();
-      expect(h.stored()['milestonesSeen']).toEqual({ probe1: at(2) });
-    });
-
-    it('keeps the watermark across a second change before any new reading', async () => {
-      const h = new Harness();
-      h.seed({ targetTemps: { probe1: 165 }, targetsReached: { probe1: { reachedAt: at(2) } } });
-
-      await h.put({ probe1: 168 });
-      await h.put({ probe1: 166 });
-      await h.readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 });
-
-      expect(h.stored()['milestonesSeen']).toEqual({ probe1: at(2) });
-      expect(h.stored()['targetsReached']).toBeUndefined();
     });
   });
 
@@ -625,33 +486,6 @@ describe('PUT /cooks/{cookId}/targets', () => {
 });
 
 describe('PUT /cooks/{cookId}/targets: Smoker Target history and Smoker Ready (#368)', () => {
-  it('keeps the history: each new Smoker Target is added with when it was set', async () => {
-    const h = new Harness();
-    h.seed();
-
-    h.now = new Date(at(10));
-    await h.put({ grill: 250, probe1: 203 });
-    h.now = new Date(at(20));
-    await h.put({ grill: 275, probe1: 203 });
-    // Saving the current value again adds nothing.
-    h.now = new Date(at(30));
-    await h.put({ grill: 275, probe1: 203 });
-
-    expect(h.stored()['smokerTargets']).toEqual([
-      { temperature: 225, setAt: at(0) },
-      { temperature: 250, setAt: at(10) },
-      { temperature: 275, setAt: at(20) },
-    ]);
-    expect(h.stored()['targetTemps']).toEqual({ grill: 275 });
-    // #369: the history, range and Smoker Ready are returned on the Cook.
-    const returned = bodyOf(await h.put({ grill: 275, probe1: 203 }));
-    expect(returned['smokerTarget']).toBe(275);
-    expect(returned['smokerTargets']).toEqual(h.stored()['smokerTargets']);
-    expect(returned['smokerReady']).toEqual({ state: 'pending' });
-    expect(returned['smokerRange']).toBe(25);
-    expect(returned).not.toHaveProperty('smokerReadyStored');
-  });
-
   it('is Ready once per Smoker Target, and pending again after a change', async () => {
     const h = new Harness();
     await h.pushTokens.register(USER_ID, phoneToken(1));
@@ -660,7 +494,11 @@ describe('PUT /cooks/{cookId}/targets: Smoker Target history and Smoker Ready (#
     await h.readings({ n: 1, smokerTemp: 230 }, { n: 2, smokerTemp: 231 });
     expect(h.stored()['smokerReady']).toEqual({ state: 'ready', readyAt: at(2), temperature: 231 });
     // Out of the range and back: still ready, no second Notification.
-    await h.readings({ n: 3, smokerTemp: 150 }, { n: 4, smokerTemp: 230 }, { n: 5, smokerTemp: 231 });
+    await h.readings(
+      { n: 3, smokerTemp: 150 },
+      { n: 4, smokerTemp: 230 },
+      { n: 5, smokerTemp: 231 }
+    );
     expect(h.apple.titles()).toEqual(['Weekend Brisket: Smoker ready at 231 °F']);
 
     // The Owner raises the Smoker Target: pending again while it warms up.
@@ -676,18 +514,6 @@ describe('PUT /cooks/{cookId}/targets: Smoker Target history and Smoker Ready (#
       'Weekend Brisket: Smoker ready at 262 °F',
     ]);
     expect(h.stored()['smokerReadyAlerted']).toBe(at(9));
-  });
-
-  it('does not run the rule while the Smoker Target is cleared, and keeps the history', async () => {
-    const h = new Harness();
-    h.seed({ targetTemps: { grill: 225 } });
-
-    await h.put({});
-    await h.readings({ n: 1, smokerTemp: 225 }, { n: 2, smokerTemp: 225 });
-
-    expect(h.stored()['smokerReady']).toEqual({ state: 'pending' });
-    expect(h.stored()['smokerTargets']).toEqual([{ temperature: 225, setAt: at(0) }]);
-    expect(bodyOf(await h.put({}))['smokerTarget']).toBeUndefined();
   });
 
   it('adds the last value again when it is set after a clear, and makes Smoker Ready pending', async () => {
@@ -712,21 +538,7 @@ describe('PUT /cooks/{cookId}/targets: Smoker Target history and Smoker Ready (#
     ]);
   });
 
-  it('never counts a late Reading from while the Smoker Target was cleared', async () => {
-    const h = new Harness();
-    h.seed({ targetTemps: { grill: 225 } });
-
-    await h.put({});
-    await h.readings({ n: 3, smokerTemp: 100 });
-    h.now = new Date(at(4));
-    await h.put({ grill: 225 });
-    // Readings 1 and 2, from before the newest one seen, arrive late.
-    await h.readings({ n: 1, smokerTemp: 225 }, { n: 2, smokerTemp: 225 });
-
-    expect(h.stored()['smokerReady']).toEqual({ state: 'pending' });
-  });
-
-  it('carries #237\'s smoker reach of a cook stored before #368, so it is not notified twice', async () => {
+  it("carries #237's smoker reach of a cook stored before #368, so it is not notified twice", async () => {
     const h = new Harness();
     await h.pushTokens.register(USER_ID, phoneToken(1));
     h.seed({
@@ -746,15 +558,5 @@ describe('PUT /cooks/{cookId}/targets: Smoker Target history and Smoker Ready (#
     await h.put({ grill: 250 });
     await h.readings({ n: 5, smokerTemp: 251 }, { n: 6, smokerTemp: 252 });
     expect(h.apple.titles()).toEqual(['Weekend Brisket: Smoker ready at 252 °F']);
-  });
-
-  it('drops #237\'s targetsAlerted with a change of the targets', async () => {
-    const h = new Harness();
-    h.seed({ targetTemps: { grill: 225 }, targetsAlerted: { grill: at(2) } });
-
-    await h.put({ grill: 250 });
-
-    expect(h.stored()['targetsAlerted']).toBeUndefined();
-    expect(h.stored()['smokerReadyAlerted']).toBe(at(2));
   });
 });

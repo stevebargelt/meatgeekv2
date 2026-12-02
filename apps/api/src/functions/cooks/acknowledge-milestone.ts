@@ -6,28 +6,22 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import {
-  getCooksRepository,
-  type CooksRepository,
-  type StoredCookDocument,
-} from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import { milestoneFields, milestoneStateOf } from './cook-milestones';
-import { smokerReachDropped, smokerTargetChange } from './cook-smoker';
+import { changeOn, hasMilestone } from './active-cook/active-cook';
 import { deviceNotOwnedBody } from './device-ownership';
-import { acknowledgeMilestone } from './milestone-rule';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
 /**
  * #294, #362 — POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge: the
  * Owner acknowledges a reached Milestone of their RUNNING cook.
  *
- * The Milestone becomes `acknowledged` at the server's clock
- * (./milestone-rule.ts `acknowledgeMilestone`). One that carries a Smoker
- * Target applies it at the same time: it joins the Smoker Target history and
- * becomes the cook's Smoker Target (#368, ./cook-smoker.ts), and Smoker Ready
+ * The Milestone becomes `acknowledged` at the server's clock (the Active Cook
+ * module's Milestone acknowledged, ./active-cook/active-cook.ts). One that
+ * carries a Smoker Target applies it at the same time: it joins the Smoker
+ * Target history and becomes the cook's Smoker Target (#368), and Smoker Ready
  * is pending again when it changed. A Milestone that is pending or already
  * acknowledged changes nothing and answers 200, so a retried notification
  * action is safe; one the cook does not have is 404.
@@ -51,30 +45,6 @@ const defaultDeps: AcknowledgeMilestoneDeps = {
   getDeviceOwnership,
   now: () => new Date(),
 };
-
-function hasMilestone(cook: StoredCookDocument, milestoneId: string): boolean {
-  return milestoneStateOf(cook).cuts.some(cut => cut.milestones.some(m => m.id === milestoneId));
-}
-
-/** The fields to write, or `undefined` when the Milestone is not reached. */
-function acknowledgement(
-  cook: StoredCookDocument,
-  milestoneId: string,
-  at: string
-): Partial<StoredCookDocument> | undefined {
-  const acknowledged = acknowledgeMilestone(milestoneStateOf(cook), milestoneId, at);
-  if (acknowledged === undefined) return undefined;
-  const smoker =
-    acknowledged.smokerTarget === undefined
-      ? undefined
-      : smokerTargetChange(cook, acknowledged.smokerTarget, at);
-  return {
-    ...smoker,
-    ...milestoneFields(acknowledged.state),
-    // #237's smoker reach is gone (#368); the probes' moved to the Milestones.
-    ...smokerReachDropped(cook),
-  };
-}
 
 export async function acknowledgeMilestoneHandler(
   request: HttpRequest,
@@ -127,10 +97,12 @@ export async function acknowledgeMilestoneHandler(
     }
 
     const at = deps.now().toISOString();
+    // Stryker disable next-line BooleanLiteral: updateActiveCook runs the change below on every outcome but notActive, which returns before `known` is read, so this first value is never read
     let known = true;
+    const change = changeOn({ kind: 'milestoneAcknowledged', milestoneId, at });
     const result = await repository.updateActiveCook(userId, cookId, cook => {
       known = hasMilestone(cook, milestoneId);
-      return known ? acknowledgement(cook, milestoneId, at) : undefined;
+      return change(cook);
     });
     spent += result.requestCharge;
     context.log(`acknowledgeMilestone outcome=${result.outcome} requestCharge=${spent}`);

@@ -3,12 +3,16 @@ import type { Cut, TemperatureReading } from '@meatgeekv2/api-interfaces';
 import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import { ALARM_REPEAT_MS } from '../alarm-rule';
 import { ACTIVITY_RESTART_AFTER_MS } from '../cook-activity-restart';
+import { cutsForTargets } from '../cook-milestones';
 import {
   activityRestartDue,
   alarmsDueToRepeat,
   alertsDue,
   changeOn,
+  hasAlarm,
+  hasMilestone,
   readingsOfCook,
+  type ActiveCookEvent,
 } from './active-cook';
 
 /**
@@ -44,6 +48,7 @@ function stored(fields: Partial<StoredCookDocument> = {}): StoredCookDocument {
     userId: 'owner-a',
     deviceId: DEVICE,
     name: 'Brisket',
+    meatType: 'brisket',
     status: 'active',
     startTime: at(0),
     targetTemps: {},
@@ -473,6 +478,504 @@ describe('Active Cook: Readings arrived', () => {
       expect([field, after.cook[field]]).toEqual([field, value]);
     }
     if (writes !== undefined) expect(after.writes).toBe(writes);
+  });
+});
+
+/** A step of {@link afterEvents}: an event, or the fields to check at that point. */
+type Step = ActiveCookEvent | { readonly check: Record<string, unknown> };
+
+/** One batch of Readings from the Cook's Device. */
+function readings(...batch: Batch): ActiveCookEvent {
+  return { kind: 'readingsArrived', deviceId: DEVICE, readings: readingsOf(batch) };
+}
+
+/** PUT /cooks/{cookId}/targets for per-probe targets: `grill` as the Smoker
+ *  Target, each `probeN` a Cut on Food Port N with one Milestone `probeN`. */
+function edited(targets: Record<string, number>, n: number): ActiveCookEvent {
+  const { grill, ...probes } = targets;
+  return {
+    kind: 'cutsEdited',
+    cuts: cutsForTargets(probes, 'brisket'),
+    smokerTarget: grill,
+    at: at(n),
+  };
+}
+
+function expectFields(cook: Record<string, unknown>, expected: Record<string, unknown>): void {
+  for (const [field, value] of Object.entries(expected)) {
+    expect([field, cook[field]]).toEqual([field, value]);
+  }
+}
+
+/** As {@link afterBatches}, for any events, checking each `check` on the way. */
+function afterEvents(
+  cook: StoredCookDocument,
+  steps: readonly Step[]
+): { cook: Record<string, unknown>; writes: number } {
+  let current = cook;
+  let writes = 0;
+  for (const step of steps) {
+    if ('check' in step) {
+      expectFields(current as unknown as Record<string, unknown>, step.check);
+      continue;
+    }
+    const fields = changeOn(step)(current);
+    if (fields === undefined) continue;
+    writes += 1;
+    current = JSON.parse(JSON.stringify({ ...current, ...fields })) as StoredCookDocument;
+  }
+  return { cook: current as unknown as Record<string, unknown>, writes };
+}
+
+const READY = { state: 'ready' as const, readyAt: at(2), temperature: 226 };
+const AT_225 = { targetTemps: { grill: 225 }, smokerTargets: [{ temperature: 225, setAt: at(0) }] };
+const OPEN = {
+  id: `smokerOutOfRange:${at(10)}`,
+  kind: 'smokerOutOfRange' as const,
+  raisedAt: at(10),
+  temperature: 300,
+};
+const WRAP: Cut = {
+  ...BUTT,
+  milestones: [
+    {
+      id: 'wrap',
+      temperature: 165,
+      action: 'Wrap',
+      smokerTarget: 250,
+      state: 'reached',
+      reachedAt: at(5),
+    },
+    { id: 'pull', temperature: 203, action: 'Pull', state: 'pending' },
+  ],
+};
+const WRAP_NO_TARGET: Cut = {
+  ...WRAP,
+  milestones: WRAP.milestones.map(({ smokerTarget: _dropped, ...m }) => m),
+};
+const ackMilestone = (milestoneId: string, n: number): ActiveCookEvent => ({
+  kind: 'milestoneAcknowledged',
+  milestoneId,
+  at: at(n),
+});
+const ackAlarm = (alarmId: string, n: number): ActiveCookEvent => ({
+  kind: 'alarmAcknowledged',
+  alarmId,
+  at: at(n),
+});
+const smokerTarget = (temperature: number, n: number): ActiveCookEvent => ({
+  kind: 'smokerTargetSet',
+  smokerTarget: temperature,
+  at: at(n),
+});
+const smokerRange = (range: number): ActiveCookEvent => ({
+  kind: 'smokerRangeSet',
+  smokerRange: range,
+});
+
+describe("Active Cook: the Owner's commands (#668)", () => {
+  it.each<{
+    name: string;
+    cook: Partial<StoredCookDocument>;
+    steps: Step[];
+    expected: Record<string, unknown>;
+    writes?: number;
+  }>([
+    {
+      name: 'Alarm acknowledged: the open Alarm gets its time, so it is not due again',
+      cook: { alarms: [OPEN], alarmsStored: { notifiedAt: { [OPEN.id]: at(10) } } },
+      steps: [ackAlarm(OPEN.id, 12)],
+      expected: {
+        alarms: [{ ...OPEN, acknowledgedAt: at(12) }],
+        alarmsStored: { notifiedAt: { [OPEN.id]: at(10) } },
+      },
+      writes: 1,
+    },
+    {
+      name: 'Alarm acknowledged: no write for an Alarm already acknowledged',
+      cook: { alarms: [{ ...OPEN, acknowledgedAt: at(11) }] },
+      steps: [ackAlarm(OPEN.id, 12)],
+      expected: { alarms: [{ ...OPEN, acknowledgedAt: at(11) }] },
+      writes: 0,
+    },
+    {
+      name: 'Alarm acknowledged: no write for an Alarm already cleared',
+      cook: { alarms: [{ ...OPEN, clearedAt: at(11) }] },
+      steps: [ackAlarm(OPEN.id, 12)],
+      expected: { alarms: [{ ...OPEN, clearedAt: at(11) }] },
+      writes: 0,
+    },
+    {
+      name: 'Alarm acknowledged: no write for an Alarm the Cook does not have',
+      cook: { alarms: [OPEN] },
+      steps: [ackAlarm('smokerOutOfRange:nope', 12)],
+      expected: { alarms: [OPEN] },
+      writes: 0,
+    },
+    {
+      name: 'Milestone acknowledged: applies its Smoker Target to the history, Smoker Ready pending, the open Alarm cleared',
+      cook: { ...AT_225, smokerRange: 15, smokerReady: READY, cuts: [WRAP], alarms: [OPEN] },
+      steps: [ackMilestone('wrap', 20)],
+      expected: {
+        targetTemps: { grill: 250 },
+        smokerTargets: [
+          { temperature: 225, setAt: at(0) },
+          { temperature: 250, setAt: at(20) },
+        ],
+        smokerReady: { state: 'pending' },
+        smokerRange: 15,
+        cuts: [
+          {
+            ...WRAP,
+            milestones: [
+              { ...WRAP.milestones[0], state: 'acknowledged', acknowledgedAt: at(20) },
+              WRAP.milestones[1],
+            ],
+          },
+        ],
+        alarms: [{ ...OPEN, clearedAt: at(20) }],
+      },
+      writes: 1,
+    },
+    {
+      name: 'Milestone acknowledged: starts the history of a Cook stored before #368 from its Smoker Target at start',
+      cook: { targetTemps: { grill: 225 }, cuts: [WRAP] },
+      steps: [ackMilestone('wrap', 20)],
+      expected: {
+        smokerTargets: [
+          { temperature: 225, setAt: at(0) },
+          { temperature: 250, setAt: at(20) },
+        ],
+        smokerRange: 25,
+      },
+    },
+    {
+      name: 'Milestone acknowledged: one with no Smoker Target leaves the Smoker Target, history, Smoker Ready and Alarm alone',
+      cook: { ...AT_225, smokerReady: READY, cuts: [WRAP_NO_TARGET], alarms: [OPEN] },
+      steps: [ackMilestone('wrap', 20)],
+      expected: {
+        targetTemps: { grill: 225 },
+        smokerTargets: AT_225.smokerTargets,
+        smokerReady: READY,
+        alarms: [OPEN],
+        cuts: [
+          expect.objectContaining({
+            milestones: [
+              expect.objectContaining({ id: 'wrap', state: 'acknowledged' }),
+              WRAP.milestones[1],
+            ],
+          }),
+        ],
+      },
+      writes: 1,
+    },
+    {
+      name: 'Milestone acknowledged: no write for a pending Milestone, nor for one acknowledged again',
+      cook: { ...AT_225, cuts: [WRAP] },
+      steps: [ackMilestone('pull', 20), ackMilestone('wrap', 21), ackMilestone('wrap', 22)],
+      expected: {
+        cuts: [
+          expect.objectContaining({
+            milestones: [expect.objectContaining({ acknowledgedAt: at(21) }), WRAP.milestones[1]],
+          }),
+        ],
+      },
+      writes: 1,
+    },
+    {
+      name: 'Milestone acknowledged: no write for a Milestone the Cook does not have',
+      cook: { ...AT_225, cuts: [WRAP] },
+      steps: [ackMilestone('nope', 20)],
+      expected: {},
+      writes: 0,
+    },
+    {
+      name: 'Smoker Target set: joins the history, Smoker Ready pending, the open Alarm cleared, the newest Reading seen kept',
+      cook: {
+        ...AT_225,
+        smokerRange: 25,
+        smokerReady: READY,
+        smokerReadyStored: { seen: at(2) },
+        alarms: [OPEN],
+      },
+      steps: [smokerTarget(275, 20)],
+      expected: {
+        targetTemps: { grill: 275 },
+        smokerTargets: [
+          { temperature: 225, setAt: at(0) },
+          { temperature: 275, setAt: at(20) },
+        ],
+        smokerRange: 25,
+        smokerReady: { state: 'pending' },
+        smokerReadyStored: { seen: at(2) },
+        alarms: [{ ...OPEN, clearedAt: at(20) }],
+      },
+      writes: 1,
+    },
+    {
+      name: 'Smoker Target set: no write for the Smoker Target already current, which keeps its Alarm open',
+      cook: { ...AT_225, smokerReady: READY, alarms: [OPEN] },
+      steps: [smokerTarget(225, 20)],
+      expected: { smokerReady: READY, alarms: [OPEN] },
+      writes: 0,
+    },
+    {
+      name: 'Smoker Target set: a cleared Smoker Target set again, even the last value, joins the history',
+      cook: { ...AT_225, targetTemps: undefined, smokerReady: READY },
+      steps: [smokerTarget(225, 20)],
+      expected: {
+        targetTemps: { grill: 225 },
+        smokerTargets: [
+          { temperature: 225, setAt: at(0) },
+          { temperature: 225, setAt: at(20) },
+        ],
+        smokerReady: { state: 'pending' },
+      },
+    },
+    {
+      name: "Smoker Target set: keeps a pre-Cuts Cook's probe targets",
+      cook: { targetTemps: { grill: 225, probe1: 203 } },
+      steps: [smokerTarget(250, 20)],
+      expected: { targetTemps: { grill: 250, probe1: 203 } },
+    },
+    {
+      name: 'Smoker Range set: the range from now on; Smoker Ready, the history and the open Alarm are kept',
+      cook: { ...AT_225, smokerRange: 25, smokerReady: READY, alarms: [OPEN] },
+      steps: [smokerRange(10)],
+      expected: {
+        smokerRange: 10,
+        smokerReady: READY,
+        smokerTargets: AT_225.smokerTargets,
+        targetTemps: { grill: 225 },
+        alarms: [OPEN],
+      },
+      writes: 1,
+    },
+    {
+      name: 'Smoker Range set: no write for the range already set',
+      cook: { ...AT_225, smokerRange: 25 },
+      steps: [smokerRange(25)],
+      expected: { smokerRange: 25 },
+      writes: 0,
+    },
+    {
+      name: 'Smoker Range set: a Cook stored before #368 gets its history and range with the change',
+      cook: { targetTemps: { grill: 225 } },
+      steps: [smokerRange(30)],
+      expected: {
+        smokerTargets: [{ temperature: 225, setAt: at(0) }],
+        smokerRange: 30,
+        smokerReady: { state: 'pending' },
+      },
+    },
+    {
+      name: 'Cuts edited: re-arms a Milestone whose temperature changes, and drops what #237 had pending',
+      cook: {
+        targetTemps: { grill: 225, probe1: 203 },
+        targetsReached: { probe1: { reachedAt: at(2) } },
+        targetsPending: { grill: at(3) },
+      } as Partial<StoredCookDocument>,
+      steps: [edited({ grill: 250, probe1: 165 }, 20)],
+      expected: {
+        targetsReached: undefined,
+        targetsPending: undefined,
+        targetTemps: { grill: 250 },
+      },
+    },
+    {
+      name: 'Cuts edited: no write for a save of the values the Cook has',
+      cook: {
+        targetTemps: { grill: 225, probe1: 203 },
+        targetsReached: { probe1: { reachedAt: at(2) } },
+        targetsPending: { grill: at(3) },
+      } as Partial<StoredCookDocument>,
+      steps: [edited({ grill: 225, probe1: 203 }, 20)],
+      expected: { targetsReached: { probe1: { reachedAt: at(2) } } },
+      writes: 0,
+    },
+    {
+      name: "Cuts edited: drops #237's smoker reach with the first change (Smoker Ready replaced it)",
+      cook: {
+        targetTemps: { grill: 225, probe1: 203 },
+        targetsReached: { grill: { reachedAt: at(2) }, probe1: { reachedAt: at(2) } },
+      },
+      steps: [edited({ grill: 225, probe1: 165 }, 20)],
+      expected: { targetsReached: undefined },
+    },
+    {
+      name: "Cuts edited: drops #237's targetsAlerted, carrying its smoker alert",
+      cook: {
+        targetTemps: { grill: 225 },
+        targetsAlerted: { grill: at(2) },
+      } as Partial<StoredCookDocument>,
+      steps: [edited({ grill: 250 }, 20)],
+      expected: { targetsAlerted: undefined, smokerReadyAlerted: at(2) },
+    },
+    {
+      name: 'Cuts edited: clears the reached state of a removed Milestone',
+      cook: {
+        targetTemps: { grill: 225, probe1: 203 },
+        targetsReached: { probe1: { reachedAt: at(2) } },
+      },
+      steps: [edited({ grill: 225 }, 20)],
+      expected: { targetsReached: undefined, cuts: [] },
+    },
+    {
+      name: 'Cuts edited: each new Smoker Target joins the history with when it was set; the current one again adds nothing',
+      cook: { targetTemps: { grill: 225, probe1: 203 } },
+      steps: [
+        edited({ grill: 250, probe1: 203 }, 10),
+        edited({ grill: 275, probe1: 203 }, 20),
+        edited({ grill: 275, probe1: 203 }, 30),
+      ],
+      expected: {
+        smokerTargets: [
+          { temperature: 225, setAt: at(0) },
+          { temperature: 250, setAt: at(10) },
+          { temperature: 275, setAt: at(20) },
+        ],
+        targetTemps: { grill: 275 },
+        smokerReady: { state: 'pending' },
+      },
+      writes: 2,
+    },
+    {
+      name: 'Cuts edited: clearing the Smoker Target keeps the history and Smoker Ready, clears the open Alarm, and stops the rule',
+      cook: { ...AT_225, smokerReady: READY, alarms: [OPEN] },
+      steps: [
+        edited({}, 20),
+        { check: { smokerReady: READY, alarms: [{ ...OPEN, clearedAt: at(20) }] } },
+        readings({ n: 21, smokerTemp: 225 }, { n: 22, smokerTemp: 225 }),
+      ],
+      expected: {
+        targetTemps: undefined,
+        smokerTargets: AT_225.smokerTargets,
+        smokerReady: READY,
+        smokerReadyStored: { seen: at(22) },
+      },
+      writes: 2,
+    },
+    {
+      name: 'Cuts edited: never counts a late Reading from while the Smoker Target was cleared',
+      cook: { targetTemps: { grill: 225 } },
+      steps: [
+        edited({}, 0),
+        readings({ n: 3, smokerTemp: 100 }),
+        edited({ grill: 225 }, 4),
+        readings({ n: 1, smokerTemp: 225 }, { n: 2, smokerTemp: 225 }),
+      ],
+      expected: { smokerReady: { state: 'pending' } },
+    },
+    {
+      name: 'Cuts edited, then Readings: a changed Milestone is reached again at the second Reading after the change',
+      cook: { targetTemps: { probe1: 165 } },
+      steps: [
+        readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 }),
+        { check: { targetsReached: { probe1: { reachedAt: at(2) } } } },
+        edited({ probe1: 203 }, 2),
+        readings({ n: 3, food1Temp: 190 }),
+        { check: { targetsReached: undefined } },
+        readings({ n: 4, food1Temp: 203 }, { n: 5, food1Temp: 204 }),
+      ],
+      expected: { targetsReached: { probe1: { reachedAt: at(5) } } },
+    },
+    {
+      name: 'Cuts edited, then Readings: a new temperature already met is reached on the next two Readings, not on one',
+      cook: { targetTemps: { probe1: 203 } },
+      steps: [
+        readings({ n: 1, food1Temp: 181 }),
+        edited({ probe1: 175 }, 1),
+        readings({ n: 2, food1Temp: 181 }),
+        { check: { targetsReached: undefined } },
+        readings({ n: 3, food1Temp: 181 }),
+      ],
+      expected: { targetsReached: { probe1: { reachedAt: at(3) } } },
+    },
+    {
+      name: 'Cuts edited, then Readings: a Reading pending under the old temperature does not count towards the new one',
+      cook: { targetTemps: { probe1: 180 } },
+      steps: [
+        readings({ n: 1, food1Temp: 185 }),
+        { check: { milestonesPending: { probe1: at(1) } } },
+        edited({ probe1: 182 }, 1),
+        readings({ n: 2, food1Temp: 185 }),
+        { check: { targetsReached: undefined } },
+        readings({ n: 3, food1Temp: 185 }),
+      ],
+      expected: { targetsReached: { probe1: { reachedAt: at(3) } } },
+    },
+    {
+      name: 'Cuts edited, then Readings: a redelivered Reading counted under the old temperature does not count again',
+      cook: { targetTemps: { probe1: 165 } },
+      steps: [
+        readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 }),
+        edited({ probe1: 168 }, 2),
+        { check: { milestonesSeen: { probe1: at(2) } } },
+        readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 }),
+        { check: { targetsReached: undefined, milestonesPending: undefined } },
+        readings({ n: 3, food1Temp: 172 }),
+        { check: { targetsReached: undefined } },
+        readings({ n: 4, food1Temp: 172 }),
+      ],
+      expected: { targetsReached: { probe1: { reachedAt: at(4) } }, milestonesSeen: undefined },
+    },
+    {
+      name: 'Cuts edited, then Readings: the watermark is kept while a new Reading is pending, even when the next falls short',
+      cook: { targetTemps: { probe1: 165 } },
+      steps: [
+        readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 }),
+        edited({ probe1: 168 }, 2),
+        readings({ n: 3, food1Temp: 170 }),
+        readings({ n: 4, food1Temp: 160 }),
+        { check: { milestonesPending: undefined } },
+        readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 }),
+      ],
+      expected: {
+        targetsReached: undefined,
+        milestonesPending: undefined,
+        milestonesSeen: { probe1: at(2) },
+      },
+    },
+    {
+      name: 'Cuts edited, then Readings: the watermark is kept across a second edit before any new Reading',
+      cook: { targetTemps: { probe1: 165 }, targetsReached: { probe1: { reachedAt: at(2) } } },
+      steps: [
+        edited({ probe1: 168 }, 3),
+        edited({ probe1: 166 }, 4),
+        readings({ n: 1, food1Temp: 170 }, { n: 2, food1Temp: 171 }),
+      ],
+      expected: { milestonesSeen: { probe1: at(2) }, targetsReached: undefined },
+    },
+  ])('$name', ({ cook, steps, expected, writes }) => {
+    const after = afterEvents(stored(cook), steps);
+    expectFields(after.cook, expected);
+    if (writes !== undefined) expect(after.writes).toBe(writes);
+  });
+
+  it.each<{ name: string; cook: Partial<StoredCookDocument>; alarm: boolean; milestone: boolean }>([
+    { name: 'a Cook with neither', cook: {}, alarm: false, milestone: false },
+    {
+      name: 'a Cook with both, acknowledged or not',
+      cook: { alarms: [{ ...OPEN, acknowledgedAt: at(11) }], cuts: [WRAP] },
+      alarm: true,
+      milestone: true,
+    },
+    {
+      name: 'a pending Milestone in the second Cut',
+      cook: {
+        cuts: [
+          { ...BUTT, id: 'cut-1' },
+          { ...WRAP, id: 'cut-2' },
+        ],
+      },
+      alarm: false,
+      milestone: true,
+    },
+  ])('holds the Alarm and the Milestone the commands name: $name', ({ cook, alarm, milestone }) => {
+    expect([hasAlarm(stored(cook), OPEN.id), hasMilestone(stored(cook), 'pull')]).toEqual([
+      alarm,
+      milestone,
+    ]);
   });
 });
 
