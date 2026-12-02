@@ -25,9 +25,11 @@ const PIT: Device = {
 
 /**
  * A fake API for the Cooks page: `devices` from GET /devices, `activeCooks`
- * from GET /cooks?status=active, an empty cooks list, and POST /cooks
- * answered by `startCook`. GET /cooks/{id} echoes the cook the last start
- * created, so the detail page renders after navigating.
+ * from GET /cooks?status=active (the route's status filter), an empty cooks
+ * list otherwise, and POST /cooks answered by `startCook`. As the API's
+ * POST /cooks does, a start on a device `activeCooks` lists answers 409
+ * COOK_ALREADY_ACTIVE with that cook's id. GET /cooks/{id} echoes the cook the
+ * last start created, so the detail page renders after navigating.
  */
 function fakeApi({
   devices = () => jsonResponse(200, { devices: [BRISKET_BOX, OFFSET] }),
@@ -39,17 +41,31 @@ function fakeApi({
   startCook?: () => Response;
 } = {}) {
   let started: Cook | undefined;
-  return installFetch(req => {
+  return installFetch(async req => {
     const path = apiPath(req);
     const query = new URL(req.url).searchParams;
     if (req.method === 'GET' && path === '/devices') return devices();
-    if (req.method === 'GET' && path.startsWith('/cooks?') && query.get('limit') === '100') {
+    if (req.method === 'GET' && path.startsWith('/cooks?') && query.get('status') === 'active') {
       return activeCooks();
     }
     if (req.method === 'GET' && path.startsWith('/cooks?')) {
       return jsonResponse(200, { cooks: [], limit: 20, hasMore: false });
     }
     if (req.method === 'POST' && path === '/cooks') {
+      const active = await activeCooks();
+      const busy = active.ok
+        ? ((await active.json()) as { cooks: Cook[] }).cooks.find(
+            cook => cook.deviceId === (req.body as Cook).deviceId
+          )
+        : undefined;
+      if (busy) {
+        return jsonResponse(409, {
+          error: 'COOK_ALREADY_ACTIVE',
+          message: 'This device already has an active cook. Stop it before starting another.',
+          requestId: 'req-busy',
+          activeCookId: busy.id,
+        });
+      }
       const answer = startCook();
       if (answer.status !== 201) return answer;
       started = makeCook({ ...(req.body as Cook), status: 'active' });
@@ -139,10 +155,16 @@ describe('start a cook from the Cooks page', () => {
     renderPages('/cooks');
 
     const form = await openForm();
+    const picker = within(form).getByLabelText('Device');
+    const pickerField = picker.closest('label') as HTMLElement;
+    expect(picker.getAttribute('aria-invalid')).toBeNull();
+    expect(pickerField.querySelector('.field-error')).toBeNull();
+
     await userEvent.type(within(form).getByLabelText(/^Name/), 'Ribs');
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
-    expect(within(form).getByText('Choose a Device.')).toBeTruthy();
+    expect(pickerField.querySelector('.field-error')?.textContent).toBe('Choose a Device.');
+    expect(picker.getAttribute('aria-invalid')).toBe('true');
     expect(posts(requests)).toHaveLength(0);
   });
 
@@ -188,6 +210,38 @@ describe('start a cook from the Cooks page', () => {
 
     const form = await openForm();
     expect(optionTexts(form)).toEqual(['Choose a device', 'Brisket Box', 'Offset']);
+  });
+
+  it('offers every device when the active-cook lookup cannot reach the API', async () => {
+    fakeApi({ activeCooks: () => Promise.reject(new TypeError('Failed to fetch')) });
+    renderPages('/cooks');
+
+    const form = await openForm();
+    expect(optionTexts(form)).toEqual(['Choose a device', 'Brisket Box', 'Offset']);
+  });
+
+  it('offers every device when the API reports more active cooks than one page holds (Read every page)', async () => {
+    const busy = makeCook({ id: 'cook-on-brisket-box', deviceId: BRISKET_BOX.id });
+    const { requests } = fakeApi({
+      activeCooks: () => jsonResponse(200, { cooks: [busy], limit: 100, hasMore: true }),
+    });
+    renderPages('/cooks');
+
+    // A later page could list Offset as busy too, so the lookup counts as unread:
+    // every device is offered and the API's 409 refuses the busy one.
+    const form = await openForm();
+    expect(optionTexts(form)).toEqual(['Choose a device', 'Brisket Box', 'Offset']);
+
+    await userEvent.selectOptions(within(form).getByLabelText('Device'), BRISKET_BOX.id);
+    await userEvent.type(within(form).getByLabelText(/^Name/), 'Ribs');
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    const alert = await within(form).findByRole('alert');
+    expect(alert.textContent).toContain('This device already has an active cook.');
+    expect(
+      within(alert).getByRole('link', { name: 'Open the active cook' }).getAttribute('href')
+    ).toBe(`/cooks/${busy.id}`);
+    expect(posts(requests)).toHaveLength(1);
   });
 });
 

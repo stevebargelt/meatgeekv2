@@ -36,10 +36,11 @@ const UNKNOWN_DEVICE = makeCook({
 
 /**
  * The "Start a cook" button's own GET /cooks?status=active&limit=100 (#573),
- * which every list test leaves out of what it checks: the list asks for 20.
+ * which every list test leaves out of what it checks. The list can ask for
+ * status=active too, but always with limit=20.
  */
 function isActiveLookup(query: URLSearchParams) {
-  return query.get('limit') === '100';
+  return query.get('status') === 'active' && query.get('limit') === '100';
 }
 
 /** trackGets's filter for the list's GET /cooks, without the button's lookup. */
@@ -278,7 +279,9 @@ describe('cooks list: failures and more pages', () => {
     const more = screen.getByRole('button', { name: 'Load more' });
     expect(more).toHaveProperty('disabled', false);
     await userEvent.click(more);
-    await waitFor(() => expect(listedNames()).toEqual(['Saturday brisket', 'Pork butt', 'Old cook']));
+    await waitFor(() =>
+      expect(listedNames()).toEqual(['Saturday brisket', 'Pork butt', 'Old cook'])
+    );
   });
 });
 

@@ -153,8 +153,9 @@ devices with no active cook (from the page's `GET /devices` and its own
 and can still be chosen, since the device picks the cook up when it
 reconnects. With exactly one free device it is preselected; otherwise
 submitting with none chosen says "Choose a Device." The answers are the ones
-above, and a start goes to `/cooks/<id>`. If the active-cook lookup fails,
-every device is offered and the API's 409 catches a busy one.
+above, and a start goes to `/cooks/<id>`. If the active-cook lookup fails, or
+its answer says there are more pages (`hasMore`), every device is offered and
+the API's 409 catches a busy one.
 
 | When                         | **Start a cook**                                                                     |
 | ---------------------------- | ------------------------------------------------------------------------------------ |
