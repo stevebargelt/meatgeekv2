@@ -32,8 +32,9 @@ watch it.
 - **Sampling:** parent-based. The Function App's app settings `OTEL_TRACES_SAMPLER=parentbased_trace_id_ratio` and
   `OTEL_TRACES_SAMPLER_ARG` set it; Terraform derives the ratio from `trace_sampling_percentage`: 1 (every trace) in
   dev, 0.5 in prod (`apps/infrastructure/modules/functions/main.tf`). A trace continued from an incoming
-  `traceparent` follows that header's sampled flag (a `-00` traceparent is not recorded); only a trace the API starts
-  is sampled at the ratio. `initializeTelemetry` always makes the sampler parent-based and uses 0.5 when the ratio is
+  `traceparent` follows that header's sampled flag (the API worker records none of its spans for a `-00` traceparent;
+  whether the Functions host still logs its own request row is not yet checked); only a trace the API starts is
+  sampled at the ratio. `initializeTelemetry` always makes the sampler parent-based and uses 0.5 when the ratio is
   missing or invalid. The Application Insights resource's `sampling_percentage` is the same percentage (100 in dev,
   50 in prod; `apps/infrastructure/main.tf`). `apps/api/host.json` turns on the Functions host's own adaptive sampling
   with `excludedTypes: Request`, so the host keeps every request row it writes. Metrics are never sampled.
