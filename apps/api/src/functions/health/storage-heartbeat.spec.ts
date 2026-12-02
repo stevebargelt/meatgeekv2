@@ -22,6 +22,7 @@ import {
   storageHeartbeatHandler,
 } from './storage-heartbeat';
 import { DEVICE_SILENCE_SCHEDULE, deviceSilenceHandler } from '../devices/device-silence';
+import { triggerMetricsOf } from '../../shared/telemetry/metrics';
 
 interface TimerRegistration {
   schedule: string;
@@ -183,15 +184,19 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
         'restartCookActivities',
         'storageHeartbeat',
       ]);
-      expect(timerRegistrations['storageHeartbeat']).toEqual({
-        schedule: STORAGE_HEARTBEAT_SCHEDULE,
+      const registration = timerRegistrations['storageHeartbeat'];
+      expect(registration.schedule).toBe(STORAGE_HEARTBEAT_SCHEDULE);
+      expect(triggerMetricsOf(registration.handler)).toEqual({
+        trigger: 'storageHeartbeat',
         handler: storageHeartbeatHandler,
       });
     });
 
     it('registers the #231 device-silence timer on its schedule', () => {
-      expect(timerRegistrations['deviceSilence']).toEqual({
-        schedule: DEVICE_SILENCE_SCHEDULE,
+      const registration = timerRegistrations['deviceSilence'];
+      expect(registration.schedule).toBe(DEVICE_SILENCE_SCHEDULE);
+      expect(triggerMetricsOf(registration.handler)).toEqual({
+        trigger: 'deviceSilence',
         handler: deviceSilenceHandler,
       });
     });

@@ -372,9 +372,43 @@ sampler only, and the exporter stamps every metric envelope `sampleRate: 100`.
 |---|---|---|---|---|
 | `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per reading pushed to an owner (HAR-150) | push time − the reading's timestamp (device clock) | none, or `negative: true` when the reading is ahead of the push time (recorded as 0) |
 | `meatgeek.reading.hub_lag_ms` | ms | `broadcastTemperature`, per reading pushed to an owner that carries `iothub-enqueuedtime` (HAR-150) | `iothub-enqueuedtime` − the reading's timestamp | none, or `negative: true` when the reading is ahead of the hub time (recorded as 0) |
+| `meatgeek.alert.accept_lag_ms` | ms | each target alert APNs accepts (#244) | APNs acceptance − the reach (device clock) | none, or `late: true` for a late reach |
+| `meatgeek.trigger.invocations` | `{invocation}` | every non-HTTP trigger, per invocation (#578) | 1 | `trigger` (the Function name), `outcome`: `success` or `error` (the handler threw; a handler that catches its own failures, like `broadcastTemperature`, always reports `success`) |
+| `meatgeek.trigger.duration_ms` | ms | the same, except an invocation whose start the clock could not read | the invocation's duration | the same |
+| `meatgeek.apns.pushes` | `{push}` | each APNs push: a target alert, a Live Activity start or a broadcast to a Live Activity channel (#578); not the `apnsHealth` probe | 1 | `delivery` (`device` or `broadcast`), `push_type`, `outcome` (`accepted`, `rejected`, `error` when Apple never answered or no provider token), and on `rejected` Apple's `status` and `reason` |
+| `meatgeek.apns.push_duration_ms` | ms | the same | from starting the push (provider token included) to Apple's answer | the same |
 
-Like the broadcaster's log line (MG-73 / HAR-60), these carry no device, user or
-cook attribute. The query to read them is in
+The names, units and attribute keys are listed once in code, in
+`apps/api/src/shared/telemetry/metrics.ts` (`API_METRICS`); its spec reads them
+back through an in-memory OpenTelemetry reader. HTTP routes are not in this
+list: the host's request telemetry (`requests`, never excluded from sampling)
+counts and times them.
+
+The non-HTTP triggers are `broadcastTemperature`, `recordTargetsReached`,
+`rollupTemperatures`, `deviceSilence`, `storageHeartbeat`,
+`restartCookActivities` and `alarmNotifications`. Rate, errors and duration per
+trigger and per APNs outcome, in App Insights → Logs:
+
+```kusto
+customMetrics
+| where timestamp > ago(1h)
+| where name startswith "meatgeek.trigger." or name startswith "meatgeek.apns."
+| extend trigger = tostring(customDimensions["trigger"]),
+         delivery = tostring(customDimensions["delivery"]),
+         outcome = tostring(customDimensions["outcome"]),
+         status = tostring(customDimensions["status"]),
+         reason = tostring(customDimensions["reason"])
+| summarize total = sum(valueSum), samples = sum(valueCount)
+    by name, trigger, delivery, outcome, status, reason
+| extend avg_ms = iff(name endswith "_ms", total / samples, real(null))
+| order by name asc, trigger asc, outcome asc
+```
+
+For a counter, `total` is the number of invocations or pushes; for a
+`*_ms` histogram, `avg_ms` is the mean duration.
+
+Like the broadcaster's log line (MG-73 / HAR-60), these carry no device, user,
+cook, device-token or channel attribute. The query for the three lag histograms is in
 [the device runbook](../devices/runbook.md#measuring-latency). The pusher's
 side of the cook round trip is a log field, not a metric: `applyLagMs` on the
 "applied and reported desired properties" line, measured from the desired
