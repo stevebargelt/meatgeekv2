@@ -281,7 +281,10 @@ offline (`web-e2e`) and the live browser proof runs against production.
 
 - **When.** `workflow_run` after a green CI/CD Pipeline run of a push to `main`. The head is the newest `main` commit
   whose CI/CD Pipeline push run passed (the workflow holds `actions: read` to look it up), not necessarily the commit
-  that triggered the run. The `concurrency` group keeps one pending run and cancels an older pending one, and a later
+  that triggered the run. That listing lags (a run green for over 20 minutes can be missing) and sorts by when a run
+  was created, not by commit order, so `tools/vercel/pick-head.sh` takes the newest commit on `main`, by git
+  ancestry, among the triggering commit and the listed ones (#663; tests: `tools/vercel/pick-head.test.sh`, run by
+  `ci.yml`'s `shellcheck` job). The `concurrency` group keeps one pending run and cancels an older pending one, and a later
   merge's CI can go red, so any run may be the last chance to deploy a web change. `workflow_dispatch` on `main`
   deploys `main`'s tip whatever changed.
 - **Whether.** `tools/vercel/should-deploy.sh <version.json URL> <head>` reads the commit production serves from
