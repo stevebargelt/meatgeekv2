@@ -101,6 +101,8 @@ func newEnv(t *testing.T) *env {
 	e.reply("resource_list_provisioningServices", dpsName+"\n", 0, "")
 	e.reply("resource_list_IotHubs", hubName+"\n", 0, "")
 	e.reply("resource_show_IotHubs", hubHost+"\n", 0, "")
+	// The device-telemetry app (#585: revoke removes the Device's certificate).
+	e.reply("ad_app_list", telemetryAppID+"\n", 0, "")
 	return e
 }
 
@@ -864,7 +866,8 @@ func TestHostNamesRevokeWithoutARM(t *testing.T) {
 	e := newEnv(t)
 	e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
 	e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
-	r := e.run(revoke, nil, append([]string{"--device-id", deviceID}, hostArgs...)...)
+	// As CI runs it: its identity has no Graph access (ADR 0017).
+	r := e.run(revoke, nil, append([]string{"--device-id", deviceID, "--skip-telemetry"}, hostArgs...)...)
 	assertResult(t, r, 0, "revoked "+deviceID+"\n")
 	assertCalls(t, r.calls, [][]string{
 		callExtension,
@@ -1003,18 +1006,61 @@ func TestEnrolNeverPrintsThePEM(t *testing.T) {
 
 // --- revoke-device.sh --------------------------------------------------------
 
+// #585: revoke also removes the Device's telemetry certificate from the
+// device-telemetry app (onboarding names it by the device id), after reading
+// everything and before or without any other change failing.
+const telemetryApp = "meatgeek-v2-dev-device-telemetry"
+
+var callTelemetryApp = append(split("ad app list --display-name "+telemetryApp+" --query"),
+	"[?displayName=='"+telemetryApp+"'].appId", "--output", "tsv")
+
+func callTelemetryCerts() []string {
+	return append(split("ad app credential list --id "+telemetryAppID+" --cert --query"),
+		"[?displayName=='"+deviceID+"'].keyId", "--output", "tsv")
+}
+
+func callTelemetryDelete(keyID string) []string {
+	return split("ad app credential delete --id " + telemetryAppID + " --key-id " + keyID + " --cert")
+}
+
+// telemetryReads are the two calls that find the Device's certificates.
+func telemetryReads() [][]string { return [][]string{callTelemetryApp, callTelemetryCerts()} }
+
 func TestRevokeEnabledDevice(t *testing.T) {
 	e := newEnv(t)
 	e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
 	e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
+	e.reply("ad_app_credential_list", "key-1\n", 0, "")
 	r := e.run(revoke, nil, "--device-id", deviceID)
 	assertResult(t, r, 0, "revoked "+deviceID+"\n")
 	assertCalls(t, r.calls, calls(discovery(), [][]string{
 		callEnrollmentShow("key"),
 		callIdentityShow("key"),
+	}, telemetryReads(), [][]string{
 		callDisableEnrollment("key"),
 		callIdentityStatus("key", "disabled", "revoked"),
+		callTelemetryDelete("key-1"),
 	}))
+	if !strings.Contains(r.stderr, "removed "+deviceID+"'s telemetry certificate (keyId key-1) from "+telemetryApp) {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+}
+
+// A Pi set up again from scratch before it was lost can leave two
+// certificates under its name; both go.
+func TestRevokeRemovesEveryTelemetryCertificateOfTheDevice(t *testing.T) {
+	e := newEnv(t)
+	e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
+	e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
+	e.reply("ad_app_credential_list", "key-1\nkey-2\n", 0, "")
+	r := e.run(revoke, nil, "--device-id", deviceID)
+	assertResult(t, r, 0, "revoked "+deviceID+"\n")
+	assertCalls(t, writes(r.calls), [][]string{
+		callDisableEnrollment("key"),
+		callIdentityStatus("key", "disabled", "revoked"),
+		callTelemetryDelete("key-1"),
+		callTelemetryDelete("key-2"),
+	})
 }
 
 func TestRevokeSecondRunIsAlreadyRevoked(t *testing.T) {
@@ -1025,7 +1071,125 @@ func TestRevokeSecondRunIsAlreadyRevoked(t *testing.T) {
 	assertResult(t, r, 0, "already revoked "+deviceID+"\n")
 	assertCalls(t, r.calls, calls(discovery(), [][]string{
 		callEnrollmentShow("key"), callIdentityShow("key"),
+	}, telemetryReads()))
+	if !strings.Contains(r.stderr, "no telemetry certificate for "+deviceID+" on "+telemetryApp) {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+}
+
+// A device revoked before #585 keeps its certificate; revoking it again
+// removes it, and says so.
+func TestRevokeRemovesTheCertificateOfADeviceAlreadyRevoked(t *testing.T) {
+	e := newEnv(t)
+	e.reply("iot_dps_enrollment_show", enrollmentOut("disabled", "ABC"), 0, "")
+	e.reply("iot_hub_device-identity_show", "disabled\n", 0, "")
+	e.reply("ad_app_credential_list", "key-1\n", 0, "")
+	r := e.run(revoke, nil, "--device-id", deviceID)
+	assertResult(t, r, 0, "revoked "+deviceID+"\n")
+	assertCalls(t, writes(r.calls), [][]string{callTelemetryDelete("key-1")})
+}
+
+// The certificate removal fails after the device is disabled: the run fails,
+// and a re-run removes it and reports the revoke.
+func TestRevokeTelemetryFailureThenRetry(t *testing.T) {
+	e := newEnv(t)
+	e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
+	e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
+	e.reply("ad_app_credential_list", "key-1\n", 0, "")
+	e.reply("ad_app_credential_delete", "", 1, "ERROR: Insufficient privileges to complete the operation.\n")
+	r := e.run(revoke, nil, "--device-id", deviceID)
+	assertResult(t, r, 1, "")
+	if !strings.Contains(r.stderr, "az ad app credential delete failed (exit 1)") {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+	e.reply("iot_dps_enrollment_show", enrollmentOut("disabled", "ABC"), 0, "")
+	e.reply("iot_hub_device-identity_show", "disabled\n", 0, "")
+	e.reply("ad_app_credential_delete", "", 0, "")
+	r = e.run(revoke, nil, "--device-id", deviceID)
+	assertResult(t, r, 0, "revoked "+deviceID+"\n")
+	assertCalls(t, writes(r.calls), [][]string{callTelemetryDelete("key-1")})
+}
+
+// The app cannot be read (no Graph access, the wrong tenant, no app): the
+// run stops before it changes anything, and says how to go on without it.
+func TestRevokeTelemetryReadFailureStopsBeforeWriting(t *testing.T) {
+	cases := []struct {
+		name, key, out string
+		rc             int
+		stderr, want   string
+	}{
+		{"no app", "ad_app_list", "", 0, "",
+			"there is no Entra app named " + telemetryApp + "; pass --skip-telemetry if this environment has none"},
+		{"two apps", "ad_app_list", telemetryAppID + "\n22222222-3333-4444-5555-666666666666\n", 0, "",
+			"more than one Entra app is named " + telemetryApp},
+		{"no Graph access", "ad_app_list", "", 1, "ERROR: Insufficient privileges to complete the operation.\n",
+			"az ad app list (" + telemetryApp + ") failed (exit 1)"},
+		{"credential list fails", "ad_app_credential_list", "", 1, "ERROR: Forbidden\n",
+			"az ad app credential list failed (exit 1)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
+			e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
+			e.reply(c.key, c.out, c.rc, c.stderr)
+			r := e.run(revoke, nil, "--device-id", deviceID)
+			assertResult(t, r, 1, "")
+			if !strings.Contains(r.stderr, c.want) {
+				t.Errorf("stderr:\n%s\nwant it to contain %q", r.stderr, c.want)
+			}
+			assertCalls(t, writes(r.calls), nil)
+		})
+	}
+}
+
+// --skip-telemetry leaves the app alone: for an identity with no Graph access,
+// such as CI's, whose fresh devices never get a telemetry certificate.
+func TestRevokeSkipTelemetry(t *testing.T) {
+	e := newEnv(t)
+	e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
+	e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
+	e.reply("ad_app_credential_list", "key-1\n", 0, "")
+	r := e.run(revoke, nil, "--device-id", deviceID, "--skip-telemetry")
+	assertResult(t, r, 0, "revoked "+deviceID+"\n")
+	assertCalls(t, r.calls, calls(discovery(), [][]string{
+		callEnrollmentShow("key"),
+		callIdentityShow("key"),
+		callDisableEnrollment("key"),
+		callIdentityStatus("key", "disabled", "revoked"),
 	}))
+}
+
+// The app's name comes from the resource group, as onboarding's does.
+func TestRevokeTelemetryAppFollowsTheResourceGroup(t *testing.T) {
+	e := newEnv(t)
+	e.reply("iot_dps_enrollment_show", enrollmentOut("enabled", "ABC"), 0, "")
+	e.reply("iot_hub_device-identity_show", "enabled\n", 0, "")
+	r := e.run(revoke, nil, "--device-id", deviceID, "--resource-group", "meatgeek-v2-prod-rg")
+	assertResult(t, r, 0, "revoked "+deviceID+"\n")
+	app := callsOf(r.calls, "ad")
+	want := append(split("ad app list --display-name meatgeek-v2-prod-device-telemetry --query"),
+		"[?displayName=='meatgeek-v2-prod-device-telemetry'].appId", "--output", "tsv")
+	if len(app) == 0 || !reflect.DeepEqual(app[0], want) {
+		t.Errorf("app lookup:%s", formatCalls(app))
+	}
+	r = e.run(revoke, nil, "--device-id", deviceID, "--resource-group", "my-group")
+	assertResult(t, r, 2, "")
+	if !strings.Contains(r.stderr, "does not end in -rg") || !strings.Contains(r.stderr, "--skip-telemetry") {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+	assertCalls(t, r.calls, nil)
+}
+
+// callsOf returns the calls whose first word is word.
+func callsOf(cs [][]string, word string) [][]string {
+	var got [][]string
+	for _, c := range cs {
+		if c[0] == word {
+			got = append(got, c)
+		}
+	}
+	return got
 }
 
 func TestRevokeUnknownDevice(t *testing.T) {
@@ -1049,6 +1213,7 @@ func TestRevokeOnlyHubIdentity(t *testing.T) {
 	assertCalls(t, r.calls, calls(discovery(), [][]string{
 		callEnrollmentShow("key"),
 		callIdentityShow("key"),
+	}, telemetryReads(), [][]string{
 		callIdentityStatus("key", "disabled", "revoked"),
 	}))
 }
@@ -1062,6 +1227,7 @@ func TestRevokeOnlyEnrollment(t *testing.T) {
 	assertCalls(t, r.calls, calls(discovery(), [][]string{
 		callEnrollmentShow("key"),
 		callIdentityShow("key"),
+	}, telemetryReads(), [][]string{
 		callDisableEnrollment("key"),
 	}))
 }
@@ -1076,6 +1242,55 @@ func TestRevokeReadFailureStopsBeforeWriting(t *testing.T) {
 		t.Errorf("stderr:\n%s", r.stderr)
 	}
 	assertCalls(t, writes(r.calls), nil)
+}
+
+// Release (DELETE /devices/{id} in the API, HAR-136) keeps the Device's
+// telemetry certificate (ADR 0022): only the Owner changes. The API has no
+// Microsoft Graph access to remove one, and of the operator scripts only
+// revoke-device.sh removes the Device's certificates (onboard-pi.sh removes
+// only one it has just replaced).
+func TestReleaseKeepsTheTelemetryCertificate(t *testing.T) {
+	graph := []string{"graph.microsoft.com", "microsoft-graph", "keyCredentials", "removeKey", "device-telemetry"}
+	err := filepath.WalkDir("../../api/src", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".ts") {
+			return err
+		}
+		src := string(mustRead(t, path))
+		for _, g := range graph {
+			if strings.Contains(src, g) {
+				t.Errorf("%s mentions %q: the API's Release must leave the telemetry certificate alone", path, g)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, manifest := range []string{"../../../package.json", "../../api/package.json"} {
+		b, err := os.ReadFile(manifest)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "microsoft-graph") {
+			t.Errorf("%s depends on a Microsoft Graph client", manifest)
+		}
+	}
+	scripts, err := filepath.Glob("*.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var removers []string
+	for _, s := range scripts {
+		if strings.Contains(string(mustRead(t, s)), "ad app credential delete") {
+			removers = append(removers, s)
+		}
+	}
+	if !reflect.DeepEqual(removers, []string{"onboard-pi.sh", revoke}) {
+		t.Errorf("scripts that remove a telemetry certificate: %v", removers)
+	}
 }
 
 func TestUsageErrors(t *testing.T) {

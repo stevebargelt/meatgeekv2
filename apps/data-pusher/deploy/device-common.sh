@@ -2,8 +2,8 @@
 # The variables set here are read by the scripts that source this file.
 # shellcheck disable=SC2034
 #
-# Shared by enrol-device.sh, revoke-device.sh (HAR-135) and delete-device.sh
-# (HAR-140). Sourced, not run.
+# Shared by enrol-device.sh, revoke-device.sh (HAR-135), delete-device.sh
+# (HAR-140) and onboard-pi.sh. Sourced, not run.
 #
 # The caller sets PROG (its name, for messages) before sourcing, and calls
 # parse_common_option for each option it does not handle itself.
@@ -272,4 +272,29 @@ set_identity_status() {
     "${HUB_ARGS[@]}" \
     --device-id "$DEVICE_ID" --auth-type "$AUTH_TYPE" \
     --status "$1" --status-reason "$2" --output none
+}
+
+# --- the device-telemetry app (#584, #585) -------------------------------------
+
+readonly UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
+# telemetry_app_name: sets TELEMETRY_APP to <prefix>-device-telemetry, where
+# <prefix> is the resource group without -rg (meatgeek-v2-dev-rg holds the
+# environment's resources; bootstrap names its app meatgeek-v2-dev-device-telemetry).
+# Returns 1 when the resource group does not end in -rg.
+telemetry_app_name() {
+  local prefix=${RESOURCE_GROUP%-rg}
+  [[ "$prefix" != "$RESOURCE_GROUP" && -n "$prefix" ]] || return 1
+  TELEMETRY_APP=$prefix-device-telemetry
+}
+
+# find_telemetry_app: sets TELEMETRY_APP_ID to the appId of the Entra app
+# named TELEMETRY_APP, or to empty when there is none. Exits 1 when az fails
+# or when more than one app has the name.
+find_telemetry_app() {
+  az_write "ad app list ($TELEMETRY_APP)" ad app list --display-name "$TELEMETRY_APP" \
+    --query "[?displayName=='$TELEMETRY_APP'].appId" --output tsv
+  TELEMETRY_APP_ID=$(tr -d '[:space:]' <<<"$AZ_OUT")
+  [[ -z "$TELEMETRY_APP_ID" || "$TELEMETRY_APP_ID" =~ $UUID_RE ]] ||
+    die 1 "more than one Entra app is named $TELEMETRY_APP, or its appId is not a UUID ('$TELEMETRY_APP_ID')"
 }

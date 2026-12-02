@@ -124,7 +124,7 @@ fi
 # meatgeek-v2-dev-rg holds meatgeek-v2-dev-otlp-dce and the rest; the
 # device-telemetry app is meatgeek-v2-dev-device-telemetry.
 PREFIX=${RESOURCE_GROUP%-rg}
-[[ "$PREFIX" != "$RESOURCE_GROUP" && -n "$PREFIX" ]] ||
+telemetry_app_name ||
   usage_error "--resource-group '$RESOURCE_GROUP' does not end in -rg, so the telemetry resources' names are unknown"
 
 say() { printf '==> %s\n' "$*" >&2; }
@@ -176,18 +176,12 @@ ID_SCOPE=$(tr -d '[:space:]' <<<"$AZ_OUT")
 [[ "$ID_SCOPE" =~ ^[A-Za-z0-9]{1,64}$ ]] || die 1 "DPS $DPS_NAME returned no usable ID scope ('$ID_SCOPE')"
 
 # Telemetry (#584): where the collector signs in, and where it sends.
-readonly UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 az_write "account show (tenant)" account show --query tenantId --output tsv
 TENANT_ID=$(tr -d '[:space:]' <<<"$AZ_OUT")
 [[ "$TENANT_ID" =~ $UUID_RE ]] || die 1 "the Azure CLI's account has no usable tenant id ('$TENANT_ID')"
-TELEMETRY_APP=$PREFIX-device-telemetry
-az_write "ad app list ($TELEMETRY_APP)" ad app list --display-name "$TELEMETRY_APP" \
-  --query "[?displayName=='$TELEMETRY_APP'].appId" --output tsv
-TELEMETRY_APP_ID=$(tr -d '[:space:]' <<<"$AZ_OUT")
+find_telemetry_app
 [[ -n "$TELEMETRY_APP_ID" ]] ||
   fail "bash apps/infrastructure/bootstrap/bootstrap.sh" "there is no Entra app named $TELEMETRY_APP"
-[[ "$TELEMETRY_APP_ID" =~ $UUID_RE ]] ||
-  die 1 "more than one Entra app is named $TELEMETRY_APP, or its appId is not a UUID ('$TELEMETRY_APP_ID')"
 
 # resource_property <type> <name> <query>: one property of a resource in the
 # group, or a failure that names the Terraform setting that creates it.
