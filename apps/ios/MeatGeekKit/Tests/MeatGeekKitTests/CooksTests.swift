@@ -1,5 +1,7 @@
 import Foundation
+import HTTPTypes
 import MeatGeekAPI
+import OpenAPIRuntime
 import Testing
 @testable import MeatGeekKit
 
@@ -872,8 +874,64 @@ struct StartCookModelTests {
         }
 
         #expect(await submit.value == nil)
-        #expect(form.outcome == .problem(APIProblem(message: StartCookModel.noAnswerMessage)))
+        // #656: the problem says which step each attempt was stuck in.
+        #expect(form.outcome == .problem(APIProblem(message: StartCookModel.noAnswerMessage + " (Attempt 1: no access token. Attempt 2: no access token.)")))
         #expect(await transport.requests.isEmpty)
+    }
+
+    @Test("#656: a POST that never comes back after its token says so, attempt by attempt")
+    func requestNeverAnswers() async {
+        let hang = Hang()
+        defer { hang.release() }
+        let client = APIClientFactory.makeClient(
+            baseURL: URL(string: "https://api.example/api")!,
+            accessToken: { "token" },
+            transport: HangingTransport(hang: hang)
+        )
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: client)
+        await session.restore()
+        let cooks = CooksModel(devices: DevicesModel(session: session, now: { fixedNow }), now: { fixedNow })
+        let clock = VirtualClock()
+        let form = StartCookModel(device: DeviceFixtures.box, cooks: cooks, makeID: { Self.id }, sleep: clock.sleep)
+        form.input = StartCookInput(name: "a")
+        let submit = Task { await form.submit() }
+
+        for attempt in 1...StartCookModel.attempts {
+            await until("attempt \(attempt)'s deadline") {
+                hang.waiting == attempt && clock.pending == [StartCookModel.attemptTimeout]
+            }
+            clock.advance(by: StartCookModel.attemptTimeout)
+        }
+
+        #expect(await submit.value == nil)
+        #expect(form.outcome == .problem(APIProblem(message: StartCookModel.noAnswerMessage + " (Attempt 1: no answer from the API. Attempt 2: no answer from the API.)")))
+    }
+
+    @Test("#656: the no-answer message names each attempt's step, and stays plain when none is known")
+    func noAnswerSteps() {
+        #expect(StartCookModel.noAnswerMessage(waitedFor: [nil, nil]) == StartCookModel.noAnswerMessage)
+        #expect(StartCookModel.noAnswerMessage(waitedFor: []) == StartCookModel.noAnswerMessage)
+        #expect(
+            StartCookModel.noAnswerMessage(waitedFor: [.token, .api])
+                == StartCookModel.noAnswerMessage + " (Attempt 1: no access token. Attempt 2: no answer from the API.)"
+        )
+        #expect(
+            StartCookModel.noAnswerMessage(waitedFor: [nil, .api])
+                == StartCookModel.noAnswerMessage + " (Attempt 1: no answer. Attempt 2: no answer from the API.)"
+        )
+    }
+}
+
+/// A transport whose every request hangs on `hang`, as a request on a
+/// connection that answers nothing does.
+struct HangingTransport: ClientTransport {
+    let hang: Hang
+
+    func send(
+        _ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        await hang.forever()
+        return (HTTPResponse(status: .internalServerError), nil)
     }
 }
 
