@@ -1,9 +1,11 @@
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import {
+  applyFoodProbeAlarmReadings,
   applySmokerAlarmReadings,
   clearAlarmsOnSmokerTargetChange,
   clearAlarmsOnStop,
   type AlarmRuleState,
+  type FoodPortCut,
 } from './alarm-rule';
 import { currentSmokerTarget, type SmokerRuleState } from './smoker-rule';
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
@@ -35,18 +37,22 @@ export function alarmFields(
 
 /**
  * The Alarms after `readings`, judged against the Smoker after them
- * (`smoker`, from ./cook-smoker.ts `smokerAfterReadings`). A cook without a
- * Smoker Target now (`hasTarget` false) has nothing to be out of. `before`
- * itself (the cook's {@link alarmStateOf}) when nothing changed.
+ * (`smoker`, from ./cook-smoker.ts `smokerAfterReadings`) and the cook's Cuts
+ * (`cuts`, #298). A cook without a Smoker Target now (`hasTarget` false) has
+ * nothing to be out of. `before` itself (the cook's {@link alarmStateOf})
+ * when nothing changed.
  */
 export function alarmsAfterReadings(
   before: AlarmRuleState,
   smoker: SmokerRuleState,
   hasTarget: boolean,
+  cuts: readonly FoodPortCut[],
   readings: readonly TemperatureReading[]
 ): AlarmRuleState {
+  // Food first: it skips Readings the Smoker rule had seen before this batch.
+  const afterFood = applyFoodProbeAlarmReadings(before, cuts, readings);
   return applySmokerAlarmReadings(
-    before,
+    afterFood,
     {
       target: hasTarget ? currentSmokerTarget(smoker) : undefined,
       range: smoker.smokerRange,

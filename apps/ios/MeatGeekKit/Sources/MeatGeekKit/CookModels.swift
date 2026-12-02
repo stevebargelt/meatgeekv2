@@ -843,15 +843,22 @@ public enum AlarmAcknowledgement {
     }
 }
 
-/// An open Alarm's text on the cook screen (#296), in the device's unit.
+/// An open Alarm's text on the cook screen (#296, #298), in the device's unit.
 public enum AlarmText {
-    /// "Smoker out of Range at 300 °F (target 225 °F)".
+    /// "Smoker out of Range at 300 °F (target 225 °F)"; "Food Probe Lost:
+    /// Brisket on Food Port 2", or "Food Probe Lost on Food Port 2" once that
+    /// Cut is no longer on the cook.
     public static func title(_ alarm: Components.Schemas.Alarm, cook: Cook, unit: TemperatureUnit) -> String {
-        let what: String
         switch alarm.kind {
-        case .smokerOutOfRange: what = "Smoker out of Range"
+        case .smokerOutOfRange:
+            let target = cook.smokerTarget.map { " (target \(LiveText.temperature($0, unit: unit)))" } ?? ""
+            return "Smoker out of Range at \(LiveText.temperature(alarm.temperature, unit: unit))\(target)"
+        case .foodProbeLost:
+            let port = alarm.foodPort.map { " on Food Port \($0.rawValue)" } ?? ""
+            guard let cutID = alarm.cutId, let cut = cook.cuts?.first(where: { $0.id == cutID }) else {
+                return "Food Probe Lost\(port)"
+            }
+            return "Food Probe Lost: \(cut.name)\(port)"
         }
-        let target = cook.smokerTarget.map { " (target \(LiveText.temperature($0, unit: unit)))" } ?? ""
-        return "\(what) at \(LiveText.temperature(alarm.temperature, unit: unit))\(target)"
     }
 }
