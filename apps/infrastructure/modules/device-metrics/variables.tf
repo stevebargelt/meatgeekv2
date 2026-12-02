@@ -27,7 +27,7 @@ variable "application_insights_id" {
 }
 
 variable "function_app_principal_id" {
-  description = "Object id of the Function App's managed identity. Gets Monitoring Metrics Publisher on the DCR, so the API's planned /otlp endpoint (#433 ticket 12, not built yet) can forward client metrics."
+  description = "Object id of the Function App's managed identity. Gets Monitoring Metrics Publisher on the DCR, so the API's POST /otlp/v1/metrics (#595) can forward client metrics."
   type        = string
 }
 

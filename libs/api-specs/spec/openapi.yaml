@@ -66,6 +66,8 @@ tags:
     description: Negotiate a SignalR connection for live readings and cook events.
   - name: health
     description: Health of the API's own dependencies.
+  - name: telemetry
+    description: OTLP/HTTP export of the signed-in client's traces and metrics, forwarded to Azure Monitor.
 
 paths:
   /cooks:
@@ -112,6 +114,10 @@ paths:
     $ref: './paths/health.yaml#/health-cosmos'
   /health/apns:
     $ref: './paths/health.yaml#/health-apns'
+  /otlp/v1/traces:
+    $ref: './paths/otlp.yaml#/otlp-traces'
+  /otlp/v1/metrics:
+    $ref: './paths/otlp.yaml#/otlp-metrics'
 
 x-signalr:
   hub: temperatureHub
@@ -163,6 +169,18 @@ components:
       $ref: './components/responses.yaml#/RecipeValidationError'
     RecipeNotFound:
       $ref: './components/responses.yaml#/RecipeNotFound'
+    OtlpAccepted:
+      $ref: './components/responses.yaml#/OtlpAccepted'
+    OtlpInvalid:
+      $ref: './components/responses.yaml#/OtlpInvalid'
+    OtlpTooLarge:
+      $ref: './components/responses.yaml#/OtlpTooLarge'
+    OtlpUnsupportedMediaType:
+      $ref: './components/responses.yaml#/OtlpUnsupportedMediaType'
+    OtlpRateLimited:
+      $ref: './components/responses.yaml#/OtlpRateLimited'
+    OtlpUnavailable:
+      $ref: './components/responses.yaml#/OtlpUnavailable'
 
   schemas:
     # Common

@@ -78,6 +78,10 @@ public struct StubAPI: APIProtocol {
         = { _ in throw NotStubbed(operationID: "registerPushToken") }
     public var deletePushTokenHandler: @Sendable (Operations.DeletePushToken.Input) async throws -> Operations.DeletePushToken.Output
         = { _ in throw NotStubbed(operationID: "deletePushToken") }
+    public var exportTracesHandler: @Sendable (Operations.ExportTraces.Input) async throws -> Operations.ExportTraces.Output
+        = { _ in throw NotStubbed(operationID: "exportTraces") }
+    public var exportMetricsHandler: @Sendable (Operations.ExportMetrics.Input) async throws -> Operations.ExportMetrics.Output
+        = { _ in throw NotStubbed(operationID: "exportMetrics") }
 }
 
 extension StubAPI {
@@ -199,6 +203,14 @@ extension StubAPI {
 
     public func deletePushToken(_ input: Operations.DeletePushToken.Input) async throws -> Operations.DeletePushToken.Output {
         try await deletePushTokenHandler(input)
+    }
+
+    public func exportTraces(_ input: Operations.ExportTraces.Input) async throws -> Operations.ExportTraces.Output {
+        try await exportTracesHandler(input)
+    }
+
+    public func exportMetrics(_ input: Operations.ExportMetrics.Input) async throws -> Operations.ExportMetrics.Output {
+        try await exportMetricsHandler(input)
     }
 }
 

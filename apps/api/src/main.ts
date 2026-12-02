@@ -75,6 +75,7 @@ import {
   storageHeartbeatHandler,
 } from './functions/health/storage-heartbeat';
 import { DEVICE_SILENCE_SCHEDULE, deviceSilenceHandler } from './functions/devices/device-silence';
+import { otlpMetricsHandler, otlpTracesHandler } from './functions/otlp/otlp-ingest';
 
 app.http('getCooks', {
   methods: ['GET'],
@@ -401,6 +402,23 @@ app.http('apnsHealth', {
   authLevel: 'anonymous',
   route: 'health/apns',
   handler: apnsHealthHandler,
+});
+
+// #595: OTLP/HTTP export for signed-in clients (the iOS app), scrubbed and
+// forwarded to Azure Monitor under the app's identity. Traces and metrics
+// only: there is no otlp/v1/logs route, so a client's logs get a 404.
+app.http('exportTraces', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'otlp/v1/traces',
+  handler: otlpTracesHandler,
+});
+
+app.http('exportMetrics', {
+  methods: ['POST'],
+  authLevel: 'anonymous',
+  route: 'otlp/v1/metrics',
+  handler: otlpMetricsHandler,
 });
 
 // Host-storage heartbeat (MG-58). Once the only timer in this app: the host keeps

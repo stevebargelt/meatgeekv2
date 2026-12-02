@@ -293,6 +293,31 @@ variable "live_activity_restart_after_minutes" {
   }
 }
 
+# #595: where the API's /otlp endpoint forwards signed-in clients' telemetry,
+# under the app's identity (Monitoring Metrics Publisher on each DCR, granted in
+# modules/native-otlp and modules/device-metrics). Non-secret URLs.
+variable "otlp_traces_endpoint" {
+  description = "Native-OTLP traces ingestion URL (modules/native-otlp). Published as MEATGEEK_OTLP_TRACES_ENDPOINT when set; empty (default) publishes nothing and POST /otlp/v1/traces answers 503."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.otlp_traces_endpoint == "" || startswith(var.otlp_traces_endpoint, "https://")
+    error_message = "otlp_traces_endpoint must be empty or an https:// URL."
+  }
+}
+
+variable "otlp_metrics_endpoint" {
+  description = "OTLP metrics ingestion URL (modules/device-metrics). Published as MEATGEEK_OTLP_METRICS_ENDPOINT when set; empty (default) publishes nothing and POST /otlp/v1/metrics answers 503."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.otlp_metrics_endpoint == "" || startswith(var.otlp_metrics_endpoint, "https://")
+    error_message = "otlp_metrics_endpoint must be empty or an https:// URL."
+  }
+}
+
 # --- HTTP posture (S2) ------------------------------------------------------
 
 variable "cors_allowed_origins" {

@@ -1,0 +1,84 @@
+import type { TokenCredential } from '@azure/identity';
+
+import { forwardOtlp, MONITOR_INGESTION_SCOPE, type FetchLike } from './otlp-forwarder';
+
+const URL = 'https://dce.example/dataCollectionRules/dcr/streams/Microsoft-OTLP-Traces/otlp/v1/traces';
+const BODY = new Uint8Array([1, 2, 3]);
+
+function credential(getToken: TokenCredential['getToken']): TokenCredential {
+  return { getToken };
+}
+
+const tokenFor = (scopes: string | string[]) =>
+  Promise.resolve({ token: `token-for-${String(scopes)}`, expiresOnTimestamp: 0 });
+
+describe('forwardOtlp (#595)', () => {
+  it('posts the bytes as protobuf with a bearer token for Azure Monitor ingestion', async () => {
+    const calls: Array<Parameters<FetchLike>> = [];
+    const result = await forwardOtlp(URL, BODY, {
+      credential: credential(tokenFor),
+      fetch: async (...args) => {
+        calls.push(args);
+        return { status: 204 };
+      },
+    });
+    expect(result).toEqual({ ok: true });
+    expect(calls).toEqual([
+      [
+        URL,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer token-for-${MONITOR_INGESTION_SCOPE}`,
+            'Content-Type': 'application/x-protobuf',
+          },
+          body: BODY,
+        },
+      ],
+    ]);
+    expect(MONITOR_INGESTION_SCOPE).toBe('https://monitor.azure.com/.default');
+  });
+
+  it.each([400, 413])('reports %i as rejected: the batch itself is refused', async status => {
+    const result = await forwardOtlp(URL, BODY, {
+      credential: credential(tokenFor),
+      fetch: async () => ({ status }),
+    });
+    expect(result).toEqual({ ok: false, kind: 'rejected', status });
+  });
+
+  it.each([401, 403, 429, 500, 503])('reports %i as unavailable, worth a retry', async status => {
+    const result = await forwardOtlp(URL, BODY, {
+      credential: credential(tokenFor),
+      fetch: async () => ({ status }),
+    });
+    expect(result).toEqual({ ok: false, kind: 'unavailable', reason: `ingestion_status_${status}` });
+  });
+
+  it('reports a failed or missing token with a fixed code and never calls ingestion', async () => {
+    let called = false;
+    const fetch: FetchLike = async () => {
+      called = true;
+      return { status: 200 };
+    };
+    const thrown = await forwardOtlp(URL, BODY, {
+      credential: credential(() => Promise.reject(new Error('ManagedIdentity secret detail'))),
+      fetch,
+    });
+    const missing = await forwardOtlp(URL, BODY, {
+      credential: credential(() => Promise.resolve(null)),
+      fetch,
+    });
+    expect(thrown).toEqual({ ok: false, kind: 'unavailable', reason: 'token_failed' });
+    expect(missing).toEqual({ ok: false, kind: 'unavailable', reason: 'token_missing' });
+    expect(called).toBe(false);
+  });
+
+  it('reports an unreachable ingestion URL as unavailable', async () => {
+    const result = await forwardOtlp(URL, BODY, {
+      credential: credential(tokenFor),
+      fetch: () => Promise.reject(new TypeError('fetch failed')),
+    });
+    expect(result).toEqual({ ok: false, kind: 'unavailable', reason: 'ingestion_unreachable' });
+  });
+});
