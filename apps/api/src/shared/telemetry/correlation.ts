@@ -102,7 +102,7 @@ export function remoteParentContext(
   return trace.setSpanContext(base, spanContext);
 }
 
-/** Processing paths a span may name. Only `realtime` is set today. */
+/** Processing paths an API span may name. Only `realtime` is set today. */
 export type ProcessingPath = 'storage' | 'realtime' | 'api';
 
 /** Components a span may name. Only `function` is set today. */
