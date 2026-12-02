@@ -24,7 +24,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `libs/api-specs` | OpenAPI 3.0 contract: the only thing API, web and iOS share | YAML, TypeScript |
 | `libs/api-interfaces` | Shared TypeScript types (`@meatgeekv2/api-interfaces`) | TypeScript |
 | `docs/architecture/likec4` | Architecture model; its own npm package, outside the workspaces | LikeC4 |
-| `tools/no-real-time`, `tools/test-repeat` | Guard against real time in tests; runner that repeats suites | Node |
+| `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step | Node |
 
 ## Commands
 
@@ -109,6 +109,7 @@ is that, locally):
 
 ```sh
 node tools/no-real-time/check.mjs                      # no-real-time-guard job
+node tools/bounded-run/run-tests.mjs                   # no-real-time-guard job: the Lint step's time limit
 bash tools/shell-checks/shellcheck.sh                  # shellcheck job; tools: tools/shell-checks/install-tools.sh DIR
 bash tools/shell-checks/workflows.sh                   # workflow-lint job (actionlint, zizmor)
 bash tools/shell-checks/portability.sh run /bin/bash   # shell-portability job (macOS bash 3.2, dash)

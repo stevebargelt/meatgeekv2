@@ -301,6 +301,15 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The CI step time limit (#405) ------------------------------------------
+  {
+    id: 'bounded-run',
+    command: ['node', 'tools/bounded-run/run-tests.mjs'],
+    paths: ['tools/bounded-run/**'],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The iOS hand-push sender (#248) ----------------------------------------
   {
     id: 'ios-live-activity-push',
