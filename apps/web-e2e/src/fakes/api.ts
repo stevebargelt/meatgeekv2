@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Page, Route } from '@playwright/test';
 import type { components, operations } from '@meatgeekv2/api-specs/types';
 import { FROZEN_NOW_MS, frozenIso } from './clock';
@@ -124,7 +124,7 @@ export class FakeApi {
       route.fulfill({
         status,
         contentType: 'application/json',
-        headers: { ...corsHeaders(route), 'x-request-id': randomUUID() },
+        headers: { ...corsHeaders(route), 'x-request-id': traceId() },
         body: JSON.stringify(body),
       });
 
@@ -153,7 +153,7 @@ export class FakeApi {
       this.claimed = false;
       return route.fulfill({
         status: 204,
-        headers: { ...corsHeaders(route), 'x-request-id': randomUUID() },
+        headers: { ...corsHeaders(route), 'x-request-id': traceId() },
       });
     }
     if (method === 'GET' && path === '/cooks') {
@@ -317,6 +317,13 @@ export class FakeApi {
 }
 
 type ErrorResponse = Json<'getCook', 404>;
+
+/** X-Request-ID as the API sends it: a W3C trace id (stampTraceRequestId in
+ *  apps/api/src/shared/telemetry/trace-request-id.ts), new per call since the
+ *  web sends no traceparent yet. */
+function traceId(): string {
+  return randomBytes(16).toString('hex');
+}
 
 function unauthenticated(): ErrorResponse {
   return { error: 'UNAUTHENTICATED', message: 'Unauthenticated.', requestId: randomUUID() };

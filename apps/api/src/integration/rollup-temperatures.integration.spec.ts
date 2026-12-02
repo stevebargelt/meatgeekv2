@@ -45,6 +45,8 @@ jest.mock('@azure/functions', () => {
       },
       http: () => undefined,
       timer: () => undefined,
+      // The X-Request-ID hook; asserted in contract.spec.ts.
+      hook: { postInvocation: () => undefined },
       eventHub: () => undefined,
     },
   };

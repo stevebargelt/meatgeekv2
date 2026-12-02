@@ -719,7 +719,8 @@ describe('MG-24 S1: the static gate behaves — accepts the residual, catches re
       copyInfra(dst);
       const funcMain = path.join(dst, 'modules', 'functions', 'main.tf');
       const src = fs.readFileSync(funcMain, 'utf8');
-      const anchor = '"APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE"   = "50"';
+      const anchor =
+        '"APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE"   = tostring(var.trace_sampling_percentage)';
       // Plant a real leak: the AI resource's SECRET connection string ATTRIBUTE
       // (which embeds the instrumentation key) assigned straight into app_settings.
       // This is NOT the accepted module var, so even with local auth disabled it

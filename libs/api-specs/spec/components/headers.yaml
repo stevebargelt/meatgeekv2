@@ -3,13 +3,18 @@
 
 X-Request-ID:
   description: |
-    Correlation handle for the call. Handlers echo the caller's
-    `X-Request-ID` request header when it is sent and otherwise use the
-    Functions invocation id. GET /health/cosmos always sends the invocation
-    id. An error body's `requestId` is the invocation id (the shared 401 body
-    carries the same value as this header). Every response that declares it
-    sends it; the live acceptance run checks that (HAR-77). The shared 401
-    does not declare it: App Service Authentication's own 401 lacks it.
+    The W3C trace id of the call's trace: 32 lowercase hex characters, the id
+    a User quotes and the one Application Insights finds the request by
+    (`operation_Id`). When the request carries a W3C `traceparent` header,
+    the call continues that trace and this is its trace id; otherwise it is
+    the id of a new trace. Sampling is parent-based, so the API records none
+    of its own spans for a `traceparent` whose sampled flag is off (whether the
+    Functions host still logs its request row is its own setting). The caller's `X-Request-ID` request
+    header is not echoed here; handlers still use it (else the Functions
+    invocation id) as an error body's `requestId` and in their logs. Every
+    response that declares it sends it; the live acceptance run checks that
+    (HAR-77). The shared 401 does not declare it: App Service
+    Authentication's own 401 lacks it.
   schema:
     type: string
 

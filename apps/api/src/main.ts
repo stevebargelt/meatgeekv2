@@ -7,6 +7,11 @@ import { initializeTelemetry } from './shared/telemetry/setup';
 
 initializeTelemetry();
 
+// Every HTTP response's X-Request-ID is its trace id (#433 decision 3).
+import { stampTraceRequestId } from './shared/telemetry/trace-request-id';
+
+app.hook.postInvocation(stampTraceRequestId);
+
 // #578: every non-HTTP trigger below is wrapped in withTriggerMetrics, so each
 // invocation is counted and timed by outcome (meatgeek.trigger.*). HTTP
 // requests are already counted by the host's request telemetry.

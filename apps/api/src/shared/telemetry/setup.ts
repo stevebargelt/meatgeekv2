@@ -49,9 +49,13 @@ export function parseAuthenticationString(
  * fallback, so a misconfigured environment fails safe (telemetry off) rather
  * than shipping to a stale or default resource.
  *
- * The MG-6 "50% Functions sampling" acceptance criterion lives HERE, via
- * `samplingRatio: 0.5`. It is NOT host.json's adaptive `samplingSettings`, which
- * is a separate, unrelated knob (and is intentionally left as-is).
+ * Sampling is parent-based (#433 decision 2): a trace continued from an inbound
+ * `traceparent` follows that header's sampled flag, and only a trace the API
+ * starts is kept at the environment's ratio. The distro reads the sampler from
+ * `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`; Terraform sets the ratio per
+ * environment (dev 1, prod 0.5) and {@link applyTraceSampler} makes sure the
+ * sampler is parent-based. It is NOT host.json's adaptive `samplingSettings`,
+ * which is a separate, unrelated knob (and is intentionally left as-is).
  *
  * Ingestion is Entra-only: the App Insights resource has
  * `local_authentication_enabled = false`, so the instrumentation key in the
@@ -67,6 +71,24 @@ export function parseAuthenticationString(
  * a no-op: it logs and returns rather than throwing, so the host still boots
  * without a live Application Insights resource.
  */
+/** The ratio used when the app sets none or an invalid one: prod's 50% (MG-6). */
+export const DEFAULT_TRACE_SAMPLING_RATIO = 0.5;
+
+/**
+ * Makes the distro's sampler parent-based at the environment's ratio: sets
+ * `OTEL_TRACES_SAMPLER=parentbased_trace_id_ratio` and keeps
+ * `OTEL_TRACES_SAMPLER_ARG` when it is a number in [0, 1], else writes
+ * {@link DEFAULT_TRACE_SAMPLING_RATIO}. Returns the ratio.
+ */
+export function applyTraceSampler(env: NodeJS.ProcessEnv = process.env): number {
+  const arg = env['OTEL_TRACES_SAMPLER_ARG']?.trim();
+  const parsed = arg ? Number(arg) : NaN;
+  const ratio = parsed >= 0 && parsed <= 1 ? parsed : DEFAULT_TRACE_SAMPLING_RATIO;
+  env['OTEL_TRACES_SAMPLER'] = 'parentbased_trace_id_ratio';
+  env['OTEL_TRACES_SAMPLER_ARG'] = String(ratio);
+  return ratio;
+}
+
 export function initializeTelemetry(deps: TelemetryDeps = defaultDeps): void {
   const connectionString = process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'];
 
@@ -85,10 +107,12 @@ export function initializeTelemetry(deps: TelemetryDeps = defaultDeps): void {
   const azureMonitorExporterOptions: AzureMonitorOpenTelemetryOptions['azureMonitorExporterOptions'] =
     aad ? { connectionString, credential: deps.credentialFactory(aad.clientId) } : { connectionString };
 
+  const samplingRatio = applyTraceSampler();
+
   const options: AzureMonitorOpenTelemetryOptions = {
     azureMonitorExporterOptions,
-    // MG-6 AC: sample 50% of Functions telemetry at the SDK level.
-    samplingRatio: 0.5,
+    // The env sampler above takes precedence in the distro; this matches it.
+    samplingRatio,
     // Only the environment-invariant, process-init-static standard dimensions
     // belong on the resource: service.name, component, and environment. The
     // per-request/per-span dimensions (device.id, cook.id, correlation.id,
@@ -106,6 +130,6 @@ export function initializeTelemetry(deps: TelemetryDeps = defaultDeps): void {
   useAzureMonitor(options);
 
   console.log(
-    `initializeTelemetry: Azure Monitor initialised (service.name=meatgeek-api, component=function, environment=${environment}, samplingRatio=0.5, auth=${aad ? 'aad' : 'none'})`
+    `initializeTelemetry: Azure Monitor initialised (service.name=meatgeek-api, component=function, environment=${environment}, sampler=parentbased_trace_id_ratio, samplingRatio=${samplingRatio}, auth=${aad ? 'aad' : 'none'})`
   );
 }

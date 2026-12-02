@@ -38,6 +38,7 @@ variables {
   eventhub_namespace_fqdn                = "meatgeek-v2-dev-eventhub-ns-abc123def456.servicebus.windows.net"
   signalr_service_uri                    = "https://meatgeek-v2-dev-signalr-abc123def456.service.signalr.net"
   iothub_service_hostname                = "meatgeek-v2-dev-iothub-abc123def456.azure-devices.net"
+  trace_sampling_percentage              = 100
   temperature_broadcast_consumer_group   = "api-broadcast"
   targets_consumer_group                 = "api-targets"
   cors_allowed_origins                   = ["http://localhost:4200"]
@@ -282,6 +283,8 @@ run "app_settings_are_exactly_the_declared_collection" {
       "IOTHUB_EVENTS__fullyQualifiedNamespace",
       "IOTHUB_SERVICE_HOSTNAME",
       "MEATGEEK_ENVIRONMENT",
+      "OTEL_TRACES_SAMPLER",
+      "OTEL_TRACES_SAMPLER_ARG",
       "TARGETS_CONSUMER_GROUP",
       "TEMPERATURE_BROADCAST_CONSUMER_GROUP",
     ]))
@@ -314,4 +317,49 @@ run "app_settings_are_exactly_the_declared_collection" {
     condition     = azapi_resource.function_app.body.properties.siteConfig.minTlsVersion == "1.2" && azapi_resource.function_app.body.properties.siteConfig.scmMinTlsVersion == "1.2"
     error_message = "The app and SCM endpoints must keep a TLS 1.2 floor"
   }
+}
+
+# --- Trace sampling ------------------------------------------------------------
+# Parent-based, at the environment's ratio (#433 decision 2): dev keeps every
+# trace, prod 50%, and APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE matches.
+run "dev_keeps_every_trace_parent_based" {
+  command = plan
+  assert {
+    condition = {
+      for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : s.name => s.value
+      if contains(["OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG", "APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE"], s.name)
+      } == {
+      OTEL_TRACES_SAMPLER                     = "parentbased_trace_id_ratio"
+      OTEL_TRACES_SAMPLER_ARG                 = "1"
+      APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE = "100"
+    }
+    error_message = "dev must sample parent-based at ratio 1 (100%)"
+  }
+}
+
+run "prod_samples_half_parent_based" {
+  command = plan
+  variables {
+    environment               = "prod"
+    trace_sampling_percentage = 50
+  }
+  assert {
+    condition = {
+      for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : s.name => s.value
+      if contains(["OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG", "APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE"], s.name)
+      } == {
+      OTEL_TRACES_SAMPLER                     = "parentbased_trace_id_ratio"
+      OTEL_TRACES_SAMPLER_ARG                 = "0.5"
+      APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE = "50"
+    }
+    error_message = "prod must sample parent-based at ratio 0.5 (50%)"
+  }
+}
+
+run "trace_sampling_percentage_out_of_range_is_refused" {
+  command = plan
+  variables {
+    trace_sampling_percentage = 0
+  }
+  expect_failures = [var.trace_sampling_percentage]
 }

@@ -27,6 +27,16 @@ variable "appinsights_retention_days" {
   default     = 90
 }
 
+variable "trace_sampling_percentage" {
+  description = "Percentage of traces kept: the App Insights resource's sampling_percentage and the API's OpenTelemetry sampling ratio (as a fraction). Sampling is parent-based, so this decides only traces the API starts; an inbound traceparent's sampled flag wins. dev keeps every trace (100); the default 50 is prod's."
+  type        = number
+  default     = 50
+  validation {
+    condition     = var.trace_sampling_percentage > 0 && var.trace_sampling_percentage <= 100
+    error_message = "trace_sampling_percentage must be greater than 0 and at most 100."
+  }
+}
+
 variable "log_retention_days" {
   description = "Retention period in days for Log Analytics data"
   type        = number

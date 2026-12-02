@@ -91,6 +91,15 @@ variable "application_insights_connection_string" {
   type        = string
 }
 
+variable "trace_sampling_percentage" {
+  description = "Percentage of the traces the API starts that are kept. Set as APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE and, as a fraction, OTEL_TRACES_SAMPLER_ARG with OTEL_TRACES_SAMPLER=parentbased_trace_id_ratio, so an inbound traceparent's sampled flag decides for the traces it continues. No default: the root passes the environment's value."
+  type        = number
+  validation {
+    condition     = var.trace_sampling_percentage > 0 && var.trace_sampling_percentage <= 100
+    error_message = "trace_sampling_percentage must be greater than 0 and at most 100."
+  }
+}
+
 # --- Identity-based service endpoints (NON-SECRET) --------------------------
 # These replace the former Cosmos / IoT Hub / SignalR connection-string inputs.
 # They carry only endpoints/URIs; runtime authorization is via the Function

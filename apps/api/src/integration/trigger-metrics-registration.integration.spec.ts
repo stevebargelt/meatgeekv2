@@ -20,6 +20,8 @@ jest.mock('@azure/functions', () => {
       eventHub: capture('eventHub'),
       cosmosDB: capture('cosmosDB'),
       timer: capture('timer'),
+      // The X-Request-ID hook; asserted in contract.spec.ts.
+      hook: { postInvocation: () => undefined },
     },
   };
 });

@@ -29,13 +29,22 @@ watch it.
   Metrics Publisher on the resource.
 - **Resource attributes:** `service.name=meatgeek-api`, `component=function`, `environment` (from `ENVIRONMENT`,
   default `dev`).
-- **Sampling:** the OpenTelemetry sampler keeps 50% of traces (`samplingRatio: 0.5`), chosen by a hash of the trace
-  id; it ignores the sampled flag of an incoming `traceparent`. The Application Insights resource also has
-  `sampling_percentage = 50` (`apps/infrastructure/main.tf`). `apps/api/host.json` turns on the Functions host's own
-  adaptive sampling with `excludedTypes: Request`, so the host keeps every request row it writes. Metrics are never
-  sampled.
+- **Sampling:** parent-based. The Function App's app settings `OTEL_TRACES_SAMPLER=parentbased_trace_id_ratio` and
+  `OTEL_TRACES_SAMPLER_ARG` set it; Terraform derives the ratio from `trace_sampling_percentage`: 1 (every trace) in
+  dev, 0.5 in prod (`apps/infrastructure/modules/functions/main.tf`). A trace continued from an incoming
+  `traceparent` follows that header's sampled flag (the API worker records none of its spans for a `-00` traceparent;
+  whether the Functions host still logs its own request row is not yet checked); only a trace the API starts is
+  sampled at the ratio. `initializeTelemetry` always makes the sampler parent-based and uses 0.5 when the ratio is
+  missing or invalid. The Application Insights resource's `sampling_percentage` is the same percentage (100 in dev,
+  50 in prod; `apps/infrastructure/main.tf`). `apps/api/host.json` turns on the Functions host's own adaptive sampling
+  with `excludedTypes: Request`, so the host keeps every request row it writes. Metrics are never sampled.
 - **Incoming trace context:** an HTTP request's `traceparent` is continued by the Functions host, so its trace id is
   the request's `operation_Id`. No client sends one today.
+- **`X-Request-ID` is the trace id:** a post-invocation hook (`stampTraceRequestId` in
+  `apps/api/src/shared/telemetry/trace-request-id.ts`, registered in `main.ts`) sets every HTTP response's
+  `X-Request-ID` to the request's trace id: the incoming `traceparent`'s when sent, else the new trace's. That is the
+  request's `operation_Id` in App Insights. An error body's `requestId` is still the caller's `X-Request-ID` or the
+  invocation id, and a handler that throws gets the host's 500 without the header.
 
 ### One span per Reading: `broadcastTemperature`
 
@@ -44,7 +53,8 @@ CONSUMER span per valid Reading, `broadcastTemperature reading`. Its parent is t
 application property, which data-pusher sets (restored by `extractCorrelation` and `remoteParentContext` in
 `apps/api/src/shared/telemetry/correlation.ts`), so the span carries the Device's trace id. A missing or malformed
 `traceparent` leaves it in the invocation's own trace. The span is zero-length, started and ended before the Owner
-lookup and the SignalR push; those stay in the invocation's trace. About half the spans are kept (50% sampling).
+lookup and the SignalR push; those stay in the invocation's trace. The span follows the Device trace's sampled flag
+(data-pusher samples every trace); one without a `traceparent` is kept in dev and about half the time in prod.
 
 The span carries six attributes, from `getStandardDimensions` in `correlation.ts`:
 
@@ -297,7 +307,8 @@ short, none of this exists yet:
 
 - RED metrics (rate, errors, duration) for both Device services. The API's non-HTTP triggers and APNs pushes have
   them ([Metrics](#metrics)).
-- 100% trace sampling in dev, and the trace id returned to clients as `X-Request-ID`, so a User can quote it.
+- The web and iOS apps quoting the `X-Request-ID` trace id to a User, and CORS exposing `X-Request-ID` and allowing
+  `traceparent`. The API already returns it ([The API](#the-api)).
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi. `modules/native-otlp` and
   `apps/infrastructure/otel-collector/` hold an earlier design of that path; `enable_native_otlp` is false, so
   nothing of it is deployed ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md),
