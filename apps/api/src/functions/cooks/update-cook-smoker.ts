@@ -18,9 +18,13 @@ import {
   readJsonBody,
   validationError,
 } from '../devices/devices-http';
-import { changeOn, type ActiveCookEvent } from './active-cook/active-cook';
+import {
+  changeOn,
+  invalidSmokerRange,
+  invalidSmokerTarget,
+  type ActiveCookEvent,
+} from './active-cook/active-cook';
 import { deviceNotOwnedBody } from './device-ownership';
-import { invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
 /**

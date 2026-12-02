@@ -8,19 +8,15 @@ import type {
   SqlParameter,
 } from '@azure/cosmos';
 import type {
-  AlarmRuleStored,
   Cook,
   CookStatus,
   Cut,
-  MilestonesPending,
-  MilestonesSeen,
-  SmokerReadyStored,
   SmokerTargetChange,
-  TargetsAlerted,
-  TargetsPending,
   TargetsReached,
   TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
+
+import type { ActiveCookStoredFields } from '../../functions/cooks/active-cook/active-cook';
 
 /**
  * MG-85 — the ONE place a stored cooks document becomes an api-interfaces
@@ -69,14 +65,15 @@ type StoredCook = Cook;
 
 /** A stored cook with the fields that are stored but never returned: the
  *  Smoker Ready rule's own state (#368, see
- *  apps/api/src/functions/cooks/cook-smoker.ts); the Cook's Cuts and the Milestone rule's state (#355, see
- *  apps/api/src/functions/cooks/cook-milestones.ts); and the `reachedAt` whose
+ *  apps/api/src/functions/cooks/active-cook/cook-smoker.ts); the Cook's Cuts and the Milestone rule's state (#355, see
+ *  apps/api/src/functions/cooks/active-cook/cook-milestones.ts); and the `reachedAt` whose
  *  alert Apple accepted, for the smoker and per Milestone (#244, see
- *  apps/api/src/functions/cooks/target-alerts.ts). */
-export interface StoredCookDocument extends Cook {
+ *  apps/api/src/functions/cooks/active-cook/alerts-due.ts). The rules' own
+ *  state is {@link ActiveCookStoredFields}, private to the Active Cook module (#669). */
+export interface StoredCookDocument extends Cook, ActiveCookStoredFields {
   /** The Smoker Target lives in `targetTemps.grill` (#362: {@link projectCook} returns
    *  it as `smokerTarget`). Probe keys are only on cooks stored before Cuts
-   *  (#355's bridge, ./cook-milestones.ts `milestoneStateOf`). */
+   *  (#355's bridge, the Active Cook module's `milestoneStateOf`). */
   targetTemps?: TargetTemperatures;
   /** Probe keys mirror reached Milestones. A `grill` key is #237's smoker
    *  reach, left on cooks stored before #368. Never returned. */
@@ -85,24 +82,15 @@ export interface StoredCookDocument extends Cook {
   meatType?: string;
   /** On cooks stored before Cuts: the weight, now on each Cut. */
   weight?: number;
-  targetsPending?: TargetsPending;
-  targetsSeen?: TargetsPending;
-  targetsAlerted?: TargetsAlerted;
   /** #355: the Cook's Cuts, each with its Milestones. */
   cuts?: Cut[];
-  milestonesPending?: MilestonesPending;
-  milestonesSeen?: MilestonesSeen;
   /** #355: per Milestone id, the `reachedAt` whose alert every phone answered. */
   milestonesAlerted?: Record<string, string>;
   /** #368: every Smoker Target the Owner set, with when; the last is current
    *  and equals `targetTemps.grill` while the Cook has one. Returned (#369). */
   smokerTargets?: SmokerTargetChange[];
-  /** #368: the Smoker Ready rule's pending and newest-seen Reading times. */
-  smokerReadyStored?: SmokerReadyStored;
   /** #368: the `readyAt` whose Smoker Ready Notification every phone answered. */
   smokerReadyAlerted?: string;
-  /** #296: the Alarm rule's excursion, clear-run, newest-seen and Notification times. */
-  alarmsStored?: AlarmRuleStored;
   /** #250: when the lock-screen activity's last update was accepted by Apple. */
   activityUpdatedAt?: string;
   /** #250: the content state of that update, so the end carries the last temperatures. */

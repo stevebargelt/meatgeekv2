@@ -1,9 +1,9 @@
 import type { Cut, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
-import { ALARM_REPEAT_MS } from '../alarm-rule';
+import { ALARM_REPEAT_MS } from './alarm-rule';
 import { ACTIVITY_RESTART_AFTER_MS } from '../cook-activity-restart';
-import { cutsForTargets } from '../cook-milestones';
+import { cutsForTargets } from './cook-milestones';
 import type { DueAlert } from '../target-alerts';
 import {
   activityRestartDue,

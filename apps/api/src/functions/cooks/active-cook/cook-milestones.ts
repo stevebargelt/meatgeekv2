@@ -6,7 +6,7 @@ import type {
   TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
 
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import { editCuts, type CutInput, type MilestoneRuleState } from './milestone-rule';
 
 /**

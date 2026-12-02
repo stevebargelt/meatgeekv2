@@ -29,19 +29,6 @@ export interface TargetReached {
  */
 export type TargetsReached = { [C in TemperatureChannel]?: TargetReached };
 
-/**
- * Stored on a cook and never returned: per channel, the timestamp of a first
- * reading at or above its target, waiting for a second one.
- */
-export type TargetsPending = { [C in TemperatureChannel]?: string };
-
-/**
- * Stored on a cook and never returned: per channel, the `reachedAt` of the
- * reach whose alert Apple accepted for every phone (#244). A channel whose
- * `targetsReached` time differs is still to be alerted.
- */
-export type TargetsAlerted = { [C in TemperatureChannel]?: string };
-
 /** A Food Port on a Device, numbered 1 to 4 (GLOSSARY.md). */
 export type FoodPort = 1 | 2 | 3 | 4;
 
@@ -82,19 +69,6 @@ export interface Cut {
 }
 
 /**
- * Stored on a Cook and never returned, keyed by Milestone id: the timestamp of
- * a first Reading at or above a pending Milestone, waiting for a second one.
- */
-export type MilestonesPending = Record<string, string>;
-
-/**
- * Stored on a Cook and never returned, keyed by Milestone id: for a Milestone
- * made pending again by an edit, the newest Reading time counted before the
- * edit. A Reading no newer than it does not count again.
- */
-export type MilestonesSeen = Record<string, string>;
-
-/**
  * One value in a Cook's Smoker Target history (#295): the temperature the
  * Owner set the Smoker to, and when (server clock). The last one is current.
  */
@@ -116,40 +90,6 @@ export interface SmokerReady {
   readyAt?: string;
   /** °F: the Smoker Probe on that Reading. */
   temperature?: number;
-}
-
-/**
- * Stored on a Cook and never returned (#295): the timestamp of a first
- * Reading inside the Smoker Range, waiting for a second one, and the newest
- * Reading time the Smoker Ready rule has looked at, inside the range or not.
- * A Reading no newer than `seen` is skipped, so a redelivered or late Reading
- * never counts, for the current Smoker Target or a new one.
- */
-export interface SmokerReadyStored {
-  pending?: string;
-  seen?: string;
-}
-
-/**
- * Stored on a Cook and never returned (#296): the Alarm rule's excursion,
- * clear-run, newest-seen and Notification times
- * (apps/api/src/functions/cooks/alarm-rule.ts).
- */
-export interface AlarmRuleStored {
-  /** The first Reading of the current excursion while no Alarm is open. */
-  readonly outSince?: string;
-  /** The first Reading back inside while an Alarm is open. */
-  readonly insideSince?: string;
-  /** The newest Reading time looked at. */
-  readonly seen?: string;
-  /** Food Port → the first Reading without a temperature, while no Alarm is open for it. */
-  readonly foodLostSince?: Readonly<Partial<Record<`${FoodPort}`, string>>>;
-  /** Food Port → the first Reading back with a temperature, while an Alarm is open for it. */
-  readonly foodBackSince?: Readonly<Partial<Record<`${FoodPort}`, string>>>;
-  /** The newest Reading time the Food Probe Lost rule looked at. */
-  readonly foodSeen?: string;
-  /** Alarm id → when its last Notification was sent (server clock). */
-  readonly notifiedAt?: Readonly<Record<string, string>>;
 }
 
 /** What an Alarm is about (#296). */

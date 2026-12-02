@@ -36,6 +36,23 @@
       "rules": {}
     },
     {
+      "files": ["*.ts"],
+      "excludedFiles": ["src/functions/cooks/active-cook/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/active-cook/*", "!**/active-cook/active-cook"],
+                "message": "The Active Cook module's rules, stored adapters and stored-only types are private (#669): import from active-cook/active-cook."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["*.js", "*.jsx"],
       "rules": {}
     },

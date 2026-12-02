@@ -11,8 +11,15 @@ import {
   alarmsOnSmokerTargetChange,
   alarmsOnStop,
   alarmStateOf,
-} from '../cook-alarms';
-import { milestoneFields, milestoneStateOf } from '../cook-milestones';
+} from './cook-alarms';
+import {
+  cutNamesOf,
+  milestoneFields,
+  milestoneStateOf,
+  nextPendingTargets,
+  probesReachedOf,
+  type Probe,
+} from './cook-milestones';
 import {
   hasSmokerTarget,
   smokerAfterReadings,
@@ -20,16 +27,39 @@ import {
   smokerReachDropped,
   smokerStateOf,
   smokerTargetChange,
-} from '../cook-smoker';
-import { acknowledgeAlarm, dueAlarmNotifications, recordAlarmNotified } from '../alarm-rule';
+} from './cook-smoker';
+import {
+  acknowledgeAlarm,
+  dueAlarmNotifications,
+  openAlarm,
+  recordAlarmNotified,
+} from './alarm-rule';
 import {
   acknowledgeMilestone,
   applyMilestoneReadings,
   editCuts,
   type CutInput,
-} from '../milestone-rule';
-import { changeSmokerRange } from '../smoker-rule';
-import { dueAlerts, recordAlerted, type DueAlert } from '../target-alerts';
+} from './milestone-rule';
+import { changeSmokerRange, startSmoker } from './smoker-rule';
+
+/**
+ * #669: the module's public surface. Everything else in this folder (the
+ * pure rules, their stored adapters and the stored-only types) is private:
+ * the api's ESLint `no-restricted-imports` rule fails an import of it from
+ * outside the folder.
+ */
+export type { ActiveCookStoredFields } from './stored-types';
+export {
+  ALARM_CATEGORY,
+  alarmPayload,
+  alarmText,
+  foodProbeLostText,
+  type Alarm,
+} from './alarm-rule';
+export { invalidCuts, type CutInput, type MilestoneInput } from './milestone-rule';
+export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
+import type { DueAlert } from '../target-alerts';
+import { dueAlerts, recordAlerted } from './alerts-due';
 
 /**
  * #666 — the Active Cook module: the one place that decides what an Active
@@ -429,6 +459,60 @@ export function toCook(document: Cook): Cook {
 /** The Cook's Cuts, with a pre-Cuts cook's bridged from its probe targets (#355). */
 export function cutsOf(cook: StoredCookDocument): readonly Cut[] {
   return milestoneStateOf(cook).cuts;
+}
+
+/**
+ * #362, #368: the fields a Cook starts with at `at`: its Smoker Target as
+ * `targetTemps.grill`, the Smoker Target history starting with it, the Smoker
+ * Range (the Owner's default, else ±25 °F), Smoker Ready pending, and its
+ * Cuts with every Milestone pending. Assumes the values passed validation.
+ */
+export function startedFields(input: {
+  readonly smokerTarget?: number;
+  readonly cuts?: readonly CutInput[];
+  readonly ownerDefaultRange?: number;
+  readonly at: string;
+}): Partial<StoredCookDocument> {
+  const fields: Partial<StoredCookDocument> = smokerFields(
+    startSmoker({
+      smokerTarget: input.smokerTarget,
+      ownerDefaultRange: input.ownerDefaultRange,
+      at: input.at,
+    })
+  );
+  if (input.smokerTarget !== undefined) fields.targetTemps = { grill: input.smokerTarget };
+  if (input.cuts !== undefined) {
+    fields.cuts = [...editCuts({ cuts: [], pending: {}, seen: {} }, input.cuts).cuts];
+  }
+  return fields;
+}
+
+/**
+ * What the Live Activity shows of a Cook's Cuts (#355, #380): per Food Port,
+ * the next pending Milestone (its reached one when none is pending), the
+ * `reachedAt` of its reached, unacknowledged Milestone and its Cut's name.
+ */
+export function activityCutsOf(cook: StoredCookDocument): {
+  readonly targets: Partial<Record<Probe, number>>;
+  readonly reached: Partial<Record<Probe, { reachedAt: string }>>;
+  readonly names: Partial<Record<Probe, string>>;
+} {
+  const { cuts } = milestoneStateOf(cook);
+  return {
+    targets: nextPendingTargets(cuts),
+    reached: probesReachedOf(cuts),
+    names: cutNamesOf(cuts),
+  };
+}
+
+/** The Cook's Smoker Range, ±°F (the default on a cook stored before #368). */
+export function smokerRangeOf(cook: StoredCookDocument): number {
+  return smokerStateOf(cook).smokerRange;
+}
+
+/** The Cook's open Smoker out of Range Alarm, if any (#296). */
+export function openSmokerAlarm(cook: StoredCookDocument): Alarm | undefined {
+  return openAlarm(alarmStateOf(cook), 'smokerOutOfRange');
 }
 
 /** Whether the Cook has the Alarm `alarmId`, open or not. */

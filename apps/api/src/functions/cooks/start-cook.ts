@@ -18,13 +18,15 @@ import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/de
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
 import { correlationIdOf, readJsonBody } from '../devices/devices-http';
-import { toCook } from './active-cook/active-cook';
+import {
+  DEFAULT_SMOKER_RANGE,
+  invalidSmokerRange,
+  startedFields,
+  toCook,
+} from './active-cook/active-cook';
 import { startCookActivities, type ActivityStartOutcome } from './cook-activity-start';
 import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
-import { smokerFields } from './cook-smoker';
-import { editCuts } from './milestone-rule';
-import { DEFAULT_SMOKER_RANGE, invalidSmokerRange, startSmoker } from './smoker-rule';
 import type { TemperatureUnit } from './target-alerts';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
@@ -390,20 +392,13 @@ export async function startCookHandler(
       status: 'active',
       startTime,
       notes: body.notes,
-      ...smokerFields(
-        startSmoker({
-          smokerTarget: body.smokerTarget,
-          ownerDefaultRange: await readOwnerDefaultRange(deps, userId, context),
-          at: startTime,
-        })
-      ),
+      ...startedFields({
+        smokerTarget: body.smokerTarget,
+        cuts: body.cuts,
+        ownerDefaultRange: await readOwnerDefaultRange(deps, userId, context),
+        at: startTime,
+      }),
     };
-    if (body.smokerTarget !== undefined) {
-      newCook.targetTemps = { grill: body.smokerTarget };
-    }
-    if (body.cuts !== undefined) {
-      newCook.cuts = [...editCuts({ cuts: [], pending: {}, seen: {} }, body.cuts).cuts];
-    }
     if (deps.createActivityChannel) {
       let channelId: string | undefined;
       try {
