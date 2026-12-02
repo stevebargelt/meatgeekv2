@@ -788,7 +788,7 @@ model {
     edge.controller -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
       #notBuilt
     }
-    web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing (JS SDK)'
+    web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing, Reading-to-screen latency, sign-ins, web vitals (JS SDK)'
     cloud.ingest.iothub -> cloud.observability.logs 'diagnostic settings'
     cloud.data -> cloud.observability.logs 'diagnostic settings'
     cloud.realtime -> cloud.observability.logs 'diagnostic settings'

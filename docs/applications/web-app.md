@@ -67,7 +67,13 @@ missing `meatType`, with a string weight, or with a field the schema does not
 list fails `tsc`.
 
 Errors follow the API's flat `{error, message, requestId}` body. The UI shows
-`message` and keeps `requestId` visible so a user can quote it.
+`message` and the id a User can quote: "Trace ID: <id>", the response's
+`X-Request-ID`, which is the request's trace id and its `operation_Id` in App
+Insights (`src/api/problem.ts`). The API lists `X-Request-ID` in
+`Access-Control-Expose-Headers`; without that the browser hides the header,
+and the UI falls back to "Request ID: <requestId>" from the body (the
+Functions invocation id). A call that never got an answer (network failure)
+shows no id.
 
 ## Telemetry
 
@@ -90,6 +96,17 @@ route change starts a new one. It puts trace headers only on calls to the API's 
 (`correlationHeaderDomains`); sign-in and the SignalR service get none. It never
 fetches its config from `js.monitor.azure.com` (`blkCdnCfg`), which the CSP
 would block. Every trace is sampled.
+
+Once the SDK has started, `src/telemetry/telemetry.ts` sends the app's own
+events and metrics to it (`customEvents` and `customMetrics` in
+`<prefix>-web-rum`); with RUM off they go nowhere:
+
+| Name | Kind | Value | Custom dimensions | Recorded by |
+|---|---|---|---|---|
+| `reading_to_screen_ms` | metric | ms from the Reading's Device `timestamp` to the commit that put it on screen; negative when the Device's clock runs ahead | `deviceId` | the live panel, for each pushed Reading it shows (not a backfill, which measures how long the Device has been quiet) |
+| `sign_in` | event | | `outcome` (`success`, `failure`), `interaction` (`redirect`, which the app uses, or `popup`), `errorCode` on failure | MSAL's `ACQUIRE_TOKEN_SUCCESS`/`_FAILURE` of a redirect or popup: a first sign-in and a sign-in again; silent renewals and `interaction_in_progress` are not counted (`src/auth/msal.ts`) |
+| `sign_in_success` | metric | 1 or 0, so its average is the success rate | as `sign_in` | as `sign_in` |
+| `web_vitals_LCP`, `_INP`, `_CLS`, `_FCP`, `_TTFB` | metric | the `web-vitals` value: ms, CLS a unitless score | `rating`, `navigationType` | `src/telemetry/web-vitals.ts`, a lazy chunk loaded only with RUM on |
 
 The Function App's platform CORS answers a preflight with the request headers
 it asked for, so `traceparent` (and `tracestate`) pass without a setting:

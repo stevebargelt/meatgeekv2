@@ -157,6 +157,37 @@ describe('withRequestId', () => {
     expect(headerOf(result, 'x-meatgeek-request-charge')).toBe('1.5');
   });
 
+  // The web app is another origin: without this a browser hides X-Request-ID
+  // from fetch, and its problem messages could not show the trace id.
+  it.each([
+    ['a plain result', () => ({ status: 500 })],
+    ['an HttpResponse', () => new fns.HttpResponse({ status: 500 })],
+  ])('exposes X-Request-ID to a cross-origin caller on %s', (_name, result) => {
+    expect(headerOf(subject.withRequestId(result(), TRACE_ID), 'Access-Control-Expose-Headers')).toBe(
+      'X-Request-ID'
+    );
+  });
+
+  it('keeps headers the handler already exposed', () => {
+    const result = subject.withRequestId(
+      { status: 200, headers: { 'Access-Control-Expose-Headers': 'x-meatgeek-request-charge' } },
+      TRACE_ID
+    );
+
+    expect(headerOf(result, 'Access-Control-Expose-Headers')).toBe(
+      'x-meatgeek-request-charge, X-Request-ID'
+    );
+  });
+
+  it('does not list X-Request-ID twice', () => {
+    const result = subject.withRequestId(
+      { status: 200, headers: { 'Access-Control-Expose-Headers': 'x-request-id' } },
+      TRACE_ID
+    );
+
+    expect(headerOf(result, 'Access-Control-Expose-Headers')).toBe('x-request-id');
+  });
+
   it('names the header X-Request-ID', () => {
     expect(subject.REQUEST_ID_HEADER).toBe('X-Request-ID');
   });

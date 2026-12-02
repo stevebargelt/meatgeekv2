@@ -12,7 +12,7 @@ alert updates this page in the same pull request.
 | `api` (Azure Functions) | Requests, dependencies, logs, OpenTelemetry spans, three latency histograms and RED metrics for its non-HTTP triggers and APNs pushes, through `@azure/monitor-opentelemetry` | Application Insights `<prefix>-appinsights` (in dev, `meatgeek-v2-dev-appinsights`), workspace-based, in the Log Analytics workspace `<prefix>-logs` |
 | Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
 | `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans, created and then dropped: no Device has an exporter configured | nowhere; logs go to the Pi's journald only |
-| `web` | Sessions, page views, unhandled exceptions and fetch dependencies, through the Application Insights JavaScript SDK, when `config.json` has a `rumConnectionString` ([web app: Telemetry](../applications/web-app.md#telemetry)); every API call and `POST /negotiate` carries a `traceparent` | Application Insights `<prefix>-web-rum` (`meatgeek-v2-dev-web-rum`), browser only, local auth on, in the same workspace ([ADR 0005](../adr/0005-data-service-keys-in-state-are-inert.md)); its connection string is the Terraform output `browser_rum_connection_string` |
+| `web` | Sessions, page views, unhandled exceptions, fetch dependencies, Reading-to-screen latency, sign-in outcomes and web vitals, through the Application Insights JavaScript SDK, when `config.json` has a `rumConnectionString` ([web app: Telemetry](../applications/web-app.md#telemetry)); every API call and `POST /negotiate` carries a `traceparent` | Application Insights `<prefix>-web-rum` (`meatgeek-v2-dev-web-rum`), browser only, local auth on, in the same workspace ([ADR 0005](../adr/0005-data-service-keys-in-state-are-inert.md)); its connection string is the Terraform output `browser_rum_connection_string` |
 | iOS app | nothing | — |
 
 The workspace has a daily ingestion cap (`ingestion_cap_gb`, 2 GB in dev). The two [ingestion alerts](#ingestion-cap-reached-severity-1)
@@ -45,8 +45,10 @@ watch it.
 - **`X-Request-ID` is the trace id:** a post-invocation hook (`stampTraceRequestId` in
   `apps/api/src/shared/telemetry/trace-request-id.ts`, registered in `main.ts`) sets every HTTP response's
   `X-Request-ID` to the request's trace id: the incoming `traceparent`'s when sent, else the new trace's. That is the
-  request's `operation_Id` in App Insights. An error body's `requestId` is still the caller's `X-Request-ID` or the
-  invocation id, and a handler that throws gets the host's 500 without the header.
+  request's `operation_Id` in App Insights. The hook also lists `X-Request-ID` in `Access-Control-Expose-Headers`, so
+  the web app can read it cross-origin and show it in its problem messages as "Trace ID". An error body's
+  `requestId` is still the caller's `X-Request-ID` or the invocation id, and a handler that throws gets the host's
+  500 without the header.
 
 ### One span per Reading: `broadcastTemperature`
 
@@ -337,16 +339,16 @@ short, none of this exists yet:
 
 - RED metrics (rate, errors, duration) for both Device services. The API's non-HTTP triggers and APNs pushes have
   them ([Metrics](#metrics)).
-- The web and iOS apps quoting the `X-Request-ID` trace id to a User, and CORS exposing `X-Request-ID`. The API
-  already returns it ([The API](#the-api)); the Function App's CORS already allows `traceparent`.
+- The iOS app quoting the `X-Request-ID` trace id to a User. The web app does
+  ([web app: API client](../applications/web-app.md#api-client)).
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi
   ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)). In dev, `modules/native-otlp`
   already accepts traces and logs over OTLP (a DCE and a DCR into the workspace; the `otlp_traces_endpoint` and
   `otlp_logs_endpoint` outputs), from the device-telemetry app and the Function App only. No Pi sends to it yet, and
   metrics have no stream. `apps/infrastructure/otel-collector/` holds the config of an earlier, Container App design
   that Terraform no longer deploys.
-- Web vitals and Reading-to-screen latency from `web`; OpenTelemetry for the iOS app, sending `traceparent` on every
-  API call.
+- OpenTelemetry for the iOS app, sending `traceparent` on every API call. `web` already sends Reading-to-screen
+  latency, sign-in outcomes and web vitals ([web app: Telemetry](../applications/web-app.md#telemetry)).
 - Alerts from client RUM: sign-in success, and Reading to screen measured on the screen instead of at the API's push.
   The server-side objectives are live ([User-journey objectives](#user-journey-objectives-severity-2)).
 - One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,

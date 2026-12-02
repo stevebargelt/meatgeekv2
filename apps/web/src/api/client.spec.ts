@@ -34,14 +34,37 @@ describe('problemFromResponse', () => {
     });
   });
 
-  it('explains a 401 with its reason, and takes the request id from the header', () => {
-    const response = new Response(null, { status: 401, headers: { 'X-Request-ID': 'hdr-1' } });
+  it('explains a 401 with its reason', () => {
     const problem = problemFromResponse(
       { error: 'UNAUTHENTICATED', reason: 'NO_PRINCIPAL' },
-      response
+      new Response(null, { status: 401 })
     );
     expect(problem.message).toContain('NO_PRINCIPAL');
-    expect(problem.requestId).toBe('hdr-1');
+  });
+
+  // The API returns the request's trace id as X-Request-ID (#433 decision 3);
+  // the body's requestId is the Functions invocation id.
+  const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
+
+  it('takes the trace id from X-Request-ID, in place of the body requestId', () => {
+    const response = new Response(null, { status: 500, headers: { 'X-Request-ID': TRACE_ID } });
+    const problem = problemFromResponse(
+      { error: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'invocation-1' },
+      response
+    );
+    expect(problem.traceId).toBe(TRACE_ID);
+    expect(problem.requestId).toBeUndefined();
+  });
+
+  it('takes the trace id from a response with no body', () => {
+    const response = new Response(null, { status: 503, headers: { 'X-Request-ID': TRACE_ID } });
+    expect(problemFromResponse(undefined, response).traceId).toBe(TRACE_ID);
+  });
+
+  it('has no trace id when the header is absent or empty', () => {
+    expect(problemFromResponse({}, new Response(null, { status: 500 })).traceId).toBeUndefined();
+    const empty = new Response(null, { status: 500, headers: { 'X-Request-ID': '' } });
+    expect(problemFromResponse({}, empty).traceId).toBeUndefined();
   });
 
   it('falls back to the HTTP status for a non-JSON body', () => {

@@ -8,6 +8,7 @@ import type {
   SignalRConnectionInfo,
   TemperatureMessage,
 } from '../live/hub';
+import type { TelemetrySink } from '../telemetry/telemetry';
 
 export const TEST_CONFIG: AppConfig = {
   apiBaseUrl: 'https://api.example.test/api',
@@ -275,4 +276,16 @@ export function installResizeObserver(width = 800, height = 320): () => void {
   return () => {
     globalThis.ResizeObserver = original;
   };
+}
+
+/** A sink that records what it was given. */
+export function recordingSink() {
+  const events: { name: string; properties?: Record<string, string> }[] = [];
+  const metrics: { name: string; value: number; properties?: Record<string, string> }[] = [];
+  const sink: TelemetrySink = {
+    trackEvent: ({ name }, properties) => events.push({ name, properties }),
+    trackMetric: ({ name, average }, properties) =>
+      metrics.push({ name, value: average, properties }),
+  };
+  return { sink, events, metrics };
 }
