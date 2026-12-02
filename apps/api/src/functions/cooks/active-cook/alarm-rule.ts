@@ -1,13 +1,13 @@
 import type {
   Alarm,
   AlarmKind,
-  AlarmRuleStored,
   Cut,
   FoodPort,
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
-import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts';
+import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../target-alerts';
+import type { AlarmRuleStored } from './stored-types';
 
 /**
  * The Alarm rule and its kinds: Smoker out of Range (#296, spec #293) and
@@ -88,9 +88,6 @@ export const ALARM_REPEAT_MS = 2 * 60 * 1000;
 export const ALARM_CATEGORY = 'ALARM_RAISED';
 
 export type { Alarm, AlarmKind };
-
-/** Stored only (@meatgeekv2/api-interfaces, beside the other stored-only types). */
-export type { AlarmRuleStored };
 
 /** A Food Port as a stored record key. */
 export type FoodPortKey = `${FoodPort}`;

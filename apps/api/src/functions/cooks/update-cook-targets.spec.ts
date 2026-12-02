@@ -27,7 +27,6 @@ import {
   FakeCooksContainer,
 } from '../../shared/cosmos/fake-cooks-container.testing';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
-import { cutsForTargets } from './cook-milestones';
 import { CUT_ACCEPTED, CUT_REJECTIONS } from './cut-requests.testing';
 import { recordTargetsReachedHandler } from './record-targets-reached';
 import { FakeApnsTransport, noopMeter, phoneToken } from './targets-harness.testing';
@@ -180,12 +179,25 @@ class Harness {
   }
 }
 
-/** The PUT body for per-probe targets: Cuts made as ./cook-milestones.ts `cutsForTargets` does. */
+/** The PUT body for per-probe targets: one Cut per probe, Food Port N, as #355's bridge makes them. */
 function bodyFor(targetTemps: Record<string, number>): Record<string, unknown> {
   const { grill, ...probes } = targetTemps;
+  const cuts = ([1, 2, 3, 4] as const).flatMap(port => {
+    const temperature = probes[`probe${port}`];
+    if (temperature === undefined) return [];
+    return [
+      {
+        id: `food-port-${port}`,
+        name: `Food ${port}`,
+        meatType: 'brisket',
+        foodPort: port,
+        milestones: [{ id: `probe${port}`, temperature, action: 'Target reached' }],
+      },
+    ];
+  });
   return {
     ...(grill !== undefined ? { smokerTarget: grill } : {}),
-    cuts: cutsForTargets(probes, 'brisket'),
+    cuts,
   };
 }
 

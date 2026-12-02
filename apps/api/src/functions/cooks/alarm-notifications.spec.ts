@@ -9,7 +9,7 @@ import type { InvocationContext, Timer } from '@azure/functions';
 import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
-import { ALARM_CATEGORY, type Alarm } from './alarm-rule';
+import { ALARM_CATEGORY, type Alarm } from './active-cook/active-cook';
 import {
   ALARM_NOTIFICATIONS_SCHEDULE,
   alarmNotificationsHandler,

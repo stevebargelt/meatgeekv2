@@ -35,7 +35,7 @@ import { CosmosClient, type Container } from '@azure/cosmos';
 import type { TokenCredential } from '@azure/core-auth';
 import type { Cook } from '@meatgeekv2/api-interfaces';
 
-import { DEFAULT_SMOKER_RANGE } from '../../functions/cooks/smoker-rule';
+import { DEFAULT_SMOKER_RANGE } from '../../functions/cooks/active-cook/active-cook';
 import { CosmosAdapter } from './cosmos-adapter';
 import {
   closeEmulatorTier,
