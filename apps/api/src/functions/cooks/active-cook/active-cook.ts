@@ -21,6 +21,7 @@ import {
   clearAlarmsOnSmokerTargetChange,
   clearAlarmsOnStop,
   dueAlarmNotifications,
+  FOOD_PORTS,
   openAlarm,
   recordAlarmNotified,
   type Alarm,
@@ -682,7 +683,6 @@ function smokerAfterReadings(
  */
 function smokerReachDropped(cook: StoredCookDocument): Partial<StoredCookDocument> {
   return {
-    // Stryker disable next-line ConditionalExpression: equivalent, a cook with Cuts would write back its own milestonesAlerted.
     ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
     smokerReadyAlerted: smokerReadyAlertedOf(cook),
     targetsPending: undefined,
@@ -714,18 +714,16 @@ function smokerReachDropped(cook: StoredCookDocument): Partial<StoredCookDocumen
  * ({@link nextPendingTargets}).
  */
 
-const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
-
 type Probe = 'probe1' | 'probe2' | 'probe3' | 'probe4';
 
 function probeOf(port: FoodPort): Probe {
   return `probe${port}`;
 }
 
-/** The action label of a Milestone made from a probe target. */
-const BRIDGE_ACTION = 'Target reached';
-
-/** One Cut per probe target: Food Port N, named "Food N", one Milestone with id `probeN`. */
+/**
+ * One Cut per probe target: Food Port N, named "Food N", one Milestone with
+ * id `probeN` and the action "Target reached".
+ */
 function cutsForTargets(
   targets: TargetTemperatures | undefined,
   meatType: string | undefined
@@ -739,7 +737,7 @@ function cutsForTargets(
       name: `Food ${port}`,
       meatType: meatType !== undefined && meatType.trim() !== '' ? meatType : 'meat',
       foodPort: port,
-      milestones: [{ id: probeOf(port), temperature, action: BRIDGE_ACTION }],
+      milestones: [{ id: probeOf(port), temperature, action: 'Target reached' }],
     });
   }
   return cuts;
@@ -817,7 +815,6 @@ function probesReachedOf(cuts: readonly Cut[]): TargetsReached {
     let at: string | undefined;
     for (const m of cutOn(cuts, port)?.milestones ?? []) {
       if (m.state === 'reached' && m.reachedAt !== undefined) {
-        // Stryker disable next-line EqualityOperator: equivalent, two reaches at the same time give the same reachedAt.
         if (at === undefined || Date.parse(m.reachedAt) > Date.parse(at)) at = m.reachedAt;
       }
     }
@@ -922,8 +919,9 @@ function alarmsAfterReadings(
     {
       target: hasTarget ? currentSmokerTarget(smoker) : undefined,
       range: smoker.smokerRange,
-      // Stryker disable next-line ConditionalExpression: equivalent, the Smoker rule stores a pending Smoker Ready without a readyAt.
-      readyAt: smoker.smokerReady.state === 'ready' ? smoker.smokerReady.readyAt : undefined,
+      // Only a ready Smoker Ready has a readyAt: the Smoker rule and a legacy
+      // cook's reach store a pending one without it.
+      readyAt: smoker.smokerReady.readyAt,
     },
     readings
   );
@@ -939,7 +937,9 @@ function alarmsOnSmokerTargetChange(
   to: number | undefined,
   at: string
 ): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
-  const from = cook.targetTemps?.grill;
+  // A stored value that is not a number (an old document's) is no Smoker Target.
+  const grill = cook.targetTemps?.grill;
+  const from = typeof grill === 'number' ? grill : undefined;
   return alarmFields(clearAlarmsOnSmokerTargetChange(alarmStateOf(cook), { from, to }, at));
 }
 

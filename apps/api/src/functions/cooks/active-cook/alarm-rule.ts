@@ -95,7 +95,8 @@ export type FoodPortKey = `${FoodPort}`;
 /** What the Food Probe Lost rule needs of a Cut. */
 export type FoodPortCut = Pick<Cut, 'id' | 'foodPort'>;
 
-const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
+/** Food Ports 1 to 4, in order. */
+export const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
 
 export interface AlarmRuleState {
   readonly alarms: readonly Alarm[];

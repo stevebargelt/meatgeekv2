@@ -962,6 +962,18 @@ describe("Active Cook: the Owner's commands (#668)", () => {
       writes: 2,
     },
     {
+      name: 'Cuts edited: a stored Smoker Target that is not a number is none, so clearing it keeps the open Alarm',
+      cook: {
+        ...AT_225,
+        targetTemps: { grill: null } as unknown as StoredCookDocument['targetTemps'],
+        smokerReady: READY,
+        alarms: [OPEN],
+      },
+      steps: [edited({}, 20)],
+      expected: { alarms: [OPEN] },
+      writes: 1,
+    },
+    {
       name: 'Cuts edited: never counts a late Reading from while the Smoker Target was cleared',
       cook: { targetTemps: { grill: 225 } },
       steps: [
@@ -1388,8 +1400,10 @@ describe("Active Cook: the lock screen's Cuts (#355, #380)", () => {
       names: NAMES,
     },
     {
-      name: 'the first of two Milestones reached at the same time',
-      cook: { cuts: [withStates(reached(3), reached(3))] },
+      name: 'the first of two Milestones reached at the same instant, however its time is written',
+      cook: {
+        cuts: [withStates(reached(3), { ...reached(3), reachedAt: at(3).replace('.000Z', 'Z') })],
+      },
       targets: { probe1: 165 },
       reached: { probe1: { reachedAt: at(3) } },
       names: NAMES,
