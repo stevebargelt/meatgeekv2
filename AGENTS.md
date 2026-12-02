@@ -27,6 +27,7 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 | `docs/architecture/likec4` | Architecture model; its own npm package, outside the workspaces | LikeC4 |
 | `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step | Node |
 | `tools/owner-checks` | The owner's phone checks as one command: `tools/owner-checks/run <id>` sets up simdevice and a Cook in dev, then asks y/n ([owner checks](docs/development/owner-checks.md)) | Node |
+| `tools/proofs` | Proof scripts: an owner check that is only commands, run against dev by `proof.yml` once the owner approves; `tools/proofs/proofs.test.sh` | bash |
 
 ## Commands
 
@@ -113,6 +114,7 @@ is that, locally):
 node tools/no-real-time/check.mjs                      # no-real-time-guard job
 node tools/bounded-run/run-tests.mjs                   # no-real-time-guard job: the Lint step's time limit
 node tools/owner-checks/run-tests.mjs                  # no-real-time-guard job: the owner-check runner
+bash tools/proofs/proofs.test.sh                      # shellcheck job: the proof library and proof scripts
 bash tools/shell-checks/shellcheck.sh                  # shellcheck job; tools: tools/shell-checks/install-tools.sh DIR
 bash tools/shell-checks/workflows.sh                   # workflow-lint job (actionlint, zizmor)
 bash tools/shell-checks/portability.sh run /bin/bash   # shell-portability job (macOS bash 3.2, dash)
@@ -184,7 +186,8 @@ test target, the stub UI tests included. Nothing waits on it. On a merge that to
 `collector.yml` checks and builds the Device's collector and publishes the GitHub release `collector-v<version>`
 when that version has none yet.
 
-Not started by a merge: `infra-deploy-prod.yml` (manual, plan only), `mutation.yml`'s whole-project run (nightly at
+Not started by a merge: `infra-deploy-prod.yml` (manual, plan only), `proof.yml` (manual; waits for the owner's
+approval in `dev-proof`, then runs a proof against dev: [proofs](docs/development/proofs.md)), `mutation.yml`'s whole-project run (nightly at
 06:47 UTC and on demand; uploads the StrykerJS reports), `ios-live-proof.yml` (daily at 09:17 UTC and on
 demand), `test-repeat.yml` (nightly at 07:17 UTC on what changed since its last run, every suite on Sundays, and on
 demand; a failing suite opens a `needs-triage` issue), `infra-dev-apply-watch.yml` (every 6 hours and on demand; goes
