@@ -21,7 +21,8 @@
       }
     },
     "lint": {
-      "executor": "@nx/eslint:lint"
+      "executor": "nx:run-commands",
+      "options": { "command": "node tools/lint-baseline/check.mjs libs/api-specs" }
     },
     "test": {
       "executor": "@nx/jest:jest",
