@@ -543,6 +543,14 @@ What it creates (and nothing else):
    `development` variable. See
    [Dev iOS public-client registration](#dev-ios-public-client-registration-har-159).
 
+5. **The dev Device telemetry app (#580)** — the one Entra app every Device's
+   collector signs in as to send telemetry to Azure Monitor, and its service
+   principal. No secret, no certificate, no role, no Graph permission:
+   onboarding adds each Device's certificate. It publishes
+   `DEV_DEVICE_TELEMETRY_CLIENT_ID` and `DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID`
+   as GitHub `development` variables. See
+   [Dev Device telemetry app](#dev-device-telemetry-app-580).
+
 A **V1-safety guard** (`assert_v2_name`) refuses to operate on any name that is
 not unambiguously `meatgeek-v2` / `meatgeekv2`, and explicitly rejects the known
 V1 identifiers (`meatgeek-shared`, `meatgeekterraformstate`). This is the last
@@ -944,6 +952,48 @@ Function App's Easy Auth `allowed_applications`
 include `DEV_IOS_CLIENT_ID`, or the API rejects the app's tokens. Bootstrap
 does not edit that file; the dev id (`b422c945-cb04-4d97-a816-3f20eb54176b`)
 is in `environments/dev.tfvars` as caller 5 (HAR-163).
+
+### Dev Device telemetry app (#580)
+
+Every Device runs an OpenTelemetry Collector that exports traces, metrics and
+logs straight to Azure Monitor, signed in to Entra as one shared app with a
+certificate of its own ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)).
+`bootstrap_dev_device_telemetry_registration` creates that app, right after the
+iOS step.
+
+**What it creates (create-if-absent):**
+
+| Object | Shape |
+| ------ | ----- |
+| App registration `meatgeek-v2-dev-device-telemetry` (the constant `DEV_DEVICE_TELEMETRY_APP_NAME`; not overridable, onboarding finds the app by this name) | Single tenant (`AzureADMyOrg`). No redirect URI, no API permission, no federated credential. **No client secret**: a read-back on every run aborts if one has been added, naming its keyId. Two apps with the name abort the run before anything changes. |
+| Its service principal | The principal Terraform grants Monitoring Metrics Publisher on the DCR. Bootstrap grants it no role. |
+
+**What it never creates.** No certificate: onboarding (operator-run, has
+Graph) adds one per Device, named by Device id, and `revoke-device.sh` removes
+it. Bootstrap never lists them for removal, so a re-run keeps every Device's
+certificate. CI's apply identity gets no Graph permission for this app
+([ADR 0017](../adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md)):
+Terraform reads the object id from `dev.tfvars`, never from Graph.
+
+**What it writes to the GitHub `development` environment:**
+
+| Name | Kind | When |
+| ---- | ---- | ---- |
+| `DEV_DEVICE_TELEMETRY_CLIENT_ID` | variable | Every run, if it differs. The app's appId, which the collector signs in with. |
+| `DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID` | variable | Every run, if it differs. The service principal's object id. |
+
+`gh` must be authenticated for this step; it aborts before creating anything
+otherwise.
+
+**After the run.** The summary block headed `dev Device telemetry app` prints
+both ids and the line for `environments/dev.tfvars`:
+
+```hcl
+device_telemetry_principal_object_id = "<DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID>"
+```
+
+The variable accepts only an empty string or a bare GUID. Bootstrap does not
+edit `dev.tfvars`; the role grant that reads the variable sets it.
 
 ---
 

@@ -187,6 +187,22 @@ variable "app_deploy_principal_object_id" {
   default     = ""
 }
 
+# The Device telemetry app's service principal OBJECT id (not its client id),
+# created by bootstrap (bootstrap_dev_device_telemetry_registration, #580). A
+# variable, not a Graph lookup, because CI's apply identity has no Graph
+# permission (ADR 0017). The DCR's Monitoring Metrics Publisher grant reads it
+# (#433 ticket 5b); until that grant exists, nothing does.
+variable "device_telemetry_principal_object_id" {
+  description = "Service principal OBJECT ID of the meatgeek-v2-<env>-device-telemetry Entra app every Device's collector signs in as (bootstrap-emitted DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID). Empty (default) means the app is not wired into this environment."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.device_telemetry_principal_object_id == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.device_telemetry_principal_object_id))
+    error_message = "device_telemetry_principal_object_id must be empty or a bare GUID (the service principal object id bootstrap prints)."
+  }
+}
+
 # Security Configuration
 variable "allowed_ip_ranges" {
   description = "IP ranges allowed to access resources (CIDR notation)"
