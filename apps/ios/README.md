@@ -369,6 +369,10 @@ mode before it reads the config). Sign-in always succeeds, and
 `GET /users/me` is 404 until `PUT /users/me` (saving the default smoker range)
 creates one with the account's name "UI Test Account" and email
 `ui-test@example.test`.
+UI test mode also turns UIKit's animations off (`UIView.setAnimationsEnabled(false)`
+in `AppComposition`, #444): XCUITest waits for the app to go idle after every
+tap, swipe and keystroke, and a push or sheet that animates makes that wait
+longer.
 
 The device routes are served by `StubDevices`, an actor holding one launch's
 devices in memory:
