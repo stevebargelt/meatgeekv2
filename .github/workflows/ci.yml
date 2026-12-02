@@ -622,7 +622,7 @@ jobs:
         run: node tools/bounded-run/run-tests.mjs
 
   # Shell and workflow checks (#464). Credential-less: contents: read, no
-  # secret, no Azure identity. Not required checks yet. Tool versions and
+  # secret, no Azure identity. Required through `check`. Tool versions and
   # checksums live in tools/shell-checks/install-tools.sh. See
   # docs/development/ci-cd.md#shell-and-workflow-checks.
   shellcheck:
@@ -767,3 +767,41 @@ jobs:
 
       - name: Script suites under bash 3.2 and dash
         run: /bin/bash tools/shell-checks/portability.sh run /bin/bash
+
+  # `check` is the one context `main`'s branch rule requires. Do not rename it; a new job goes in its `needs`.
+  # always() runs it after a needed job failed or was cancelled, so it reports
+  # red instead of skipped. A needed job that was skipped counts as passing.
+  # libs/api-interfaces/src/lib/ci-check-job.spec.ts fails when a job is
+  # missing from `needs`.
+  check:
+    if: always()
+    needs:
+      - setup
+      - lint-and-test
+      - api-cosmos-emulator
+      - web-e2e
+      - build-typescript
+      - build-go
+      - validate-infrastructure
+      - security-scan
+      - architecture-model
+      - no-real-time-guard
+      - shellcheck
+      - workflow-lint
+      - shell-changes
+      - shell-portability
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Result of each needed job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+
+      - name: Fail when a needed job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "::error::A job check needs failed or was cancelled; see the step above."
+          exit 1
