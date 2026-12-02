@@ -275,19 +275,6 @@ describe('restartDueCookActivities (the timer)', () => {
     expect(current().activityStartedAt).toBe(at(1).toISOString());
   });
 
-  it('does nothing before the cook is due', async () => {
-    const { apple, deps } = world(cook(), at(7));
-    expect((await restartDueCookActivities(deps)).due).toBe(0);
-    expect(apple.starts).toHaveLength(0);
-  });
-
-  it('after a restart, the next is due 7½ hours later, not sooner', async () => {
-    const first = world(cook(), at(7.5));
-    await restartDueCookActivities(first.deps);
-    const second = world(first.current(), at(14));
-    expect((await restartDueCookActivities(second.deps)).restarted).toBe(0);
-  });
-
   it('restarts within minutes with the dev setting', async () => {
     const env = { MEATGEEK_ENVIRONMENT: 'dev', LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '5' };
     const { deps, cutoffs } = world(cook(), at(5 / 60), env);

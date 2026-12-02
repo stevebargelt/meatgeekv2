@@ -1,4 +1,4 @@
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import type { Alarm } from './alarm-rule';
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 

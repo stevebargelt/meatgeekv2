@@ -6,7 +6,8 @@ import type {
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
-import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts';
+import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../target-alerts';
+import type { AlarmRuleStored } from './stored-types';
 
 /**
  * The Alarm rule and its kinds: Smoker out of Range (#296, spec #293) and
@@ -87,24 +88,6 @@ export const ALARM_REPEAT_MS = 2 * 60 * 1000;
 export const ALARM_CATEGORY = 'ALARM_RAISED';
 
 export type { Alarm, AlarmKind };
-
-/** Stored only. */
-export interface AlarmRuleStored {
-  /** The first Reading of the current excursion while no Alarm is open. */
-  readonly outSince?: string;
-  /** The first Reading back inside while an Alarm is open. */
-  readonly insideSince?: string;
-  /** The newest Reading time looked at. */
-  readonly seen?: string;
-  /** Food Port → the first Reading without a temperature, while no Alarm is open for it. */
-  readonly foodLostSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
-  /** Food Port → the first Reading back with a temperature, while an Alarm is open for it. */
-  readonly foodBackSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
-  /** The newest Reading time the Food Probe Lost rule looked at. */
-  readonly foodSeen?: string;
-  /** Alarm id → when its last Notification was sent (server clock). */
-  readonly notifiedAt?: Readonly<Record<string, string>>;
-}
 
 /** A Food Port as a stored record key. */
 export type FoodPortKey = `${FoodPort}`;

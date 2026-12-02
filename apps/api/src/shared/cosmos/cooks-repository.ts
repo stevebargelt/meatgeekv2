@@ -11,21 +11,12 @@ import type {
   Cook,
   CookStatus,
   Cut,
-  MilestonesPending,
-  MilestonesSeen,
-  SmokerReadyStored,
   SmokerTargetChange,
-  TargetsAlerted,
-  TargetsPending,
   TargetsReached,
   TargetTemperatures,
 } from '@meatgeekv2/api-interfaces';
 
-import type { AlarmRuleStored } from '../../functions/cooks/alarm-rule';
-import { alarmsOnStop } from '../../functions/cooks/cook-alarms';
-import { milestoneStateOf } from '../../functions/cooks/cook-milestones';
-import { smokerStateOf } from '../../functions/cooks/cook-smoker';
-import { getCosmosAdapter } from './cosmos-adapter';
+import type { ActiveCookStoredFields } from '../../functions/cooks/active-cook/active-cook';
 
 /**
  * MG-85 — the ONE place a stored cooks document becomes an api-interfaces
@@ -69,19 +60,20 @@ void cookFieldsAreExhaustive;
 
 /** A cooks document as Cosmos returns it: the Cook fields PLUS whatever system
  *  (or legacy) properties the store carries at runtime, which the static type
- *  cannot see. Never returned to a caller without going through {@link toCook}. */
+ *  cannot see. Never returned to a caller without going through {@link projectCook}. */
 type StoredCook = Cook;
 
 /** A stored cook with the fields that are stored but never returned: the
  *  Smoker Ready rule's own state (#368, see
- *  apps/api/src/functions/cooks/cook-smoker.ts); the Cook's Cuts and the Milestone rule's state (#355, see
- *  apps/api/src/functions/cooks/cook-milestones.ts); and the `reachedAt` whose
+ *  apps/api/src/functions/cooks/active-cook/cook-smoker.ts); the Cook's Cuts and the Milestone rule's state (#355, see
+ *  apps/api/src/functions/cooks/active-cook/cook-milestones.ts); and the `reachedAt` whose
  *  alert Apple accepted, for the smoker and per Milestone (#244, see
- *  apps/api/src/functions/cooks/target-alerts.ts). */
-export interface StoredCookDocument extends Cook {
-  /** The Smoker Target lives in `targetTemps.grill` (#362: {@link toCook} returns
+ *  apps/api/src/functions/cooks/active-cook/alerts-due.ts). The rules' own
+ *  state is {@link ActiveCookStoredFields}, private to the Active Cook module (#669). */
+export interface StoredCookDocument extends Cook, ActiveCookStoredFields {
+  /** The Smoker Target lives in `targetTemps.grill` (#362: {@link projectCook} returns
    *  it as `smokerTarget`). Probe keys are only on cooks stored before Cuts
-   *  (#355's bridge, ./cook-milestones.ts `milestoneStateOf`). */
+   *  (#355's bridge, the Active Cook module's `milestoneStateOf`). */
   targetTemps?: TargetTemperatures;
   /** Probe keys mirror reached Milestones. A `grill` key is #237's smoker
    *  reach, left on cooks stored before #368. Never returned. */
@@ -90,24 +82,15 @@ export interface StoredCookDocument extends Cook {
   meatType?: string;
   /** On cooks stored before Cuts: the weight, now on each Cut. */
   weight?: number;
-  targetsPending?: TargetsPending;
-  targetsSeen?: TargetsPending;
-  targetsAlerted?: TargetsAlerted;
   /** #355: the Cook's Cuts, each with its Milestones. */
   cuts?: Cut[];
-  milestonesPending?: MilestonesPending;
-  milestonesSeen?: MilestonesSeen;
   /** #355: per Milestone id, the `reachedAt` whose alert every phone answered. */
   milestonesAlerted?: Record<string, string>;
   /** #368: every Smoker Target the Owner set, with when; the last is current
    *  and equals `targetTemps.grill` while the Cook has one. Returned (#369). */
   smokerTargets?: SmokerTargetChange[];
-  /** #368: the Smoker Ready rule's pending and newest-seen Reading times. */
-  smokerReadyStored?: SmokerReadyStored;
   /** #368: the `readyAt` whose Smoker Ready Notification every phone answered. */
   smokerReadyAlerted?: string;
-  /** #296: the Alarm rule's excursion, clear-run, newest-seen and Notification times. */
-  alarmsStored?: AlarmRuleStored;
   /** #250: when the lock-screen activity's last update was accepted by Apple. */
   activityUpdatedAt?: string;
   /** #250: the content state of that update, so the end carries the last temperatures. */
@@ -143,10 +126,26 @@ export type ActiveCookUpdateResult =
 export const UPDATE_ACTIVE_COOK_MAX_ATTEMPTS = 3;
 
 /**
- * Projects a stored document onto the api-interfaces Cook shape. Absent fields
- * stay absent (no `undefined` keys are introduced).
+ * #667: what the repository asks the Cook's rules, so it imports none of them.
+ * The Active Cook module provides it (apps/api/src/functions/cooks/active-cook/
+ * active-cook.ts `storedCookRules`); ../../functions/cooks/get-cooks-repository.ts
+ * and the tests pass it in.
  */
-export function toCook(document: StoredCook): Cook {
+export interface StoredCookRules {
+  /** The fields a returned Cook derives from the stored document (the Smoker
+   *  Target history, Smoker Range, Smoker Ready, and a pre-Cuts cook's Cuts). */
+  returnedFields(document: StoredCookDocument): Partial<Cook>;
+  /** The fields Stop writes at `endTime` besides `status` and `endTime`, or
+   *  `undefined` for none. */
+  stopped(document: StoredCookDocument, endTime: string): Partial<StoredCookDocument> | undefined;
+}
+
+/**
+ * Projects a stored document onto the api-interfaces Cook shape. Absent fields
+ * stay absent (no `undefined` keys are introduced); `rules` adds the fields a
+ * Cook derives from its stored document.
+ */
+export function projectCook(document: StoredCook, rules: StoredCookRules): Cook {
   const source = document as unknown as Record<string, unknown>;
   const cook: Record<string, unknown> = {};
   for (const field of COOK_FIELDS) {
@@ -160,22 +159,7 @@ export function toCook(document: StoredCook): Cook {
   if (cook['smokerTarget'] === undefined && typeof grill === 'number') {
     cook['smokerTarget'] = grill;
   }
-  // #369: the Smoker Target history, Smoker Range and Smoker Ready, always.
-  // A cook stored before #368 has none of them stored: its history is its
-  // start's Smoker Target, its range the default and Smoker Ready as #237's
-  // reach left it (./cook-smoker.ts `smokerStateOf`).
-  const smoker = smokerStateOf(document as StoredCookDocument);
-  cook['smokerTargets'] = smoker.smokerTargets.map(change => ({ ...change }));
-  cook['smokerRange'] = smoker.smokerRange;
-  cook['smokerReady'] = { ...smoker.smokerReady };
-  // A cook stored before Cuts has probe targets instead: return the Cuts the
-  // Milestone rule runs on for it (./cook-milestones.ts `milestoneStateOf`, the
-  // #355 bridge), so its Milestones can be seen and acknowledged.
-  if (cook['cuts'] === undefined) {
-    const bridged = milestoneStateOf(document as StoredCookDocument).cuts;
-    if (bridged.length > 0) cook['cuts'] = bridged;
-  }
-  return cook as unknown as Cook;
+  return { ...cook, ...rules.returnedFields(document as StoredCookDocument) } as unknown as Cook;
 }
 
 /**
@@ -239,7 +223,7 @@ export const MAX_PAGE_SIZE = 100;
  * transactional batch as the cook: either the cook and its lock both commit or
  * neither does. Its id is `active-device:<deviceId>`. Cook ids are UUIDs, so the
  * prefix keeps the two id spaces apart. `docType` marks it so the list query can
- * exclude it; it never goes through {@link toCook} and never reaches a caller.
+ * exclude it; it never goes through {@link projectCook} and never reaches a caller.
  */
 export const ACTIVE_DEVICE_LOCK_DOC_TYPE = 'activeDeviceLock';
 
@@ -397,8 +381,16 @@ export class CooksRepository {
    * @param container the cooks container from the shared adapter
    *   (`adapter.getCooksContainer()`). Injected so unit tests run against a fake
    *   with no Azure and no credentials.
+   * @param rules what the Cook's rules answer about a stored cook (#667).
    */
-  constructor(private readonly container: Container) {}
+  constructor(
+    private readonly container: Container,
+    private readonly rules: StoredCookRules
+  ) {}
+
+  private toCook(document: StoredCook): Cook {
+    return projectCook(document, this.rules);
+  }
 
   /**
    * Point-reads a cook by `(userId, id)`. Passing `userId` as the partition-key
@@ -415,7 +407,7 @@ export class CooksRepository {
     if (document === undefined || isLockDocument(document)) {
       return { cook: undefined, requestCharge };
     }
-    return { cook: toCook(document), requestCharge };
+    return { cook: this.toCook(document), requestCharge };
   }
 
   /** #250: the cook as stored, with the stored-only fields. Internal callers
@@ -437,7 +429,7 @@ export class CooksRepository {
    *
    * Returns the RAW stored document (system properties included) because
    * stopCook replaces the whole document and must not drop stored fields it does
-   * not model; public methods map it through {@link toCook} before returning.
+   * not model; public methods map it through {@link projectCook} before returning.
    */
   private readCookWithEtag(userId: string, id: string) {
     return this.readDocument<StoredCook>(userId, id);
@@ -531,7 +523,7 @@ export class CooksRepository {
 
       if (batch.ok) {
         const stored = batch.results[0]?.resourceBody as unknown as StoredCook | undefined;
-        return { outcome: 'created', cook: toCook(stored ?? cook), requestCharge };
+        return { outcome: 'created', cook: this.toCook(stored ?? cook), requestCharge };
       }
 
       const [cookStatus, lockStatus] = batch.statuses;
@@ -543,7 +535,7 @@ export class CooksRepository {
           // replay we can answer. Surface it as a failure.
           throw batchError(409);
         }
-        return { outcome: 'replayed', cook: toCook(existing.document), requestCharge };
+        return { outcome: 'replayed', cook: this.toCook(existing.document), requestCharge };
       }
 
       lastFailure = firstFailure(batch.statuses);
@@ -652,7 +644,7 @@ export class CooksRepository {
       // converge on the winner's endTime instead of the last write silently
       // overwriting it.
       if (existing.document.status === 'completed') {
-        return { cook: toCook(existing.document), requestCharge, transitioned: false };
+        return { cook: this.toCook(existing.document), requestCharge, transitioned: false };
       }
 
       // Replace the WHOLE stored document (unmodelled stored fields survive the
@@ -662,8 +654,10 @@ export class CooksRepository {
         ...document,
         status: 'completed',
         endTime,
-        // #296: stopping clears the open Alarm, so nothing is sent for it again.
-        ...(document.alarms === undefined ? {} : alarmsOnStop(document, endTime)),
+        // #296, #667: the fields the Active Cook module gives for a stop
+        // (`storedCookRules.stopped`) clear the open Alarms, so nothing is sent
+        // for them again.
+        ...this.rules.stopped(document, endTime),
       };
 
       // MG-84: if this cook holds its device lock, release the lock in the same
@@ -686,7 +680,7 @@ export class CooksRepository {
         requestCharge += batch.requestCharge;
         if (batch.ok) {
           const stored = batch.results[0]?.resourceBody as unknown as StoredCook | undefined;
-          return { cook: toCook(stored ?? stopped), requestCharge, transitioned: true };
+          return { cook: this.toCook(stored ?? stopped), requestCharge, transitioned: true };
         }
         // 412: the cook changed since our read (a concurrent stop). 404: the lock
         // went away. Either way re-read and decide again within the budget.
@@ -703,7 +697,7 @@ export class CooksRepository {
           .replace<StoredCook>(stopped, ifMatch(existing.etag));
         requestCharge += response.requestCharge;
         return {
-          cook: toCook(response.resource ?? stopped),
+          cook: this.toCook(response.resource ?? stopped),
           requestCharge,
           transitioned: true,
         };
@@ -750,7 +744,12 @@ export class CooksRepository {
       }
       const fields = change(document);
       if (fields === undefined) {
-        return { outcome: 'unchanged', cook: toCook(document), stored: document, requestCharge };
+        return {
+          outcome: 'unchanged',
+          cook: this.toCook(document),
+          stored: document,
+          requestCharge,
+        };
       }
       // A field set to `undefined` is removed: JSON drops it on the write.
       const next: StoredCookDocument = { ...document, ...fields };
@@ -760,7 +759,7 @@ export class CooksRepository {
           .replace<StoredCookDocument>(next, ifMatch(existing.etag));
         requestCharge += response.requestCharge;
         const stored = response.resource ?? next;
-        return { outcome: 'updated', cook: toCook(stored), stored, requestCharge };
+        return { outcome: 'updated', cook: this.toCook(stored), stored, requestCharge };
       } catch (error) {
         if (statusCodeOf(error) === 412 && attempt < UPDATE_ACTIVE_COOK_MAX_ATTEMPTS) {
           continue;
@@ -883,7 +882,7 @@ export class CooksRepository {
     const response = await iterator.fetchNext();
 
     return {
-      cooks: response.resources.map(toCook),
+      cooks: response.resources.map(document => this.toCook(document)),
       continuationToken: response.hasMoreResults ? response.continuationToken : undefined,
       requestCharge: response.requestCharge,
     };
@@ -908,14 +907,4 @@ export class CooksRepository {
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
     return { deviceIds, requestCharge: response.requestCharge };
   }
-}
-
-/**
- * The repository wired to the shared adapter's cooks container. Both the cooks
- * handlers and (through the adapter) the health probe reach Cosmos through this
- * same client/credential/database/container — a green health check cannot
- * diverge from the handlers' real path.
- */
-export function getCooksRepository(): CooksRepository {
-  return new CooksRepository(getCosmosAdapter().getCooksContainer());
 }

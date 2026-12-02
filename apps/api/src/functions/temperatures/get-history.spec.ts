@@ -36,6 +36,7 @@ import {
   withinCookWindow,
   type TemperatureHistoryHandlerDeps,
 } from './get-history';
+import { storedCookRules } from '../cooks/active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -100,7 +101,9 @@ function setup() {
   const temperatures = new FakeTemperaturesContainer();
   const cooks = new FakeCooksContainer();
   const getDevicesRepository = jest.fn(() => new DevicesRepository(devices.asContainer()));
-  const getCooksRepository = jest.fn(() => new CooksRepository(cooks.asContainer()));
+  const getCooksRepository = jest.fn(
+    () => new CooksRepository(cooks.asContainer(), storedCookRules)
+  );
   const getTemperaturesRepository = jest.fn(
     () => new TemperaturesRepository(temperatures.asContainer())
   );

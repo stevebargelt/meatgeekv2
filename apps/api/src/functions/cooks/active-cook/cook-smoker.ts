@@ -1,6 +1,6 @@
 import type { SmokerReady, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import { alarmsOnSmokerTargetChange } from './cook-alarms';
 import { milestonesAlertedOf, nonEmpty } from './cook-milestones';
 import {
@@ -9,7 +9,7 @@ import {
   DEFAULT_SMOKER_RANGE,
   type SmokerRuleState,
 } from './smoker-rule';
-import { smokerReadyAlertedOf } from './target-alerts';
+import { smokerReadyAlertedOf } from './alerts-due';
 
 /**
  * #368 — the Smoker Target, Smoker Range and Smoker Ready (./smoker-rule.ts)

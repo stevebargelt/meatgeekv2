@@ -1,10 +1,10 @@
 import type { Cut } from '@meatgeekv2/api-interfaces';
 
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import { activityContentState } from './cook-activity';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import { activityContentState } from '../cook-activity';
 import { cutsForTargets, editProbeTargets, milestoneStateOf } from './cook-milestones';
 import { applyMilestoneReadings } from './milestone-rule';
-import { at, COOK, Harness, OWNER, phoneToken } from './targets-harness.testing';
+import { at, COOK, Harness, OWNER, phoneToken } from '../targets-harness.testing';
 
 /**
  * #355 — the Milestone rule on the reading stream, with the contract

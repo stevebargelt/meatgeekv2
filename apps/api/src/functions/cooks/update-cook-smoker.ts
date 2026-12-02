@@ -6,7 +6,8 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { isPlainObject } from '../../shared/cosmos/users-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
@@ -17,9 +18,13 @@ import {
   readJsonBody,
   validationError,
 } from '../devices/devices-http';
-import { changeOn, type ActiveCookEvent } from './active-cook/active-cook';
+import {
+  changeOn,
+  invalidSmokerRange,
+  invalidSmokerTarget,
+  type ActiveCookEvent,
+} from './active-cook/active-cook';
 import { deviceNotOwnedBody } from './device-ownership';
-import { invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
 /**

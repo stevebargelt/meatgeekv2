@@ -17,6 +17,7 @@ import {
 } from '../../shared/cosmos/fake-cooks-container.testing';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { acknowledgeAlarmHandler, type AcknowledgeAlarmDeps } from './acknowledge-alarm';
+import { storedCookRules } from './active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -77,7 +78,7 @@ const OPEN: Alarm = {
 
 class Harness {
   readonly container = new FakeCooksContainer();
-  readonly repository = new CooksRepository(this.container.asContainer());
+  readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
   readonly deps: AcknowledgeAlarmDeps = {
     resolvePrincipal: principalFromRequest,

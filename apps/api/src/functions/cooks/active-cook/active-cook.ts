@@ -1,13 +1,25 @@
-import type { Alarm, TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type { Alarm, Cook, Cut, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
-import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import {
+  projectCook,
+  type StoredCookDocument,
+  type StoredCookRules,
+} from '../../../shared/cosmos/cooks-repository';
 import {
   alarmFields,
   alarmsAfterReadings,
   alarmsOnSmokerTargetChange,
+  alarmsOnStop,
   alarmStateOf,
-} from '../cook-alarms';
-import { milestoneFields, milestoneStateOf } from '../cook-milestones';
+} from './cook-alarms';
+import {
+  cutNamesOf,
+  milestoneFields,
+  milestoneStateOf,
+  nextPendingTargets,
+  probesReachedOf,
+  type Probe,
+} from './cook-milestones';
 import {
   hasSmokerTarget,
   smokerAfterReadings,
@@ -15,16 +27,39 @@ import {
   smokerReachDropped,
   smokerStateOf,
   smokerTargetChange,
-} from '../cook-smoker';
-import { acknowledgeAlarm, dueAlarmNotifications } from '../alarm-rule';
+} from './cook-smoker';
+import {
+  acknowledgeAlarm,
+  dueAlarmNotifications,
+  openAlarm,
+  recordAlarmNotified,
+} from './alarm-rule';
 import {
   acknowledgeMilestone,
   applyMilestoneReadings,
   editCuts,
   type CutInput,
-} from '../milestone-rule';
-import { changeSmokerRange } from '../smoker-rule';
-import { dueAlerts, type DueAlert } from '../target-alerts';
+} from './milestone-rule';
+import { changeSmokerRange, startSmoker } from './smoker-rule';
+import type { DueAlert } from '../target-alerts';
+import { dueAlerts, recordAlerted } from './alerts-due';
+
+/**
+ * #669: the module's public surface. Everything else in this folder (the
+ * pure rules, their stored adapters and the stored-only types) is private:
+ * the api's ESLint `no-restricted-imports` rule fails an import of it from
+ * outside the folder.
+ */
+export type { ActiveCookStoredFields } from './stored-types';
+export {
+  ALARM_CATEGORY,
+  alarmPayload,
+  alarmText,
+  foodProbeLostText,
+  type Alarm,
+} from './alarm-rule';
+export { invalidCuts, type CutInput, type MilestoneInput } from './milestone-rule';
+export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
 
 /**
  * #666 — the Active Cook module: the one place that decides what an Active
@@ -43,10 +78,14 @@ import { dueAlerts, type DueAlert } from '../target-alerts';
  * (../cook-smoker.ts `smokerReachDropped`). The rules themselves
  * (../smoker-rule.ts, ../milestone-rule.ts, ../alarm-rule.ts) sit behind it.
  *
- * It handles Readings arrived (#666) and the Owner's commands on an Active
+ * It handles Readings arrived (#666), the Owner's commands on an Active
  * Cook (#668): Smoker Target set, Smoker Range set, Cuts edited, Milestone
- * acknowledged and Alarm acknowledged. Device Silent, Start's initial fields
- * and the Live Activity's content stay where they are.
+ * acknowledged and Alarm acknowledged, and the bookkeeping of what was sent
+ * (#667): Alerts notified, Alarm notified, Activity updated and Activity
+ * restarted. The bookkeeping events write only what they record: no legacy
+ * cleanup, as before. Stop's fields come from {@link storedCookRules}, which
+ * the repository asks instead of importing a rule (#667). Device Silent,
+ * Start's initial fields and the Live Activity's content stay where they are.
  */
 
 /** Readings from a Device reached the API for the Cook its lock names (#586). */
@@ -112,13 +151,70 @@ export interface AlarmAcknowledged {
   readonly at: string;
 }
 
+/**
+ * #244, #368: the Smoker Ready and Milestone alerts in `sent` were answered
+ * by every phone. Each is recorded only while the Cook still holds the
+ * `reachedAt` it was sent for. Nothing new to record: no write.
+ */
+export interface AlertsNotified {
+  readonly kind: 'alertsNotified';
+  readonly sent: readonly DueAlert[];
+}
+
+/**
+ * #296: the Notifications of the Alarms `alarmIds` were sent at `at` (server
+ * clock), so each repeats only after the interval. An Alarm cleared since is
+ * not recorded; none still open: no write.
+ */
+export interface AlarmNotified {
+  readonly kind: 'alarmNotified';
+  readonly alarmIds: readonly string[];
+  readonly at: Date;
+}
+
+/** The Live Activity fields an update or a restart stores (#250, #252). */
+export type ActivityFields = Pick<
+  StoredCookDocument,
+  | 'liveActivityChannelId'
+  | 'activityStartedAt'
+  | 'activityUpdatedAt'
+  | 'activityState'
+  | 'activityResubscribe'
+>;
+
+/**
+ * #250: the Live Activity update sent on `channelId` (the channel the Cook
+ * held when it was read) is recorded as `fields`. Another channel stored
+ * since: no write, so the newer channel is kept.
+ */
+export interface ActivityUpdated {
+  readonly kind: 'activityUpdated';
+  readonly channelId: string | undefined;
+  readonly fields: ActivityFields;
+}
+
+/**
+ * #252: the Live Activity restarted from `channelId` (the channel the Cook
+ * held when it was read) is recorded as `fields`. Another channel stored
+ * since: no write.
+ */
+export interface ActivityRestarted {
+  readonly kind: 'activityRestarted';
+  readonly channelId: string | undefined;
+  readonly fields: ActivityFields;
+}
+
 export type ActiveCookEvent =
   | ReadingsArrived
   | SmokerTargetSet
   | SmokerRangeSet
   | CutsEdited
   | MilestoneAcknowledged
-  | AlarmAcknowledged;
+  | AlarmAcknowledged
+  | AlertsNotified
+  | AlarmNotified
+  | ActivityUpdated
+  | ActivityRestarted;
 
 /** What `updateActiveCook` applies: the fields to write, or `undefined` for no write. */
 export type ActiveCookChange = (
@@ -248,6 +344,27 @@ function afterAlarmAcknowledged(
   return after === undefined || after === before ? undefined : alarmFields(after);
 }
 
+function afterAlertsNotified(
+  cook: StoredCookDocument,
+  event: AlertsNotified
+): Partial<StoredCookDocument> | undefined {
+  const next = recordAlerted(cook, event.sent);
+  return next.smokerReadyAlerted === cook.smokerReadyAlerted &&
+    JSON.stringify(next.milestonesAlerted) === JSON.stringify(cook.milestonesAlerted)
+    ? undefined
+    : next;
+}
+
+function afterAlarmNotified(
+  cook: StoredCookDocument,
+  event: AlarmNotified
+): Partial<StoredCookDocument> | undefined {
+  const before = alarmStateOf(cook);
+  let state = before;
+  for (const alarmId of event.alarmIds) state = recordAlarmNotified(state, alarmId, event.at);
+  return state === before ? undefined : alarmFields(state);
+}
+
 function fieldsOn(
   cook: StoredCookDocument,
   event: ActiveCookEvent
@@ -265,18 +382,137 @@ function fieldsOn(
       return afterMilestoneAcknowledged(cook, event);
     case 'alarmAcknowledged':
       return afterAlarmAcknowledged(cook, event);
+    case 'alertsNotified':
+      return afterAlertsNotified(cook, event);
+    case 'alarmNotified':
+      return afterAlarmNotified(cook, event);
+    case 'activityUpdated':
+    case 'activityRestarted':
+      // Only onto the channel the update or restart used.
+      return cook.liveActivityChannelId === event.channelId ? event.fields : undefined;
   }
 }
 
+/** The bookkeeping events: they write only what they record (no legacy cleanup). */
+function isBookkeeping(event: ActiveCookEvent): boolean {
+  return (
+    event.kind === 'alertsNotified' ||
+    event.kind === 'alarmNotified' ||
+    event.kind === 'activityUpdated' ||
+    event.kind === 'activityRestarted'
+  );
+}
 /**
  * The change `event` makes to an Active Cook, for `updateActiveCook`. Every
- * write it produces drops #237's smoker reach (Smoker Ready replaced it).
+ * write of a rule event drops #237's smoker reach (Smoker Ready replaced it);
+ * a bookkeeping event writes only what it records.
  */
 export function changeOn(event: ActiveCookEvent): ActiveCookChange {
   return cook => {
     const fields = fieldsOn(cook, event);
-    return fields === undefined ? undefined : { ...fields, ...smokerReachDropped(cook) };
+    if (fields === undefined || isBookkeeping(event)) return fields;
+    return { ...fields, ...smokerReachDropped(cook) };
   };
+}
+
+/**
+ * #369, #355: the fields a returned Cook derives from its stored document.
+ * The Smoker Target history, Smoker Range and Smoker Ready, always: a cook
+ * stored before #368 has none of them stored, so its history is its start's
+ * Smoker Target, its range the default and Smoker Ready as #237's reach left
+ * it (../cook-smoker.ts `smokerStateOf`). A cook stored before Cuts has probe
+ * targets instead: it returns the Cuts the Milestone rule runs on for it
+ * (../cook-milestones.ts `milestoneStateOf`, the #355 bridge), so its
+ * Milestones can be seen and acknowledged.
+ */
+function returnedFields(document: StoredCookDocument): Partial<Cook> {
+  const smoker = smokerStateOf(document);
+  const fields: Partial<Cook> = {
+    smokerTargets: smoker.smokerTargets.map(change => ({ ...change })),
+    smokerRange: smoker.smokerRange,
+    smokerReady: { ...smoker.smokerReady },
+  };
+  if (document.cuts !== undefined) return fields;
+  const bridged = milestoneStateOf(document).cuts;
+  return bridged.length > 0 ? { ...fields, cuts: [...bridged] } : fields;
+}
+
+/**
+ * #296: Stopped at `endTime` clears the open Alarms, so nothing is sent for
+ * them again. A cook that never had an Alarm: nothing.
+ */
+function stoppedFields(
+  document: StoredCookDocument,
+  endTime: string
+): Partial<StoredCookDocument> | undefined {
+  return document.alarms === undefined ? undefined : alarmsOnStop(document, endTime);
+}
+
+/** What the cooks repository asks about a stored cook (#667). */
+export const storedCookRules: StoredCookRules = { returnedFields, stopped: stoppedFields };
+
+/** A stored cook as the api-interfaces {@link Cook} a caller gets. */
+export function toCook(document: Cook): Cook {
+  return projectCook(document, storedCookRules);
+}
+
+/** The Cook's Cuts, with a pre-Cuts cook's bridged from its probe targets (#355). */
+export function cutsOf(cook: StoredCookDocument): readonly Cut[] {
+  return milestoneStateOf(cook).cuts;
+}
+
+/**
+ * #362, #368: the fields a Cook starts with at `at`: its Smoker Target as
+ * `targetTemps.grill`, the Smoker Target history starting with it, the Smoker
+ * Range (the Owner's default, else ±25 °F), Smoker Ready pending, and its
+ * Cuts with every Milestone pending. Assumes the values passed validation.
+ */
+export function startedFields(input: {
+  readonly smokerTarget?: number;
+  readonly cuts?: readonly CutInput[];
+  readonly ownerDefaultRange?: number;
+  readonly at: string;
+}): Partial<StoredCookDocument> {
+  const fields: Partial<StoredCookDocument> = smokerFields(
+    startSmoker({
+      smokerTarget: input.smokerTarget,
+      ownerDefaultRange: input.ownerDefaultRange,
+      at: input.at,
+    })
+  );
+  if (input.smokerTarget !== undefined) fields.targetTemps = { grill: input.smokerTarget };
+  if (input.cuts !== undefined) {
+    fields.cuts = [...editCuts({ cuts: [], pending: {}, seen: {} }, input.cuts).cuts];
+  }
+  return fields;
+}
+
+/**
+ * What the Live Activity shows of a Cook's Cuts (#355, #380): per Food Port,
+ * the next pending Milestone (its reached one when none is pending), the
+ * `reachedAt` of its reached, unacknowledged Milestone and its Cut's name.
+ */
+export function activityCutsOf(cook: StoredCookDocument): {
+  readonly targets: Partial<Record<Probe, number>>;
+  readonly reached: Partial<Record<Probe, { reachedAt: string }>>;
+  readonly names: Partial<Record<Probe, string>>;
+} {
+  const { cuts } = milestoneStateOf(cook);
+  return {
+    targets: nextPendingTargets(cuts),
+    reached: probesReachedOf(cuts),
+    names: cutNamesOf(cuts),
+  };
+}
+
+/** The Cook's Smoker Range, ±°F (the default on a cook stored before #368). */
+export function smokerRangeOf(cook: StoredCookDocument): number {
+  return smokerStateOf(cook).smokerRange;
+}
+
+/** The Cook's open Smoker out of Range Alarm, if any (#296). */
+export function openSmokerAlarm(cook: StoredCookDocument): Alarm | undefined {
+  return openAlarm(alarmStateOf(cook), 'smokerOutOfRange');
 }
 
 /** Whether the Cook has the Alarm `alarmId`, open or not. */

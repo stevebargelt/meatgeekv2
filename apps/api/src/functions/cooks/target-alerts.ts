@@ -5,7 +5,6 @@ import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
 import { API_METRICS } from '../../shared/telemetry/metrics';
-import { milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
 
 /**
  * #244 — the alert a reached target sends to each of the cook owner's phones
@@ -14,7 +13,7 @@ import { milestonesAlertedOf, milestoneStateOf } from './cook-milestones';
  * WHEN. Two kinds of alert are due (#355). Smoker Ready (#368, the Smoker
  * Ready Notification), when the cook's Smoker Ready is ready and its
  * `readyAt` is not the one in `smokerReadyAlerted`: Smoker Ready happens once
- * per Smoker Target (./smoker-rule.ts), so it is sent once per Smoker Target,
+ * per Smoker Target (./active-cook/smoker-rule.ts), so it is sent once per Smoker Target,
  * and again after a change once the Smoker is ready for the new one. It
  * replaces #237's "Smoker reached" alert. A Milestone, keyed by its id, when it is reached and its
  * `reachedAt` is not the one in `milestonesAlerted`: each reach is its own
@@ -171,77 +170,6 @@ export type DueAlert =
       readonly reachedAt: string;
       readonly targetF: number;
     };
-
-/** Smoker Ready's `readyAt` and temperature, when the cook's Smoker is ready. */
-function smokerReadyOf(cook: StoredCookDocument): { at: string; temperature: number } | undefined {
-  const ready = cook.smokerReady;
-  if (ready?.state !== 'ready' || ready.readyAt === undefined) return undefined;
-  if (typeof ready.temperature !== 'number') return undefined;
-  return { at: ready.readyAt, temperature: ready.temperature };
-}
-
-/** The `readyAt` whose Smoker Ready Notification is recorded; on a cook
- *  stored before #368, #237's smoker alert (`targetsAlerted.grill`). */
-export function smokerReadyAlertedOf(cook: StoredCookDocument): string | undefined {
-  return cook.smokerReadyAlerted ?? cook.targetsAlerted?.grill;
-}
-
-/** The cook's alerts not yet sent: Smoker Ready first, then the Milestones in Cut order. */
-export function dueAlerts(cook: StoredCookDocument): DueAlert[] {
-  const due: DueAlert[] = [];
-  const ready = smokerReadyOf(cook);
-  if (ready !== undefined && smokerReadyAlertedOf(cook) !== ready.at) {
-    due.push({ kind: 'smokerReady', reachedAt: ready.at, targetF: ready.temperature });
-  }
-  const alerted = milestonesAlertedOf(cook);
-  for (const cut of milestoneStateOf(cook).cuts) {
-    for (const m of cut.milestones) {
-      if (m.state !== 'reached' || m.reachedAt === undefined) continue;
-      if (alerted[m.id] === m.reachedAt) continue;
-      due.push({
-        kind: 'milestone',
-        milestoneId: m.id,
-        cutName: cut.name,
-        action: m.action,
-        reachedAt: m.reachedAt,
-        targetF: m.temperature,
-      });
-    }
-  }
-  return due;
-}
-
-/**
- * The alerted records with `done` recorded, keeping only what is still
- * current on `cook` (Smoker Ready at that same `readyAt`, a Milestone reached
- * or since acknowledged at that same time). A Smoker Target changed since
- * keeps the record: the next Smoker Ready has its own `readyAt`.
- */
-export function recordAlerted(
-  cook: StoredCookDocument,
-  done: readonly DueAlert[]
-): { smokerReadyAlerted?: string; milestonesAlerted?: Record<string, string> } {
-  const readyAt = smokerReadyOf(cook)?.at;
-  const smokerReadyAlerted =
-    readyAt !== undefined && done.some(d => d.kind === 'smokerReady' && d.reachedAt === readyAt)
-      ? readyAt
-      : smokerReadyAlertedOf(cook);
-  const before = milestonesAlertedOf(cook);
-  const milestonesAlerted: Record<string, string> = {};
-  for (const cut of milestoneStateOf(cook).cuts) {
-    for (const m of cut.milestones) {
-      if (m.reachedAt === undefined) continue;
-      const sent = done.some(
-        d => d.kind === 'milestone' && d.milestoneId === m.id && d.reachedAt === m.reachedAt
-      );
-      if (sent || before[m.id] === m.reachedAt) milestonesAlerted[m.id] = m.reachedAt;
-    }
-  }
-  return {
-    smokerReadyAlerted,
-    milestonesAlerted: Object.keys(milestonesAlerted).length > 0 ? milestonesAlerted : undefined,
-  };
-}
 
 /** A token Apple will never deliver to again. */
 export function isDeadToken(result: PushResult): boolean {

@@ -670,6 +670,12 @@ jobs:
         # repository, no network.
         run: bash tools/vercel/pick-head.test.sh
 
+      - name: Proof library and proof scripts
+        # tools/proofs/: a proof restores dev even when it fails midway, and
+        # stops before any change when its preflight fails (#660). Fake az and
+        # curl, a fake clock, no network.
+        run: bash tools/proofs/proofs.test.sh
+
   workflow-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5

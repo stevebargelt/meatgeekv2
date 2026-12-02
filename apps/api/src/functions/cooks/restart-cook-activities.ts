@@ -2,13 +2,14 @@ import type { InvocationContext, Timer } from '@azure/functions';
 
 import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client';
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
-import { type CooksRepository, getCooksRepository } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import {
   getPushTokensRepository,
   type PushTokensRepository,
 } from '../../shared/cosmos/push-tokens-repository';
-import { activityRestartDue } from './active-cook/active-cook';
+import { activityRestartDue, changeOn } from './active-cook/active-cook';
 import {
   activityRestartAfterMs,
   restartCookActivity,
@@ -94,8 +95,10 @@ export async function restartDueCookActivities(
         warn,
         log,
         record: async write => {
-          const result = await repository.updateActiveCook(userId, id, current =>
-            current.liveActivityChannelId === replaced ? write : undefined
+          const result = await repository.updateActiveCook(
+            userId,
+            id,
+            changeOn({ kind: 'activityRestarted', channelId: replaced, fields: write })
           );
           return result.outcome === 'updated';
         },

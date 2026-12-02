@@ -2,7 +2,8 @@ import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/fu
 import type { Cook, TemperatureHistoryResponse } from '@meatgeekv2/api-interfaces';
 
 import { principalFromRequest, unauthenticatedResponse } from '../../shared/auth/principal';
-import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from '../cooks/get-cooks-repository';
 import { DEVICE_ID_PATTERN, getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import {
   getTemperaturesRepository,

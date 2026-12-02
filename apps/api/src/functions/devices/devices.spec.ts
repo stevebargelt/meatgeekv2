@@ -39,6 +39,7 @@ import { defaultDevicesDeps } from './devices-http';
 import { getDeviceHandler } from './get-device';
 import { getDevicesHandler } from './get-devices';
 import { updateDeviceHandler } from './update-device';
+import { storedCookRules } from '../cooks/active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -110,7 +111,7 @@ function setup() {
   const deps: DeleteDeviceDeps = {
     resolvePrincipal: principalFromRequest,
     getRepository,
-    getCooksRepository: () => new CooksRepository(cooks.asContainer()),
+    getCooksRepository: () => new CooksRepository(cooks.asContainer(), storedCookRules),
     getDeviceTwin: () => twins,
   };
   return { fake, deps, getRepository, cooks, twins };
