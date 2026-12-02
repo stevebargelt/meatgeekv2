@@ -35,6 +35,17 @@ public final class StartCookModel {
     public nonisolated static let noAnswerMessage =
         "Starting the cook got no answer. It may have started: tap Start again to check, which cannot start it twice."
 
+    /// #656: `noAnswerMessage`, then the step each attempt was stuck in
+    /// (`RequestProgress`), so the live proof reports a silent token apart
+    /// from a request that never came back. Plain when no step is known.
+    public nonisolated static func noAnswerMessage(waitedFor waits: [RequestWait?]) -> String {
+        guard waits.contains(where: { $0 != nil }) else { return noAnswerMessage }
+        let steps = waits.enumerated().map { index, wait in
+            "Attempt \(index + 1): \(wait?.description ?? "no answer")."
+        }
+        return "\(noAnswerMessage) (\(steps.joined(separator: " ")))"
+    }
+
     /// #480: how long one attempt (the access token, then `POST /cooks`) may
     /// take before it is given up and the same request sent again. Neither
     /// step has a bound of its own short enough: MSAL's silent token is a
@@ -179,16 +190,22 @@ public final class StartCookModel {
         let phone = cooks.notifications?.registeredTokenID
         let session = cooks.session
         var answer: Operations.StartCook.Output?
+        // #656: the step each given-up attempt was waiting for.
+        var waits: [RequestWait?] = []
         // #480: an attempt that has not answered by its deadline is given up
         // (its late answer is dropped) and the same body sent again.
         for _ in 0..<Self.attempts where answer == nil {
+            let progress = RequestProgress()
             do {
-                answer = try await Deadline.within(Self.attemptTimeout, sleep: sleep) {
-                    try await session.perform { api in
-                        try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+                answer = try await RequestProgress.$current.withValue(progress) {
+                    try await Deadline.within(Self.attemptTimeout, sleep: sleep) {
+                        try await session.perform { api in
+                            try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
+                        }
                     }
                 }
             } catch is DeadlinePassed {
+                waits.append(progress.waitingFor)
                 continue
             } catch is CancellationError {
                 // Whoever ran Start went away: no resend, nothing to show.
@@ -207,7 +224,7 @@ public final class StartCookModel {
             }
         }
         guard let output = answer else {
-            outcome = .problem(APIProblem(message: Self.noAnswerMessage))
+            outcome = .problem(APIProblem(message: Self.noAnswerMessage(waitedFor: waits)))
             return nil
         }
         switch output {
