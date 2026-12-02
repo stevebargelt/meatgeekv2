@@ -147,8 +147,9 @@ export function activityContentState(
   if (Object.keys(names).length > 0) {
     state.cutNames = names;
   }
-  const open = openAlarm(alarmStateOf(cook));
-  if (open !== undefined) {
+  // Only the Smoker's: CookActivityAlarm has no Food Port (#298).
+  const open = openAlarm(alarmStateOf(cook), 'smokerOutOfRange');
+  if (open?.temperature !== undefined) {
     state.alarm = {
       kind: open.kind,
       raisedAt: open.raisedAt,
@@ -215,7 +216,7 @@ export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
  */
 export function alarmChangedSinceLastUpdate(cook: StoredCookDocument): boolean {
   const sent = (cook.activityState as CookActivityContentState | undefined)?.alarm?.raisedAt;
-  return openAlarm(alarmStateOf(cook))?.raisedAt !== sent;
+  return openAlarm(alarmStateOf(cook), 'smokerOutOfRange')?.raisedAt !== sent;
 }
 
 /** What to send now: nothing, a low-priority update, or a high-priority one. */

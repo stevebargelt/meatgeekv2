@@ -1,4 +1,4 @@
-import { parseConfig } from './config';
+import { connectionStringField, parseConfig } from './config';
 
 const VALID = {
   apiBaseUrl: 'https://example.test/api/',
@@ -45,6 +45,47 @@ describe('parseConfig', () => {
     });
   });
 
+  describe('rumConnectionString', () => {
+    const RUM =
+      'InstrumentationKey=00000000-0000-0000-0000-000000000001;' +
+      'IngestionEndpoint=https://westus2-0.in.applicationinsights.azure.com/;' +
+      'LiveEndpoint=https://westus2.livediagnostics.monitor.azure.com/';
+
+    it('keeps a connection string with a key and an https ingestion endpoint', () => {
+      expect(parseConfig({ ...VALID, rumConnectionString: ` ${RUM} ` })).toEqual({
+        kind: 'ready',
+        config: { ...VALID, apiBaseUrl: 'https://example.test/api', rumConnectionString: RUM },
+      });
+    });
+
+    it.each([undefined, '', '   '])('leaves RUM off when it is %p', rumConnectionString => {
+      const result = parseConfig({ ...VALID, rumConnectionString });
+      expect(result.kind).toBe('ready');
+      expect(result.kind === 'ready' && 'rumConnectionString' in result.config).toBe(false);
+    });
+
+    it.each([
+      [42, '"rumConnectionString" is not a string.'],
+      [
+        'IngestionEndpoint=https://westus2-0.in.applicationinsights.azure.com/',
+        '"rumConnectionString" has no InstrumentationKey.',
+      ],
+      [
+        'InstrumentationKey=abc',
+        '"rumConnectionString" has no https IngestionEndpoint.',
+      ],
+      [
+        'InstrumentationKey=abc;IngestionEndpoint=http://insecure.example/',
+        '"rumConnectionString" has no https IngestionEndpoint.',
+      ],
+    ])('rejects %p', (rumConnectionString, problem) => {
+      expect(parseConfig({ ...VALID, rumConnectionString })).toEqual({
+        kind: 'invalid',
+        problems: [problem],
+      });
+    });
+  });
+
   it.each([
     [null, 'config.json is not a JSON object.'],
     [[], 'config.json is not a JSON object.'],
@@ -52,5 +93,21 @@ describe('parseConfig', () => {
     [{ ...VALID, apiScope: '  ' }, '"apiScope" is missing or empty.'],
   ])('rejects %p', (raw, problem) => {
     expect(parseConfig(raw)).toEqual({ kind: 'invalid', problems: [problem] });
+  });
+});
+
+describe('connectionStringField', () => {
+  it('reads a field by its key, case-insensitively, trimmed', () => {
+    expect(connectionStringField('A=1; instrumentationkey = abc ;B=2', 'InstrumentationKey')).toBe(
+      'abc'
+    );
+  });
+
+  it.each([
+    ['a field with an empty value', 'InstrumentationKey=;B=2', 'InstrumentationKey'],
+    ['a part with no "="', 'InstrumentationKeyX;B=2', 'InstrumentationKey'],
+    ['a part with an empty key', '=abc;B=2', ''],
+  ])('is undefined for %s', (_name, connectionString, key) => {
+    expect(connectionStringField(connectionString, key)).toBeUndefined();
   });
 });

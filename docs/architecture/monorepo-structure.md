@@ -62,7 +62,7 @@ The mobile client is a native iOS (Swift) app in `apps/ios` (HAR-158), live agai
 **Purpose**: The live client: sign in, devices, cooks, a live panel by push and a chart of the whole cook  
 **Technology**: React 18, Vite, TypeScript; MSAL, openapi-fetch, `@microsoft/signalr`, recharts  
 
-Served by Vercel production at `https://meatgeekv2-web.vercel.app`, built by Vercel's Git integration from every push to `main`.
+Served by Vercel production at `https://meatgeekv2-web.vercel.app`, deployed by `web-deploy-prod.yml` from each `main` merge that changes the web.
 
 ```
 apps/web/

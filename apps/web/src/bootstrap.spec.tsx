@@ -50,4 +50,25 @@ describe('bootstrap', () => {
     expect(mockInstance.initialize).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
   });
+
+  it('starts browser RUM with the config before MSAL, so it sees every API call', async () => {
+    const order: string[] = [];
+    const startRum = jest.fn(async () => {
+      order.push('rum');
+      return true;
+    });
+    const createMsal = jest.fn(() => {
+      order.push('msal');
+      return mockInstance as never;
+    });
+    await bootstrap({ fetchConfig: serveConfig(TEST_CONFIG), createMsal, startRum });
+    expect(startRum).toHaveBeenCalledWith(TEST_CONFIG);
+    expect(order).toEqual(['rum', 'msal']);
+  });
+
+  it('starts no RUM when the config is invalid', async () => {
+    const startRum = jest.fn(async () => true);
+    await bootstrap({ fetchConfig: serveConfig({ clientId: 42 }), startRum });
+    expect(startRum).not.toHaveBeenCalled();
+  });
 });
