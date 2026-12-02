@@ -338,7 +338,14 @@ jobs:
                blank lines inside it.
 
                ## Summary
-               <what changed and why>
+               ## Evidence
+               ## Merge Danger
+               These three sections follow the `pr` skill (load it): the summary is the smallest picture that makes
+               the change clear (a call tree, a diff sketch, a file tree, a Mermaid diagram) beside a line or two of
+               why; the evidence is before and after (the test that failed and now passes, the command and its
+               output); Merge Danger gives **Door:** `one-way` or `two-way` (one-way: a migration, deleted or
+               rewritten data, a destructive infrastructure change, anything a revert does not undo) and
+               **Blast Radius:** what could break and for whom. A one-way door holds the merge for the owner.
 
                ## Checks after merge
                Proofs that can only happen after merging. One `- ` item each, starting with where it happens:
