@@ -364,13 +364,14 @@ function fieldsOn(
 }
 
 /** The bookkeeping events: they write only what they record (no legacy cleanup). */
-const BOOKKEEPING: ReadonlySet<ActiveCookEvent['kind']> = new Set([
-  'alertsNotified',
-  'alarmNotified',
-  'activityUpdated',
-  'activityRestarted',
-]);
-
+function isBookkeeping(event: ActiveCookEvent): boolean {
+  return (
+    event.kind === 'alertsNotified' ||
+    event.kind === 'alarmNotified' ||
+    event.kind === 'activityUpdated' ||
+    event.kind === 'activityRestarted'
+  );
+}
 /**
  * The change `event` makes to an Active Cook, for `updateActiveCook`. Every
  * write of a rule event drops #237's smoker reach (Smoker Ready replaced it);
@@ -379,7 +380,7 @@ const BOOKKEEPING: ReadonlySet<ActiveCookEvent['kind']> = new Set([
 export function changeOn(event: ActiveCookEvent): ActiveCookChange {
   return cook => {
     const fields = fieldsOn(cook, event);
-    if (fields === undefined || BOOKKEEPING.has(event.kind)) return fields;
+    if (fields === undefined || isBookkeeping(event)) return fields;
     return { ...fields, ...smokerReachDropped(cook) };
   };
 }
