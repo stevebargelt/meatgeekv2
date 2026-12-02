@@ -481,11 +481,25 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   status (Active, Completed), which go to the API as `deviceId` and `status`
   and restart at page one; a page that arrives for an old filter is dropped.
   Pull to refresh restarts at page one. Empty: "You have no cooks yet. Start
-  one from a device on the Devices tab." or, filtered, "No cooks match these
-  filters."
+  one with Start a cook (+)." (just "You have no cooks yet." when the Owner
+  has no devices) or, filtered, "No cooks match these filters."
 - **Start** (`StartCookModel`): from a device's detail screen ("Start cook"),
   its row's leading swipe or its context menu, hidden while the device has an
-  active cook. A sheet with name, an optional Smoker target and the Cuts
+  active cook; or from the Cooks tab's "Start a cook" (+, #572), whose form
+  opens with a Device picker (`CooksModel.startCook()`). The picker offers the
+  devices with no active cook (`CooksModel.startChoice`), an Offline one
+  marked "Offline" (it picks the cook up when it reconnects); with one free
+  device it is chosen already. The button is greyed out, with no note, while
+  the devices and their active cooks load and when the devices could not be
+  read (the Devices tab says why); and, with a note at the top of the list, when the
+  Owner has none ("Claim a Device to start a Cook") or every one is cooking
+  ("Every Device has an Active Cook"). If the active-cook lookup failed, every
+  device is offered and the API's 409 says which are busy. Choosing another
+  device after the API refused a request (a 4xx, such as that 409) makes a new
+  cook id; after a 503, a 5xx, no answer or an interruption the cook may exist,
+  so the picker stays on its device (`canChooseDevice`) and Retry or Start
+  replays it. The same sheet serves
+  both: name, an optional Smoker target and the Cuts
   (#357: "Add cut" puts one on the first free Food Port; each has a name,
   meat, optional weight, its Food Port and Milestones: temperature, action
   and an optional Smoker Target applied on acknowledge; `CutDraft`,

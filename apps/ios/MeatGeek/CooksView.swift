@@ -23,7 +23,8 @@ extension View {
 }
 
 /// The Cooks tab: newest first, "Load more", device and status filters,
-/// pull to refresh. Tapping a cook opens its detail.
+/// pull to refresh, and Start a cook (#572) on a device picked in the form.
+/// Tapping a cook opens its detail.
 struct CooksView: View {
     let model: CooksModel
     let profile: ProfileModel
@@ -31,10 +32,17 @@ struct CooksView: View {
     /// The tab's navigation stack. Held by `SignedInView`, so a tapped alert
     /// or lock-screen activity can open its cook here.
     @Binding var path: [Route]
+    @State private var starting: StartCookModel?
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                if let note = model.startChoice.note {
+                    Text(note)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier(AccessibilityID.cooksStartNote)
+                }
                 content
             }
             .navigationTitle("Cooks")
@@ -45,6 +53,17 @@ struct CooksView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     CookFilterMenu(model: model)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Start a cook", systemImage: "plus") { starting = model.startCook() }
+                        .disabled(!model.startChoice.canStart)
+                        .accessibilityIdentifier(AccessibilityID.cooksStartCook)
+                }
+            }
+            .sheet(item: $starting) { form in
+                StartCookView(model: form) { cookID in
+                    starting = nil
+                    path.append(.cook(cookID))
                 }
             }
             .refreshable { await model.refresh() }
@@ -477,7 +496,8 @@ struct EditSmokerView: View {
     }
 }
 
-/// Start a cook on one device. A sheet; `onOpen` closes it and opens a cook:
+/// Start a cook: on a Device row's device, or (from the Cooks tab, #572) on
+/// the device picked first. A sheet; `onOpen` closes it and opens a cook:
 /// the new one, or the device's active cook after a 409.
 struct StartCookView: View {
     @State var model: StartCookModel
@@ -487,12 +507,34 @@ struct StartCookView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if model.picksDevice {
+                    Section {
+                        Picker("Device", selection: Binding(
+                            get: { model.deviceID },
+                            set: { if let id = $0 { model.choose(deviceID: id) } }
+                        )) {
+                            if model.deviceID == nil {
+                                Text("Choose…").tag(String?.none)
+                            }
+                            ForEach(model.choices) { device in
+                                Text(StartCookModel.choiceLabel(device)).tag(Optional(device.id))
+                            }
+                        }
+                        .disabled(!model.canChooseDevice)
+                        .accessibilityIdentifier(AccessibilityID.startDevice)
+                        FieldError(message: model.fieldErrors.device)
+                    } footer: {
+                        Text("An offline device picks the cook up when it reconnects.")
+                    }
+                }
                 Section {
                     TextField("Name", text: $model.input.name)
                         .accessibilityIdentifier(AccessibilityID.startName)
                     FieldError(message: model.fieldErrors.name)
                 } header: {
-                    Text("On \(model.deviceName)")
+                    if !model.picksDevice, let name = model.deviceName {
+                        Text("On \(name)")
+                    }
                 }
                 Section("Smoker target (°F, optional)") {
                     TextField("Smoker target", text: $model.input.smokerTarget)

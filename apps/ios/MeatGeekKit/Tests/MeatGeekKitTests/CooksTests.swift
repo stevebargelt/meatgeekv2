@@ -310,7 +310,7 @@ struct CooksModelTests {
         let (_, _, model) = await F.models(F.api { _ in F.page([]) })
         await model.start()
         #expect(model.list == .loaded(cooks: [], continuationToken: nil, hasMore: false))
-        #expect(model.emptyText == "You have no cooks yet. Start one from a device on the Devices tab.")
+        #expect(model.emptyText == "You have no cooks yet. Start one with Start a cook (+).")
         await model.setStatusFilter(.completed)
         #expect(model.emptyText == "No cooks match these filters.")
     }
