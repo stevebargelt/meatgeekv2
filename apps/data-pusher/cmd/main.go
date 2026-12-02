@@ -219,6 +219,8 @@ func setupLogging(debug bool) {
 	logrus.SetFormatter(&logrus.JSONFormatter{
 		TimestampFormat: time.RFC3339,
 	})
+	// A line logged WithContext inside a span carries trace_id and span_id.
+	logrus.AddHook(telemetry.TraceHook{})
 
 	if debug {
 		logrus.SetLevel(logrus.DebugLevel)
@@ -442,19 +444,20 @@ func newIoTHubClient(config Config, sess iothub.CookState, clk clock.Clock, prov
 func runEnqueuer(ctx context.Context, samples <-chan collector.Sample, sess *cooksession.Store, q *queue.Queue, deviceID string, tracer trace.Tracer) {
 	var outOfRangeTotal uint64
 	for sample := range samples {
-		logOutOfRange(sample.Status.Temps, &outOfRangeTotal)
-
 		// CONTINUE the per-reading trace that began at poll time (see
 		// startReadingSpan): the collector captured its `collector.poll`
 		// span's traceparent onto the Sample and injected the SAME context
 		// onto the device-controller request, so continuing from it keeps
 		// ONE trace id across poll -> device -> queue -> publish -> IoT.
 		readingCtx, readingSpan := startReadingSpan(ctx, tracer, sample.Traceparent)
+		// Every line below is logged inside the reading's span, with its ids.
+		log := logrus.WithContext(readingCtx)
+		logOutOfRange(log, sample.Status.Temps, &outOfRangeTotal)
 
 		snap := sess.Snapshot()
 		rec, mErr := buildQueueRecord(readingCtx, sample.Status, sample.Timestamp, snap.CookID, q.NextSeq(), derefOrEmpty(snap.CorrelationID))
 		if mErr != nil {
-			logrus.WithError(mErr).Error("build queue record failed; dropping sample")
+			log.WithError(mErr).Error("build queue record failed; dropping sample")
 			readingSpan.End()
 			continue
 		}
@@ -466,12 +469,12 @@ func runEnqueuer(ctx context.Context, samples <-chan collector.Sample, sess *coo
 		}.Attributes()...)
 		recBytes, mErr := json.Marshal(rec)
 		if mErr != nil {
-			logrus.WithError(mErr).Error("marshal queueRecord failed; dropping sample")
+			log.WithError(mErr).Error("marshal queueRecord failed; dropping sample")
 			readingSpan.End()
 			continue
 		}
 		if eErr := q.Enqueue(recBytes); eErr != nil {
-			logrus.WithError(eErr).Error("queue.Enqueue failed; dropping sample")
+			log.WithError(eErr).Error("queue.Enqueue failed; dropping sample")
 		}
 		readingSpan.End()
 	}
@@ -484,13 +487,13 @@ func runEnqueuer(ctx context.Context, samples <-chan collector.Sample, sess *coo
 // `out_of_range` with the field names, this poll's count and the running
 // total. Never the values: they are noise, and a field name is what the
 // owner needs to find the unplugged or faulty probe.
-func logOutOfRange(temps wire.V1Temps, total *uint64) {
+func logOutOfRange(log *logrus.Entry, temps wire.V1Temps, total *uint64) {
 	fields := wire.OutOfRangeFields(temps)
 	if len(fields) == 0 {
 		return
 	}
 	*total += uint64(len(fields))
-	logrus.WithFields(logrus.Fields{
+	log.WithFields(logrus.Fields{
 		"fields": fields,
 		"count":  len(fields),
 		"total":  *total,
@@ -603,12 +606,15 @@ func runPublisher(
 		timeoutCtx, cancel := context.WithTimeout(publishCtx, 30*time.Second)
 		err := client.PublishTelemetry(timeoutCtx, rec.Payload, props)
 		cancel()
+		if err != nil {
+			// Logged before the span ends, so the line joins its trace.
+			logrus.WithContext(publishCtx).WithError(err).
+				WithField("messageId", messageID).
+				Warn("publisher: PublishTelemetry failed, will retry")
+		}
 		span.End()
 
 		if err != nil {
-			logrus.WithError(err).
-				WithField("messageId", messageID).
-				Warn("publisher: PublishTelemetry failed, will retry")
 			select {
 			case <-ctx.Done():
 				return

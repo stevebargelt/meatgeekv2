@@ -9,7 +9,7 @@ Three operator scripts for the IoT Hub Device Provisioning Service (DPS):
 - **`enrol-device.sh`** enrols a device's public X.509 certificate, so the
   device can register with DPS and connect to IoT Hub.
 - **`revoke-device.sh`** revokes a lost device, so IoT Hub accepts nothing more
-  from it.
+  from it and its collector can no longer send telemetry.
 - **`delete-device.sh`** deletes a throwaway device's enrollment and hub
   identity. CI uses it for the fresh `acceptance-*` devices the live suite
   enrols each run (HAR-140). It refuses any id outside `--only-prefix`.
@@ -144,30 +144,49 @@ apps/data-pusher/deploy/enrol-device.sh --auth-type login \
 ## `revoke-device.sh`
 
 ```
-revoke-device.sh --device-id <id> [common options]
+revoke-device.sh --device-id <id> [--skip-telemetry] [common options]
 ```
 
-The script makes two changes:
+The script makes three changes:
 
 1. It sets the DPS enrollment to `--provisioning-status disabled`, so the
    device cannot register again.
 2. It sets the hub device identity to `--status disabled --status-reason revoked`.
    IoT Hub refuses a disabled identity when it connects, and drops its open
    connections.
+3. It removes every certificate named by the device id from the
+   `<prefix>-device-telemetry` Entra app (`<prefix>` is the resource group
+   without `-rg`, so `meatgeek-v2-dev-device-telemetry` by default), so the
+   Pi's collector can no longer sign in to Azure Monitor (#585).
+   `onboard-pi.sh` adds that certificate. This step needs an `az` login that
+   can change the app (Microsoft Graph); CI's cannot, and passes
+   `--skip-telemetry`, which leaves the app alone.
 
+It reads everything first: a failure reading the app (no Graph access, the
+wrong tenant, no such app) stops it before it changes anything, with exit 1.
 The enrollment is disabled first, so a failure after that step still leaves
-the device unable to register again. Nothing is deleted.
+the device unable to register again. The certificates are removed last; if
+that fails, run the script again. Nothing in DPS or IoT Hub is deleted.
+
+With a [host name](#host-names-no-arm) for `--dps` or `--hub`, it also needs
+`--resource-group` (only to name the app, since a host name does not say which
+environment it is) or `--skip-telemetry`; with neither it exits 2 before any
+`az` call.
+
+Releasing the device in the web app does not touch the certificate: the
+Device is unchanged, only its Owner is. Bringing a revoked Pi back with
+`REINSTATE=1 onboard-pi.sh` adds its certificate again.
 
 | State                                     | Exit | Result line                                     |
 | ----------------------------------------- | ---- | ----------------------------------------------- |
-| either one enabled                        | 0    | `revoked <id>`                                  |
+| either one enabled, or a telemetry certificate removed | 0    | `revoked <id>`                     |
 | both already disabled (a second run)      | 0    | `already revoked <id>`                          |
 | no enrollment, hub identity exists        | 0    | `revoked <id> (no DPS enrollment)`              |
 | enrollment exists, no hub identity        | 0    | `revoked <id> (no IoT hub device identity)`     |
 | neither exists                            | 3    | (none). Stderr says `no such device <id>`       |
 
 When one of the two is missing, the result line says `already revoked` if the
-one that exists was already disabled.
+one that exists was already disabled and no telemetry certificate was removed.
 
 The script does not change the API's ownership record. After revoking, release
 the device in the web app.
@@ -176,7 +195,7 @@ the device in the web app.
 # owner
 apps/data-pusher/deploy/revoke-device.sh --device-id meatgeek-pi-7
 # CI
-apps/data-pusher/deploy/revoke-device.sh --auth-type login \
+apps/data-pusher/deploy/revoke-device.sh --auth-type login --skip-telemetry \
   --dps "$DPS_NAME.azure-devices-provisioning.net" --hub "$HUB_HOSTNAME" --device-id ci-sim-1
 ```
 
