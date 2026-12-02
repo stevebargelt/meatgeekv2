@@ -153,7 +153,9 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
 - Checks required to merge (branch protection on `main`): `setup`, `lint-and-test` for `api`, `web` and
   `api-interfaces`, both `build-typescript` and both `build-go` legs, `validate-infrastructure`, `security-scan`.
   Every other CI/CD Pipeline job, including the other `lint-and-test` legs and `web-e2e`, runs on each pull request
-  without gating the merge; so does `ios.yml`, on the iOS paths only, and `mutation.yml` (a comment of surviving
+  without gating the merge (`shell-portability` only when the pull request changes a shell script; see
+  [shell checks](docs/development/ci-cd.md#shell-and-workflow-checks)); so does `ios.yml`, on the iOS paths only
+  (one run per pull request or per push to `main`: a newer push cancels the older run), and `mutation.yml` (a comment of surviving
   mutants), on `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
   staged `tools/mutation/workflow/mutation.yml`). `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
