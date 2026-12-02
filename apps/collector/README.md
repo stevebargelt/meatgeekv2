@@ -2,7 +2,7 @@
 
 A slim OpenTelemetry Collector for the Pi, built with the OpenTelemetry Collector Builder (OCB). It receives OTLP
 from the Device's services on localhost, reads their journald logs, queues on disk, and exports traces, metrics and
-logs to Azure Monitor's OTLP ingestion, signed in as the `meatgeek-<env>-device-telemetry` Entra app with the
+logs to Azure Monitor's OTLP ingestion, signed in as the `meatgeek-v2-<env>-device-telemetry` Entra app with the
 Device's own RSA certificate. Why: [#433](https://github.com/stevebargelt/meatgeekv2/issues/433), decision 4.
 Onboarding installs it (#433 ticket 6b). Not an Nx project.
 

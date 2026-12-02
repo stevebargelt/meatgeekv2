@@ -13,6 +13,8 @@
 #      resource group (docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md).
 #   6. The dev web SPA registration and the acceptance test user.
 #   7. The dev iOS public-client registration.
+#   8. The dev Device telemetry app all Devices' collectors sign in as (no
+#      credential: onboarding adds each Device's certificate).
 # One Azure identity per GitHub Environment, each with its own state container:
 # docs/adr/0016-one-azure-identity-per-github-environment.md.
 #
@@ -215,6 +217,15 @@ DEV_WEB_REDIRECT_URIS="https://meatgeekv2-web.vercel.app https://meatgeekv2-web.
 # not overridable, like the web ones.
 DEV_IOS_APP_NAME="${DEV_IOS_APP_NAME:-meatgeek-v2-dev-ios}"
 DEV_IOS_REDIRECT_URIS="msauth.com.meatgeek.ios://auth"
+
+# --- dev Device telemetry app ---------------------------------------------
+# The one Entra app every Device's collector signs in as to send telemetry to
+# Azure Monitor (#433 decision 5, ADR 0022). Bootstrap creates the app and its
+# service principal only. Onboarding adds one certificate per Device, Terraform
+# grants Monitoring Metrics Publisher on the DCR to the SP object id. Not
+# env-overridable: onboarding finds the app by this name, and another name would
+# create a second app.
+DEV_DEVICE_TELEMETRY_APP_NAME="meatgeek-v2-dev-device-telemetry"
 # The GitHub Environment the acceptance job reads the user's credentials from.
 WEB_ACCEPTANCE_ENVIRONMENT="development"
 ACCEPTANCE_USER_NICKNAME="meatgeek-dev-acceptance"
@@ -2565,6 +2576,96 @@ SUMMARY
 }
 
 # --------------------------------------------------------------------------
+# 7. dev Device telemetry app (create-if-absent)
+#     The one Entra app every Device's OpenTelemetry Collector signs in as to
+#     export traces, metrics and logs to Azure Monitor (#433 decision 5,
+#     ADR 0022).
+#       WHAT     App registration ${DEV_DEVICE_TELEMETRY_APP_NAME} (single
+#                tenant) and its service principal. Nothing else: no
+#                credential, no Azure role, no Graph permission, no federated
+#                trust.
+#       CREDS    One certificate per Device, named by Device id, added by
+#                onboarding (operator-run, has Graph) and removed by
+#                revoke-device.sh. Bootstrap never writes or prunes one, so a
+#                re-run keeps every Device's certificate. A client SECRET is
+#                never right here and stops the run.
+#       ROLE     Monitoring Metrics Publisher on the DCR, granted by Terraform
+#                to device_telemetry_principal_object_id. CI's apply identity
+#                gets no Graph permission for it (ADR 0017): Terraform reads the
+#                object id from dev.tfvars, never from Graph.
+#       VARS     DEV_DEVICE_TELEMETRY_CLIENT_ID and
+#                DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID, as `development`
+#                variables, for onboarding and anything else that needs them.
+# --------------------------------------------------------------------------
+bootstrap_dev_device_telemetry_registration() {
+  local app_name="$DEV_DEVICE_TELEMETRY_APP_NAME" app_id sp_id secrets
+
+  log "── dev Device telemetry app ${app_name} (#580)"
+
+  # Before anything is created: the step ends by publishing the ids to GitHub.
+  gh auth status >/dev/null 2>&1 \
+    || die "the GitHub CLI is unavailable or not authenticated. The Device telemetry step publishes DEV_DEVICE_TELEMETRY_CLIENT_ID as a GitHub '${WEB_ACCEPTANCE_ENVIRONMENT}' variable, so it cannot run without it. Run 'gh auth login' and re-run bootstrap (every earlier step is idempotent)."
+  assert_v2_name "Entra app" "$app_name" || exit 1
+
+  app_id="$(az_discover_unique "Device telemetry app '${app_name}'" \
+    az ad app list --display-name "$app_name" --query '[].appId' -o tsv)" || exit 1
+  if [ -z "$app_id" ]; then
+    log "Creating Device telemetry app: ${app_name}"
+    app_id="$(az ad app create --display-name "$app_name" \
+      --sign-in-audience AzureADMyOrg --query appId -o tsv)" \
+      || die "failed to create the Device telemetry app '${app_name}' — check tenant app-registration permissions."
+    ok "Device telemetry app created: ${app_id}"
+  else
+    ok "Device telemetry app already exists: ${app_id}"
+  fi
+  assert_uuid "$app_id" "the Device telemetry app's appId"
+
+  # Certificates are the Devices' (onboarding adds them), so only secrets are
+  # checked: a Device signs in with its certificate, never a shared secret.
+  secrets="$(az ad app credential list --id "$app_id" --query '[].keyId' -o tsv)" \
+    || die "could not read back the client secrets of the Device telemetry app ${app_id}."
+  secrets="$(printf '%s\n' "$secrets" | grep -v '^[[:space:]]*$' | grep -v '^null$' || true)"
+  [ -z "$secrets" ] \
+    || die "the Device telemetry app ${app_id} carries a client secret. Devices sign in with their own certificates only, so a secret is a shared credential nobody should hold; remove it (keyIds below), then re-run:
+$(printf '%s\n' "$secrets" | sed 's/^/    /')"
+  ok "No client secret on ${app_name} (verified; Device certificates are onboarding's)"
+
+  sp_id="$(az_discover_unique "service principal for the Device telemetry app (${app_id})" \
+    az ad sp list --filter "appId eq '${app_id}'" --query '[].id' -o tsv)" || exit 1
+  if [ -z "$sp_id" ]; then
+    sp_id="$(az ad sp create --id "$app_id" --query id -o tsv)" \
+      || die "failed to create the service principal for the Device telemetry app (${app_id})."
+    ok "Service principal created for the Device telemetry app: ${sp_id}"
+  else
+    ok "Service principal already exists for the Device telemetry app: ${sp_id}"
+  fi
+  assert_uuid "$sp_id" "the Device telemetry app's service principal id"
+
+  ensure_acceptance_variable DEV_DEVICE_TELEMETRY_CLIENT_ID "$app_id"
+  ensure_acceptance_variable DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID "$sp_id"
+
+  cat <<SUMMARY
+
+────────────────────────────────────────────────────────────────────
+dev Device telemetry app (#580): no credential, no role, no Graph permission.
+
+  Set on the GitHub '${WEB_ACCEPTANCE_ENVIRONMENT}' environment as VARIABLES:
+
+    DEV_DEVICE_TELEMETRY_CLIENT_ID = ${app_id}
+    DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID = ${sp_id}
+
+  For Terraform (Monitoring Metrics Publisher on the DCR), set in
+  environments/dev.tfvars:
+
+    device_telemetry_principal_object_id = "${sp_id}"
+
+  Onboarding adds each Device's certificate to this app; revoke-device.sh
+  removes it. Re-running bootstrap keeps them.
+────────────────────────────────────────────────────────────────────
+SUMMARY
+}
+
+# --------------------------------------------------------------------------
 # The environment/subject map, enforced before any identity is provisioned
 # --------------------------------------------------------------------------
 # Each identity federates its own environment (ADR 0016), which holds only while
@@ -2610,7 +2711,7 @@ assert_federated_environment_map() {
 }
 
 main() {
-  log "🚀 MeatGeek V2 bootstrap (remote state + plan/deploy identities + dev API auth + dev web SPA + dev iOS app)"
+  log "🚀 MeatGeek V2 bootstrap (remote state + plan/deploy identities + dev API auth + dev web SPA + dev iOS app + dev Device telemetry app)"
   require_tools
   # BEFORE anything is provisioned: refuse to build a map that reintroduces F8.
   assert_federated_environment_map
@@ -2626,6 +2727,7 @@ main() {
   bootstrap_dev_api_registration # dev Entra API auth registration (access_as_user)
   bootstrap_dev_web_registration # dev web SPA + TOTP acceptance user (HAR-82)
   bootstrap_dev_ios_registration # dev iOS public client (HAR-159)
+  bootstrap_dev_device_telemetry_registration # dev Device telemetry app (#580)
   # Both environments must exist with the right protection before activation, or
   # GitHub auto-creates them unprotected: the apply environment reaches Contributor
   # on ${DEV_WORKLOAD_RG}, and the recovery one is the only human gate on a
