@@ -4,7 +4,8 @@
 # (static check 15). It pins:
 #
 #   - the DCR: trace and log streams, both into the Log Analytics workspace, and
-#     nothing else (no metric stream yet, #433 ticket 5c);
+#     nothing else (no metric stream yet, #433 ticket 5c), declared under both
+#     directDataSources and dataSources, as Azure accepts it (#671);
 #   - the ingestion URLs built from the DCE host and the DCR's immutable id;
 #   - who may ingest: Monitoring Metrics Publisher on the DCR, and only the DCR,
 #     for the device-telemetry app (when its id is set) and the Function App;
@@ -44,7 +45,7 @@ run "dcr_streams" {
 
   assert {
     condition     = join(",", sort(keys(azapi_resource.otlp_dcr.body.properties.directDataSources))) == "otelLogs,otelTraces"
-    error_message = "the DCR must have exactly two data sources: otelTraces and otelLogs"
+    error_message = "the DCR must have exactly two directDataSources: otelTraces and otelLogs"
   }
 
   assert {
@@ -63,6 +64,26 @@ run "dcr_streams" {
       s.enrichWithReference == "applicationInsightsResource" && s.replaceResourceIdWithReference == true
     ])
     error_message = "both data sources must enrich with the App Insights reference"
+  }
+
+  # Azure rejects a rule whose App Insights reference only directDataSources
+  # otelTraces/otelLogs use ("Application Insights reference ... is not used",
+  # #671). Microsoft's template also declares the same sources under
+  # dataSources, which Azure counts; this pins that shape.
+  assert {
+    condition = (
+      join(",", sort(keys(azapi_resource.otlp_dcr.body.properties.dataSources))) == "otelLogs,otelTraces" &&
+      alltrue([
+        for kind in ["otelTraces", "otelLogs"] :
+        length(azapi_resource.otlp_dcr.body.properties.dataSources[kind]) == 1 &&
+        # The whole entry, name aside, equals its direct twin, so neither
+        # streams nor enrichment can drift between the two.
+        jsonencode(merge(azapi_resource.otlp_dcr.body.properties.dataSources[kind][0], { name = "" })) == jsonencode(merge(azapi_resource.otlp_dcr.body.properties.directDataSources[kind][0], { name = "" })) &&
+        azapi_resource.otlp_dcr.body.properties.dataSources[kind][0].enrichWithReference == "applicationInsightsResource" &&
+        azapi_resource.otlp_dcr.body.properties.dataSources[kind][0].replaceResourceIdWithReference == true
+      ])
+    )
+    error_message = "dataSources must repeat otelTraces and otelLogs exactly as their directDataSources twins (name aside), enriched with the App Insights reference, or Azure rejects the reference as unused (#671)"
   }
 
   assert {

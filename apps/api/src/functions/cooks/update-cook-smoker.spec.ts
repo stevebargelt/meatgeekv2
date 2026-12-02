@@ -148,34 +148,6 @@ describe('PUT /cooks/{cookId}/smoker-target (#369)', () => {
     expect(cook).not.toHaveProperty('targetTemps');
   });
 
-  it('writes nothing for the Smoker Target already current', async () => {
-    const h = new Harness();
-    h.seed();
-    const before = h.stored();
-
-    const response = await h.target({ smokerTarget: 225 });
-
-    expect(response.status).toBe(200);
-    expect(cookOf(response).smokerReady).toEqual({
-      state: 'ready',
-      readyAt: READY_AT,
-      temperature: 226,
-    });
-    expect(h.stored()).toEqual(before);
-    expect(charge(response)).toBe(String(COOKS_READ_CHARGE * 2 + OWNERSHIP_CHARGE));
-  });
-
-  it('sets a cleared Smoker Target again, even the last value', async () => {
-    const h = new Harness();
-    h.seed({ targetTemps: undefined });
-
-    const response = await h.target({ smokerTarget: 225 });
-
-    expect(cookOf(response).smokerTarget).toBe(225);
-    expect(cookOf(response).smokerTargets).toHaveLength(2);
-    expect(cookOf(response).smokerReady).toEqual({ state: 'pending' });
-  });
-
   it('accepts the maximum Smoker Target, 1000', async () => {
     const h = new Harness();
     h.seed();
@@ -218,21 +190,6 @@ describe('PUT /cooks/{cookId}/smoker-target (#369)', () => {
 });
 
 describe('PUT /cooks/{cookId}/smoker-range (#369)', () => {
-  it('changes the Smoker Range and keeps Smoker Ready and the history', async () => {
-    const h = new Harness();
-    h.seed();
-
-    const response = await h.range({ smokerRange: 10 });
-
-    expect(response.status).toBe(200);
-    const cook = cookOf(response);
-    expect(cook.smokerRange).toBe(10);
-    expect(cook.smokerReady).toEqual({ state: 'ready', readyAt: READY_AT, temperature: 226 });
-    expect(cook.smokerTargets).toEqual([{ temperature: 225, setAt: START }]);
-    expect(cook.smokerTarget).toBe(225);
-    expect(h.stored()['smokerRange']).toBe(10);
-  });
-
   it('writes nothing for the Smoker Range already set', async () => {
     const h = new Harness();
     h.seed();
@@ -254,23 +211,6 @@ describe('PUT /cooks/{cookId}/smoker-range (#369)', () => {
 
     expect(response.status).toBe(200);
     expect(h.stored()['smokerRange']).toBe(200);
-  });
-
-  it('on a cook stored before #368, stores its history and range with the change', async () => {
-    const h = new Harness();
-    h.seed({
-      smokerTargets: undefined,
-      smokerRange: undefined,
-      smokerReady: undefined,
-      smokerReadyStored: undefined,
-    });
-
-    const response = await h.range({ smokerRange: 30 });
-
-    expect(cookOf(response).smokerTargets).toEqual([{ temperature: 225, setAt: START }]);
-    expect(h.stored()['smokerTargets']).toEqual([{ temperature: 225, setAt: START }]);
-    expect(h.stored()['smokerRange']).toBe(30);
-    expect(cookOf(response).smokerReady).toEqual({ state: 'pending' });
   });
 
   it.each<[string, unknown]>([

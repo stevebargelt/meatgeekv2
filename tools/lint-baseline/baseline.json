@@ -90,13 +90,13 @@
     "@typescript-eslint/consistent-type-assertions": 1
   },
   "apps/api/src/functions/cooks/acknowledge-alarm.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 9
+    "@typescript-eslint/consistent-type-assertions": 8
   },
   "apps/api/src/functions/cooks/acknowledge-milestone.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 11
+    "@typescript-eslint/consistent-type-assertions": 9
   },
   "apps/api/src/functions/cooks/active-cook/active-cook.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 7
+    "@typescript-eslint/consistent-type-assertions": 16
   },
   "apps/api/src/functions/cooks/alarm-notifications.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 7

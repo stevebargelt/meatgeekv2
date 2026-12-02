@@ -621,6 +621,11 @@ jobs:
         # The time limit on lint-and-test's Lint step (#405). Plain Node, no install.
         run: node tools/bounded-run/run-tests.mjs
 
+      - name: owner-checks runner's tests
+        # tools/owner-checks (#661): the scenarios and the setup, against a
+        # fake dev API and a fake simdevice. Plain Node, no install.
+        run: node tools/owner-checks/run-tests.mjs
+
       - name: The lint baseline's tests
         # The check every TypeScript project's `nx lint` runs (#674): a new
         # violation and a stale baseline entry each fail. Plain Node, no install.
