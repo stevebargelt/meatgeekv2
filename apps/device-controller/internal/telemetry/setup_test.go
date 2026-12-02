@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -263,5 +264,28 @@ func TestNewMetricExporter_EndpointSetBuildsOTLPWithoutLiveBackend(t *testing.T)
 	}
 	if err := exp.Shutdown(context.Background()); err != nil {
 		t.Fatalf("exporter shutdown: unexpected error: %v", err)
+	}
+}
+
+func TestMetricInterval_IsThirtySeconds(t *testing.T) {
+	// docs/monitoring/observability.md promises the RED metrics every 30 s.
+	// The PeriodicReader ignores an interval of 0 or less and falls back to
+	// the SDK's 60 s, so a wrong constant would halve freshness silently.
+	if metricInterval != 30*time.Second {
+		t.Fatalf("metricInterval = %v, want 30s", metricInterval)
+	}
+}
+
+func TestDeviceIDFromEnv(t *testing.T) {
+	for env, want := range map[string]string{
+		"meatgeek-a1b2":   "meatgeek-a1b2",
+		" meatgeek-a1b2 ": "meatgeek-a1b2",
+		"":                "meatgeek3",
+		"   ":             "meatgeek3",
+	} {
+		t.Setenv(EnvDeviceID, env)
+		if got := DeviceIDFromEnv("meatgeek3"); got != want {
+			t.Errorf("DeviceIDFromEnv with %s=%q = %q, want %q", EnvDeviceID, env, got, want)
+		}
 	}
 }

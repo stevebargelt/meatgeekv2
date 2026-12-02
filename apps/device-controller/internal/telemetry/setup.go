@@ -79,17 +79,29 @@ const (
 const (
 	EnvOTLPEndpoint = "OTEL_EXPORTER_OTLP_ENDPOINT"
 	EnvEnvironment  = "ENVIRONMENT"
+	// EnvDeviceID is the Device id onboarding gives the Pi
+	// (/etc/meatgeek-controller/env, the same id the pusher uses).
+	EnvDeviceID = "MEATGEEK_DEVICE_ID"
 )
+
+// DeviceIDFromEnv returns MEATGEEK_DEVICE_ID, trimmed, or fallback when it is
+// unset or blank (a controller run by hand, off an onboarded Pi).
+func DeviceIDFromEnv(fallback string) string {
+	if id := strings.TrimSpace(os.Getenv(EnvDeviceID)); id != "" {
+		return id
+	}
+	return fallback
+}
 
 // ShutdownFunc flushes buffered spans and metrics and releases telemetry resources. It is
 // safe to defer and safe to call with a context that carries a timeout.
 type ShutdownFunc func(context.Context) error
 
-// Config holds the telemetry wiring inputs. DeviceID is the
-// smoker ID (main.go smokerID); the remaining values are sourced from the process
+// Config holds the telemetry wiring inputs. DeviceID is the Device id
+// (DeviceIDFromEnv); the remaining values are sourced from the process
 // environment.
 type Config struct {
-	// DeviceID populates the device.id custom dimension (the smoker ID).
+	// DeviceID populates the device.id custom dimension (the Device id).
 	DeviceID string
 	// Environment populates the environment custom dimension (ENVIRONMENT).
 	Environment string

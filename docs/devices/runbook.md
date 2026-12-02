@@ -36,7 +36,9 @@ the DPS ID scope, the device id, the state directory and the controller's URL.
 That file holds no secret, and no connection string.
 
 The controller and the pusher have `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`
-in their units, so their traces go to the collector on the same Pi.
+in their units, so their traces go to the collector on the same Pi. The controller's
+metrics go there too, and it reads the device id from `/etc/meatgeek-controller/env`
+(`MEATGEEK_DEVICE_ID`, mode `0644`, written by onboarding's install phase) to tag both.
 
 The collector signs in to Azure Monitor as the Entra app
 `meatgeek-v2-dev-device-telemetry` (bootstrap creates it) with the Device's

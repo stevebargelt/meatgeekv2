@@ -157,7 +157,8 @@ Spans created (and dropped): data-pusher `collector.poll`, `collector.fetchDevic
 device-controller (`internal/redmetrics`, #591) counts and times each HTTP request it serves and each probe read,
 on the meter `device-controller`, and exports them over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT` every 30 s
 (`internal/telemetry`); with the variable unset or blank nothing is exported. Every point carries `device.id` (the
-Device id) besides the resource's six attributes. Through the collector they are meant for the Azure Monitor workspace
+Device id, `MEATGEEK_DEVICE_ID` from `/etc/meatgeek-controller/env`, which onboarding writes; `meatgeek3` without
+it) besides the resource's six attributes. Through the collector they are meant for the Azure Monitor workspace
 (`modules/device-metrics`); no Pi has been seen sending them yet.
 
 | Metric | Unit | Per | Attributes |
