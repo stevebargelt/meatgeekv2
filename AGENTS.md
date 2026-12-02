@@ -32,7 +32,8 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 Run from the repository root. Install: `corepack npm ci`.
 
 Before every push: `bash tools/agent-precheck.sh` (lint, test, typecheck and build for each Nx project the branch
-changes, and the no-real-time guard). Go, Terraform and iOS checks are below.
+changes, the lint baseline over every TypeScript project, and the no-real-time guard). Go, Terraform and iOS checks
+are below.
 
 TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`). CI's
 `lint-and-test` job runs these two per project; the third line runs them for all five:
@@ -43,6 +44,8 @@ npx nx test <project> --coverage
 npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
 ```
 
+- `nx lint` runs `tools/lint-baseline/check.mjs` for the project: ESLint plus the type-aware rules held to
+  `tools/lint-baseline/baseline.json`, which only shrinks. See [lint baseline](tools/lint-baseline/README.md).
 - Build: `npx nx build api` and `npx nx build web` (CI's `build-typescript` job builds these two).
 - Type-check: `npx nx typecheck web` and `npx nx typecheck web-e2e`. `web:build` and `web:test` depend on
   `web:typecheck`. The other projects have no `typecheck` target; their build and ts-jest catch type errors.
@@ -111,6 +114,7 @@ is that, locally):
 ```sh
 node tools/no-real-time/check.mjs                      # no-real-time-guard job
 node tools/bounded-run/run-tests.mjs                   # no-real-time-guard job: the Lint step's time limit
+node tools/lint-baseline/run-tests.mjs                 # no-real-time-guard job: the lint baseline's own tests
 bash tools/shell-checks/shellcheck.sh                  # shellcheck job; tools: tools/shell-checks/install-tools.sh DIR
 bash tools/shell-checks/workflows.sh                   # workflow-lint job (actionlint, zizmor)
 bash tools/shell-checks/portability.sh run /bin/bash   # shell-portability job (macOS bash 3.2, dash)

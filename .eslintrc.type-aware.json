@@ -1,0 +1,29 @@
+{
+  "overrides": [
+    {
+      "files": ["*.ts", "*.tsx"],
+      "parser": "@typescript-eslint/parser",
+      "parserOptions": {
+        "projectService": {
+          "allowDefaultProject": [
+            "apps/web/vite.config.ts",
+            "libs/api-specs/scripts/bundle-for-ios.ts"
+          ]
+        }
+      },
+      "plugins": ["@typescript-eslint"],
+      "rules": {
+        "@typescript-eslint/switch-exhaustiveness-check": [
+          "error",
+          { "considerDefaultExhaustiveForUnions": false }
+        ],
+        "@typescript-eslint/no-floating-promises": "error",
+        "@typescript-eslint/no-misused-promises": "error",
+        "@typescript-eslint/only-throw-error": "error",
+        "@typescript-eslint/no-explicit-any": "error",
+        "@typescript-eslint/no-non-null-assertion": "error",
+        "@typescript-eslint/consistent-type-assertions": ["error", { "assertionStyle": "never" }]
+      }
+    }
+  ]
+}

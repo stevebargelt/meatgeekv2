@@ -92,7 +92,8 @@
       }
     },
     "lint": {
-      "executor": "@nx/eslint:lint",
+      "executor": "nx:run-commands",
+      "options": { "command": "node tools/lint-baseline/check.mjs apps/web" },
       "dependsOn": [
         {
           "projects": ["api-specs"],

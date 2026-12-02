@@ -301,6 +301,15 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The lint baseline (#674) -----------------------------------------------
+  {
+    id: 'lint-baseline',
+    command: ['node', 'tools/lint-baseline/run-tests.mjs'],
+    paths: ['tools/lint-baseline/**'],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The CI step time limit (#405) ------------------------------------------
   {
     id: 'bounded-run',
