@@ -1167,7 +1167,7 @@ intention, in **both** workflows and in two different ways:
   `scripts/fixtures/run-flex-secret-gate-fixtures.sh` (bash *and* dash), so the
   secret-gate regression lives in `lint-and-test`, **not** in
   `validate-infrastructure` — that job runs the *destroy-guard* fixtures
-  (`run-destroy-guard-fixtures.sh`). Both jobs are required checks.
+  (`run-destroy-guard-fixtures.sh`). Both jobs gate the merge through `check`.
 
 ### Step 6 — Apply (greenfield creation — operator-run)
 
