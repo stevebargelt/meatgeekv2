@@ -84,16 +84,15 @@ jobs:
               bash tools/proofs/oidc-login.sh || echo "::warning::signing in again failed; the next try is in 4 minutes"
             done ) &
           refresher=$!
-          trap 'kill "$refresher" 2>/dev/null || true' EXIT
+          # Its sleep or sign-in too, so none outlives the step.
+          trap 'pkill -P "$refresher" 2>/dev/null || true; kill "$refresher" 2>/dev/null || true' EXIT
           rc=0
           bash "$SCRIPT" > "$RUNNER_TEMP/result.txt" 2> >(tee "$RUNNER_TEMP/proof.log" >&2) || rc=$?
           cat "$RUNNER_TEMP/result.txt"
           result="$(grep -E '^(PASS|FAIL) ' "$RUNNER_TEMP/result.txt" | tail -n 1 || true)"
           [ -n "$result" ] || result="FAIL the proof printed no result line (exit ${rc})"
-          {
-            echo "### ${result}"
-          } >> "$GITHUB_STEP_SUMMARY"
           case "$result" in PASS\ *) [ "$rc" -eq 0 ] || result="FAIL exit ${rc} after: ${result}" ;; esac
+          echo "### ${result}" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$result" > "$RUNNER_TEMP/result-line.txt"
           case "$result" in PASS\ *) exit 0 ;; *) exit 1 ;; esac
 
