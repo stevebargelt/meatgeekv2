@@ -26,3 +26,4 @@ One file per decision, numbered in the order recorded. The format is in the doma
 | [0020](0020-one-apns-broadcast-channel-per-cook.md) | Lock-screen Activities update through one APNs broadcast channel per Cook |
 | [0021](0021-chart-rollups-are-folded-at-least-once.md) | Chart rollups are folded at least once, and double counts are accepted |
 | [0022](0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md) | Device telemetry goes through a collector on the Pi, signed in to Azure Monitor with its own RSA certificate on one Entra app |
+| [0023](0023-proofs-run-as-an-owner-approved-identity-with-two-roles.md) | Proofs run as an owner-approved dev identity with Website Contributor and Monitoring Reader |

@@ -1,0 +1,18 @@
+# Proofs run as an owner-approved dev identity with Website Contributor and Monitoring Reader
+
+An owner check that is only commands (break a setting, send traffic, wait for an alert, put it back) is a proof script in `tools/proofs/`, run by the Proof workflow (`proof.yml`) in the `dev-proof` GitHub Environment. Hand runs were fragile: on 2026-12-02 the owner's run of 433.11 sent no traffic (an empty host, so every `curl` failed instantly) and its restore left a Function App instance on the broken Cosmos endpoint until the app was stopped and started.
+
+The job signs in as its own identity, `meatgeek-v2-github-dev-proof` (`DEV_PROOF_CLIENT_ID`), federated on `<prefix>:environment:dev-proof` only ([0016](0016-one-azure-identity-per-github-environment.md)). `dev-proof` has a required reviewer and a main-only branch policy, both created and read back by `bootstrap.sh`, so nothing changes on dev until the owner clicks **Approve**. The identity holds two stock roles, both on `meatgeek-v2-dev-rg` only:
+
+- **Website Contributor**: change a Function App setting, stop and start the app. It covers `Microsoft.Web/sites` and nothing else in the group.
+- **Monitoring Reader**: read alert state, scheduled query rules, metrics and App Insights logs (`*/read` plus log search). It reads, among the rest, the Cosmos account's endpoint, which the preflight checks the setting against; it cannot list keys.
+
+Not Contributor: a proof changes settings of resources that exist and never creates, deletes or re-keys one, so Contributor would add every write and delete in the group (Cosmos, IoT Hub, storage) that no proof needs. Not the apply identity ([0017](0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md)): that one holds a conditioned RBAC administrator grant and runs unattended. It has no secret and no Microsoft Graph permission. Its traffic reaches the API because its appId is in the dev Easy Auth allow-list (`functions_auth_allowed_client_app_ids`), like the acceptance peer's.
+
+## Consequences
+
+- A proof whose break needs another resource type (an IoT Hub route, a Cosmos setting) needs a new decision here and a new role in `DEV_PROOF_ROLES`; the bootstrap test pins the two.
+- Every proof restores what it changes, on any exit (docs/development/proofs.md). A restore that fails turns the result into FAIL and prints the command to put it back by hand.
+- Owner checks that need the owner's eyes or hands (phone, browser, device) are not proofs.
+
+History: #660.
