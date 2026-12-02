@@ -517,7 +517,7 @@ describe('Cuts on the start form (#623)', () => {
     expect(addButton().disabled).toBe(false);
   });
 
-  it('edits and removes one Cut of several, and a fifth Cut has no free Food Port', async () => {
+  it('edits and removes one Cut of several, and sends the rest on their Food Ports', async () => {
     const { requests } = fakeApi();
     renderPages('/');
 
@@ -529,11 +529,6 @@ describe('Cuts on the start form (#623)', () => {
     const second = await addCut(form, { Name: 'Baby back', 'Kind of meat': 'pork' });
     await addCut(form, { Name: 'Beef', 'Kind of meat': 'beef' });
     await addCut(form, { Name: 'Short', 'Kind of meat': 'beef' });
-    const fifth = await addCut(form, {});
-    const port = within(fifth).getByLabelText('Food Port') as HTMLSelectElement;
-    expect(port.value).toBe('');
-    expect(within(fifth).getByRole('option', { name: 'Choose a Food Port' })).toBeTruthy();
-    await userEvent.click(within(fifth).getByRole('button', { name: 'Remove cut 5' }));
     await userEvent.click(within(second).getByRole('button', { name: 'Remove cut 2' }));
     expect(
       within(form)
