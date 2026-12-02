@@ -45,7 +45,7 @@ run "dcr_streams" {
 
   assert {
     condition     = join(",", sort(keys(azapi_resource.otlp_dcr.body.properties.directDataSources))) == "otelLogs,otelTraces"
-    error_message = "the DCR must have exactly two data sources: otelTraces and otelLogs"
+    error_message = "the DCR must have exactly two directDataSources: otelTraces and otelLogs"
   }
 
   assert {
@@ -76,12 +76,14 @@ run "dcr_streams" {
       alltrue([
         for kind in ["otelTraces", "otelLogs"] :
         length(azapi_resource.otlp_dcr.body.properties.dataSources[kind]) == 1 &&
-        join(",", azapi_resource.otlp_dcr.body.properties.dataSources[kind][0].streams) == join(",", azapi_resource.otlp_dcr.body.properties.directDataSources[kind][0].streams) &&
+        # The whole entry, name aside, equals its direct twin, so neither
+        # streams nor enrichment can drift between the two.
+        jsonencode(merge(azapi_resource.otlp_dcr.body.properties.dataSources[kind][0], { name = "" })) == jsonencode(merge(azapi_resource.otlp_dcr.body.properties.directDataSources[kind][0], { name = "" })) &&
         azapi_resource.otlp_dcr.body.properties.dataSources[kind][0].enrichWithReference == "applicationInsightsResource" &&
         azapi_resource.otlp_dcr.body.properties.dataSources[kind][0].replaceResourceIdWithReference == true
       ])
     )
-    error_message = "dataSources must repeat otelTraces and otelLogs with the same streams, enriched with the App Insights reference, or Azure rejects the reference as unused (#671)"
+    error_message = "dataSources must repeat otelTraces and otelLogs exactly as their directDataSources twins (name aside), enriched with the App Insights reference, or Azure rejects the reference as unused (#671)"
   }
 
   assert {
