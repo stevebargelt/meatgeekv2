@@ -21,7 +21,7 @@ const webConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/web/public/co
 
 /** Runs a command; with `tee`, its output also goes to the terminal as it comes. */
 function exec(cmd, args, { cwd, env, signal, tee = false } = {}) {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, signal, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
@@ -33,7 +33,11 @@ function exec(cmd, args, { cwd, env, signal, tee = false } = {}) {
       stderr += d;
       if (tee) process.stderr.write(d);
     });
-    child.on('error', e => resolve({ code: e.code === 'ENOENT' ? 127 : 1, stdout, stderr: stderr || e.message }));
+    child.on('error', e => {
+      // Ctrl-C killed it through `signal`: the step was aborted, it did not fail.
+      if (e.name === 'AbortError') reject(e);
+      else resolve({ code: e.code === 'ENOENT' ? 127 : 1, stdout, stderr: stderr || e.message });
+    });
     child.on('close', code => resolve({ code: code ?? 1, stdout, stderr }));
   });
 }
@@ -52,7 +56,9 @@ function newestSourceMtimeMs(dir) {
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 const aborter = new AbortController();
 let interrupted = false;
-// Ctrl-C reaches simdevice too (same process group); here it aborts the step,
+// On a terminal, readline puts stdin in raw mode, so Ctrl-C reaches only this
+// process, as rl's 'SIGINT' (process 'SIGINT' covers a stdin that is not a
+// terminal). It aborts the step: the abort signal kills a running simdevice,
 // and runScenario's finally stops the Cook before the process exits.
 const onInterrupt = () => {
   if (interrupted) return console.log('\nStill cleaning up: the Cook is being stopped…');

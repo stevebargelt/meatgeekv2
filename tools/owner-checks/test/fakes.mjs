@@ -75,7 +75,7 @@ export function fakeShell({ apiState, missing = [], fail = {}, files = {} } = {}
     if (name === 'az' && args[0] === 'iot') return { code: 0, stdout: '0ne00TEST\n', stderr: '' };
     if (name === 'simdevice' && args[0] === 'identity') return { code: 0, stdout: '-----BEGIN CERTIFICATE-----\n', stderr: '' };
     if (name === 'simdevice' && args[0] === 'claim-code') {
-      return { code: 0, stdout: '{"deviceId":"owner-sim-1","state":"unclaimed","claimCode":"7K3M9QXR2HTV","expiresAt":"x"}\n', stderr: '' };
+      return { code: 0, stdout: '{"deviceId":"owner-sim-1","state":"unclaimed","claimCode":"7K3M-9QXR-2HTV","expiresAt":"x"}\n', stderr: '' };
     }
     if (name === 'go' && args[0] === 'build') fsState['/repo/apps/data-pusher/dist/simdevice'] = 100;
     if (name === 'gh' && args[0] === 'issue') return { code: 0, stdout: 'https://github.com/o/r/issues/999\n', stderr: '' };

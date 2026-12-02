@@ -83,23 +83,25 @@ export async function buildSimdevice(ctx) {
   return true;
 }
 
-/** Creates the Device's identity when it has none, and enrols it (enrol-device.sh is idempotent). */
+/**
+ * Creates the Device's identity when it has none, and enrols it. Both steps run
+ * every time: `identity init` creates the key only when the state directory has
+ * none and always prints its certificate, so the `.pem` enrolled is always the
+ * key simdevice connects with; enrol-device.sh is idempotent.
+ */
 export async function ensureIdentity(ctx) {
   const p = devicePaths(ctx);
-  let created = false;
-  if (!ctx.fs.exists(p.pem)) {
-    ctx.out(`Creating the identity of ${ctx.deviceId}…`);
-    ctx.fs.mkdir(path.dirname(p.pem));
-    const pem = await must(
-      ctx,
-      p.simdevice,
-      ['identity', 'init', '--device-id', ctx.deviceId, '--state-dir', ctx.stateDir],
-      'simdevice identity init',
-      `rm -rf ${ctx.stateDir} ${p.pem}`
-    );
-    ctx.fs.writeFile(p.pem, pem);
-    created = true;
-  }
+  const created = !ctx.fs.exists(p.pem);
+  if (created) ctx.out(`Creating the identity of ${ctx.deviceId}…`);
+  ctx.fs.mkdir(path.dirname(p.pem));
+  const pem = await must(
+    ctx,
+    p.simdevice,
+    ['identity', 'init', '--device-id', ctx.deviceId, '--state-dir', ctx.stateDir],
+    'simdevice identity init',
+    `rm -rf ${ctx.stateDir} ${p.pem}`
+  );
+  ctx.fs.writeFile(p.pem, pem);
   await must(
     ctx,
     'bash',
@@ -123,7 +125,14 @@ export async function ensureClaimed(ctx, api) {
   const out = await must(ctx, p.simdevice, ['claim-code'], 'simdevice claim-code', 'see the output above', {
     env: ctx.simEnv,
   });
-  const code = JSON.parse(out.trim().split('\n').pop()).claimCode;
+  const { state, claimCode: code } = JSON.parse(out.trim().split('\n').pop());
+  if (!code) {
+    // `claimed` while GET /devices is 404: another account holds this Device.
+    throw new SetupError(
+      `${ctx.deviceId} has no claim code to offer (its state is "${state}"): another account has claimed it.`,
+      `sign in with the account that claimed it (az login), or, signed in as that account at ${ctx.webUrl}, release it (its Devices list → Release)`
+    );
+  }
   for (const name of [CLAIM_NAME, `${CLAIM_NAME} (${ctx.deviceId})`]) {
     const r = await api.claimDevice({ deviceId: ctx.deviceId, claimCode: code, name });
     if (r.status === 200 || r.status === 201) return true;

@@ -25,11 +25,14 @@ export async function main(argv, ctx, api, scenarios) {
   }
   await setUp(ctx, api);
   const summary = [];
+  let cookLeft = false;
   for (const id of ids) {
     const result = await runScenario(ctx, api, scenarios[id]);
+    // The owner's answers still count, so they are recorded; the exit code says a Cook is left.
     const rec = await record(ctx, scenarios[id], result);
-    summary.push(`${id}: ${rec.state}${rec.bug ? ` (bug ${rec.bug})` : ''}`);
+    if (!result.cleanedUp) cookLeft = true;
+    summary.push(`${id}: ${rec.state}${rec.bug ? ` (bug ${rec.bug})` : ''}${result.cleanedUp ? '' : ' (a Cook is still running)'}`);
   }
   ctx.out(`\nDone. ${summary.join('; ')}`);
-  return 0;
+  return cookLeft ? 1 : 0;
 }

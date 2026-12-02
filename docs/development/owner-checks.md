@@ -26,19 +26,23 @@ after the fix.
    - Reads the DPS ID scope from `meatgeek-v2-dev-rg`. When it finds none, `az` is on the wrong subscription and
      the runner prints the `az account set` line.
    - Builds `apps/data-pusher/dist/simdevice` when any Go source of data-pusher is newer than the binary.
-   - Creates the identity of the simulated Device `owner-sim-1` (`~/.meatgeek/owner-sim-1`, its certificate in
-     `~/.meatgeek/owner-sim-1.pem`) when it has none. Then it runs `enrol-device.sh`, which prints `unchanged` when
-     the enrolment is already there.
+   - Runs `simdevice identity init` for the simulated Device `owner-sim-1`. It creates the key in
+     `~/.meatgeek/owner-sim-1` only when there is none, and always writes that key's certificate to
+     `~/.meatgeek/owner-sim-1.pem`. Then it runs `enrol-device.sh`, which prints `unchanged` when the enrolment is
+     already there.
    - Claims `owner-sim-1` for the signed-in owner when `GET /devices/owner-sim-1` says it is not theirs. It gets
      the code from `simdevice claim-code` and sends it to `POST /devices/claim` with the name `Sim smoker`. Only
-     when the API refuses does it print the one web link to claim it, and then it waits for Enter.
+     when the API refuses does it print the one web link to claim it, and then it waits for Enter. When
+     `claim-code` has no code (the Device is claimed by another account), it stops and says so.
    - Stops every Cook running on `owner-sim-1`.
 2. **The scenario.** Starts the check's Cook through the dev API, not the phone. Then it runs simdevice with the
    readings the check needs, and checks that each run's twin carries that Cook.
 3. **Questions.** Each thing to look at is one question, `[y/n/?]`. `?` prints again what to look for. A question
    with no answer for 10 minutes stops the check, and nothing is recorded.
 4. **Cleanup, always.** It stops every Cook on the Device after the last step, after a `n`, after an error and
-   after Ctrl-C. Ctrl-C also stops a running simdevice.
+   after Ctrl-C. Ctrl-C also stops a running simdevice; during setup, it stops the run before any Cook starts.
+   When a Cook still won't stop after 3 tries, the runner prints the web page to stop it on, still records the
+   answers, and exits 1.
 5. **Record.** It records the result through `.github/agent-runner/owner-checks.py`:
    - All `y`: `set <id> done --note "owner-checks runner: y,y at <time> UTC"`, which ticks the check on the issue.
    - A `n`: it files a `ready-for-agent` bug with the step, the expected text and the answer. Then it runs

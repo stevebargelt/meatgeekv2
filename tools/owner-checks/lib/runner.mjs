@@ -52,48 +52,58 @@ async function askStep(ctx, step) {
 }
 
 /**
- * Runs one scenario. Returns { passed, answers, failed? } where failed is the
- * question answered `n`. Throws on anything else that stops it (a failed
- * command, Ctrl-C, no answer): nothing is then recorded. Cooks are stopped in
- * every case.
+ * Runs one scenario. Returns { passed, answers, failed?, cleanedUp } where
+ * failed is the question answered `n`, and cleanedUp is false when a Cook could
+ * not be stopped. Throws on anything else that stops it (a failed command,
+ * Ctrl-C, no answer): nothing is then recorded. Cooks are stopped in every case.
  */
 export async function runScenario(ctx, api, scenario) {
   ctx.out(`\n== ${scenario.id}: ${scenario.title}`);
+  // Ctrl-C during setup: stop here, before a Cook exists.
+  ctx.signal?.throwIfAborted();
   let cookId;
+  let result;
+  let cleanedUp;
   const answers = [];
   try {
     cookId = await startCook(ctx, api, scenario);
-    for (const step of scenario.steps) {
-      ctx.signal?.throwIfAborted();
-      if (step.sim) await runSim(ctx, step, cookId);
-      else if (step.say) {
-        ctx.out(step.say);
-        await ctx.ask('Press Enter when done. ', { signal: ctx.signal });
-      } else if (step.waitSeconds) {
-        ctx.out(`Waiting ${step.waitSeconds} s${step.why ? ` (${step.why})` : ''}…`);
-        await ctx.sleep(step.waitSeconds * 1000, { signal: ctx.signal });
-      } else if (step.ask) {
-        const answer = await askStep(ctx, step);
-        answers.push({ ask: step.ask, look: step.look, answer, at: ctx.now().toISOString() });
-        if (answer === 'n') return { passed: false, answers, failed: answers.at(-1), cookId };
-      } else throw new Error(`unknown step in ${scenario.id}: ${JSON.stringify(step)}`);
-    }
-    return { passed: true, answers, cookId };
+    result = await runSteps(ctx, scenario, cookId, answers);
   } finally {
-    await cleanUp(ctx, api, cookId);
+    cleanedUp = await cleanUp(ctx, api, cookId);
   }
+  return { ...result, cookId, cleanedUp };
 }
 
+async function runSteps(ctx, scenario, cookId, answers) {
+  for (const step of scenario.steps) {
+    ctx.signal?.throwIfAborted();
+    if (step.sim) await runSim(ctx, step, cookId);
+    else if (step.say) {
+      ctx.out(step.say);
+      await ctx.ask('Press Enter when done. ', { signal: ctx.signal });
+    } else if (step.waitSeconds) {
+      ctx.out(`Waiting ${step.waitSeconds} s${step.why ? ` (${step.why})` : ''}…`);
+      await ctx.sleep(step.waitSeconds * 1000, { signal: ctx.signal });
+    } else if (step.ask) {
+      const answer = await askStep(ctx, step);
+      answers.push({ ask: step.ask, look: step.look, answer, at: ctx.now().toISOString() });
+      if (answer === 'n') return { passed: false, answers, failed: answers.at(-1) };
+    } else throw new Error(`unknown step in ${scenario.id}: ${JSON.stringify(step)}`);
+  }
+  return { passed: true, answers };
+}
+
+/** Returns false when, after 3 tries, a Cook is still not stopped. */
 async function cleanUp(ctx, api, cookId) {
   ctx.out('Cleaning up: stopping every Cook on the Device…');
   for (let attempt = 1; ; attempt++) {
     try {
       await stopCooks(ctx, api, cookId ? [cookId] : []);
-      return;
+      return true;
     } catch (e) {
       if (attempt === 3) {
         ctx.out(`Could not stop the Cook: ${e.message}\nStop it by hand: ${ctx.webUrl}/cooks → the cook → Stop cook.`);
-        return;
+        return false;
       }
     }
   }

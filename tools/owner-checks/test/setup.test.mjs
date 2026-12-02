@@ -16,19 +16,45 @@ test('a fresh checkout: builds simdevice, creates and enrols the identity, claim
   assert.equal(shell.files[PEM], '-----BEGIN CERTIFICATE-----\n');
   assert.ok(shell.calls.some(c => c.startsWith(`bash /repo/apps/data-pusher/deploy/enrol-device.sh --device-id owner-sim-1 --certificate ${PEM}`)));
   assert.ok(shell.calls.includes('simdevice --twin --count 0'));
-  assert.deepEqual(f.state.claims, [{ deviceId: 'owner-sim-1', claimCode: '7K3M9QXR2HTV', name: 'Sim smoker' }]);
+  assert.deepEqual(f.state.claims, [{ deviceId: 'owner-sim-1', claimCode: '7K3M-9QXR-2HTV', name: 'Sim smoker' }]);
   assert.equal(ctx.simEnv.MEATGEEK_DPS_ID_SCOPE, '0ne00TEST');
 });
 
-test('run again: nothing is built, created or claimed; the enrolment is re-checked', async () => {
+test('run again: nothing is built or claimed; the identity and the enrolment are re-checked', async () => {
   const f = fakeApi({ owned: true });
   const shell = fakeShell({ apiState: f.state, files: { [SIM]: 60, [PEM]: 'pem' } });
-  const { ctx } = fakeCtx({ shell });
+  const { ctx, out } = fakeCtx({ shell });
   await setUp(ctx, f.api);
   assert.ok(!shell.calls.some(c => c.startsWith('go build')));
-  assert.ok(!shell.calls.some(c => c.startsWith('simdevice')));
+  assert.deepEqual(
+    shell.calls.filter(c => c.startsWith('simdevice')),
+    ['simdevice identity init --device-id owner-sim-1 --state-dir /home/o/.meatgeek/owner-sim-1'],
+    'only identity init, which keeps an existing key'
+  );
+  assert.ok(!out.some(l => l.startsWith('Creating the identity')));
   assert.equal(f.state.claims, undefined);
   assert.equal(shell.calls.filter(c => c.includes('enrol-device.sh')).length, 1);
+});
+
+test('a .pem left from an older key: the certificate of the key in the state directory replaces it', async () => {
+  const f = fakeApi({ owned: true });
+  const shell = fakeShell({ apiState: f.state, files: { [SIM]: 60, [PEM]: 'stale certificate' } });
+  const { ctx } = fakeCtx({ shell });
+  await setUp(ctx, f.api);
+  assert.equal(shell.files[PEM], '-----BEGIN CERTIFICATE-----\n');
+  const init = shell.calls.findIndex(c => c.startsWith('simdevice identity init'));
+  const enrol = shell.calls.findIndex(c => c.includes('enrol-device.sh'));
+  assert.ok(init >= 0 && init < enrol, 'the .pem is rewritten before it is enrolled');
+});
+
+test('claimed by another account (no claim code): stops with the fix, claims nothing', async () => {
+  const f = fakeApi();
+  const claimed = { code: 0, stdout: '{"deviceId":"owner-sim-1","state":"claimed"}\n', stderr: '' };
+  const shell = fakeShell({ apiState: f.state, files: { [SIM]: 60, [PEM]: 'pem' }, fail: { 'simdevice claim-code': claimed } });
+  const { ctx, asked } = fakeCtx({ shell });
+  await assert.rejects(setUp(ctx, f.api), e => e instanceof SetupError && /its state is "claimed"/.test(e.message) && /az login/.test(e.fix));
+  assert.equal(f.state.claims, undefined);
+  assert.deepEqual(asked, []);
 });
 
 test('a source newer than simdevice rebuilds it', async () => {

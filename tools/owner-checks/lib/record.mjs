@@ -47,20 +47,15 @@ export async function record(ctx, scenario, result) {
     bug = `#${url.split('/').pop()}`;
     ctx.out(`Filed ${url}`);
   }
-  const args = result.passed ? ['set', id, 'done', '--note', answersNote(result, ctx)] : ['set', id, 'failed', '--note', bug];
-  if (!ctx.fs.exists(script)) {
-    ctx.out(`${SCRIPT} is not in this checkout, so the Owner checks issue is not updated. Once it is: python3 ${SCRIPT} ${args.map(a => JSON.stringify(a)).join(' ')}`);
-    return { state: args[1], bug, updated: false };
-  }
-  await run(ctx, 'python3', [script, ...args]);
-  ctx.out(`${id} is ${args[1]} on the Owner checks issue.`);
-  return { state: args[1], bug, updated: true };
+  const state = result.passed ? 'done' : 'failed';
+  await run(ctx, 'python3', [script, 'set', id, state, '--note', result.passed ? answersNote(result, ctx) : bug]);
+  ctx.out(`${id} is ${state} on the Owner checks issue.`);
+  return { state, bug };
 }
 
 /** The open checks of a sitting, from the Owner checks issue: [{ id, text }]. */
 export async function openChecks(ctx, kind) {
   const script = path.join(ctx.root, SCRIPT);
-  if (!ctx.fs.exists(script)) throw new Error(`${SCRIPT} is not in this checkout: pull main and run again.`);
   const out = await run(ctx, 'python3', [script, 'list', '--kind', kind, '--state', 'open']);
   return out
     .split('\n')
