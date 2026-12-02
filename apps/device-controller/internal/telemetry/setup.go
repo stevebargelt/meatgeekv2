@@ -1,5 +1,5 @@
-// Package telemetry wires the OpenTelemetry Go trace SDK for the MeatGeek
-// device controller.
+// Package telemetry wires the OpenTelemetry Go trace and metric SDKs for the
+// MeatGeek device controller.
 //
 // NewRelic instrumentation was removed in ticket #4; this package re-adds
 // observability at the same main.go init site (MG-6). The concrete backend is
@@ -13,18 +13,26 @@
 // The controller must run fully offline (e.g. a Raspberry Pi with no backend
 // reachable): an unset/empty OTEL_EXPORTER_OTLP_ENDPOINT selects a no-op
 // exporter and Setup never panics.
+//
+// Metrics (#591, the RED metrics internal/redmetrics records) go to the same
+// collector over OTLP/HTTP, every metricInterval; with no endpoint the
+// MeterProvider has no reader, so every measurement is dropped.
 package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -55,6 +63,11 @@ const (
 	// still emitted so the six-dimension set has a stable shape in Azure
 	// Monitor, matching the other services.
 	unsetDimension = "none"
+
+	// metricInterval is how often the MeterProvider exports. The collector
+	// on the Pi batches and queues on disk, so this only sets how fresh the
+	// RED metrics are in Azure Monitor.
+	metricInterval = 30 * time.Second
 )
 
 // Environment variables read by ConfigFromEnv.
@@ -68,7 +81,7 @@ const (
 	EnvEnvironment  = "ENVIRONMENT"
 )
 
-// ShutdownFunc flushes buffered spans and releases telemetry resources. It is
+// ShutdownFunc flushes buffered spans and metrics and releases telemetry resources. It is
 // safe to defer and safe to call with a context that carries a timeout.
 type ShutdownFunc func(context.Context) error
 
@@ -91,26 +104,59 @@ func ConfigFromEnv(deviceID string) Config {
 	}
 }
 
-// Setup builds the trace TracerProvider, installs it as the global provider,
-// installs the W3C Trace Context propagator globally, and returns a shutdown
-// func. It always samples (AlwaysSample) and attaches a resource carrying the
+// Setup builds the trace TracerProvider and the MeterProvider, installs both
+// as the global providers, installs the W3C Trace Context propagator
+// globally, and returns a shutdown func. It always samples (AlwaysSample) and attaches a resource carrying the
 // standard MeatGeek custom dimensions.
 //
 // With OTEL_EXPORTER_OTLP_ENDPOINT unset/empty the provider uses a no-op
 // exporter so the controller runs offline without an OTLP collector reachable
-// and never panics. The returned ShutdownFunc always flushes and stops the
-// provider and is safe to defer.
+// and never panics; the MeterProvider then has no reader. The returned
+// ShutdownFunc always flushes and stops both providers and is safe to defer.
 func Setup(ctx context.Context, cfg Config) (ShutdownFunc, error) {
 	tp, err := newTracerProvider(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
+	mp, err := newMeterProvider(ctx, cfg)
+	if err != nil {
+		return nil, errors.Join(err, tp.Shutdown(ctx))
+	}
 	otel.SetTracerProvider(tp)
+	otel.SetMeterProvider(mp)
 	// W3C Trace Context is the wire format shared across the MeatGeek services;
 	// setting it globally makes otel.GetTextMapPropagator().Inject emit
 	// `traceparent` so a controller-originated trace continues downstream.
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	return tp.Shutdown, nil
+	return func(ctx context.Context) error {
+		return errors.Join(tp.Shutdown(ctx), mp.Shutdown(ctx))
+	}, nil
+}
+
+// newMeterProvider builds the MeterProvider with the same resource as the
+// spans. With an exporter it exports every metricInterval; without one it
+// has no reader (the offline path).
+func newMeterProvider(ctx context.Context, cfg Config) (*sdkmetric.MeterProvider, error) {
+	exporter, err := newMetricExporter(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: building metric exporter: %w", err)
+	}
+	opts := []sdkmetric.Option{sdkmetric.WithResource(newResource(cfg))}
+	if exporter != nil {
+		opts = append(opts, sdkmetric.WithReader(
+			sdkmetric.NewPeriodicReader(exporter, sdkmetric.WithInterval(metricInterval))))
+	}
+	return sdkmetric.NewMeterProvider(opts...), nil
+}
+
+// newMetricExporter returns the OTLP/HTTP metric exporter, or nil when
+// OTEL_EXPORTER_OTLP_ENDPOINT is unset or blank. Like the span exporter it
+// reads the endpoint from the environment and connects lazily.
+func newMetricExporter(ctx context.Context) (sdkmetric.Exporter, error) {
+	if strings.TrimSpace(os.Getenv(EnvOTLPEndpoint)) == "" {
+		return nil, nil
+	}
+	return otlpmetrichttp.New(ctx)
 }
 
 // newTracerProvider assembles the resource, exporter, and always-on sampler

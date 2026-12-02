@@ -29,6 +29,7 @@ import (
 	"gobot.io/x/gobot/v2/api"
 
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/httptrace"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
 )
 
 const (
@@ -72,12 +73,15 @@ type Config struct {
 	Tracer trace.Tracer
 	// Debug logs every request line (gobot's API.Debug).
 	Debug bool
+	// Metrics, when set, counts and times every request (#591), the 500s
+	// Recover answers included.
+	Metrics *redmetrics.Recorder
 }
 
 // NewHandler builds the gobot API over manager, with gobot's standard routes
 // (the C3PIO API and the Robeaux UI, the same routes API.Start registers) and
-// this package's middleware, and returns it wrapped in Recover. Serve it on
-// Port.
+// this package's middleware, and returns it wrapped in Recover and, when
+// cfg.Metrics is set, in its RED middleware. Serve it on Port.
 func NewHandler(manager *gobot.Manager, cfg Config) http.Handler {
 	a := api.NewAPI(manager)
 	a.Port = Port
@@ -89,7 +93,11 @@ func NewHandler(manager *gobot.Manager, cfg Config) http.Handler {
 		a.Debug()
 	}
 	a.AddRobeauxRoutes()
-	return Recover(a)
+	h := Recover(a)
+	if cfg.Metrics != nil {
+		h = cfg.Metrics.Middleware(h)
+	}
+	return h
 }
 
 // DefaultCommandBody is gobot API middleware (API.AddHandler). For a request

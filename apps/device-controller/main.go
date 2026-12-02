@@ -16,6 +16,7 @@ import (
 	dc_i2c "github.com/davecheney/i2c"
 	queue "github.com/stevebargelt/meatgeekv2/apps/device-controller/goqueue"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/deviceapi"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/telemetry"
 
@@ -72,6 +73,11 @@ func main() {
 		}
 	}()
 
+	// RED metrics (#591): each HTTP request and each probe read, per Port,
+	// tagged with the Device id, on the MeterProvider Setup installed.
+	red, err := redmetrics.New(otel.GetMeterProvider(), smokerID, time.Now)
+	check(err)
+
 	manager := gobot.NewManager()
 
 	// The HTTP surface (routes, commands, middleware) lives in
@@ -80,8 +86,9 @@ func main() {
 	// answers a command request that has no body (the pusher's plain GET), and
 	// turns a panic in any handler into a 500 instead of a dropped connection.
 	handler := deviceapi.NewHandler(manager, deviceapi.Config{
-		Tracer: otel.Tracer("device-controller"),
-		Debug:  true,
+		Tracer:  otel.Tracer("device-controller"),
+		Debug:   true,
+		Metrics: red,
 	})
 	go func() {
 		server := &http.Server{
@@ -127,7 +134,9 @@ func main() {
 	work := func() {
 		gobot.Every(10*time.Millisecond, func() {
 			for _, probe := range RTDs {
-				result, err := adc.Read(probe.channel)
+				result, err := red.ReadProbe(probe.channel, func() (int, error) {
+					return adc.Read(probe.channel)
+				})
 
 				if err != nil {
 					fmt.Println("ERROR: ", err.Error())
