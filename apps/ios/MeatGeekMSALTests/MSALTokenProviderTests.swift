@@ -31,4 +31,27 @@ final class MSALTokenProviderTests: XCTestCase {
 
         XCTAssertEqual(MSALGlobalConfig.brokerAvailability, MSALBrokeredAvailability.none)
     }
+
+    /// The signed-in account's email, which a new MeatGeek profile is created
+    /// with (#546): the `email` claim, else the MSAL username, else none.
+    func testTheAccountEmailIsTheEmailClaimElseTheUsername() {
+        XCTAssertEqual(
+            MSALTokenProvider.signedInAccount(
+                claims: ["name": "Pat Owner", "email": "pat@example.test"], username: "pat@contoso.example"
+            ),
+            SignedInAccount(displayName: "Pat Owner", email: "pat@example.test")
+        )
+        XCTAssertEqual(
+            MSALTokenProvider.signedInAccount(claims: ["name": "Pat Owner"], username: "pat@contoso.example"),
+            SignedInAccount(displayName: "Pat Owner", email: "pat@contoso.example")
+        )
+        XCTAssertEqual(
+            MSALTokenProvider.signedInAccount(claims: nil, username: "pat@contoso.example"),
+            SignedInAccount(displayName: "pat@contoso.example", email: "pat@contoso.example")
+        )
+        XCTAssertEqual(
+            MSALTokenProvider.signedInAccount(claims: [:], username: nil),
+            SignedInAccount(displayName: "Signed in", email: nil)
+        )
+    }
 }

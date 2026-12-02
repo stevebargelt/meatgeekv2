@@ -9,10 +9,18 @@ public enum UITestMode {
     /// Set to "1" (with `environmentKey`) to start as if no client id were
     /// configured.
     public static let notConfiguredKey = "MEATGEEK_UI_TEST_NOT_CONFIGURED"
+    /// Set to "1" (with `environmentKey`) to sign in as an Owner with no
+    /// MeatGeek profile yet: `GET /users/me` is 404 until a `PUT /users/me`
+    /// creates it (#546).
+    public static let noProfileKey = "MEATGEEK_UI_TEST_NO_PROFILE"
 
     /// The account `FakeTokenProvider` signs in as. Not what the home screen
     /// shows: that is `StubAPI.uiTestUserName`, from `GET /users/me`.
     public static let accountName = "UI Test Account"
+    /// The email `FakeTokenProvider`'s account carries: what a profile created
+    /// under `noProfileKey` gets.
+    public static let accountEmail = "ui-test@example.test"
+    static let account = SignedInAccount(displayName: accountName, email: accountEmail)
 
     /// The clock in UI test mode: always 2026-11-22T18:00:00Z. The stub's
     /// device timestamps and the devices list's "last heard" ages are both
@@ -44,11 +52,11 @@ public enum UITestMode {
         activities: StubLiveActivities
     ) {
         let clock = StubClock()
-        let (api, live) = StubAPI.uiTestWithLive(clock: clock)
+        let (api, live) = StubAPI.uiTestWithLive(clock: clock, profile: environment[noProfileKey] != "1")
         let session: SessionModel = environment[notConfiguredKey] == "1"
             ? .notConfigured()
             : SessionModel(
-                tokenProvider: FakeTokenProvider(signInAccount: SignedInAccount(displayName: accountName)),
+                tokenProvider: FakeTokenProvider(signInAccount: account),
                 api: api
             )
         let notifications = NotificationsModel(port: StubNotifications(environment: environment), session: session)
@@ -62,7 +70,7 @@ public enum UITestMode {
             return .notConfigured()
         }
         return SessionModel(
-            tokenProvider: FakeTokenProvider(signInAccount: SignedInAccount(displayName: accountName)),
+            tokenProvider: FakeTokenProvider(signInAccount: account),
             api: StubAPI.uiTest()
         )
     }

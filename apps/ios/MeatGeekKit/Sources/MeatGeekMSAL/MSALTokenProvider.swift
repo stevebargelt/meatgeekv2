@@ -158,8 +158,17 @@ public final class MSALTokenProvider: TokenProvider {
     }
 
     private nonisolated static func signedInAccount(_ account: MSALAccount) -> SignedInAccount {
-        let name = account.accountClaims?["name"] as? String
-        return SignedInAccount(displayName: name ?? account.username ?? "Signed in")
+        signedInAccount(claims: account.accountClaims, username: account.username)
+    }
+
+    /// The account from its ID token claims and MSAL username: the name is the
+    /// `name` claim, else the username; the email (what a new profile is
+    /// created with, #546) is the `email` claim, else the username, which for
+    /// an Entra account is its sign-in address.
+    public nonisolated static func signedInAccount(claims: [String: Any]?, username: String?) -> SignedInAccount {
+        let name = claims?["name"] as? String
+        let email = claims?["email"] as? String
+        return SignedInAccount(displayName: name ?? username ?? "Signed in", email: email ?? username)
     }
 
     /// MSAL's errors as `TokenProviderError`.

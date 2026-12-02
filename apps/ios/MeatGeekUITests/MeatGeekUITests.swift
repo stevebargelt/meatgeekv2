@@ -321,6 +321,40 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(item.label, "Default smoker range: ± 15 °F")
     }
 
+    /// An Owner with no MeatGeek profile (GET /users/me 404, #546): the menu
+    /// still offers Default smoker range at ± 25 °F; saving 15 creates the
+    /// profile with PUT /users/me, and the menu then shows the profile.
+    @MainActor
+    func testDefaultSmokerRangeCreatesProfile() throws {
+        let app = launchInTestMode(["MEATGEEK_UI_TEST_NO_PROFILE": "1"])
+        signIn(app)
+
+        let menu = app.buttons[ID.accountMenu]
+        waitUntilExists(menu, "the account menu")
+        menu.tap()
+        let noProfile = app.descendants(matching: .any)["You have no MeatGeek profile yet."]
+        waitUntilExists(noProfile, "the no-profile line in the account menu")
+        let item = app.buttons[ID.accountSmokerRange]
+        waitUntilExists(item, "Default smoker range in the account menu with no profile")
+        XCTAssertEqual(item.label, "Default smoker range: ± 25 °F")
+        item.tap()
+
+        let field = app.textFields[ID.defaultSmokerRangeField]
+        waitUntilExists(field, "the default smoker range form")
+        XCTAssertEqual(field.value as? String, "25")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15")
+        app.buttons[ID.defaultSmokerRangeSave].tap()
+        waitUntilGone(field, "the form after saving")
+        XCTAssertFalse(app.descendants(matching: .any)[ID.defaultSmokerRangeProblem].exists)
+
+        menu.tap()
+        waitUntilExists(item, "Default smoker range after creating the profile")
+        XCTAssertEqual(item.label, "Default smoker range: ± 15 °F")
+        XCTAssertEqual(app.descendants(matching: .any)[ID.accountName].label, "UI Test Account")
+        XCTAssertFalse(noProfile.exists)
+    }
+
     /// Devices: the two seeded devices with their connection → claim
     /// sim-device-3 → it is listed → rename it on its detail screen → release
     /// it from the list with confirmation → it is gone.

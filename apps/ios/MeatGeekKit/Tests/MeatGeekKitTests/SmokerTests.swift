@@ -508,15 +508,111 @@ struct DefaultSmokerRangeModelTests {
         #expect(session.state == DeviceFixtures.ended)
     }
 
-    @Test("no profile read: nothing to edit")
-    func noProfile() async {
+    @Test("a stored profile can be edited; while loading or after a failed load there is nothing to edit")
+    func editable() async throws {
+        let (_, loaded) = await Self.profile()
+        #expect(loaded.canEditDefaultSmokerRange)
+
+        var api = StubAPI()
+        api.getUserProfileHandler = { _ in throw URLError(.notConnectedToInternet) }
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: api)
+        await session.restore()
+        let failed = ProfileModel(session: session)
+        #expect(!failed.canEditDefaultSmokerRange) // still loading
+        #expect(failed.editDefaultSmokerRange() == nil)
+        await failed.load()
+        #expect(!failed.canEditDefaultSmokerRange)
+        #expect(failed.editDefaultSmokerRange() == nil)
+    }
+
+    static let owner = SignedInAccount(displayName: "Owner Name", email: "owner@example.test")
+
+    /// The Owner signed in as `owner`, with no MeatGeek profile (GET
+    /// /users/me 404); PUT /users/me answers `put`.
+    static func noProfile(
+        bodies: Recorder<Body> = Recorder(),
+        account: SignedInAccount = owner,
+        put: @escaping @Sendable (Body) throws -> Operations.PutUserProfile.Output = { body in
+            var user = try StubAPI.user(name: body.name)
+            user.email = body.email
+            user.preferences.defaultSmokerRange = body.preferences?.additionalProperties.value["defaultSmokerRange"] as? Double
+            return .created(.init(body: .json(user)))
+        }
+    ) async -> (SessionModel, ProfileModel) {
         var api = StubAPI()
         api.getUserProfileHandler = { _ in .notFound(.init(body: .json(CookFixtures.error(.userNotFound, "User not found")))) }
-        let session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: api)
+        api.putUserProfileHandler = { input in
+            guard case .json(let body) = input.body else { return .undocumented(statusCode: 415, .init()) }
+            bodies.record(body)
+            return try put(body)
+        }
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: account), api: api)
         await session.restore()
         let profile = ProfileModel(session: session)
         await profile.load()
-        #expect(profile.editDefaultSmokerRange() == nil)
+        return (session, profile)
+    }
+
+    @Test("no profile (404): ± 25 °F is offered; saving 15 creates the profile with the account's name and email (#546)")
+    func noProfileCreates() async throws {
+        let bodies = Recorder<Body>()
+        let (_, profile) = await Self.noProfile(bodies: bodies)
+        #expect(profile.state == .noProfile(displayName: "Owner Name"))
+        #expect(profile.canEditDefaultSmokerRange)
+        #expect(profile.defaultSmokerRange == 25)
+        let edit = try #require(profile.editDefaultSmokerRange())
+        #expect(edit.smokerRange == "25")
+        edit.smokerRange = "15"
+
+        let saved = try #require(await edit.save())
+
+        let body = try #require(bodies.all.first)
+        #expect(bodies.all.count == 1)
+        #expect(body.name == "Owner Name")
+        #expect(body.email == "owner@example.test")
+        #expect(body.preferences?.additionalProperties.value.keys.sorted() == ["defaultSmokerRange"])
+        #expect(body.preferences?.additionalProperties.value["defaultSmokerRange"] as? Double == 15)
+        #expect(saved.preferences.defaultSmokerRange == 15)
+        #expect(profile.user == saved)
+        #expect(profile.defaultSmokerRange == 15)
+        #expect(profile.state == .loaded(displayName: "Owner Name"))
+        #expect(edit.problem == nil)
+    }
+
+    @Test("no profile (404): a refused create shows its reason and leaves the menu as it was")
+    func noProfileRefused() async throws {
+        let (_, profile) = await Self.noProfile(put: { _ in
+            .badRequest(.init(body: .json(CookFixtures.error(.validationError, "email: Must be a valid email address", "req-400"))))
+        })
+        let edit = try #require(profile.editDefaultSmokerRange())
+        edit.smokerRange = "15"
+
+        #expect(await edit.save() == nil)
+
+        #expect(edit.problem?.status == 400)
+        #expect(edit.problem?.requestID == "req-400")
+        #expect(edit.problem?.text.contains("email: Must be a valid email address") == true)
+        #expect(profile.user == nil)
+        #expect(profile.state == .noProfile(displayName: "Owner Name"))
+        #expect(profile.defaultSmokerRange == 25)
+        #expect(profile.canEditDefaultSmokerRange)
+    }
+
+    @Test("no profile (404) and an account with no email: the save is sent with a blank email, so the API's 400 says why")
+    func noProfileNoEmail() async throws {
+        let bodies = Recorder<Body>()
+        let (_, profile) = await Self.noProfile(
+            bodies: bodies,
+            account: SignedInAccount(displayName: "Owner Name"),
+            put: { _ in .badRequest(.init(body: .json(CookFixtures.error(.validationError, "email: Must be a valid email address", "req-400")))) }
+        )
+        let edit = try #require(profile.editDefaultSmokerRange())
+
+        #expect(await edit.save() == nil)
+
+        #expect(try #require(bodies.all.first).email == "")
+        #expect(edit.problem?.status == 400)
+        #expect(profile.state == .noProfile(displayName: "Owner Name"))
     }
 }
 
@@ -553,6 +649,52 @@ struct StubSmokerTests {
     }
 
     enum StubSmokerError: Error { case notStarted }
+
+    @Test("with no profile, GET /users/me is 404 and PUT creates it (201) with the name and email trimmed; then PUT replaces (200) (#546)")
+    func createsProfile() async throws {
+        let profile = StubProfile(user: nil) { _ in }
+        guard case .notFound = await profile.get() else {
+            Issue.record("a missing profile was not 404")
+            return
+        }
+
+        func put(name: String, email: String) async -> Operations.PutUserProfile.Output {
+            await profile.put(.init(body: .json(.init(name: name, email: email))))
+        }
+        for (name, email, message) in [
+            ("  ", "pat@example.test", "name must be 1-100 non-blank characters"),
+            (String(repeating: "n", count: 101), "pat@example.test", "name must be 1-100 non-blank characters"),
+            ("Pat", "", "email must be a valid address of at most 254 characters"),
+            ("Pat", "pat@example", "email must be a valid address of at most 254 characters"),
+            ("Pat", "p t@example.test", "email must be a valid address of at most 254 characters"),
+        ] {
+            guard case .badRequest(let refused) = await put(name: name, email: email) else {
+                Issue.record("\(name) / \(email) was accepted")
+                return
+            }
+            #expect(try refused.body.json.message == message)
+        }
+        guard case .notFound = await profile.get() else {
+            Issue.record("a refused put created the profile")
+            return
+        }
+
+        guard case .created(let created) = await put(name: " Pat ", email: " pat@example.test ") else {
+            Issue.record("the first put did not create the profile")
+            return
+        }
+        #expect(try created.body.json.name == "Pat")
+        #expect(try created.body.json.email == "pat@example.test")
+        guard case .ok(let read) = await profile.get() else {
+            Issue.record("the created profile was not read back")
+            return
+        }
+        #expect(try read.body.json.name == "Pat")
+        guard case .ok = await put(name: "Pat", email: "pat@example.test") else {
+            Issue.record("the second put did not replace the profile")
+            return
+        }
+    }
 
     @Test("a cook starts with the Owner's default range once PUT /users/me sets it, else ± 25 °F; a range out of bounds is 400")
     func defaultRange() async throws {

@@ -248,8 +248,10 @@ extension EditSmokerModel: Identifiable {}
 
 /// The Owner's default Smoker Range in settings (#371): `PUT /users/me` with
 /// the profile's name and email and `preferences.defaultSmokerRange`, which
-/// the server deep-merges over the stored preferences. A sheet; Save closes
-/// it once the profile shows the saved value.
+/// the server deep-merges over the stored preferences. With no profile yet the
+/// name and email are the signed-in account's, and the put creates the
+/// profile (#546). A sheet; Save closes it once the profile shows the saved
+/// value.
 @MainActor
 @Observable
 public final class DefaultSmokerRangeModel {
@@ -259,13 +261,22 @@ public final class DefaultSmokerRangeModel {
     public private(set) var problem: APIProblem?
     public private(set) var saving = false
 
-    @ObservationIgnored private let user: Components.Schemas.User
+    @ObservationIgnored private let name: String
+    @ObservationIgnored private let email: String
     @ObservationIgnored private let session: SessionModel
     @ObservationIgnored private let onSaved: (Components.Schemas.User) -> Void
 
-    init(user: Components.Schemas.User, session: SessionModel, onSaved: @escaping (Components.Schemas.User) -> Void) {
-        self.user = user
-        self.smokerRange = CookText.number(user.preferences.defaultSmokerRange ?? SmokerValidation.defaultRange)
+    /// - Parameter range: the stored default, ± °F; nil when none is set.
+    init(
+        name: String,
+        email: String,
+        range: Double?,
+        session: SessionModel,
+        onSaved: @escaping (Components.Schemas.User) -> Void
+    ) {
+        self.name = name
+        self.email = email
+        self.smokerRange = CookText.number(range ?? SmokerValidation.defaultRange)
         self.session = session
         self.onSaved = onSaved
     }
@@ -288,8 +299,8 @@ public final class DefaultSmokerRangeModel {
         let body: Components.Schemas.PutUserProfileRequest
         do {
             body = Components.Schemas.PutUserProfileRequest(
-                name: user.name,
-                email: user.email,
+                name: name,
+                email: email,
                 preferences: .init(additionalProperties: try OpenAPIObjectContainer(unvalidatedValue: ["defaultSmokerRange": range]))
             )
         } catch {
