@@ -265,8 +265,8 @@ jobs:
       - name: Build ${{ matrix.app }}
         run: npx nx build ${{ matrix.app }}
       # No build output is uploaded: nothing consumes it. app-deploy-prod.yml
-      # rebuilds the API from source at the CI'd SHA, and Vercel builds the web
-      # app itself (no web deploy runs from this repo). prod-deploy-split.spec.ts
+      # rebuilds the API from source at the CI'd SHA, and web-deploy-prod.yml
+      # builds the web app on its own runner. prod-deploy-split.spec.ts
       # asserts this file names no artifact-fetching action, comments included.
       # build-go's upload stays.
 
@@ -648,10 +648,11 @@ jobs:
         # tools/shell-checks/needs-portability.sh, which shell-changes runs.
         run: bash tools/shell-checks/needs-portability.test.sh
 
-      - name: Vercel ignore-build step
-        # vercel.json's ignoreCommand: previews build only for web changes,
-        # production always builds. Throwaway git repositories, no network.
-        run: bash tools/vercel/ignore-build.test.sh
+      - name: Web production deploy decision
+        # tools/vercel/should-deploy.sh: web-deploy-prod.yml deploys only when
+        # the web build's inputs changed since production's commit (#568).
+        # Throwaway git repositories, no network.
+        run: bash tools/vercel/should-deploy.test.sh
 
   workflow-lint:
     runs-on: ubuntu-latest
