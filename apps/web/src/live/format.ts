@@ -18,6 +18,15 @@ export function toDisplayUnit(fahrenheit: number, unit: TemperatureUnit): number
 }
 
 /**
+ * A temperature typed in the device's unit, as °F for the API: a celsius
+ * device's is converted and rounded to one decimal; a fahrenheit one is sent
+ * as typed.
+ */
+export function toFahrenheit(value: number, unit: TemperatureUnit): number {
+  return unit === 'celsius' ? toOneDecimal((value * 9) / 5 + 32) : value;
+}
+
+/**
  * A temperature difference in °F, such as the Smoker Range, as "± 25 °F" in
  * the device's unit: a celsius device's is scaled by 5/9, with no offset.
  * Rounded to one decimal, as toDisplayUnit.

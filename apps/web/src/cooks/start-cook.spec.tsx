@@ -282,3 +282,176 @@ describe('device row and active cooks', () => {
     );
   });
 });
+
+describe('Cuts on the start form (#623)', () => {
+  async function addCut(form: HTMLElement, fields: Record<string, string>) {
+    await userEvent.click(within(form).getByRole('button', { name: 'Add cut' }));
+    const cuts = within(form).getAllByRole('group', { name: /^Cut \d+$/ });
+    const cut = cuts[cuts.length - 1];
+    await fill(cut, fields);
+    return cut;
+  }
+
+  async function addMilestone(cut: HTMLElement, fields: Record<string, string>) {
+    await userEvent.click(within(cut).getByRole('button', { name: 'Add milestone' }));
+    const milestones = within(cut).getAllByRole('group', { name: /^Milestone \d+$/ });
+    const milestone = milestones[milestones.length - 1];
+    await fill(milestone, fields);
+    return milestone;
+  }
+
+  it('sends the Cut and its Milestone, and the new Cook page shows them', async () => {
+    const { requests } = fakeApi();
+    renderPages('/');
+
+    const form = await openStartForm();
+    await fill(form, { Name: 'Saturday brisket' });
+    const cut = await addCut(form, { Name: 'Brisket', 'Kind of meat': 'beef', Weight: '14' });
+    await userEvent.selectOptions(within(cut).getByLabelText('Food Port'), '2');
+    await addMilestone(cut, {
+      'Temperature \\(°F\\)': '165',
+      Action: 'Wrap',
+      'Smoker target \\(°F\\)': '275',
+    });
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    await waitFor(() => expect(posts(requests)).toHaveLength(1));
+    const body = posts(requests)[0].body as {
+      cuts: { id: string; milestones: { id: string }[] }[];
+    };
+    expect(body.cuts).toEqual([
+      {
+        id: expect.stringMatching(UUID),
+        name: 'Brisket',
+        meatType: 'beef',
+        weight: 14,
+        foodPort: 2,
+        milestones: [
+          { id: expect.stringMatching(UUID), temperature: 165, action: 'Wrap', smokerTarget: 275 },
+        ],
+      },
+    ]);
+    const shown = await screen.findByRole('listitem', { name: 'Food 2: Brisket' });
+    expect(shown.textContent).toContain('beef · 14 lb');
+    expect(shown.textContent).toContain('165 °F · Wrap · smoker to 275 °F');
+  });
+
+  it('removes a Milestone and a Cut, and a Cook with none of them sends no cuts', async () => {
+    const { requests } = fakeApi();
+    renderPages('/');
+
+    const form = await openStartForm();
+    await fill(form, { Name: 'Ribs' });
+    const cut = await addCut(form, { Name: 'Ribs', 'Kind of meat': 'pork' });
+    await addMilestone(cut, { Action: 'Spritz' });
+    await userEvent.click(within(cut).getByRole('button', { name: 'Remove milestone 1' }));
+    expect(within(cut).queryByRole('group', { name: 'Milestone 1' })).toBeNull();
+    await userEvent.click(within(cut).getByRole('button', { name: 'Remove cut 1' }));
+    expect(within(form).queryByRole('group', { name: 'Cut 1' })).toBeNull();
+
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(posts(requests)).toHaveLength(1));
+    expect(posts(requests)[0].body).not.toHaveProperty('cuts');
+  });
+
+  it('offers each Food Port to one Cut only', async () => {
+    fakeApi();
+    renderPages('/');
+
+    const form = await openStartForm();
+    const first = await addCut(form, {});
+    const second = await addCut(form, {});
+    const port = (cut: HTMLElement) => within(cut).getByLabelText('Food Port') as HTMLSelectElement;
+    expect(port(first).value).toBe('1');
+    expect(port(second).value).toBe('2');
+    const option = (cut: HTMLElement, value: string) =>
+      within(cut).getByRole('option', { name: `Food ${value}` }) as HTMLOptionElement;
+    expect(option(second, '1').disabled).toBe(true);
+    expect(option(first, '2').disabled).toBe(true);
+    expect(option(first, '3').disabled).toBe(false);
+  });
+
+  it('blocks a Cut and Milestone with missing fields before posting, next to each field', async () => {
+    const { requests } = fakeApi();
+    renderPages('/');
+
+    const form = await openStartForm();
+    await fill(form, { Name: 'Ribs' });
+    const cut = await addCut(form, {});
+    const milestone = await addMilestone(cut, {});
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    expect(within(cut).getByText('Name is required.')).toBeTruthy();
+    expect(within(cut).getByText('Kind of meat is required.')).toBeTruthy();
+    expect(within(milestone).getByText('Temperature is required.')).toBeTruthy();
+    expect(within(milestone).getByText('Action is required.')).toBeTruthy();
+    expect(posts(requests)).toHaveLength(0);
+  });
+
+  it.each([
+    ['cuts: a Cut name must be at most 100 characters', 'Cut 1', 'Name'],
+    ['cuts: Each Milestone needs an action', 'Milestone 1', 'Action'],
+    ['cuts: Food Port 1 has more than one Cut', 'Cut 1', 'Food Port'],
+  ])('shows the 400 "%s" next to its field', async (message, group, label) => {
+    fakeApi({
+      startCook: () =>
+        jsonResponse(400, { error: 'VALIDATION_ERROR', message, requestId: 'req-400' }),
+    });
+    renderPages('/');
+
+    const form = await openStartForm();
+    await fill(form, { Name: 'Ribs' });
+    const cut = await addCut(form, { Name: 'Brisket', 'Kind of meat': 'beef' });
+    await addMilestone(cut, { 'Temperature \\(°F\\)': '165', Action: 'Wrap' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    const field = within(within(form).getByRole('group', { name: group })).getByLabelText(
+      new RegExp(`^${label}`)
+    );
+    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
+    expect(field.closest('label')?.textContent).toContain(message);
+    expect(within(form).queryByRole('alert')).toBeNull();
+  });
+
+  it("takes and shows a celsius device's temperatures in °C, and sends °F", async () => {
+    const celsius = { ...BRISKET_BOX, configuration: { temperatureUnit: 'celsius' as const } };
+    let started: Cook | undefined;
+    const { requests } = installFetch(req => {
+      const path = apiPath(req);
+      if (req.method === 'GET' && path === '/devices') {
+        return jsonResponse(200, { devices: [celsius] });
+      }
+      if (req.method === 'GET' && path.startsWith('/cooks?')) {
+        return jsonResponse(200, { cooks: [], limit: 100, hasMore: false });
+      }
+      if (req.method === 'POST' && path === '/cooks') {
+        started = makeCook({ ...(req.body as Cook), status: 'active' });
+        return jsonResponse(201, started);
+      }
+      if (req.method === 'GET' && started && path === `/cooks/${started.id}`) {
+        return jsonResponse(200, started);
+      }
+      return jsonResponse(404, { error: 'NOT_FOUND', message: 'no', requestId: 'r' });
+    });
+    renderPages('/');
+
+    const form = await openStartForm();
+    await fill(form, { Name: 'Brisket', 'Smoker target \\(°C\\)': '121' });
+    const cut = await addCut(form, { Name: 'Brisket', 'Kind of meat': 'beef' });
+    await addMilestone(cut, {
+      'Temperature \\(°C\\)': '95',
+      Action: 'Pull',
+      'Smoker target \\(°C\\)': '107.2',
+    });
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    await waitFor(() => expect(posts(requests)).toHaveLength(1));
+    const body = posts(requests)[0].body as Cook;
+    expect(body.smokerTarget).toBe(249.8);
+    expect(body.cuts?.[0].milestones).toEqual([
+      { id: expect.stringMatching(UUID), temperature: 203, action: 'Pull', smokerTarget: 225 },
+    ]);
+    const shown = await screen.findByRole('listitem', { name: 'Food 1: Brisket' });
+    expect(shown.textContent).toContain('95 °C · Pull · smoker to 107.2 °C');
+  });
+});
