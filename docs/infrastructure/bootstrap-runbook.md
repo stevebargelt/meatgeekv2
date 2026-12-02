@@ -409,8 +409,8 @@ What it creates (and nothing else):
    | `development-infra-apply` (infra-apply-dev.yml `apply`)      | dev **infra-apply**   | `<prefix>:environment:development-infra-apply` | `dev` / `tfstate-dev`    |
    | `development` (app publish)                                  | dev **app-deploy**    | `<prefix>:environment:development`             | `dev` / `tfstate-dev`    |
    | `production` (infra-deploy-prod / app-deploy-prod)           | prod plan/read        | `<prefix>:environment:production`              | `prod` / `tfstate-prod`  |
-   | `development` (shared, HAR-61)                               | dev **acceptance peer** (zero roles) | `<prefix>:environment:development` | none (no state access)   |
    | `dev-proof` (proof.yml, required reviewer, #660)             | dev **proof** (Website Contributor + Monitoring Reader on `meatgeek-v2-dev-rg`, [ADR 0023](../adr/0023-proofs-run-as-an-owner-approved-identity-with-two-roles.md)) | `<prefix>:environment:dev-proof` | none (no state access) |
+   | `development` (shared, HAR-61)                               | dev **acceptance peer** (zero roles) | `<prefix>:environment:development` | none (no state access)   |
 
    The last row is the one deliberate exception to one-identity-per-environment.
    See [Dev acceptance peer identity](#dev-acceptance-peer-identity--zero-roles-second-caller-for-har-55-har-61)

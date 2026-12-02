@@ -9,7 +9,8 @@
 #
 # Needs az signed in to the dev subscription: as the owner (az login), or as the
 # dev-proof identity in .github/workflows/proof.yml. What it does:
-#   1. Preflight: one Function App, its host, the alert rule and its alert state,
+#   1. Preflight: one Function App, its host, the alert rule and its alerts (none
+#      still Fired),
 #      App Insights, the Cosmos endpoint (it must be the dev account's), a token,
 #      and /api/devices answering 200.
 #   2. Points COSMOSDB__accountEndpoint at a host that does not resolve.
@@ -71,6 +72,17 @@ proof_on_cleanup cleanup_work
 
 az_tsv() { proof_call "$CALL_LIMIT" az "$@" -o tsv; }
 
+# For the restore's changes: one more try after RETRY_AFTER seconds. In proof.yml
+# a background `az login` rewrites az's profile every few minutes, and a call
+# that lands on it fails once; a restore must not give up on that.
+RETRY_AFTER=10
+az_tsv_retry() {
+  az_tsv "$@" && return 0
+  proof_log "az $1 $2 failed; trying once more in ${RETRY_AFTER}s"
+  proof_sleep "$RETRY_AFTER"
+  az_tsv "$@"
+}
+
 current_endpoint() {
   az_tsv functionapp config appsettings list -g "$RG" -n "$FUNC" \
     --query "[?name=='${SETTING}'].value | [0]"
@@ -98,6 +110,9 @@ fetch_token() {
 
 # Alerts from the rule that started at or after the proof's first change, one per
 # line: <monitorCondition> <startDateTime> <resolvedDateTime or None>.
+# One page is enough: the list is filtered to one stateful rule over one day, and
+# a stateful rule opens one alert per fire, so a day holds a handful, far under
+# a page.
 alerts_since_start() {
   local rows line cond started resolved
   rows="$(az_tsv rest --method get \
@@ -161,20 +176,20 @@ healthy() {
 
 restore() {
   local rc=0 now
-  if ! az_tsv functionapp config appsettings set -g "$RG" -n "$FUNC" \
+  if ! az_tsv_retry functionapp config appsettings set -g "$RG" -n "$FUNC" \
       --settings "${SETTING}=${OLD_ENDPOINT}" --query "[?name=='${SETTING}'].name | [0]" >/dev/null; then
     proof_log "setting ${SETTING} back failed"
     rc=1
   fi
-  now="$(current_endpoint)" || now=""
+  now="$(current_endpoint)" || { proof_sleep "$RETRY_AFTER"; now="$(current_endpoint)"; } || now=""
   if [ "$now" != "$OLD_ENDPOINT" ]; then
     proof_log "${SETTING} reads '${now}', not '${OLD_ENDPOINT}'. By hand: az functionapp config appsettings set -g ${RG} -n ${FUNC} --settings ${SETTING}=${OLD_ENDPOINT}"
     rc=1
   fi
   # Stop and start, not restart: a restart left one old instance serving with the
   # broken endpoint cached (#660).
-  az_tsv functionapp stop -g "$RG" -n "$FUNC" >/dev/null || { proof_log "az functionapp stop failed"; rc=1; }
-  az_tsv functionapp start -g "$RG" -n "$FUNC" >/dev/null || { proof_log "az functionapp start failed"; rc=1; }
+  az_tsv_retry functionapp stop -g "$RG" -n "$FUNC" >/dev/null || { proof_log "az functionapp stop failed"; rc=1; }
+  az_tsv_retry functionapp start -g "$RG" -n "$FUNC" >/dev/null || { proof_log "az functionapp start failed"; rc=1; }
   STARTED_AT="$(proof_now)"
   OK_IN_A_ROW=0
   if ! proof_wait_until "$HEALTHY_WITHIN" "$HEALTH_EVERY" "the API to answer 200 and App Insights to stay quiet" healthy; then
@@ -214,7 +229,9 @@ proof_require "the Cosmos account's endpoint" "$COSMOS_ENDPOINT" "$COSMOS_SHAPE"
 if [ "$MODE" = restore ]; then
   # Put dev back after a run that was killed before its own restore finished:
   # the setting to the dev account's endpoint, stop, start, wait until healthy.
-  fetch_token || proof_fail "could not get a token for api://${API_CLIENT_ID}, so the restore could not tell when dev is healthy"
+  # The setting goes back even without a token: the token only lets the health
+  # wait see 200s, so without one the restore still runs and then reports FAIL.
+  fetch_token || proof_log "could not get a token for api://${API_CLIENT_ID}: putting ${SETTING} back anyway, but the health wait will not see 200"
   OLD_ENDPOINT="$COSMOS_ENDPOINT"
   proof_on_restore restore
   proof_restore_now || proof_fail "putting ${SETTING} back to ${COSMOS_ENDPOINT} on ${FUNC} failed"
@@ -234,10 +251,16 @@ app_insights_since "$(proof_iso "$(( $(proof_now) - 600 ))")" >/dev/null \
   || proof_fail "querying ${APP_INSIGHTS} failed: the restore could not tell when dev is healthy again"
 
 # The alert state the proof waits on, read once now: a caller that cannot read
-# it must stop here, not after the break.
-BROKEN_AT_ISO="$(proof_iso "$(proof_now)")"
-alerts_since_start >/dev/null \
+# it must stop here, not after the break. An alert of the rule still Fired from
+# earlier would keep the stateful rule from firing again, and the proof only
+# counts alerts that start after its change, so it would wait out FIRE_WITHIN
+# and blame the alert: stop now instead.
+BROKEN_AT_ISO="1970-01-01T00:00:00Z"
+OPEN_ALERTS="$(alerts_since_start)" \
   || proof_fail "reading ${ALERT_RULE}'s alerts (Microsoft.AlertsManagement) failed: the proof could not see it fire"
+OPEN_SINCE="$(printf '%s\n' "$OPEN_ALERTS" | awk '$1 == "Fired" { print $2; exit }')"
+[ -z "$OPEN_SINCE" ] \
+  || proof_fail "${ALERT_RULE} is already Fired (since ${OPEN_SINCE}), so it would not fire again: wait until it resolves, then run the proof"
 
 OLD_ENDPOINT="$(current_endpoint)" || proof_fail "reading ${SETTING} failed"
 proof_require "${SETTING}" "$OLD_ENDPOINT" "$COSMOS_SHAPE"

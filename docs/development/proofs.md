@@ -15,7 +15,9 @@ restore) is a proof, not a list of steps for the owner: the owner's whole part i
   ([ADR 0023](../adr/0023-proofs-run-as-an-owner-approved-identity-with-two-roles.md)), runs the script, and posts its
   `PASS`/`FAIL` line and the log's tail on the Owner checks issue. On `PASS` it marks the check done there; on `FAIL` it
   only comments. A proof runs for up to two hours, longer than an OIDC sign-in lasts, so the job signs in again every
-  4 minutes (`tools/proofs/oidc-login.sh`).
+  4 minutes (`tools/proofs/oidc-login.sh`). The proof's traffic reaches the API only once the identity's appId
+  (`DEV_PROOF_CLIENT_ID`) is in `functions_auth_allowed_client_app_ids` in `apps/infrastructure/environments/dev.tfvars`
+  and dev is applied; until then the preflight stops at "could not get a token" or a `401`.
 - Locally, signed in as the owner (`az login`, on the dev subscription): `tools/proofs/api-success.sh --dry-run` runs
   the preflight only and changes nothing. Without `--dry-run` it runs the whole proof (about an hour). Ctrl-C restores
   dev before it exits. `--restore` only puts dev back (the dev Cosmos account's endpoint, stop, start, wait until

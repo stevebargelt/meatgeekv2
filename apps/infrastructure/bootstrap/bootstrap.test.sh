@@ -1515,8 +1515,10 @@ else bad "bootstrap must fail closed when a committed GUID disagrees with the li
 # Allowlisted role names must not be inlined in bootstrap.sh. 'Storage Blob Data
 # Contributor' and 'Storage Blob Data Owner' may appear because bootstrap also
 # handles blob data-plane roles on the state account, a separate concern whose
-# names happen to collide. 'Website Contributor' may appear in DEV_PROOF_ROLES,
-# the dev proof identity's own grant (#660), for the same reason.
+# names happen to collide. 'Website Contributor' may appear in DEV_PROOF_ROLES:
+# bootstrap grants it to the dev proof identity itself (#660, ADR 0023), which
+# is not the allowlist's use (the roles Terraform may grant), so naming it here
+# is no inlined copy of the list.
 if [ -f "$ALLOWLIST" ]; then
   inlined=""
   while IFS= read -r r; do

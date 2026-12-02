@@ -146,7 +146,7 @@ knob() { cat "$S/$1" 2>/dev/null; }
 case "$*" in
   "account show --query id -o tsv") echo "11111111-1111-1111-1111-111111111111" ;;
   "account show --query user.type -o tsv") echo "servicePrincipal" ;;
-  "account get-access-token"*) printf 'eyJ%0200d\n' 0 ;;
+  "account get-access-token"*) [ "$(knob token_fails)" = yes ] && exit 1; printf 'eyJ%0200d\n' 0 ;;
   "functionapp list"*) printf '%b\n' "$(knob funcs || echo meatgeek-v2-dev-func-abc)" ;;
   "resource show -g meatgeek-v2-dev-rg -n meatgeek-v2-dev-func-abc --resource-type Microsoft.Web/sites"*)
     knob host || echo "meatgeek-v2-dev-func-abc.azurewebsites.net" ;;
@@ -159,14 +159,21 @@ case "$*" in
     all="$*"; v="${all#*COSMOSDB__accountEndpoint=}"; v="${v%% *}"
     echo "SET $v" >> "$S/log"
     [ "$(knob set_fails)" = "$v" ] && exit 1
+    # set_fails_once: fails the first time it is asked for that value only.
+    if [ "$(knob set_fails_once)" = "$v" ]; then rm -f "$S/set_fails_once"; exit 1; fi
     echo "$v" > "$S/endpoint"; echo "COSMOSDB__accountEndpoint" ;;
   "functionapp stop"*) echo STOP >> "$S/log" ;;
   "functionapp start"*) echo START >> "$S/log"; : > "$S/started" ;;
   "rest --method get --url https://management.azure.com/"*)
     [ "$(knob alerts_fail)" = yes ] && exit 1
     # An alert from before this run, which must be ignored. Printed first, so a
-    # proof that does not filter by start time would pick it.
-    printf 'Fired\t2020-01-01T00:00:00Z\tNone\n'
+    # proof that does not filter by start time would pick it. Resolved, unless
+    # the knob old_open leaves it Fired (which the preflight must refuse).
+    if [ "$(knob old_open)" = yes ]; then
+      printf 'Fired\t2020-01-01T00:00:00Z\tNone\n'
+    else
+      printf 'Resolved\t2020-01-01T00:00:00Z\t2020-01-01T00:30:00Z\n'
+    fi
     n=$(( $(knob alerts || echo 0) + 1 )); echo "$n" > "$S/alerts"
     fire_after="$(knob fire_after || echo 3)"
     [ "$fire_after" = never ] && exit 0
@@ -285,6 +292,18 @@ reset_state; echo yes > "$S/alerts_fail"; run_api --dry-run
   && ok "preflight: no read access to the alert state stops the proof before any change" \
   || bad "alert state preflight: rc=${RC} log=$(mutations) out=${OUT}"
 
+reset_state; echo yes > "$S/old_open"; run_api
+[ "$RC" -ne 0 ] && [ ! -s "$S/log" ] && printf '%s' "$OUT" | has -F "meatgeek-v2-dev-api-success is already Fired (since 2020-01-01T00:00:00Z)" \
+  && ok "preflight: an alert of the rule still Fired from before stops the proof before any change (it would not fire again)" \
+  || bad "already fired: rc=${RC} log=$(mutations) out=${OUT}"
+
+# A restore step that fails once (az's profile rewritten by the background
+# sign-in) is tried again, and the proof still passes.
+reset_state; echo "$GOOD" > "$S/set_fails_once"; run_api
+if [ "$RC" -eq 0 ] && [ "$(mutations)" = "SET ${BADEP} SET ${GOOD} SET ${GOOD} STOP START" ] && printf '%s' "$OUT" | has -F "PASS 433.11"; then
+  ok "a restore step that fails once is tried again"
+else bad "retry: rc=${RC} log=$(mutations) out=${OUT} err=$(tail -5 "$T/err")"; fi
+
 # Failures logged just after the start do not count once they leave the
 # 3-minute window: the restore waits them out and passes.
 reset_state; echo 4 > "$S/ai_bad_polls"; run_api
@@ -299,6 +318,14 @@ if [ "$RC" -eq 0 ] && [ "$(mutations)" = "SET ${GOOD} STOP START" ] && [ "$(cat 
    && printf '%s' "$OUT" | has -F "PASS 433.11 api-success alert: put back"; then
   ok "--restore puts the endpoint back, stops and starts the app and waits until healthy"
 else bad "--restore: rc=${RC} log=$(mutations) out=${OUT} err=$(tail -5 "$T/err")"; fi
+
+# --restore without a token still puts the setting back and restarts the app;
+# it cannot see 200s, so it reports FAIL.
+reset_state; echo "$BADEP" > "$S/endpoint"; echo yes > "$S/token_fails"; run_api --restore
+if [ "$RC" -ne 0 ] && [ "$(mutations)" = "SET ${GOOD} STOP START" ] && [ "$(cat "$S/endpoint")" = "$GOOD" ] \
+   && printf '%s' "$OUT" | has -F "FAIL 433.11"; then
+  ok "--restore without a token still puts the endpoint back, stops and starts the app, then reports FAIL"
+else bad "--restore without a token: rc=${RC} log=$(mutations) out=${OUT} err=$(tail -5 "$T/err")"; fi
 
 # An instance still reporting ENOTFOUND or 5xx keeps the restore waiting: here it
 # never stops, so the restore gives up and the proof fails loudly.
