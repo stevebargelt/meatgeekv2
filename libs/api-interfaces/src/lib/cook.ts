@@ -131,7 +131,7 @@ export interface SmokerReadyStored {
 }
 
 /** What an Alarm is about (#296). */
-export type AlarmKind = 'smokerOutOfRange';
+export type AlarmKind = 'smokerOutOfRange' | 'foodProbeLost';
 
 /**
  * A condition on an Active Cook that needs the Owner (GLOSSARY.md, #296).
@@ -144,8 +144,12 @@ export interface Alarm {
   readonly kind: AlarmKind;
   /** The Reading that raised it (device clock). */
   readonly raisedAt: string;
-  /** °F: the Smoker Probe on that Reading. */
-  readonly temperature: number;
+  /** °F: the Smoker Probe on that Reading. `smokerOutOfRange` only. */
+  readonly temperature?: number;
+  /** `foodProbeLost` only: the Food Port that stopped reading (#298). */
+  readonly foodPort?: FoodPort;
+  /** `foodProbeLost` only: the Cut on that Food Port when it was raised. */
+  readonly cutId?: string;
   /** Server clock. */
   readonly acknowledgedAt?: string;
   /** Reading time, or server clock for a Smoker Target change or a stop. */

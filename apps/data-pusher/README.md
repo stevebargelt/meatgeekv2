@@ -319,6 +319,7 @@ dist/simdevice --twin --count 3      # read the twin first; readings carry its c
 | `--start T` | With `--step`: stamp reading _i_ (0-based) `T + i × step` instead of the wall clock. `T` is RFC 3339 (`2026-11-01T06:00:07.250Z`), cut to milliseconds. Pacing is unchanged: `--interval` and `--inflight` still decide when each reading is sent. One of `--start`/`--step` without the other exits `2`. | (wall clock) |
 | `--step D` | With `--start`: the gap between consecutive readings' timestamps, at least `1ms` (`5s`). | (none) |
 | `--smoker F` | Send smoker temperature `F` (°F) on every reading in place of the synthetic curve, so a reader can tell this run's readings from older ones (the live browser proof, HAR-99). Must be a finite number; otherwise exits `2`. | (synthetic, near 225) |
+| `--no-food N` | Send no temperature for Food Port `N` (1 to 4) on every reading, as an unplugged probe: the field is absent, as the controller sends it (the Food Probe Lost proof, #298). Otherwise exits `2`. | (Food Ports 1 and 2 read, 3 and 4 do not) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` (env) | Export spans, as for the pusher | (no-op) |
 
 `simdevice identity init --device-id <id> [--state-dir <dir>]` is the

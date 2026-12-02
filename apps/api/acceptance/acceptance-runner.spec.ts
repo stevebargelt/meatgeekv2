@@ -84,9 +84,13 @@ import revokeGroup, { REVOKED_SEND_KILL_MS } from './proofs/device-revoke.proof'
 import twinGroup, { TWIN_POLL } from './proofs/device-twin.proof';
 import milestoneGroup, {
   CUT_FOOD_PORT,
+  FOOD_BACK_ARGS,
+  FOOD_PROBE_LOST_MS,
+  FOOD_PROBE_POLL,
   MILESTONE_POLL,
   MILESTONE_SMOKER_TARGET,
   MILESTONE_TEMPERATURE,
+  NO_FOOD_ARGS,
 } from './proofs/milestone-reached.proof';
 import { MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL } from './lib/notification-steps';
 import smokerReadyGroup, {
@@ -434,6 +438,13 @@ interface StubOptions {
   /** #296: POST /cooks/{cookId}/alarms/{alarmId}/acknowledge answers 200
    *  without acknowledging (`ignored`), or 404 NOT_FOUND (`refused`). */
   readonly alarmAcknowledgeFault?: 'ignored' | 'refused';
+  /** #298: the Food Probe Lost rule after `simdevice --twin --count 2
+   *  --interval 30s [--no-food N]` on a cook with a Cut on Food Port N. By
+   *  default, two readings without the Port raise an Alarm at the second, and
+   *  two with it clear it at the second. `never`: no Alarm is raised;
+   *  `first-reading`: it is raised at the first; `not-cleared`: it never clears;
+   *  `cleared-first`: it clears at the first reading back, not the second. */
+  readonly foodProbeFault?: 'never' | 'first-reading' | 'not-cleared' | 'cleared-first';
   /** HAR-77: answer this route without the X-Request-ID header. */
   readonly omitRequestIdOn?: StubRoute;
   /** HAR-77: rewrite the body of this route's 2xx answer. */
@@ -517,9 +528,12 @@ interface StubCook {
 
 interface StubAlarm {
   id: string;
-  kind: 'smokerOutOfRange';
+  kind: 'smokerOutOfRange' | 'foodProbeLost';
   raisedAt: string;
-  temperature: number;
+  temperature?: number;
+  /** #298: foodProbeLost only. */
+  foodPort?: number;
+  cutId?: string;
   acknowledgedAt?: string;
   clearedAt?: string;
 }
@@ -527,6 +541,8 @@ interface StubAlarm {
 /** #296: the fake simdevice's `--interval 30s` readings are stamped from here,
  *  30 s apart, after the Smoker Ready readings. */
 const ALARM_READINGS_FROM = Date.parse('2026-11-19T16:46:00.000Z');
+/** #298: those on a cook with Cuts (the milestone-reached group) from here. */
+const FOOD_ALARM_READINGS_FROM = Date.parse('2026-11-19T17:16:00.000Z');
 
 /** ±°F: the Owner's default Smoker Range in the stub. Wide (as an Owner may
  *  set it, up to 200), so a proof that relies on a narrower range must set it. */
@@ -866,6 +882,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
    *  the simulated device's current reading until another send replaces it. */
   let twinReading: { timestamp: string; cookId: string | null } | undefined;
   let alarmReadingsAt = ALARM_READINGS_FROM;
+  let foodAlarmReadingsAt = FOOD_ALARM_READINGS_FROM;
   let simPolls = 0;
   const simVisibleFromPoll = options.simVisibleFromPoll ?? 3;
   const simRouted = () => !options.simNeverRouted && simPolls >= simVisibleFromPoll;
@@ -1342,11 +1359,16 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         if (alarmRun) {
           // #296: the Alarm rule (alarm-rule.ts) on readings 30 s apart.
           const count = Number(args[args.indexOf('--count') + 1]);
+          const foodRun = (tagged?.cuts?.length ?? 0) > 0;
+          const from = foodRun ? foodAlarmReadingsAt : alarmReadingsAt;
           timestamps = Array.from({ length: count }, (_, i) =>
-            new Date(alarmReadingsAt + i * 30_000).toISOString()
+            new Date(from + i * 30_000).toISOString()
           );
-          alarmReadingsAt += count * 30_000;
-          const open = tagged?.alarms?.find(a => a.clearedAt === undefined);
+          if (foodRun) foodAlarmReadingsAt += count * 30_000;
+          else alarmReadingsAt += count * 30_000;
+          const open = tagged?.alarms?.find(
+            a => a.clearedAt === undefined && a.kind === 'smokerOutOfRange'
+          );
           const outside =
             tagged?.smokerTarget !== undefined &&
             probe !== undefined &&
@@ -1372,6 +1394,45 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             ];
           } else if (open && !outside && count >= 2 && options.alarmFault !== 'not-cleared') {
             open.clearedAt = timestamps[1];
+          }
+          // #298: stands in for the ingest route's Food Probe Lost rule
+          // (alarm-rule.ts applyFoodProbeAlarmReadings): a Cut's Food Port
+          // missing on readings spanning 30 s raises it at the reading that
+          // makes it 30 s; two readings with it clear it at the second.
+          const noFoodAt = args.indexOf('--no-food');
+          const missing = noFoodAt === -1 ? undefined : Number(args[noFoodAt + 1]);
+          for (const cut of tagged?.cuts ?? []) {
+            const lost = tagged!.alarms?.find(
+              a =>
+                a.clearedAt === undefined &&
+                a.kind === 'foodProbeLost' &&
+                a.foodPort === cut.foodPort
+            );
+            if (
+              !lost &&
+              cut.foodPort === missing &&
+              count >= 2 &&
+              options.foodProbeFault !== 'never'
+            ) {
+              const raisedAt = timestamps[options.foodProbeFault === 'first-reading' ? 0 : 1];
+              tagged!.alarms = [
+                ...(tagged!.alarms ?? []),
+                {
+                  id: `foodProbeLost:${cut.foodPort}:${raisedAt}`,
+                  kind: 'foodProbeLost',
+                  raisedAt,
+                  foodPort: cut.foodPort,
+                  cutId: cut.id,
+                },
+              ];
+            } else if (
+              lost &&
+              cut.foodPort !== missing &&
+              count >= 2 &&
+              options.foodProbeFault !== 'not-cleared'
+            ) {
+              lost.clearedAt = timestamps[options.foodProbeFault === 'cleared-first' ? 0 : 1];
+            }
           }
         }
         response.writeHead(200, { 'Content-Type': 'application/json' });
@@ -2361,7 +2422,7 @@ const chartHandedOver = dpsHandedOver && dpsDevice === ${JSON.stringify(CHART_DE
 // HAR-87: a chart top-up, stamped start + i × step.
 const chartTopup = /^--count ([1-9][0-9]*) --start ([^ ]+) --step ([1-9][0-9]*)s --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
 const topup = /^--count ([1-9][0-9]*) --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
-const twin = /^--twin --count ([0-9])(?: --interval (?:2s|30s))?(?: --smoker [0-9]+)? --timeout 60s$/.exec(args);
+const twin = /^--twin --count ([0-9])(?: --interval (?:2s|30s))?(?: --smoker [0-9]+)?(?: --no-food [1-4])? --timeout 60s$/.exec(args);
 // HAR-140: a fresh device. identity init makes a state dir; in DPS mode a
 // --twin --count 0 registers through the stub's fake DPS (which mints the
 // claim code); claim-code prints the stub's claim state. In every mode.
@@ -3076,7 +3137,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
         id: decodeURIComponent(r.path.slice('/api/cooks/'.length)),
         as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
       }));
-    expect(reads).toHaveLength(9);
+    expect(reads).toHaveLength(11);
     const cookId = reads[0].id;
     expect(reads).toEqual([
       { id: cookId, as: 'owner' },
@@ -3084,18 +3145,21 @@ describe('live acceptance runner (against an in-process stub)', () => {
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
       { id: expect.stringMatching(/^active-device:acceptance-cook-/), as: 'owner' },
       { id: cookId, as: 'owner' },
-      // The milestone-reached group reads its own cook until its Milestone is reached.
+      // The milestone-reached group reads its own cook until its Milestone is reached,
+      // #298: then until its Food Probe Lost Alarm is raised, and until it clears.
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
+      { id: reads[5].id, as: 'owner' },
+      { id: reads[5].id, as: 'owner' },
       // #370: the smoker-ready group reads its own cook until Smoker Ready fires,
       // #296: then until its Alarm is raised, and until it clears.
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
-      { id: reads[6].id, as: 'owner' },
-      { id: reads[6].id, as: 'owner' },
+      { id: reads[8].id, as: 'owner' },
+      { id: reads[8].id, as: 'owner' },
     ]);
     expect(reads[2].id).not.toBe(cookId);
     expect(reads[5].id).not.toBe(cookId);
-    expect(reads[6].id).not.toBe(cookId);
-    expect(reads[6].id).not.toBe(reads[5].id);
+    expect(reads[8].id).not.toBe(cookId);
+    expect(reads[8].id).not.toBe(reads[5].id);
     for (const step of [
       'GET /cooks/{cookId} as the owner returns the started cook',
       'GET /cooks/{cookId} as the peer is 404 NOT_FOUND',
@@ -4934,7 +4998,10 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     "GET /cooks/{cookId} shows the Cut's Milestone reached at the second reading",
     'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the Notification BadDeviceToken',
     'POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledges it and applies its Smoker Target: 200',
-    'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its acknowledged Milestone and Smoker Target',
+    "simdevice --twin --count 2 --interval 30s --no-food 1 sends two readings without the Cut's Food Port, 30 s apart",
+    'GET /cooks/{cookId} shows a Food Probe Lost Alarm for Food Port 1 and the Cut, raised 30 s after the first reading without it',
+    'simdevice --twin --count 2 --interval 30s sends Food 1 again, and GET /cooks/{cookId} shows the Alarm cleared at the second reading',
+    'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its acknowledged Milestone, Smoker Target and cleared Alarm',
     'no cook is left active on the simulated device, and no made-up token is registered',
   ];
   const CLEANUP = STEPS[STEPS.length - 1];
@@ -4991,6 +5058,25 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     expect(stub!.phoneIds()).toEqual([]);
     expect(stub!.twinRuns).toEqual([
       ['--twin', '--count', '2', '--interval', '2s', '--timeout', '60s'],
+      NO_FOOD_ARGS,
+      FOOD_BACK_ARGS,
+    ]);
+    expect(result.lines.filter(line => line.startsWith('METRIC food-probe-lost-ms '))).toHaveLength(
+      1
+    );
+    // #298: raised at the second reading without Food 1, cleared at the
+    // second one with it.
+    expect(stub!.simAlarms()).toEqual([
+      [
+        {
+          id: 'foodProbeLost:1:2026-11-19T17:16:30.000Z',
+          kind: 'foodProbeLost',
+          raisedAt: '2026-11-19T17:16:30.000Z',
+          foodPort: 1,
+          cutId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          clearedAt: '2026-11-19T17:17:30.000Z',
+        },
+      ],
     ]);
     const starts = stub!.requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
     expect(starts).toHaveLength(1);
@@ -5066,6 +5152,58 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
       result,
       7,
       `the cook's smokerTarget is absent, not the Milestone's ${MILESTONE_SMOKER_TARGET}`
+    );
+  });
+
+  it("#298: the lost run drops the Cut's Food Port for 30 s and the return run sends it", () => {
+    expect(FOOD_PROBE_LOST_MS).toBe(30 * 1000);
+    expect(NO_FOOD_ARGS.slice(0, 5)).toEqual(['--twin', '--count', '2', '--interval', '30s']);
+    expect(NO_FOOD_ARGS.slice(5, 7)).toEqual(['--no-food', String(CUT_FOOD_PORT)]);
+    expect(FOOD_BACK_ARGS).not.toContain('--no-food');
+  });
+
+  it('(b) #298: fails naming the 90 s cap when no Food Probe Lost Alarm is raised, and still stops the cook', async () => {
+    const result = await runMilestone({ foodProbeFault: 'never' });
+
+    expectFailedAt(
+      result,
+      9,
+      'no Food Probe Lost Alarm was raised within the 90 s cap; last alarms'
+    );
+    expect(fakeClock.slept.filter(ms => ms === FOOD_PROBE_POLL.intervalMs)).toHaveLength(
+      FOOD_PROBE_POLL.capMs / FOOD_PROBE_POLL.intervalMs
+    );
+  });
+
+  it('(b) #298: fails when the Alarm is raised at the first reading without the Food Port, not 30 s later', async () => {
+    const result = await runMilestone({ foodProbeFault: 'first-reading' });
+
+    expectFailedAt(
+      result,
+      9,
+      'the Alarm was raised at "2026-11-19T17:16:00.000Z", not at the timestamp of the first ' +
+        'reading 30 s after the first one without Food 1, 2026-11-19T17:16:30.000Z'
+    );
+  });
+
+  it('(b) #298: fails naming the 90 s cap when the Alarm never clears, and still stops the cook', async () => {
+    const result = await runMilestone({ foodProbeFault: 'not-cleared' });
+
+    expectFailedAt(
+      result,
+      10,
+      'the Food Probe Lost Alarm was not cleared within the 90 s cap; last alarms'
+    );
+  });
+
+  it('(b) #298: fails when the Alarm clears at the first reading back, not the second', async () => {
+    const result = await runMilestone({ foodProbeFault: 'cleared-first' });
+
+    expectFailedAt(
+      result,
+      10,
+      'the Alarm was cleared at "2026-11-19T17:17:00.000Z", not at the second reading\'s ' +
+        'timestamp 2026-11-19T17:17:30.000Z'
     );
   });
 });
@@ -5675,13 +5813,14 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     // the live push's (HAR-63) and the round trip's, one reading each, besides
     // the twin group's two reconnects (HAR-68), the milestone-reached and
     // smoker-ready groups' one each (#370), the smoker-ready group's excursion
-    // and return (#296) and the run's one claim of the device (HAR-140: a twin
+    // and return (#296), the milestone-reached group's Food Probe lost and
+    // back runs (#298) and the run's one claim of the device (HAR-140: a twin
     // sync, then its claim code).
     expect(stub!.topups).toEqual([]);
     // HAR-140: the simulated device's runs only; fresh devices run as themselves.
     const execs = result.lines.filter(line => /^\s+EXEC\s+simdevice\s(?!\()/.test(line));
     const sends = execs.filter(line => !/^\s+EXEC\s+simdevice (--twin|claim-code)\s/.test(line));
-    expect(execs).toHaveLength(sends.length + 8);
+    expect(execs).toHaveLength(sends.length + 10);
     expect(sends).toHaveLength(3);
     sends.forEach(line => expect(line).toMatch(/^\s+EXEC\s+simdevice --count 1\s/));
     // Two walks, page by page by continuation token: never an offset, never a total.

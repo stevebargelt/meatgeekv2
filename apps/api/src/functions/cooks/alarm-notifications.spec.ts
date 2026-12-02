@@ -326,6 +326,29 @@ describe('#296 Alarm Notifications on a timer', () => {
     );
   });
 
+  it('names the Cut and its Food Port for a Food Probe Lost Alarm (#298)', async () => {
+    const lost = alarm({
+      id: `foodProbeLost:2:${RAISED}`,
+      kind: 'foodProbeLost',
+      temperature: undefined,
+      foodPort: 2,
+      cutId: 'cut-butt',
+    });
+    const w = world(
+      cook({
+        alarms: [lost],
+        cuts: [
+          { id: 'cut-butt', name: 'Pork butt', meatType: 'pork', foodPort: 2, milestones: [] },
+        ],
+      })
+    );
+    await w.tick(0);
+    expect(w.sent[0].payload).toMatchObject({
+      aps: { alert: { title: 'Sunday brisket: Food Probe Lost for Pork butt on Food Port 2' } },
+      alarmId: lost.id,
+    });
+  });
+
   it('sends nothing for a cook that stopped after it was listed', async () => {
     const w = world(cook());
     const repository = w.deps.getRepository();

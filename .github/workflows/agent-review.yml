@@ -167,6 +167,104 @@ jobs:
           echo "text=$t" >> "$GITHUB_OUTPUT"
 
 
+      - name: Read-only Azure for the agent
+        continue-on-error: true
+        env:
+          CLIENT_ID: ${{ vars.AZURE_READER_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_READER_TENANT_ID }}
+        run: |
+          d="$RUNNER_TEMP/azure-reader"; mkdir -p "$d" "$RUNNER_TEMP/bin"
+          printf 'OIDC_URL=%q\nOIDC_TOKEN=%q\nCLIENT_ID=%q\nTENANT_ID=%q\n' \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$CLIENT_ID" "$TENANT_ID" > "$d/oidc.env"
+          cat > "$d/azread" <<'AZREAD'
+          #!/usr/bin/env bash
+          # azread — read-only Azure CLI for the agents.
+          #
+          # Runs `az` as the read-only identity (paperclip-agents-reader), never as the
+          # owner: here through its certificate, in a GitHub Actions agent run through
+          # the run's OIDC token (see AZREAD_CI_DIR below). That identity holds only
+          # `Monitoring Reader`, and only on the resource groups the owner granted with
+          # `azure-reader grant`, so it can read metrics, logs and resource settings there
+          # and can change nothing anywhere.
+          #
+          #   azread monitor metrics list --resource <id> --metric MessageCount --interval PT1H
+          #   azread monitor app-insights query -g <rg> --app <name> --analytics-query "<kusto>"
+          #   azread resource list -g <rg> -o table
+          #   azread signalr show -g <rg> -n <name>
+          #   azread --granted            # which resource groups this identity can read
+          #
+          # The identity cannot write, but this wrapper still refuses anything that is not
+          # a read, so a mistake fails here with a clear message instead of at Azure.
+
+          set -uo pipefail
+          export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+          export AZURE_CORE_COLLECT_TELEMETRY=no
+          refuse() { echo "azread: $*" >&2; exit 2; }
+
+          if [ -n "${AZREAD_CI_DIR:-}" ]; then
+            # In a GitHub Actions agent run. bin/install-agent-action copies this file into the
+            # workflow, which writes the run's OIDC request URL and token, the identity's client
+            # id and its tenant to $AZREAD_CI_DIR/oidc.env (bin/azure-reader trust lets the repo
+            # sign in). A GitHub OIDC token lasts minutes and az cannot renew a federated
+            # sign-in, so this signs in again with a fresh token when the last is 4 minutes old.
+            READER_DIR="$AZREAD_CI_DIR"
+            export AZURE_CONFIG_DIR="$READER_DIR"
+            export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
+            # shellcheck disable=SC1091
+            . "$READER_DIR/oidc.env" 2>/dev/null || refuse "this run has no Azure access. Say so and carry on without Azure data."
+            if [ -z "$(find "$READER_DIR/signed-in" -mmin -4 2>/dev/null)" ]; then
+              tok="$(curl -fsS -H "Authorization: bearer $OIDC_TOKEN" "$OIDC_URL&audience=api://AzureADTokenExchange" | jq -r .value)" \
+                && az login --service-principal -u "$CLIENT_ID" --tenant "$TENANT_ID" --federated-token "$tok" \
+                     --allow-no-subscriptions --only-show-errors -o none \
+                || refuse "could not sign in as the read-only identity. Say so and carry on without Azure data."
+              touch "$READER_DIR/signed-in"
+            fi
+          else
+            READER_DIR="$HOME/.config/home/azure-reader"
+            export AZURE_CONFIG_DIR="$READER_DIR"
+            export AZURE_EXTENSION_DIR="$HOME/.azure/cliextensions"   # reuse the installed extensions; no credentials live there
+            [ -f "$READER_DIR/reader.env" ] \
+              || refuse "the read-only identity is not set up on this machine. The owner runs: bin/azure-reader setup. Say so in your comment and carry on without Azure data."
+          fi
+
+          if [ "${1:-}" = "--granted" ]; then
+            # The identity sees only the resource groups it holds a role on.
+            exec az group list --query '[].name' -o tsv
+          fi
+
+          [ $# -gt 0 ] || refuse "usage: azread <az arguments>   (reads only; see the header of this file)"
+
+          # The command is the leading words before the first flag: `monitor metrics list`.
+          WORDS=()
+          for a in "$@"; do
+            case "$a" in -*) break ;; *) WORDS+=("$a") ;; esac
+          done
+          [ "${#WORDS[@]}" -gt 0 ] || refuse "no command given"
+          CMD="${WORDS[*]}"
+          VERB="${WORDS[$((${#WORDS[@]} - 1))]}"
+
+          case "${WORDS[0]}" in
+            login|logout|account|ad|role|rest|config|configure|extension|deployment|policy|lock|tag|feedback|upgrade|interactive|init|bicep)
+              refuse "'${WORDS[0]}' is not available here. This tool reads metrics, logs and resource settings." ;;
+          esac
+          for w in "${WORDS[@]}"; do
+            case "$w" in
+              *key*|*secret*|*credential*|*connection-string*|*token*|*sas*|*password*|*publish-profile*|*appsetting*)
+                refuse "'$CMD' would read a credential. Credentials are not available to agents." ;;
+            esac
+          done
+          case "$VERB" in
+            list|show|query|list-definitions|list-namespaces|list-metrics|list-categories) ;;
+            *) refuse "'$CMD' is not a read (allowed verbs: list, show, query, list-definitions). Changing cloud resources is not yours." ;;
+          esac
+
+          exec az "$@"
+          AZREAD
+          printf '#!/usr/bin/env bash\nexport AZREAD_CI_DIR=%q\nexec bash %q "$@"\n' "$d" "$d/azread" > "$RUNNER_TEMP/bin/azread"
+          chmod +x "$RUNNER_TEMP/bin/azread"
+          echo "Resource groups the agent can read:"; "$RUNNER_TEMP/bin/azread" --granted
+
       # The agent's GitHub token is minted when the action starts; the rules tell it this time.
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
@@ -186,7 +284,7 @@ jobs:
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. That label moves it into .github/workflows/ and turns on auto-merge. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. That label moves it into .github/workflows/ and turns on auto-merge. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --analytics-query '<kusto>' queries logs. When an issue asks what the logs or metrics show, query them. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},

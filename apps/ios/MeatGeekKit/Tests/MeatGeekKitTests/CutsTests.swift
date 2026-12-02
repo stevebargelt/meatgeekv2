@@ -386,6 +386,64 @@ struct AlarmAcknowledgeTests {
         #expect(model.openAlarms(of: cleared).isEmpty)
     }
 
+    @Test("#298: a Food Probe Lost Alarm parses without a temperature, with its Food Port and Cut")
+    func foodProbeLostParses() throws {
+        let json = Data(#"""
+        {"id":"foodProbeLost:2:2026-01-01T00:00:00Z","kind":"foodProbeLost","raisedAt":"2026-01-01T00:00:00Z","foodPort":2,"cutId":"cut-1"}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let alarm = try decoder.decode(Components.Schemas.Alarm.self, from: json)
+        #expect(alarm.kind == .foodProbeLost)
+        #expect(alarm.foodPort == ._2)
+        #expect(alarm.cutId == "cut-1")
+        #expect(alarm.temperature == nil)
+    }
+
+    @Test("#298: a Food Probe Lost Alarm names its Cut and Food Port; without that Cut on the cook, only the Food Port")
+    func foodProbeLostText() {
+        var cook = Self.open
+        cook.cuts = [F.cut(._2, id: "cut-1"), F.cut(._3, id: "cut-2")]
+        let lost = Components.Schemas.Alarm(
+            id: "foodProbeLost:2", kind: .foodProbeLost, raisedAt: fixedNow, foodPort: ._2, cutId: "cut-1"
+        )
+        #expect(AlarmText.title(lost, cook: cook, unit: .fahrenheit) == "Food Probe Lost: Brisket on Food Port 2")
+        #expect(AlarmText.title(lost, cook: cook, unit: .celsius) == "Food Probe Lost: Brisket on Food Port 2")
+
+        cook.cuts = [F.cut(._2, id: "cut-other")]
+        #expect(AlarmText.title(lost, cook: cook, unit: .fahrenheit) == "Food Probe Lost on Food Port 2")
+        cook.cuts = nil
+        #expect(AlarmText.title(lost, cook: cook, unit: .fahrenheit) == "Food Probe Lost on Food Port 2")
+    }
+
+    @Test("#298: the cook screen shows an open Food Probe Lost Alarm, and Acknowledge sends it as any Alarm")
+    func foodProbeLostFromScreen() async throws {
+        let lostID = "foodProbeLost:2:2026-01-01T00:00:00Z"
+        let open: Cook = {
+            var cook = CookDetailModelTests.active
+            cook.cuts = [F.cut(._2, id: "cut-1")]
+            cook.alarms = [.init(id: lostID, kind: .foodProbeLost, raisedAt: fixedNow, foodPort: ._2, cutId: "cut-1")]
+            return cook
+        }()
+        let answered = Self.acknowledged(open)
+        let ids = Recorder<String>()
+        var api = CookDetailModelTests.api(get: { _ in .ok(.init(body: .json(open))) })
+        api.acknowledgeAlarmHandler = { input in
+            ids.record("\(input.path.cookId)/\(input.path.alarmId)")
+            return .ok(.init(body: .json(answered)))
+        }
+        let (_, _, _, model) = await CookDetailModelTests.detail(api)
+        let cook = try #require(model.cook)
+        let alarm = try #require(model.openAlarms(of: cook).first)
+        #expect(AlarmText.title(alarm, cook: cook, unit: .fahrenheit) == "Food Probe Lost: Brisket on Food Port 2")
+
+        await model.acknowledge(alarmID: alarm.id)
+
+        #expect(ids.all == ["c1/\(lostID)"])
+        #expect(model.cook == answered)
+        #expect(model.acknowledgeAlarmProblem == nil)
+    }
+
     @Test("409: says the cook has ended, with the Alarm, and reads the cook again")
     func refused() async {
         let gets = Recorder<String>()

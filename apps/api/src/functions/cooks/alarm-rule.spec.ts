@@ -290,7 +290,7 @@ describe('Smoker out of Range Alarm (#296)', () => {
     });
 
     it('is a time-sensitive push the app can acknowledge, never called an alert', () => {
-      const alarm = raised().alarms[0];
+      const alarm = { ...raised().alarms[0], temperature: 300 };
       const text = alarmText({
         alarm,
         cookName: 'Sunday brisket',
