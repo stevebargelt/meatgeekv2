@@ -817,6 +817,7 @@ function probesReachedOf(cuts: readonly Cut[]): TargetsReached {
     let at: string | undefined;
     for (const m of cutOn(cuts, port)?.milestones ?? []) {
       if (m.state === 'reached' && m.reachedAt !== undefined) {
+        // Stryker disable next-line EqualityOperator: equivalent, two reaches at the same time give the same reachedAt.
         if (at === undefined || Date.parse(m.reachedAt) > Date.parse(at)) at = m.reachedAt;
       }
     }

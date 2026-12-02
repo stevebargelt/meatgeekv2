@@ -1381,6 +1381,13 @@ describe("Active Cook: the lock screen's Cuts (#355, #380)", () => {
       names: NAMES,
     },
     {
+      name: 'the newest reach of a Cut, whatever its Milestone order',
+      cook: { cuts: [withStates(reached(3), reached(2))] },
+      targets: { probe1: 165 },
+      reached: { probe1: { reachedAt: at(3) } },
+      names: NAMES,
+    },
+    {
       name: 'the first of two Milestones reached at the same time',
       cook: { cuts: [withStates(reached(3), reached(3))] },
       targets: { probe1: 165 },
