@@ -72,7 +72,8 @@ will be; the tests check each piece is exactly the base within its bounds.
   run in and a level line can't pass straight through. Printed as exported, each slot's roof leans
   50° from straight down, inside a 45° overhang; the Port labels lean down into the wall for the
   same reason, and the wordmark goes straight down into the face. The tests drop rain straight down
-  over the whole case and check none reaches the inside, with every display profile in its plate.
+  on a 2 mm grid over the whole case and check none reaches the inside, with every display profile
+  in its plate, and check that no level line passes through any slot.
 - A **front plate** for each display profile (`case/displays.py`): it seats in the lid's rebate from
   inside and is held by four M3 × 6 mm screws. Its window is the display's viewing area, so it shows
   the whole active area, and the display's viewing area is centred under the lid's opening. The

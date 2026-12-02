@@ -23,16 +23,16 @@ from case.backwall import jack_hole_radius, layout  # noqa: E402
 from case.base import base, column_radius, lid_screws, outline  # noqa: E402
 from case.board import read_board  # noqa: E402
 from case.build import TURN_ABOUT_X, TURN_ABOUT_Y  # noqa: E402
-from case.buttonwall import button_cap, seat  # noqa: E402
+from case.buttonwall import button_cap, micro_sd_pocket_y, seat  # noqa: E402
 from case.displays import PROFILES  # noqa: E402
 from case.finish import (  # noqa: E402
-    READS_ACROSS_THE_FRONT,
+    Label,
     base_vents,
+    label_cutter,
     lid_vents,
-    micro_sd_pocket_y,
     port_labels,
-    pressed,
     wordmark_centre,
+    wordmark_cutter,
 )
 from case.lid import display_holes, display_module, lid, lid_layout, plate  # noqa: E402
 
@@ -80,8 +80,12 @@ class VentTest(FinishCase):
     def test_the_base_has_slots_low_on_its_left_and_right_walls(self):
         vents = base_vents(self.board)
         self.assertEqual({v.wall for v in vents}, {"left", "right"})
-        for wall in ("left", "right"):
-            self.assertGreaterEqual(sum(v.wall == wall for v in vents), 2, f"too few slots in the {wall} wall")
+        # The counts the README gives: two in the left wall, in front of the button (toward -y), four in the right.
+        self.assertEqual(sum(v.wall == "left" for v in vents), 2)
+        self.assertEqual(sum(v.wall == "right" for v in vents), 4)
+        for v in vents:
+            if v.wall == "left":
+                self.assertLess(v.along1, self.seat.axis_y - d.BUTTON_HOLE_DIAMETER / 2, "not in front of the button")
         zb, zs = self.w.floor_bottom_z, self.w.split_z
         for v in vents:
             with self.subTest(wall=v.wall, at=v.along0):
@@ -93,7 +97,7 @@ class VentTest(FinishCase):
     def test_the_lid_has_slots_high_on_its_back_wall(self):
         vents = lid_vents(self.board)
         self.assertEqual({v.wall for v in vents}, {"back"})
-        self.assertGreaterEqual(len(vents), 4)
+        self.assertEqual(len(vents), 8)  # the README's count
         zs, top = self.w.split_z, self.face.top_z
         for v in vents:
             with self.subTest(at=v.along0):
@@ -216,17 +220,16 @@ class LetteringTest(FinishCase):
             lo = box(-FAR, -FAR, -FAR, *(FAR if a != axis else mid for a in "xyz"))
             return cutter.intersect(lo).Volume(), cutter.cut(lo).Volume()
 
-        t = math.radians(d.DISPLAY_TILT_DEGREES)
-        front = cq.Vector(0, -math.cos(t), math.sin(t))
-        el = pressed("L", 9.0, cq.Vector(50, 0, 30), READS_ACROSS_THE_FRONT, front, cq.Vector(0, 0, -1), 1.0)
+        # The real cutters, with an L for their text.
+        el = wordmark_cutter(self.board, "L")
         bb = el.BoundingBox()
         start, end = halves(el, "x", (bb.xmin + bb.xmax) / 2)[::-1]  # the line starts at the viewer's left: +x
         self.assertGreater(start, 2 * end, "the wordmark is mirrored")
         bottom, top = halves(el, "z", (bb.zmin + bb.zmax) / 2)
         self.assertGreater(bottom, 1.5 * top, "the wordmark is upside down")
 
-        back = pressed("L", 5.0, cq.Vector(20, 60, 30), cq.Vector(0, 0, 1), cq.Vector(0, 1, 0),
-                       cq.Vector(0, -1, 0), 1.0)
+        first = port_labels(self.board)[0]
+        back = label_cutter(self.board, Label("L", first.x, first.z0))
         bb = back.BoundingBox()
         start, end = halves(back, "z", (bb.zmin + bb.zmax) / 2)  # reading upward
         self.assertGreater(start, 2 * end, "the labels are mirrored")
@@ -237,9 +240,10 @@ class LetteringTest(FinishCase):
 class OpeningTest(FinishCase):
     """No opening of any kind faces up: rain falling straight down, anywhere over the case, meets the
     base, the lid, the plate or the display (its bezel, board and screws close the window) before it
-    reaches the inside. Run for every display profile."""
+    reaches the inside. Run for every display profile. The rain is 0.2 mm lines on a PITCH grid, so
+    an opening needs to be under about 2 mm across to slip between them."""
 
-    PITCH = 4.0
+    PITCH = 2.0
 
     def test_rain_falling_straight_down_never_reaches_the_inside(self):
         w, f, lay = self.w, self.face, self.lay
