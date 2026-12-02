@@ -167,6 +167,80 @@ func TestOnboardTelemetryCertificateReplaced(t *testing.T) {
 	}
 }
 
+// rerun forgets how often each az command was called, so the replyNth answers
+// apply again to the next run.
+func (e *onboardEnv) rerun(args ...string) onboardResult {
+	e.t.Helper()
+	counts, err := filepath.Glob(filepath.Join(e.fixtures, "*.count"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, c := range counts {
+		if err := os.Remove(c); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	return e.run(nil, args...)
+}
+
+// Partial failure, order and retry: the app write fails after each step, the
+// run stops before the Pi starts anything, and a re-run finishes the job.
+func TestOnboardTelemetryCertificateFailsThenRetries(t *testing.T) {
+	t.Parallel()
+	const old = "old-key\t0123456789ABCDEF0123456789ABCDEF01234567\n"
+	started := func(r onboardResult) bool { return contains(steps(r.calls), "start") }
+
+	t.Run("the add fails", func(t *testing.T) {
+		t.Parallel()
+		e := newOnboardEnv(t)
+		e.reply("ad_app_credential_list", old, 0, "")
+		e.reply("ad_app_credential_reset", "", 1, "ERROR: Insufficient privileges\n")
+		r := e.run(nil, piHost)
+		if r.code == 0 || started(r) {
+			t.Fatalf("exit %d, started %v\nstderr:\n%s", r.code, started(r), r.stderr)
+		}
+		// Nothing was added, so the old certificate stays: the Pi is no worse off.
+		if got := telemetryWrites(r.calls); len(got) != 1 || !strings.HasPrefix(got[0], "ad app credential reset ") {
+			t.Errorf("telemetry app writes: %v", got)
+		}
+		e.reply("ad_app_credential_reset", "", 0, "")
+		r = e.rerun(piHost)
+		if r.code != 0 || !started(r) {
+			t.Fatalf("retry: exit %d\nstderr:\n%s", r.code, r.stderr)
+		}
+		if got := telemetryWrites(r.calls); len(got) != 2 || !strings.HasPrefix(got[0], "ad app credential reset ") ||
+			!strings.HasPrefix(got[1], "ad app credential delete ") {
+			t.Errorf("retry: telemetry app writes: %v", got)
+		}
+	})
+
+	t.Run("the delete fails after the add", func(t *testing.T) {
+		t.Parallel()
+		e := newOnboardEnv(t)
+		e.reply("ad_app_credential_list", old, 0, "")
+		e.reply("ad_app_credential_delete", "", 1, "ERROR: Insufficient privileges\n")
+		r := e.run(nil, piHost)
+		if r.code == 0 || started(r) {
+			t.Fatalf("exit %d, started %v\nstderr:\n%s", r.code, started(r), r.stderr)
+		}
+		// The app now holds the new certificate and the stale one.
+		hexThumb, _ := e.telemetryThumbprints()
+		e.reply("ad_app_credential_list", "new-key\t"+hexThumb+"\n"+old, 0, "")
+		e.reply("ad_app_credential_delete", "", 0, "")
+		r = e.rerun(piHost)
+		if r.code != 0 || !started(r) {
+			t.Fatalf("retry: exit %d\nstderr:\n%s", r.code, r.stderr)
+		}
+		if got := telemetryWrites(r.calls); len(got) != 1 ||
+			got[0] != "ad app credential delete --id "+telemetryAppID+" --key-id old-key --cert" {
+			t.Errorf("retry: telemetry app writes: %v", got)
+		}
+		if !strings.Contains(r.stderr, "telemetry certificate unchanged "+derivedID) {
+			t.Errorf("retry: stderr:\n%s", r.stderr)
+		}
+	})
+}
+
 func TestOnboardTelemetryCertificateMustBeRSA(t *testing.T) {
 	t.Parallel()
 	e := newOnboardEnv(t)
@@ -194,13 +268,18 @@ func TestOnboardTelemetryPreflightFailures(t *testing.T) {
 	}{
 		{"no app", func(e *onboardEnv) { e.reply("ad_app_list", "", 0, "") },
 			"there is no Entra app named meatgeek-v2-dev-device-telemetry\n  fix: bash apps/infrastructure/bootstrap/bootstrap.sh"},
-		{"two apps", func(e *onboardEnv) { e.reply("ad_app_list", telemetryAppID+"\n"+telemetryAppID+"\n", 0, "") },
+		{"two apps", func(e *onboardEnv) {
+			e.reply("ad_app_list", telemetryAppID+"\n"+"22222222-3333-4444-5555-666666666666\n", 0, "")
+		},
 			"more than one Entra app is named meatgeek-v2-dev-device-telemetry"},
 		{"no tenant", func(e *onboardEnv) { e.reply("account_show", "None\n", 0, "") }, "no usable tenant id"},
 		{"no OTLP DCE", func(e *onboardEnv) {
 			e.replyNth("resource_show_dataCollectionEndpoints", 1, "", 3, "ERROR: (ResourceNotFound) not found\n")
 		}, "meatgeek-v2-dev-otlp-dce is not in " + rg + ": the environment's Terraform has not turned on Device telemetry"},
-		{"DCR without an id", func(e *onboardEnv) { e.replyNth("resource_show_dataCollectionRules", 1, "None x\n", 0, "") },
+		// az prints a null as None, which the character check alone lets through.
+		{"DCR without an id", func(e *onboardEnv) { e.replyNth("resource_show_dataCollectionRules", 1, "None\n", 0, "") },
+			"meatgeek-v2-dev-otlp-dcr returned no usable properties.immutableId"},
+		{"DCR id with a space", func(e *onboardEnv) { e.replyNth("resource_show_dataCollectionRules", 1, "dcr-1 x\n", 0, "") },
 			"meatgeek-v2-dev-otlp-dcr returned no usable properties.immutableId"},
 		{"tampered release", func(e *onboardEnv) {
 			e.release("stand-in collector\n")

@@ -342,8 +342,11 @@ fi
 # a re-run finds the new one (unchanged) and removes the stale ones. The list
 # is the app object's keyCredentials, one object, not a paged list.
 register_telemetry_certificate() {
-  local crt=$WORK/telemetry.crt thumb thumb_b64 key_id ident
-  openssl x509 -in "$crt" -noout -text 2>/dev/null | grep -q 'Public Key Algorithm: rsaEncryption' ||
+  local crt=$WORK/telemetry.crt thumb thumb_b64 key_id ident text
+  # Read whole, then matched: grep -q on a pipe can stop openssl with SIGPIPE,
+  # which pipefail would report as a failed match.
+  text=$(openssl x509 -in "$crt" -noout -text 2>/dev/null) || text=""
+  [[ "$text" == *'Public Key Algorithm: rsaEncryption'* ]] ||
     die 1 "the Pi's telemetry certificate is not an RSA certificate; Entra refuses it"
   thumb=$(openssl x509 -in "$crt" -noout -fingerprint -sha1 | sed 's/^[^=]*=//')
   thumb=$(normalise_thumbprint "$thumb")

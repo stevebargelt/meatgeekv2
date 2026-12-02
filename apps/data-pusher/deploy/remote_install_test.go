@@ -41,7 +41,10 @@ case "$verb" in
   is-enabled)
     if [[ -f "$FAKE_STATE/$unit.enabled" ]]; then answer enabled 0; else answer disabled 1; fi ;;
   enable) touch "$FAKE_STATE/$unit.enabled" ;;
-  start | restart) touch "$FAKE_STATE/$unit.active" ;;
+  start | restart)
+    # A unit with a .fail marker does not come up.
+    if [[ -f "$FAKE_STATE/$unit.fail" ]]; then echo "Job for $unit failed." >&2; exit 1; fi
+    touch "$FAKE_STATE/$unit.active" ;;
 esac
 exit 0
 `
@@ -1087,9 +1090,12 @@ func TestRemoteStartAgainRestartsThePusher(t *testing.T) {
 	// onboard-pi.sh copies the bundle again on its next run.
 	e.writeBundle(remoteScript, string(mustRead(t, remoteScript)), 0o644)
 	env := filepath.Join(e.root, "etc/meatgeek-pusher/env")
+	collectorEnv := filepath.Join(e.root, "etc/meatgeek-otelcol/env")
 	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(env, old, old); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{env, collectorEnv} {
+		if err := os.Chtimes(f, old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := e.start()
 	if r.code != 0 {
@@ -1098,8 +1104,44 @@ func TestRemoteStartAgainRestartsThePusher(t *testing.T) {
 	if got := callStrings(systemWrites(r.calls)); strings.Join(got, "|") != "systemctl restart meatgeek-otelcol.service|systemctl restart meatgeek-pusher.service" {
 		t.Errorf("system changes on the second start: %v", got)
 	}
-	if info, _ := os.Stat(env); !info.ModTime().Equal(old) {
-		t.Errorf("the unchanged env file was rewritten")
+	for _, f := range []string{env, collectorEnv} {
+		if info, _ := os.Stat(f); !info.ModTime().Equal(old) {
+			t.Errorf("the unchanged env file %s was rewritten", f)
+		}
+	}
+}
+
+// Partial failure, order and retry: the collector is (re)started before the
+// pusher. When it does not come up, start stops with the pusher untouched,
+// and a re-run once it is fixed starts both.
+func TestRemoteStartCollectorFailsThenRetries(t *testing.T) {
+	t.Parallel()
+	e := installed(t)
+	e.registered()
+	fail := filepath.Join(e.state, "meatgeek-otelcol.service.fail")
+	if err := os.WriteFile(fail, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := e.start()
+	if r.code == 0 {
+		t.Fatalf("exit 0 with the collector down\nstderr:\n%s", r.stderr)
+	}
+	if got := find(r.calls, func(c call) bool {
+		return c.tool == "systemctl" && strings.Contains(c.String(), "meatgeek-pusher.service")
+	}); len(got) != 0 {
+		t.Errorf("touched the pusher: %v", got)
+	}
+	if err := os.Remove(fail); err != nil {
+		t.Fatal(err)
+	}
+	e.writeBundle(remoteScript, string(mustRead(t, remoteScript)), 0o644)
+	r = e.start()
+	if r.code != 0 {
+		t.Fatalf("retry: exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if got := callStrings(systemWrites(r.calls)); strings.Join(got, "|") !=
+		"systemctl restart meatgeek-otelcol.service|systemctl enable meatgeek-pusher.service|systemctl restart meatgeek-pusher.service" {
+		t.Errorf("retry: system changes: %v", got)
 	}
 }
 

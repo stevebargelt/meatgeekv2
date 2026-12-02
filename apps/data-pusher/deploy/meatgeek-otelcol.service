@@ -22,7 +22,7 @@ RestartSec=10
 
 # AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_CERTIFICATE_PATH, the three
 # AZURE_MONITOR_*_ENDPOINT URLs and MEATGEEK_COLLECTOR_STORAGE, written by
-# onboard-pi.sh (mode 0640, root:meatgeek). No secret: the collector signs in
+# remote-install.sh start, which onboard-pi.sh runs (mode 0640, root:meatgeek). No secret: the collector signs in
 # with the Device's own certificate.
 EnvironmentFile=/etc/meatgeek-otelcol/env
 
