@@ -2948,9 +2948,12 @@ components:
       description: |
         What an Alarm is about (GLOSSARY.md). `smokerOutOfRange` (#296): the
         Smoker Probe stayed outside Smoker Target ± Smoker Range for 2 minutes
-        after Smoker Ready.
+        after Smoker Ready. `foodProbeLost` (#298): a Food Port that has a Cut
+        sent no temperature (unplugged or open circuit) on every Reading for 30
+        seconds.
       enum:
         - smokerOutOfRange
+        - foodProbeLost
     Alarm:
       type: object
       description: |
@@ -2962,7 +2965,6 @@ components:
         - id
         - kind
         - raisedAt
-        - temperature
       additionalProperties: false
       properties:
         id:
@@ -2977,7 +2979,16 @@ components:
         temperature:
           type: number
           format: double
-          description: Degrees F, the Smoker Probe on that Reading.
+          description: |
+            Degrees F, the Smoker Probe on that Reading. Present on
+            `smokerOutOfRange` only.
+        foodPort:
+          $ref: '#/components/schemas/FoodPort'
+        cutId:
+          type: string
+          description: |
+            `foodProbeLost` only, with `foodPort`: the Cut on that Food Port when
+            it was raised. The Cut may since have been removed from the Cook.
         acknowledgedAt:
           type: string
           format: date-time
@@ -2986,9 +2997,11 @@ components:
           type: string
           format: date-time
           description: |
-            When it cleared: the second Reading back inside the Smoker Range
-            (device clock), or a Smoker Target change or the Cook's stop (server
-            clock).
+            When it cleared: the second Reading back inside the Smoker Range,
+            or the second Reading in a row with a temperature for the Food Port,
+            or the first Reading after the Food Port lost its Cut (device clock);
+            or a Smoker Target change (`smokerOutOfRange` only) or the Cook's
+            stop (server clock).
     Cut:
       type: object
       description: |

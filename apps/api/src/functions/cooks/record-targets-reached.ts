@@ -342,12 +342,14 @@ export async function recordTargetsReachedHandler(
           const smokerAfter = smokerAfterReadings(cook, smokerBefore, group.readings);
           const milestonesBefore = milestoneStateOf(cook);
           const milestonesAfter = applyMilestoneReadings(milestonesBefore, group.readings);
-          // #296: Smoker out of Range, judged against the Smoker after these Readings.
+          // #296: Smoker out of Range, judged against the Smoker after these
+          // Readings; #298: Food Probe Lost, for the Food Ports that have a Cut.
           const alarmsBefore = alarmStateOf(cook);
           const alarmsAfter = alarmsAfterReadings(
             alarmsBefore,
             smokerAfter,
             hasSmokerTarget(cook),
+            milestonesAfter.cuts,
             group.readings
           );
           // A cook stored before #355 has no Cuts yet: they are written with

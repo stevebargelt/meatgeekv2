@@ -428,6 +428,35 @@ describe('cook detail: Alarms (#296)', () => {
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
   });
 
+  it('names the Cut and its Food Port on a Food Probe Lost Alarm (#298)', async () => {
+    const lost = {
+      id: `foodProbeLost:2:${RAISED_AT}`,
+      kind: 'foodProbeLost' as const,
+      raisedAt: RAISED_AT,
+      foodPort: 2 as const,
+      cutId: 'cut-butt',
+    };
+    const gone = {
+      ...lost,
+      id: `foodProbeLost:3:${RAISED_AT}`,
+      foodPort: 3 as const,
+      cutId: 'cut-old',
+    };
+    const cuts = [
+      { id: 'cut-butt', name: 'Pork butt', meatType: 'pork', foodPort: 2 as const, milestones: [] },
+    ];
+    alarmApi({ ...COOK, cuts, alarms: [lost, gone] }, () => jsonResponse(500, {}));
+    renderPages('/cooks/cook-1');
+
+    await screen.findAllByRole('alert', { name: 'Alarm' });
+    const [first, second] = screen.getAllByRole('alert', { name: 'Alarm' });
+    expect(first.textContent).toContain('Food Probe Lost for Pork butt on Food Port 2');
+    expect(first.textContent).toContain(`since ${formatDateTime(RAISED_AT)}`);
+    expect(first.textContent).not.toContain('°');
+    expect(second.textContent).toContain('Food Probe Lost on Food Port 3');
+    expect(within(first).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();
+  });
+
   it('shows the problem when acknowledging fails, and keeps the button', async () => {
     alarmApi({ ...COOK, alarms: [OPEN] }, () =>
       jsonResponse(409, { error: 'COOK_NOT_ACTIVE', message: 'not running', requestId: 'r' })

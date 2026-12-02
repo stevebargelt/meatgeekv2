@@ -76,6 +76,32 @@ describe('cook Alarms (#296)', () => {
     expect(alarms.alarms).toEqual([]);
   });
 
+  it('raises Food Probe Lost for a Food Port that has a Cut (#298)', () => {
+    const smoker = smokerStateOf(cookWith({}));
+    const t = (s: number): string =>
+      new Date(Date.parse('2026-12-01T12:00:00.000Z') + s * 1000).toISOString();
+    const readings: TemperatureReading[] = [0, 30].map(s => ({
+      deviceId: 'smoker-a',
+      cookId: 'cook-1',
+      timestamp: t(s),
+      smokerTemp: 150,
+      food1Temp: 140,
+    }));
+    const alarms = alarmsAfterReadings(
+      alarmStateOf(cookWith({})),
+      smoker,
+      false,
+      [
+        { id: 'cut-a', foodPort: 1 },
+        { id: 'cut-b', foodPort: 3 },
+      ],
+      readings
+    );
+    expect(alarms.alarms.map(a => [a.kind, a.foodPort, a.cutId, a.raisedAt])).toEqual([
+      ['foodProbeLost', 3, 'cut-b', t(30)],
+    ]);
+  });
+
   it('clears the open Alarm on a stop', () => {
     const cook = cookWith({ alarms: [OPEN] });
     expect(alarmsOnStop(cook, '2026-12-01T13:00:00.000Z').alarms).toEqual([

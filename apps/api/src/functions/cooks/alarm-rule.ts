@@ -1,15 +1,22 @@
-import type { Alarm, AlarmKind, TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type {
+  Alarm,
+  AlarmKind,
+  Cut,
+  FoodPort,
+  TemperatureReading,
+} from '@meatgeekv2/api-interfaces';
 
 import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts';
 
 /**
- * The Alarm rule, and its first kind: Smoker out of Range (#296, spec #293).
- * Food Probe lost and Device silent (slices 4 and 5) add kinds to it.
+ * The Alarm rule and its kinds: Smoker out of Range (#296, spec #293) and
+ * Food Probe Lost (#298). Device Silent (#297) adds a kind to it.
  *
  * ALARM. Belongs to an Active Cook and is kept on it as history: its kind,
  * `raisedAt`, and once they happen `acknowledgedAt` and `clearedAt`. At most
- * one Alarm of a kind is open (not cleared) at a time. Stopping the Cook
- * clears the open Alarm ({@link clearAlarmsOnStop}).
+ * one Alarm of a kind is open (not cleared) at a time; for Food Probe Lost,
+ * one per Food Port. Stopping the Cook clears every open Alarm
+ * ({@link clearAlarmsOnStop}).
  *
  * SMOKER OUT OF RANGE. Checked only on Readings from the one that made Smoker
  * Ready ready for the current Smoker Target on (./smoker-rule.ts, `readyAt`),
@@ -34,6 +41,25 @@ import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts
  * Probe temperature neither counts nor breaks a run, and a Reading no newer
  * than the newest one seen (`stored.seen`) is skipped.
  *
+ * FOOD PROBE LOST. A Food Port that has a Cut sends no temperature (the
+ * Reading has no finite value for it: unplugged or open circuit; the Device
+ * sends both as an absent field) on every Reading for
+ * {@link FOOD_PROBE_LOST_MS}: the Alarm is raised on the Reading that makes
+ * it 30 seconds since the first one without, with that Reading's time, the
+ * Food Port and the Cut on it. A Reading with a temperature for the Port
+ * starts the count over. As above, it is raised on a Reading, never by the
+ * clock alone. It clears when the Port reads again on two Readings in a row,
+ * at the second one's time. A Food Port with no Cut never raises one; when
+ * the Cut on a Port with an open Alarm leaves it (removed, or moved to
+ * another Port), the next Reading clears the Alarm and the Port is counted
+ * for its new Cut, if any, from that Reading. A probe that fell out of its
+ * Cut still reads, so it is not a Food Probe Lost (spec #293). Readings are
+ * applied oldest first. A Reading no newer than `stored.foodSeen` or
+ * `stored.seen` is skipped (so a batch goes through this rule before the
+ * Smoker's); `foodSeen` is written only with a change to the
+ * counts or the Alarms, so Readings that change nothing write nothing.
+ * The Smoker paths neither clear nor block it, nor this one them.
+ *
  * NOTIFICATIONS. An open, unacknowledged Alarm is due as soon as it is raised
  * and again {@link ALARM_REPEAT_MS} after each Notification sent for it
  * (`stored.notifiedAt`, server clock), quiet hours included. The repeat runs
@@ -48,6 +74,9 @@ import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts
 
 /** How long the Smoker Probe must stay out of the Smoker Range. */
 export const OUT_OF_RANGE_MS = 2 * 60 * 1000;
+
+/** How long a Food Port that has a Cut must send no temperature. */
+export const FOOD_PROBE_LOST_MS = 30 * 1000;
 
 /** How often an unacknowledged Alarm's Notification repeats. */
 export const ALARM_REPEAT_MS = 2 * 60 * 1000;
@@ -65,9 +94,23 @@ export interface AlarmRuleStored {
   readonly insideSince?: string;
   /** The newest Reading time looked at. */
   readonly seen?: string;
+  /** Food Port → the first Reading without a temperature, while no Alarm is open for it. */
+  readonly foodLostSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
+  /** Food Port → the first Reading back with a temperature, while an Alarm is open for it. */
+  readonly foodBackSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
+  /** The newest Reading time the Food Probe Lost rule looked at. */
+  readonly foodSeen?: string;
   /** Alarm id → when its last Notification was sent (server clock). */
   readonly notifiedAt?: Readonly<Record<string, string>>;
 }
+
+/** A Food Port as a stored record key. */
+export type FoodPortKey = `${FoodPort}`;
+
+/** What the Food Probe Lost rule needs of a Cut. */
+export type FoodPortCut = Pick<Cut, 'id' | 'foodPort'>;
+
+const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
 
 export interface AlarmRuleState {
   readonly alarms: readonly Alarm[];
@@ -111,6 +154,13 @@ function withStored(stored: AlarmRuleStored): AlarmRuleStored {
   if (stored.outSince !== undefined) out.outSince = stored.outSince;
   if (stored.insideSince !== undefined) out.insideSince = stored.insideSince;
   if (stored.seen !== undefined) out.seen = stored.seen;
+  if (stored.foodLostSince !== undefined && Object.keys(stored.foodLostSince).length > 0) {
+    out.foodLostSince = stored.foodLostSince;
+  }
+  if (stored.foodBackSince !== undefined && Object.keys(stored.foodBackSince).length > 0) {
+    out.foodBackSince = stored.foodBackSince;
+  }
+  if (stored.foodSeen !== undefined) out.foodSeen = stored.foodSeen;
   if (stored.notifiedAt !== undefined && Object.keys(stored.notifiedAt).length > 0) {
     out.notifiedAt = stored.notifiedAt;
   }
@@ -184,23 +234,129 @@ export function applySmokerAlarmReadings(
   return { alarms, stored: withStored({ ...s, outSince, insideSince, seen }) };
 }
 
+function foodTemp(reading: TemperatureReading, port: FoodPort): number | undefined {
+  const value = reading[`food${port}Temp`];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** The state after `readings`, for a Cook whose Cuts are `cuts` (see FOOD PROBE LOST above). */
+export function applyFoodProbeAlarmReadings(
+  state: AlarmRuleState,
+  cuts: readonly FoodPortCut[],
+  readings: readonly TemperatureReading[]
+): AlarmRuleState {
+  let alarms = state.alarms;
+  const lostSince: Partial<Record<FoodPortKey, string>> = { ...state.stored.foodLostSince };
+  const backSince: Partial<Record<FoodPortKey, string>> = { ...state.stored.foodBackSince };
+  const smokerSeen = state.stored.seen;
+  let seen = state.stored.foodSeen;
+  let newest = seen;
+  const ordered = [...readings].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  for (const reading of ordered) {
+    if (!isNewer(reading.timestamp, newest) || !isNewer(reading.timestamp, smokerSeen)) continue;
+    newest = reading.timestamp;
+    const at = reading.timestamp;
+    for (const port of FOOD_PORTS) {
+      const key: FoodPortKey = `${port}`;
+      const cut = cuts.find(c => c.foodPort === port);
+      const present = foodTemp(reading, port) !== undefined;
+      let open = alarms.find(
+        a => a.clearedAt === undefined && a.kind === 'foodProbeLost' && a.foodPort === port
+      );
+      if (open !== undefined && open.cutId !== cut?.id) {
+        const leaving = open;
+        alarms = alarms.map(a => (a === leaving ? { ...a, clearedAt: at } : a));
+        delete backSince[key];
+        open = undefined;
+      }
+      if (cut === undefined) {
+        delete lostSince[key];
+        continue;
+      }
+      if (open !== undefined) {
+        if (!present) {
+          delete backSince[key];
+        } else if (backSince[key] === undefined) {
+          backSince[key] = at;
+        } else {
+          const clearing = open;
+          alarms = alarms.map(a => (a === clearing ? { ...a, clearedAt: at } : a));
+          delete backSince[key];
+        }
+        continue;
+      }
+      const since = lostSince[key];
+      if (present) {
+        delete lostSince[key];
+      } else if (since === undefined) {
+        lostSince[key] = at;
+      } else if (Date.parse(at) - Date.parse(since) >= FOOD_PROBE_LOST_MS) {
+        alarms = [
+          ...alarms,
+          {
+            id: `foodProbeLost:${port}:${at}`,
+            kind: 'foodProbeLost',
+            raisedAt: at,
+            foodPort: port,
+            cutId: cut.id,
+          },
+        ];
+        delete lostSince[key];
+      }
+    }
+  }
+  const same = (
+    a: Readonly<Partial<Record<FoodPortKey, string>>> | undefined,
+    b: Readonly<Partial<Record<FoodPortKey, string>>>
+  ): boolean => FOOD_PORTS.every(port => a?.[`${port}`] === b[`${port}`]);
+  if (
+    alarms === state.alarms &&
+    same(state.stored.foodLostSince, lostSince) &&
+    same(state.stored.foodBackSince, backSince)
+  ) {
+    return state;
+  }
+  seen = newest;
+  return {
+    alarms,
+    stored: withStored({
+      ...state.stored,
+      foodLostSince: lostSince,
+      foodBackSince: backSince,
+      foodSeen: seen,
+    }),
+  };
+}
+
 /**
  * Clears at `at` the open Alarms `which` selects, and drops any half-counted
- * Smoker run.
+ * Smoker run, and with `food` any half-counted Food Port.
  */
 function clearOpen(
   state: AlarmRuleState,
   at: string,
-  which: (alarm: Alarm) => boolean
+  which: (alarm: Alarm) => boolean,
+  food = false
 ): AlarmRuleState {
   const s = state.stored;
   const clears = (a: Alarm): boolean => a.clearedAt === undefined && which(a);
-  if (!state.alarms.some(clears) && s.outSince === undefined && s.insideSince === undefined) {
+  const foodCounts = food && (s.foodLostSince !== undefined || s.foodBackSince !== undefined);
+  if (
+    !state.alarms.some(clears) &&
+    s.outSince === undefined &&
+    s.insideSince === undefined &&
+    !foodCounts
+  ) {
     return state;
   }
   return {
     alarms: state.alarms.map(a => (clears(a) ? { ...a, clearedAt: at } : a)),
-    stored: withStored({ ...s, outSince: undefined, insideSince: undefined }),
+    stored: withStored({
+      ...s,
+      outSince: undefined,
+      insideSince: undefined,
+      ...(food ? { foodLostSince: undefined, foodBackSince: undefined } : {}),
+    }),
   };
 }
 
@@ -222,7 +378,7 @@ export function clearAlarmsOnSmokerTargetChange(
 
 /** The state after the Cook stops at `at` (server clock): no Alarm of any kind is left open. */
 export function clearAlarmsOnStop(state: AlarmRuleState, at: string): AlarmRuleState {
-  return clearOpen(state, at, () => true);
+  return clearOpen(state, at, () => true, true);
 }
 
 /**
@@ -275,7 +431,7 @@ export function recordAlarmNotified(
 
 /** "Sunday brisket: Smoker out of Range at 300 °F (target 225 °F)", in the device's unit. */
 export function alarmText(input: {
-  readonly alarm: Alarm;
+  readonly alarm: Alarm & { readonly temperature: number };
   readonly cookName: string;
   readonly target: number;
   readonly unit: TemperatureUnit;
@@ -284,6 +440,22 @@ export function alarmText(input: {
   const reading = `${toDisplayUnit(input.alarm.temperature, input.unit)} ${symbol}`;
   const target = `${toDisplayUnit(input.target, input.unit)} ${symbol}`;
   return `${input.cookName}: Smoker out of Range at ${reading} (target ${target})`;
+}
+
+/**
+ * "Sunday cook: Food Probe Lost for Pork butt on Food Port 2", or without
+ * the Cut once it is gone from the Cook.
+ */
+export function foodProbeLostText(input: {
+  readonly alarm: Alarm;
+  readonly cookName: string;
+  readonly cuts: readonly Pick<Cut, 'id' | 'name'>[];
+}): string {
+  const port = `Food Port ${input.alarm.foodPort}`;
+  const cut = input.cuts.find(c => c.id === input.alarm.cutId);
+  return cut === undefined
+    ? `${input.cookName}: Food Probe Lost on ${port}`
+    : `${input.cookName}: Food Probe Lost for ${cut.name} on ${port}`;
 }
 
 /** The APNs payload of an Alarm's Notification. No token, no user id. */
