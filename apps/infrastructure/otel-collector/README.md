@@ -83,8 +83,10 @@ Provisioned by the `native-otlp` Terraform module
   routing is by URL path, **not** `x-ms-dcr-immutable-id` / `x-ms-stream-name`
   headers. The DCR is an **`azapi_resource`**
   (`Microsoft.Insights/dataCollectionRules@2024-03-11`) with
-  `references.applicationInsights` + a `directDataSources.otelTraces` data source
-  over the built-in `Microsoft-OTel-Traces-*` streams, enriched from the App
+  `references.applicationInsights` + an `otelTraces` data source, declared under
+  both `directDataSources` and `dataSources` as Microsoft's template does (Azure
+  rejects the reference as unused otherwise, #671), over the built-in
+  `Microsoft-OTel-Traces-*` streams, enriched from the App
   Insights reference into the workspace-based OpenTelemetry-schema tables
   (`OTelSpans` / `OTelTraces`) — native-OTLP ingestion lands there, **not** the
   classic `AppDependencies` / `AppTraces`. It targets the **same** Log Analytics
@@ -173,8 +175,8 @@ operational (and before MG-33 can close):
 1. **MG-24** — the Container Apps managed environment + storage association exist
    (`container_app_environment_id` / `otlp_collector_storage_name` populated).
 2. **MG-25** — native-OTLP preview acceptance in the target region; the DCR body
-   (`directDataSources.otelTraces` over the built-in `Microsoft-OTel-Traces-*`
-   streams) is confirmed against live ingestion.
+   (`otelTraces` under `directDataSources` and `dataSources`, over the built-in
+   `Microsoft-OTel-Traces-*` streams) is confirmed against live ingestion.
 3. **MG-34** — secure off-VNet edge ingress, the **live**
    Go-span-to-App-Insights proof (a real edge span appears queryable by
    `TraceId` in the OpenTelemetry-schema tables `OTelSpans`/`OTelTraces` —

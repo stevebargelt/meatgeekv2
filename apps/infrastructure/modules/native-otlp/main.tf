@@ -26,8 +26,8 @@ resource "azurerm_monitor_data_collection_endpoint" "otlp" {
 }
 
 # --- Data Collection Rule (DCR), native OTLP (azapi) -------------------------
-# directDataSources.otelTraces / otelLogs over the built-in Microsoft-OTel-*
-# streams is a body azurerm cannot express (api-version 2024-03-11, as
+# otelTraces / otelLogs over the built-in Microsoft-OTel-* streams, under both
+# directDataSources and dataSources (#671), is a body azurerm cannot express (api-version 2024-03-11, as
 # Microsoft's template). Metrics need an Azure Monitor workspace and come later
 # (#433 ticket 5c).
 locals {
@@ -57,6 +57,35 @@ resource "azapi_resource" "otlp_dcr" {
         ]
       }
 
+      # The Azure Monitor Agent sources, as in Microsoft's template. No agent is
+      # associated, so they collect nothing. With otelTraces/otelLogs under
+      # directDataSources alone, Azure rejected the rule with "Application
+      # Insights reference 'applicationInsightsResource' is not used" (#671).
+      # A rule whose reference only direct otelMetrics uses was accepted
+      # (modules/device-metrics). No doc states the validator's rule; this
+      # follows the template, which declares both.
+      dataSources = {
+        otelTraces = [
+          {
+            streams                        = local.otel_trace_streams
+            enrichWithResourceAttributes   = ["*"]
+            enrichWithReference            = "applicationInsightsResource"
+            replaceResourceIdWithReference = true
+            name                           = "otelTracesDataSource"
+          }
+        ]
+        otelLogs = [
+          {
+            streams                        = local.otel_log_streams
+            enrichWithResourceAttributes   = ["*"]
+            enrichWithReference            = "applicationInsightsResource"
+            replaceResourceIdWithReference = true
+            name                           = "otelLogsDataSource"
+          }
+        ]
+      }
+
+      # What the collectors and the API post to.
       directDataSources = {
         otelTraces = [
           {
