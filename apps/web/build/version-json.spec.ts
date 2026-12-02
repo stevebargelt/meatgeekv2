@@ -58,11 +58,28 @@ describe('buildSha', () => {
 });
 
 describe('vercel.json', () => {
+  const vercel = JSON.parse(readFileSync(resolve(__dirname, '../vercel.json'), 'utf8')) as {
+    installCommand?: string;
+    buildCommand?: string;
+    outputDirectory?: string;
+    ignoreCommand?: string;
+    headers?: { source: string; headers: { key: string; value: string }[] }[];
+  };
+
   it('serves version.json with Cache-Control: no-store', () => {
-    const vercel = JSON.parse(readFileSync(resolve(__dirname, '../../../vercel.json'), 'utf8')) as {
-      headers?: { source: string; headers: { key: string; value: string }[] }[];
-    };
     const rule = vercel.headers?.find(entry => entry.source === '/version.json');
     expect(rule?.headers).toContainEqual({ key: 'Cache-Control', value: 'no-store' });
+  });
+
+  // #568: the Vercel project's Root Directory is apps/web, so its commands run
+  // there; install and build still run at the repository root.
+  it('installs and builds at the repository root, from the apps/web Root Directory', () => {
+    expect(vercel.installCommand).toBe('cd ../.. && npm ci');
+    expect(vercel.buildCommand).toBe('cd ../.. && npx nx build web --skip-nx-cache');
+    expect(vercel.outputDirectory).toBe('../../dist/apps/web');
+  });
+
+  it('leaves skipping to Vercel: no ignoreCommand', () => {
+    expect(vercel.ignoreCommand).toBeUndefined();
   });
 });

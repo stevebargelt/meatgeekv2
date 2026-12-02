@@ -256,9 +256,63 @@ export function isAncestorCommit(ancestor: string, descendant: string, git: Git 
   );
 }
 
+/**
+ * What the web build reads, as Vercel decides it (#568): the project's Root
+ * Directory, apps/web, and every workspace package apps/web/package.json
+ * depends on. Vercel skips a commit that changes none of these, so production
+ * keeps serving the last commit that did. helpers.test.ts checks this list
+ * against apps/web/package.json.
+ */
+export const WEB_BUILD_PATHS = ['apps/web', 'libs/api-specs', 'libs/api-interfaces'] as const;
+
+/** Runs git with `args` in the current directory: its exit status and stdout. */
+export type GitOutput = (args: readonly string[]) => {
+  readonly status: number | null;
+  readonly stdout: string;
+};
+
+export const runGitOutput: GitOutput = args => {
+  const run = spawnSync('git', args, { encoding: 'utf8', timeout: 120_000 });
+  return { status: run.status, stdout: run.stdout ?? '' };
+};
+
+/**
+ * The newest commit at or before `sha` (`sha` itself, or one of its ancestors)
+ * that changes {@link WEB_BUILD_PATHS}: the commit Vercel last built for
+ * production once `sha` is on `main`. When git cannot answer (`sha` is not in
+ * this clone), fetches it from `origin` and asks once more. Needs full
+ * history, like {@link isAncestorCommit}.
+ */
+export function newestWebCommit(sha: string, git: GitOutput = runGitOutput): string {
+  if (!isCommitSha(sha)) throw new Error(`${sha} is not a full commit sha`);
+  const ask = () => git(['rev-list', '-1', sha, '--', ...WEB_BUILD_PATHS]);
+  let answer = ask();
+  if (answer.status !== 0) {
+    git(['fetch', '--quiet', '--no-tags', 'origin', sha]);
+    answer = ask();
+  }
+  if (answer.status !== 0) {
+    throw new Error(
+      `git could not list the commits before ${sha} (exit ${answer.status ?? 'killed'}), ` +
+        'even after fetching it from origin'
+    );
+  }
+  const web = answer.stdout.trim().toLowerCase();
+  if (!isCommitSha(web)) {
+    throw new Error(`no commit at or before ${sha} changes ${WEB_BUILD_PATHS.join(', ')}`);
+  }
+  return web;
+}
+
 export interface WaitForBuildOptions {
   readonly versionUrl: string;
   readonly expectedSha: string;
+  /**
+   * The newest commit at or before the given one that changes the web build
+   * ({@link newestWebCommit}). Production only deploys those, so the wait is
+   * for this commit, not the expected one.
+   */
+  readonly webCommitAtOrBefore: (sha: string) => string;
   /** The body of version.json; throw when it could not be read. */
   readonly fetchVersion: () => Promise<string>;
   readonly isAncestor: (ancestor: string, descendant: string) => boolean;
@@ -270,28 +324,40 @@ export interface WaitForBuildOptions {
 
 export interface BuildWait {
   readonly servedSha: string;
+  /** The commit waited for: the newest web commit at or before the expected one. */
+  readonly webSha: string;
   readonly how: 'exact' | 'descendant';
   readonly waitedMs: number;
 }
 
 /**
  * Poll version.json every 15 s, for at most 15 min, until production serves
- * the expected commit or a descendant of it. On timeout the error names both
- * shas and why the last look did not count.
+ * the newest commit at or before the expected one that changes the web build,
+ * or a descendant of it. A commit that changes nothing web is never deployed
+ * (#568), so it passes once production serves the web commit before it. On
+ * timeout the error names the shas and why the last look did not count.
  */
 export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildWait> {
   const { intervalMs = 15_000, timeoutMs = 15 * 60_000 } = options;
   const started = options.now();
+  const webSha = options.webCommitAtOrBefore(options.expectedSha).toLowerCase();
+  const target =
+    webSha === options.expectedSha.toLowerCase()
+      ? options.expectedSha
+      : `${webSha} (the newest commit at or before ${options.expectedSha} that changes the web build)`;
   let served: string | undefined;
   let reason = 'not read yet';
   for (;;) {
     try {
       served = parseVersionJson(await options.fetchVersion());
-      const verdict = checkDeployedSha(served, options.expectedSha, (a, d) =>
-        options.isAncestor(a, d)
-      );
+      const verdict = checkDeployedSha(served, webSha, (a, d) => options.isAncestor(a, d));
       if (verdict.ready) {
-        return { servedSha: served as string, how: verdict.how, waitedMs: options.now() - started };
+        return {
+          servedSha: served as string,
+          webSha,
+          how: verdict.how,
+          waitedMs: options.now() - started,
+        };
       }
       reason = verdict.reason;
     } catch (error) {
@@ -300,7 +366,7 @@ export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildW
     const waited = options.now() - started;
     if (waited + intervalMs > timeoutMs) {
       throw new Error(
-        `Production did not serve ${options.expectedSha} or a commit after it within ` +
+        `Production did not serve ${target} or a commit after it within ` +
           `${Math.round(timeoutMs / 60_000)} min: ${options.versionUrl} last reported ` +
           `${served ?? 'no sha'} (${reason})`
       );

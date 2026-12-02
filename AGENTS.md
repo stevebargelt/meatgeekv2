@@ -166,7 +166,11 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
    the live browser proof against it.
 5. `app-deploy-prod.yml`, after green CI: deploys the API to prod only when the repository variable
    `PROD_DEPLOY_ENABLED` is `true`. It is not set, so the job skips.
-6. Vercel, outside GitHub Actions, builds `apps/web` from `vercel.json` for <https://meatgeekv2-web.vercel.app>.
+6. Vercel, outside GitHub Actions, builds `apps/web` from `apps/web/vercel.json` for <https://meatgeekv2-web.vercel.app>,
+   but only when the commit changes `apps/web` or a workspace package in `apps/web/package.json`'s `dependencies`
+   (`libs/api-specs`, `libs/api-interfaces`); it skips the rest. Vercel project settings: Root Directory `apps/web`,
+   "Include files outside the root directory" on, "Skip deployments when there are no changes to the root directory
+   or its dependencies" on. See [CI/CD](docs/development/ci-cd.md#prod).
 
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
 test target, the stub UI tests included. Nothing waits on it.

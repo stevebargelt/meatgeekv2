@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import {
@@ -24,8 +26,11 @@ import {
   redact,
   simDeviceEnv,
   totpCode,
+  newestWebCommit,
   waitForBuild,
+  WEB_BUILD_PATHS,
   type Git,
+  type GitOutput,
   type SimDeviceCredential,
 } from './helpers';
 import { readClaimCode, startSimDevice } from './simdevice';
@@ -33,6 +38,8 @@ import { readClaimCode, startSimDevice } from './simdevice';
 const EXPECTED = '1111111111111111111111111111111111111111';
 const NEWER = '2222222222222222222222222222222222222222';
 const UNRELATED = '3333333333333333333333333333333333333333';
+/** An earlier commit than EXPECTED that changed the web build. */
+const OLDER_WEB = '4444444444444444444444444444444444444444';
 
 /** RFC 6238 appendix B: the SHA-1 seed is the ASCII "12345678901234567890". */
 const RFC6238_SECRET = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
@@ -516,6 +523,99 @@ describe('isAncestorCommit', () => {
   });
 });
 
+describe('WEB_BUILD_PATHS', () => {
+  it('is apps/web and the directory of every workspace package apps/web/package.json depends on', () => {
+    // Vercel skips a commit that changes neither the Root Directory nor one of
+    // its workspace dependencies; the proof must look at the same paths.
+    const root = resolve(__dirname, '../../..');
+    const read = (path: string) =>
+      JSON.parse(readFileSync(resolve(root, path), 'utf8')) as {
+        name?: string;
+        dependencies?: Record<string, string>;
+      };
+    const workspaceDirs = new Map<string, string>();
+    for (const parent of ['apps', 'libs']) {
+      for (const dir of readdirSync(resolve(root, parent))) {
+        const manifest = `${parent}/${dir}/package.json`;
+        if (existsSync(resolve(root, manifest))) {
+          const name = read(manifest).name as string;
+          expect(workspaceDirs.has(name)).toBe(false);
+          workspaceDirs.set(name, `${parent}/${dir}`);
+        }
+      }
+    }
+    const internal = Object.keys(read('apps/web/package.json').dependencies ?? {})
+      .filter(name => workspaceDirs.has(name))
+      .map(name => workspaceDirs.get(name) as string);
+    expect(internal).toEqual(expect.arrayContaining(['libs/api-specs', 'libs/api-interfaces']));
+    expect([...WEB_BUILD_PATHS].sort()).toEqual(['apps/web', ...internal].sort());
+  });
+});
+
+describe('newestWebCommit', () => {
+  const fakeGit = (answers: { status: number | null; stdout: string }[]) => {
+    const calls: string[][] = [];
+    const git: GitOutput = args => {
+      calls.push([...args]);
+      return args[0] === 'fetch' ? { status: 0, stdout: '' } : (answers.shift() as never);
+    };
+    return { git, calls };
+  };
+  const revList = (sha: string) => ['rev-list', '-1', sha, '--', ...WEB_BUILD_PATHS];
+
+  it('asks git for the newest commit at or before the sha that touches the web build', () => {
+    const { git, calls } = fakeGit([{ status: 0, stdout: `${OLDER_WEB}\n` }]);
+    expect(newestWebCommit(EXPECTED, git)).toBe(OLDER_WEB);
+    expect(calls).toEqual([revList(EXPECTED)]);
+  });
+
+  it('fetches the commit when this clone does not have it, then asks again', () => {
+    const { git, calls } = fakeGit([
+      { status: 128, stdout: '' },
+      { status: 0, stdout: `${EXPECTED}\n` },
+    ]);
+    expect(newestWebCommit(EXPECTED, git)).toBe(EXPECTED);
+    expect(calls).toEqual([
+      revList(EXPECTED),
+      ['fetch', '--quiet', '--no-tags', 'origin', EXPECTED],
+      revList(EXPECTED),
+    ]);
+  });
+
+  it('throws when git still cannot answer, or finds no web commit', () => {
+    const failing = fakeGit([
+      { status: 128, stdout: '' },
+      { status: 128, stdout: '' },
+    ]);
+    expect(() => newestWebCommit(EXPECTED, failing.git)).toThrow(
+      `git could not list the commits before ${EXPECTED} (exit 128), even after fetching it from origin`
+    );
+    const none = fakeGit([{ status: 0, stdout: '' }]);
+    expect(() => newestWebCommit(EXPECTED, none.git)).toThrow(
+      `no commit at or before ${EXPECTED} changes ${WEB_BUILD_PATHS.join(', ')}`
+    );
+  });
+
+  it('refuses anything but a full sha', () => {
+    const { git, calls } = fakeGit([]);
+    expect(() => newestWebCommit('--all', git)).toThrow('is not a full commit sha');
+    expect(calls).toEqual([]);
+  });
+
+  it('answers for this repository: a commit at or before HEAD', () => {
+    const { spawnSync } =
+      jest.requireActual<typeof import('node:child_process')>('node:child_process');
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    if (!/^[0-9a-f]{40}$/.test(head)) return;
+    const git: GitOutput = args => {
+      const run = spawnSync('git', args, { encoding: 'utf8' });
+      return { status: run.status, stdout: run.stdout };
+    };
+    const web = newestWebCommit(head, git);
+    expect(spawnSync('git', ['merge-base', '--is-ancestor', web, head]).status).toBe(0);
+  });
+});
+
 describe('waitForBuild', () => {
   function clock() {
     let t = 0;
@@ -531,11 +631,12 @@ describe('waitForBuild', () => {
     const result = await waitForBuild({
       versionUrl: 'https://web/version.json',
       expectedSha: EXPECTED,
+      webCommitAtOrBefore: sha => sha,
       fetchVersion: async () => JSON.stringify({ sha: EXPECTED }),
       isAncestor: () => false,
       ...clock(),
     });
-    expect(result).toEqual({ servedSha: EXPECTED, how: 'exact', waitedMs: 0 });
+    expect(result).toEqual({ servedSha: EXPECTED, webSha: EXPECTED, how: 'exact', waitedMs: 0 });
   });
 
   it('polls every 15 s until a descendant is served, through read failures', async () => {
@@ -549,11 +650,63 @@ describe('waitForBuild', () => {
     const result = await waitForBuild({
       versionUrl: 'https://web/version.json',
       expectedSha: EXPECTED,
+      webCommitAtOrBefore: sha => sha,
       fetchVersion: async () => (bodies.shift() as () => string)(),
       isAncestor: (a, d) => a === EXPECTED && d === NEWER,
       ...clock(),
     });
-    expect(result).toEqual({ servedSha: NEWER, how: 'descendant', waitedMs: 30_000 });
+    expect(result).toEqual({
+      servedSha: NEWER,
+      webSha: EXPECTED,
+      how: 'descendant',
+      waitedMs: 30_000,
+    });
+  });
+
+  it('waits for the expected commit itself when it changed the web build', async () => {
+    const webCommitAtOrBefore = jest.fn((sha: string) => sha);
+    const bodies = [JSON.stringify({ sha: OLDER_WEB }), JSON.stringify({ sha: EXPECTED })];
+    const result = await waitForBuild({
+      versionUrl: 'https://web/version.json',
+      expectedSha: EXPECTED,
+      webCommitAtOrBefore,
+      fetchVersion: async () => bodies.shift() as string,
+      isAncestor: () => false,
+      ...clock(),
+    });
+    expect(webCommitAtOrBefore).toHaveBeenCalledWith(EXPECTED);
+    expect(result).toEqual({ servedSha: EXPECTED, webSha: EXPECTED, how: 'exact', waitedMs: 15_000 });
+  });
+
+  it('passes a commit that changes nothing web once production serves the web commit before it', async () => {
+    // Vercel skips EXPECTED (it changes neither apps/web nor a package the web
+    // reads), so production keeps serving OLDER_WEB, the newest web commit.
+    const result = await waitForBuild({
+      versionUrl: 'https://web/version.json',
+      expectedSha: EXPECTED,
+      webCommitAtOrBefore: () => OLDER_WEB,
+      fetchVersion: async () => JSON.stringify({ sha: OLDER_WEB }),
+      isAncestor: () => false,
+      ...clock(),
+    });
+    expect(result).toEqual({ servedSha: OLDER_WEB, webSha: OLDER_WEB, how: 'exact', waitedMs: 0 });
+  });
+
+  it('still waits when production serves a web commit older than the one before the expected', async () => {
+    const fetchVersion = jest.fn(async () => JSON.stringify({ sha: UNRELATED }));
+    await expect(
+      waitForBuild({
+        versionUrl: 'https://web/version.json',
+        expectedSha: EXPECTED,
+        webCommitAtOrBefore: () => OLDER_WEB,
+        fetchVersion,
+        isAncestor: () => false,
+        ...clock(),
+      })
+    ).rejects.toThrow(
+      `Production did not serve ${OLDER_WEB} (the newest commit at or before ${EXPECTED} ` +
+        'that changes the web build) or a commit after it within 15 min'
+    );
   });
 
   it('gives up after 15 min, naming both shas', async () => {
@@ -562,6 +715,7 @@ describe('waitForBuild', () => {
       waitForBuild({
         versionUrl: 'https://web/version.json',
         expectedSha: EXPECTED,
+        webCommitAtOrBefore: sha => sha,
         fetchVersion,
         isAncestor: () => false,
         ...clock(),

@@ -7,6 +7,7 @@ import {
   LAST_HEARD_SKEW_MS,
   LAST_HEARD_TEXT,
   lastHeardAgeMs,
+  newestWebCommit,
   readLiveEnv,
   waitForBuild,
   type LiveEnv,
@@ -137,6 +138,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       const waited = await waitForBuild({
         versionUrl,
         expectedSha: env.expectedSha,
+        // #568: Vercel deploys only commits that change the web build.
+        webCommitAtOrBefore: sha => newestWebCommit(sha),
         fetchVersion: async () => {
           const response = await fetch(versionUrl, { cache: 'no-store' });
           if (!response.ok) throw new Error(`GET ${versionUrl} answered ${response.status}`);
@@ -146,9 +149,15 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
         now: () => Date.now(),
       });
+      if (waited.webSha !== env.expectedSha) {
+        log(
+          `${env.expectedSha} changes nothing the web build reads, so Vercel skips it; ` +
+            `the newest web commit at or before it is ${waited.webSha}`
+        );
+      }
       log(
         `Production serves ${waited.servedSha}` +
-          (waited.how === 'exact' ? '' : `, which contains ${env.expectedSha}`)
+          (waited.how === 'exact' ? '' : `, which contains ${waited.webSha}`)
       );
       log(`METRIC web-deploy-wait-s ${Math.round(waited.waitedMs / 1000)}`);
 

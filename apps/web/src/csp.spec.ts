@@ -3,11 +3,11 @@ import { resolve } from 'node:path';
 import { SILENT_REDIRECT_PATH } from './auth/token';
 
 /**
- * The Content-Security-Policy Vercel sends (repo-root vercel.json) must let
+ * The Content-Security-Policy Vercel sends (apps/web/vercel.json) must let
  * the app reach the API named in public/config.json. If either file changes
  * alone, this fails before the deployed app silently loses the API.
  */
-const vercel = JSON.parse(readFileSync(resolve(__dirname, '../../../vercel.json'), 'utf8')) as {
+const vercel = JSON.parse(readFileSync(resolve(__dirname, '../vercel.json'), 'utf8')) as {
   headers?: { source: string; headers: { key: string; value: string }[] }[];
 };
 const config = JSON.parse(readFileSync(resolve(__dirname, '../public/config.json'), 'utf8')) as {

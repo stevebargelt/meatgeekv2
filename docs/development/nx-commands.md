@@ -267,14 +267,15 @@ nx deploy api --functionApp=$(terraform output -raw function_app_name)
 ```
 
 > **The web frontend deploys through Vercel, not through Nx or a workflow.**
-> Vercel's Git integration builds every push to `main` with the settings in the
-> repo-root `vercel.json` (`npm ci`, then `npx nx build web --skip-nx-cache`,
-> serving `dist/apps/web`) and publishes it to
+> Vercel's Git integration builds each push to `main` that changes the web or
+> a workspace package it depends on, with the settings in `apps/web/vercel.json`
+> (`npm ci`, then `npx nx build web --skip-nx-cache`, both at the repository
+> root, serving `dist/apps/web`) and publishes it to
 > `https://meatgeekv2-web.vercel.app`. The `web` project has no
 > `deploy` target; HAR-76 removed the old `az staticwebapp deploy` one, because
 > there is no Static Web App. See [Web app](../applications/web-app.md).
 
-> **Prod is API-only, and prod app deploys are CI-gated — not run by hand.** The `app-deploy-prod.yml` workflow runs `nx deploy api --functionApp=<prod Function App name>` for you; in normal operation you don't invoke it yourself. That workflow is triggered by `workflow_run` **after the CI/CD Pipeline completes green on a push to `main`**, and only when the repository variable `PROD_DEPLOY_ENABLED == 'true'`. It has **no `workflow_dispatch`** — retry a failed deploy via GitHub's **re-run**, not a manual command. Prod **infra** deploy (`infra-deploy-prod.yml`) is `workflow_dispatch`-only and **plan-only** (no `terraform apply`) pending **MG-25**, which activates CI-run prod reconciliation. **Dev infra is different**: it reconciles automatically through CI under MG-23 — `ci.yml`'s `validate-infrastructure` job validates every infrastructure change **credentiallessly** (no Azure identity, no environment, no remote state — there is no PR-time plan) and `infra-apply-dev.yml` applies on merge to `main`, so `nx apply infrastructure` is for bootstrap and recovery, not for steady-state changes. No GitHub workflow deploys the web frontend: Vercel's Git integration builds `main` from `vercel.json` (see above). See [CI/CD Pipeline → Prod](ci-cd.md#prod) for the full gating model.
+> **Prod is API-only, and prod app deploys are CI-gated — not run by hand.** The `app-deploy-prod.yml` workflow runs `nx deploy api --functionApp=<prod Function App name>` for you; in normal operation you don't invoke it yourself. That workflow is triggered by `workflow_run` **after the CI/CD Pipeline completes green on a push to `main`**, and only when the repository variable `PROD_DEPLOY_ENABLED == 'true'`. It has **no `workflow_dispatch`** — retry a failed deploy via GitHub's **re-run**, not a manual command. Prod **infra** deploy (`infra-deploy-prod.yml`) is `workflow_dispatch`-only and **plan-only** (no `terraform apply`) pending **MG-25**, which activates CI-run prod reconciliation. **Dev infra is different**: it reconciles automatically through CI under MG-23 — `ci.yml`'s `validate-infrastructure` job validates every infrastructure change **credentiallessly** (no Azure identity, no environment, no remote state — there is no PR-time plan) and `infra-apply-dev.yml` applies on merge to `main`, so `nx apply infrastructure` is for bootstrap and recovery, not for steady-state changes. No GitHub workflow deploys the web frontend: Vercel's Git integration builds `main` from `apps/web/vercel.json` (see above). See [CI/CD Pipeline → Prod](ci-cd.md#prod) for the full gating model.
 
 ## Library Development
 

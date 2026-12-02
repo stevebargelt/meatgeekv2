@@ -372,9 +372,11 @@ differ: change them together.
 
 ## Deploy
 
-Vercel's Git integration builds every push to `main` with the repo-root
-`vercel.json`: `npm ci`, `npx nx build web --skip-nx-cache`, output
-`dist/apps/web`, a rewrite of every path to `/index.html` for client-side
+Vercel's Git integration builds each push that changes `apps/web` or a
+workspace package it depends on (production from `main`, previews from other
+branches; [CI/CD](../development/ci-cd.md#prod) has the project settings) with
+`apps/web/vercel.json`: `npm ci`, `npx nx build web --skip-nx-cache`, both run
+at the repository root, output `dist/apps/web`, a rewrite of every path to `/index.html` for client-side
 routing, and the Content-Security-Policy header above. Vercel serves real files before applying rewrites, so `/config.json`
 and `/assets/*` still resolve. No GitHub workflow deploys the web app, and
 there is no `nx deploy web` target.
