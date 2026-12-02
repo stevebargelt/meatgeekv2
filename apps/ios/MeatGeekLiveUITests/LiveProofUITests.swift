@@ -549,8 +549,9 @@ final class Proof {
             ("Start cook", { start.exists }),
             ("Open cook", { open.exists }),
         ])
-        // #634: since the Configuration section (#552), Release sits below
-        // the fold, and the List builds no row before it scrolls into view.
+        // #634: since #552 shows the Configuration section always (before,
+        // only for a device with a configuration), Release sits below the
+        // fold, and the List builds no row before it scrolls into view.
         let release = app.buttons[ID.detailRelease]
         let swipes = LiveScroll.reveal(limit: 3, shows: { release.exists }, swipe: { app.swipeUp() })
         if swipes > 0 { log("Swiped up \(swipes) time(s) to Release on the device screen") }
