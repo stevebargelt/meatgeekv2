@@ -159,7 +159,7 @@ class Counter {
 
   keep(attributes: KeyValue[] | null | undefined): KeyValue[] {
     const list = attributes ?? [];
-    const kept = list.filter(kv => typeof kv?.key === 'string' && isAllowedAttributeKey(kv.key));
+    const kept = list.filter(kv => typeof kv.key === 'string' && isAllowedAttributeKey(kv.key));
     this.removed += list.length - kept.length;
     return kept;
   }
@@ -167,10 +167,8 @@ class Counter {
   scrub(holder: Attributed): void {
     const before = this.removed;
     holder.attributes = this.keep(holder.attributes);
-    const removedHere = this.removed - before;
-    if (removedHere > 0) {
-      holder.droppedAttributesCount = (holder.droppedAttributesCount ?? 0) + removedHere;
-    }
+    // Adding 0 leaves the wire bytes as they were: 0 is the field's default.
+    holder.droppedAttributesCount = (holder.droppedAttributesCount ?? 0) + (this.removed - before);
   }
 
   /** The resource with only allowed keys, labelled as the client service. */

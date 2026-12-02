@@ -46,4 +46,12 @@ describe('FixedWindowRateLimiter (#595)', () => {
     rate.take('b');
     expect(rate.take('a')).toEqual({ allowed: false, retryAfterSeconds: 5 });
   });
+
+  it('keeps ended windows while it tracks no more Users than its bound', () => {
+    const { clock, rate } = limiter(2);
+    rate.take('a');
+    clock.now = 10_000;
+    rate.take('b');
+    expect(rate.trackedUsers).toBe(2);
+  });
 });

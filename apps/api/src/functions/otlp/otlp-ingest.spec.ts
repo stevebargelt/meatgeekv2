@@ -9,6 +9,7 @@ import {
   OTLP_MAX_BODY_BYTES,
   OTLP_RATE_LIMIT,
   OTLP_RATE_WINDOW_MS,
+  defaultOtlpIngestDeps,
   otlpIngestHandler,
   type OtlpIngestDeps,
   type OtlpSignal,
@@ -342,6 +343,116 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
       expect(response.status).toBe(400);
       expect(response.jsonBody).toMatchObject({ error: 'VALIDATION_ERROR' });
       expect(h.forwarded).toEqual([]);
+    });
+  });
+
+  describe('what a refusal says', () => {
+    it('429 names the code and message, and logs the refusal without the User', async () => {
+      const h = new Harness();
+      for (let i = 0; i < OTLP_RATE_LIMIT; i += 1) await h.post('traces', traceBatch());
+      const refused = await h.post('traces', traceBatch());
+      expect(refused.jsonBody).toEqual({
+        error: 'RATE_LIMITED',
+        message: 'Too many telemetry exports; retry after the Retry-After seconds.',
+        requestId: 'inv-1',
+      });
+      expect(h.logs).toContain('otlp traces refused: rate_limited');
+      expect(h.logs.join('\n')).not.toContain(OID);
+    });
+
+    it('a body refusal logs its code', async () => {
+      const h = new Harness();
+      await h.post('metrics', Buffer.from('{}'), { contentType: 'application/json' });
+      expect(h.logs).toContain('otlp metrics refused: UNSUPPORTED_MEDIA_TYPE');
+    });
+
+    it('503s say whether ingestion is missing or did not take the batch', async () => {
+      const h = new Harness();
+      h.endpoints = {};
+      expect((await h.post('traces', traceBatch())).jsonBody).toEqual({
+        error: 'TELEMETRY_UNAVAILABLE',
+        message: 'Telemetry ingestion is not configured here.',
+        requestId: 'inv-1',
+      });
+      h.endpoints = { traces: TRACES_URL };
+      h.forwardResult = { ok: false, kind: 'unavailable', reason: 'token_failed' };
+      expect((await h.post('traces', traceBatch())).jsonBody).toEqual({
+        error: 'TELEMETRY_UNAVAILABLE',
+        message: 'Telemetry ingestion did not take the batch; retry later.',
+        requestId: 'inv-1',
+      });
+    });
+
+    it('a batch Azure Monitor refuses is logged with its status', async () => {
+      const h = new Harness();
+      h.forwardResult = { ok: false, kind: 'rejected', status: 413 };
+      const response = await h.post('traces', traceBatch());
+      expect(response.jsonBody).toEqual({
+        error: 'VALIDATION_ERROR',
+        message: 'Azure Monitor refused this batch.',
+        requestId: 'inv-1',
+      });
+      expect(h.logs).toContain('otlp traces refused by Azure Monitor: status 413');
+    });
+  });
+
+  describe('headers, read leniently', () => {
+    it('accepts a content type and encoding in any case and with spaces', async () => {
+      const h = new Harness();
+      const response = await h.post('traces', gzipSync(traceBatch()), {
+        contentType: 'Application/X-Protobuf ; charset=binary',
+        encoding: ' GZIP ',
+      });
+      expect(response.status).toBe(200);
+    });
+
+    it('answers 415 when there is no content type', async () => {
+      const h = new Harness();
+      const request = new HttpRequest({
+        method: 'POST',
+        url: 'http://localhost:7071/api/otlp/v1/traces',
+        headers: { 'x-ms-client-principal': principalHeader(OID) },
+      });
+      const response = await otlpIngestHandler('traces', request, h.context(), h.deps);
+      expect(response.status).toBe(415);
+    });
+
+    it('forwards, rather than crashes on, a protobuf request with no body', async () => {
+      const h = new Harness();
+      const request = new HttpRequest({
+        method: 'POST',
+        url: 'http://localhost:7071/api/otlp/v1/traces',
+        headers: { 'x-ms-client-principal': principalHeader(OID), 'content-type': 'application/x-protobuf' },
+      });
+      const response = await otlpIngestHandler('traces', request, h.context(), h.deps);
+      // An empty body decodes as an empty export request, which is forwarded.
+      expect(response.status).toBe(200);
+    });
+
+    it('lets a Content-Length of exactly the cap through to be judged', async () => {
+      const h = new Harness();
+      const response = await h.post('traces', traceBatch(), {
+        headers: { 'content-length': String(OTLP_MAX_BODY_BYTES) },
+      });
+      expect(response.status).not.toBe(413);
+    });
+  });
+
+  describe('the default dependencies', () => {
+    const saved = { ...process.env };
+    afterEach(() => {
+      process.env = { ...saved };
+    });
+
+    it('are built once per instance', () => {
+      expect(defaultOtlpIngestDeps()).toBe(defaultOtlpIngestDeps());
+    });
+
+    it('read each signal\'s ingestion URL from its app setting; empty is none', () => {
+      process.env['MEATGEEK_OTLP_TRACES_ENDPOINT'] = TRACES_URL;
+      process.env['MEATGEEK_OTLP_METRICS_ENDPOINT'] = '';
+      expect(defaultOtlpIngestDeps().endpointFor('traces')).toBe(TRACES_URL);
+      expect(defaultOtlpIngestDeps().endpointFor('metrics')).toBeUndefined();
     });
   });
 

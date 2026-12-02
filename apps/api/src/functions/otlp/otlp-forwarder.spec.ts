@@ -36,7 +36,26 @@ describe('forwardOtlp (#595)', () => {
         },
       ],
     ]);
-    expect(MONITOR_INGESTION_SCOPE).toBe('https://monitor.azure.com/.default');
+  });
+
+  it('asks for a token for https://monitor.azure.com/.default', async () => {
+    const scopes: unknown[] = [];
+    await forwardOtlp(URL, BODY, {
+      credential: credential(scope => {
+        scopes.push(scope);
+        return tokenFor(scope);
+      }),
+      fetch: async () => ({ status: 200 }),
+    });
+    expect(scopes).toEqual(['https://monitor.azure.com/.default']);
+  });
+
+  it.each([200, 299])('reports %i as forwarded', async status => {
+    const result = await forwardOtlp(URL, BODY, {
+      credential: credential(tokenFor),
+      fetch: async () => ({ status }),
+    });
+    expect(result).toEqual({ ok: true });
   });
 
   it.each([400, 413])('reports %i as rejected: the batch itself is refused', async status => {
@@ -47,7 +66,7 @@ describe('forwardOtlp (#595)', () => {
     expect(result).toEqual({ ok: false, kind: 'rejected', status });
   });
 
-  it.each([401, 403, 429, 500, 503])('reports %i as unavailable, worth a retry', async status => {
+  it.each([199, 300, 401, 403, 429, 500, 503])('reports %i as unavailable, worth a retry', async status => {
     const result = await forwardOtlp(URL, BODY, {
       credential: credential(tokenFor),
       fetch: async () => ({ status }),
