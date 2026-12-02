@@ -1,8 +1,11 @@
 package iothub
 
 import (
+	"errors"
 	"slices"
 	"testing"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
@@ -74,6 +77,47 @@ func TestConnected_FollowsTheConnection(t *testing.T) {
 	}
 	if c.Connected() {
 		t.Error("Connected = true after Close")
+	}
+}
+
+// lostOnConnect is a paho client whose connection is lost after CONNECT
+// succeeds but before Connect returns to the AzureClient: paho calls the
+// lost handler first.
+type lostOnConnect struct {
+	mqtt.Client
+	opts *mqtt.ClientOptions
+}
+
+func (c lostOnConnect) Connect() mqtt.Token {
+	tok := c.Client.Connect()
+	tok.Wait()
+	if tok.Error() == nil {
+		c.opts.OnConnectionLost(c.Client, errors.New("lost during connect"))
+	}
+	return tok
+}
+
+// A connection lost before Connect returned is not up: Connected stays false.
+func TestConnected_FalseWhenLostWhileConnecting(t *testing.T) {
+	b := iothubtest.NewBroker(t)
+	c, err := NewX509Client(testHub, testDeviceID, deviceCert(t, testDeviceID),
+		WithBrokerURL(b.URL()), WithClock(clocktest.New(testClockStart)),
+		withMQTTClient(func(o *mqtt.ClientOptions) mqtt.Client {
+			return lostOnConnect{Client: mqtt.NewClient(o), opts: o}
+		}))
+	if err != nil {
+		t.Fatalf("NewX509Client: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	c.mu.Lock()
+	err = c.ensureConnectedLocked()
+	c.mu.Unlock()
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if c.Connected() {
+		t.Error("Connected = true for a connection lost while it connected")
 	}
 }
 

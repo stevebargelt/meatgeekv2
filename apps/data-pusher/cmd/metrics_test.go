@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -28,26 +27,25 @@ func testMetrics(t *testing.T) *telemetry.Metrics {
 	return telemetrytest.New(t).Metrics("test-device", clocktest.New(time.Unix(0, 0)))
 }
 
-// failingClient fails every publish with err while err is set.
+// failingClient stands in for iothub.AzureClient while IoT Hub refuses
+// publishes: PublishTelemetry fails with err, and Connected is false as the
+// real client's is when it cannot publish.
 type failingClient struct {
 	*iothub.MockClient
-	mu  sync.Mutex
 	err error
 }
 
-func (c *failingClient) PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error {
-	c.mu.Lock()
-	err := c.err
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	return c.MockClient.PublishTelemetry(ctx, payload, properties)
+func (c *failingClient) PublishTelemetry(context.Context, []byte, map[string]string) error {
+	return c.err
 }
 
-// Each publish attempt is one publish operation: a refused publish counts as
-// an error and its retry, once IoT Hub takes it, as a success.
-func TestRunPublisher_RecordsREDMetrics(t *testing.T) {
+func (c *failingClient) Connected() bool { return false }
+
+// publishOnce runs runPublisher over a queue holding one reading until it has
+// recorded one publish with outcome, then stops it. It never waits out
+// publishRetryDelay, which is real time.
+func publishOnce(t *testing.T, client publishClient, outcome string) *telemetrytest.Reader {
+	t.Helper()
 	q, err := queue.Open(t.TempDir(), queue.Options{})
 	if err != nil {
 		t.Fatalf("queue.Open: %v", err)
@@ -59,7 +57,6 @@ func TestRunPublisher_RecordsREDMetrics(t *testing.T) {
 	}
 
 	r := telemetrytest.New(t)
-	client := &failingClient{MockClient: iothub.NewMockClient(), err: errors.New("iothub: not connected")}
 	ctx, cancel := context.WithCancel(await.Context(t))
 	done := make(chan struct{})
 	go func() {
@@ -68,18 +65,31 @@ func TestRunPublisher_RecordsREDMetrics(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 
-	await.Until(t, "a failed publish", func() bool { return r.Count(telemetry.OpPublish, telemetry.OutcomeError) >= 1 },
-		func() any { return r.Operations() }, r)
-	client.mu.Lock()
-	client.err = nil
-	client.mu.Unlock()
-	await.Until(t, "the retried publish", func() bool { return r.Count(telemetry.OpPublish, telemetry.OutcomeSuccess) == 1 },
+	await.Until(t, "a publish with outcome "+outcome, func() bool { return r.Count(telemetry.OpPublish, outcome) >= 1 },
 		func() any { return r.Operations() }, r)
 	for _, p := range r.Operations() {
 		if p.DeviceID != "meatgeek3" {
 			t.Errorf("data point %+v not tagged with the Device id", p)
 		}
 	}
+	return r
+}
+
+// Each publish attempt is one publish operation: one IoT Hub refuses counts
+// as an error, one it takes as a success.
+func TestRunPublisher_RecordsREDMetrics(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		r := publishOnce(t, &failingClient{MockClient: iothub.NewMockClient(), err: errors.New("iothub: not connected")}, telemetry.OutcomeError)
+		if n := r.Count(telemetry.OpPublish, telemetry.OutcomeSuccess); n != 0 {
+			t.Errorf("successes = %d, want 0", n)
+		}
+	})
+	t.Run("taken", func(t *testing.T) {
+		r := publishOnce(t, iothub.NewMockClient(), telemetry.OutcomeSuccess)
+		if n := r.Count(telemetry.OpPublish, telemetry.OutcomeError); n != 0 {
+			t.Errorf("errors = %d, want 0", n)
+		}
+	})
 }
 
 func TestQueueState_DepthAndTheOldestReadingsTime(t *testing.T) {

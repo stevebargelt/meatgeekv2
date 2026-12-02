@@ -1,8 +1,10 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -215,8 +217,9 @@ func TestMetrics_ObserveGaugesRefusesAMissingSource(t *testing.T) {
 
 // stubMetricExporter stands in for the collector's OTLP receiver.
 type stubMetricExporter struct {
-	mu       sync.Mutex
-	exported []metricdata.ResourceMetrics
+	mu          sync.Mutex
+	exported    []metricdata.ResourceMetrics
+	shutdownErr error // what Shutdown returns
 }
 
 func (s *stubMetricExporter) Temporality(k sdkmetric.InstrumentKind) metricdata.Temporality {
@@ -235,7 +238,7 @@ func (s *stubMetricExporter) Export(_ context.Context, rm *metricdata.ResourceMe
 }
 
 func (s *stubMetricExporter) ForceFlush(context.Context) error { return nil }
-func (s *stubMetricExporter) Shutdown(context.Context) error   { return nil }
+func (s *stubMetricExporter) Shutdown(context.Context) error   { return s.shutdownErr }
 
 func withStubMetricExporter(t *testing.T) *stubMetricExporter {
 	t.Helper()
@@ -298,6 +301,35 @@ func TestSetupMetrics_OTLPEndpointSet_ExportsWithTheResource(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("export has no %s", MetricOperations)
+	}
+}
+
+// A shutdown that fails says so on stderr; one that succeeds says nothing.
+func TestSetupMetrics_ShutdownReportsAFailedShutdown(t *testing.T) {
+	stub := withStubMetricExporter(t)
+	t.Setenv(EnvOTLPEndpoint, "http://127.0.0.1:4318")
+	var out bytes.Buffer
+	orig := shutdownErrors
+	shutdownErrors = &out
+	t.Cleanup(func() { shutdownErrors = orig })
+
+	_, shutdown, err := SetupMetrics(context.Background())
+	if err != nil {
+		t.Fatalf("SetupMetrics: %v", err)
+	}
+	shutdown()
+	if out.Len() != 0 {
+		t.Errorf("a clean shutdown wrote %q", out.String())
+	}
+
+	stub.shutdownErr = errors.New("collector gone")
+	_, shutdown, err = SetupMetrics(context.Background())
+	if err != nil {
+		t.Fatalf("SetupMetrics: %v", err)
+	}
+	shutdown()
+	if !strings.Contains(out.String(), "collector gone") {
+		t.Errorf("a failed shutdown wrote %q, want the error", out.String())
 	}
 }
 

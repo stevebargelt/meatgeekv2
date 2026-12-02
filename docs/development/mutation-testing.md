@@ -147,6 +147,24 @@ reach the queue's own fields, so it can close the segment file under the queue t
 Gremlins also reports `queue.go:26`, `27` and `29` (the default sizes, constant expressions) and the background
 flush's `queue.go:511` and `513` as not covered: no test reaches them without real time or 4 MB of writes per default.
 
+### `apps/data-pusher/cmd` (#590)
+
+| File:line | Mutator | Why it survives |
+|---|---|---|
+| `main.go:118` | `CONDITIONALS_NEGATION` | *Not observable*: `SetupMetrics` fails only when the OTLP exporter cannot be built, and `otlpmetrichttp` drops an endpoint it cannot parse instead of failing, so no input the binary reads makes it fail. |
+
+### `apps/data-pusher/internal/iothub` (#590)
+
+| File:line | Mutator | Why it survives |
+|---|---|---|
+| `client.go:458` | `ARITHMETIC_BASE` | `gen` is only compared for equality, and counting down from 0 gives each connection a distinct gen just as counting up does. |
+
+### `apps/data-pusher/internal/telemetry` (#590)
+
+| File:line | Mutator | Why it survives |
+|---|---|---|
+| `metrics.go:70` | `ARITHMETIC_BASE` | `60 / time.Second` is 0, and `sdkmetric.WithInterval` uses its default of 60 s for an interval of 0 or less: the same interval. |
+
 ### `apps/device-controller/internal/rtd`
 
 None. The boundary mutants on `divider.go:67`, `divider.go:85`, `rtd.go:67` and `rtd.go:73` looked equivalent

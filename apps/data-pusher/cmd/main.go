@@ -317,18 +317,22 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 	if err != nil {
 		return err
 	}
-	metricsDeviceID := config.MockDeviceID
+	// The Device id: the configured mock id under --mock-iot, else DPS
+	// mode's, which is also the one the IoT Hub client connects as.
+	deviceID = config.MockDeviceID
 	if mode == modeDPS {
-		metricsDeviceID = config.DPS.DeviceID
+		deviceID = config.DPS.DeviceID
 	}
-	metrics, err := telemetry.NewMetrics(meters, metricsDeviceID, clock.Real())
+	if deviceID == "" {
+		return fmt.Errorf("deviceId resolved to empty string (mock or DPS mode misconfigured)")
+	}
+	metrics, err := telemetry.NewMetrics(meters, deviceID, clock.Real())
 	if err != nil {
 		return fmt.Errorf("create metrics: %w", err)
 	}
 	if mode == modeMock {
 		logrus.Info("Using mock IoT Hub client for development (no device twin: the cook session keeps its persisted state)")
 		iotClient = iothub.NewMockClient()
-		deviceID = config.MockDeviceID
 	} else {
 		azureClient, err := newIoTHubClient(config, sess, clock.Real(), metrics, nil)
 		if err != nil {
@@ -338,17 +342,12 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 		// the device is idle and the twin GET on connect reconciles the cook.
 		azureClient.Start(ctx)
 		iotClient = azureClient
-		deviceID = azureClient.DeviceID()
 	}
 	defer func() {
 		if err := iotClient.Close(); err != nil {
 			logrus.WithError(err).Warn("iothub: close returned error")
 		}
 	}()
-
-	if deviceID == "" {
-		return fmt.Errorf("deviceId resolved to empty string (mock or DPS mode misconfigured)")
-	}
 
 	// Disk-backed outbound queue. The dir must exist; cooksession's
 	// resolveWritablePath helper isn't shared, so we mkdir here directly.

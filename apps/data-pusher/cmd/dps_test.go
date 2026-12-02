@@ -96,6 +96,15 @@ func TestConfig_RefusesNoIDScope(t *testing.T) {
 	}
 }
 
+// The binary exits 1 and says why when run refuses to start: neither DPS mode
+// nor --mock-iot is configured.
+func TestPusherBinary_ExitsWhenRunFails(t *testing.T) {
+	code, _, stderr := runPusher(t, "--cooksession-state-path "+t.TempDir()+"/cooksession.json")
+	if code != 1 || !strings.Contains(string(stderr), "Service failed") || !strings.Contains(string(stderr), dpsmode.EnvIDScope) {
+		t.Fatalf("exit %d, stderr %q; want 1 and the refusal", code, stderr)
+	}
+}
+
 // The --iothub-connection-string flag is gone: passing it is a usage error.
 func TestConfig_NoConnectionStringFlag(t *testing.T) {
 	code, _, stderr := runPusher(t, "--iothub-connection-string=x")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -94,10 +95,14 @@ func SetupMetrics(ctx context.Context) (metric.MeterProvider, func(), error) {
 	)
 	return mp, func() {
 		if err := mp.Shutdown(context.Background()); err != nil {
-			fmt.Fprintf(os.Stderr, "Error shutting down meter provider: %v\n", err)
+			fmt.Fprintf(shutdownErrors, "Error shutting down meter provider: %v\n", err)
 		}
 	}, nil
 }
+
+// shutdownErrors is where SetupMetrics' shutdown reports a failed flush:
+// stderr, as the tracer's does. A package var so tests can read it.
+var shutdownErrors io.Writer = os.Stderr
 
 // newMetricExporter builds the OTLP/HTTP metric exporter. It reads the
 // endpoint from OTEL_EXPORTER_OTLP_ENDPOINT itself and does not dial until the

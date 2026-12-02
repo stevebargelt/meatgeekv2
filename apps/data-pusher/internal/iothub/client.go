@@ -111,8 +111,9 @@ type AzureClient struct {
 	newMQTT        func(*mqtt.ClientOptions) mqtt.Client
 	metrics        *telemetry.Metrics // optional
 
-	// liveGen is the gen of the connection that is up, or 0 when none is.
-	// Atomic, so Connected never waits on c.mu while a connect is in flight.
+	// liveGen is the dial attempt (c.attempts) of the connection that is up,
+	// or 0 when none is. Atomic, so Connected never waits on c.mu while a
+	// connect is in flight.
 	liveGen atomic.Uint64
 
 	mu         sync.Mutex
@@ -121,6 +122,7 @@ type AzureClient struct {
 	refreshHub bool // IoT Hub refused the hub we have; resolve with refresh
 	mqttClient mqtt.Client
 	gen        uint64        // counts connections; a publish names the one it used by it
+	attempts   uint64        // counts dials, connected or not (liveGen)
 	lost       chan struct{} // closed when the current connection drops or is replaced
 	markLost   func()
 	twin       *twin
@@ -454,10 +456,17 @@ func (c *AzureClient) ensureConnectedLocked() error {
 	lost := make(chan struct{})
 	var lostOnce sync.Once
 	gen := c.gen + 1 // this connection's gen, should it connect
+	// attempt names this dial in liveGen. Unlike gen it is never reused: a
+	// dial that timed out keeps gen unspent, and its paho client may still
+	// connect and drop later; its markLost must not clear the next one.
+	c.attempts++
+	attempt := c.attempts
+	// Closes lost before clearing liveGen: a loss that lands before the
+	// Store below is caught by the check after it, one after by this CAS.
 	markLost := func() {
 		lostOnce.Do(func() {
-			c.liveGen.CompareAndSwap(gen, 0)
 			close(lost)
+			c.liveGen.CompareAndSwap(attempt, 0)
 		})
 	}
 
@@ -483,7 +492,12 @@ func (c *AzureClient) ensureConnectedLocked() error {
 
 	c.mqttClient = client
 	c.gen = gen
-	c.liveGen.Store(gen)
+	c.liveGen.Store(attempt)
+	select {
+	case <-lost: // lost while Connect returned: markLost's CAS found liveGen still 0
+		c.liveGen.CompareAndSwap(attempt, 0)
+	default:
+	}
 	c.lost = lost
 	c.markLost = markLost
 	logrus.WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
