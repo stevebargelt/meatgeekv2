@@ -40,7 +40,8 @@ watch it.
   with `excludedTypes: Request`, so the host keeps every request row it writes. Metrics are never sampled.
 - **Incoming trace context:** an HTTP request's `traceparent` is continued by the Functions host, so its trace id is
   the request's `operation_Id`. The web app sends one on every call, so a browser dependency in `<prefix>-web-rum`
-  and the API's request share an `operation_Id`; iOS sends none yet.
+  and the API's request share an `operation_Id` (with RUM on, that is the page view's trace, shared by every call
+  in that page view); iOS sends none yet.
 - **`X-Request-ID` is the trace id:** a post-invocation hook (`stampTraceRequestId` in
   `apps/api/src/shared/telemetry/trace-request-id.ts`, registered in `main.ts`) sets every HTTP response's
   `X-Request-ID` to the request's trace id: the incoming `traceparent`'s when sent, else the new trace's. That is the

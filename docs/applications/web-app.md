@@ -53,7 +53,8 @@ generates from `libs/api-specs/spec/openapi.yaml`, imported as
 `@meatgeekv2/api-specs/types`. A middleware adds `Authorization: Bearer <token>`
 and a new W3C `traceparent` (a new trace, sampled flag `01`;
 `src/telemetry/traceparent.ts`) to every request, `POST /negotiate` included.
-The API continues that trace and returns its trace id as `X-Request-ID`. The app
+The API continues that trace and returns its trace id as `X-Request-ID`. With
+browser RUM on, the SDK swaps it for the page view's trace ([Telemetry](#telemetry)). The app
 no longer sends an `X-Request-ID` of its own.
 
 The generated types are gitignored. `web:build`, `web:test`, `web:lint` and
@@ -83,7 +84,9 @@ sends to the browser-only resource `<prefix>-web-rum`
 
 The SDK's fetch tracking replaces the API client's `traceparent` with its own
 dependency's, so the browser dependency and the API's request share one trace
-id. It puts trace headers only on calls to the API's host
+id. That trace id is the page view's, with a new span id per call: every API
+call in one page view (and its `X-Request-ID`) has the same trace id, and a
+route change starts a new one. It puts trace headers only on calls to the API's host
 (`correlationHeaderDomains`); sign-in and the SignalR service get none. It never
 fetches its config from `js.monitor.azure.com` (`blkCdnCfg`), which the CSP
 would block. Every trace is sampled.

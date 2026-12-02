@@ -43,10 +43,13 @@ describe('startRum', () => {
 });
 
 describe('rumSdkConfig', () => {
-  const config = rumSdkConfig(RUM, 'https://meatgeek-v2-dev-func-1.azurewebsites.net/api');
+  // Built inside each test, not at collection time, so a mutant in
+  // rumSdkConfig is live while the test that checks it runs.
+  const sdkConfig = () =>
+    rumSdkConfig(RUM, 'https://meatgeek-v2-dev-func-1.azurewebsites.net/api');
 
   it('sends to the connection string, tracking routes, fetches and unhandled rejections', () => {
-    expect(config).toMatchObject({
+    expect(sdkConfig()).toMatchObject({
       connectionString: RUM,
       enableAutoRouteTracking: true,
       enableUnhandledPromiseRejectionTracking: true,
@@ -57,11 +60,11 @@ describe('rumSdkConfig', () => {
   });
 
   it('sends W3C traceparent only, without the legacy Request-Id', () => {
-    expect(config.distributedTracingMode).toBe(DistributedTracingModes.W3C);
+    expect(sdkConfig().distributedTracingMode).toBe(DistributedTracingModes.W3C);
   });
 
   it('never fetches config from the CDN, which the CSP blocks', () => {
-    expect(config.extensionConfig).toEqual({ AppInsightsCfgSyncPlugin: { blkCdnCfg: true } });
+    expect(sdkConfig().extensionConfig).toEqual({ AppInsightsCfgSyncPlugin: { blkCdnCfg: true } });
   });
 
   // The SDK's own check decides which fetches get its trace headers.
@@ -74,7 +77,7 @@ describe('rumSdkConfig', () => {
     ['https://other-func.azurewebsites.net/api/devices', false],
   ])('puts trace headers on %s: %s', (url, included) => {
     // The AJAX plugin falls back to these root fields; the helper's type marks them required.
-    const correlation = config as Parameters<typeof correlationIdCanIncludeCorrelationHeader>[0];
+    const correlation = sdkConfig() as Parameters<typeof correlationIdCanIncludeCorrelationHeader>[0];
     expect(correlationIdCanIncludeCorrelationHeader(correlation, url, appHost)).toBe(included);
   });
 });

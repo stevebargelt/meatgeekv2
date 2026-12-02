@@ -3,6 +3,8 @@
  * the browser sends on an API call, so the call starts a trace the API
  * continues. The browser is the root, so it makes the sampling decision; in
  * dev every trace is sampled (flag 01), and the API honours that flag.
+ * With browser RUM on, the SDK replaces this header with one under the page
+ * view's trace (see src/api/client.ts).
  */
 
 /** A version-00 traceparent: lowercase hex, neither id all zeros. */

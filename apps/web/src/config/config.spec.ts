@@ -1,4 +1,4 @@
-import { parseConfig } from './config';
+import { connectionStringField, parseConfig } from './config';
 
 const VALID = {
   apiBaseUrl: 'https://example.test/api/',
@@ -93,5 +93,21 @@ describe('parseConfig', () => {
     [{ ...VALID, apiScope: '  ' }, '"apiScope" is missing or empty.'],
   ])('rejects %p', (raw, problem) => {
     expect(parseConfig(raw)).toEqual({ kind: 'invalid', problems: [problem] });
+  });
+});
+
+describe('connectionStringField', () => {
+  it('reads a field by its key, case-insensitively, trimmed', () => {
+    expect(connectionStringField('A=1; instrumentationkey = abc ;B=2', 'InstrumentationKey')).toBe(
+      'abc'
+    );
+  });
+
+  it.each([
+    ['a field with an empty value', 'InstrumentationKey=;B=2', 'InstrumentationKey'],
+    ['a part with no "="', 'InstrumentationKeyX;B=2', 'InstrumentationKey'],
+    ['a part with an empty key', '=abc;B=2', ''],
+  ])('is undefined for %s', (_name, connectionString, key) => {
+    expect(connectionStringField(connectionString, key)).toBeUndefined();
   });
 });
