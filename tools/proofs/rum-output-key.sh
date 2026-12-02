@@ -60,7 +60,7 @@ backend_value() {
 # --- 1. preflight (read-only) -------------------------------------------------------
 
 proof_step preflight
-for tool in az jq sed grep tr; do
+for tool in az jq sed tr; do
   command -v "$tool" >/dev/null 2>&1 || proof_fail "${tool} is not installed"
 done
 

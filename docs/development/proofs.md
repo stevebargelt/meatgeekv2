@@ -59,4 +59,6 @@ restore) is a proof, not a list of steps for the owner: the owner's whole part i
    `--restore` puts dev back on its own.
 3. A `case` line in `.github/workflows/proof.yml`'s **Pick the proof script** step and an option for its `check` input.
 4. If the break needs a resource type the proof identity cannot change, that is a new role: a change to
-   `DEV_PROOF_ROLES` in `bootstrap.sh`, its test, and ADR 0023.
+   `DEV_PROOF_ROLES` in `bootstrap.sh`, its test, and ADR 0023. A role on another scope gets its own variable and
+   grant beside them, like `DEV_PROOF_STATE_ROLE` (Storage Blob Data Reader on the `tfstate-dev` container, for a
+   proof that reads dev state).

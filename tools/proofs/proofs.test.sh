@@ -414,6 +414,11 @@ reset_rum; echo fails > "$R/state"; run_rum
 [ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "does this caller hold Storage Blob Data Reader on tfstate-dev" \
   && ok "433.16: a refused state download names the role it needs" || bad "433.16 refused download: rc=${RC} out=${OUT}"
 
+reset_rum; echo '<Error>not a state file</Error>' > "$R/state"; run_rum
+[ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "dev state is not JSON" && [ -z "$(ls -A "$T/rtmp")" ] \
+  && ok "433.16: a state blob that is not JSON is a FAIL, and the download is still removed" \
+  || bad "433.16 not JSON: rc=${RC} out=${OUT} left=$(ls -A "$T/rtmp")"
+
 reset_rum; echo missing > "$R/rum_key"; run_rum
 if [ "$RC" -ne 0 ] && ! grep -q '^storage blob download' "$R/calls" \
    && printf '%s' "$OUT" | has -F "dev has not been applied with browser_rum_enabled"; then
