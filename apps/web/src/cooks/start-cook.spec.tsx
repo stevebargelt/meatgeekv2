@@ -371,6 +371,41 @@ describe('Cuts on the start form (#623)', () => {
     expect(option(first, '3').disabled).toBe(false);
   });
 
+  it('edits and removes one Cut of several, and a fifth Cut has no free Food Port', async () => {
+    const { requests } = fakeApi();
+    renderPages('/');
+
+    const form = await openStartForm();
+    expect(within(form).getByText('No cuts.')).toBeTruthy();
+    await fill(form, { Name: 'Ribs' });
+    const first = await addCut(form, { Name: 'Spare', 'Kind of meat': 'pork' });
+    expect(within(form).queryByText('No cuts.')).toBeNull();
+    const second = await addCut(form, { Name: 'Baby back', 'Kind of meat': 'pork' });
+    await addCut(form, { Name: 'Beef', 'Kind of meat': 'beef' });
+    await addCut(form, { Name: 'Short', 'Kind of meat': 'beef' });
+    const fifth = await addCut(form, {});
+    const port = within(fifth).getByLabelText('Food Port') as HTMLSelectElement;
+    expect(port.value).toBe('');
+    expect(within(fifth).getByRole('option', { name: 'Choose a Food Port' })).toBeTruthy();
+    await userEvent.click(within(fifth).getByRole('button', { name: 'Remove cut 5' }));
+    await userEvent.click(within(second).getByRole('button', { name: 'Remove cut 2' }));
+    expect(
+      within(form)
+        .getAllByRole('group', { name: /^Cut \d+$/ })
+        .map(group => (within(group).getByLabelText(/^Name/) as HTMLInputElement).value)
+    ).toEqual(['Spare', 'Beef', 'Short']);
+    expect((within(first).getByLabelText('Food Port') as HTMLSelectElement).value).toBe('1');
+
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(posts(requests)).toHaveLength(1));
+    const body = posts(requests)[0].body as { cuts: { name: string; foodPort: number }[] };
+    expect(body.cuts.map(c => [c.name, c.foodPort])).toEqual([
+      ['Spare', 1],
+      ['Beef', 3],
+      ['Short', 4],
+    ]);
+  });
+
   it('blocks a Cut and Milestone with missing fields before posting, next to each field', async () => {
     const { requests } = fakeApi();
     renderPages('/');
