@@ -92,6 +92,11 @@ import smokerReadyGroup, {
   FIRST_SMOKER_TARGET,
   NEW_SMOKER_TARGET,
   SIMDEVICE_ARGS as SMOKER_READY_SIMDEVICE_ARGS,
+  ALARM_POLL,
+  EXCURSION_ARGS as SMOKER_EXCURSION_ARGS,
+  OUT_OF_RANGE_MS,
+  OUT_OF_RANGE_SMOKER,
+  RETURN_ARGS as SMOKER_RETURN_ARGS,
   SMOKER_RANGE,
   SMOKER_READY_POLL,
 } from './proofs/smoker-ready.proof';
@@ -416,6 +421,16 @@ interface StubOptions {
     | 'range-ignored'
     | 'range-refused'
     | 'target-refused';
+  /** #296: the Smoker out of Range rule after `simdevice --twin --count N
+   *  --interval 30s --smoker <°F>`. By default, readings outside the current
+   *  Smoker Target ± Smoker Range spanning 2 minutes raise an Alarm at the
+   *  reading that makes it 2 minutes, and two readings back inside clear it at
+   *  the second. `never`: no Alarm is raised; `last-reading`: it is raised at
+   *  the last reading; `not-cleared`: it never clears. */
+  readonly alarmFault?: 'never' | 'last-reading' | 'not-cleared';
+  /** #296: POST /cooks/{cookId}/alarms/{alarmId}/acknowledge answers 200
+   *  without acknowledging (`ignored`), or 404 NOT_FOUND (`refused`). */
+  readonly alarmAcknowledgeFault?: 'ignored' | 'refused';
   /** HAR-77: answer this route without the X-Request-ID header. */
   readonly omitRequestIdOn?: StubRoute;
   /** HAR-77: rewrite the body of this route's 2xx answer. */
@@ -492,8 +507,23 @@ interface StubCook {
   smokerTargets: Array<{ temperature: number; setAt: string }>;
   smokerRange: number;
   smokerReady: { state: 'pending' } | { state: 'ready'; readyAt: string; temperature: number };
+  /** #296: the cook's Alarms, as toCook returns them. */
+  alarms?: StubAlarm[];
   cuts?: StubCut[];
 }
+
+interface StubAlarm {
+  id: string;
+  kind: 'smokerOutOfRange';
+  raisedAt: string;
+  temperature: number;
+  acknowledgedAt?: string;
+  clearedAt?: string;
+}
+
+/** #296: the fake simdevice's `--interval 30s` readings are stamped from here,
+ *  30 s apart, after the Smoker Ready readings. */
+const ALARM_READINGS_FROM = Date.parse('2026-11-19T16:46:00.000Z');
 
 /** ±°F: the Owner's default Smoker Range in the stub. Wide (as an Owner may
  *  set it, up to 200), so a proof that relies on a narrower range must set it. */
@@ -576,6 +606,8 @@ interface Stub {
   readonly cookPushes: Array<{ target: string; cookId: string; connections: number }>;
   /** HAR-67: the simulated device's cooks. */
   readonly simCooks: () => Array<{ id: string; status: string }>;
+  /** #296: the Alarms of the simulated device's cooks, in start order. */
+  readonly simAlarms: () => StubAlarm[][];
   /** #244: the ids of the owner's registered phones. */
   readonly phoneIds: () => string[];
   /** HAR-75: the volume after each poll of the simulated device's current
@@ -830,6 +862,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
   /** HAR-68: the reading the last `simdevice --twin --count 1` sent, served as
    *  the simulated device's current reading until another send replaces it. */
   let twinReading: { timestamp: string; cookId: string | null } | undefined;
+  let alarmReadingsAt = ALARM_READINGS_FROM;
   let simPolls = 0;
   const simVisibleFromPoll = options.simVisibleFromPoll ?? 3;
   const simRouted = () => !options.simNeverRouted && simPolls >= simVisibleFromPoll;
@@ -1238,7 +1271,15 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         }
         // The Milestone rule on two readings tagged with the applied cook.
         const tagged = cooks.find(c => c.id === reported.activeCookId && c.status === 'active');
-        if (args.join(' ').includes('--count 2') && tagged && options.milestoneFault !== 'never') {
+        // #296: an --interval 30s run is the smoker-ready group's excursion or
+        // return; the stub stamps its readings and runs only the Alarm rule.
+        const alarmRun = args.includes('30s');
+        if (
+          args.join(' ').includes('--count 2') &&
+          !alarmRun &&
+          tagged &&
+          options.milestoneFault !== 'never'
+        ) {
           const reading = simReading(TWIN_SECOND_TIMESTAMP) as Record<string, unknown>;
           const reachedAt =
             options.milestoneFault === 'first-reading' ? TWIN_TIMESTAMP : TWIN_SECOND_TIMESTAMP;
@@ -1274,6 +1315,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             : tagged?.smokerTarget;
         if (
           args.join(' ').includes('--count 2') &&
+          !alarmRun &&
           tagged &&
           probe !== undefined &&
           judged !== undefined &&
@@ -1293,6 +1335,42 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             phones.delete(MADE_UP_PHONE_TOKEN_ID);
           }
         }
+        let timestamps: string[] | undefined;
+        if (alarmRun) {
+          // #296: the Alarm rule (alarm-rule.ts) on readings 30 s apart.
+          const count = Number(args[args.indexOf('--count') + 1]);
+          timestamps = Array.from({ length: count }, (_, i) =>
+            new Date(alarmReadingsAt + i * 30_000).toISOString()
+          );
+          alarmReadingsAt += count * 30_000;
+          const open = tagged?.alarms?.find(a => a.clearedAt === undefined);
+          const outside =
+            tagged?.smokerTarget !== undefined &&
+            probe !== undefined &&
+            Math.abs(probe - tagged.smokerTarget) > tagged.smokerRange;
+          if (
+            tagged &&
+            tagged.smokerReady.state === 'ready' &&
+            probe !== undefined &&
+            !open &&
+            outside &&
+            count >= 5 &&
+            options.alarmFault !== 'never'
+          ) {
+            const raisedAt = timestamps[options.alarmFault === 'last-reading' ? count - 1 : 4];
+            tagged.alarms = [
+              ...(tagged.alarms ?? []),
+              {
+                id: `smokerOutOfRange:${raisedAt}`,
+                kind: 'smokerOutOfRange',
+                raisedAt,
+                temperature: probe,
+              },
+            ];
+          } else if (open && !outside && count >= 2 && options.alarmFault !== 'not-cleared') {
+            open.clearedAt = timestamps[1];
+          }
+        }
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.end(
           JSON.stringify({
@@ -1300,6 +1378,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             reported,
             applyLagMs,
             now: new Date(fakeClock.now()).toISOString(),
+            ...(timestamps === undefined ? {} : { timestamps }),
           })
         );
         return;
@@ -1549,6 +1628,52 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         } else if (options.smokerEditFault !== 'range-ignored') {
           // A new range keeps Smoker Ready (smoker-rule.ts changeSmokerRange).
           cook.smokerRange = value;
+        }
+        reply(200, cook);
+        return;
+      }
+      // #296: POST /cooks/{cookId}/alarms/{alarmId}/acknowledge
+      // (acknowledge-alarm.ts). Not a StubRoute: only the smoker-ready group
+      // sends it. Checks in the handler's order: 404 for a cook the caller
+      // does not hold, 409 COOK_NOT_ACTIVE, 403 DEVICE_NOT_OWNED, 404 for an
+      // Alarm the cook does not have; an Alarm already acknowledged or
+      // cleared changes nothing and answers 200.
+      const alarmMatch = /^\/api\/cooks\/([^/]+)\/alarms\/([^/]+)\/acknowledge$/.exec(url.pathname);
+      if (request.method === 'POST' && alarmMatch) {
+        const reply = (status: number, body: unknown) => {
+          response.writeHead(status, {
+            'Content-Type': 'application/json',
+            'X-Request-ID': responseRequestId,
+            [REQUEST_CHARGE_HEADER]: '11.2',
+          });
+          response.end(JSON.stringify(body));
+        };
+        const cook = cooks.find(
+          c => c.id === decodeURIComponent(alarmMatch[1]) && c.userId === STUB_OWNER_USER
+        );
+        if (caller !== 'owner' || !cook) {
+          reply(404, errorBody('NOT_FOUND'));
+          return;
+        }
+        if (cook.status !== 'active') {
+          reply(409, errorBody('COOK_NOT_ACTIVE'));
+          return;
+        }
+        if (devices.get(cook.deviceId)?.userId !== STUB_OWNER_USER) {
+          reply(403, errorBody('DEVICE_NOT_OWNED'));
+          return;
+        }
+        const alarm = cook.alarms?.find(a => a.id === decodeURIComponent(alarmMatch[2]));
+        if (!alarm || options.alarmAcknowledgeFault === 'refused') {
+          reply(404, errorBody('NOT_FOUND'));
+          return;
+        }
+        if (
+          alarm.acknowledgedAt === undefined &&
+          alarm.clearedAt === undefined &&
+          options.alarmAcknowledgeFault !== 'ignored'
+        ) {
+          alarm.acknowledgedAt = new Date(fakeClock.now()).toISOString();
         }
         reply(200, cook);
         return;
@@ -2107,6 +2232,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
     phoneIds: () => [...phones.keys()],
     simCooks: () =>
       cooks.filter(c => c.deviceId === SIM_DEVICE).map(({ id, status }) => ({ id, status })),
+    simAlarms: () => cooks.filter(c => c.deviceId === SIM_DEVICE).map(c => c.alarms ?? []),
     drainTotals,
     chartTopups,
     chartCooks: () =>
@@ -2226,7 +2352,7 @@ const chartHandedOver = dpsHandedOver && dpsDevice === ${JSON.stringify(CHART_DE
 // HAR-87: a chart top-up, stamped start + i × step.
 const chartTopup = /^--count ([1-9][0-9]*) --start ([^ ]+) --step ([1-9][0-9]*)s --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
 const topup = /^--count ([1-9][0-9]*) --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
-const twin = /^--twin --count ([012])(?: --interval 2s)?(?: --smoker [0-9]+)? --timeout 60s$/.exec(args);
+const twin = /^--twin --count ([0-9])(?: --interval (?:2s|30s))?(?: --smoker [0-9]+)? --timeout 60s$/.exec(args);
 // HAR-140: a fresh device. identity init makes a state dir; in DPS mode a
 // --twin --count 0 registers through the stub's fake DPS (which mints the
 // claim code); claim-code prints the stub's claim state. In every mode.
@@ -2325,9 +2451,14 @@ if (handledFresh) {
     body: JSON.stringify({ args: process.argv.slice(2) }),
   })
     .then(r => r.json())
-    .then(({ desired, reported, applyLagMs, now }) => {
+    .then(({ desired, reported, applyLagMs, now, timestamps }) => {
       sentAt = now;
       line({ event: 'twin', desired, reported, ...(applyLagMs === undefined ? {} : { applyLagMs }) });
+      if (timestamps) {
+        // #296: the stub stamps --interval 30s readings.
+        for (const timestamp of timestamps) line(reading(timestamp));
+        return;
+      }
       if (twin[1] !== '0') line(reading(${JSON.stringify(TWIN_TIMESTAMP)}));
       if (twin[1] === '2') line(reading(${JSON.stringify(TWIN_SECOND_TIMESTAMP)}));
     }, () => {
@@ -2936,7 +3067,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
         id: decodeURIComponent(r.path.slice('/api/cooks/'.length)),
         as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
       }));
-    expect(reads).toHaveLength(7);
+    expect(reads).toHaveLength(9);
     const cookId = reads[0].id;
     expect(reads).toEqual([
       { id: cookId, as: 'owner' },
@@ -2946,8 +3077,11 @@ describe('live acceptance runner (against an in-process stub)', () => {
       { id: cookId, as: 'owner' },
       // The milestone-reached group reads its own cook until its Milestone is reached.
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
-      // #370: the smoker-ready group reads its own cook until Smoker Ready fires.
+      // #370: the smoker-ready group reads its own cook until Smoker Ready fires,
+      // #296: then until its Alarm is raised, and until it clears.
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
+      { id: reads[6].id, as: 'owner' },
+      { id: reads[6].id, as: 'owner' },
     ]);
     expect(reads[2].id).not.toBe(cookId);
     expect(reads[5].id).not.toBe(cookId);
@@ -4939,7 +5073,11 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
     'simdevice --twin --count 2 --smoker 300 applies the cook and sends two readings tagged with it',
     'GET /cooks/{cookId} shows Smoker Ready for 300 °F at the second reading',
     'GET /users/me/push-tokens no longer lists the made-up token: Apple answered the Smoker Ready Notification BadDeviceToken',
-    'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its Smoker Target history and Smoker Ready',
+    'simdevice --twin --count 6 --interval 30s --smoker 350 keeps the Smoker out of Range for 2 minutes',
+    'GET /cooks/{cookId} shows a Smoker out of Range Alarm raised 2 minutes into the excursion',
+    'POST /cooks/{cookId}/alarms/{alarmId}/acknowledge acknowledges the Alarm, which stays open: 200',
+    'simdevice --twin --count 2 --smoker 300 brings the Smoker back in Range, and GET /cooks/{cookId} shows the Alarm cleared at the second reading',
+    'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its Smoker Target history, Smoker Ready and Alarm',
     'no cook is left active on the simulated device, and no made-up token is registered',
   ];
   const CLEANUP = STEPS[STEPS.length - 1];
@@ -4995,10 +5133,36 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
     expect(
       result.lines.filter(line => line.startsWith('METRIC smoker-ready-token-gone-ms '))
     ).toHaveLength(1);
+    expect(result.lines.filter(line => line.startsWith('METRIC smoker-alarm-ms '))).toHaveLength(1);
     expect(smokerEdits()).toEqual(['smoker-range', 'smoker-target']);
-    expect(stub!.twinRuns).toEqual([SMOKER_READY_SIMDEVICE_ARGS]);
+    expect(stub!.twinRuns).toEqual([
+      SMOKER_READY_SIMDEVICE_ARGS,
+      SMOKER_EXCURSION_ARGS,
+      SMOKER_RETURN_ARGS,
+    ]);
     expect(stub!.phoneIds()).toEqual([]);
     expect(stub!.simCooks()).toEqual([expect.objectContaining({ status: 'completed' })]);
+    // #296: raised at the fifth reading (2 minutes after the first),
+    // acknowledged at the server's clock, cleared at the second back inside.
+    expect(stub!.simAlarms()).toEqual([
+      [
+        {
+          id: 'smokerOutOfRange:2026-11-19T16:48:00.000Z',
+          kind: 'smokerOutOfRange',
+          raisedAt: '2026-11-19T16:48:00.000Z',
+          temperature: OUT_OF_RANGE_SMOKER,
+          acknowledgedAt: expect.any(String),
+          clearedAt: '2026-11-19T16:49:30.000Z',
+        },
+      ],
+    ]);
+    expect(
+      stub!.requests
+        .filter(r => r.path.includes('/alarms/'))
+        .map(r => `${r.method} ${r.path.replace(/^\/api\/cooks\/[^/]+\//, '')}`)
+    ).toEqual([
+      `POST alarms/${encodeURIComponent('smokerOutOfRange:2026-11-19T16:48:00.000Z')}/acknowledge`,
+    ]);
     // The token goes in a POST body only; GET and DELETE name its id.
     expect(
       stub!.requests
@@ -5090,6 +5254,57 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
         () => TOKEN_GONE_POLL.intervalMs
       )
     );
+  });
+
+  it('#296: the excursion is outside the new Smoker Target ± Smoker Range and the return inside, 2 minutes apart', () => {
+    expect(Math.abs(OUT_OF_RANGE_SMOKER - NEW_SMOKER_TARGET)).toBeGreaterThan(SMOKER_RANGE);
+    expect(OUT_OF_RANGE_MS).toBe(2 * 60 * 1000);
+    expect(SMOKER_EXCURSION_ARGS.slice(0, 5)).toEqual([
+      '--twin',
+      '--count',
+      '6',
+      '--interval',
+      '30s',
+    ]);
+    expect(SMOKER_RETURN_ARGS).toContain(String(NEW_SMOKER_TARGET));
+  });
+
+  it('(b) #296: fails naming the 90 s cap when no Alarm is raised, and still stops the cook', async () => {
+    const result = await runSmokerReady({ alarmFault: 'never' });
+
+    expectFailedAt(result, 10, 'no Alarm was raised within the 90 s cap; last alarms');
+    expect(fakeClock.slept.filter(ms => ms === ALARM_POLL.intervalMs)).toHaveLength(
+      ALARM_POLL.capMs / ALARM_POLL.intervalMs
+    );
+  });
+
+  it('(b) #296: fails when the Alarm is raised at the last reading, not 2 minutes into the excursion', async () => {
+    const result = await runSmokerReady({ alarmFault: 'last-reading' });
+
+    expectFailedAt(
+      result,
+      10,
+      'the Alarm was raised at "2026-11-19T16:48:30.000Z", not at the timestamp of the first ' +
+        'reading 2 minutes into the excursion, 2026-11-19T16:48:00.000Z'
+    );
+  });
+
+  it('(b) #296: fails when the acknowledge answers 200 without acknowledging', async () => {
+    const result = await runSmokerReady({ alarmAcknowledgeFault: 'ignored' });
+
+    expectFailedAt(result, 11, 'after the acknowledge, not acknowledged and open');
+  });
+
+  it('(b) #296: fails on the status when the acknowledge answers 404', async () => {
+    const result = await runSmokerReady({ alarmAcknowledgeFault: 'refused' });
+
+    expectFailedAt(result, 11, 'expected 200, got 404 (NOT_FOUND)');
+  });
+
+  it('(b) #296: fails naming the 90 s cap when the Alarm never clears, and still stops the cook', async () => {
+    const result = await runSmokerReady({ alarmFault: 'not-cleared' });
+
+    expectFailedAt(result, 12, 'the Alarm was not cleared within the 90 s cap; last alarms');
   });
 });
 
@@ -5198,6 +5413,59 @@ describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-ra
     };
     expect(ranged.smokerRange).toBe(30);
     expect(ranged.smokerTargets.map(t => t.temperature)).toEqual([225, 300]);
+  });
+});
+
+describe('the stub stands in for POST /cooks/{cookId}/alarms/{alarmId}/acknowledge (#296)', () => {
+  const acknowledge = (cookId: string, alarmId: string, token = TOKEN) =>
+    fetch(`${stub!.baseUrl}/cooks/${cookId}/alarms/${encodeURIComponent(alarmId)}/acknowledge`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  const startCook = async (deviceId = SIM_DEVICE) => {
+    const id = randomUUID();
+    const response = await fetch(`${stub!.baseUrl}/cooks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name: 'stub check', deviceId, smokerTarget: 225 }),
+    });
+    expect(response.status).toBe(201);
+    return id;
+  };
+  const answer = async (response: Response) => [
+    response.status,
+    ((await response.json()) as { error: string }).error,
+  ];
+
+  beforeEach(async () => {
+    stub = await startStub({ allowAnyDevice: true });
+  });
+
+  it("answers in acknowledge-alarm.ts's order: 404 for another caller's or an unknown cook, 409 for a stopped one, 403 for a device the caller no longer owns, then 404 for an unknown Alarm", async () => {
+    const id = await startCook();
+    expect(await answer(await acknowledge(id, 'smokerOutOfRange:x', PEER_TOKEN))).toEqual([
+      404,
+      'NOT_FOUND',
+    ]);
+    expect(await answer(await acknowledge(randomUUID(), 'smokerOutOfRange:x'))).toEqual([
+      404,
+      'NOT_FOUND',
+    ]);
+    // The device is checked before the Alarm, as the handler does.
+    const unowned = await startCook('not-the-owners-device');
+    expect(await answer(await acknowledge(unowned, 'smokerOutOfRange:x'))).toEqual([
+      403,
+      'DEVICE_NOT_OWNED',
+    ]);
+    expect(await answer(await acknowledge(id, 'smokerOutOfRange:x'))).toEqual([404, 'NOT_FOUND']);
+    await fetch(`${stub!.baseUrl}/cooks/${id}/stop`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(await answer(await acknowledge(id, 'smokerOutOfRange:x'))).toEqual([
+      409,
+      'COOK_NOT_ACTIVE',
+    ]);
   });
 });
 
@@ -5397,13 +5665,14 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     // No simdevice top-up: the only sends are the isolation proof's (HAR-67),
     // the live push's (HAR-63) and the round trip's, one reading each, besides
     // the twin group's two reconnects (HAR-68), the milestone-reached and
-    // smoker-ready groups' one each (#370) and the run's one claim of the device (HAR-140: a twin sync, then its
-    // claim code).
+    // smoker-ready groups' one each (#370), the smoker-ready group's excursion
+    // and return (#296) and the run's one claim of the device (HAR-140: a twin
+    // sync, then its claim code).
     expect(stub!.topups).toEqual([]);
     // HAR-140: the simulated device's runs only; fresh devices run as themselves.
     const execs = result.lines.filter(line => /^\s+EXEC\s+simdevice\s(?!\()/.test(line));
     const sends = execs.filter(line => !/^\s+EXEC\s+simdevice (--twin|claim-code)\s/.test(line));
-    expect(execs).toHaveLength(sends.length + 6);
+    expect(execs).toHaveLength(sends.length + 8);
     expect(sends).toHaveLength(3);
     sends.forEach(line => expect(line).toMatch(/^\s+EXEC\s+simdevice --count 1\s/));
     // Two walks, page by page by continuation token: never an offset, never a total.

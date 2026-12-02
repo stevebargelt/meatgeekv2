@@ -696,6 +696,14 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   local time it was reached (`204° · 203° ✓ 3:42 PM`) until it re-arms; the
   smoker never shows a mark. Whole degrees in the device's unit, converted
   from °F as the live panel converts.
+  - **Alarm** (#296): an open Alarm shows above the readings on the lock
+    screen and in the expanded Dynamic Island, `Smoker out of Range at 350°
+    (target 300°)`, in red, then `… · Acknowledged` in the secondary colour
+    once acknowledged, until it clears. None once the cook has ended. The
+    server sends an update at once when an Alarm is raised or cleared; an
+    acknowledgement shows with the next minute's update. An iOS build from
+    before this cannot decode a content state with `alarm`, so it drops
+    those pushes while an Alarm is open, until the app is updated.
   - The **Dynamic Island** shows the probe closest to a target it has not
     reached (a tie goes to the lower probe); when every shown probe with a
     target has reached it, the most recently reached one with the mark and
