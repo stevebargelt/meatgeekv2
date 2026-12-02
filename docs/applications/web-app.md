@@ -21,6 +21,7 @@ None of the values is a secret.
 | `tenantId`   | Entra tenant; MSAL's authority is `login.microsoftonline.com/<tenantId>` |
 | `clientId`   | The SPA app registration's client id                                     |
 | `apiScope`   | The API's delegated scope, `api://<api-app-id>/access_as_user`           |
+| `rumConnectionString` | Optional. The browser RUM resource's connection string (Terraform output `browser_rum_connection_string`); absent or empty, the app sends no telemetry. See [Telemetry](#telemetry) |
 
 The shape is validated at load (`src/config/config.ts`). A missing or malformed
 file renders a page listing each problem. An empty `clientId` renders "Sign-in
@@ -50,7 +51,11 @@ client secret. `PublicClientApplication` uses
 `src/api/client.ts` is `openapi-fetch` over the types `openapi-typescript`
 generates from `libs/api-specs/spec/openapi.yaml`, imported as
 `@meatgeekv2/api-specs/types`. A middleware adds `Authorization: Bearer <token>`
-and a fresh `X-Request-ID` (UUID) to every request.
+and a new W3C `traceparent` (a new trace, sampled flag `01`;
+`src/telemetry/traceparent.ts`) to every request, `POST /negotiate` included.
+The API continues that trace and returns its trace id as `X-Request-ID`. With
+browser RUM on, the SDK swaps it for the page view's trace ([Telemetry](#telemetry)). The app
+no longer sends an `X-Request-ID` of its own.
 
 The generated types are gitignored. `web:build`, `web:test`, `web:lint` and
 `web:typecheck` depend on `api-specs:generate-types`, so they always compile
@@ -63,6 +68,33 @@ list fails `tsc`.
 
 Errors follow the API's flat `{error, message, requestId}` body. The UI shows
 `message` and keeps `requestId` visible so a user can quote it.
+
+## Telemetry
+
+`src/telemetry/rum.ts` starts the Application Insights JavaScript SDK when
+`config.json` has a `rumConnectionString`; without one (locally, in tests, in
+the browser tests) it loads nothing. `bootstrap` starts it before MSAL and
+before the first API call, and loads the SDK as its own chunk only then. It
+sends to the browser-only resource `<prefix>-web-rum`
+([observability](../monitoring/observability.md)):
+
+- sessions and page views, route changes included (`enableAutoRouteTracking`);
+- unhandled exceptions and promise rejections;
+- a dependency for every `fetch`, with its timing.
+
+The SDK's fetch tracking replaces the API client's `traceparent` with its own
+dependency's, so the browser dependency and the API's request share one trace
+id. That trace id is the page view's, with a new span id per call: every API
+call in one page view (and its `X-Request-ID`) has the same trace id, and a
+route change starts a new one. It puts trace headers only on calls to the API's host
+(`correlationHeaderDomains`); sign-in and the SignalR service get none. It never
+fetches its config from `js.monitor.azure.com` (`blkCdnCfg`), which the CSP
+would block. Every trace is sampled.
+
+The Function App's platform CORS answers a preflight with the request headers
+it asked for, so `traceparent` (and `tracestate`) pass without a setting:
+`Access-Control-Request-Headers: authorization,traceparent,tracestate` gets the
+same list back in `Access-Control-Allow-Headers`.
 
 ## Pages
 
@@ -356,7 +388,7 @@ policy is checked by `src/csp.spec.ts`.
 | Directive         | Sources                                                                                                                       |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `default-src`     | `'self'`                                                                                                                      |
-| `connect-src`     | `'self'`, the API origin, `https://login.microsoftonline.com`, `https://*.service.signalr.net`, `wss://*.service.signalr.net` |
+| `connect-src`     | `'self'`, the API origin, `https://login.microsoftonline.com`, `https://*.service.signalr.net`, `wss://*.service.signalr.net`, `https://*.in.applicationinsights.azure.com` (RUM ingestion) |
 | `frame-src`       | `'self'`, `https://login.microsoftonline.com` (MSAL's silent token renew; see below)                                          |
 | `img-src`         | `'self' data:`                                                                                                                |
 | `object-src`      | `'none'`                                                                                                                      |
@@ -390,7 +422,8 @@ style, so `default-src 'self'` covers both.
 
 The API origin is written out, so it must match `apiBaseUrl` in
 `public/config.json`. `src/csp.spec.ts` reads both files and fails if they
-differ: change them together.
+differ: change them together. It also fails if `config.json`'s
+`rumConnectionString` names an ingestion endpoint `connect-src` does not allow.
 
 ## Deploy
 

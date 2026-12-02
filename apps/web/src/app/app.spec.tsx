@@ -11,6 +11,7 @@ import {
   type FakeMsal,
   type RecordedRequest,
 } from '../test/fakes';
+import { TRACEPARENT } from '../telemetry/traceparent';
 import { App } from './app';
 
 // msal-react is mocked down to the one hook the app uses; the fake instance
@@ -186,7 +187,7 @@ describe('signed in', () => {
     expect(alert.textContent).toContain('req-500');
   });
 
-  it('sends Authorization: Bearer <token from acquireTokenSilent> and an X-Request-ID on every request', async () => {
+  it('sends Authorization: Bearer <token from acquireTokenSilent> and a new traceparent on every request', async () => {
     const instance = signIn();
     const { requests } = fakeApi([BRISKET], req =>
       req.method === 'PATCH' ? jsonResponse(200, { ...BRISKET, name: 'Renamed' }) : undefined
@@ -205,14 +206,16 @@ describe('signed in', () => {
       account: TEST_ACCOUNT,
       redirectUri: `${window.location.origin}/silent-renew.html`,
     });
-    const ids = new Set<string>();
+    const traceIds = new Set<string>();
     for (const req of requests) {
       expect(req.headers.get('Authorization')).toBe('Bearer token-from-silent');
-      const id = req.headers.get('X-Request-ID') ?? '';
-      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-      ids.add(id);
+      const traceparent = req.headers.get('traceparent') ?? '';
+      expect(traceparent).toMatch(TRACEPARENT);
+      traceIds.add(traceparent.split('-')[1] as string);
+      // The trace id is the id a User quotes now; the random one is gone.
+      expect(req.headers.has('X-Request-ID')).toBe(false);
     }
-    expect(ids.size).toBe(requests.length);
+    expect(traceIds.size).toBe(requests.length);
   });
 
   it('falls back to acquireTokenRedirect on InteractionRequiredAuthError', async () => {

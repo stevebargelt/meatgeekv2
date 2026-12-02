@@ -12,6 +12,8 @@ import { formatDateTime } from './time';
  * (POST /cooks/{cookId}/alarms/{alarmId}/acknowledge). An acknowledged Alarm
  * stays shown until it clears. A cleared Alarm is history: not shown here.
  * Temperatures are °F in the contract; they show in the device's unit.
+ * A Food Probe Lost Alarm (#298) names its Cut and Food Port, or the Food
+ * Port alone once the Cut is gone from the Cook.
  */
 export function CookAlarms({
   cook,
@@ -32,11 +34,10 @@ export function CookAlarms({
   );
 }
 
-function alarmTitle(alarm: Alarm): string {
-  switch (alarm.kind) {
-    case 'smokerOutOfRange':
-      return 'Smoker out of Range';
-  }
+function foodProbeLost(cook: Cook, alarm: Alarm): string {
+  const cut = (cook.cuts ?? []).find(c => c.id === alarm.cutId);
+  const port = `Food Port ${alarm.foodPort}`;
+  return cut === undefined ? `on ${port}` : `for ${cut.name} on ${port}`;
 }
 
 function OpenAlarm({
@@ -75,13 +76,25 @@ function OpenAlarm({
   }
 
   const target =
-    cook.smokerTarget === undefined ? '' : ` (target ${formatTemperature(cook.smokerTarget, unit)})`;
+    cook.smokerTarget === undefined
+      ? ''
+      : ` (target ${formatTemperature(cook.smokerTarget, unit)})`;
   return (
     <div className="notice alarm" role="alert" aria-label="Alarm" data-kind={alarm.kind}>
-      <p>
-        <strong>{alarmTitle(alarm)}</strong> at {formatTemperature(alarm.temperature, unit)}
-        {target}, since {formatDateTime(alarm.raisedAt)}
-      </p>
+      {alarm.kind === 'foodProbeLost' ? (
+        <p>
+          <strong>Food Probe Lost</strong> {foodProbeLost(cook, alarm)}, since{' '}
+          {formatDateTime(alarm.raisedAt)}
+        </p>
+      ) : (
+        <p>
+          <strong>Smoker out of Range</strong>
+          {alarm.temperature === undefined
+            ? ''
+            : ` at ${formatTemperature(alarm.temperature, unit)}`}
+          {target}, since {formatDateTime(alarm.raisedAt)}
+        </p>
+      )}
       {alarm.acknowledgedAt !== undefined ? (
         <p className="muted">Acknowledged {formatDateTime(alarm.acknowledgedAt)}</p>
       ) : (

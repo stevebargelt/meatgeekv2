@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { SILENT_REDIRECT_PATH } from './auth/token';
+import { connectionStringField } from './config/config';
 
 /**
  * The Content-Security-Policy Vercel sends (repo-root vercel.json) must let
@@ -12,6 +13,7 @@ const vercel = JSON.parse(readFileSync(resolve(__dirname, '../../../vercel.json'
 };
 const config = JSON.parse(readFileSync(resolve(__dirname, '../public/config.json'), 'utf8')) as {
   apiBaseUrl: string;
+  rumConnectionString?: string;
 };
 
 type Directives = Map<string, string[]>;
@@ -73,21 +75,52 @@ const APP_PATHS = [
 
 const SIGN_IN = 'https://login.microsoftonline.com';
 const SIGNALR = ['https://*.service.signalr.net', 'wss://*.service.signalr.net'];
+/** Application Insights ingestion in any region, where browser RUM sends. */
+const RUM_INGESTION = 'https://*.in.applicationinsights.azure.com';
+
+/** Whether a CSP host source like https://*.example.com allows `url`. */
+function allows(source: string, url: string): boolean {
+  const { protocol, host } = new URL(url);
+  const [scheme, pattern] = source.split('://') as [string, string];
+  if (`${scheme}:` !== protocol) return false;
+  return pattern.startsWith('*.') ? host.endsWith(pattern.slice(1)) : host === pattern;
+}
 
 describe('Content-Security-Policy (vercel.json)', () => {
   it("allows exactly one API origin in connect-src, and it is config.json's apiBaseUrl origin", () => {
     const connect = csp().get('connect-src') ?? [];
     const apiOrigins = connect.filter(
-      source => source !== "'self'" && source !== SIGN_IN && !SIGNALR.includes(source)
+      source =>
+        source !== "'self'" &&
+        source !== SIGN_IN &&
+        !SIGNALR.includes(source) &&
+        source !== RUM_INGESTION
     );
     expect(apiOrigins).toEqual([new URL(config.apiBaseUrl).origin]);
   });
 
-  it('allows sign-in and SignalR, and nothing else beyond self', () => {
+  it("lets browser RUM reach config.json's ingestion endpoint, and nothing else of Azure Monitor", () => {
+    const connect = csp().get('connect-src') ?? [];
+    expect(connect.filter(source => source.includes('applicationinsights'))).toEqual([
+      RUM_INGESTION,
+    ]);
+    const endpoint =
+      config.rumConnectionString &&
+      connectionStringField(config.rumConnectionString, 'IngestionEndpoint');
+    if (endpoint) {
+      expect(allows(RUM_INGESTION, endpoint)).toBe(true);
+    }
+    expect(allows(RUM_INGESTION, 'https://westus2-0.in.applicationinsights.azure.com/')).toBe(true);
+    expect(allows(RUM_INGESTION, 'https://js.monitor.azure.com/scripts/b/ai.config.1.cfg.json')).toBe(
+      false
+    );
+  });
+
+  it('allows sign-in, SignalR and RUM ingestion, and nothing else beyond self', () => {
     const directives = csp();
     expect(directives.get('default-src')).toEqual(["'self'"]);
     expect(directives.get('connect-src')).toEqual(
-      expect.arrayContaining(["'self'", SIGN_IN, ...SIGNALR])
+      expect.arrayContaining(["'self'", SIGN_IN, ...SIGNALR, RUM_INGESTION])
     );
     // 'self' because Entra redirects MSAL's silent-renew iframe back to
     // silent-renew.html on this origin; without it the iframe is blocked.

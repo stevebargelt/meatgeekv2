@@ -356,6 +356,8 @@ public enum CookActivityPresenter {
         let what: String
         switch alarm.kind {
         case .smokerOutOfRange: what = "Smoker out of Range"
+        // #298: the server puts only a Smoker out of Range Alarm here.
+        case .foodProbeLost: return nil
         }
         let unit = state.temperatureUnit
         let target = state.targetTemps?.grill.map { " (target \(degrees($0, unit: unit)))" } ?? ""
@@ -367,13 +369,16 @@ public enum CookActivityPresenter {
     }
 
     /// The cook's open Alarm as the content carries it (#296), as the
-    /// server sends it: without its id.
+    /// server sends it: without its id. Only a Smoker out of Range Alarm
+    /// goes on the lock screen (#298).
     private static func alarm(_ cook: Cook) -> Components.Schemas.CookActivityAlarm? {
-        guard let open = (cook.alarms ?? []).first(where: { $0.clearedAt == nil }) else { return nil }
+        guard let open = (cook.alarms ?? []).first(where: {
+            $0.clearedAt == nil && $0.kind == .smokerOutOfRange && $0.temperature != nil
+        }), let temperature = open.temperature else { return nil }
         return .init(
             kind: open.kind,
             raisedAt: iso(open.raisedAt),
-            temperature: open.temperature,
+            temperature: temperature,
             acknowledgedAt: open.acknowledgedAt.map(iso)
         )
     }

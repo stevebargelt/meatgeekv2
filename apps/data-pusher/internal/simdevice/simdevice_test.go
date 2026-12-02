@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -869,6 +870,73 @@ func TestMain_SmokerUsageErrors(t *testing.T) {
 		{"--smoker", "hot"},
 		{"--smoker", "NaN"},
 		{"--smoker", "+Inf"},
+	} {
+		res := runMain(t, args, validEnv, nil)
+		if res.code != ExitUsage {
+			t.Errorf("args %q: exit = %d, want %d", args, res.code, ExitUsage)
+		}
+		if len(res.mock.Calls()) != 0 {
+			t.Errorf("args %q: published despite bad usage", args)
+		}
+	}
+}
+
+// --no-food drops one Food Port from every reading, as an unplugged probe
+// (#298): the field is absent, the other Ports keep their curve.
+func TestMain_NoFoodDropsThatFoodPort(t *testing.T) {
+	res := runMain(t, []string{"--count", "3", "--no-food", "2"}, validEnv, nil)
+	if res.code != ExitOK {
+		t.Fatalf("exit = %d; stderr=%q", res.code, res.stderr)
+	}
+	calls := res.mock.Calls()
+	if len(calls) != 3 {
+		t.Fatalf("publish calls = %d, want 3", len(calls))
+	}
+	for i, call := range calls {
+		if strings.Contains(string(call.Payload), "food2Temp") {
+			t.Errorf("call %d still carries food2Temp: %s", i, call.Payload)
+		}
+		var reading wire.TemperatureReading
+		if err := json.Unmarshal(call.Payload, &reading); err != nil {
+			t.Fatalf("call %d payload: %v", i, err)
+		}
+		want := *SyntheticStatus("sim-device-1", i).Temps.Food1Temp
+		if reading.Food1Temp == nil || *reading.Food1Temp != want {
+			t.Errorf("call %d food1Temp = %v, want the synthetic %v", i, reading.Food1Temp, want)
+		}
+		if reading.SmokerTemp == nil {
+			t.Errorf("call %d lost its smokerTemp", i)
+		}
+	}
+}
+
+// Every Food Port, 1 to 4, is accepted and drops only its own field. The
+// synthetic curve has Ports 1 and 2 only, so 3 and 4 leave both in place.
+func TestMain_NoFoodEachPort(t *testing.T) {
+	for port := 1; port <= 4; port++ {
+		res := runMain(t, []string{"--no-food", strconv.Itoa(port)}, validEnv, nil)
+		if res.code != ExitOK {
+			t.Fatalf("--no-food %d: exit = %d; stderr=%q", port, res.code, res.stderr)
+		}
+		calls := res.mock.Calls()
+		if len(calls) != 1 {
+			t.Fatalf("--no-food %d: publish calls = %d, want 1", port, len(calls))
+		}
+		payload := string(calls[0].Payload)
+		for other := 1; other <= 2; other++ {
+			field := fmt.Sprintf("food%dTemp", other)
+			if got, want := strings.Contains(payload, field), other != port; got != want {
+				t.Errorf("--no-food %d: %s present = %v, want %v: %s", port, field, got, want, payload)
+			}
+		}
+	}
+}
+
+func TestMain_NoFoodUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"--no-food", "0"},
+		{"--no-food", "5"},
+		{"--no-food", "two"},
 	} {
 		res := runMain(t, args, validEnv, nil)
 		if res.code != ExitUsage {

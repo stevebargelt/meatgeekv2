@@ -543,7 +543,18 @@ final class Proof {
     func release() throws {
         // From the cook's screen back to the device's.
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        let start = app.buttons[ID.detailStartCook]
+        let open = app.buttons[ID.detailOpenCook]
+        _ = try Live.firstOf("device screen", bound: LiveBound.app, [
+            ("Start cook", { start.exists }),
+            ("Open cook", { open.exists }),
+        ])
+        // #634: since #552 shows the Configuration section always (before,
+        // only for a device with a configuration), Release sits below the
+        // fold, and the List builds no row before it scrolls into view.
         let release = app.buttons[ID.detailRelease]
+        let swipes = LiveScroll.reveal(limit: 3, shows: { release.exists }, swipe: { app.swipeUp() })
+        if swipes > 0 { log("Swiped up \(swipes) time(s) to Release on the device screen") }
         try Live.waitFor(release, "Release on the device screen")
         release.tap()
         let confirm = app.buttons.matching(identifier: ID.confirmRelease).firstMatch

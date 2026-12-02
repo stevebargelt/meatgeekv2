@@ -237,6 +237,17 @@ struct CookActivityPresenterTests {
         cook.alarms = [cleared]
         #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == nil)
 
+        // #298: only a Smoker out of Range Alarm goes on the lock screen.
+        let lost = Components.Schemas.Alarm(
+            id: "foodProbeLost:2", kind: .foodProbeLost, raisedAt: fixedNow, foodPort: ._2, cutId: "cut-1"
+        )
+        cook.alarms = [lost]
+        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == nil)
+        cook.alarms = [lost, raised]
+        #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == .init(
+            kind: .smokerOutOfRange, raisedAt: "2026-11-22T18:00:00.000Z", temperature: 350
+        ))
+
         cook.alarms = [raised]
         cook.status = .completed
         #expect(CookActivityPresenter.content(for: cook, reading: nil, unit: .fahrenheit, now: fixedNow).alarm == nil)
@@ -386,6 +397,11 @@ struct CookActivityStatesTests {
         let open = CookActivityPresentation.Alarm(text: "Smoker out of Range at 350° (target 300°)", acknowledged: false)
         #expect(Self.present(state).alarm == open)
         #expect(Self.present(state, isStale: true).alarm == open)
+
+        // #298: the server puts only a Smoker out of Range Alarm here; any other kind is not shown.
+        var other = state
+        other.alarm = .init(kind: .foodProbeLost, raisedAt: Self.iso(0), temperature: 0)
+        #expect(Self.present(other).alarm == nil)
 
         state.alarm?.acknowledgedAt = Self.iso(30)
         #expect(Self.present(state).alarm == .init(text: "Smoker out of Range at 350° (target 300°) · Acknowledged", acknowledged: true))

@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 
-import type { Cook, Milestone, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import type { Alarm, Cook, Milestone, StartCookRequest } from '@meatgeekv2/api-interfaces';
 
 import { clock } from '../lib/clock';
 import {
@@ -56,8 +56,19 @@ import {
  *   8. `POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge` is 200: the
  *      Milestone is acknowledged, keeps its `reachedAt`, and the Cook's Smoker
  *      Target is the Milestone's;
- *   9. `POST /cooks/{cookId}/stop` is 200 and the stopped Cook keeps both;
- *  10. always, whatever failed before: no Cook is left active on the device,
+ *   9. #298 Food Probe Lost: `simdevice --twin --count 2 --interval 30s
+ *      --no-food 1` sends two readings without Food 1, 30 s apart (real time:
+ *      the rule counts the Readings' own timestamps);
+ *  10. `GET /cooks/{cookId}` is polled until it has one open Food Probe Lost
+ *      Alarm for Food Port 1 and the Cut, raised at the first reading 30 s
+ *      after the first one without. `METRIC food-probe-lost-ms`: simdevice's
+ *      exit to the Alarm being readable;
+ *  11. `simdevice --twin --count 2 --interval 30s` sends Food 1 again on two
+ *      readings, and `GET /cooks/{cookId}` is polled until the Alarm is
+ *      cleared at the second one's timestamp;
+ *  12. `POST /cooks/{cookId}/stop` is 200 and the stopped Cook keeps the
+ *      Milestone, the Smoker Target and the cleared Alarm;
+ *  13. always, whatever failed before: no Cook is left active on the device,
  *      and the made-up token is removed if it is still there.
  */
 
@@ -75,6 +86,33 @@ export const MILESTONE_SMOKER_TARGET = 250;
 
 const SIMDEVICE_ARGS = ['--twin', '--count', '2', '--interval', '2s', '--timeout', '60s'];
 const SIMDEVICE_KILL_MS = 120_000;
+
+/** alarm-rule.ts FOOD_PROBE_LOST_MS: the first reading this long after the
+ *  first one without the Food Port raises the Alarm. */
+export const FOOD_PROBE_LOST_MS = 30 * 1000;
+
+/** Two readings 30 s apart without the Cut's Food Port: the second raises the Alarm. */
+export const NO_FOOD_ARGS = [
+  '--twin',
+  '--count',
+  '2',
+  '--interval',
+  '30s',
+  '--no-food',
+  String(CUT_FOOD_PORT),
+  '--timeout',
+  '60s',
+];
+
+/** Two readings with the Food Port back: the second clears the Alarm. */
+export const FOOD_BACK_ARGS = ['--twin', '--count', '2', '--interval', '30s', '--timeout', '60s'];
+const FOOD_PROBE_KILL_MS = 150_000;
+
+/** Poll pacing for the Food Probe Lost Alarm to be raised and cleared, on the injected clock. */
+export const FOOD_PROBE_POLL: { readonly intervalMs: number; readonly capMs: number } = {
+  intervalMs: 2_000,
+  capMs: 90_000,
+};
 
 const ACKNOWLEDGE_ROUTE = '/cooks/{cookId}/milestones/{milestoneId}/acknowledge';
 
@@ -131,6 +169,107 @@ function reachedAtSecondReading(
   return true;
 }
 
+/** Runs `simdevice --twin <args>` and returns its two readings; fails unless
+ *  it applied cook `id` and printed the twin line and two readings. */
+async function sendTwo(
+  api: AcceptanceApi,
+  id: string,
+  args: string[],
+  timeoutMs: number
+): Promise<SentReading[]> {
+  const run = await api.runSimDevice(args, { timeoutMs });
+  expectSimDeviceExit0(run);
+  const [twin, ...readings] = run.messages;
+  if (run.unparsedLines !== 0 || readings.length !== 2) {
+    throw new ProofFailure(
+      `simdevice printed ${run.messages.length} JSON line(s) and ${run.unparsedLines} ` +
+        'other line(s) on stdout, expected the twin line and 2 reading lines'
+    );
+  }
+  const applied =
+    isObject(twin) && isObject(twin['reported']) ? twin['reported']['activeCookId'] : undefined;
+  if (applied !== id) {
+    throw new ProofFailure(
+      `the device applied cook ${show(applied)}, not ${id}: its readings are not tagged ` +
+        'with the cook'
+    );
+  }
+  return readings.map(reading => parseSentReading(api, reading));
+}
+
+/** The cook's only Food Probe Lost Alarm, or `undefined` while it has none;
+ *  fails on more than one or on one not for Food Port {@link CUT_FOOD_PORT},
+ *  Cut `cutId` and `raisedAt`. Alarms of other kinds are not this proof's. */
+function foodProbeAlarm(
+  api: AcceptanceApi,
+  response: AcceptanceResponse<Cook>,
+  cutId: string,
+  raisedAt: string
+): Alarm | undefined {
+  const alarms = (response.body?.alarms ?? []).filter(a => a.kind === 'foodProbeLost');
+  if (alarms.length === 0) {
+    return undefined;
+  }
+  api.check(
+    response,
+    alarms.length === 1,
+    `the cook has ${alarms.length} Food Probe Lost Alarms, not one`
+  );
+  const alarm = alarms[0];
+  api.check(
+    response,
+    alarm.foodPort === CUT_FOOD_PORT && alarm.cutId === cutId,
+    `the Alarm is for Food Port ${show(alarm.foodPort)} and Cut ${show(alarm.cutId)}, not ` +
+      `Food Port ${CUT_FOOD_PORT} and Cut ${cutId}`
+  );
+  api.check(
+    response,
+    sameInstant(alarm.raisedAt, raisedAt),
+    `the Alarm was raised at ${show(alarm.raisedAt)}, not at the timestamp of the first ` +
+      `reading 30 s after the first one without Food ${CUT_FOOD_PORT}, ${raisedAt}`
+  );
+  api.check(
+    response,
+    alarm.id === `foodProbeLost:${CUT_FOOD_PORT}:${alarm.raisedAt}`,
+    `the Alarm's id is ${show(alarm.id)}`
+  );
+  api.check(
+    response,
+    alarm.temperature === undefined,
+    `a Food Probe Lost Alarm has temperature ${show(alarm.temperature)}`
+  );
+  return alarm;
+}
+
+/** Polls `GET /cooks/{cookId}` until `done` holds for it, at most `FOOD_PROBE_POLL.capMs`. */
+async function pollCook(
+  api: AcceptanceApi,
+  id: string,
+  done: (response: AcceptanceResponse<Cook>) => boolean,
+  what: string
+): Promise<AcceptanceResponse<Cook>> {
+  const deadline = clock().now() + FOOD_PROBE_POLL.capMs;
+  for (;;) {
+    const response = await api.request<Cook>({
+      method: 'GET',
+      path: `/cooks/${encodeURIComponent(id)}`,
+      route: '/cooks/{cookId}',
+    });
+    api.expectStatus(response, 200);
+    if (done(response)) {
+      return response;
+    }
+    if (clock().now() + FOOD_PROBE_POLL.intervalMs > deadline) {
+      throw new ProofFailure(
+        `${what} within the ${FOOD_PROBE_POLL.capMs / 1000} s cap; last alarms ` +
+          show(response.body?.alarms),
+        response
+      );
+    }
+    await clock().sleep(FOOD_PROBE_POLL.intervalMs);
+  }
+}
+
 export default defineProofs('milestone reached', () => {
   let registered = false;
   let phoneRegistered = false;
@@ -141,6 +280,11 @@ export default defineProofs('milestone reached', () => {
   let sentAt: number | undefined;
   let reached: Milestone | undefined;
   let acknowledged: Milestone | undefined;
+  let cutId: string | undefined;
+  let lostAt: SentReading | undefined;
+  let lostSentAt: number | undefined;
+  let lost: Alarm | undefined;
+  let cleared: Alarm | undefined;
 
   const startedCook = (): { cookId: string; milestoneId: string } => {
     if (!cookId || !milestoneId) {
@@ -242,6 +386,7 @@ export default defineProofs('milestone reached', () => {
         );
         cookId = body.id;
         milestoneId = milestone;
+        cutId = body.cuts![0].id;
       },
     },
     {
@@ -368,11 +513,85 @@ export default defineProofs('milestone reached', () => {
       },
     },
     {
-      name: 'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its acknowledged Milestone and Smoker Target',
+      name: `simdevice --twin --count 2 --interval 30s --no-food ${CUT_FOOD_PORT} sends two readings without the Cut's Food Port, 30 s apart`,
       async run(api: AcceptanceApi) {
-        const { cookId: id, milestoneId: milestone } = startedCook();
+        const { cookId: id } = startedCook();
         if (acknowledged === undefined) {
           throw new Error('the Milestone was not acknowledged in an earlier proof');
+        }
+        const readings = await sendTwo(api, id, NO_FOOD_ARGS, FOOD_PROBE_KILL_MS);
+        const first = Date.parse(readings[0].timestamp);
+        lostAt = readings.find(r => Date.parse(r.timestamp) - first >= FOOD_PROBE_LOST_MS);
+        if (!lostAt) {
+          throw new ProofFailure(
+            `simdevice's readings span less than 30 s: ${readings[0].timestamp} to ` +
+              readings[1].timestamp
+          );
+        }
+        lostSentAt = clock().now();
+      },
+    },
+    {
+      name: `GET /cooks/{cookId} shows a Food Probe Lost Alarm for Food Port ${CUT_FOOD_PORT} and the Cut, raised 30 s after the first reading without it`,
+      async run(api: AcceptanceApi) {
+        const { cookId: id } = startedCook();
+        if (!lostAt || lostSentAt === undefined || !cutId) {
+          throw new Error('no readings without the Food Port were sent by an earlier proof');
+        }
+        const raisedAt = lostAt.timestamp;
+        const cut = cutId;
+        const response = await pollCook(
+          api,
+          id,
+          r => foodProbeAlarm(api, r, cut, raisedAt) !== undefined,
+          'no Food Probe Lost Alarm was raised'
+        );
+        const alarm = foodProbeAlarm(api, response, cut, raisedAt)!;
+        api.check(
+          response,
+          alarm.clearedAt === undefined && alarm.acknowledgedAt === undefined,
+          `the new Alarm has clearedAt ${show(alarm.clearedAt)} and acknowledgedAt ` +
+            show(alarm.acknowledgedAt)
+        );
+        api.metric('food-probe-lost-ms', clock().now() - lostSentAt);
+        lost = alarm;
+      },
+    },
+    {
+      name: `simdevice --twin --count 2 --interval 30s sends Food ${CUT_FOOD_PORT} again, and GET /cooks/{cookId} shows the Alarm cleared at the second reading`,
+      async run(api: AcceptanceApi) {
+        const { cookId: id } = startedCook();
+        if (lost === undefined || !cutId) {
+          throw new Error('no Food Probe Lost Alarm was raised in an earlier proof');
+        }
+        const readings = await sendTwo(api, id, FOOD_BACK_ARGS, FOOD_PROBE_KILL_MS);
+        const clearedAt = readings[1].timestamp;
+        const cut = cutId;
+        const raisedAt = lost.raisedAt;
+        const response = await pollCook(
+          api,
+          id,
+          r => foodProbeAlarm(api, r, cut, raisedAt)?.clearedAt !== undefined,
+          'the Food Probe Lost Alarm was not cleared'
+        );
+        const alarm = foodProbeAlarm(api, response, cut, raisedAt)!;
+        api.check(
+          response,
+          sameInstant(alarm.clearedAt!, clearedAt),
+          `the Alarm was cleared at ${show(alarm.clearedAt)}, not at the second reading's ` +
+            `timestamp ${clearedAt}`
+        );
+        cleared = alarm;
+      },
+    },
+    {
+      name: 'POST /cooks/{cookId}/stop stops the cook: 200, and it keeps its acknowledged Milestone, Smoker Target and cleared Alarm',
+      async run(api: AcceptanceApi) {
+        const { cookId: id, milestoneId: milestone } = startedCook();
+        if (acknowledged === undefined || cleared === undefined) {
+          throw new Error(
+            'the Milestone was not acknowledged, or the Alarm not cleared, in an earlier proof'
+          );
         }
         const response = await stopCook(api, id);
         api.check(
@@ -391,6 +610,12 @@ export default defineProofs('milestone reached', () => {
           response.body.smokerTarget === MILESTONE_SMOKER_TARGET,
           `the stopped cook's smokerTarget is ${show(response.body.smokerTarget)}, not ` +
             `${MILESTONE_SMOKER_TARGET}`
+        );
+        const alarms = (response.body.alarms ?? []).filter(a => a.kind === 'foodProbeLost');
+        api.check(
+          response,
+          alarms.length === 1 && JSON.stringify(alarms[0]) === JSON.stringify(cleared),
+          `the stopped cook's Food Probe Lost Alarms are ${show(alarms)}, not ${show([cleared])}`
         );
       },
     },
