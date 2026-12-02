@@ -23,6 +23,10 @@ function authenticators(node, path = []) {
 const isAzureAuth = (name) => name === 'azure_auth' || String(name).startsWith('azure_auth/');
 
 test('no receiver authenticates callers with azure_auth', () => {
+  // The search can fail: it finds the exporter's azure_auth, so an empty result below means none is there.
+  assert.deepEqual(authenticators(config.exporters, ['exporters']), [
+    { path: 'exporters.otlp_http/azuremonitor.auth', name: 'azure_auth' },
+  ]);
   assert.deepEqual(
     authenticators(config.receivers, ['receivers']).filter((a) => isAzureAuth(a.name)),
     [],
@@ -30,8 +34,13 @@ test('no receiver authenticates callers with azure_auth', () => {
 });
 
 test('azure_auth has no server block, so it never validates inbound tokens', () => {
-  for (const [id, ext] of Object.entries(config.extensions)) {
-    if (isAzureAuth(id)) assert.equal(ext?.server, undefined, `${id} has a server block`);
+  const azureAuths = Object.entries(config.extensions).filter(([id]) => isAzureAuth(id));
+  assert.deepEqual(
+    azureAuths.map(([id]) => id),
+    ['azure_auth'],
+  );
+  for (const [id, ext] of azureAuths) {
+    assert.equal(ext?.server, undefined, `${id} has a server block`);
   }
 });
 

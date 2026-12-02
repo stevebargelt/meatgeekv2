@@ -119,6 +119,11 @@ jobs:
           "./$bin" --config ../apps/collector/config.sample.yaml >collector.log 2>&1 &
           pid=$!
           sleep 60
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::The collector exited before the 60 s were up. Its log:"
+            cat collector.log
+            exit 1
+          fi
           rss_kb=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status")
           kill "$pid"
           wait "$pid" || true

@@ -8,10 +8,10 @@ Onboarding installs it (#433 ticket 6b). Not an Nx project.
 
 | File | What it is |
 |---|---|
-| `manifest.yaml` | The OCB manifest: exactly the seven components below, all at one collector version |
+| `manifest.yaml` | The OCB manifest: exactly the seven components below, all at one collector version (its confmap providers are on the matching v1.x release) |
 | `build.sh` | Builds `build/meatgeek-otelcol_<version>_linux_arm64`, `..._linux_armv7`, a binary for this machine, and `build/SHA256SUMS` |
 | `config.sample.yaml` | The configuration onboarding installs, with the per-Device values as environment variables |
-| `check.sh` | The tests in `tests/`, a build for this machine, its component list, and `validate` on the sample configuration |
+| `check.sh` | Lints (`.eslintrc.json`) and runs the tests in `tests/`, a build for this machine, its component list, and `validate` on the sample configuration |
 
 Components: the `otlp` and `journald` receivers, the `memory_limiter` and `batch` processors, the `otlp_http`
 exporter, and the `file_storage` and `azure_auth` extensions.
@@ -22,11 +22,11 @@ either.
 
 ## Commands
 
-Need Node (with `corepack npm ci` run at the root, for `js-yaml`) and any Go 1.21 or later; `build.sh` pins the Go
+Need Node (with `corepack npm ci` run at the root, for `js-yaml` and `eslint`) and any Go 1.21 or later; `build.sh` pins the Go
 toolchain it builds with, so the same commit gives the same bytes.
 
 ```sh
-bash apps/collector/check.sh                   # tests, host build, components, validate
+bash apps/collector/check.sh                   # lint, tests, host build, components, validate
 bash apps/collector/build.sh                   # host, arm64 and armv7, plus SHA256SUMS
 bash apps/collector/build.sh arm64             # one target
 node --test apps/collector/tests/*.test.mjs    # the tests alone

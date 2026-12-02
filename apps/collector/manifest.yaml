@@ -1,7 +1,8 @@
 # The OpenTelemetry Collector Builder (OCB) manifest for the collector that runs on the Device (#433 decision 4).
 # Exactly these seven components and no others; tests/manifest.test.mjs fails on any change to the set.
-# Every collector module is pinned to the same version as the builder in build.sh (BUILDER_VERSION), which must be
-# at least 0.148 (the first release with azure_auth's certificate support and past GHSA-pjv4-3c63-699f).
+# Every component and the distribution are pinned to the same version as the builder in build.sh (BUILDER_VERSION),
+# which must be at least 0.148 (the first release with azure_auth's certificate support and past GHSA-pjv4-3c63-699f).
+# The confmap providers follow the collector's v1.x module line: the release that goes with that version.
 dist:
   name: meatgeek-otelcol
   description: MeatGeek Device collector (otlp, journald, batch, memory_limiter, file_storage, otlphttp, azure_auth)
