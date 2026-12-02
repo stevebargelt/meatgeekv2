@@ -390,8 +390,12 @@ def main(argv):
     elif cmd == "sync":
         days = int(opt(args, "--days", "7"))
         since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+        # Never earlier than the issue itself: checks from before it were migrated by hand
+        # (re-importing them flooded MeatGeek's issue with 139 duplicates).
+        created = gh("issue", "view", str(n), "-R", REPO, "--json", "createdAt", "-q", ".createdAt").strip()
+        since = max(since, created[:19])
         prs = gh("pr", "list", "-R", REPO, "--state", "merged", "--search", f"merged:>={since}", "--limit", "200",
-                 "--json", "number", "-q", ".[].number").split()
+                 "--json", "number,mergedAt", "-q", f'.[] | select(.mergedAt >= "{since}") | .number').split()
         print(f"added {sum(add_pr(items, int(p)) for p in prs)} item(s) from {len(prs)} pull request(s) merged since {since}")
     elif cmd == "add":
         spec = int(opt(args, "--spec"))
