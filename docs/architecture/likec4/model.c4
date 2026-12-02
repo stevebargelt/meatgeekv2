@@ -478,7 +478,7 @@ model {
         collector = service 'OTLP collector' {
           #scaffold
           technology 'Container App, native-otlp module'
-          description 'Terraform is on main but count-guarded off (enable_native_otlp = false). No span from the Pi has reached App Insights.'
+          description 'Terraform is on main but count-guarded off (enable_native_otlp = false). No span from the Pi has reached App Insights. ADR 0022 replaces this Container App with a collector on each Pi, so it goes away.'
         }
         metricAlerts = service 'Metric alerts' {
           description 'function-failure-rate (App Insights requests/failed > 5 in 5 min), cosmos-429-rate (Cosmos 429s > 50 in 15 min), signalr-connection-failure-rate (SignalR SystemErrors > 5%).'
@@ -773,7 +773,7 @@ model {
     }
     edge.pusher.tracing -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
       #notBuilt
-      description 'The exporter is in the code; it is a no-op until OTEL_EXPORTER_OTLP_ENDPOINT is set and the collector is switched on.'
+      description 'The exporter is in the code; it is a no-op until OTEL_EXPORTER_OTLP_ENDPOINT is set. ADR 0022 points it at a collector on the Pi instead of this one.'
     }
     edge.controller -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
       #notBuilt
