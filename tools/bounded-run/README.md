@@ -16,7 +16,8 @@ node tools/bounded-run/run-tests.mjs   # its own tests (CI's no-real-time-guard 
 | Exit code | Meaning |
 |---|---|
 | the command's | It exited within the limit (128 + n when signal n ended it) |
-| 124 | Every attempt passed the limit. A command that exits 124 by itself also gives 124. Only a timeout writes the `::error::bounded-run: gave up` line. |
+| 124 | Every attempt passed the limit, or a timed-out run's processes outlived `SIGKILL` (it is not retried then). A command that exits 124 by itself also gives 124. Only a timeout writes a `::error::bounded-run:` line. |
+| 127 | The command could not be started (not found, not executable); a `::error::bounded-run: could not start` line says why |
 | 2 | A usage error |
 
 On a timeout it writes a `::warning::` annotation, or `::error::` on the last attempt, then one line per process

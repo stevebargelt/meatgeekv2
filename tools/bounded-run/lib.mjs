@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 
 export const TIMED_OUT = 124; // the code timeout(1) uses
+export const NOT_STARTED = 127; // the shell's "command not found"
 
 const USAGE = 'usage: bounded-run.mjs --limit-seconds N [--attempts N] -- <command> [args...]';
 
@@ -60,6 +61,7 @@ export async function boundedRun({
   spawn = nodeSpawn,
   log = line => console.error(line),
   onSpawn = () => {},
+  waitForGroupExit = groupGone,
 }) {
   const shown = [command, ...args].join(' ');
   const seconds = limitMs / 1000;
@@ -73,8 +75,13 @@ export async function boundedRun({
     process.on('SIGTERM', onTerm);
     process.on('SIGINT', onInt);
     let timedOut = false;
-    const exited = new Promise((resolve, reject) => {
-      child.on('error', reject);
+    let startError = null;
+    const exited = new Promise(resolve => {
+      // Spawning failed (ENOENT, EACCES): there is no process and no 'exit' event.
+      child.on('error', e => {
+        startError = e;
+        resolve(NOT_STARTED);
+      });
       child.on('exit', (code, signal) => resolve(code ?? 128 + (constants.signals[signal] ?? 0)));
     });
     const cancel = startTimer(limitMs, () => {
@@ -97,8 +104,20 @@ export async function boundedRun({
       process.off('SIGTERM', onTerm);
       process.off('SIGINT', onInt);
     }
+    if (startError) {
+      log(`::error::bounded-run: could not start \`${shown}\`: ${startError.message}`);
+      return NOT_STARTED;
+    }
     if (!timedOut) return code;
-    await groupGone(child.pid);
+    if (!(await waitForGroupExit(child.pid))) {
+      // Running the command again beside a survivor would share its files and locks.
+      log(
+        `::error::bounded-run: \`${shown}\`'s processes outlived SIGKILL; not running it again. ` +
+          'They are now:'
+      );
+      log(describeProcessGroup(child.pid));
+      return TIMED_OUT;
+    }
   }
   log(
     `::error::bounded-run: gave up after ${attempts} attempt${attempts === 1 ? '' : 's'} of \`${shown}\``
@@ -114,11 +133,18 @@ function killGroup(pgid, signal) {
   }
 }
 
-/** Waits until no live process is left in the group (a killed one can take a moment to die). */
+/**
+ * Waits until no live process is left in the group (a killed one can take a
+ * moment to die). Resolves false when one is still alive after about 5 s, as a
+ * process in uninterruptible sleep (state D) can be; true otherwise, and true
+ * where there is no /proc to look in.
+ */
 async function groupGone(pgid, { procRoot = '/proc' } = {}) {
-  for (let i = 0; i < 100 && members(pgid, procRoot)?.some(m => m.state !== 'Z'); i++) {
+  const alive = () => members(pgid, procRoot)?.some(m => m.state !== 'Z') ?? false;
+  for (let i = 0; i < 100 && alive(); i++) {
     await new Promise(res => setTimeout(res, 50));
   }
+  return !alive();
 }
 
 function readStat(procRoot, pid) {
@@ -165,9 +191,10 @@ function read(file) {
 /**
  * Each process in group `pgid`: its command line and state, then each thread's
  * name, wait channel and current syscall (the first number in
- * /proc/<pid>/task/<tid>/syscall; "running" when it is in user space). A main
- * thread in futex_wait with the event loop's thread idle in ep_poll points at a
- * lock in native code; every thread in ep_poll points at a wait for I/O or a child.
+ * /proc/<pid>/task/<tid>/syscall; "running" when it is in user space). In Node
+ * the main thread runs the event loop: in a futex wait (syscall 202) it is stuck
+ * on a lock in native code; in ep_poll (syscall 281) it is waiting for I/O or a
+ * child. Node's worker threads sit in a futex wait whether or not anything is wrong.
  */
 export function describeProcessGroup(pgid, { procRoot = '/proc' } = {}) {
   const procs = members(pgid, procRoot);

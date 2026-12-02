@@ -68,11 +68,14 @@ the event loop would look like this.
 
 So the Lint step runs under `tools/bounded-run` (see its [README](../../tools/bounded-run/README.md)) with a
 3-minute limit and 2 attempts. A hang then costs the leg about 3 minutes instead of failing it at the job's
-20-minute `timeout-minutes`. Before the kill, the log gets every thread of every process in the step's group, from
-`/proc`: its state, kernel wait channel (`wchan`) and current syscall. The next hang's log shows which process is
-stuck and on what. A main thread in `futex_wait` points at a lock in native code (the addon or SQLite). Every
-thread idle in `ep_poll` points at a wait on a socket or a child. A child in state `Z` that the parent never reaped
-means the parent's event loop is blocked.
+20-minute `timeout-minutes`. Before the kill, the log gets every process in the step's group, from `/proc`: its
+state, then each of its threads with the thread's kernel wait channel (`wchan`) and current syscall. The next hang's
+log shows which process is stuck and on what. In Node the main thread (the one whose id is the pid) runs the event
+loop. A main thread in a futex wait (`syscall=202`, `wchan=futex_do_wait` on the runners' kernels) points at a lock
+in native code (the addon or SQLite). A main thread in `ep_poll` (`syscall=281`) is waiting on a socket, a pipe or a
+child. Node's worker threads sit in a futex wait whether or not anything is wrong, so read the main thread's line.
+A child in state `Z` that the parent never reaped means the parent's event loop is blocked. If the group outlives
+`SIGKILL` (a process in state `D`), bounded-run says so, dumps it again and does not retry.
 
 ### test-repeat (HAR-107)
 

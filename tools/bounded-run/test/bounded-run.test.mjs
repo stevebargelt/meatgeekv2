@@ -145,6 +145,48 @@ test('a hang on the first attempt is retried, and the retry’s exit code is ret
   }
 });
 
+test('a command that cannot be started fails with 127 and says why, not with 1', async () => {
+  const timer = fakeTimer();
+  const out = capture();
+  const code = await boundedRun({
+    command: '/nonexistent/bounded-run-no-such-command',
+    args: [],
+    limitMs: 180_000,
+    attempts: 2,
+    startTimer: timer.start,
+    log: out.log,
+  });
+  assert.equal(code, 127);
+  assert.equal(timer.armed.length, 1, 'not retried');
+  assert.ok(timer.armed[0].cancelled);
+  assert.match(out.text(), /::error::bounded-run: could not start .*ENOENT/);
+});
+
+test('a hang whose processes outlive the kill is not retried', async () => {
+  const timer = fakeTimer();
+  const out = capture();
+  const waited = [];
+  let pid;
+  const run = boundedRun({
+    command: NODE,
+    args: ['-e', HANG],
+    limitMs: 180_000,
+    attempts: 2,
+    startTimer: timer.start,
+    log: out.log,
+    onSpawn: child => (pid = child.pid),
+    // Stands in for a process in state D, which SIGKILL cannot end.
+    waitForGroupExit: async pgid => (waited.push(pgid), false),
+  });
+  await timer.armedCount(1);
+  timer.fire();
+  assert.equal(await run, 124);
+  assert.deepEqual(waited, [pid]);
+  assert.equal(timer.armed.length, 1, 'no second attempt beside a survivor');
+  assert.match(out.text(), /::error::bounded-run: .* outlived SIGKILL; not running it again/);
+  assert.doesNotMatch(out.text(), /gave up after/);
+});
+
 test('describeProcessGroup lists each member of the group with its threads', () => {
   const text = describeProcessGroup(pgidOf(process.pid));
   assert.match(text, new RegExp(`^pid ${process.pid} `, 'm'));
