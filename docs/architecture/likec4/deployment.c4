@@ -73,9 +73,9 @@ deployment {
     }
 
     saas vercelHost 'Vercel' {
-      technology 'Hobby, Git integration, production branch main'
+      technology 'Hobby, Git deployments off; deployed by the Vercel CLI from GitHub Actions'
       web = instanceOf meatgeek.web {
-        description 'https://meatgeekv2-web.vercel.app, built by Vercel from every push to main.'
+        description 'https://meatgeekv2-web.vercel.app, deployed by web-deploy-prod.yml when a main merge changes the web.'
       }
     }
 
@@ -88,7 +88,7 @@ deployment {
 views {
   deployment view devDeployment {
     title 'Deployment: dev'
-    description 'What runs where. The web app is served by Vercel (production, built from main) and calls the dev API. The iOS app is not distributed: it runs on the iPhone of a developer, from Xcode, and in a simulator on the macOS runner for the daily live iOS proof. Azure Monitor native OTLP ingestion (a DCE and DCR, enable_native_otlp) is on in dev, but no Pi sends to it yet; the simulated device runs only on the CI runner, in the dev acceptance jobs.'
+    description 'What runs where. The web app is served by Vercel (production, deployed from main by web-deploy-prod.yml) and calls the dev API. The iOS app is not distributed: it runs on the iPhone of a developer, from Xcode, and in a simulator on the macOS runner for the daily live iOS proof. Azure Monitor native OTLP ingestion (a DCE and DCR, enable_native_otlp) is on in dev, but no Pi sends to it yet; the simulated device runs only on the CI runner, in the dev acceptance jobs.'
     include dev.**
   }
 }
