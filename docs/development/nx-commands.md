@@ -267,8 +267,9 @@ nx deploy api --functionApp=$(terraform output -raw function_app_name)
 ```
 
 > **The web frontend deploys through Vercel, not through Nx or a workflow.**
-> Vercel's Git integration builds each push to `main` that changes the web or
-> a workspace package it depends on, with the settings in `apps/web/vercel.json`
+> Vercel's Git integration builds each push to `main` except one whose every
+> change is in a workspace package the web does not depend on
+> ([CI/CD](ci-cd.md#prod)), with the settings in `apps/web/vercel.json`
 > (`npm ci`, then `npx nx build web --skip-nx-cache`, both at the repository
 > root, serving `dist/apps/web`) and publishes it to
 > `https://meatgeekv2-web.vercel.app`. The `web` project has no

@@ -1056,8 +1056,8 @@ end in a real browser. Since HAR-141 the acceptance user claims the web device
 through the app's claim page with the code the device reports, and releases it
 at the end, so every run starts with the device unclaimed:
 
-1. **Wait for the build.** Vercel deploys only commits that change the web
-   build (#568), so it first finds the newest commit at or before
+1. **Wait for the build.** Vercel may skip a commit that changes nothing the
+   web build reads (#568), so it first finds the newest commit at or before
    `EXPECTED_WEB_SHA` that changes `apps/web`, `libs/api-specs` or
    `libs/api-interfaces` (`git rev-list -1 <sha> -- <paths>`; `helpers.ts`'s
    `WEB_BUILD_PATHS`, which a test keeps equal to `apps/web` plus the workspace
@@ -1067,7 +1067,8 @@ at the end, so every run starts with the device unclaimed:
    commit that contains it (`git merge-base --is-ancestor`, fetching either
    commit from `origin` if this clone lacks it), so a newer `main` commit
    already in production also counts. A commit that changes nothing web passes
-   once production serves the web commit before it. On timeout the failure
+   once production serves the web commit before it (or, when Vercel built it
+   anyway, the commit itself). On timeout the failure
    names the shas.
 2. **Sign in** through Microsoft's real pages as the acceptance user: UPN,
    password, then a TOTP code computed from the user's authenticator secret

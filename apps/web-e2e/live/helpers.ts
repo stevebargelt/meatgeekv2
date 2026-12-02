@@ -259,9 +259,11 @@ export function isAncestorCommit(ancestor: string, descendant: string, git: Git 
 /**
  * What the web build reads, as Vercel decides it (#568): the project's Root
  * Directory, apps/web, and every workspace package apps/web/package.json
- * depends on. Vercel skips a commit that changes none of these, so production
- * keeps serving the last commit that did. helpers.test.ts checks this list
- * against apps/web/package.json.
+ * depends on. Vercel always builds a commit that changes one of these. It skips
+ * a commit that changes none of them only when every changed file is in another
+ * workspace package (it builds a change outside all packages, such as docs/ or
+ * apps/ios/), so production may keep serving the last commit that changed one.
+ * helpers.test.ts checks this list against apps/web/package.json.
  */
 export const WEB_BUILD_PATHS = ['apps/web', 'libs/api-specs', 'libs/api-interfaces'] as const;
 
@@ -278,8 +280,8 @@ export const runGitOutput: GitOutput = args => {
 
 /**
  * The newest commit at or before `sha` (`sha` itself, or one of its ancestors)
- * that changes {@link WEB_BUILD_PATHS}: the commit Vercel last built for
- * production once `sha` is on `main`. When git cannot answer (`sha` is not in
+ * that changes {@link WEB_BUILD_PATHS}: the oldest commit production can serve
+ * once Vercel has built `sha` or skipped it. When git cannot answer (`sha` is not in
  * this clone), fetches it from `origin` and asks once more. Needs full
  * history, like {@link isAncestorCommit}.
  */
@@ -309,8 +311,8 @@ export interface WaitForBuildOptions {
   readonly expectedSha: string;
   /**
    * The newest commit at or before the given one that changes the web build
-   * ({@link newestWebCommit}). Production only deploys those, so the wait is
-   * for this commit, not the expected one.
+   * ({@link newestWebCommit}). Vercel may skip the commits after it, so the
+   * wait is for this commit (or a later one), not the expected one.
    */
   readonly webCommitAtOrBefore: (sha: string) => string;
   /** The body of version.json; throw when it could not be read. */
@@ -333,7 +335,7 @@ export interface BuildWait {
 /**
  * Poll version.json every 15 s, for at most 15 min, until production serves
  * the newest commit at or before the expected one that changes the web build,
- * or a descendant of it. A commit that changes nothing web is never deployed
+ * or a descendant of it. Vercel may skip a commit that changes nothing web
  * (#568), so it passes once production serves the web commit before it. On
  * timeout the error names the shas and why the last look did not count.
  */

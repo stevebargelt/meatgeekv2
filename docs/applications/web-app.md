@@ -372,9 +372,10 @@ differ: change them together.
 
 ## Deploy
 
-Vercel's Git integration builds each push that changes `apps/web` or a
-workspace package it depends on (production from `main`, previews from other
-branches; [CI/CD](../development/ci-cd.md#prod) has the project settings) with
+Vercel's Git integration builds each push (production from `main`, previews
+from other branches) except one whose every change is in a workspace package
+the web does not depend on ([CI/CD](../development/ci-cd.md#prod) has the rule
+and the project settings), with
 `apps/web/vercel.json`: `npm ci`, `npx nx build web --skip-nx-cache`, both run
 at the repository root, output `dist/apps/web`, a rewrite of every path to `/index.html` for client-side
 routing, and the Content-Security-Policy header above. Vercel serves real files before applying rewrites, so `/config.json`

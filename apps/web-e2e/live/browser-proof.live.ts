@@ -138,7 +138,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       const waited = await waitForBuild({
         versionUrl,
         expectedSha: env.expectedSha,
-        // #568: Vercel deploys only commits that change the web build.
+        // #568: Vercel may skip a commit that changes nothing the web build reads.
         webCommitAtOrBefore: sha => newestWebCommit(sha),
         fetchVersion: async () => {
           const response = await fetch(versionUrl, { cache: 'no-store' });
@@ -151,7 +151,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       });
       if (waited.webSha !== env.expectedSha) {
         log(
-          `${env.expectedSha} changes nothing the web build reads, so Vercel skips it; ` +
+          `${env.expectedSha} changes nothing the web build reads, so Vercel may skip it; ` +
             `the newest web commit at or before it is ${waited.webSha}`
         );
       }

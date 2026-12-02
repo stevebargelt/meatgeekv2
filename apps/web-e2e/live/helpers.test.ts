@@ -525,7 +525,7 @@ describe('isAncestorCommit', () => {
 
 describe('WEB_BUILD_PATHS', () => {
   it('is apps/web and the directory of every workspace package apps/web/package.json depends on', () => {
-    // Vercel skips a commit that changes neither the Root Directory nor one of
+    // Vercel always builds a commit that changes the Root Directory or one of
     // its workspace dependencies; the proof must look at the same paths.
     const root = resolve(__dirname, '../../..');
     const read = (path: string) =>
@@ -606,7 +606,8 @@ describe('newestWebCommit', () => {
     const { spawnSync } =
       jest.requireActual<typeof import('node:child_process')>('node:child_process');
     const head = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-    if (!/^[0-9a-f]{40}$/.test(head)) return;
+    // Not in a git checkout is a failure, never a silent pass.
+    expect(head).toMatch(/^[0-9a-f]{40}$/);
     const git: GitOutput = args => {
       const run = spawnSync('git', args, { encoding: 'utf8' });
       return { status: run.status, stdout: run.stdout };
@@ -679,7 +680,7 @@ describe('waitForBuild', () => {
   });
 
   it('passes a commit that changes nothing web once production serves the web commit before it', async () => {
-    // Vercel skips EXPECTED (it changes neither apps/web nor a package the web
+    // Vercel skipped EXPECTED (it changes neither apps/web nor a package the web
     // reads), so production keeps serving OLDER_WEB, the newest web commit.
     const result = await waitForBuild({
       versionUrl: 'https://web/version.json',
