@@ -169,7 +169,7 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
   await expect(field('Smoker target')).toHaveText('275 °F');
   await expect(field('Smoker range')).toHaveText('± 25 °F');
 
-  // Cuts by Food Port, each Milestone with its state (read-only).
+  // Cuts by Food Port, each Milestone with its state.
   const cuts = page.getByRole('region', { name: 'Cuts' });
   const flat = cuts.getByRole('listitem', { name: 'Food 1: Brisket flat' });
   const ribs = cuts.getByRole('listitem', { name: 'Food 2: Spare ribs' });
@@ -181,7 +181,9 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
   await expect(flat.locator('.milestone[data-state="pending"]')).toContainText('203 °F · pull');
   await expect(ribs.locator('.milestone[data-state="reached"]')).toContainText('140 °F · spritz');
   await expect(ribs.locator('.milestone-state')).toHaveText(/^Reached /);
-  await expect(cuts.getByRole('button')).toHaveCount(0);
+  // While active: Change cuts, and Acknowledge on the reached Milestone only (#624).
+  await expect(cuts.getByRole('button')).toHaveText(['Acknowledge', 'Change cuts']);
+  await expect(ribs.getByRole('button', { name: 'Acknowledge spritz' })).toBeVisible();
 
   // Live panel: connected, no reading yet.
   const panel = page.getByTestId('cook-live-panel');
@@ -240,6 +242,8 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
   await expect(page.locator('dt:text-is("Status") + dd')).toHaveText('completed');
   await expect(panel).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Stop cook' })).toHaveCount(0);
+  // A completed Cook's Cuts are read-only.
+  await expect(cuts.getByRole('button')).toHaveCount(0);
 
   // Release, with the confirm step: the device leaves the list.
   await page

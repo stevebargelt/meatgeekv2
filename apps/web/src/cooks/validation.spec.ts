@@ -1,6 +1,7 @@
 import type { components } from '@meatgeekv2/api-specs/types';
 import {
   createApiClient,
+  type Cut,
   type CutInput,
   type MilestoneInput,
   type StartCookRequest,
@@ -11,7 +12,10 @@ import {
   EMPTY_START_COOK,
   cutProblemKey,
   newCut,
+  toCutDrafts,
   toStartCookRequest,
+  toUpdateTargetsRequest,
+  validateCuts,
   validateStartCook,
   type CutDraft,
 } from './validation';
@@ -195,6 +199,125 @@ describe('Cuts in the start form (#623)', () => {
     ).toBe('2');
     const all = ['1', '2', '3', '4'].map(foodPort => ({ ...BRISKET, foodPort }));
     expect(newCut('k', all).foodPort).toBe('');
+  });
+});
+
+describe('Change cuts on the Cook page (#624)', () => {
+  const STORED: Cut[] = [
+    {
+      id: 'cut-ribs',
+      name: 'Ribs',
+      meatType: 'pork',
+      foodPort: 3,
+      milestones: [{ id: 'm-ribs', temperature: 195, action: 'pull', state: 'pending' }],
+    },
+    {
+      id: 'cut-flat',
+      name: 'Flat',
+      meatType: 'beef',
+      weight: 12.5,
+      foodPort: 1,
+      milestones: [
+        { id: 'm-pull', temperature: 203.04, action: 'pull', state: 'pending' },
+        {
+          id: 'm-wrap',
+          temperature: 165,
+          action: 'wrap',
+          smokerTarget: 275,
+          state: 'reached',
+          reachedAt: '2026-11-20T18:00:00.000Z',
+        },
+      ],
+    },
+  ];
+
+  it("fills the editor with the Cook's Cuts by Food Port, Milestones by temperature, in the device's unit", () => {
+    expect(toCutDrafts(STORED, 'fahrenheit')).toEqual([
+      {
+        key: 'cut-flat',
+        name: 'Flat',
+        meatType: 'beef',
+        weight: '12.5',
+        foodPort: '1',
+        milestones: [
+          { key: 'm-wrap', temperature: '165', action: 'wrap', smokerTarget: '275' },
+          { key: 'm-pull', temperature: '203', action: 'pull', smokerTarget: '' },
+        ],
+      },
+      {
+        key: 'cut-ribs',
+        name: 'Ribs',
+        meatType: 'pork',
+        weight: '',
+        foodPort: '3',
+        milestones: [{ key: 'm-ribs', temperature: '195', action: 'pull', smokerTarget: '' }],
+      },
+    ]);
+    const [flat] = toCutDrafts(STORED, 'celsius');
+    expect(flat.milestones[0]).toMatchObject({ temperature: '73.9', smokerTarget: '135' });
+    expect(toCutDrafts(undefined, 'fahrenheit')).toEqual([]);
+  });
+
+  it("sends every Cut with the Cook's Smoker Target, and an untouched temperature as stored", () => {
+    for (const unit of ['fahrenheit', 'celsius'] as const) {
+      const body = toUpdateTargetsRequest(
+        toCutDrafts(STORED, unit),
+        { smokerTarget: 250, cuts: STORED },
+        unit
+      );
+      expect(body).toEqual({
+        smokerTarget: 250,
+        cuts: [
+          {
+            id: 'cut-flat',
+            name: 'Flat',
+            meatType: 'beef',
+            weight: 12.5,
+            foodPort: 1,
+            milestones: [
+              { id: 'm-wrap', temperature: 165, action: 'wrap', smokerTarget: 275 },
+              { id: 'm-pull', temperature: 203.04, action: 'pull' },
+            ],
+          },
+          {
+            id: 'cut-ribs',
+            name: 'Ribs',
+            meatType: 'pork',
+            foodPort: 3,
+            milestones: [{ id: 'm-ribs', temperature: 195, action: 'pull' }],
+          },
+        ],
+      });
+    }
+  });
+
+  it('converts an edited temperature, and leaves out a Smoker Target the Cook does not have', () => {
+    const [flat] = toCutDrafts(STORED, 'celsius');
+    const edited: CutDraft = {
+      ...flat,
+      milestones: [
+        { ...flat.milestones[0], temperature: '75', smokerTarget: '140' },
+        { key: 'm-new', temperature: '90', action: 'rest', smokerTarget: '' },
+      ],
+    };
+    const body = toUpdateTargetsRequest([edited], { cuts: STORED }, 'celsius');
+    expect(body).not.toHaveProperty('smokerTarget');
+    expect(body.cuts[0].milestones).toEqual([
+      { id: 'm-wrap', temperature: 167, action: 'wrap', smokerTarget: 284 },
+      { id: 'm-new', temperature: 194, action: 'rest' },
+    ]);
+    expect(toUpdateTargetsRequest([], { smokerTarget: 225 }, 'fahrenheit')).toEqual({
+      smokerTarget: 225,
+      cuts: [],
+    });
+  });
+
+  it('checks only the Cut rules', () => {
+    expect(validateCuts(toCutDrafts(STORED, 'fahrenheit'), 'fahrenheit')).toEqual({});
+    const [flat] = toCutDrafts(STORED, 'fahrenheit');
+    expect(validateCuts([{ ...flat, name: ' ' }], 'fahrenheit')).toEqual({
+      'cuts.cut-flat.name': expect.stringMatching(/Name/),
+    });
   });
 });
 

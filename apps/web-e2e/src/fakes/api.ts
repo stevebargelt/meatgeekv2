@@ -11,6 +11,7 @@ export type Cut = Schemas['Cut'];
 export type SmokerTargetChange = Schemas['SmokerTargetChange'];
 export type CookChart = Schemas['CookChart'];
 export type StartCookRequest = Schemas['StartCookRequest'];
+export type UpdateCookTargetsRequest = Schemas['UpdateCookTargetsRequest'];
 export type ClaimDeviceRequest = Schemas['ClaimDeviceRequest'];
 export type SignalRConnectionInfo = Schemas['SignalRConnectionInfo'];
 export type TemperatureReading = Schemas['TemperatureReading'];
@@ -69,7 +70,7 @@ export interface FakeApiOptions {
   /**
    * The Cuts a started cook carries, as the API would have stored them with
    * their Milestones' states (#358). Unset: the Cuts POST /cooks sent, every
-   * Milestone pending. The web's start form sends no Cuts yet.
+   * Milestone pending.
    */
   cuts?: Cut[];
   /**
@@ -169,6 +170,23 @@ export class FakeApi {
     if (method === 'POST' && (params = match(/^\/cooks\/([^/]+)\/stop$/))) {
       const cook = this.cooks.get(params[0]);
       return cook ? reply(200, this.stopCook(cook)) : reply(404, notFound('NOT_FOUND'));
+    }
+    if (method === 'PUT' && (params = match(/^\/cooks\/([^/]+)\/targets$/))) {
+      const cook = this.cooks.get(params[0]);
+      if (!cook) return reply(404, notFound('NOT_FOUND'));
+      if (cook.status !== 'active') return reply(409, cookNotActive());
+      return reply(200, this.updateTargets(cook, recorded.body as UpdateCookTargetsRequest));
+    }
+    if (
+      method === 'POST' &&
+      (params = match(/^\/cooks\/([^/]+)\/milestones\/([^/]+)\/acknowledge$/))
+    ) {
+      const cook = this.cooks.get(params[0]);
+      const milestoneId = params[1];
+      const milestone = cook?.cuts?.flatMap(c => c.milestones).find(m => m.id === milestoneId);
+      if (!cook || !milestone) return reply(404, notFound('NOT_FOUND'));
+      if (cook.status !== 'active') return reply(409, cookNotActive());
+      return reply(200, this.acknowledgeMilestone(cook, milestone));
     }
     if (method === 'GET' && (params = match(/^\/cooks\/([^/]+)\/chart$/))) {
       const cook = this.cooks.get(params[0]);
@@ -286,6 +304,70 @@ export class FakeApi {
     return cook;
   }
 
+  /**
+   * As PUT /cooks/{cookId}/targets (update-cook-targets.ts): the body's Cuts
+   * replace the stored ones. A Milestone keeps its state while its temperature
+   * and its Cut's Food Port stay; else it is pending again (`editCuts` in
+   * apps/api/src/functions/cooks/milestone-rule.ts). A new Smoker
+   * Target joins the history; one left out is cleared.
+   */
+  private updateTargets(
+    cook: Cook,
+    body: UpdateCookTargetsRequest
+  ): Json<'updateCookTargets', 200> {
+    const stored = new Map(
+      (cook.cuts ?? []).flatMap(cut =>
+        cut.milestones.map(m => [m.id, { milestone: m, foodPort: cut.foodPort }] as const)
+      )
+    );
+    cook.cuts = body.cuts.map(cut => ({
+      ...cut,
+      name: cut.name.trim(),
+      meatType: cut.meatType.trim(),
+      milestones: cut.milestones.map(input => {
+        const before = stored.get(input.id);
+        const kept =
+          before !== undefined &&
+          before.milestone.temperature === input.temperature &&
+          before.foodPort === cut.foodPort;
+        if (!kept) return { ...input, state: 'pending' as const };
+        const { reachedAt, acknowledgedAt, state } = before.milestone;
+        return {
+          ...input,
+          state,
+          ...(reachedAt ? { reachedAt } : {}),
+          ...(acknowledgedAt ? { acknowledgedAt } : {}),
+        };
+      }),
+    }));
+    if (body.smokerTarget === undefined) delete cook.smokerTarget;
+    else this.setSmokerTarget(cook, body.smokerTarget);
+    return cook;
+  }
+
+  /**
+   * As POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge: a reached
+   * Milestone is acknowledged now, and its Smoker Target becomes the Cook's.
+   */
+  private acknowledgeMilestone(
+    cook: Cook,
+    milestone: Cut['milestones'][number]
+  ): Json<'acknowledgeMilestone', 200> {
+    if (milestone.state === 'reached') {
+      milestone.state = 'acknowledged';
+      milestone.acknowledgedAt = frozenIso();
+      if (milestone.smokerTarget !== undefined) this.setSmokerTarget(cook, milestone.smokerTarget);
+    }
+    return cook;
+  }
+
+  private setSmokerTarget(cook: Cook, temperature: number) {
+    if (cook.smokerTarget === temperature) return;
+    cook.smokerTarget = temperature;
+    cook.smokerTargets = [...(cook.smokerTargets ?? []), { temperature, setAt: frozenIso() }];
+    cook.smokerReady = { state: 'pending' };
+  }
+
   private stopCook(cook: Cook): Json<'stopCook', 200> {
     if (cook.status === 'active') {
       cook.status = 'completed';
@@ -343,6 +425,10 @@ function cookActive(): Json<'deleteDevice', 409> {
     message: 'Stop the active cook before releasing this device',
     requestId: randomUUID(),
   };
+}
+
+function cookNotActive(): Json<'updateCookTargets', 409> {
+  return { error: 'COOK_NOT_ACTIVE', message: 'The cook is not active.', requestId: randomUUID() };
 }
 
 function notFound(error: ErrorResponse['error']): ErrorResponse {

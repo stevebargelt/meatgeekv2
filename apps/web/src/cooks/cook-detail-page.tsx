@@ -22,7 +22,8 @@ type DetailState =
 
 /**
  * GET /cooks/{cookId}: the cook's fields (the current Smoker Target and Smoker
- * Range read-only), its open Alarms with Acknowledge (#296), and a Stop button
+ * Range read-only), its open Alarms with Acknowledge (#296), its Cuts with
+ * Change cuts and a reached Milestone's Acknowledge (#624), and a Stop button
  * while it is active.
  */
 export function CookDetailPage() {
@@ -154,7 +155,7 @@ function CookDetail({
 
       {active && <StopCook cook={cook} onStopped={onChanged} />}
 
-      <CookCuts cuts={cook.cuts} unit={unit} />
+      <CookCuts cook={cook} unit={unit} onChanged={onChanged} />
 
       {active && (
         <LivePanel

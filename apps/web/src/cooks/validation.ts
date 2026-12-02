@@ -1,4 +1,11 @@
-import type { CutInput, FoodPort, MilestoneInput, StartCookRequest } from '../api/client';
+import type {
+  Cut,
+  CutInput,
+  FoodPort,
+  MilestoneInput,
+  StartCookRequest,
+  UpdateCookTargetsRequest,
+} from '../api/client';
 import { validateLabel } from '../devices/validation';
 import { toDisplayUnit, toFahrenheit, unitSymbol, type TemperatureUnit } from '../live/format';
 
@@ -116,8 +123,17 @@ export function validateStartCook(
       `Smoker target must be a number from ${toDisplayUnit(0, unit)} to ${toDisplayUnit(SMOKER_TARGET_MAX, unit)} ${unitSymbol(unit)}.`;
   }
 
+  return withoutBlanks({ ...errors, ...validateCuts(input.cuts, unit) });
+}
+
+/**
+ * The Cut and Milestone rules, by the keys of cutErrorKey and
+ * milestoneErrorKey: the start form's and the Cook page's Change cuts (#624).
+ */
+export function validateCuts(cuts: readonly CutDraft[], unit: TemperatureUnit): StartCookErrors {
+  const errors: Record<string, string | undefined> = {};
   const ports = new Set<string>();
-  for (const cut of input.cuts) {
+  for (const cut of cuts) {
     errors[cutErrorKey(cut.key, 'name')] = validateLabel('Name', cut.name);
     errors[cutErrorKey(cut.key, 'meatType')] = validateLabel('Kind of meat', cut.meatType);
     const weight = parseNumber(cut.weight);
@@ -152,7 +168,10 @@ export function validateStartCook(
       }
     }
   }
+  return withoutBlanks(errors);
+}
 
+function withoutBlanks(errors: Record<string, string | undefined>): StartCookErrors {
   return Object.fromEntries(
     Object.entries(errors).filter((entry): entry is [string, string] => entry[1] !== undefined)
   );
@@ -186,29 +205,102 @@ export function toStartCookRequest(
   return body;
 }
 
-function toCutInput(cut: CutDraft, unit: TemperatureUnit): CutInput {
+/**
+ * A Cook's Cuts as the Cuts editor holds them (#624): the ids are the keys,
+ * temperatures in the device's `unit`, and a blank for what a Cut or
+ * Milestone does not have.
+ */
+export function toCutDrafts(cuts: readonly Cut[] | undefined, unit: TemperatureUnit): CutDraft[] {
+  return [...(cuts ?? [])]
+    .sort((a, b) => a.foodPort - b.foodPort)
+    .map(cut => ({
+      key: cut.id,
+      name: cut.name,
+      meatType: cut.meatType,
+      weight: cut.weight === undefined ? '' : String(cut.weight),
+      foodPort: String(cut.foodPort),
+      milestones: [...cut.milestones]
+        .sort((a, b) => a.temperature - b.temperature)
+        .map(m => ({
+          key: m.id,
+          temperature: displayed(m.temperature, unit),
+          action: m.action,
+          smokerTarget: m.smokerTarget === undefined ? '' : displayed(m.smokerTarget, unit),
+        })),
+    }));
+}
+
+function displayed(fahrenheit: number, unit: TemperatureUnit): string {
+  return String(toDisplayUnit(fahrenheit, unit));
+}
+
+/**
+ * The PUT /cooks/{cookId}/targets body (#624): every Cut of `cuts`, and the
+ * Cook's current `smokerTarget` (one left out is cleared). A Milestone
+ * temperature still shown as it was is sent as the stored °F, not converted
+ * back from the rounded number shown, so it does not count as an edit and
+ * its state stays.
+ */
+export function toUpdateTargetsRequest(
+  cuts: readonly CutDraft[],
+  current: { smokerTarget?: number; cuts?: readonly Cut[] },
+  unit: TemperatureUnit
+): UpdateCookTargetsRequest {
+  const stored = new Map(
+    (current.cuts ?? []).flatMap(cut => cut.milestones.map(m => [m.id, m] as const))
+  );
+  const body: UpdateCookTargetsRequest = {
+    cuts: cuts.map(cut => toCutInput(cut, unit, stored)),
+  };
+  if (current.smokerTarget !== undefined) body.smokerTarget = current.smokerTarget;
+  return body;
+}
+
+type StoredMilestones = ReadonlyMap<string, { temperature: number; smokerTarget?: number }>;
+
+function toCutInput(
+  cut: CutDraft,
+  unit: TemperatureUnit,
+  stored: StoredMilestones = new Map()
+): CutInput {
   const out: CutInput = {
     id: cut.key,
     name: cut.name.trim(),
     meatType: cut.meatType.trim(),
     // validateStartCook has checked the port; 1 is never reached for a valid input.
     foodPort: parseFoodPort(cut.foodPort) ?? 1,
-    milestones: cut.milestones.map(m => toMilestoneInput(m, unit)),
+    milestones: cut.milestones.map(m => toMilestoneInput(m, unit, stored.get(m.key))),
   };
   const weight = parseNumber(cut.weight);
   if (typeof weight === 'number') out.weight = weight;
   return out;
 }
 
-function toMilestoneInput(m: MilestoneDraft, unit: TemperatureUnit): MilestoneInput {
+function toMilestoneInput(
+  m: MilestoneDraft,
+  unit: TemperatureUnit,
+  stored: { temperature: number; smokerTarget?: number } | undefined
+): MilestoneInput {
   const out: MilestoneInput = {
     id: m.key,
-    temperature: toFahrenheit(Number(m.temperature), unit),
+    temperature: sent(m.temperature, unit, stored?.temperature) ?? Number.NaN,
     action: m.action.trim(),
   };
-  const smoker = parseNumber(m.smokerTarget);
-  if (typeof smoker === 'number') out.smokerTarget = toFahrenheit(smoker, unit);
+  const smoker = sent(m.smokerTarget, unit, stored?.smokerTarget);
+  if (smoker !== undefined) out.smokerTarget = smoker;
   return out;
+}
+
+/** A typed temperature in °F: the stored one when it is still shown as it was. */
+function sent(
+  typed: string,
+  unit: TemperatureUnit,
+  stored: number | undefined
+): number | undefined {
+  const value = parseNumber(typed);
+  if (typeof value !== 'number') return undefined;
+  if (stored !== undefined && value === toDisplayUnit(stored, unit)) return stored;
+  return toFahrenheit(value, unit);
 }
 
 /**
