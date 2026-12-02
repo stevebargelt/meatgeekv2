@@ -20,12 +20,13 @@ The commands run against the dev environment (`meatgeek-v2-dev-rg`).
 - You can reach it as `pi@<lan ip>` over ssh with a key, with no password.
   `pi` may need a password for `sudo`.
 
-It runs two services as the system user `meatgeek`:
+It runs three services as the system user `meatgeek`:
 
 | Service               | Binary                               | What it does |
 | --------------------- | ------------------------------------ | ------------ |
 | `meatgeek-controller` | `/usr/local/bin/meatgeek-controller` | Reads the sensors, drives the LCD, and serves the local API on port 3000 |
 | `meatgeek-pusher`     | `/usr/local/bin/meatgeek-pusher`     | Sends readings to Azure IoT Hub. It authenticates with the device's own certificate (DPS mode) |
+| `meatgeek-otelcol`    | `/usr/local/bin/meatgeek-otelcol`    | The telemetry collector ([apps/collector](../../apps/collector/README.md)). It receives OTLP from the other two on `127.0.0.1:4317`/`4318`, reads their journald logs, queues on disk, and sends traces, logs and metrics to Azure Monitor |
 
 The pusher keeps its state in `/var/lib/meatgeek-pusher` (mode `0700`). That
 holds the device's private key, which never leaves the Pi, its certificate,
@@ -33,6 +34,27 @@ the cached DPS assignment, the claim code, the queue and the cook session.
 Its settings are in `/etc/meatgeek-pusher/env` (mode `0640`, `root:meatgeek`):
 the DPS ID scope, the device id, the state directory and the controller's URL.
 That file holds no secret, and no connection string.
+
+The controller and the pusher have `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`
+in their units, so their traces go to the collector on the same Pi.
+
+The collector signs in to Azure Monitor as the Entra app
+`meatgeek-v2-dev-device-telemetry` (bootstrap creates it) with the Device's
+second key: an RSA key the Pi makes for itself, because Entra refuses the
+DPS key (ECDSA) as an app credential (#433, decision 4). What onboarding
+installs for it:
+
+| Path | Mode, owner | What it is |
+| ---- | ----------- | ---------- |
+| `/usr/local/bin/meatgeek-otelcol` | `0755` | The arm64 binary of the release `collector-v<version>` (`BUILDER_VERSION` in `apps/collector/build.sh`), checked against its `SHA256SUMS` |
+| `/etc/meatgeek-otelcol/config.yaml` | `0644` | `apps/collector/config.sample.yaml`: OTLP on loopback only, journald for the two units, a disk-backed queue |
+| `/etc/meatgeek-otelcol/env` | `0640`, `root:meatgeek` | The tenant, the app's client id, the key's path, the three ingestion URLs and the queue's directory. No secret |
+| `/etc/systemd/system/meatgeek-otelcol.service` | `0644` | Runs as `meatgeek`, in group `systemd-journal` so it can read the journal |
+| `/var/lib/meatgeek-otelcol/identity/telemetry.pem` | `0600`, `meatgeek` | The RSA key, then its self-signed certificate (CN = device id, 10 years), in one file as `azure_auth` wants. The key never leaves the Pi |
+| `/var/lib/meatgeek-otelcol/queue/` | `meatgeek` | The queue: telemetry waits here while Azure Monitor is out of reach |
+
+The certificate (never the key) is added to the app as a credential named by
+the device id. One per Device; the app holds about 1,200.
 
 ### The hand-wired Device: divider probe-high
 
@@ -94,8 +116,13 @@ cd meatgeekv2
 ```
 
 Run the command from a checkout of `main`: it builds both binaries from that
-checkout. Your Azure account needs Owner (or Contributor) on the resource
-group, because `--auth-type key` reads the DPS and hub keys through ARM. If
+checkout, and downloads the collector release it names. Your Azure account
+needs Owner (or Contributor) on the resource group, because `--auth-type key`
+reads the DPS and hub keys through ARM. It also needs to be an owner of the
+Entra app `meatgeek-v2-dev-device-telemetry` (bootstrap's `az ad app create`
+makes the account that ran it one), to add the Device's telemetry certificate
+to it. The laptop needs `curl` and
+`openssl` (macOS has both). If
 ssh to the Pi asks for a password, install your key first with
 `ssh-copy-id pi@<lan ip>`.
 
@@ -114,33 +141,46 @@ Options:
 | `--web-origin <url>` | `https://meatgeekv2-web.vercel.app` |
 | `--dps <name>`, `--hub <name>` | the only DPS and the only IoT hub in the resource group |
 | `--auth-type key\|login` | `key`; passed to `enrol-device.sh` |
+| `--collector <path>` | the arm64 binary of the release `collector-v<version>`; pass a local build (`bash apps/collector/build.sh arm64`) to install that instead |
 
 The command runs these steps in order:
 
 1. **Preflight.** It changes nothing. It checks Go (at least the version in
    `go.mod`), `az` and its sign-in, the azure-iot extension, and that the
    resource group has exactly one DPS and one hub. It reads the DPS ID scope.
+   It finds the device-telemetry app (`<group without -rg>-device-telemetry`)
+   and reads the ingestion URLs from the resources Terraform made
+   (`…-otlp-dce`, `…-otlp-dcr`, `…-otlp-metrics-dce`, `…-otlp-metrics-dcr`);
+   a missing app says `fix: bash apps/infrastructure/bootstrap/bootstrap.sh`.
    Then it checks ssh to the Pi, that the Pi is `aarch64`, and that
    `/dev/spidev0.0` exists. A failed check prints the command that fixes it,
    such as `fix: brew install go`, `fix: az login` or
    `fix: az extension add --name azure-iot`.
 2. **Build.** It builds `meatgeek-controller` and `meatgeek-pusher` on the
-   laptop for `linux/arm64` with `CGO_ENABLED=0`. It copies them, the
-   systemd units, the udev rule, the Wi-Fi watchdog and `remote-install.sh`
-   to `/tmp/meatgeek-onboard/` on the Pi.
+   laptop for `linux/arm64` with `CGO_ENABLED=0`. It downloads the collector
+   release and stops if the binary does not match the release's `SHA256SUMS`.
+   It copies them, the collector's config, the systemd units, the udev rule,
+   the Wi-Fi watchdog and `remote-install.sh` to `/tmp/meatgeek-onboard/` on
+   the Pi.
 3. **Install.** This is the first sudo prompt. It creates the `meatgeek`
    user and installs the binaries. It installs a udev rule that gives group
    `meatgeek` the SPI and I2C device nodes. It turns I2C on and installs the
-   units. It creates the device's key and certificate. It starts the
-   controller. It sets every NetworkManager Wi-Fi connection to retry
+   units. It creates the device's key and certificate. It installs the
+   collector, its config and its unit, and creates the telemetry key and
+   certificate (an existing one is kept). It starts the controller. It sets every NetworkManager Wi-Fi connection to retry
    forever (`connection.autoconnect-retries 0`), so a short Wi-Fi drop never
    leaves the Device offline; a Pi without NetworkManager or without a Wi-Fi
    connection is left alone, and the output says so. It installs and starts
    the Wi-Fi watchdog, which resets a stuck Wi-Fi chip (see "Device offline
    but its LCD shows temperatures" below).
-4. **Enrol.** It copies the certificate (never the key) back to the laptop and
-   enrols it in DPS with `enrol-device.sh`.
-5. **Start.** This is the second sudo prompt. It writes the env file and
+4. **Enrol.** It copies both certificates (never a key) back to the laptop and
+   enrols the device certificate in DPS with `enrol-device.sh`. It adds the
+   telemetry certificate to the device-telemetry app, named by the device id,
+   unless the app already holds it; a credential with that name and another
+   certificate (the Pi was set up from scratch) is removed after the new one
+   is in.
+5. **Start.** This is the second sudo prompt. It writes the collector's env
+   file and (re)starts the collector, then writes the pusher's env file and
    (re)starts the pusher. It waits up to 120 s for the pusher to register
    with DPS and hold a claim code, then removes `/tmp/meatgeek-onboard`.
 
@@ -170,7 +210,9 @@ file on the laptop, or in any log. It is valid for 24 hours. To get a fresh
 one, run the command again.
 
 **It is safe to run again.** On a Pi that is already set up, a second run
-changes nothing except restarting the pusher, which replaces an expired code.
+changes nothing except restarting the collector and the pusher, which
+replaces an expired code. On a Pi onboarded before #584, it installs the
+collector and turns telemetry on.
 It prints the same device id and a valid code. Run it again after you pull a
 newer `main`: it replaces only the binaries and units that changed, and
 restarts the services that use them.
@@ -229,7 +271,17 @@ apps/data-pusher/deploy/revoke-device.sh --device-id meatgeek-abcdef12
 ```
 
 This disables the device's DPS enrollment and its IoT Hub identity. The hub
-then refuses it, and it cannot register again. Nothing is deleted. Then
+then refuses it, and it cannot register again. Nothing is deleted.
+
+The script does not yet remove the Device's telemetry certificate from the
+device-telemetry app, so a lost Pi could still send telemetry (never
+Readings). Remove it by hand:
+
+```sh
+app=$(az ad app list --display-name meatgeek-v2-dev-device-telemetry --query "[0].appId" -o tsv)
+az ad app credential list --id "$app" --cert --query "[?displayName=='meatgeek-abcdef12'].keyId" -o tsv
+az ad app credential delete --id "$app" --cert --key-id <keyId from the line above>
+``` Then
 release the device in the web app. The script does not change who owns it.
 
 The onboarding command refuses a revoked device with exit 4:

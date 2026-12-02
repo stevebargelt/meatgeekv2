@@ -136,7 +136,10 @@ in journald on the Pi.
 Both Go services run an OpenTelemetry tracer provider that samples every span and sets W3C Trace Context as the
 propagator (`apps/data-pusher/internal/telemetry/tracing.go`, `apps/device-controller/internal/telemetry/setup.go`).
 They export over OTLP/HTTP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; otherwise a no-op exporter drops every
-span. Onboarding (`apps/data-pusher/deploy/remote-install.sh`) does not set it, so no Device exports anything.
+span. Onboarding (#584) sets it to `http://127.0.0.1:4318` in both units and installs the telemetry collector
+(`meatgeek-otelcol`, [apps/collector](../../apps/collector/README.md)) that listens there and sends to Azure Monitor
+signed in as the device-telemetry app with the Device's own RSA certificate. A Pi onboarded before #584 exports
+nothing until onboarding is run on it again; no span from a Pi has been seen in Azure Monitor yet.
 
 What the trace context does today: data-pusher puts a `traceparent` (from its publish span) on every Reading it sends
 to IoT Hub, and a `correlation.id` on those taken during a Cook (`Properties` in
@@ -149,8 +152,9 @@ Spans created (and dropped): data-pusher `collector.poll`, `collector.fetchDevic
 `publisher.publish` (service `meatgeek-pusher`); device-controller `device-controller <method> <path>` (service
 `device-controller`); simdevice `simdevice.publish`.
 
-The Device's logs stay on the Pi: `journalctl -u meatgeek-pusher` and `journalctl -u meatgeek-controller`. See
-[the device runbook](../devices/runbook.md).
+The Device's logs are in journald on the Pi: `journalctl -u meatgeek-pusher` and `journalctl -u meatgeek-controller`.
+The collector reads both units and sends their lines as logs; `journalctl -u meatgeek-otelcol` shows the collector's
+own. See [the device runbook](../devices/runbook.md).
 
 ## Lock-screen activity: refused APNs channel calls (#329)
 
@@ -343,7 +347,8 @@ short, none of this exists yet:
   ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)). In dev, `modules/native-otlp`
   already accepts traces and logs over OTLP (a DCE and a DCR into the workspace; the `otlp_traces_endpoint` and
   `otlp_logs_endpoint` outputs), and `modules/device-metrics` accepts metrics (below), from the device-telemetry app
-  and the Function App only. No Pi sends to them yet. `apps/infrastructure/otel-collector/` holds the config of an
+  and the Function App only. Onboarding installs the collector on the Pi (#584), but no Pi has been seen sending to
+  them yet. `apps/infrastructure/otel-collector/` holds the config of an
   earlier, Container App design that Terraform no longer deploys.
 - Web vitals and Reading-to-screen latency from `web`; OpenTelemetry for the iOS app, sending `traceparent` on every
   API call.

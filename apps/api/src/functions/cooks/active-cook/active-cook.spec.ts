@@ -438,7 +438,7 @@ describe('Active Cook: Readings arrived', () => {
         targetsPending: { probe2: at(1) },
         targetsSeen: { probe1: at(1) },
         targetsAlerted: { grill: at(1), probe1: at(1) },
-      } as Partial<StoredCookDocument>,
+      },
       batches: [[{ n: 2, smokerTemp: 100 }]],
       expected: {
         targetsReached: { probe1: { reachedAt: at(1) } },
@@ -471,7 +471,7 @@ describe('Active Cook: Readings arrived', () => {
         ],
         milestonesAlerted: { probe1: at(1) },
         targetsAlerted: { probe1: at(0) },
-      } as Partial<StoredCookDocument>,
+      },
       batches: [[{ n: 2, smokerTemp: 100 }]],
       expected: { milestonesAlerted: { probe1: at(1) }, targetsAlerted: undefined },
       writes: 1,
@@ -481,7 +481,7 @@ describe('Active Cook: Readings arrived', () => {
       cook: {
         targetTemps: { probe1: 160 },
         targetsSeen: { probe1: at(2) },
-      } as Partial<StoredCookDocument>,
+      },
       batches: [
         [
           { n: 1, food1Temp: 166 },
@@ -501,7 +501,7 @@ describe('Active Cook: Readings arrived', () => {
         targetTemps: { probe1: 203, probe2: 165 },
         targetsReached: { probe1: { reachedAt: at(1) } },
         targetsPending: { probe1: at(1), probe2: at(1) },
-      } as Partial<StoredCookDocument>,
+      },
       batches: [[{ n: 2, food2Temp: 170 }]],
       expected: {
         targetsReached: { probe1: { reachedAt: at(1) }, probe2: { reachedAt: at(2) } },
@@ -536,6 +536,8 @@ function readings(...batch: Batch): ActiveCookEvent {
   return { kind: 'readingsArrived', deviceId: DEVICE, readings: readingsOf(batch) };
 }
 
+const FOOD_PORT_IDS: readonly Cut['foodPort'][] = [1, 2, 3, 4];
+
 /** PUT /cooks/{cookId}/targets for per-probe targets: `grill` as the Smoker
  *  Target, each `probeN` a Cut on Food Port N with one Milestone `probeN`. */
 function edited(targets: Record<string, number>, n: number): ActiveCookEvent {
@@ -543,7 +545,8 @@ function edited(targets: Record<string, number>, n: number): ActiveCookEvent {
   // The Cuts the #355 bridge makes of the probe targets, so a pre-Cuts Cook's
   // save keeps its Milestone ids.
   const cuts = Object.entries(probes).map(([probe, temperature]) => {
-    const foodPort = Number(probe.slice('probe'.length)) as Cut['foodPort'];
+    const foodPort = FOOD_PORT_IDS.find(port => probe === `probe${port}`);
+    if (foodPort === undefined) throw new Error(`${probe} is not a Food Port's target`);
     return {
       id: `food-port-${foodPort}`,
       name: `Food ${foodPort}`,
@@ -657,7 +660,7 @@ describe("Active Cook: the Owner's commands (#668)", () => {
         targetTemps: { grill: 225 },
         alarms: [OPEN],
         targetsAlerted: { grill: at(2) },
-      } as Partial<StoredCookDocument>,
+      },
       steps: [ackAlarm(OPEN.id, 12)],
       expected: {
         alarms: [{ ...OPEN, acknowledgedAt: at(12) }],
@@ -880,7 +883,7 @@ describe("Active Cook: the Owner's commands (#668)", () => {
         targetTemps: { grill: 225, probe1: 203 },
         targetsReached: { probe1: { reachedAt: at(2) } },
         targetsPending: { grill: at(3) },
-      } as Partial<StoredCookDocument>,
+      },
       steps: [edited({ grill: 250, probe1: 165 }, 20)],
       expected: {
         targetsReached: undefined,
@@ -894,7 +897,7 @@ describe("Active Cook: the Owner's commands (#668)", () => {
         targetTemps: { grill: 225, probe1: 203 },
         targetsReached: { probe1: { reachedAt: at(2) } },
         targetsPending: { grill: at(3) },
-      } as Partial<StoredCookDocument>,
+      },
       steps: [edited({ grill: 225, probe1: 203 }, 20)],
       expected: { targetsReached: { probe1: { reachedAt: at(2) } } },
       writes: 0,
@@ -913,7 +916,7 @@ describe("Active Cook: the Owner's commands (#668)", () => {
       cook: {
         targetTemps: { grill: 225 },
         targetsAlerted: { grill: at(2) },
-      } as Partial<StoredCookDocument>,
+      },
       steps: [edited({ grill: 250 }, 20)],
       expected: { targetsAlerted: undefined, smokerReadyAlerted: at(2) },
     },
@@ -965,7 +968,8 @@ describe("Active Cook: the Owner's commands (#668)", () => {
       name: 'Cuts edited: a stored Smoker Target that is not a number is none, so clearing it keeps the open Alarm',
       cook: {
         ...AT_225,
-        targetTemps: { grill: null } as unknown as StoredCookDocument['targetTemps'],
+        // A null the TypeScript types rule out, as Cosmos can still hold it.
+        targetTemps: JSON.parse('{"grill": null}'),
         smokerReady: READY,
         alarms: [OPEN],
       },
@@ -1147,7 +1151,7 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
     },
     {
       name: "Alarm notified: writes only what it records, keeping #237's targetsAlerted",
-      cook: { alarms: [OPEN], targetsAlerted: { grill: at(2) } } as Partial<StoredCookDocument>,
+      cook: { alarms: [OPEN], targetsAlerted: { grill: at(2) } },
       steps: [notified(12, OPEN.id)],
       expected: { targetsAlerted: { grill: at(2) }, smokerReadyAlerted: undefined },
       writes: 1,
@@ -1216,7 +1220,7 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
       cook: {
         liveActivityChannelId: 'ch-1',
         targetsAlerted: { grill: at(2) },
-      } as Partial<StoredCookDocument>,
+      },
       steps: [{ kind: 'activityUpdated', channelId: 'ch-1', fields: activityFields }],
       expected: {
         liveActivityChannelId: 'ch-1',
@@ -1234,7 +1238,7 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
     },
     {
       name: 'Activity restarted: recorded onto the channel it replaced, with no channel before, and no #237 cleanup',
-      cook: { targetsAlerted: { grill: at(2) } } as Partial<StoredCookDocument>,
+      cook: { targetsAlerted: { grill: at(2) } },
       steps: [
         {
           kind: 'activityRestarted',
@@ -1254,7 +1258,7 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
       cook: {
         liveActivityChannelId: 'ch-2',
         targetsAlerted: { grill: at(2) },
-      } as Partial<StoredCookDocument>,
+      },
       steps: [
         {
           kind: 'activityRestarted',
@@ -1298,7 +1302,7 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
   it("returns a pre-Cuts cook's probe targets as its Cuts, and a Cook's own Cuts as they are", () => {
     const legacy = stored({
       targetTemps: { grill: 225, probe1: 203 },
-    } as Partial<StoredCookDocument>);
+    });
     // #355's bridge: one Cut per probe target, "Food N" on Food Port N, its
     // one Milestone `probeN`; a blank meat type is "meat".
     const bridged = (foodPort: 1 | 4, temperature: number, meatType: string) => ({
@@ -1319,7 +1323,7 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
     // #237's smoker reach without a Smoker Target is no Smoker Ready.
     const reachWithoutTarget = stored({
       targetsReached: { grill: { reachedAt: at(1) } },
-    } as Partial<StoredCookDocument>);
+    });
     expect(storedCookRules.returnedFields(reachWithoutTarget).smokerReady).toEqual({
       state: 'pending',
     });
@@ -1431,7 +1435,7 @@ describe("Active Cook: the lock screen's Cuts (#355, #380)", () => {
       cook: {
         targetTemps: { grill: 225, probe1: 203 },
         targetsReached: { probe1: { reachedAt: at(2) } },
-      } as Partial<StoredCookDocument>,
+      },
       targets: { probe1: 203 },
       reached: { probe1: { reachedAt: at(2) } },
       names: { probe1: 'Food 1' },
@@ -1530,7 +1534,7 @@ describe('Active Cook: the timer questions', () => {
         targetTemps: { probe1: 203, grill: 225 },
         targetsReached: { probe1: { reachedAt: at(4) }, grill: { reachedAt: at(1) } },
         targetsAlerted: { grill: at(1) },
-      } as Partial<StoredCookDocument>,
+      },
       due: [`milestone:probe1@${at(4)}`],
     },
     {
@@ -1539,7 +1543,7 @@ describe('Active Cook: the timer questions', () => {
         targetTemps: { probe1: 203 },
         targetsReached: { probe1: { reachedAt: at(4) } },
         milestonesAlerted: { probe1: at(4) },
-      } as Partial<StoredCookDocument>,
+      },
       due: [],
     },
     {
@@ -1547,7 +1551,7 @@ describe('Active Cook: the timer questions', () => {
       cook: {
         cuts: [{ ...wrap, milestones: [{ ...wrap.milestones[0], id: 'probe1' }] }],
         targetsAlerted: { probe1: at(3) },
-      } as Partial<StoredCookDocument>,
+      },
       due: [`milestone:probe1@${at(3)}`],
     },
   ])('alerts due: $name', ({ cook, due }) => {
