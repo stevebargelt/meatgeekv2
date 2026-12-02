@@ -94,8 +94,8 @@ export function initializeTelemetry(deps: TelemetryDeps = defaultDeps): void {
     // per-request/per-span dimensions (device.id, cook.id, correlation.id,
     // processing.path) are NOT static — the correlation.ts helper attaches them
     // per span when a receiver exists. `component` is 'function' to match the
-    // Component taxonomy in correlation.ts and the per-span value the Functions
-    // app already emits (see docs/monitoring/observability.md).
+    // `Component` type in correlation.ts and the per-span value the Functions
+    // app already emits on `broadcastTemperature reading`.
     resource: resourceFromAttributes({
       'service.name': 'meatgeek-api',
       component: 'function',

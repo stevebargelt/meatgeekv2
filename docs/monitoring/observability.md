@@ -91,7 +91,7 @@ count/sum/min/max row per metric and attribute set). None carries a Device, User
 
 The names, units and attribute keys are listed once in code, in `apps/api/src/shared/telemetry/metrics.ts`
 (`API_METRICS`); its spec reads them back through an in-memory OpenTelemetry reader. HTTP routes are not in this list:
-the host's request telemetry (`requests`, never excluded from sampling) counts and times them. None of these metrics
+the host's request telemetry (`requests`, which the host never samples out) counts and times them. None of these metrics
 carries a device-token or channel attribute either.
 
 The non-HTTP triggers are `broadcastTemperature`, `recordTargetsReached`, `rollupTemperatures`, `deviceSilence`,
@@ -126,8 +126,9 @@ propagator (`apps/data-pusher/internal/telemetry/tracing.go`, `apps/device-contr
 They export over OTLP/HTTP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; otherwise a no-op exporter drops every
 span. Onboarding (`apps/data-pusher/deploy/remote-install.sh`) does not set it, so no Device exports anything.
 
-What the trace context does today: data-pusher puts a `traceparent` (from its publish span) and a `correlation.id`
-on every Reading it sends to IoT Hub (`apps/data-pusher/internal/iothub/client.go`), and its poll of
+What the trace context does today: data-pusher puts a `traceparent` (from its publish span) on every Reading it sends
+to IoT Hub, and a `correlation.id` on those taken during a Cook (`Properties` in
+`apps/data-pusher/internal/publish/publish.go`), and its poll of
 device-controller sends a `traceparent` header that device-controller continues (`internal/httptrace`). Only the
 first of these reaches Azure: it is what makes `broadcastTemperature reading` join the Device's trace id. `simdevice`
 does the same for its own Readings.
@@ -212,6 +213,7 @@ These are the alerts live in dev today. All of them except the subscription budg
 | `user-assigned-identity-write` | `azurerm_monitor_activity_log_alert.user_assigned_identity_write` | activity log | — |
 | `cosmos-sql-role-assignment-write` | `azurerm_monitor_activity_log_alert.cosmos_sql_role_assignment_write` | activity log | — |
 | `budget` | `azurerm_consumption_budget_resource_group.main` | budget, resource group | — |
+| `credit-budget` | none: `scripts/subscription-spend-alert.sh` creates it (`credit_budget` has `count = 0` while `manage_subscription_budget = false`) | budget, subscription | — |
 
 ### `cosmos-429-rate` (severity 2)
 
@@ -303,5 +305,5 @@ short, none of this exists yet:
 - Browser telemetry for `web` and OpenTelemetry for the iOS app, both sending `traceparent` on every API call.
 - Alerts on what a User sees (Reading to screen, API success, sign-in success, Lock-screen Activity updates), each
   with a runbook entry on this page.
-- One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only an empty stub,
-  `<prefix>-observability`.
+- One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,
+  `<prefix>-observability`, whose one text item reads "Populated in ticket #6".

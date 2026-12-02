@@ -31,8 +31,6 @@ A comprehensive BBQ temperature monitoring and cook management system built with
 
 ### Monitoring & Observability
 - **[Observability](monitoring/observability.md)** - What is recorded today, the live alerts and what to do when one fires
-- **[Distributed Tracing](monitoring/distributed-tracing.md)** - End-to-end OpenTelemetry tracing implementation
-- **[Dashboards & Alerts](monitoring/dashboards.md)** - KQL queries, dashboards, and monitoring setup
 
 ### Applications
 - **[Device runbook](devices/runbook.md)** - Onboard a Raspberry Pi with one command, then claim, release or revoke it

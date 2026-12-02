@@ -124,7 +124,7 @@ export interface StandardDimensionsContext {
   environment?: string;
 }
 
-/** The six standard custom dimensions attached to every telemetry span. */
+/** The six standard custom dimensions a span may carry (see getStandardDimensions). */
 export interface StandardDimensions {
   'device.id': string;
   'cook.id': string;
