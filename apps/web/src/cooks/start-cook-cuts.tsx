@@ -14,7 +14,8 @@ import {
 } from './validation';
 
 /**
- * The start form's Cuts (#623), as on iOS's start sheet: each Cut's name, kind
+ * The Cuts editor of the start form (#623) and of the Cook page's Change cuts
+ * (#624), as on iOS's start sheet: each Cut's name, kind
  * of meat, optional weight and Food Port, and its Milestones (temperature,
  * action, optional Smoker Target). A Food Port another Cut has is not offered,
  * and Add cut is disabled once every Food Port has a Cut (as iOS's canAddCut).
