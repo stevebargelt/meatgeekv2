@@ -18,6 +18,7 @@ import {
 } from '../../shared/cosmos/cooks-repository';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { getCookHandler, type GetCookDeps } from './get-cook';
+import { storedCookRules } from './active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -101,7 +102,7 @@ function store() {
       },
     }),
   } as unknown as Container;
-  const getRepository = jest.fn(() => new CooksRepository(container));
+  const getRepository = jest.fn(() => new CooksRepository(container, storedCookRules));
   return {
     reads,
     getRepository,

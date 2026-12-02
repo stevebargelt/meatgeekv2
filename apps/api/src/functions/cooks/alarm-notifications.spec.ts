@@ -143,44 +143,6 @@ describe('#296 Alarm Notifications on a timer', () => {
     expect(sweep).toMatchObject({ cooks: 1, notified: 1, accepted: 2 });
   });
 
-  it('repeats every 2 minutes with no Reading arriving: nothing at 1:59, again at 2:00', async () => {
-    const w = world(cook());
-    await w.tick(0);
-    await w.tick(119);
-    expect(w.sent).toHaveLength(2);
-    await w.tick(120);
-    expect(w.sent).toHaveLength(4);
-    await w.tick(239);
-    expect(w.sent).toHaveLength(4);
-    await w.tick(240);
-    expect(w.sent).toHaveLength(6);
-  });
-
-  it('stops repeating once the Alarm is acknowledged', async () => {
-    const w = world(cook());
-    await w.tick(0);
-    w.set({ ...w.current(), alarms: [alarm({ acknowledgedAt: at(30).toISOString() })] });
-    await w.tick(120);
-    await w.tick(240);
-    expect(w.sent).toHaveLength(2);
-  });
-
-  it('stops once the Alarm clears, and forgets its Notification time', async () => {
-    const w = world(cook());
-    await w.tick(0);
-    w.set({ ...w.current(), alarms: [alarm({ clearedAt: at(60).toISOString() })] });
-    await w.tick(120);
-    expect(w.sent).toHaveLength(2);
-  });
-
-  it('sends nothing for a stopped Cook', async () => {
-    const w = world(cook());
-    await w.tick(0);
-    w.set({ ...w.current(), status: 'completed' });
-    await w.tick(120);
-    expect(w.sent).toHaveLength(2);
-  });
-
   it('records nothing when the cook stops between the read and the write', async () => {
     const w = world(cook());
     const deps = w.deps;
@@ -238,7 +200,9 @@ describe('#296 Alarm Notifications on a timer', () => {
   it('deletes a dead phone token and counts the Notification as sent', async () => {
     const w = world(cook(), {
       answer: push =>
-        push.deviceToken === 'device-1' ? { accepted: false, status: 410, reason: 'Unregistered' } : ok,
+        push.deviceToken === 'device-1'
+          ? { accepted: false, status: 410, reason: 'Unregistered' }
+          : ok,
     });
     await w.tick(0);
     expect(w.removed).toEqual(['id-1']);
@@ -279,22 +243,32 @@ describe('#296 Alarm Notifications on a timer', () => {
   });
 
   it.each([
-    ['a network failure', (): PushResult => { throw new Error('socket hang up'); }],
+    [
+      'a network failure',
+      (): PushResult => {
+        throw new Error('socket hang up');
+      },
+    ],
     ['a 500', (): PushResult => ({ accepted: false, status: 500 })],
     ['a 503', (): PushResult => ({ accepted: false, status: 503 })],
     ['a 429', (): PushResult => ({ accepted: false, status: 429, reason: 'TooManyRequests' })],
-  ])('counts %s as unanswered, writes nothing, and sends again on the next tick', async (_n, fails) => {
-    let failing = true;
-    const w = world(cook(), { answer: push => (push.deviceToken === 'device-2' && failing ? fails() : ok) });
+  ])(
+    'counts %s as unanswered, writes nothing, and sends again on the next tick',
+    async (_n, fails) => {
+      let failing = true;
+      const w = world(cook(), {
+        answer: push => (push.deviceToken === 'device-2' && failing ? fails() : ok),
+      });
 
-    await expect(w.tick(0)).resolves.toMatchObject({ notified: 0, accepted: 1, unanswered: 1 });
-    expect(w.calls.writes).toBe(0);
+      await expect(w.tick(0)).resolves.toMatchObject({ notified: 0, accepted: 1, unanswered: 1 });
+      expect(w.calls.writes).toBe(0);
 
-    failing = false;
-    await w.tick(30);
-    expect(w.sent).toHaveLength(4);
-    expect(w.current().alarmsStored?.notifiedAt).toBeDefined();
-  });
+      failing = false;
+      await w.tick(30);
+      expect(w.sent).toHaveLength(4);
+      expect(w.current().alarmsStored?.notifiedAt).toBeDefined();
+    }
+  );
 
   it('records a Notification a phone refused for another reason: that answer is final', async () => {
     const w = world(cook(), {
@@ -309,7 +283,9 @@ describe('#296 Alarm Notifications on a timer', () => {
     const second = alarm({ id: 'smokerOutOfRange:second', raisedAt: at(5).toISOString() });
     const w = world(cook({ alarms: [alarm(), second] }), {
       answer: push =>
-        push.deviceToken === 'device-1' ? { accepted: false, status: 410, reason: 'Unregistered' } : ok,
+        push.deviceToken === 'device-1'
+          ? { accepted: false, status: 410, reason: 'Unregistered' }
+          : ok,
     });
 
     const sweep = await w.tick(10);
@@ -386,7 +362,7 @@ describe('#296 Alarm Notifications on a timer', () => {
     await expect(w.tick(0)).resolves.toMatchObject({ notified: 1 });
   });
 
-  it('writes nothing and counts nothing when the Alarm cleared between the read and the write', async () => {
+  it('counts nothing when the module writes nothing: the Alarm cleared between the read and the write', async () => {
     const w = world(cook());
     const repository = w.deps.getRepository();
     w.deps.getRepository = () => ({
@@ -398,7 +374,6 @@ describe('#296 Alarm Notifications on a timer', () => {
     });
 
     await expect(w.tick(0)).resolves.toMatchObject({ notified: 0 });
-    expect(w.current().alarmsStored).toBeUndefined();
   });
 
   describe('the timer handler', () => {

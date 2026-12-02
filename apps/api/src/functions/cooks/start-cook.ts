@@ -13,19 +13,13 @@ import {
   unauthenticatedResponse,
 } from '../../shared/auth/principal';
 import type { ActivityChannels } from '../../shared/apns/apns-client';
-import {
-  toCook,
-  type CooksRepository,
-  type StoredCookDocument,
-} from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository, StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
 import { correlationIdOf, readJsonBody } from '../devices/devices-http';
-import {
-  startCookActivities,
-  type ActivityStartOutcome,
-} from './cook-activity-start';
+import { toCook } from './active-cook/active-cook';
+import { startCookActivities, type ActivityStartOutcome } from './cook-activity-start';
 import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
 import { smokerFields } from './cook-smoker';
@@ -222,7 +216,7 @@ const deleteActivityChannel = activityChannelDeleter(sharedChannels);
  */
 function resolveCooksRepository(): Pick<CooksRepository, 'startCook'> {
   return (
-    require('../../shared/cosmos/cooks-repository') as typeof import('../../shared/cosmos/cooks-repository')
+    require('./get-cooks-repository') as typeof import('./get-cooks-repository')
   ).getCooksRepository();
 }
 

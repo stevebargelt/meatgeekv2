@@ -1,6 +1,7 @@
 import type {
   Alarm,
   AlarmKind,
+  AlarmRuleStored,
   Cut,
   FoodPort,
   TemperatureReading,
@@ -88,23 +89,8 @@ export const ALARM_CATEGORY = 'ALARM_RAISED';
 
 export type { Alarm, AlarmKind };
 
-/** Stored only. */
-export interface AlarmRuleStored {
-  /** The first Reading of the current excursion while no Alarm is open. */
-  readonly outSince?: string;
-  /** The first Reading back inside while an Alarm is open. */
-  readonly insideSince?: string;
-  /** The newest Reading time looked at. */
-  readonly seen?: string;
-  /** Food Port → the first Reading without a temperature, while no Alarm is open for it. */
-  readonly foodLostSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
-  /** Food Port → the first Reading back with a temperature, while an Alarm is open for it. */
-  readonly foodBackSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
-  /** The newest Reading time the Food Probe Lost rule looked at. */
-  readonly foodSeen?: string;
-  /** Alarm id → when its last Notification was sent (server clock). */
-  readonly notifiedAt?: Readonly<Record<string, string>>;
-}
+/** Stored only (@meatgeekv2/api-interfaces, beside the other stored-only types). */
+export type { AlarmRuleStored };
 
 /** A Food Port as a stored record key. */
 export type FoodPortKey = `${FoodPort}`;

@@ -1,7 +1,8 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 
 import { unauthenticatedResponse } from '../../shared/auth/principal';
-import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from '../cooks/get-cooks-repository';
 import { requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import {
   DeviceTwinError,

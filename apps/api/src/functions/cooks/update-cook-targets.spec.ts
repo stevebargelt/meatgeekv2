@@ -32,6 +32,7 @@ import { CUT_ACCEPTED, CUT_REJECTIONS } from './cut-requests.testing';
 import { recordTargetsReachedHandler } from './record-targets-reached';
 import { FakeApnsTransport, noopMeter, phoneToken } from './targets-harness.testing';
 import { updateCookTargetsHandler, type UpdateCookTargetsDeps } from './update-cook-targets';
+import { storedCookRules } from './active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -88,7 +89,7 @@ function at(n: number): string {
 
 class Harness {
   readonly container = new FakeCooksContainer();
-  readonly repository = new CooksRepository(this.container.asContainer());
+  readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
   readonly ownershipReads: Array<{ userId: string; deviceId: string }> = [];
   /** The time an alert is sent: the newest reading's time. */

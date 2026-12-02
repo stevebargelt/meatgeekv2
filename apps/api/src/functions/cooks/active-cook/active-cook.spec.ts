@@ -4,14 +4,17 @@ import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository
 import { ALARM_REPEAT_MS } from '../alarm-rule';
 import { ACTIVITY_RESTART_AFTER_MS } from '../cook-activity-restart';
 import { cutsForTargets } from '../cook-milestones';
+import type { DueAlert } from '../target-alerts';
 import {
   activityRestartDue,
   alarmsDueToRepeat,
   alertsDue,
   changeOn,
+  cutsOf,
   hasAlarm,
   hasMilestone,
   readingsOfCook,
+  storedCookRules,
   type ActiveCookEvent,
 } from './active-cook';
 
@@ -995,6 +998,187 @@ describe("Active Cook: the Owner's commands (#668)", () => {
   });
 });
 
+describe('Active Cook: what was sent, and Stop (#667)', () => {
+  const notified = (n: number, ...alarmIds: string[]): ActiveCookEvent => ({
+    kind: 'alarmNotified',
+    alarmIds,
+    at: new Date(at(n)),
+  });
+  const MILESTONE_SENT: DueAlert = {
+    kind: 'milestone',
+    milestoneId: 'wrap',
+    cutName: 'Pork butt',
+    action: 'Wrap',
+    reachedAt: at(5),
+    targetF: 165,
+  };
+  const SMOKER_SENT: DueAlert = { kind: 'smokerReady', reachedAt: at(2), targetF: 225 };
+  const activityFields = { activityUpdatedAt: at(20), activityState: { smoker: 230 } };
+
+  it.each<{
+    name: string;
+    cook: Partial<StoredCookDocument>;
+    steps: Step[];
+    expected: Record<string, unknown>;
+    writes: number;
+  }>([
+    {
+      name: "Alarm notified: the open Alarm's Notification time is recorded",
+      cook: { alarms: [OPEN] },
+      steps: [notified(12, OPEN.id)],
+      expected: { alarms: [OPEN], alarmsStored: { notifiedAt: { [OPEN.id]: at(12) } } },
+      writes: 1,
+    },
+    {
+      name: 'Alarm notified: no write for an Alarm cleared since it was sent',
+      cook: { alarms: [{ ...OPEN, clearedAt: at(11) }] },
+      steps: [notified(12, OPEN.id)],
+      expected: { alarmsStored: undefined },
+      writes: 0,
+    },
+    {
+      name: 'Alarm notified: the Notification time of an Alarm no longer open is forgotten',
+      cook: {
+        alarms: [{ ...OPEN, id: 'foodProbeLost:old', clearedAt: at(11) }, OPEN],
+        alarmsStored: { notifiedAt: { 'foodProbeLost:old': at(9) } },
+      },
+      steps: [notified(12, OPEN.id)],
+      expected: { alarmsStored: { notifiedAt: { [OPEN.id]: at(12) } } },
+      writes: 1,
+    },
+    {
+      name: "Alarm notified: writes only what it records, keeping #237's targetsAlerted",
+      cook: { alarms: [OPEN], targetsAlerted: { grill: at(2) } } as Partial<StoredCookDocument>,
+      steps: [notified(12, OPEN.id)],
+      expected: { targetsAlerted: { grill: at(2) }, smokerReadyAlerted: undefined },
+      writes: 1,
+    },
+    {
+      name: 'Alerts notified: Smoker Ready and the Milestone are recorded at the time they were reached',
+      cook: { ...AT_225, smokerReady: READY, cuts: [WRAP] },
+      steps: [{ kind: 'alertsNotified', sent: [SMOKER_SENT, MILESTONE_SENT] }],
+      expected: { smokerReadyAlerted: at(2), milestonesAlerted: { wrap: at(5) } },
+      writes: 1,
+    },
+    {
+      name: 'Alerts notified: no write for an alert of a time the Cook no longer holds',
+      cook: {
+        ...AT_225,
+        smokerReady: { state: 'pending' },
+        cuts: [WRAP],
+        milestonesAlerted: { wrap: at(5) },
+      },
+      steps: [
+        { kind: 'alertsNotified', sent: [SMOKER_SENT, { ...MILESTONE_SENT, reachedAt: at(1) }] },
+      ],
+      expected: { smokerReadyAlerted: undefined, milestonesAlerted: { wrap: at(5) } },
+      writes: 0,
+    },
+    {
+      name: 'Alerts notified: no write when every alert is already recorded',
+      cook: { ...AT_225, smokerReady: READY, smokerReadyAlerted: at(2), cuts: [WRAP] },
+      steps: [{ kind: 'alertsNotified', sent: [SMOKER_SENT] }],
+      expected: { smokerReadyAlerted: at(2) },
+      writes: 0,
+    },
+    {
+      name: 'Activity updated: recorded onto the channel the update used, with no #237 cleanup',
+      cook: {
+        liveActivityChannelId: 'ch-1',
+        targetsAlerted: { grill: at(2) },
+      } as Partial<StoredCookDocument>,
+      steps: [{ kind: 'activityUpdated', channelId: 'ch-1', fields: activityFields }],
+      expected: {
+        liveActivityChannelId: 'ch-1',
+        ...activityFields,
+        targetsAlerted: { grill: at(2) },
+      },
+      writes: 1,
+    },
+    {
+      name: 'Activity updated: no write once another channel is stored',
+      cook: { liveActivityChannelId: 'ch-2' },
+      steps: [{ kind: 'activityUpdated', channelId: 'ch-1', fields: activityFields }],
+      expected: { liveActivityChannelId: 'ch-2', activityUpdatedAt: undefined },
+      writes: 0,
+    },
+    {
+      name: 'Activity restarted: recorded onto the channel it replaced, with no channel before, and no #237 cleanup',
+      cook: { targetsAlerted: { grill: at(2) } } as Partial<StoredCookDocument>,
+      steps: [
+        {
+          kind: 'activityRestarted',
+          channelId: undefined,
+          fields: { liveActivityChannelId: 'ch-new', activityStartedAt: at(20) },
+        },
+      ],
+      expected: {
+        liveActivityChannelId: 'ch-new',
+        activityStartedAt: at(20),
+        targetsAlerted: { grill: at(2) },
+      },
+      writes: 1,
+    },
+    {
+      name: 'Activity restarted: no write once another channel is stored, and no #237 cleanup',
+      cook: {
+        liveActivityChannelId: 'ch-2',
+        targetsAlerted: { grill: at(2) },
+      } as Partial<StoredCookDocument>,
+      steps: [
+        {
+          kind: 'activityRestarted',
+          channelId: 'ch-1',
+          fields: { liveActivityChannelId: 'ch-new', activityStartedAt: at(20) },
+        },
+      ],
+      expected: { liveActivityChannelId: 'ch-2', targetsAlerted: { grill: at(2) } },
+      writes: 0,
+    },
+  ])('$name', ({ cook, steps, expected, writes }) => {
+    const after = afterEvents(stored(cook), steps);
+    expectFields(after.cook, expected);
+    expect(after.writes).toBe(writes);
+  });
+
+  it.each<{
+    name: string;
+    cook: Partial<StoredCookDocument>;
+    expected: Partial<StoredCookDocument> | undefined;
+  }>([
+    {
+      name: 'clears the open Alarm at the stop, keeping the one already cleared',
+      cook: {
+        alarms: [OPEN, { ...OPEN, id: 'foodProbeLost:old', clearedAt: at(5) }],
+        alarmsStored: { notifiedAt: { [OPEN.id]: at(12) } },
+      },
+      expected: {
+        alarms: [
+          { ...OPEN, clearedAt: at(30) },
+          { ...OPEN, id: 'foodProbeLost:old', clearedAt: at(5) },
+        ],
+        alarmsStored: { notifiedAt: { [OPEN.id]: at(12) } },
+      },
+    },
+    { name: 'writes nothing for a Cook that never had an Alarm', cook: {}, expected: undefined },
+  ])('Stopped: $name', ({ cook, expected }) => {
+    expect(storedCookRules.stopped(stored(cook), at(30))).toEqual(expected);
+  });
+
+  it("returns a pre-Cuts cook's probe targets as its Cuts, and a Cook's own Cuts as they are", () => {
+    const legacy = stored({
+      targetTemps: { grill: 225, probe1: 203 },
+    } as Partial<StoredCookDocument>);
+    expect(
+      cutsOf(legacy).map(cut => [cut.foodPort, cut.milestones.map(m => m.temperature)])
+    ).toEqual([[1, [203]]]);
+    expect(storedCookRules.returnedFields(legacy).cuts).toEqual(cutsOf(legacy));
+    expect(cutsOf(stored({ cuts: [WRAP] }))).toEqual([WRAP]);
+    expect(storedCookRules.returnedFields(stored({ cuts: [WRAP] })).cuts).toBeUndefined();
+    expect(storedCookRules.returnedFields(stored()).cuts).toBeUndefined();
+  });
+});
+
 describe('Active Cook: readingsOfCook (#586)', () => {
   const reading = (n: number, cookId?: string) => ({ deviceId: DEVICE, timestamp: at(n), cookId });
 
@@ -1105,6 +1289,12 @@ describe('Active Cook: the timer questions', () => {
       name: 'never once acknowledged',
       cook: { alarms: [{ ...alarm, acknowledgedAt: at(11) }] },
       nowMs: raised,
+      due: [],
+    },
+    {
+      name: 'never once the Alarm cleared',
+      cook: { alarms: [{ ...alarm, clearedAt: at(11) }], alarmsStored: notified },
+      nowMs: raised + ALARM_REPEAT_MS,
       due: [],
     },
     {

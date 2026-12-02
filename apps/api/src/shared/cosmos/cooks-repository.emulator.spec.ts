@@ -48,6 +48,7 @@ import {
   CooksRepository,
   activeDeviceLockId,
 } from './cooks-repository';
+import { storedCookRules } from '../../functions/cooks/active-cook/active-cook';
 
 /** The classic emulator serves HTTPS with its own certificate: trust it with
  *  NODE_EXTRA_CA_CERTS (see docs/development/ci-cd.md), never by disabling TLS. */
@@ -217,7 +218,7 @@ describe('HAR-12 cooks repository against the Cosmos emulator', () => {
       }
     );
     container = adapter.getCooksContainer();
-    repository = new CooksRepository(container);
+    repository = new CooksRepository(container, storedCookRules);
   });
 
   afterAll(() => {

@@ -42,6 +42,7 @@ import {
   MAX_CHART_POINTS,
   type GetCookChartDeps,
 } from './get-cook-chart';
+import { storedCookRules } from './active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -130,7 +131,7 @@ function setup(nowIso = '2026-11-20T08:00:00.000Z') {
   devices.seed(ownDevice());
   const deps: GetCookChartDeps = {
     resolvePrincipal: principalFromRequest,
-    getCooksRepository: () => new CooksRepository(cooksContainer),
+    getCooksRepository: () => new CooksRepository(cooksContainer, storedCookRules),
     getDevicesRepository: () => new DevicesRepository(devices.asContainer()),
     getRollupsRepository,
     now: () => Date.parse(nowIso),
