@@ -19,8 +19,9 @@ package deviceapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -50,7 +51,9 @@ func NewRobot(src StatusSource, connections []gobot.Connection, devices []gobot.
 	robot.AddCommand("get_temps", func(map[string]interface{}) interface{} {
 		res, err := json.Marshal(src.Status().Temps)
 		if err != nil {
-			log.Printf("get_temps: %v", err)
+			// gobot gives a command no request context, so this line has
+			// no trace ids. Temps marshals NaN as null; it does not fail.
+			slog.Error("get_temps: marshal failed", "err", err)
 		}
 		return string(res)
 	})
@@ -58,7 +61,7 @@ func NewRobot(src StatusSource, connections []gobot.Connection, devices []gobot.
 	robot.AddCommand("get_status", func(map[string]interface{}) interface{} {
 		res, err := json.Marshal(src.Status())
 		if err != nil {
-			log.Printf("get_status: %v", err)
+			slog.Error("get_status: marshal failed", "err", err)
 		}
 		return string(res)
 	})
@@ -68,28 +71,39 @@ func NewRobot(src StatusSource, connections []gobot.Connection, devices []gobot.
 
 // Config is the optional wiring for NewHandler.
 type Config struct {
-	// Tracer, when set, continues the data-pusher's W3C trace on each request.
+	// Tracer, when set, serves each request inside a span that continues the
+	// data-pusher's W3C trace.
 	Tracer trace.Tracer
-	// Debug logs every request line (gobot's API.Debug).
+	// Debug logs one line per request (LogRequest).
 	Debug bool
 }
 
 // NewHandler builds the gobot API over manager, with gobot's standard routes
 // (the C3PIO API and the Robeaux UI, the same routes API.Start registers) and
-// this package's middleware, and returns it wrapped in Recover. Serve it on
-// Port.
+// this package's middleware, and returns it wrapped in Recover and, with a
+// Tracer, in the request's span (outermost, so Recover's line is logged inside
+// it). Serve it on Port.
 func NewHandler(manager *gobot.Manager, cfg Config) http.Handler {
 	a := api.NewAPI(manager)
 	a.Port = Port
-	if cfg.Tracer != nil {
-		a.AddHandler(httptrace.Middleware(cfg.Tracer))
-	}
 	a.AddHandler(DefaultCommandBody)
 	if cfg.Debug {
-		a.Debug()
+		a.AddHandler(LogRequest)
 	}
 	a.AddRobeauxRoutes()
-	return Recover(a)
+	h := Recover(a)
+	if cfg.Tracer != nil {
+		h = httptrace.Handler(cfg.Tracer, h)
+	}
+	return h
+}
+
+// LogRequest is gobot API middleware that logs the request's method and path
+// with the request's context, so the line carries the request span's ids. It
+// replaces gobot's API.Debug, which logs the whole *http.Request with no
+// context.
+func LogRequest(_ http.ResponseWriter, r *http.Request) {
+	slog.InfoContext(r.Context(), "deviceapi: request", "method", r.Method, "path", r.URL.Path)
 }
 
 // DefaultCommandBody is gobot API middleware (API.AddHandler). For a request
@@ -111,7 +125,9 @@ func DefaultCommandBody(_ http.ResponseWriter, r *http.Request) {
 // Recover answers 500 with a small JSON error when next panics, instead of
 // letting net/http drop the connection. It logs one line with the method, the
 // path and the panic value; never the request body. http.ErrAbortHandler is
-// re-panicked: it is net/http's own signal to abort the response.
+// re-panicked: it is net/http's own signal to abort the response. The line is
+// logged with the request's context, so inside the request span it carries
+// trace_id and span_id.
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rw := &trackingWriter{ResponseWriter: w}
@@ -123,7 +139,8 @@ func Recover(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
-			log.Printf("deviceapi: recovered panic serving %s %s: %v", r.Method, r.URL.Path, v)
+			slog.ErrorContext(r.Context(), "deviceapi: recovered panic",
+				"method", r.Method, "path", r.URL.Path, "panic", fmt.Sprint(v))
 			if rw.wrote {
 				// Too late to change the status; end the response here.
 				return

@@ -96,7 +96,7 @@ a second `ExecStart` for a `Type=simple` service. Check it took:
 ```sh
 systemctl cat meatgeek-controller            # shows divider.conf after the unit
 journalctl -u meatgeek-controller -n 50 --no-pager | grep divider
-# Starting MeatGeek controller: divider probe-high
+# {"time":"…","level":"info","msg":"Starting MeatGeek controller","divider":"probe-high"}
 ```
 
 The second line appears once the new build runs. Then the probes read what

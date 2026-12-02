@@ -621,7 +621,7 @@ func (c *AzureClient) PublishTelemetry(ctx context.Context, payload []byte, prop
 		// The caller gave up; the connection is not at fault.
 		return err
 	}
-	logrus.WithError(err).Warn("iothub: publish failed, retrying once")
+	logrus.WithContext(ctx).WithError(err).Warn("iothub: publish failed, retrying once")
 	c.mu.Lock()
 	if c.gen == gen {
 		c.dropLocked()
@@ -803,7 +803,7 @@ func NewMockClient() *MockClient { return &MockClient{} }
 
 // PublishTelemetry records the call (deep-copying payload + properties
 // so caller-side mutations after the call do not corrupt the log).
-func (m *MockClient) PublishTelemetry(_ context.Context, payload []byte, properties map[string]string) error {
+func (m *MockClient) PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -816,7 +816,7 @@ func (m *MockClient) PublishTelemetry(_ context.Context, payload []byte, propert
 
 	m.calls = append(m.calls, MockPublishCall{Payload: payloadCopy, Properties: propsCopy})
 
-	logrus.WithFields(logrus.Fields{
+	logrus.WithContext(ctx).WithFields(logrus.Fields{
 		MessageIDPropertyName:     properties[MessageIDPropertyName],
 		CorrelationIDPropertyName: properties[CorrelationIDPropertyName],
 		"payloadBytes":            len(payload),
