@@ -13,6 +13,7 @@ import {
   type RecordedRequest,
 } from '../test/fakes';
 import { afterAnswer, createTestClient, renderPages } from '../test/render';
+import { PAGE_SIZE } from './cooks-page';
 import { formatDateTime } from './time';
 
 const ACTIVE = makeCook({ id: 'c3', name: 'Saturday brisket', startTime: '2026-11-20T14:00:00Z' });
@@ -33,11 +34,27 @@ const UNKNOWN_DEVICE = makeCook({
   endTime: '2026-11-01T18:00:00Z',
 });
 
+/**
+ * The "Start a cook" button's own GET /cooks?status=active&limit=100 (#573),
+ * which every list test leaves out of what it checks: the list asks for 20.
+ */
+function isActiveLookup(query: URLSearchParams) {
+  return query.get('limit') === '100';
+}
+
+/** trackGets's filter for the list's GET /cooks, without the button's lookup. */
+function listGet(init: unknown) {
+  return (init as { params: { query: { limit: number } } }).params.query.limit === PAGE_SIZE;
+}
+
 /** GET /devices and GET /cooks; `page` answers each cooks request. */
 function fakeApi(page: (query: URLSearchParams) => { cooks: Cook[]; token?: string }) {
   return installFetch(req => {
     const path = apiPath(req);
     if (path === '/devices') return jsonResponse(200, { devices: [BRISKET_BOX, OFFSET] });
+    if (path.startsWith('/cooks') && isActiveLookup(new URL(req.url).searchParams)) {
+      return jsonResponse(200, { cooks: [], limit: 100, hasMore: false });
+    }
     if (path.startsWith('/cooks')) {
       const { cooks, token } = page(new URL(req.url).searchParams);
       return jsonResponse(200, {
@@ -57,7 +74,7 @@ function fakeApi(page: (query: URLSearchParams) => { cooks: Cook[]; token?: stri
 
 function cookCalls(requests: RecordedRequest[]) {
   return requests
-    .filter(r => apiPath(r).startsWith('/cooks'))
+    .filter(r => apiPath(r).startsWith('/cooks') && !isActiveLookup(new URL(r.url).searchParams))
     .map(r => Object.fromEntries(new URL(r.url).searchParams));
 }
 
@@ -199,7 +216,9 @@ function fakeApiAnswering(answer: (query: URLSearchParams) => Response | Promise
   return installFetch(req => {
     const path = apiPath(req);
     if (path === '/devices') return jsonResponse(200, { devices: [BRISKET_BOX, OFFSET] });
-    if (path.startsWith('/cooks')) return answer(new URL(req.url).searchParams);
+    const query = new URL(req.url).searchParams;
+    if (path.startsWith('/cooks') && isActiveLookup(query)) return cooksPage([]);
+    if (path.startsWith('/cooks')) return answer(query);
     return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
   });
 }
@@ -277,7 +296,7 @@ describe('cooks list: an answer for a filter the user has left', () => {
     await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     late.resolve(cooksPage([ACTIVE], 'tok-old'));
-    await afterAnswer(gets('/cooks')[0]);
+    await afterAnswer(gets('/cooks', listGet)[0]);
     expect(listedNames()).toEqual(['Pork butt']);
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
@@ -294,7 +313,7 @@ describe('cooks list: an answer for a filter the user has left', () => {
     await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     late.reject(new TypeError('Failed to fetch'));
-    await afterAnswer(gets('/cooks')[0]);
+    await afterAnswer(gets('/cooks', listGet)[0]);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(listedNames()).toEqual(['Pork butt']);
   });
@@ -314,7 +333,7 @@ describe('cooks list: an answer for a filter the user has left', () => {
     await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     more.resolve(cooksPage([UNKNOWN_DEVICE], 'tok-2'));
-    await afterAnswer(gets('/cooks')[1]);
+    await afterAnswer(gets('/cooks', listGet)[1]);
     expect(listedNames()).toEqual(['Pork butt']);
     expect(screen.queryByRole('button', { name: /Load more|Loading…/ })).toBeNull();
   });
@@ -333,7 +352,7 @@ describe('cooks list: an answer for a filter the user has left', () => {
     await waitFor(() => expect(listedNames()).toEqual(['Pork butt']));
 
     more.reject(new TypeError('Failed to fetch'));
-    await afterAnswer(gets('/cooks')[1]);
+    await afterAnswer(gets('/cooks', listGet)[1]);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(listedNames()).toEqual(['Pork butt']);
   });
