@@ -8,7 +8,7 @@ One file per decision, numbered in the order recorded. The format is in the doma
 | [0002](0002-device-board-keeps-the-mcp3008-divider-probe-grounded.md) | The Device board keeps the MCP3008 divider, with the Probe on the grounded side |
 | [0003](0003-functions-run-on-flex-consumption-in-west-us-2.md) | The API runs on Flex Consumption (FC1) in West US 2, in dev and in prod |
 | [0004](0004-azapi-is-the-only-writer-of-the-function-app.md) | azapi is the only writer of the Function App site and its storage; host storage uses the managed identity |
-| [0005](0005-data-service-keys-in-state-are-inert.md) | Data-service keys stay in Terraform state but cannot authenticate; IoT Hub is the exception |
+| [0005](0005-data-service-keys-in-state-are-inert.md) | Data-service keys stay in Terraform state but cannot authenticate; IoT Hub and the browser RUM resource are the exceptions |
 | [0006](0006-every-container-shares-one-400-rus-offer.md) | Every Cosmos container shares one 400 RU/s database offer |
 | [0007](0007-readings-are-partitioned-by-the-authenticated-device.md) | A Reading is partitioned by the Device IoT Hub authenticated, never by the payload |
 | [0008](0008-a-user-is-the-entra-tenant-and-object-id.md) | A User is `<tid>:<oid>` from the Easy Auth principal; Cosmos only through one managed-identity adapter |
@@ -25,4 +25,4 @@ One file per decision, numbered in the order recorded. The format is in the doma
 | [0019](0019-lists-page-by-continuation-token.md) | Lists and Reading history page by continuation token, with no offset and no total |
 | [0020](0020-one-apns-broadcast-channel-per-cook.md) | Lock-screen Activities update through one APNs broadcast channel per Cook |
 | [0021](0021-chart-rollups-are-folded-at-least-once.md) | Chart rollups are folded at least once, and double counts are accepted |
-| [0022](0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md) | *Proposed:* edge telemetry reaches Azure Monitor through native OTLP and a managed identity |
+| [0022](0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md) | Device telemetry goes through a collector on the Pi, signed in to Azure Monitor with its own RSA certificate on one Entra app |
