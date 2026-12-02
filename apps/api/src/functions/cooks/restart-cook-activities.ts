@@ -8,11 +8,11 @@ import {
   getPushTokensRepository,
   type PushTokensRepository,
 } from '../../shared/cosmos/push-tokens-repository';
+import { activityRestartDue } from './active-cook/active-cook';
 import {
   activityRestartAfterMs,
   restartCookActivity,
   restartCutoff,
-  restartDue,
 } from './cook-activity-restart';
 import type { TemperatureUnit } from './target-alerts';
 
@@ -30,7 +30,10 @@ import type { TemperatureUnit } from './target-alerts';
  */
 
 export interface RestartCookActivitiesDeps {
-  getRepository(): Pick<CooksRepository, 'listActivityRestartsDue' | 'getStoredCook' | 'updateActiveCook'>;
+  getRepository(): Pick<
+    CooksRepository,
+    'listActivityRestartsDue' | 'getStoredCook' | 'updateActiveCook'
+  >;
   getPushTokens(): Pick<PushTokensRepository, 'listTokens'>;
   getChannels(): ActivityChannels;
   getApns(): Pick<ApnsClient, 'startActivity'>;
@@ -76,7 +79,7 @@ export async function restartDueCookActivities(
   for (const { id, userId, deviceId } of due) {
     try {
       const cook = await repository.getStoredCook(userId, id);
-      if (!cook || !restartDue(cook, deps.now(), afterMs)) {
+      if (!cook || !activityRestartDue(cook, deps.now(), afterMs)) {
         continue;
       }
       const [{ tokens }, unit] = await Promise.all([

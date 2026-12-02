@@ -39,7 +39,7 @@ import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts
  * Smoker Target after a change. As for Milestones, the caller passes only the
  * Readings that belong to the Cook by time (#586): from its Device, taken
  * within `[startTime, endTime)`, whatever cook id the Device stamped on them
- * (./record-targets-reached.ts `readingsOfCook`).
+ * (./active-cook/active-cook.ts `readingsOfCook`).
  *
  * Every function returns the same object when nothing changed, so the caller
  * can skip the write. None mutates its arguments.
