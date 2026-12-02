@@ -9,7 +9,7 @@ alert updates this page in the same pull request.
 
 | Part | What it records | Where it goes |
 | --- | --- | --- |
-| `api` (Azure Functions) | Requests, dependencies, logs, OpenTelemetry spans and three latency histograms, through `@azure/monitor-opentelemetry` | Application Insights `<prefix>-appinsights` (in dev, `meatgeek-v2-dev-appinsights`), workspace-based, in the Log Analytics workspace `<prefix>-logs` |
+| `api` (Azure Functions) | Requests, dependencies, logs, OpenTelemetry spans, three latency histograms and RED metrics for its non-HTTP triggers and APNs pushes, through `@azure/monitor-opentelemetry` | Application Insights `<prefix>-appinsights` (in dev, `meatgeek-v2-dev-appinsights`), workspace-based, in the Log Analytics workspace `<prefix>-logs` |
 | Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
 | `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans, created and then dropped: no Device has an exporter configured | nowhere; logs go to the Pi's journald only |
 | `web` | nothing | — |
@@ -84,8 +84,38 @@ count/sum/min/max row per metric and attribute set). None carries a Device, User
 | `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner | push time − the Reading's timestamp (Device clock) | none, or `negative: true` when the Reading is ahead of the push time (recorded as 0) |
 | `meatgeek.reading.hub_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner that carries `iothub-enqueuedtime` | `iothub-enqueuedtime` − the Reading's timestamp | none, or `negative: true` when the Reading is ahead of the hub time (recorded as 0) |
 | `meatgeek.alert.accept_lag_ms` | ms | `recordTargetsReached`, in `sendAlerts` (`apps/api/src/functions/cooks/target-alerts.ts`), per target alert APNs accepted | APNs acceptance time − the time the target was reached (Device clock) | none, or `late: true` when that is over 2 minutes (`LATE_READING_MS`); a negative lag is recorded as 0 |
+| `meatgeek.trigger.invocations` | `{invocation}` | every non-HTTP trigger, per invocation (#578) | 1 | `trigger` (the Function name), `outcome`: `success` or `error` (the handler threw; a handler that catches its own failures, like `broadcastTemperature`, always reports `success`) |
+| `meatgeek.trigger.duration_ms` | ms | the same, except an invocation whose start the clock could not read | the invocation's duration | the same |
+| `meatgeek.apns.pushes` | `{push}` | each APNs push: a target alert, a Live Activity start or a broadcast to a Live Activity channel (#578); not the `apnsHealth` probe | 1 | `delivery` (`device` or `broadcast`), `push_type`, `outcome` (`accepted`, `rejected`, `error` when Apple never answered or no provider token), and on `rejected` Apple's `status` and `reason` |
+| `meatgeek.apns.push_duration_ms` | ms | the same | from starting the push (provider token included) to Apple's answer | the same |
 
-The queries to read them are in [the device runbook](../devices/runbook.md#measuring-latency). The pusher's side of
+The names, units and attribute keys are listed once in code, in `apps/api/src/shared/telemetry/metrics.ts`
+(`API_METRICS`); its spec reads them back through an in-memory OpenTelemetry reader. HTTP routes are not in this list:
+the host's request telemetry (`requests`, never excluded from sampling) counts and times them. None of these metrics
+carries a device-token or channel attribute either.
+
+The non-HTTP triggers are `broadcastTemperature`, `recordTargetsReached`, `rollupTemperatures`, `deviceSilence`,
+`storageHeartbeat`, `restartCookActivities` and `alarmNotifications`. Rate, errors and duration per trigger and per
+APNs outcome, in App Insights → Logs:
+
+```kusto
+customMetrics
+| where timestamp > ago(1h)
+| where name startswith "meatgeek.trigger." or name startswith "meatgeek.apns."
+| extend trigger = tostring(customDimensions["trigger"]),
+         delivery = tostring(customDimensions["delivery"]),
+         outcome = tostring(customDimensions["outcome"]),
+         status = tostring(customDimensions["status"]),
+         reason = tostring(customDimensions["reason"])
+| summarize total = sum(valueSum), samples = sum(valueCount)
+    by name, trigger, delivery, outcome, status, reason
+| extend avg_ms = iff(name endswith "_ms", total / samples, real(null))
+| order by name asc, trigger asc, outcome asc
+```
+
+For a counter, `total` is the number of invocations or pushes; for a `*_ms` histogram, `avg_ms` is the mean duration.
+
+The queries for the three lag histograms are in [the device runbook](../devices/runbook.md#measuring-latency). The pusher's side of
 the Cook round trip is a log field, not a metric: `applyLagMs` on its "applied and reported desired properties" line,
 in journald on the Pi.
 
@@ -263,7 +293,8 @@ Cost data reaches budgets several hours late, and Azure evaluates them a few tim
 [#433](https://github.com/stevebargelt/meatgeekv2/issues/433) specifies the rest and splits it into tickets. In
 short, none of this exists yet:
 
-- RED metrics (rate, errors, duration) for every API trigger and both Device services.
+- RED metrics (rate, errors, duration) for both Device services. The API's non-HTTP triggers and APNs pushes have
+  them ([Metrics](#metrics)).
 - 100% trace sampling in dev, and the trace id returned to clients as `X-Request-ID`, so a User can quote it.
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi. `modules/native-otlp` and
   `apps/infrastructure/otel-collector/` hold an earlier design of that path; `enable_native_otlp` is false, so

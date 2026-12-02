@@ -52,6 +52,9 @@ public struct CookActivityPresentation: Equatable, Sendable {
     /// The minimal island: the island channel's reading alone ("187°");
     /// "Ended" once the cook has ended.
     public let islandMinimal: String
+    /// The open Alarm (#296), shown at the top. Nil with none, and once the
+    /// cook has ended.
+    public let alarm: Alarm?
     /// Current, stale ("as of 3:42 PM") or ended ("Cook ended").
     public let status: Status
     /// Opens the cook's live screen.
@@ -87,6 +90,18 @@ public struct CookActivityPresentation: Equatable, Sendable {
         }
     }
 
+    /// An open Alarm's line: "Smoker out of Range at 350° (target 300°)",
+    /// "… · Acknowledged" once acknowledged.
+    public struct Alarm: Equatable, Sendable {
+        public let text: String
+        public let acknowledged: Bool
+
+        public init(text: String, acknowledged: Bool) {
+            self.text = text
+            self.acknowledged = acknowledged
+        }
+    }
+
     public enum Status: Equatable, Sendable {
         /// Updated in the last three minutes.
         case current
@@ -113,7 +128,8 @@ public struct CookActivityPresentation: Equatable, Sendable {
 
     public init(
         cookName: String, startedAt: Date?, smoker: String, probes: [Probe],
-        island: Island, islandTrailing: String, islandMinimal: String, status: Status = .current, url: URL
+        island: Island, islandTrailing: String, islandMinimal: String, alarm: Alarm? = nil,
+        status: Status = .current, url: URL
     ) {
         self.cookName = cookName
         self.startedAt = startedAt
@@ -122,6 +138,7 @@ public struct CookActivityPresentation: Equatable, Sendable {
         self.island = island
         self.islandTrailing = islandTrailing
         self.islandMinimal = islandMinimal
+        self.alarm = alarm
         self.status = status
         self.url = url
     }
@@ -162,6 +179,7 @@ public enum CookActivityPresenter {
             readingTime: reading?.timestamp,
             targetsReached: reached(cook),
             cutNames: cutNames(cook),
+            alarm: cook.status == .active ? alarm(cook) : nil,
             updatedAt: iso(now),
             ended: cook.status == .active ? nil : true,
             endedAt: cook.status == .active ? nil : cook.endTime.map(iso)
@@ -276,6 +294,7 @@ public enum CookActivityPresenter {
             island: chosen.island,
             islandTrailing: trailing,
             islandMinimal: minimal,
+            alarm: status == .ended || status == .replaced ? nil : alarmText(state),
             status: status,
             url: CookLink.url(cookID: attributes.cookId)
         )
@@ -328,6 +347,35 @@ public enum CookActivityPresenter {
         // Half up, as the live panel rounds; never "-0°".
         let whole = Int((value + 0.5).rounded(.down))
         return "\(whole)°"
+    }
+
+    /// The open Alarm's line (#296), in the device's unit, as the cook
+    /// screen's `AlarmText` reads with whole degrees.
+    private static func alarmText(_ state: CookActivityContentState) -> CookActivityPresentation.Alarm? {
+        guard let alarm = state.alarm else { return nil }
+        let what: String
+        switch alarm.kind {
+        case .smokerOutOfRange: what = "Smoker out of Range"
+        }
+        let unit = state.temperatureUnit
+        let target = state.targetTemps?.grill.map { " (target \(degrees($0, unit: unit)))" } ?? ""
+        let acknowledged = alarm.acknowledgedAt != nil
+        return .init(
+            text: "\(what) at \(degrees(alarm.temperature, unit: unit))\(target)" + (acknowledged ? " · Acknowledged" : ""),
+            acknowledged: acknowledged
+        )
+    }
+
+    /// The cook's open Alarm as the content carries it (#296), as the
+    /// server sends it: without its id.
+    private static func alarm(_ cook: Cook) -> Components.Schemas.CookActivityAlarm? {
+        guard let open = (cook.alarms ?? []).first(where: { $0.clearedAt == nil }) else { return nil }
+        return .init(
+            kind: open.kind,
+            raisedAt: iso(open.raisedAt),
+            temperature: open.temperature,
+            acknowledgedAt: open.acknowledgedAt.map(iso)
+        )
     }
 
     /// The Smoker Range to show: only with a Smoker Target (#371).

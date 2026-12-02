@@ -207,6 +207,7 @@ export class Harness {
       startTime: at(0),
       targetTemps: { ...targetTemps },
     });
+    this.container.seedLock(OWNER, DEVICE, COOK);
   }
 
   /** #355: a running cook whose Cuts are stored on it (no probe targets). */
@@ -221,6 +222,7 @@ export class Harness {
       targetTemps: { ...targetTemps },
       cuts,
     } as never);
+    this.container.seedLock(OWNER, DEVICE, COOK);
   }
 
   async registerPhone(token: string, userId = OWNER): Promise<void> {

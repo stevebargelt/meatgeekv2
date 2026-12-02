@@ -14,7 +14,7 @@ import {
   getPushTokensRepository,
   type PushTokensRepository,
 } from '../../shared/cosmos/push-tokens-repository';
-import { readingsOfBatch, resolveOwners, type LiveReading } from '../signalr/broadcast-temperature';
+import { readingsOfBatch, resolveOwners } from '../signalr/broadcast-temperature';
 import {
   dueAlerts,
   recordAlerted,
@@ -48,10 +48,18 @@ import { applyMilestoneReadings } from './milestone-rule';
  * returns, and that handler never waits on this one. A failure here costs the
  * reached state of that batch, never a reading.
  *
- * WHICH COOK. A reading counts for the cook the device tagged it with
- * (`cookId`), read from the device owner's partition. The cook must be on the
- * reading's device and running: a reading that arrives after its cook was
- * stopped changes nothing. An untagged reading is not attributed to any cook.
+ * WHICH COOK (#586). A Reading counts for the Cook that was Active on its
+ * Device when it was taken: the Cook on the Reading's Device, still running
+ * when the batch is handled, whose
+ * `[startTime, endTime)` holds the Reading's timestamp (see
+ * {@link readingsOfCook}). The Cook is the one the Device's lock names (one
+ * point read in the device owner's partition); a stale lock names a Cook that
+ * is no longer running, which `updateActiveCook` reads and leaves alone.
+ * The `cookId` the Device stamps from its twin is a hint and is not used: it
+ * is missing for a few seconds after a start and stale after a stop. It is
+ * only counted, as `tagMismatch`, when a counted Reading carries another id.
+ * A Reading that arrives after its Cook stopped changes nothing, and a Reading
+ * taken before the running Cook started is not counted for it.
  *
  * ALERTS (#244). After the rules, Smoker Ready (the Smoker Ready
  * Notification, once per Smoker Target; #368) and each reached Milestone
@@ -71,7 +79,7 @@ import { applyMilestoneReadings } from './milestone-rule';
  * Each channel call is logged with the cook id, and a failure before any call
  * (the device's unit, or the write after it) is one warning (#510).
  *
- * FAILURES. An owner read or a cook write that fails, or an alert Apple gave
+ * FAILURES. An owner read, a device lock read or a cook write that fails, or an alert Apple gave
  * no answer for (a network failure, a 5xx, a 429), makes the invocation
  * throw, after every other cook in the batch has been handled, so the host
  * retries the batch (the retry policy is on the registration in main.ts). The
@@ -138,6 +146,29 @@ export const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
     return metrics.getMeter('meatgeek-api');
   },
 };
+
+/**
+ * #586: the Readings of a Cook's Device that belong to the Cook, by time:
+ * taken at or after its `startTime` and, once it has stopped, before its
+ * `endTime` (GLOSSARY.md, Reading). The Device's `cookId` tag plays no part.
+ */
+export function readingsOfCook(
+  cook: Pick<StoredCookDocument, 'startTime' | 'endTime'>,
+  readings: readonly TemperatureReading[]
+): TemperatureReading[] {
+  const start = Date.parse(cook.startTime);
+  const end = cook.endTime === undefined ? Infinity : Date.parse(cook.endTime);
+  return readings.filter(r => {
+    const taken = Date.parse(r.timestamp);
+    return taken >= start && taken < end;
+  });
+}
+
+interface DeviceReadings {
+  readonly userId: string;
+  readonly deviceId: string;
+  readonly readings: TemperatureReading[];
+}
 
 interface CookReadings {
   readonly userId: string;
@@ -301,19 +332,16 @@ export async function recordTargetsReachedHandler(
   deps: RecordTargetsReachedDeps = defaultRecordTargetsReachedDeps
 ): Promise<void> {
   const { readings, skipped } = readingsOfBatch(events, context);
-  const tagged = readings.filter(
-    (r): r is LiveReading & { payload: { cookId: string } } => r.payload.cookId !== undefined
-  );
-  const untagged = readings.length - tagged.length;
+  const untagged = readings.filter(r => r.payload.cookId === undefined).length;
 
   const owners = await resolveOwners(
-    tagged.map(r => r.deviceId),
+    readings.map(r => r.deviceId),
     deps
   );
-  const cooks = new Map<string, CookReadings>();
+  const devices = new Map<string, DeviceReadings>();
   let unowned = 0;
   let failedLookups = 0;
-  for (const { deviceId, payload } of tagged) {
+  for (const { deviceId, payload } of readings) {
     const userId = owners.get(deviceId);
     if (userId === null) {
       failedLookups += 1;
@@ -323,32 +351,39 @@ export async function recordTargetsReachedHandler(
       unowned += 1;
       continue;
     }
-    const { cookId } = payload;
-    const key = JSON.stringify([userId, cookId, deviceId]);
-    const group = cooks.get(key) ?? { userId, cookId, deviceId, readings: [] };
-    group.readings.push(payload);
-    cooks.set(key, group);
+    const key = JSON.stringify([userId, deviceId]);
+    const device = devices.get(key) ?? { userId, deviceId, readings: [] };
+    device.readings.push(payload);
+    devices.set(key, device);
   }
 
   const repository = deps.getRepository();
   const outcomes = await Promise.all(
-    [...cooks.values()].map(async group => {
+    [...devices.values()].map(async device => {
+      const none = { alerts: NO_ALERTS, activityUpdates: 0, tagMismatch: 0 };
+      const noCook = { outcome: 'noCook' as const, ...none, noCook: device.readings.length };
       try {
-        const result = await repository.updateActiveCook(group.userId, group.cookId, cook => {
-          if (cook.deviceId !== group.deviceId) {
+        const cookId = await repository.lockedCookIdOf(device.userId, device.deviceId);
+        if (cookId === undefined) {
+          return noCook;
+        }
+        const result = await repository.updateActiveCook(device.userId, cookId, cook => {
+          if (cook.deviceId !== device.deviceId) {
             return undefined;
           }
+          // No Reading inside the window leaves every rule as it was: no write.
+          const counted = readingsOfCook(cook, device.readings);
           const smokerBefore = smokerStateOf(cook);
-          const smokerAfter = smokerAfterReadings(cook, smokerBefore, group.readings);
+          const smokerAfter = smokerAfterReadings(cook, smokerBefore, counted);
           const milestonesBefore = milestoneStateOf(cook);
-          const milestonesAfter = applyMilestoneReadings(milestonesBefore, group.readings);
+          const milestonesAfter = applyMilestoneReadings(milestonesBefore, counted);
           // #296: Smoker out of Range, judged against the Smoker after these Readings.
           const alarmsBefore = alarmStateOf(cook);
           const alarmsAfter = alarmsAfterReadings(
             alarmsBefore,
             smokerAfter,
             hasSmokerTarget(cook),
-            group.readings
+            counted
           );
           // A cook stored before #355 has no Cuts yet: they are written with
           // its first change.
@@ -367,18 +402,32 @@ export async function recordTargetsReachedHandler(
             ...smokerReachDropped(cook),
           };
         });
-        // A cook on another device, or not running, sends nothing.
-        const alerts =
-          result.outcome !== 'notActive' && result.stored.deviceId === group.deviceId
-            ? await alertCook(group, result.stored, repository, deps)
-            : NO_ALERTS;
-        const activityUpdates =
-          result.outcome !== 'notActive' && result.stored.deviceId === group.deviceId
-            ? await updateActivity(group, result.stored, repository, deps, context)
-            : 0;
-        return { outcome: result.outcome, alerts, activityUpdates };
+        // A stale lock (its cook not running), or a cook on another device, counts nothing.
+        if (result.outcome === 'notActive' || result.stored.deviceId !== device.deviceId) {
+          return noCook;
+        }
+        const counted = readingsOfCook(result.stored, device.readings);
+        if (counted.length === 0) {
+          return noCook;
+        }
+        const group: CookReadings = { ...device, cookId, readings: counted };
+        const alerts = await alertCook(group, result.stored, repository, deps);
+        const activityUpdates = await updateActivity(
+          group,
+          result.stored,
+          repository,
+          deps,
+          context
+        );
+        return {
+          outcome: result.outcome,
+          alerts,
+          activityUpdates,
+          noCook: device.readings.length - counted.length,
+          tagMismatch: counted.filter(r => r.cookId !== undefined && r.cookId !== cookId).length,
+        };
       } catch {
-        return { outcome: 'failed' as const, alerts: NO_ALERTS, activityUpdates: 0 };
+        return { outcome: 'failed' as const, ...none, noCook: 0 };
       }
     })
   );
@@ -386,16 +435,21 @@ export async function recordTargetsReachedHandler(
   const count = (outcome: string) => outcomes.filter(o => o.outcome === outcome).length;
   const sum = (field: keyof CookAlerts) =>
     outcomes.reduce((total, o) => total + o.alerts[field], 0);
+  const total = (field: 'noCook' | 'tagMismatch' | 'activityUpdates') =>
+    outcomes.reduce((all, o) => all + o[field], 0);
   const failedCooks = count('failed');
   const unanswered = sum('unanswered');
+  // noCook: Readings counted for no Cook; tagMismatch: counted ones whose
+  // device tag names another Cook (untagged counts the Readings with no tag).
   context.log(
-    `recordTargetsReached cooks=${cooks.size} updated=${count('updated')}` +
-      ` notActive=${count('notActive')} failed=${failedCooks} untagged=${untagged}` +
+    `recordTargetsReached cooks=${outcomes.length - count('noCook') - failedCooks}` +
+      ` updated=${count('updated')} failed=${failedCooks} noCook=${total('noCook')}` +
+      ` untagged=${untagged} tagMismatch=${total('tagMismatch')}` +
       ` skipped=${skipped} unowned=${unowned} lookupFailed=${failedLookups}` +
       ` alertsAccepted=${sum('accepted')} alertsUnanswered=${unanswered}` +
       ` alertsRefused=${sum('refused')} deadTokens=${sum('deadTokens')}` +
       ` alertsUnconfigured=${sum('unconfigured')}` +
-      ` activityUpdates=${outcomes.reduce((total, o) => total + o.activityUpdates, 0)}`
+      ` activityUpdates=${total('activityUpdates')}`
   );
   if (failedCooks > 0 || failedLookups > 0 || unanswered > 0) {
     throw new TargetsNotRecordedError(failedCooks, failedLookups, unanswered);
