@@ -25,8 +25,6 @@ import { metrics, ValueType, type Attributes, type Meter } from '@opentelemetry/
  * recording stays with the code that measures them.
  */
 
-/** The meter every API metric is created on. */
-export const METER_NAME = 'meatgeek-api';
 
 export interface MetricDefinition {
   readonly name: string;
@@ -99,8 +97,10 @@ export interface MetricsDeps {
 export const defaultMetricsDeps: MetricsDeps = {
   // Read at call time, not at import: the metrics API has no proxy provider, so
   // a meter taken before useAzureMonitor registers the global one stays a no-op.
+  // The same meter name the lag histograms use (broadcast-temperature.ts,
+  // record-targets-reached.ts); its spec pins it.
   get meter() {
-    return metrics.getMeter(METER_NAME);
+    return metrics.getMeter('meatgeek-api');
   },
   now: () => performance.now(),
 };
@@ -122,29 +122,42 @@ function histogram(meter: Meter, definition: MetricDefinition) {
 }
 
 /** One count and one duration. Never throws: a failing meter costs the
- *  measurement, not the work measured. */
+ *  measurement, not the work measured. The count does not depend on the clock;
+ *  with no start time (see {@link startTimer}) or a failing clock, the
+ *  duration is left out rather than made up. */
 function recordRed(
   deps: MetricsDeps,
   count: MetricDefinition,
   duration: MetricDefinition,
-  startedAt: number,
+  startedAt: StartedAt,
   attributes: Attributes
 ): void {
   try {
-    const elapsed = Math.max(0, Math.round(deps.now() - startedAt));
     counter(deps.meter, count).add(1, attributes);
+  } catch {
+    // Measurement only.
+  }
+  if (startedAt === undefined) {
+    return;
+  }
+  try {
+    const elapsed = Math.max(0, Math.round(deps.now() - startedAt));
     histogram(deps.meter, duration).record(elapsed, attributes);
   } catch {
     // Measurement only.
   }
 }
 
-/** Starts a measurement; `0` when the clock fails, so the caller never throws. */
-export function startTimer(deps: MetricsDeps): number {
+/** When a measurement started; `undefined` when the clock could not say. */
+export type StartedAt = number | undefined;
+
+/** Starts a measurement; `undefined` when the clock fails, so the caller never
+ *  throws and no duration is recorded against a made-up start. */
+export function startTimer(deps: MetricsDeps): StartedAt {
   try {
     return deps.now();
   } catch {
-    return 0;
+    return undefined;
   }
 }
 
@@ -206,7 +219,7 @@ export type ApnsPushOutcome =
 /** Records one APNs push, timed from `startedAt` (see {@link startTimer}). */
 export function recordApnsPush(
   deps: MetricsDeps,
-  startedAt: number,
+  startedAt: StartedAt,
   push: { readonly delivery: ApnsDelivery; readonly pushType: string },
   result: ApnsPushOutcome
 ): void {

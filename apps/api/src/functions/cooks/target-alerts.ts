@@ -348,7 +348,7 @@ function acceptLagHistogram(meter: Meter): Histogram | undefined {
   try {
     return meter.createHistogram(ALERT_ACCEPT_LAG_METRIC, {
       description: API_METRICS.alertAcceptLag.description,
-      unit: 'ms',
+      unit: API_METRICS.alertAcceptLag.unit,
       valueType: ValueType.INT,
     });
   } catch {

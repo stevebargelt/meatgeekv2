@@ -7,7 +7,7 @@ import {
   type Histogram,
 } from '@opentelemetry/sdk-metrics';
 
-import { METER_NAME, type MetricsDeps } from './metrics';
+import type { MetricsDeps } from './metrics';
 
 /** A reader that exports nothing; tests call {@link collectPoints}. */
 class InMemoryReader extends MetricReader {
@@ -42,7 +42,7 @@ export function inMemoryMetrics(): {
   const reader = new InMemoryReader();
   const provider = new MeterProvider({ readers: [reader] });
   const deps = {
-    meter: provider.getMeter(METER_NAME),
+    meter: provider.getMeter('meatgeek-api'),
     time: 0,
     now(): number {
       return deps.time;

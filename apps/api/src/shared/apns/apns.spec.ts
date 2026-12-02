@@ -382,6 +382,20 @@ describe('ApnsClient', () => {
       }
     });
 
+    it('sends the health probe like a push but does not count it', async () => {
+      const { transport, sent } = fakeTransport({
+        status: 400,
+        body: '{"reason":"BadDeviceToken"}',
+      });
+      const { client, telemetry } = measuredClient(transport);
+
+      const result = await client.probe({ deviceToken: 'made-up', pushType: 'alert', payload: {} });
+
+      expect(result).toEqual({ accepted: false, status: 400, reason: 'BadDeviceToken' });
+      expect(sent).toHaveLength(1);
+      expect(await telemetry.collect()).toEqual([]);
+    });
+
     it('does not count channel management as a push', async () => {
       const { transport } = fakeTransport({ status: 201 });
       const { client, telemetry } = measuredClient(transport);

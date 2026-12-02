@@ -87,6 +87,15 @@ export class ApnsClient {
     );
   }
 
+  /**
+   * The APNs health check's push to a made-up token (#243): sent like
+   * {@link send}, but not counted, so Apple's expected `BadDeviceToken` never
+   * shows as a rejected push in `meatgeek.apns.*` (#578).
+   */
+  async probe(push: PushRequest): Promise<PushResult> {
+    return this.sendToDevice(push);
+  }
+
   private async sendToDevice(push: PushRequest): Promise<PushResult> {
     const token = await this.options.tokens.get();
     const response = await this.options.transport.send({

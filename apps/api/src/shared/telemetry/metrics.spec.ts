@@ -2,7 +2,8 @@
  * #578 — RED metrics, read back through a real OpenTelemetry SDK meter with an
  * in-memory reader. The clock is a variable the test sets.
  */
-import type { Meter } from '@opentelemetry/api';
+import { metrics, type Meter } from '@opentelemetry/api';
+import { MeterProvider, MetricReader } from '@opentelemetry/sdk-metrics';
 
 import {
   API_METRICS,
@@ -22,6 +23,16 @@ const brokenMeter = {
     throw new Error('meter broken');
   },
 } as unknown as Meter;
+
+/** A reader for the global provider; the test collects from it directly. */
+class InMemoryMetricExporterReader extends MetricReader {
+  protected onShutdown(): Promise<void> {
+    return Promise.resolve();
+  }
+  protected onForceFlush(): Promise<void> {
+    return Promise.resolve();
+  }
+}
 
 function named(points: CollectedPoint[], name: string): CollectedPoint[] {
   return points.filter(p => p.name === name);
@@ -135,6 +146,46 @@ describe('withTriggerMetrics', () => {
     };
     const handler = withTriggerMetrics('deviceSilence', async () => 'ok', deps);
     await expect(handler()).resolves.toBe('ok');
+  });
+
+  it('counts the invocation but records no duration when the clock fails at the start', async () => {
+    const telemetry = inMemoryMetrics();
+    let clockBroken = true;
+    const deps: MetricsDeps = {
+      meter: telemetry.deps.meter,
+      now: () => {
+        if (clockBroken) throw new Error('clock broken');
+        return 5_000_000;
+      },
+    };
+    const handler = withTriggerMetrics(
+      'deviceSilence',
+      async () => {
+        clockBroken = false;
+      },
+      deps
+    );
+
+    await handler();
+
+    const points = await telemetry.collect();
+    expect(named(points, API_METRICS.triggerInvocations.name)).toEqual([
+      expect.objectContaining({ attributes: { trigger: 'deviceSilence', outcome: 'success' }, value: 1 }),
+    ]);
+    expect(named(points, API_METRICS.triggerDuration.name)).toEqual([]);
+  });
+
+  it('records on the meatgeek-api meter, beside the lag histograms, by default', async () => {
+    const reader = new InMemoryMetricExporterReader();
+    const provider = new MeterProvider({ readers: [reader] });
+    metrics.setGlobalMeterProvider(provider);
+    try {
+      await withTriggerMetrics('deviceSilence', async () => undefined)();
+      const { resourceMetrics } = await reader.collect();
+      expect(resourceMetrics.scopeMetrics.map(s => s.scope.name)).toEqual(['meatgeek-api']);
+    } finally {
+      metrics.disable();
+    }
   });
 
   it('is found by its trigger and inner handler', () => {

@@ -307,12 +307,12 @@ function recordReadingLatency(
   try {
     const pushLag = meter.createHistogram(PUSH_LAG_METRIC, {
       description: API_METRICS.readingPushLag.description,
-      unit: 'ms',
+      unit: API_METRICS.readingPushLag.unit,
       valueType: ValueType.INT,
     });
     const hubLag = meter.createHistogram(HUB_LAG_METRIC, {
       description: API_METRICS.readingHubLag.description,
-      unit: 'ms',
+      unit: API_METRICS.readingHubLag.unit,
       valueType: ValueType.INT,
     });
     const pushedMs = pushedAt.getTime();

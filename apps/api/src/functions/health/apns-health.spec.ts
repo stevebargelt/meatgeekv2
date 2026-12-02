@@ -8,7 +8,7 @@ import { apnsHealthHandler, checkApnsHealth, MADE_UP_DEVICE_TOKEN } from './apns
 function clientAnswering(result: PushResult | Error) {
   const sent: PushRequest[] = [];
   const client = {
-    async send(push: PushRequest) {
+    async probe(push: PushRequest) {
       sent.push(push);
       if (result instanceof Error) throw result;
       return result;
