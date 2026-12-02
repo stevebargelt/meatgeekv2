@@ -62,6 +62,9 @@ final class MeatGeekUITests: XCTestCase {
         static let liveTestAdvanceClock = "live.test.advanceClock"
         static let liveTestCookStopped = "live.test.cookStopped"
         static let confirmStop = "stop.confirm"
+        static let cooksStartCook = "cooks.startCook"
+        static let cooksStartNote = "cooks.startNote"
+        static let startDevice = "startCook.device"
         static let startName = "startCook.name"
         static func startTarget(_ key: String) -> String { "startCook.target.\(key)" }
         static let startSubmit = "startCook.submit"
@@ -435,6 +438,50 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(app.buttons[ID.deviceRow(Stub.connectedID)], "the list after the release")
         waitUntilGone(app.buttons[ID.deviceRow(Stub.claimableID)], "the released device's row")
         XCTAssertTrue(app.buttons[ID.deviceRow(Stub.neverHeardID)].exists)
+    }
+
+    /// Start a Cook from the Cooks tab (#572): Start a cook → the form's
+    /// Device picker offers both free stub devices, the never-heard one
+    /// marked Offline → pick it → name the cook → Start → the new cook's
+    /// screen, active on that device → back, it tops the list.
+    @MainActor
+    func testStartCookFromCooksTab() throws {
+        let app = launchInTestMode()
+        signIn(app)
+
+        let start = app.buttons[ID.cooksStartCook]
+        waitUntilExists(start, "Start a cook on the Cooks tab")
+        // On once the devices and their Active Cooks are read.
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: start)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 24 * 60 * 60), .completed, "Start a cook stayed greyed out")
+        XCTAssertFalse(app.staticTexts[ID.cooksStartNote].exists, "a note says Start a cook is greyed out")
+        start.tap()
+
+        let picker = app.buttons[ID.startDevice]
+        waitUntilExists(picker, "the Device picker on the start form")
+        picker.tap()
+        waitUntilExists(app.buttons[Stub.connectedName], "the connected device in the picker")
+        let offline = app.buttons["\(Stub.neverHeardName) · Offline"]
+        waitUntilExists(offline, "the offline device, marked Offline")
+        screenshot(app, "start-cook-device-picker")
+        offline.tap()
+
+        let name = app.textFields[ID.startName]
+        waitUntilExists(name, "the name field")
+        name.tap()
+        name.typeText("Cooks Tab Ribs")
+        app.buttons[ID.startSubmit].tap()
+
+        let status = app.staticTexts[ID.cookDetailStatus]
+        waitUntilExists(status, "the new cook's detail screen")
+        XCTAssertEqual(status.label, "Status, Active")
+        XCTAssertTrue(app.staticTexts["Device, \(Stub.neverHeardName)"].exists, "the cook is not on the chosen device")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let listed = app.staticTexts.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'cook.name.' AND label == 'Cooks Tab Ribs'")
+        ).firstMatch
+        waitUntilExists(listed, "the new cook on the Cooks list")
     }
 
     /// Cooks, the main path: the Cooks tab lists the seeded history → Devices

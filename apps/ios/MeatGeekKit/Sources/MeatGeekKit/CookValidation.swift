@@ -36,11 +36,16 @@ public struct StartCookInput: Equatable, Sendable {
 /// The start form's per-field messages; nil where the field is fine. Each
 /// Cut's are under its id.
 public struct StartCookFieldErrors: Equatable, Sendable {
+    /// No device chosen on the Cooks tab's form (#572).
+    public var device: String?
     public var name: String?
     public var smokerTarget: String?
     public var cuts: [String: CutFieldErrors]
 
-    public init(name: String? = nil, smokerTarget: String? = nil, cuts: [String: CutFieldErrors] = [:]) {
+    public init(
+        device: String? = nil, name: String? = nil, smokerTarget: String? = nil, cuts: [String: CutFieldErrors] = [:]
+    ) {
+        self.device = device
         self.name = name
         self.smokerTarget = smokerTarget
         self.cuts = cuts

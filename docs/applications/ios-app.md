@@ -4,7 +4,7 @@
 iPhone only. It signs in with Entra ID, calls the API through a client
 generated from the OpenAPI contract, and manages devices (list with each
 device's connection, claim with the code the device shows, rename, release)
-and cooks (list with filters and paging, start from a device, open, stop). An
+and cooks (list with filters and paging, start from a device or from the Cooks tab with a device picker, open, stop). An
 active cook's screen shows its readings live over SignalR, and every cook's
 screen draws the whole cook as one chart. With the User's permission it
 registers the phone for target notifications and presents them; tapping one opens
