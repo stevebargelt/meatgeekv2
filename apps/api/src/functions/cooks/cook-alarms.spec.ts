@@ -72,7 +72,7 @@ describe('cook Alarms (#296)', () => {
     }));
     const after = applySmokerReadings(smoker, readings);
     expect(after.smokerReady.state).toBe('ready');
-    const alarms = alarmsAfterReadings(alarmStateOf(cookWith({})), after, true, readings);
+    const alarms = alarmsAfterReadings(alarmStateOf(cookWith({})), after, true, [], readings);
     expect(alarms.alarms).toEqual([]);
   });
 
