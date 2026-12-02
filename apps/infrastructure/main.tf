@@ -125,7 +125,7 @@ resource "azurerm_application_insights" "main" {
   application_type    = "web"
   retention_in_days   = var.appinsights_retention_days
   workspace_id        = azurerm_log_analytics_workspace.main.id
-  sampling_percentage = 50
+  sampling_percentage = var.trace_sampling_percentage
 
   # AAD-only ingestion: this is what makes the ikey in the connection string
   # inert. Do not re-enable without revisiting ADR 0005 and the secret gate.
@@ -238,6 +238,7 @@ module "azure_functions" {
 
   # Identity-based ingestion; the ikey in this string is inert (ADR 0005).
   application_insights_connection_string = local.appinsights_connection_string
+  trace_sampling_percentage              = var.trace_sampling_percentage
 
   # Non-secret endpoints; access is by the Function App's identity. The database
   # name comes from the same module output the IoT Hub path reads, never a literal.

@@ -46,6 +46,8 @@ jest.mock('@azure/functions', () => {
       // (cook-events, cosmos-health-registration, storage-heartbeat).
       http: () => undefined,
       timer: () => undefined,
+      // The X-Request-ID hook; asserted in contract.spec.ts.
+      hook: { postInvocation: () => undefined },
       cosmosDB: () => undefined,
     },
   };
