@@ -222,16 +222,17 @@ func Main(ctx context.Context, env Env) int {
 			g := *smoker
 			s.Temps.SmokerTemp = &g
 		}
-		switch {
-		case !noFoodSet:
-		case *noFood == 1:
-			s.Temps.Food1Temp = nil
-		case *noFood == 2:
-			s.Temps.Food2Temp = nil
-		case *noFood == 3:
-			s.Temps.Food3Temp = nil
-		case *noFood == 4:
-			s.Temps.Food4Temp = nil
+		if noFoodSet {
+			switch *noFood {
+			case 1:
+				s.Temps.Food1Temp = nil
+			case 2:
+				s.Temps.Food2Temp = nil
+			case 3:
+				s.Temps.Food3Temp = nil
+			case 4:
+				s.Temps.Food4Temp = nil
+			}
 		}
 		return s
 	}

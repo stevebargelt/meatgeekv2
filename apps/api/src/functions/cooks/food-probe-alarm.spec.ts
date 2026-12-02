@@ -106,7 +106,7 @@ describe('Food Probe Lost Alarm (#298)', () => {
         reading(60, { 1: 150, 2: 140 }),
       ]);
       expect(state.alarms).toEqual([]);
-      expect(state.stored).toEqual({});
+      expect(state.stored).toStrictEqual({});
     });
 
     it('never raises one when the Cook has no Cuts', () => {
@@ -165,7 +165,40 @@ describe('Food Probe Lost Alarm (#298)', () => {
       expect(late).toBe(live);
     });
 
-    it('writes nothing for Readings that change nothing', () => {
+    it('skips a late Reading older than one that changed nothing, with no Smoker temperature', () => {
+      // Port 2 lost from 0 s; the Reading at 20 s changes no count but is seen.
+      const first = applyFoodProbeAlarmReadings(noAlarms(), CUTS, [reading(0, { 1: 150 })]);
+      const lost = applyFoodProbeAlarmReadings(first, CUTS, [reading(20, { 1: 150 })]);
+      expect(lost.stored.foodSeen).toBe(at(20));
+      // A late Reading from 10 s with Port 2 must not start the count over.
+      const late = applyFoodProbeAlarmReadings(lost, CUTS, [reading(10, { 1: 150, 2: 140 })]);
+      expect(late).toBe(lost);
+      const state = applyFoodProbeAlarmReadings(late, CUTS, [reading(30, { 1: 150 })]);
+      expect(state.alarms.map(a => a.raisedAt)).toEqual([at(30)]);
+    });
+
+    it('skips a late Reading while an Alarm is open, or the Port is reading again', () => {
+      // Open since 30 s; 35 s changes nothing but is seen.
+      const open = applyFoodProbeAlarmReadings(raised(), CUTS, [reading(35, { 1: 150 })]);
+      expect(open.stored.foodSeen).toBe(at(35));
+      // A late 33 s with Port 2 must not count as the first Reading back.
+      const late = applyFoodProbeAlarmReadings(open, CUTS, [reading(33, { 1: 150, 2: 140 })]);
+      expect(late).toBe(open);
+      const back = applyFoodProbeAlarmReadings(late, CUTS, [reading(40, { 1: 150, 2: 140 })]);
+      expect(openAlarm(back, 'foodProbeLost')).toBeDefined();
+      const cleared = applyFoodProbeAlarmReadings(back, CUTS, [reading(45, { 1: 150, 2: 141 })]);
+      expect(cleared.alarms[0].clearedAt).toBe(at(45));
+      const backStored: AlarmRuleState = {
+        alarms: [],
+        stored: { foodBackSince: { 2: at(40) }, foodSeen: at(40) },
+      };
+      expect(
+        applyFoodProbeAlarmReadings(backStored, CUTS, [reading(45, { 1: 150, 2: 141 })]).stored
+          .foodSeen
+      ).toBe(at(45));
+    });
+
+    it('writes nothing for Readings that change nothing while nothing is counted', () => {
       const before = noAlarms();
       const state = applyFoodProbeAlarmReadings(before, CUTS, [
         reading(0, { 1: 150, 2: 140 }),
@@ -228,6 +261,47 @@ describe('Food Probe Lost Alarm (#298)', () => {
       ]);
     });
 
+    it('clears when the two Readings back come in separate batches', () => {
+      const one = applyFoodProbeAlarmReadings(raised(), CUTS, [reading(35, { 1: 150, 2: 141 })]);
+      expect(one.stored).toStrictEqual({ foodBackSince: { 2: at(35) }, foodSeen: at(35) });
+      const two = applyFoodProbeAlarmReadings(one, CUTS, [reading(40, { 1: 150, 2: 142 })]);
+      expect(two.alarms[0].clearedAt).toBe(at(40));
+    });
+
+    it('stores no Food Port fields it has no value for', () => {
+      const state = applyFoodProbeAlarmReadings(noAlarms(), CUTS, port2Lost(0, 5));
+      expect(state.stored).toStrictEqual({ foodLostSince: { 2: at(0) }, foodSeen: at(5) });
+      const smoker = { target: 225, range: 25, readyAt: at(-60) };
+      const smokerOnly = applySmokerAlarmReadings(noAlarms(), smoker, [reading(0, {}, 300)]);
+      expect(Object.keys(smokerOnly.stored)).not.toContain('foodSeen');
+    });
+
+    it('clears only the Alarm of the Port whose Cut left, or that reads again', () => {
+      const both = applyFoodProbeAlarmReadings(noAlarms(), CUTS, [reading(0, {}), reading(30, {})]);
+      const leftPort2 = applyFoodProbeAlarmReadings(both, [CUTS[0]], [reading(35, {})]);
+      expect(leftPort2.alarms.map(a => [a.foodPort, a.clearedAt])).toEqual([
+        [1, undefined],
+        [2, at(35)],
+      ]);
+      const port2Back = applyFoodProbeAlarmReadings(both, CUTS, [
+        reading(35, { 2: 141 }),
+        reading(40, { 2: 142 }),
+      ]);
+      expect(port2Back.alarms.map(a => [a.foodPort, a.clearedAt])).toEqual([
+        [1, undefined],
+        [2, at(40)],
+      ]);
+    });
+
+    it('drops a half count when the Cook stops with no Alarm open', () => {
+      const half = applyFoodProbeAlarmReadings(noAlarms(), CUTS, port2Lost(0, 20));
+      expect(clearAlarmsOnStop(half, at(22)).stored).toStrictEqual({ foodSeen: at(20) });
+      const backOnly: AlarmRuleState = { alarms: [], stored: { foodBackSince: { 2: at(0) } } };
+      expect(clearAlarmsOnStop(backOnly, at(22)).stored).toStrictEqual({});
+      const smokerHalf: AlarmRuleState = { alarms: [], stored: { insideSince: at(0) } };
+      expect(clearAlarmsOnStop(smokerHalf, at(22)).stored).toStrictEqual({});
+    });
+
     it('is cleared by stopping the Cook, not by a Smoker Target change', () => {
       const changed = clearAlarmsOnSmokerTargetChange(raised(), { from: 250, to: 225 }, at(40));
       expect(openAlarm(changed, 'foodProbeLost')).toBeDefined();
@@ -278,6 +352,17 @@ describe('Food Probe Lost Alarm (#298)', () => {
       const text = foodProbeLostText({ alarm, cookName: 'Sunday cook', cuts });
       expect(text).toBe('Sunday cook: Food Probe Lost for Pork butt on Food Port 2');
       expect(text).not.toMatch(/alert/i);
+    });
+
+    it('names the Alarm’s own Cut among several', () => {
+      const alarm = raised().alarms[0];
+      const cuts = [
+        { id: 'cut-brisket', name: 'Brisket' },
+        { id: 'cut-butt', name: 'Pork butt' },
+      ];
+      expect(foodProbeLostText({ alarm, cookName: 'Sunday cook', cuts })).toBe(
+        'Sunday cook: Food Probe Lost for Pork butt on Food Port 2'
+      );
     });
 
     it('names only the Food Port once the Cut is gone from the Cook', () => {

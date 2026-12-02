@@ -442,8 +442,9 @@ interface StubOptions {
    *  --interval 30s [--no-food N]` on a cook with a Cut on Food Port N. By
    *  default, two readings without the Port raise an Alarm at the second, and
    *  two with it clear it at the second. `never`: no Alarm is raised;
-   *  `first-reading`: it is raised at the first; `not-cleared`: it never clears. */
-  readonly foodProbeFault?: 'never' | 'first-reading' | 'not-cleared';
+   *  `first-reading`: it is raised at the first; `not-cleared`: it never clears;
+   *  `cleared-first`: it clears at the first reading back, not the second. */
+  readonly foodProbeFault?: 'never' | 'first-reading' | 'not-cleared' | 'cleared-first';
   /** HAR-77: answer this route without the X-Request-ID header. */
   readonly omitRequestIdOn?: StubRoute;
   /** HAR-77: rewrite the body of this route's 2xx answer. */
@@ -1394,9 +1395,10 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           } else if (open && !outside && count >= 2 && options.alarmFault !== 'not-cleared') {
             open.clearedAt = timestamps[1];
           }
-          // #298: the Food Probe Lost rule: a Cut's Food Port missing on
-          // readings spanning 30 s raises it at the reading that makes it 30 s;
-          // two readings with it clear it at the second.
+          // #298: stands in for the ingest route's Food Probe Lost rule
+          // (alarm-rule.ts applyFoodProbeAlarmReadings): a Cut's Food Port
+          // missing on readings spanning 30 s raises it at the reading that
+          // makes it 30 s; two readings with it clear it at the second.
           const noFoodAt = args.indexOf('--no-food');
           const missing = noFoodAt === -1 ? undefined : Number(args[noFoodAt + 1]);
           for (const cut of tagged?.cuts ?? []) {
@@ -1429,7 +1431,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
               count >= 2 &&
               options.foodProbeFault !== 'not-cleared'
             ) {
-              lost.clearedAt = timestamps[1];
+              lost.clearedAt = timestamps[options.foodProbeFault === 'cleared-first' ? 0 : 1];
             }
           }
         }
@@ -5191,6 +5193,17 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
       result,
       10,
       'the Food Probe Lost Alarm was not cleared within the 90 s cap; last alarms'
+    );
+  });
+
+  it('(b) #298: fails when the Alarm clears at the first reading back, not the second', async () => {
+    const result = await runMilestone({ foodProbeFault: 'cleared-first' });
+
+    expectFailedAt(
+      result,
+      10,
+      'the Alarm was cleared at "2026-11-19T17:17:00.000Z", not at the second reading\'s ' +
+        'timestamp 2026-11-19T17:17:30.000Z'
     );
   });
 });

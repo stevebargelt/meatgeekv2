@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -905,6 +906,28 @@ func TestMain_NoFoodDropsThatFoodPort(t *testing.T) {
 		}
 		if reading.SmokerTemp == nil {
 			t.Errorf("call %d lost its smokerTemp", i)
+		}
+	}
+}
+
+// Every Food Port, 1 to 4, is accepted and drops only its own field. The
+// synthetic curve has Ports 1 and 2 only, so 3 and 4 leave both in place.
+func TestMain_NoFoodEachPort(t *testing.T) {
+	for port := 1; port <= 4; port++ {
+		res := runMain(t, []string{"--no-food", strconv.Itoa(port)}, validEnv, nil)
+		if res.code != ExitOK {
+			t.Fatalf("--no-food %d: exit = %d; stderr=%q", port, res.code, res.stderr)
+		}
+		calls := res.mock.Calls()
+		if len(calls) != 1 {
+			t.Fatalf("--no-food %d: publish calls = %d, want 1", port, len(calls))
+		}
+		payload := string(calls[0].Payload)
+		for other := 1; other <= 2; other++ {
+			field := fmt.Sprintf("food%dTemp", other)
+			if got, want := strings.Contains(payload, field), other != port; got != want {
+				t.Errorf("--no-food %d: %s present = %v, want %v: %s", port, field, got, want, payload)
+			}
 		}
 	}
 }

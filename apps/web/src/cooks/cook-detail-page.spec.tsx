@@ -532,6 +532,17 @@ describe('cook detail: Alarms (#296)', () => {
     );
   });
 
+  it('leaves the reading out of a Smoker out of Range Alarm that has no temperature (#298)', async () => {
+    const { temperature: _none, ...noTemperature } = OPEN;
+    fakeApi({ ...COOK, alarms: [noTemperature] });
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    expect(alarm.querySelector('p')?.textContent).toBe(
+      `Smoker out of Range (target 225 °F), since ${formatDateTime(RAISED_AT)}`
+    );
+  });
+
   it('shows nothing for a cleared Alarm', async () => {
     fakeApi({ ...COOK, alarms: [{ ...OPEN, clearedAt: '2026-11-20T18:05:00.000Z' }] });
     renderPages('/cooks/cook-1');

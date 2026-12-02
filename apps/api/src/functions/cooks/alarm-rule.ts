@@ -56,8 +56,10 @@ import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts
  * Cut still reads, so it is not a Food Probe Lost (spec #293). Readings are
  * applied oldest first. A Reading no newer than `stored.foodSeen` or
  * `stored.seen` is skipped (so a batch goes through this rule before the
- * Smoker's); `foodSeen` is written only with a change to the
- * counts or the Alarms, so Readings that change nothing write nothing.
+ * Smoker's). `foodSeen` is written with a change to the counts or the
+ * Alarms, and with every Reading applied while a Food Port is counted or has
+ * an open Alarm, so a late Reading cannot restart or end a count; Readings
+ * that change nothing while nothing is counted write nothing.
  * The Smoker paths neither clear nor block it, nor this one them.
  *
  * NOTIFICATIONS. An open, unacknowledged Alarm is due as soon as it is raised
@@ -236,6 +238,7 @@ export function applySmokerAlarmReadings(
 
 function foodTemp(reading: TemperatureReading, port: FoodPort): number | undefined {
   const value = reading[`food${port}Temp`];
+  // Stryker disable next-line ConditionalExpression: Number.isFinite is false for every non-number, so `typeof` only narrows the type
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
@@ -249,8 +252,7 @@ export function applyFoodProbeAlarmReadings(
   const lostSince: Partial<Record<FoodPortKey, string>> = { ...state.stored.foodLostSince };
   const backSince: Partial<Record<FoodPortKey, string>> = { ...state.stored.foodBackSince };
   const smokerSeen = state.stored.seen;
-  let seen = state.stored.foodSeen;
-  let newest = seen;
+  let newest = state.stored.foodSeen;
   const ordered = [...readings].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   for (const reading of ordered) {
     if (!isNewer(reading.timestamp, newest) || !isNewer(reading.timestamp, smokerSeen)) continue;
@@ -260,6 +262,7 @@ export function applyFoodProbeAlarmReadings(
       const key: FoodPortKey = `${port}`;
       const cut = cuts.find(c => c.foodPort === port);
       const present = foodTemp(reading, port) !== undefined;
+      // Stryker disable next-line ConditionalExpression: only a foodProbeLost Alarm has a foodPort, so the kind test never changes the match
       let open = alarms.find(
         a => a.clearedAt === undefined && a.kind === 'foodProbeLost' && a.foodPort === port
       );
@@ -305,25 +308,29 @@ export function applyFoodProbeAlarmReadings(
       }
     }
   }
-  const same = (
-    a: Readonly<Partial<Record<FoodPortKey, string>>> | undefined,
-    b: Readonly<Partial<Record<FoodPortKey, string>>>
-  ): boolean => FOOD_PORTS.every(port => a?.[`${port}`] === b[`${port}`]);
-  if (
+  type Counts = Readonly<Partial<Record<FoodPortKey, string>>>;
+  const same = (a: Counts | undefined, b: Counts): boolean =>
+    FOOD_PORTS.every(port => a?.[`${port}`] === b[`${port}`]);
+  const unchanged =
     alarms === state.alarms &&
     same(state.stored.foodLostSince, lostSince) &&
-    same(state.stored.foodBackSince, backSince)
-  ) {
+    same(state.stored.foodBackSince, backSince);
+  // While a Food Port is counted or has an open Alarm, `foodSeen` moves with
+  // every Reading applied, so a late Reading cannot restart or end that count.
+  const inFlight =
+    state.stored.foodLostSince !== undefined ||
+    state.stored.foodBackSince !== undefined ||
+    state.alarms.some(a => a.clearedAt === undefined && a.kind === 'foodProbeLost');
+  if (newest === state.stored.foodSeen || (unchanged && !inFlight)) {
     return state;
   }
-  seen = newest;
   return {
     alarms,
     stored: withStored({
       ...state.stored,
       foodLostSince: lostSince,
       foodBackSince: backSince,
-      foodSeen: seen,
+      foodSeen: newest,
     }),
   };
 }
