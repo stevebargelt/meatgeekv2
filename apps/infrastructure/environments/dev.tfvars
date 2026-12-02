@@ -129,6 +129,11 @@ dps_ci_enroller_enabled = true
 apns_key_vault_enabled  = true
 apns_key_signer_enabled = true
 
+# The browser-only App Insights resource the web app's RUM sends to (#592,
+# docs/adr/0005): local auth on, same workspace. Its connection string is the
+# browser_rum_connection_string output.
+browser_rum_enabled = true
+
 # What the API needs to call Apple. Key id and team id come from the APNS_KEY_ID
 # and APNS_TEAM_ID GitHub secrets (TF_VAR_apns_key_id, TF_VAR_apns_team_id).
 apns_bundle_id = "com.meatgeek.ios"

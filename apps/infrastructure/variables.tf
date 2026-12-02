@@ -341,6 +341,14 @@ variable "dps_ci_enroller_enabled" {
   default     = false
 }
 
+# The browser-only Application Insights resource the web app's RUM sends to
+# (#592). Dev only for now: prod's web build has no RUM yet.
+variable "browser_rum_enabled" {
+  description = "When true, creates the browser-only Application Insights resource (local auth on, same Log Analytics workspace; docs/adr/0005) and outputs its connection string as browser_rum_connection_string for the web build. Default false creates nothing and outputs null."
+  type        = bool
+  default     = false
+}
+
 # Creates the APNs Key Vault, empty, and publishes its URI and key name to the
 # Function App. Dev only: alerts use the APNs sandbox.
 variable "apns_key_vault_enabled" {

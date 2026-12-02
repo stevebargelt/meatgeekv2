@@ -10,6 +10,11 @@
 # failing mktemp fails; an empty resource_changes array (a converged no-op
 # plan) passes; and the gate never prints the secret it rejects.
 #
+# The secret-gate-browser-rum-* cases pin the browser RUM exception (#592,
+# docs/adr/0005): exactly azurerm_application_insights.browser_rum may keep
+# local auth on, and its connection string may leave only as the
+# browser_rum_connection_string output; every other placement fails.
+#
 # The per-shell counts must match and reach the floor (CODING_STANDARDS.md
 # "Every check can fail").
 #
@@ -51,10 +56,20 @@ secret-gate-resource-changes-string.json fail json
 secret-gate-resource-changes-object.json fail json
 secret-gate-planned-values-string.json fail json
 secret-gate-invalid.json fail json
+secret-gate-browser-rum-accepted.json pass auto
+secret-gate-browser-rum-in-app-setting.json fail auto
+secret-gate-browser-rum-other-local-auth.json fail auto
+secret-gate-browser-rum-api-local-auth.json fail auto
+secret-gate-browser-rum-output-foreign-ikey.json fail auto
+secret-gate-browser-rum-output-extra-key.json fail auto
+secret-gate-browser-rum-other-output.json fail auto
+secret-gate-browser-rum-in-module.json fail auto
+secret-gate-browser-rum-output-api-ikey-tail.json fail auto
+secret-gate-browser-rum-bare-ikey.json fail auto
 "
 
 # Raise the floor whenever a case is added.
-MIN_CHECKS_PER_SHELL=18
+MIN_CHECKS_PER_SHELL=29
 
 # Absolute paths: the PATH-stripped case cannot look up its interpreter.
 SHELL_BINS=""
@@ -160,6 +175,34 @@ for shell_bin in ${SHELL_BINS}; do
     failures=$((failures + 1))
   else
     echo "  ✓ [shape] host-storage mutation control intact: accepted fixture carries ONLY the account-name form; negative fixture carries the connection-string form"
+  fi
+
+  # --- BROWSER RUM SHAPE case (#592) -----------------------------------------
+  # The gate allows one App Insights resource with local auth on, by address,
+  # and its connection string in one output, by name. Both names must be what
+  # the root module declares, or the allowance names nothing and the deployed
+  # resource fails the gate; and the root must keep local auth on only there.
+  checks=$((checks + 1))
+  INFRA_DIR="${HERE}/../.."
+  rum_err=""
+  # The whole line, so a loosened pattern (browser_rum.*, a dropped anchor)
+  # fails here and not only in review.
+  if ! grep -qxF "RUM_AI_ADDRESS_RE='^azurerm_application_insights[.]browser_rum(\\[0\\])?\$'" "${GATE}"; then
+    rum_err="the gate's RUM_AI_ADDRESS_RE is no longer exactly ^azurerm_application_insights[.]browser_rum(\\[0\\])?\$ (the root resource, unindexed or [0])"
+  elif ! grep -q '^RUM_OUTPUT_PATH="output.browser_rum_connection_string"' "${GATE}"; then
+    rum_err="the gate no longer names output.browser_rum_connection_string as the browser RUM output"
+  elif ! grep -qE '^resource[[:space:]]+"azurerm_application_insights"[[:space:]]+"browser_rum"' "${INFRA_DIR}/main.tf"; then
+    rum_err="main.tf does not declare azurerm_application_insights.browser_rum, the address the gate allows"
+  elif ! grep -qE '^output[[:space:]]+"browser_rum_connection_string"' "${INFRA_DIR}/outputs.tf"; then
+    rum_err="outputs.tf does not declare browser_rum_connection_string, the output the gate allows"
+  elif [ "$(grep -cE 'local_authentication_enabled[[:space:]]*=[[:space:]]*true' "${INFRA_DIR}/main.tf")" != "1" ]; then
+    rum_err="main.tf must set local_authentication_enabled = true exactly once (the browser RUM resource)"
+  fi
+  if [ -n "${rum_err}" ]; then
+    echo "  ✗ [shape] ${rum_err}" >&2
+    failures=$((failures + 1))
+  else
+    echo "  ✓ [shape] browser RUM allowance matches the root module: one resource and one output, by name"
   fi
 
   # --- REDACTION case (MG-23 red) --------------------------------------------

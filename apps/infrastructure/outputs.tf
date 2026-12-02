@@ -1,7 +1,8 @@
 # MeatGeek V2 Infrastructure Outputs
 #
 # No credential, connection string or key is exported: every consumer reaches
-# services by identity through the non-secret endpoints and names below.
+# services by identity through the non-secret endpoints and names below. The one
+# exception is browser_rum_connection_string, at the end (docs/adr/0005).
 
 output "resource_group_name" {
   description = "Name of the main resource group"
@@ -151,4 +152,18 @@ output "apns_key_vault_name" {
 output "apns_key_name" {
   description = "Name the APNs signing key is imported under in that vault (null when apns_key_vault_enabled is false)"
   value       = var.apns_key_vault_enabled ? module.apns_key_vault[0].key_name : null
+}
+
+# Browser RUM (#592, docs/adr/0005). The web build's Application Insights
+# connection string, for its Vercel environment (the web SDK that reads it is
+# #433's next web ticket). It ships in the web bundle, so it is public by design: its key can only add
+# telemetry to the browser RUM resource. The only connection string this stack
+# outputs; tf-plan-secret-inspection.sh accepts it under this name only, and
+# only carrying that resource's key. Marked sensitive because the provider
+# marks the attribute so; read it with `terraform output -raw`. Null when
+# browser_rum_enabled is false.
+output "browser_rum_connection_string" {
+  description = "Connection string of the browser-only Application Insights resource, for the web build (public by design; null when browser_rum_enabled is false)"
+  value       = one(azurerm_application_insights.browser_rum[*].connection_string)
+  sensitive   = true
 }

@@ -531,7 +531,14 @@ see a setting Terraform never declared:
      — otherwise the in-state key is a live credential and it is a **VIOLATION**;
    - `azurerm_iothub` key attributes as the **acknowledged exception** (accepted
      with a printed note — device SAS auth is intentionally kept, mitigated by
-     restricted state access; ADR 0005).
+     restricted state access; ADR 0005);
+   - the browser RUM resource, root `azurerm_application_insights.browser_rum`
+     and no other, with local auth **on** (the web app's JavaScript SDK cannot
+     use Entra; its key ships in the web bundle and can only write), and its
+     own connection string, alone, as the `browser_rum_connection_string`
+     output for the web build (ADR 0005, #592). Its connection string in a
+     Function App setting, under another output name, or carrying another
+     resource's key is a **VIOLATION**.
 
    It **EXITS NONZERO** on any violation, and
    also fail-closed on any operational failure (missing `jq`, unparseable JSON,
