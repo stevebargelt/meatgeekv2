@@ -21,7 +21,7 @@ import {
   clearAlarmsOnSmokerTargetChange,
   clearAlarmsOnStop,
   dueAlarmNotifications,
-  FOOD_PORTS,
+  foodPorts,
   openAlarm,
   recordAlarmNotified,
   type Alarm,
@@ -679,11 +679,12 @@ function smokerAfterReadings(
  * The fields that drop #237's smoker reach (`targetsPending`, `targetsSeen`,
  * `targetsAlerted`) from a cook, carrying what is still needed: its smoker
  * alert into `smokerReadyAlerted` and, on a cook without Cuts, its probes'
- * alerts into `milestonesAlerted`. Every write of the rules includes them.
+ * alerts into `milestonesAlerted` (a cook with Cuts writes back its own, as
+ * {@link milestonesAlertedOf} reads it). Every write of the rules includes them.
  */
 function smokerReachDropped(cook: StoredCookDocument): Partial<StoredCookDocument> {
   return {
-    ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
+    milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)),
     smokerReadyAlerted: smokerReadyAlertedOf(cook),
     targetsPending: undefined,
     targetsSeen: undefined,
@@ -729,7 +730,7 @@ function cutsForTargets(
   meatType: string | undefined
 ): CutInput[] {
   const cuts: CutInput[] = [];
-  for (const port of FOOD_PORTS) {
+  for (const port of foodPorts()) {
     const temperature = targets?.[probeOf(port)];
     if (typeof temperature !== 'number') continue;
     cuts.push({
@@ -774,7 +775,7 @@ function milestoneStateOf(cook: StoredCookDocument): MilestoneRuleState {
   // #240's watermarks: a probe's counted reading time, kept whether or not it
   // still has a target, so a redelivered Reading never counts twice.
   const seen: Record<string, string> = {};
-  for (const port of FOOD_PORTS) {
+  for (const port of foodPorts()) {
     const at = cook.targetsSeen?.[probeOf(port)];
     if (at !== undefined) seen[probeOf(port)] = at;
   }
@@ -787,7 +788,7 @@ function milestonesAlertedOf(cook: StoredCookDocument): Record<string, string> {
     return cook.milestonesAlerted ?? {};
   }
   const alerted: Record<string, string> = {};
-  for (const port of FOOD_PORTS) {
+  for (const port of foodPorts()) {
     const at = cook.targetsAlerted?.[probeOf(port)];
     if (at !== undefined) alerted[probeOf(port)] = at;
   }
@@ -801,7 +802,7 @@ function cutOn(cuts: readonly Cut[], port: FoodPort): Cut | undefined {
 /** Per Food Port, the name of its Cut (#380): the lock screen's label in place of "Food N". */
 function cutNamesOf(cuts: readonly Cut[]): Partial<Record<Probe, string>> {
   const names: Partial<Record<Probe, string>> = {};
-  for (const port of FOOD_PORTS) {
+  for (const port of foodPorts()) {
     const name = cutOn(cuts, port)?.name;
     if (name !== undefined) names[probeOf(port)] = name;
   }
@@ -811,7 +812,7 @@ function cutNamesOf(cuts: readonly Cut[]): Partial<Record<Probe, string>> {
 /** Per Food Port, the `reachedAt` of its Cut's reached, unacknowledged Milestone (the newest). */
 function probesReachedOf(cuts: readonly Cut[]): TargetsReached {
   const reached: TargetsReached = {};
-  for (const port of FOOD_PORTS) {
+  for (const port of foodPorts()) {
     let at: string | undefined;
     for (const m of cutOn(cuts, port)?.milestones ?? []) {
       if (m.state === 'reached' && m.reachedAt !== undefined) {
@@ -831,7 +832,7 @@ function probesReachedOf(cuts: readonly Cut[]): TargetsReached {
  */
 function nextPendingTargets(cuts: readonly Cut[]): Partial<Record<Probe, number>> {
   const targets: Partial<Record<Probe, number>> = {};
-  for (const port of FOOD_PORTS) {
+  for (const port of foodPorts()) {
     const milestones = cutOn(cuts, port)?.milestones ?? [];
     const pending = milestones.filter(m => m.state === 'pending');
     if (pending.length > 0) {
