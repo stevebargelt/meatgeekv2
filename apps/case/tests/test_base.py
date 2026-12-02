@@ -33,6 +33,7 @@ from case.base import (  # noqa: E402
 )
 from case.board import HOLES, read_board  # noqa: E402
 from case.buttonwall import seat  # noqa: E402
+from case.finish import base_vents  # noqa: E402
 from case.stack import stack  # noqa: E402
 
 EPS = 0.02
@@ -118,11 +119,17 @@ class BaseTest(unittest.TestCase):
         self.assertClear(box(p.PI_LENGTH, 0, 0, self.o.right_inner_x - EPS, p.PI_WIDTH,
                              p.PI_USB_A_HEIGHT + d.CLEARANCE), "the right end meets the ports")
         # ...and closed: the wall is whole from the floor to the split, all along the end between the
-        # two lid screws' columns.
+        # two lid screws' columns, but for its vent slots (#539, tests/test_finish.py).
         screws = lid_screws(self.w, self.seat)
         k = counterbore_radius() + d.LID_SCREW_SKIN
-        self.assertSolid(box(self.o.right_inner_x, screws[1].y + k, self.w.floor_top_z, self.w.x1,
-                             screws[3].y - k, p.JACK_AXIS_Z), "a hole in the right end")
+        wall = box(self.o.right_inner_x, screws[1].y + k, self.w.floor_top_z, self.w.x1, screws[3].y - k,
+                   p.JACK_AXIS_Z)
+        for vent in base_vents(self.board):
+            if vent.wall == "right":
+                wall = wall.cut(vent.solid())
+        self.assertLess(wall.Volume(), box(self.o.right_inner_x, screws[1].y + k, self.w.floor_top_z, self.w.x1,
+                                           screws[3].y - k, p.JACK_AXIS_Z).Volume() - 1, "no vent slots")
+        self.assertSolid(wall, "a hole in the right end")
 
     def test_the_four_m25_holes_line_up_with_h1_to_h4_and_take_a_screw_from_below(self):
         r = p.M25_CLEARANCE_DIAMETER / 2

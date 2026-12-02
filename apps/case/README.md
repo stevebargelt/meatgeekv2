@@ -15,8 +15,9 @@ each display profile:
   - **back:** the jack noses sit in U-shaped half-holes, the USB-C opening takes a cable's moulded
     plug, and the micro-HDMI ports and the audio jack sit in pockets on the inside, with no hole
     through;
-  - **left:** the button cap's hole on SW1's axis, and an inside pocket that clears the microSD card;
-  - **right:** closed. It clears the Pi 4's USB-A and Ethernet stack (16.0 mm tall, 3.0 mm past the
+  - **left:** the button cap's hole on SW1's axis, an inside pocket that clears the microSD card, and
+    two vent slots low down, in front of the button;
+  - **right:** closed but for four vent slots low down. It clears the Pi 4's USB-A and Ethernet stack (16.0 mm tall, 3.0 mm past the
     edge) by the 0.3 mm clearance, and stands further out, 19 mm past the Pi 4's edge, because the
     lid's walls stand on the base's and the widest display (the 20×4 LCD, with its cable's plug past
     its board) has to fit between them;
@@ -61,7 +62,17 @@ will be; the tests check each piece is exactly the base within its bounds.
   the front plate, and the 6 mm skin in front of the rebate has the display opening and four M3
   heat-set inserts that hold the plate, with 1.5 mm of skin left whole in front of each. The lower
   edges of the opening and the rebate lean back 10° into the lid, so printed top down they overhang
-  no more than 45°. The top is flat and has no openings.
+  no more than 45°. The top is flat and has no openings. "MeatGeek" is pressed 0.6 mm into the face
+  below the display opening, and each **Port**'s name (SMOKER, FOOD 1 to FOOD 4) 0.6 mm into the
+  back wall above its jack, reading upward: five jacks 10 mm apart leave no room for a name to read
+  across. Eight vent slots run along the top of the back wall, under the lid's top.
+- The **vents** (#539): air comes in through the slots low in the base's side walls, passes the
+  Pi 4, and leaves through the slots high in the lid's back wall; there's no opening on top. Each
+  slot is 10 × 2 mm and runs through its wall sloping down 50° toward the outside, so rain can't
+  run in and a level line can't pass straight through. Printed as exported, each slot's roof leans
+  50° from straight down, inside a 45° overhang; the Port labels lean down into the wall for the
+  same reason, and the wordmark goes straight down into the face. The tests drop rain straight down
+  over the whole case and check none reaches the inside, with every display profile in its plate.
 - A **front plate** for each display profile (`case/displays.py`): it seats in the lid's rebate from
   inside and is held by four M3 × 6 mm screws. Its window is the display's viewing area, so it shows
   the whole active area. The display hangs on four posts on its back, held by M2.5 countersunk screws
@@ -270,6 +281,7 @@ is not the 0.45 mm worst case assumed.
 | `case/buttonwall.py` | The left wall's button hole and microSD pocket, and the button cap, in their assembled positions |
 | `case/lid.py` | The lid, each display's front plate, and the display module as solids, in their assembled positions; the face's own frame (u along x, v up the slope, n out of the face) |
 | `case/displays.py` | The display profiles: each display module as one data entry, with its source and whether it's confirmed |
+| `case/finish.py` | The finishing details: the vent slots in the base's side walls and the lid's back wall, the Port labels and the wordmark, each laid out to read the right way round on the real part |
 | `case/stack.py` | The **Device**'s stack as boxes, for collision tests: the Pi 4 and its ports, the standoffs, the HAT and its jacks, headers and SW1, a 7 mm heatsink and a Dupont plug on J8. Grown by the clearance, it overlaps no case part |
 | `case/build.py` | Lays each part on the bed and writes its STL and 3MF |
 | `case/stl.py` | Reads an STL and finds its open edges, for the watertight test |
@@ -294,7 +306,8 @@ on 20 mm past the HAT's right edge (x 65 to 85).
 This frame is left-handed (seen from above, y runs down the screen as KiCad draws it), and CadQuery's
 is right-handed, so a model in the board frame is the real part's mirror image. `case/build.py`
 mirrors each part in y as it lays it on the bed, so the print files are the real parts;
-`tests/test_back_wall.py` checks the print's handedness. Read the model itself, in the board frame,
+`tests/test_back_wall.py` checks the print's handedness, and `tests/test_finish.py` that the lettering
+reads the right way round from outside. Read the model itself, in the board frame,
 with that in mind: its USB-C opening sits at the other end from the real one.
 
 ## Estimates to check on the first print
@@ -313,5 +326,7 @@ The official Pi 4 drawing doesn't give these; the test piece is where they get c
   plate's window and posts;
 - the PCF8574 backpack's size and place (41.5 × 19.3 mm along the LCD's top edge) and where its
   I2C plug sits, which the lid's room and the cable path are checked against;
+- the lettering's font: DejaVu Sans Bold where it's installed (CI's Ubuntu has it); OCCT takes a
+  close font where it isn't, so a build on another machine may letter slightly differently;
 - SW1's travel: the PTS645 series' 0.25 +0.2/−0.1 mm, taken at its 0.45 mm worst case. The
   VL31-2's own drawing wasn't checked; the button-wall test piece is where a press shows it.

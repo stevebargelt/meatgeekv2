@@ -6,7 +6,8 @@ microSD pocket; a front wall with room in front of the boards for the display; a
 end that clears the Pi 4's USB-A and Ethernet stack. On its floor stand four bosses under H1-H4,
 with countersunk M2.5 holes from underneath. Four columns take the M3 x 8 mm lid screws from
 underneath: two in the front corners, and two lugs on the outside of the side walls at the back,
-where the stack leaves no room inside. Four shallow recesses in the bottom take the feet.
+where the stack leaves no room inside. Four shallow recesses in the bottom take the feet. Vent
+slots low in the left and right walls draw air in (`case.finish`).
 
 The test pieces are sections of this base, so what a test piece shows on the printer is what the
 base will be. Everything is built in its assembled position in the HAT board frame (see
@@ -34,6 +35,7 @@ from case.backwall import (
 )
 from case.board import HOLES, HatBoard, read_board
 from case.buttonwall import Seat, cut_button_wall, seat
+from case.finish import base_vents
 
 FAR = 1000.0  # past every part, for the open sides of a section
 
@@ -129,6 +131,8 @@ def base(board: HatBoard | None = None) -> cq.Workplane:
 
     piece = cut_back_wall(piece, board, w)
     piece = cut_button_wall(piece, w, s)
+    for vent in base_vents(board):
+        piece = piece.cut(vent.solid())
 
     for sc in screws:
         piece = piece.cut(_z_cylinder(sc.x, sc.y, counterbore_radius(), zb - 1, zt - d.LID_SCREW_WEB))
