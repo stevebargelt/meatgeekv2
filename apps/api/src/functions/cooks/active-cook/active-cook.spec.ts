@@ -367,6 +367,29 @@ describe('Active Cook: Readings arrived', () => {
       },
     },
     {
+      name: 'writes when only the Smoker changes: the Alarms had already looked at the Reading',
+      cook: {
+        targetTemps: { grill: 225 },
+        cuts: [],
+        alarmsStored: { seen: at(5), foodSeen: at(5) },
+      },
+      batches: [[{ n: 1, smokerTemp: 226 }]],
+      expected: {
+        smokerReady: { state: 'pending' },
+        alarmsStored: { seen: at(5), foodSeen: at(5) },
+      },
+      writes: 1,
+    },
+    {
+      name: 'writes when only the Alarms change: Food Probe Lost on Readings without the Smoker Probe',
+      cook: { cuts: [BUTT] },
+      batches: [0, 1, 2, 3, 4, 5, 6].map(n => [{ n, food2Temp: 100 }]),
+      expected: {
+        smokerReadyStored: undefined,
+        alarms: [expect.objectContaining({ kind: 'foodProbeLost', raisedAt: at(6) })],
+      },
+    },
+    {
       name: 'writes nothing for Readings that change no rule',
       cook: { targetTemps: { probe1: 203 }, milestonesSeen: { probe1: at(5) }, cuts: [] },
       batches: [[{ n: 1, food1Temp: 150 }]],
