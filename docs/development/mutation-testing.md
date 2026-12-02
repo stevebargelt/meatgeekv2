@@ -152,12 +152,14 @@ flush's `queue.go:511` and `513` as not covered: no test reaches them without re
 | File:line | Mutator | Why it survives |
 |---|---|---|
 | `main.go:118` | `CONDITIONALS_NEGATION` | *Not observable*: `SetupMetrics` fails only when the OTLP exporter cannot be built, and `otlpmetrichttp` drops an endpoint it cannot parse instead of failing, so no input the binary reads makes it fail. |
+| `main.go:125` | `CONDITIONALS_NEGATION` | Killed by `TestPusherBinary_ExitsWhenRunFails`, which runs `main` in a child process; Gremlins reads coverage only from the test process, so it reports the line as not covered. |
 
 ### `apps/data-pusher/internal/iothub` (#590)
 
 | File:line | Mutator | Why it survives |
 |---|---|---|
 | `client.go:458` | `ARITHMETIC_BASE` | `gen` is only compared for equality, and counting down from 0 gives each connection a distinct gen just as counting up does. |
+| `client.go:462` | `INCREMENT_DECREMENT` | `liveGen` is only compared for equality and with 0, and counting down from 0 gives each dial a distinct, non-zero id just as counting up does. |
 
 ### `apps/data-pusher/internal/telemetry` (#590)
 
