@@ -30,8 +30,8 @@ async function restrictedImports(filePath: string, code: string): Promise<string
 }
 
 describe('the Active Cook module is private (#669)', () => {
-  // The first lint loads the parser and plugins: seconds, not a test's budget.
-  beforeAll(() => restrictedImports('src/functions/cooks/outside.ts', '\n'), 60_000);
+  // The first lint loads the parser and plugins, so it runs once here.
+  beforeAll(() => restrictedImports('src/functions/cooks/outside.ts', '\n'));
 
   it.each([
     ['a pure rule', "import { editCuts } from './active-cook/milestone-rule';"],
