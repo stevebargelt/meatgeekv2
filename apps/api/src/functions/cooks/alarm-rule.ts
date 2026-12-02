@@ -262,10 +262,8 @@ export function applyFoodProbeAlarmReadings(
       const key: FoodPortKey = `${port}`;
       const cut = cuts.find(c => c.foodPort === port);
       const present = foodTemp(reading, port) !== undefined;
-      // Stryker disable next-line ConditionalExpression: only a foodProbeLost Alarm has a foodPort, so the kind test never changes the match
-      let open = alarms.find(
-        a => a.clearedAt === undefined && a.kind === 'foodProbeLost' && a.foodPort === port
-      );
+      // Only a Food Probe Lost Alarm has a foodPort.
+      let open = alarms.find(a => a.clearedAt === undefined && a.foodPort === port);
       if (open !== undefined && open.cutId !== cut?.id) {
         const leaving = open;
         alarms = alarms.map(a => (a === leaving ? { ...a, clearedAt: at } : a));

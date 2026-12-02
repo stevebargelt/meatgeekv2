@@ -198,6 +198,24 @@ describe('Food Probe Lost Alarm (#298)', () => {
       ).toBe(at(45));
     });
 
+    it('writes nothing after a cleared Alarm, or beside an open Smoker Alarm, when nothing is counted', () => {
+      const cleared = applyFoodProbeAlarmReadings(raised(), CUTS, [
+        reading(35, { 1: 150, 2: 141 }),
+        reading(40, { 1: 150, 2: 142 }),
+      ]);
+      expect(openAlarm(cleared)).toBeUndefined();
+      expect(applyFoodProbeAlarmReadings(cleared, CUTS, [reading(45, { 1: 150, 2: 143 })])).toBe(
+        cleared
+      );
+      const smoker: AlarmRuleState = {
+        alarms: [{ id: 'smokerOutOfRange:x', kind: 'smokerOutOfRange', raisedAt: at(0) }],
+        stored: {},
+      };
+      expect(applyFoodProbeAlarmReadings(smoker, CUTS, [reading(5, { 1: 150, 2: 140 })])).toBe(
+        smoker
+      );
+    });
+
     it('writes nothing for Readings that change nothing while nothing is counted', () => {
       const before = noAlarms();
       const state = applyFoodProbeAlarmReadings(before, CUTS, [
