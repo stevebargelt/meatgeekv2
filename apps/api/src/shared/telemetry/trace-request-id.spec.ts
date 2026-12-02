@@ -188,6 +188,16 @@ describe('withRequestId', () => {
     expect(headerOf(result, 'Access-Control-Expose-Headers')).toBe('x-request-id');
   });
 
+  it('finds X-Request-ID after a comma and a space in the exposed list', () => {
+    const exposed = 'x-meatgeek-request-charge, X-Request-ID';
+    const result = subject.withRequestId(
+      { status: 200, headers: { 'Access-Control-Expose-Headers': exposed } },
+      TRACE_ID
+    );
+
+    expect(headerOf(result, 'Access-Control-Expose-Headers')).toBe(exposed);
+  });
+
   it('names the header X-Request-ID', () => {
     expect(subject.REQUEST_ID_HEADER).toBe('X-Request-ID');
   });

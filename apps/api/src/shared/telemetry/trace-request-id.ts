@@ -51,8 +51,9 @@ export function withRequestId(result: unknown, traceId: string): unknown {
 
 function stamp(headers: Headers, traceId: string): void {
   headers.set(REQUEST_ID_HEADER, traceId);
-  const exposed = headers.get(EXPOSE_HEADERS);
-  const names = exposed === null ? [] : exposed.split(',').map(name => name.trim().toLowerCase());
+  const names = (headers.get(EXPOSE_HEADERS) ?? '')
+    .split(',')
+    .map(name => name.trim().toLowerCase());
   if (!names.includes(REQUEST_ID_HEADER.toLowerCase())) {
     headers.append(EXPOSE_HEADERS, REQUEST_ID_HEADER);
   }
