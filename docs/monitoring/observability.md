@@ -12,7 +12,7 @@ alert updates this page in the same pull request.
 | `api` (Azure Functions) | Requests, dependencies, logs, OpenTelemetry spans, three latency histograms and RED metrics for its non-HTTP triggers and APNs pushes, through `@azure/monitor-opentelemetry` | Application Insights `<prefix>-appinsights` (in dev, `meatgeek-v2-dev-appinsights`), workspace-based, in the Log Analytics workspace `<prefix>-logs` |
 | Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
 | `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans, created and then dropped: no Device has an exporter configured | nowhere; logs go to the Pi's journald only |
-| `web` | nothing | — |
+| `web` | nothing yet. Its destination exists in dev: Application Insights `<prefix>-web-rum` (`meatgeek-v2-dev-web-rum`), browser only, local auth on, in the same workspace ([ADR 0005](../adr/0005-data-service-keys-in-state-are-inert.md)); its connection string is the Terraform output `browser_rum_connection_string`. The SDK that sends to it is [#433](https://github.com/stevebargelt/meatgeekv2/issues/433)'s web ticket | — |
 | iOS app | nothing | — |
 
 The workspace has a daily ingestion cap (`ingestion_cap_gb`, 2 GB in dev). The two [ingestion alerts](#ingestion-cap-reached-severity-1)
@@ -29,13 +29,22 @@ watch it.
   Metrics Publisher on the resource.
 - **Resource attributes:** `service.name=meatgeek-api`, `component=function`, `environment` (from `ENVIRONMENT`,
   default `dev`).
-- **Sampling:** the OpenTelemetry sampler keeps 50% of traces (`samplingRatio: 0.5`), chosen by a hash of the trace
-  id; it ignores the sampled flag of an incoming `traceparent`. The Application Insights resource also has
-  `sampling_percentage = 50` (`apps/infrastructure/main.tf`). `apps/api/host.json` turns on the Functions host's own
-  adaptive sampling with `excludedTypes: Request`, so the host keeps every request row it writes. Metrics are never
-  sampled.
+- **Sampling:** parent-based. The Function App's app settings `OTEL_TRACES_SAMPLER=parentbased_trace_id_ratio` and
+  `OTEL_TRACES_SAMPLER_ARG` set it; Terraform derives the ratio from `trace_sampling_percentage`: 1 (every trace) in
+  dev, 0.5 in prod (`apps/infrastructure/modules/functions/main.tf`). A trace continued from an incoming
+  `traceparent` follows that header's sampled flag (the API worker records none of its spans for a `-00` traceparent;
+  whether the Functions host still logs its own request row is not yet checked); only a trace the API starts is
+  sampled at the ratio. `initializeTelemetry` always makes the sampler parent-based and uses 0.5 when the ratio is
+  missing or invalid. The Application Insights resource's `sampling_percentage` is the same percentage (100 in dev,
+  50 in prod; `apps/infrastructure/main.tf`). `apps/api/host.json` turns on the Functions host's own adaptive sampling
+  with `excludedTypes: Request`, so the host keeps every request row it writes. Metrics are never sampled.
 - **Incoming trace context:** an HTTP request's `traceparent` is continued by the Functions host, so its trace id is
   the request's `operation_Id`. No client sends one today.
+- **`X-Request-ID` is the trace id:** a post-invocation hook (`stampTraceRequestId` in
+  `apps/api/src/shared/telemetry/trace-request-id.ts`, registered in `main.ts`) sets every HTTP response's
+  `X-Request-ID` to the request's trace id: the incoming `traceparent`'s when sent, else the new trace's. That is the
+  request's `operation_Id` in App Insights. An error body's `requestId` is still the caller's `X-Request-ID` or the
+  invocation id, and a handler that throws gets the host's 500 without the header.
 
 ### One span per Reading: `broadcastTemperature`
 
@@ -44,7 +53,8 @@ CONSUMER span per valid Reading, `broadcastTemperature reading`. Its parent is t
 application property, which data-pusher sets (restored by `extractCorrelation` and `remoteParentContext` in
 `apps/api/src/shared/telemetry/correlation.ts`), so the span carries the Device's trace id. A missing or malformed
 `traceparent` leaves it in the invocation's own trace. The span is zero-length, started and ended before the Owner
-lookup and the SignalR push; those stay in the invocation's trace. About half the spans are kept (50% sampling).
+lookup and the SignalR push; those stay in the invocation's trace. The span follows the Device trace's sampled flag
+(data-pusher samples every trace); one without a `traceparent` is kept in dev and about half the time in prod.
 
 The span carries six attributes, from `getStandardDimensions` in `correlation.ts`:
 
@@ -81,7 +91,7 @@ count/sum/min/max row per metric and attribute set). None carries a Device, User
 
 | Metric | Unit | Recorded by | Value | Attributes |
 |---|---|---|---|---|
-| `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner | push time − the Reading's timestamp (Device clock) | none, or `negative: true` when the Reading is ahead of the push time (recorded as 0) |
+| `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner | push time − the Reading's timestamp (Device clock) | none; `negative: true` when the Reading is ahead of the push time (recorded as 0); `late: true` when the lag is over 10 s (`READING_TO_SCREEN_MS`), for the [`reading-to-screen`](#reading-to-screen-severity-2) alert (#598) |
 | `meatgeek.reading.hub_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner that carries `iothub-enqueuedtime` | `iothub-enqueuedtime` − the Reading's timestamp | none, or `negative: true` when the Reading is ahead of the hub time (recorded as 0) |
 | `meatgeek.alert.accept_lag_ms` | ms | `recordTargetsReached`, in `sendAlerts` (`apps/api/src/functions/cooks/target-alerts.ts`), per target alert APNs accepted | APNs acceptance time − the time the target was reached (Device clock) | none, or `late: true` when that is over 2 minutes (`LATE_READING_MS`); a negative lag is recorded as 0 |
 | `meatgeek.trigger.invocations` | `{invocation}` | every non-HTTP trigger, per invocation (#578) | 1 | `trigger` (the Function name), `outcome`: `success` or `error` (the handler threw; a handler that catches its own failures, like `broadcastTemperature`, always reports `success`) |
@@ -209,6 +219,9 @@ These are the alerts live in dev today. All of them except the subscription budg
 | `ingestion-cap-reached` | `azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_cap_reached` | log search, workspace | 1 |
 | `ingestion-near-cap` | `azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_near_cap` | log search, workspace | 2 |
 | `device-silent-during-cook` | `azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook` | log search, workspace | 2 |
+| `api-success` | `azurerm_monitor_scheduled_query_rules_alert_v2.api_success` | log search, App Insights | 2 |
+| `lock-screen-activity-updates` | `azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates` | log search, App Insights | 2 |
+| `reading-to-screen` | `azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen` | log search, App Insights | 2 |
 | `role-assignment-write` | `azurerm_monitor_activity_log_alert.role_assignment_write` | activity log | — |
 | `user-assigned-identity-write` | `azurerm_monitor_activity_log_alert.user_assigned_identity_write` | activity log | — |
 | `cosmos-sql-role-assignment-write` | `azurerm_monitor_activity_log_alert.cosmos_sql_role_assignment_write` | activity log | — |
@@ -252,15 +265,40 @@ These are the alerts live in dev today. All of them except the subscription budg
 
 ### `device-silent-during-cook` (severity 2)
 
-- **Silent means:** the device holds a cook whose status is `active`, its IoT Hub twin says `Disconnected`, and IoT Hub last heard from it 10 or more minutes ago (or never). A device that is off between cooks holds no active cook, so it is never counted. A connected device is never silent, and a drop shorter than 10 minutes is a blip the pusher reconnects from (its queue sends what it buffered).
-- **Signal:** the twin's `connectionState` and `lastActivityTime` (plus the reported-properties time), read the way `GET /devices` reads them (`apps/api/src/functions/devices/device-connection.ts`). The API timer `deviceSilence` (`apps/api/src/functions/devices/device-silence.ts`) runs every 5 minutes, lists the active cooks' devices from Cosmos (one cross-partition query) and logs one line to `FunctionAppLogs`: the counts, then the ids of the silent devices (#345), for example `deviceSilence activeCooks=2 silent=1 reporting=1 unknown=0 silentDevices=meatgeek-dev-simulated-smoker`. `silentDevices=` is empty when none is silent. It names no reporting device, and no cook or user id. The alert reads only `silent=`; the ids tell whoever gets the email which device to check (a test device's leftover cook, or the Pi).
+- **Silent means:** the device holds a cook whose status is `active` and is not **Live** ([GLOSSARY.md](../../GLOSSARY.md)): its newest Reading is 10 or more minutes old, or it has none (#427). The IoT Hub twin is not read. A device that stays connected while sending no Readings (the pusher runs, the probe board or collector is stuck) is silent; a disconnected device whose newest Reading is under 10 minutes old is a blip the pusher reconnects from (its queue sends what it buffered) and is not. A device that is off between cooks holds no active cook, so it is never counted.
+- **Signal:** each device's newest Reading in the `temperatures` container, from the query `GET /devices/{id}/temperatures/current` uses (`getLatestReading` in `apps/api/src/shared/cosmos/temperatures-repository.ts`: newest `iothub-enqueuedtime` first, one single-partition query per device), but without that route's claim-time bound, so a Reading from before the device's current claim counts. Its age is measured from the Reading's `timestamp`: the device clock, or the hub's enqueued time when the body carries none. The API timer `deviceSilence` (`apps/api/src/functions/devices/device-silence.ts`) runs every 5 minutes, lists the active cooks' devices from Cosmos (one cross-partition query) and logs one line to `FunctionAppLogs`: the counts, then the ids of the silent devices (#345), for example `deviceSilence activeCooks=2 silent=1 reporting=1 unknown=0 silentDevices=meatgeek-dev-simulated-smoker`. `silentDevices=` is empty when none is silent. It names no reporting device, and no cook or user id. The alert reads only `silent=`; the ids tell whoever gets the email which device to check (a test device's leftover cook, or the Pi).
 - **Condition:** log search alert on the workspace. Query `FunctionAppLogs | where Message startswith "deviceSilence "`, the largest `silent=` in a 10-minute window (`PT10M`, two timer lines), evaluated every 5 minutes (`PT5M`), > `0`. Stateful (auto-mitigation on): one email when it fires, one when it resolves.
-- **Means:** a cook is running and its device has stopped sending readings: the Pi lost power or network, or the pusher stopped. The alert fires about 15 to 25 minutes after the device goes quiet: 10 minutes before the device counts as silent, up to 5 more for the next timer line, then the next evaluation and the `FunctionAppLogs` ingestion delay.
-- **Do:** open the app (or `GET /devices`) to see which device is disconnected. Check the Pi's power and network, then `sudo systemctl status meatgeek-pusher` on it. If the cook is over and the Pi was switched off, stop the cook in the app; the alert resolves once the `silent=1` lines have left the 10-minute window and Azure's later evaluations see no breach, so allow up to about 30 minutes. A forgotten active cook on a Pi that is off keeps this alert fired until the cook is stopped. If the line shows `unknown=` above 0, the API could not read those twins (see `GET /devices` logs); they are not counted as silent.
-- **Blind spots:** the alert reads only lines that exist. If the timer stops running, or every run fails (`deviceSilence failed: active cooks not listed` in `FunctionAppLogs`), or the twins can't be read (`unknown=`), there is no `silent=` above 0 and a fired alert resolves. Nothing alerts on a missing line today; the `storageHeartbeat` line is the check that the timers run.
-- **Assumes a fresh `lastActivityTime`:** a drop counts as a blip only while IoT Hub's last-activity time is under 10 minutes old when it starts. `device-connection.ts` records that `lastActivityTime` lags by minutes, and nobody has measured how far it lags during steady telemetry. If it lags 10 minutes or more, a short drop that a timer run happens to catch is counted as `silent=1` at once and the alert fires. The pull request for #231 has a dev check that measures the lag.
+- **Means:** a cook is running and its device has stopped sending readings: the Pi lost power or network, the pusher stopped, or the probe board or collector is stuck while the pusher stays connected. The alert fires about 15 to 25 minutes after the last Reading: 10 minutes before the device counts as silent, up to 5 more for the next timer line, then the next evaluation and the `FunctionAppLogs` ingestion delay.
+- **Do:** open the app (or `GET /devices`) to see whether the device is connected. If it is disconnected, check the Pi's power and network, then `sudo systemctl status meatgeek-pusher` on it. If it is connected, the pusher runs but sends nothing: check the probe board and the pusher's journal (`journalctl -u meatgeek-pusher`). If the cook is over and the Pi was switched off, stop the cook in the app; the alert resolves once the `silent=1` lines have left the 10-minute window and Azure's later evaluations see no breach, so allow up to about 30 minutes. A forgotten active cook on a Pi that is off keeps this alert fired until the cook is stopped. If the line shows `unknown=` above 0, the API could not read those devices' Readings from Cosmos; they are not counted as silent.
+- **Blind spots:** the alert reads only lines that exist. If the timer stops running, or every run fails (`deviceSilence failed: active cooks not listed` in `FunctionAppLogs`), or the Readings can't be read (`unknown=`), there is no `silent=` above 0 and a fired alert resolves. Nothing alerts on a missing line today; the `storageHeartbeat` line is the check that the timers run.
+- **Assumes a set device clock:** a Reading's age comes from its `timestamp`, which the device stamps when its body carries one. A device clock 10 or more minutes behind makes a device that is sending count as silent; one ahead delays the alarm by as much. While the pusher drains a queue it buffered through a long drop, the newest Reading the hub enqueued can carry an old `timestamp`, so a run in that window can count the device as silent once.
 - **Why not the IoT Hub `Connections` log:** it has every disconnect, but a Pi switched off after a cook disconnects the same way, and the workspace cannot tell which devices have a cook running.
-- **Proof:** not yet shown on dev; see the pull request for #231 for the steps.
+- **Proof:** not yet shown on dev. The steps: with a cook active on `simdevice`, stop its readings while it stays connected; within about 25 minutes a `deviceSilence` line shows `silent=1` with that device in `silentDevices=` and the email arrives; start the readings again and a later line shows `silent=0`.
+
+### User-journey objectives (severity 2)
+
+Alerts on what a User sees, not on internal errors ([#433](https://github.com/stevebargelt/meatgeekv2/issues/433)
+decision 10, #598). Each is a log search rule on Application Insights, in its classic tables, evaluated every 5 minutes
+over 30 minutes, stateful (one email when the objective breaks, one when it holds again). Sign-in success waits for
+client RUM.
+
+#### `api-success` (severity 2)
+
+- **Condition:** per route (`operation_Name`, the alert's `Route` dimension), HTTP `requests` (rows with a `url`) that succeeded (result code 200–399) over all of them except 4xx, < `99`% over 30 minutes. Every 4xx the contract declares (400, 401, 403, 404, 409, 422) is the User's, so it counts neither way; a 5xx or a request with no numeric code is a failure. A route with no requests is not judged. So a misconfiguration that answers 401 (or any 4xx) to everyone is not seen by this alert.
+- **Do:** App Insights → Failures, filtered to the route the alert names, grouped by result code; check `function-failure-rate` and whether a deploy was running (`gh run list --workflow "Deploy Dev App"`).
+- **Proof:** not yet shown on dev. The steps: make one route answer 5xx for a few minutes of traffic (for example by pointing the dev Function App at a Cosmos account it cannot reach); within about 10 minutes the email names that route; put it back and the resolved email follows.
+
+#### `lock-screen-activity-updates` (severity 2)
+
+- **Condition:** a minute, 5 to 20 minutes old, with a `recordTargetsReached` line whose `cooks=` is above 0 (Readings counted for an Active Cook), and no `meatgeek.apns.pushes` count with `delivery=broadcast`, `push_type=liveactivity`, `outcome=accepted` from the minute before it to 3 minutes after (2 minutes, plus up to a minute before the exporter sends the count). Fires on one such minute. Fleet-wide: neither the line nor the counter names a Cook, so with two Cooks running, an accepted update for one covers a miss on the other; and a gap of up to about 4 minutes between updates is not seen, only updates that stop.
+- **Do:** run the cook's query in [every channel call](#lock-screen-activity-every-channel-call-510) for the cook that was running: an `activity channel call failed` warning gives Apple's reason ([refused calls](#lock-screen-activity-refused-apns-channel-calls-329) says what each means), and `activity update failed` means the update failed before reaching Apple; check `GET /api/health/apns`. The `traces` it reads are sampled like the rest of App Insights, so a missing line can hide a minute; it can never invent one.
+- **Proof:** not yet shown on dev. The steps: start a cook on `simdevice` with the dev APNs key unset or wrong, so Apple refuses every broadcast; within about 10 to 25 minutes the email arrives; put the key back and the resolved email follows.
+
+#### `reading-to-screen` (severity 2)
+
+- **Condition:** of the `meatgeek.reading.push_lag_ms` measurements in 30 minutes (the API's push to the Owner, until web and iOS measure the screen itself), the share not marked `late: true` (over 10 s) is < `95`%. The exporter sends no percentiles, so `broadcastTemperature` marks each late lag and the rule counts them.
+- **Do:** split the lag with the [latency query](../devices/runbook.md#measuring-latency): a high `hub_lag_ms` is the Device or its network (or a Pi sending Readings it buffered while offline, or a wrong Pi clock), a low `hub_lag_ms` with a high `push_lag_ms` is the API's IoT Hub receiver (look at `meatgeek.trigger.duration_ms` for `broadcastTemperature`).
+- **Proof:** not yet shown on dev. The steps: run `simdevice` on a host whose clock is 30 s behind, so every push lag is over 10 s; `customMetrics | where name == "meatgeek.reading.push_lag_ms" | summarize sum(valueCount) by tostring(customDimensions["late"])` shows `true`, and within about 10 minutes the email arrives; fix the clock and the resolved email follows within 30 minutes.
 
 ### `role-assignment-write`, `user-assigned-identity-write`, `cosmos-sql-role-assignment-write` (activity log)
 
@@ -297,13 +335,14 @@ short, none of this exists yet:
 
 - RED metrics (rate, errors, duration) for both Device services. The API's non-HTTP triggers and APNs pushes have
   them ([Metrics](#metrics)).
-- 100% trace sampling in dev, and the trace id returned to clients as `X-Request-ID`, so a User can quote it.
+- The web and iOS apps quoting the `X-Request-ID` trace id to a User, and CORS exposing `X-Request-ID` and allowing
+  `traceparent`. The API already returns it ([The API](#the-api)).
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi. `modules/native-otlp` and
   `apps/infrastructure/otel-collector/` hold an earlier design of that path; `enable_native_otlp` is false, so
   nothing of it is deployed ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md),
   proposed).
 - Browser telemetry for `web` and OpenTelemetry for the iOS app, both sending `traceparent` on every API call.
-- Alerts on what a User sees (Reading to screen, API success, sign-in success, Lock-screen Activity updates), each
-  with a runbook entry on this page.
+- Alerts from client RUM: sign-in success, and Reading to screen measured on the screen instead of at the API's push.
+  The server-side objectives are live ([User-journey objectives](#user-journey-objectives-severity-2)).
 - One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,
   `<prefix>-observability`, whose one text item reads "Populated in ticket #6".

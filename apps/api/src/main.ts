@@ -7,6 +7,11 @@ import { initializeTelemetry } from './shared/telemetry/setup';
 
 initializeTelemetry();
 
+// Every HTTP response's X-Request-ID is its trace id (#433 decision 3).
+import { stampTraceRequestId } from './shared/telemetry/trace-request-id';
+
+app.hook.postInvocation(stampTraceRequestId);
+
 // #578: every non-HTTP trigger below is wrapped in withTriggerMetrics, so each
 // invocation is counted and timed by outcome (meatgeek.trigger.*). HTTP
 // requests are already counted by the host's request telemetry.
@@ -410,8 +415,8 @@ app.timer('storageHeartbeat', {
   handler: withTriggerMetrics('storageHeartbeat', storageHeartbeatHandler),
 });
 
-// Device silence (#231): every 5 minutes, counts the devices with an active cook
-// that IoT Hub has not heard from for 10 minutes. The device-silent-during-cook
+// Device silence (#231, #427): every 5 minutes, counts the devices with an active
+// cook whose newest Reading is 10 minutes old or more. The device-silent-during-cook
 // log search alert reads its line from FunctionAppLogs.
 app.timer('deviceSilence', {
   schedule: DEVICE_SILENCE_SCHEDULE,

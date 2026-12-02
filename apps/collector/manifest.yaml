@@ -1,0 +1,30 @@
+# The OpenTelemetry Collector Builder (OCB) manifest for the collector that runs on the Device (#433 decision 4).
+# Exactly these seven components and no others; tests/manifest.test.mjs fails on any change to the set.
+# Every component and the distribution are pinned to the same version as the builder in build.sh (BUILDER_VERSION),
+# which must be at least 0.148 (the first release with azure_auth's certificate support and past GHSA-pjv4-3c63-699f).
+# The confmap providers follow the collector's v1.x module line: the release that goes with that version.
+dist:
+  name: meatgeek-otelcol
+  description: MeatGeek Device collector (otlp, journald, batch, memory_limiter, file_storage, otlphttp, azure_auth)
+  version: 0.166.0
+  output_path: ./build/src
+
+receivers:
+  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.166.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/journaldreceiver v0.166.0
+
+processors:
+  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.166.0
+  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.166.0
+
+exporters:
+  - gomod: go.opentelemetry.io/collector/exporter/otlphttpexporter v0.166.0
+
+extensions:
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage v0.166.0
+    import: github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/azureauthextension v0.166.0
+
+providers:
+  - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.72.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.72.0

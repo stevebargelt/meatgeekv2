@@ -483,3 +483,135 @@ run "device_silent_during_cook_log_alert" {
     error_message = "log_alert_ids must include device_silent_during_cook"
   }
 }
+
+# User-journey objectives from server-side sources (#433 decision 10, #598).
+# Severity 2, to the Owner through the one action group, stateful. The metric
+# names and attributes are a contract with apps/api/src/shared/telemetry/metrics.ts
+# (API_METRICS) and broadcast-temperature.ts (late: true over READING_TO_SCREEN_MS);
+# the recordTargetsReached line with record-targets-reached.spec.ts.
+run "api_success_objective_alert" {
+  command = plan
+
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.api_success.name == "meatgeek-v2-dev-api-success"
+    error_message = "api_success name must be <prefix>-api-success"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.api_success.scopes == tolist([var.application_insights_id])
+    error_message = "api_success must be scoped to Application Insights, where the requests table is"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).query, "requests") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).query, "isnotempty(url)")
+    error_message = "api_success must read HTTP requests only (rows with a url)"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).query, "Code !between (400 .. 499)") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).query, "isnull(Code)")
+    error_message = "api_success must leave out the User's 4xx and still count a request with no numeric result code"
+  }
+  assert {
+    condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).metric_measure_column == "SuccessPercent" && one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).operator == "LessThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).threshold == 99
+    error_message = "api_success must fire when SuccessPercent is under 99"
+  }
+  assert {
+    condition     = one(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).dimension).name == "Route" && one(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).dimension).values == tolist(["*"]) && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.criteria).query, "by Route = operation_Name")
+    error_message = "api_success must judge every route on its own (split by Route)"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.api_success.window_duration == "PT30M" && azurerm_monitor_scheduled_query_rules_alert_v2.api_success.evaluation_frequency == "PT5M"
+    error_message = "api_success must cover 30 minutes, evaluated every 5"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.api_success.severity == 2 && azurerm_monitor_scheduled_query_rules_alert_v2.api_success.auto_mitigation_enabled == true
+    error_message = "api_success must be severity 2 and stateful"
+  }
+  assert {
+    condition     = length(one(azurerm_monitor_scheduled_query_rules_alert_v2.api_success.action).action_groups) == 1
+    error_message = "api_success must notify exactly one action group"
+  }
+  assert {
+    condition     = contains(keys(output.log_alert_ids), "api_success")
+    error_message = "log_alert_ids must include api_success"
+  }
+}
+
+run "lock_screen_activity_updates_objective_alert" {
+  command = plan
+
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.name == "meatgeek-v2-dev-lock-screen-activity-updates"
+    error_message = "lock_screen_activity_updates name must be <prefix>-lock-screen-activity-updates"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.scopes == tolist([var.application_insights_id])
+    error_message = "lock_screen_activity_updates must be scoped to Application Insights"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "message startswith \"recordTargetsReached \"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "cooks=")
+    error_message = "lock_screen_activity_updates must find Readings during an Active Cook from the recordTargetsReached line's cooks="
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "name == \"meatgeek.apns.pushes\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "== \"broadcast\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "== \"liveactivity\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "== \"accepted\"")
+    error_message = "lock_screen_activity_updates must count Live Activity broadcasts APNs accepted (meatgeek.apns.pushes)"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "(Minute + 3m)") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).query, "ago(5m)")
+    error_message = "lock_screen_activity_updates must allow 2 minutes plus the exporter's minute, and judge only minutes whose count has arrived"
+  }
+  assert {
+    condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).metric_measure_column == "MissedMinutes" && one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).operator == "GreaterThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.criteria).threshold == 0
+    error_message = "lock_screen_activity_updates must fire on any missed minute"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.window_duration == "PT30M" && azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.evaluation_frequency == "PT5M"
+    error_message = "lock_screen_activity_updates must read 30 minutes, every 5"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.severity == 2 && azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.auto_mitigation_enabled == true
+    error_message = "lock_screen_activity_updates must be severity 2 and stateful"
+  }
+  assert {
+    condition     = length(one(azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.action).action_groups) == 1
+    error_message = "lock_screen_activity_updates must notify exactly one action group"
+  }
+  assert {
+    condition     = contains(keys(output.log_alert_ids), "lock_screen_activity_updates")
+    error_message = "log_alert_ids must include lock_screen_activity_updates"
+  }
+}
+
+run "reading_to_screen_objective_alert" {
+  command = plan
+
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.name == "meatgeek-v2-dev-reading-to-screen"
+    error_message = "reading_to_screen name must be <prefix>-reading-to-screen"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.scopes == tolist([var.application_insights_id])
+    error_message = "reading_to_screen must be scoped to Application Insights"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "name == \"meatgeek.reading.push_lag_ms\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "customDimensions[\"late\"]) == \"true\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "sum(valueCount)")
+    error_message = "reading_to_screen must count the push lags marked late: true against all push lags"
+  }
+  assert {
+    condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).metric_measure_column == "OnTimePercent" && one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).operator == "LessThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).threshold == 95
+    error_message = "reading_to_screen must fire when under 95% are on time"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.window_duration == "PT30M" && azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.evaluation_frequency == "PT5M"
+    error_message = "reading_to_screen must cover 30 minutes, evaluated every 5"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.severity == 2 && azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.auto_mitigation_enabled == true
+    error_message = "reading_to_screen must be severity 2 and stateful"
+  }
+  assert {
+    condition     = length(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.action).action_groups) == 1
+    error_message = "reading_to_screen must notify exactly one action group"
+  }
+  assert {
+    condition     = contains(keys(output.log_alert_ids), "reading_to_screen")
+    error_message = "log_alert_ids must include reading_to_screen"
+  }
+}

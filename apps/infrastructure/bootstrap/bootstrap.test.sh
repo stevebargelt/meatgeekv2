@@ -2384,12 +2384,16 @@ H82_SCOPE="$(dev_api_scope_id "$H82_API")"
 H159_IOS="99999999-1590-4000-8000-000000000010"
 H159_IOS_SP="99999999-1590-4000-8000-000000000011"
 H159_OTHER_IOS="99999999-1590-4000-8000-000000000012"
+# #580: the Device telemetry app shares the az/gh stubs too.
+H580_TEL="99999999-0580-4000-8000-000000000020"
+H580_TEL_SP="99999999-0580-4000-8000-000000000021"
+H580_OTHER_TEL="99999999-0580-4000-8000-000000000022"
 
 h82_reset() {
   rm -rf "$H82"; mkdir -p "$H82"
   printf '%s' "$H82_API" > "$H82/api_app"
   printf '[]' > "$H82/preauth.json"
-  for f in web_app web_sp user roles dirroles grant secrets secret-values vars argv.log rest.log creds consent_failures ios_app ios_sp ios_creds ios_grant; do
+  for f in web_app web_sp user roles dirroles grant secrets secret-values vars argv.log rest.log creds consent_failures ios_app ios_sp ios_creds ios_grant tel_app tel_sp tel_secrets tel_certs; do
     : > "$H82/$f"
   done
   H82_TTY=""; H82_STDIN="/dev/null"; H82_GH_UNAUTH=""
@@ -2446,6 +2450,14 @@ az() {
     "ad app create --display-name ${DEV_IOS_APP_NAME} "*)
       printf '%s' "$H159_IOS" > "$H82/ios_app"; echo "$H159_IOS" ;;
     "ad app credential list --id ${H159_IOS} "*|"ad app credential list --id ${H159_OTHER_IOS} "*) cat "$H82/ios_creds" ;;
+    "ad app list --display-name ${DEV_DEVICE_TELEMETRY_APP_NAME} "*) cat "$H82/tel_app" ;;
+    "ad app create --display-name ${DEV_DEVICE_TELEMETRY_APP_NAME} "*)
+      printf '%s' "$H580_TEL" > "$H82/tel_app"; echo "$H580_TEL" ;;
+    "ad app credential list --id ${H580_TEL} --cert "*|"ad app credential list --id ${H580_OTHER_TEL} --cert "*) cat "$H82/tel_certs" ;;
+    "ad app credential list --id ${H580_TEL} "*|"ad app credential list --id ${H580_OTHER_TEL} "*) cat "$H82/tel_secrets" ;;
+    "ad sp list --filter appId eq '${H580_TEL}' "*|"ad sp list --filter appId eq '${H580_OTHER_TEL}' "*) cat "$H82/tel_sp" ;;
+    "ad sp create --id ${H580_TEL} "*|"ad sp create --id ${H580_OTHER_TEL} "*)
+      printf '%s' "$H580_TEL_SP" > "$H82/tel_sp"; echo "$H580_TEL_SP" ;;
     "ad app credential list"*) cat "$H82/creds" ;;
     "ad sp list --filter appId eq '${MS_GRAPH_APP_ID}' "*) echo "$H82_GRAPH_SP" ;;
     "ad sp list --filter appId eq '${H82_API}' "*) echo "$H82_API_SP" ;;
@@ -2860,7 +2872,133 @@ if [ -s "$H82/grant" ] && [ -s "$H82/ios_grant" ] \
   ok "HAR-159: the SPA and the iOS app each get their own Graph grant and their own development variable"
 else bad "HAR-159: each client needs its own grant and variable (vars: $(cat "$H82/vars"))"; fi
 
-unset -f az gh h82_rest h82_reset h82_run h82_secret h82_count h82_web_patch h82_api_step h82_preauth_ok h159_run h159_ios_patch
+# ===========================================================================
+# The dev Device telemetry app (#580, #433 decision 5)
+# ===========================================================================
+# One Entra app every Device's collector signs in as. Bootstrap creates the app
+# and its service principal only: onboarding adds one certificate per Device,
+# Terraform grants the role, and nothing here writes a credential, a role or a
+# Graph permission. Reuses the stubs above, with its own state in $H82/tel_*.
+h580_run() {
+  H82_RC=0
+  ( bootstrap_dev_device_telemetry_registration ) < /dev/null > "$H82/out" 2>&1 || H82_RC=$?
+}
+h580_tel_fn="$(awk '/^bootstrap_dev_device_telemetry_registration\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT" \
+  | grep -v '^[[:space:]]*#')"
+
+# --- static: name, wiring, and what the step may never do --------------------
+if [ "$DEV_DEVICE_TELEMETRY_APP_NAME" = "meatgeek-v2-dev-device-telemetry" ]; then
+  ok "#580: the Device telemetry app is meatgeek-v2-dev-device-telemetry"
+else bad "#580: DEV_DEVICE_TELEMETRY_APP_NAME must be meatgeek-v2-dev-device-telemetry (got '${DEV_DEVICE_TELEMETRY_APP_NAME}')"; fi
+if assert_v2_name "Entra app" "$DEV_DEVICE_TELEMETRY_APP_NAME" 2>/dev/null; then
+  ok "#580: the Device telemetry app name passes the V1-safety guard"
+else bad "#580: the Device telemetry app name must pass assert_v2_name"; fi
+h580_override="$(DEV_DEVICE_TELEMETRY_APP_NAME='meatgeek-v2-dev-other' bash -c 'source "$1"; printf "%s" "$DEV_DEVICE_TELEMETRY_APP_NAME"' h580 "$BOOT" 2>/dev/null)"
+if [ "$h580_override" = "meatgeek-v2-dev-device-telemetry" ]; then
+  ok "#580: DEV_DEVICE_TELEMETRY_APP_NAME in the environment does not change the name (onboarding finds the app by it)"
+else bad "#580: DEV_DEVICE_TELEMETRY_APP_NAME must not be overridable (got '${h580_override}')"; fi
+h580_ios_line="$(grep -n '^[[:space:]]*bootstrap_dev_ios_registration\b' "$BOOT" | tail -1 | cut -d: -f1)"
+h580_tel_line="$(grep -n '^[[:space:]]*bootstrap_dev_device_telemetry_registration\b' "$BOOT" | tail -1 | cut -d: -f1)"
+if [ -n "$h580_ios_line" ] && [ -n "$h580_tel_line" ] && [ "$h580_tel_line" -eq $((h580_ios_line+1)) ]; then
+  ok "#580: main() calls bootstrap_dev_device_telemetry_registration right after the iOS step"
+else bad "#580: main() must call bootstrap_dev_device_telemetry_registration right after bootstrap_dev_ios_registration (ios@${h580_ios_line:-none}, tel@${h580_tel_line:-none})"; fi
+if [ -n "$h580_tel_fn" ] \
+   && ! matches -E 'ensure_(conditioned_)?role_assignment|role assignment create|az rest|federated-credential|credential reset|requiredResourceAccess|oauth2PermissionGrants|appRoleAssignments|ensure_graph_admin_consent|INFRA_APPLY' <<<"$h580_tel_fn"; then
+  ok "#580: the step grants no Azure role, no Graph permission, no federated trust and writes no credential (and never touches the apply identity)"
+else bad "#580: bootstrap_dev_device_telemetry_registration must not grant roles, Graph permissions, federated credentials or credentials"; fi
+
+# --- FIRST RUN: the app and its service principal, nothing else ---------------
+h82_reset
+h580_run
+if [ "$H82_RC" -eq 0 ]; then
+  ok "#580: a first run exits 0"
+else bad "#580: a first run must exit 0 (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+if grep -q "^AZ ad app create --display-name meatgeek-v2-dev-device-telemetry --sign-in-audience AzureADMyOrg " "$H82/argv.log" \
+   && [ "$(grep -c '^AZ ad app create' "$H82/argv.log")" -eq 1 ]; then
+  ok "#580: first run creates meatgeek-v2-dev-device-telemetry, single tenant, and no other app"
+else bad "#580: first run must create exactly meatgeek-v2-dev-device-telemetry with AzureADMyOrg (argv: $(cat "$H82/argv.log"))"; fi
+if grep -q "^AZ ad sp create --id ${H580_TEL} " "$H82/argv.log"; then
+  ok "#580: the app's service principal is created"
+else bad "#580: the app's service principal must be created (argv: $(cat "$H82/argv.log"))"; fi
+if [ ! -s "$H82/rest.log" ] \
+   && ! grep -qE '^AZ (ad app (credential reset|credential delete|update|permission)|role assignment create|ad app federated-credential)' "$H82/argv.log"; then
+  ok "#580: no secret, certificate, role, Graph permission or federated credential is written"
+else bad "#580: the step must write nothing but the app and its SP (argv: $(cat "$H82/argv.log"), rest: $(cat "$H82/rest.log"))"; fi
+if grep -qF "DEV_DEVICE_TELEMETRY_CLIENT_ID	${H580_TEL}	" "$H82/vars" \
+   && grep -qF "DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID	${H580_TEL_SP}	" "$H82/vars" \
+   && grep -q "^GH variable set DEV_DEVICE_TELEMETRY_CLIENT_ID --env development " "$H82/argv.log"; then
+  ok "#580: the client id and the SP object id are published as development variables (for onboarding)"
+else bad "#580: DEV_DEVICE_TELEMETRY_CLIENT_ID and _PRINCIPAL_OBJECT_ID must be set on development (vars: $(cat "$H82/vars"))"; fi
+if grep -qF "device_telemetry_principal_object_id = \"${H580_TEL_SP}\"" "$H82/out" \
+   && grep -qF "DEV_DEVICE_TELEMETRY_CLIENT_ID = ${H580_TEL}" "$H82/out"; then
+  ok "#580: the summary prints the dev.tfvars line Terraform reads and the client id"
+else bad "#580: the summary must print device_telemetry_principal_object_id and the client id (out: $(cat "$H82/out"))"; fi
+h580_tfvars_line="$(grep -F 'device_telemetry_principal_object_id = ' "$H82/out" | sed 's/^[[:space:]]*//' | head -1)"
+# Always, with or without terraform: the line must be exactly one quoted bare
+# GUID, what the variable's validation accepts. terraform fmt alone is not
+# enough: it parses an UNQUOTED GUID as a subtraction and passes it.
+if [[ "$h580_tfvars_line" =~ ^device_telemetry_principal_object_id\ =\ \"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\"$ ]]; then
+  ok "#580: the emitted dev.tfvars line is device_telemetry_principal_object_id = \"<bare GUID>\""
+else bad "#580: the emitted dev.tfvars line must be device_telemetry_principal_object_id = \"<GUID>\" (got '${h580_tfvars_line}')"; fi
+if command -v terraform >/dev/null 2>&1; then
+  if [ -n "$h580_tfvars_line" ] && printf '%s\n' "$h580_tfvars_line" | terraform fmt - >/dev/null 2>&1; then
+    ok "#580: the emitted dev.tfvars line is valid HCL"
+  else bad "#580: the emitted dev.tfvars line must parse as HCL (got '${h580_tfvars_line}')"; fi
+fi
+
+# --- RE-RUN: idempotent, and the Devices' certificates are left alone ----------
+: > "$H82/argv.log"; : > "$H82/rest.log"
+printf 'cert-device-1\ncert-device-2\n' > "$H82/tel_certs"
+h580_run
+if [ "$H82_RC" -eq 0 ] \
+   && ! grep -qE '^AZ (ad app create|ad sp create|ad app credential (delete|reset))' "$H82/argv.log" \
+   && ! grep -q '^GH variable set' "$H82/argv.log" && [ ! -s "$H82/rest.log" ]; then
+  ok "#580: a re-run creates nothing, sets no variable, and keeps the Devices' certificates"
+else bad "#580: a re-run must be a no-op (rc=${H82_RC}, argv: $(cat "$H82/argv.log"))"; fi
+
+# --- an existing app without a service principal: reused, SP created ----------
+h82_reset
+printf '%s\n' "$H580_OTHER_TEL" > "$H82/tel_app"
+h580_run
+if [ "$H82_RC" -eq 0 ] \
+   && ! grep -q '^AZ ad app create' "$H82/argv.log" \
+   && grep -q "^AZ ad sp create --id ${H580_OTHER_TEL} " "$H82/argv.log" \
+   && grep -qF "DEV_DEVICE_TELEMETRY_CLIENT_ID	${H580_OTHER_TEL}	" "$H82/vars"; then
+  ok "#580: an existing app is reused (its missing SP created and its id published), not created again"
+else bad "#580: an existing app must be reused (rc=${H82_RC}, argv: $(cat "$H82/argv.log"))"; fi
+
+# --- two apps with the name: refuse to guess ----------------------------------
+h82_reset
+printf '%s\n%s\n' "$H580_TEL" "$H580_OTHER_TEL" > "$H82/tel_app"
+h580_run
+if [ "$H82_RC" -ne 0 ] && grep -q 'AMBIGUOUS' "$H82/out" \
+   && ! grep -qE '^AZ (ad app create|ad sp create)' "$H82/argv.log" && ! grep -q '^GH variable set' "$H82/argv.log"; then
+  ok "#580: two meatgeek-v2-dev-device-telemetry apps stop the run before anything is changed"
+else bad "#580: duplicate apps must die as AMBIGUOUS with nothing done (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+
+# --- a client secret on the app stops the run ---------------------------------
+h82_reset
+printf '%s' "$H580_TEL" > "$H82/tel_app"
+printf '%s' "$H580_TEL_SP" > "$H82/tel_sp"
+printf '99999999-0580-4000-8000-0000000000ff\n' > "$H82/tel_secrets"
+h580_run
+if [ "$H82_RC" -ne 0 ] \
+   && grep -qF "the Device telemetry app ${H580_TEL} carries a client secret" "$H82/out" \
+   && grep -q '99999999-0580-4000-8000-0000000000ff' "$H82/out" \
+   && ! grep -q '^GH variable set' "$H82/argv.log"; then
+  ok "#580: a client secret on the Device telemetry app stops the run, naming its keyId"
+else bad "#580: a client secret on the app must die with its keyId (rc=${H82_RC}, out: $(cat "$H82/out"))"; fi
+
+# --- no authenticated gh: nothing is created ----------------------------------
+h82_reset
+H82_GH_UNAUTH=1
+h580_run
+if [ "$H82_RC" -ne 0 ] && grep -q 'not authenticated' "$H82/out" && ! grep -q '^AZ ' "$H82/argv.log"; then
+  ok "#580: without an authenticated gh the step dies before any az call"
+else bad "#580: an unauthenticated gh must stop the step before az runs (rc=${H82_RC}, argv: $(cat "$H82/argv.log"))"; fi
+
+unset h580_tel_fn h580_override h580_ios_line h580_tel_line h580_tfvars_line
+unset -f az gh h82_rest h82_reset h82_run h82_secret h82_count h82_web_patch h82_api_step h82_preauth_ok h159_run h159_ios_patch h580_run
 rm -rf "$H82"
 
 # --- An early match in a large input is a match, not "no match" -------------

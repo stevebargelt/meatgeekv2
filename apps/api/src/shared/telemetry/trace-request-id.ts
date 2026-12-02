@@ -1,0 +1,51 @@
+import { randomBytes } from 'node:crypto';
+import { HttpResponse, type HttpResponseInit, type PostInvocationContext } from '@azure/functions';
+
+/**
+ * Every HTTP response's `X-Request-ID` is the trace id of the request's trace
+ * (#433 decision 3): the id a User quotes and the one App Insights finds the
+ * request by. The Functions host continues an inbound W3C `traceparent` (or
+ * starts a new trace) and hands it to the worker as `traceContext.traceParent`,
+ * so its trace id is the request's. The handlers still set their own
+ * `X-Request-ID` (the caller's, else the invocation id) and use it in error
+ * bodies and logs; this post-invocation hook overwrites only the header.
+ */
+export const REQUEST_ID_HEADER = 'X-Request-ID';
+
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const INVALID_TRACE_ID = '0'.repeat(32);
+
+/** The trace id of a W3C `traceparent`, or undefined when it is not a valid one. */
+export function traceIdOf(traceParent: string | undefined): string | undefined {
+  const match = traceParent === undefined ? null : TRACEPARENT.exec(traceParent.trim());
+  if (!match || match[1] === 'ff' || match[2] === INVALID_TRACE_ID) return undefined;
+  return match[2];
+}
+
+/** A new random W3C trace id (32 lowercase hex, not all zeros). */
+function newTraceId(): string {
+  for (;;) {
+    const id = randomBytes(16).toString('hex');
+    if (id !== INVALID_TRACE_ID) return id;
+  }
+}
+
+/** The HTTP result with `X-Request-ID` set to `traceId`, everything else kept. */
+export function withRequestId(result: unknown, traceId: string): unknown {
+  if (result instanceof HttpResponse) {
+    result.headers.set(REQUEST_ID_HEADER, traceId);
+    return result;
+  }
+  const init = (typeof result === 'object' && result !== null ? result : {}) as HttpResponseInit;
+  const headers = new HttpResponse({ headers: init.headers }).headers;
+  headers.set(REQUEST_ID_HEADER, traceId);
+  return { ...init, headers: Object.fromEntries(headers.entries()) };
+}
+
+/** Post-invocation hook: stamps the trace id on every HTTP trigger's response. */
+export function stampTraceRequestId(hook: PostInvocationContext): void {
+  const context = hook.invocationContext;
+  if (context.options.trigger.type !== 'httpTrigger') return;
+  const traceId = traceIdOf(context.traceContext?.traceParent) ?? newTraceId();
+  hook.result = withRequestId(hook.result, traceId);
+}

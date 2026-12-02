@@ -15,6 +15,10 @@ location = "West US 2"
 appinsights_retention_days = 30
 log_retention_days         = 30
 
+# Keep every trace in dev (#433 decision 2): one Device and one User fit inside
+# Log Analytics' free 5 GB a month. prod keeps the variable's default, 50.
+trace_sampling_percentage = 100
+
 # IoT Hub - S1 required for message routing (parallel routes to Cosmos + EventHub); F1 does not support routing. ~$10-25/mo delta.
 iot_hub_sku_name     = "S1"
 iot_hub_sku_capacity = 1
@@ -124,6 +128,11 @@ dps_ci_enroller_enabled = true
 # is on; its role is in the ABAC allowlist.
 apns_key_vault_enabled  = true
 apns_key_signer_enabled = true
+
+# The browser-only App Insights resource the web app's RUM sends to (#592,
+# docs/adr/0005): local auth on, same workspace. Its connection string is the
+# browser_rum_connection_string output.
+browser_rum_enabled = true
 
 # What the API needs to call Apple. Key id and team id come from the APNS_KEY_ID
 # and APNS_TEAM_ID GitHub secrets (TF_VAR_apns_key_id, TF_VAR_apns_team_id).

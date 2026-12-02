@@ -34,6 +34,7 @@ variables {
   eventhub_namespace_fqdn                = "meatgeek-v2-dev-eventhub-ns-abc123def456.servicebus.windows.net"
   signalr_service_uri                    = "https://meatgeek-v2-dev-signalr-abc123def456.service.signalr.net"
   iothub_service_hostname                = "meatgeek-v2-dev-iothub-abc123def456.azure-devices.net"
+  trace_sampling_percentage              = 100
   temperature_broadcast_consumer_group   = "api-broadcast"
   targets_consumer_group                 = "api-targets"
   # dev/prod tfvars always supply explicit, non-empty CORS origins (no wildcard).

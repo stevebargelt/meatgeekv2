@@ -125,11 +125,39 @@ resource "azurerm_application_insights" "main" {
   application_type    = "web"
   retention_in_days   = var.appinsights_retention_days
   workspace_id        = azurerm_log_analytics_workspace.main.id
-  sampling_percentage = 50
+  sampling_percentage = var.trace_sampling_percentage
 
   # AAD-only ingestion: this is what makes the ikey in the connection string
   # inert. Do not re-enable without revisiting ADR 0005 and the secret gate.
   local_authentication_enabled = false
+
+  tags = merge(local.common_tags, {
+    Service = "Monitoring"
+  })
+}
+
+# Browser real-user monitoring (#433 decision 8, #592): the web app's
+# Application Insights JavaScript SDK sends here. The SDK cannot sign in with
+# Entra, so this one resource keeps local auth ON and its connection string
+# ships in the web bundle (output browser_rum_connection_string, for the
+# Vercel build). Its key is public by design: it can add telemetry to this
+# resource, never read any. Nothing else sends here; the API's resource above
+# stays Entra only. Same workspace, so a KQL query joins both on trace id.
+# The secret-inspection gate allows exactly this address and that output
+# (docs/adr/0005-data-service-keys-in-state-are-inert.md). Dev only for now.
+resource "azurerm_application_insights" "browser_rum" {
+  count = var.browser_rum_enabled ? 1 : 0
+
+  name                = "${local.resource_prefix}-web-rum"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  application_type    = "web"
+  retention_in_days   = var.appinsights_retention_days
+  workspace_id        = azurerm_log_analytics_workspace.main.id
+
+  # The documented exception in ADR 0005. Never copy this to another resource:
+  # the secret gate fails any other App Insights resource with local auth on.
+  local_authentication_enabled = true
 
   tags = merge(local.common_tags, {
     Service = "Monitoring"
@@ -238,6 +266,7 @@ module "azure_functions" {
 
   # Identity-based ingestion; the ikey in this string is inert (ADR 0005).
   application_insights_connection_string = local.appinsights_connection_string
+  trace_sampling_percentage              = var.trace_sampling_percentage
 
   # Non-secret endpoints; access is by the Function App's identity. The database
   # name comes from the same module output the IoT Hub path reads, never a literal.

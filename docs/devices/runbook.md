@@ -317,7 +317,10 @@ The exporter sends one aggregate per metric per minute (count, sum, min, max),
 not one row per reading, so there are no true per-reading percentiles: read the
 mean and the worst case per minute. Rows with `customDimensions.negative ==
 true` are readings stamped ahead of the API's clock (device clock skew),
-recorded as 0. The metrics carry no device or user, so this is every device's
+recorded as 0. Push-lag rows with `customDimensions.late == true` are readings
+pushed more than 10 s after their timestamp; the
+[`reading-to-screen` alert](../monitoring/observability.md#reading-to-screen-severity-2)
+counts them. The metrics carry no device or user, so this is every device's
 readings together; run it while only the Pi is cooking.
 
 ## Troubleshooting

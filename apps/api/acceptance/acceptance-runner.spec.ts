@@ -59,6 +59,7 @@ import { PassThrough } from 'stream';
 
 import { REQUEST_CHARGE_HEADER } from '../src/shared/cosmos/request-charge';
 import { DEFAULT_USER_PREFERENCES } from '../src/shared/cosmos/users-repository';
+import { traceIdOf } from '../src/shared/telemetry/trace-request-id';
 import { ClaimCodeError, readClaimCode } from './lib/claim-code';
 import type { Clock } from './lib/clock';
 import { setClock } from './lib/clock';
@@ -228,6 +229,8 @@ let restoreClock: (() => void) | undefined;
 /** Let every callback already queued run (no time passes on any clock). */
 const drainEvents = () => new Promise<void>(resolve => setImmediate(resolve));
 
+/** The fake API's X-Request-ID when a request has no traceparent. */
+const STUB_TRACE_ID = '0af7651916cd43dd8448eb211c80319c';
 const TOKEN = 'eyJ0eXAi.SECRET-acceptance-token.value-9f3c';
 /** HAR-67: the acceptance peer's token, a second caller who owns nothing. */
 const PEER_TOKEN = 'eyJ0eXAi.SECRET-peer-token.value-41b7';
@@ -1402,13 +1405,19 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       };
       response.on('close', doneWith);
 
-      // HAR-77: every API response carries X-Request-ID, as the handlers'
-      // do: the caller's when it sent one, else the invocation id.
+      // An error body's requestId, as the handlers' is: the caller's
+      // X-Request-ID when it sent one, else the invocation id.
       const responseRequestId = requestId ?? 'stub-invocation';
+      // HAR-77, #577: every API response carries X-Request-ID, the trace id of
+      // the request's trace (stampTraceRequestId): the traceparent's when
+      // sent, else a new trace's (a fixed stub id here).
+      const traceparent = request.headers['traceparent'];
+      const responseTraceId =
+        traceIdOf(typeof traceparent === 'string' ? traceparent : undefined) ?? STUB_TRACE_ID;
       const send = (status: number, body: unknown, route?: StubRoute, charge?: string) => {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (!route || options.omitRequestIdOn !== route) {
-          headers['X-Request-ID'] = responseRequestId;
+          headers['X-Request-ID'] = responseTraceId;
         }
         const altered =
           route && options.alterBody?.route === route && status >= 200 && status < 300
@@ -1496,7 +1505,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         const reply = (status: number, body?: unknown) => {
           response.writeHead(status, {
             'Content-Type': 'application/json',
-            'X-Request-ID': responseRequestId,
+            'X-Request-ID': responseTraceId,
             [REQUEST_CHARGE_HEADER]: '1.5',
           });
           response.end(body === undefined ? undefined : JSON.stringify(body));
@@ -1528,7 +1537,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         const reply = (status: number, body: unknown) => {
           response.writeHead(status, {
             'Content-Type': 'application/json',
-            'X-Request-ID': responseRequestId,
+            'X-Request-ID': responseTraceId,
             [REQUEST_CHARGE_HEADER]: '12.2',
           });
           response.end(JSON.stringify(body));
@@ -1578,7 +1587,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         const reply = (status: number, body: unknown) => {
           response.writeHead(status, {
             'Content-Type': 'application/json',
-            'X-Request-ID': responseRequestId,
+            'X-Request-ID': responseTraceId,
             [REQUEST_CHARGE_HEADER]: '13.4',
           });
           response.end(JSON.stringify(body));
@@ -1811,7 +1820,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         }
         if (route === 'DELETE /recipes/{id}') {
           recipes.delete(id);
-          const headers: Record<string, string> = { 'X-Request-ID': responseRequestId };
+          const headers: Record<string, string> = { 'X-Request-ID': responseTraceId };
           if (options.omitChargeOn !== route) headers[REQUEST_CHARGE_HEADER] = RU[route];
           response.writeHead(204, headers);
           response.end();
@@ -2007,7 +2016,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           // dead, and the device mints a new one at its next twin sync.
           claimCodes.delete(id);
         }
-        const headers: Record<string, string> = { 'X-Request-ID': responseRequestId };
+        const headers: Record<string, string> = { 'X-Request-ID': responseTraceId };
         if (options.omitChargeOn !== route) headers[REQUEST_CHARGE_HEADER] = RU[route];
         response.writeHead(204, headers);
         response.end();

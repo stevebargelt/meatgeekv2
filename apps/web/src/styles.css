@@ -356,3 +356,11 @@ ul.plain {
 .connection-connected {
   color: #1a7f37;
 }
+
+.start-cuts,
+.start-milestone {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+}

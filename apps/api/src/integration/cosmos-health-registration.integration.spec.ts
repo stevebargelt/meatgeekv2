@@ -39,6 +39,8 @@ jest.mock('@azure/functions', () => {
       // throws before health/cosmos is registered. The timer's own wiring is
       // asserted in functions/health/storage-heartbeat.spec.ts.
       timer: () => undefined,
+      // The X-Request-ID hook; asserted in contract.spec.ts.
+      hook: { postInvocation: () => undefined },
       // HAR-60: main.ts registers the broadcastTemperature Event Hub trigger;
       // its wiring is asserted in broadcast-temperature.integration.spec.ts.
       eventHub: () => undefined,

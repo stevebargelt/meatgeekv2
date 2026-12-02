@@ -44,6 +44,7 @@ deployment {
         description 'mgv2-dev-kv-<10 hex>, standard, RBAC only, soft delete 7 days, no purge protection. Created empty by the dev apply; the owner imports the APNs key.'
       }
       appinsights = instanceOf meatgeek.cloud.observability.appinsights
+      webRum = instanceOf meatgeek.cloud.observability.webRum
       logs = instanceOf meatgeek.cloud.observability.logs
       workbook = instanceOf meatgeek.cloud.observability.workbook
       actionGroup = instanceOf meatgeek.cloud.observability.actionGroup
