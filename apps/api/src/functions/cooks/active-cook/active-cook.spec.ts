@@ -1292,6 +1292,12 @@ describe('Active Cook: the timer questions', () => {
       due: [],
     },
     {
+      name: 'never once the Alarm cleared',
+      cook: { alarms: [{ ...alarm, clearedAt: at(11) }], alarmsStored: notified },
+      nowMs: raised + ALARM_REPEAT_MS,
+      due: [],
+    },
+    {
       name: 'never once the Cook stopped',
       cook: { alarms: [alarm], status: 'completed' },
       nowMs: raised,

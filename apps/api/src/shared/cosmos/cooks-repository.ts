@@ -666,8 +666,9 @@ export class CooksRepository {
         ...document,
         status: 'completed',
         endTime,
-        // #296, #667: the Active Cook module's Stopped event clears the open
-        // Alarms, so nothing is sent for them again.
+        // #296, #667: the fields the Active Cook module gives for a stop
+        // (`storedCookRules.stopped`) clear the open Alarms, so nothing is sent
+        // for them again.
         ...this.rules.stopped(document, endTime),
       };
 
