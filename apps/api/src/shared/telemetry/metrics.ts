@@ -69,7 +69,7 @@ export const API_METRICS = {
     instrument: 'histogram',
     unit: 'ms',
     description: 'Time from the reading timestamp (device clock) to its push to the owner',
-    attributes: ['negative'],
+    attributes: ['negative', 'late'],
   },
   readingHubLag: {
     name: 'meatgeek.reading.hub_lag_ms',

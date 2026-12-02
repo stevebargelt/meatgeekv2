@@ -346,6 +346,125 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "device_silent_during_
   tags = var.tags
 }
 
+# -----------------------------------------------------------------------------
+# User-journey objectives, measured server-side (#433 decision 10, #598). Log
+# search rules on Application Insights, in its classic tables (requests,
+# customMetrics, traces), every 5 minutes, severity 2, stateful: one email when
+# an objective breaks, one when it holds again. customMetrics is never sampled;
+# requests and traces are, like the rest of App Insights.
+# -----------------------------------------------------------------------------
+
+# API success >= 99% over 30 minutes, for every route. A 4xx is the User's (bad
+# input, not signed in, not theirs, not found, conflict: 400, 401, 403, 404, 409
+# and 422, every 4xx the contract declares), so it counts neither way. So a
+# misconfiguration that answers 401 to everyone is not seen here. Any other result is a failure: a 5xx, or
+# a request with no numeric result code. Only HTTP rows have a url, so trigger
+# invocations and the per-Reading span rows are left out. Split by route
+# (operation_Name), so a quiet route that fails cannot hide behind a busy one.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "api_success" {
+  name                = "${var.resource_prefix}-api-success"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  scopes              = [var.application_insights_id]
+  description         = "A route of the API answered under 99% of its requests successfully over the last 30 minutes (4xx the User caused not counted). Users see errors there. The alert names the route (Route). In App Insights, Failures, filter to that operation and group by result code; check whether a deploy was running: gh run list --workflow \"Deploy Dev App\"."
+  severity            = 2
+
+  evaluation_frequency    = "PT5M"
+  window_duration         = "PT30M"
+  auto_mitigation_enabled = true
+
+  criteria {
+    query                   = "requests | where isnotempty(url) | extend Code = toint(resultCode) | where isnull(Code) or Code !between (400 .. 499) | summarize Total = count(), Succeeded = countif(Code between (200 .. 399)) by Route = operation_Name | where Total > 0 | extend SuccessPercent = 100.0 * Succeeded / Total"
+    time_aggregation_method = "Minimum"
+    metric_measure_column   = "SuccessPercent"
+    operator                = "LessThan"
+    threshold               = 99
+
+    dimension {
+      name     = "Route"
+      operator = "Include"
+      values   = ["*"]
+    }
+  }
+
+  action {
+    action_groups = [azurerm_monitor_action_group.main.id]
+  }
+
+  tags = var.tags
+}
+
+# Lock-screen Activity updates: during an Active Cook, an update APNs accepted
+# within 2 minutes of each Reading. The Readings: recordTargetsReached's line
+# (apps/api/src/functions/cooks/record-targets-reached.ts) with cooks= above 0,
+# one per batch that counted Readings for a running Cook. The updates:
+# meatgeek.apns.pushes with delivery=broadcast, push_type=liveactivity,
+# outcome=accepted (#578). Per minute: a minute with such a Reading misses when
+# no accepted update is counted from the minute before to 3 minutes after (the
+# exporter sends a count up to a minute after the push). Only minutes 5 to 20
+# minutes old are judged, so a count still in flight is not taken for a miss.
+# Fleet-wide: neither the line nor the counter names a Cook, so with two Cooks
+# running, an accepted update for one covers a miss on the other.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "lock_screen_activity_updates" {
+  name                = "${var.resource_prefix}-lock-screen-activity-updates"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  scopes              = [var.application_insights_id]
+  description         = "A Cook is running and its Readings arrive, but APNs accepted no Live Activity update within 2 minutes of them: the lock screen stops moving. Query the activity channel lines for the cook (docs/monitoring/observability.md, Lock-screen activity): an 'activity channel call failed' warning names Apple's reason; 'activity update failed' means the update failed before reaching Apple. Check GET /api/health/apns."
+  severity            = 2
+
+  evaluation_frequency    = "PT5M"
+  window_duration         = "PT30M"
+  auto_mitigation_enabled = true
+
+  criteria {
+    query                   = "let CookReadings = traces | where message startswith \"recordTargetsReached \" | where toint(extract(@\"\\bcooks=(\\d+)\", 1, message)) > 0 | summarize by Minute = bin(timestamp, 1m) | where Minute between (ago(20m) .. ago(5m)); let Accepted = customMetrics | where name == \"meatgeek.apns.pushes\" | where tostring(customDimensions[\"delivery\"]) == \"broadcast\" and tostring(customDimensions[\"push_type\"]) == \"liveactivity\" and tostring(customDimensions[\"outcome\"]) == \"accepted\" and valueSum > 0 | summarize by AcceptedMinute = bin(timestamp, 1m); CookReadings | extend Key = 1 | join kind=leftouter (Accepted | extend Key = 1) on Key | summarize Updates = countif(AcceptedMinute between ((Minute - 1m) .. (Minute + 3m))) by Minute | summarize MissedMinutes = countif(Updates == 0)"
+    time_aggregation_method = "Maximum"
+    metric_measure_column   = "MissedMinutes"
+    operator                = "GreaterThan"
+    threshold               = 0
+  }
+
+  action {
+    action_groups = [azurerm_monitor_action_group.main.id]
+  }
+
+  tags = var.tags
+}
+
+# Reading to screen: 95% of Readings pushed within 10 s over 30 minutes. Until
+# the clients measure it (#433 ticket 16), from the API's push lag: Reading
+# timestamp (Device clock) to the SignalR push. The exporter sends a histogram
+# as count, sum, min and max per minute, so a percentile cannot be read back;
+# broadcastTemperature marks each push lag over 10 s (READING_TO_SCREEN_MS)
+# late: true, and this counts them.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "reading_to_screen" {
+  name                = "${var.resource_prefix}-reading-to-screen"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  scopes              = [var.application_insights_id]
+  description         = "Under 95% of Readings reached the API's push to the Owner within 10 seconds of the Device's timestamp over the last 30 minutes: the screen lags the smoker. Split the lag with meatgeek.reading.hub_lag_ms (Device to IoT Hub) against meatgeek.reading.push_lag_ms (the queries are in docs/devices/runbook.md, Measuring latency). A Device that was offline and sends its buffered Readings, or a Device clock that is wrong, also shows here."
+  severity            = 2
+
+  evaluation_frequency    = "PT5M"
+  window_duration         = "PT30M"
+  auto_mitigation_enabled = true
+
+  criteria {
+    query                   = "customMetrics | where name == \"meatgeek.reading.push_lag_ms\" | summarize Pushed = sum(valueCount), Late = sumif(valueCount, tostring(customDimensions[\"late\"]) == \"true\") | where Pushed > 0 | extend OnTimePercent = 100.0 * (Pushed - Late) / Pushed"
+    time_aggregation_method = "Minimum"
+    metric_measure_column   = "OnTimePercent"
+    operator                = "LessThan"
+    threshold               = 95
+  }
+
+  action {
+    action_groups = [azurerm_monitor_action_group.main.id]
+  }
+
+  tags = var.tags
+}
+
 # Subscription-scope budget, a warning before the Azure credit runs out.
 # Count-guarded, off by default: it is the one resource outside the resource
 # group, and the CI apply identity has no subscription scope
