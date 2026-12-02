@@ -342,6 +342,29 @@ describe('#296: the open Alarm on the lock screen', () => {
   it('carries the open Alarm, without its id', () => {
     const state = activityContentState(cook({ alarms: [raised] }), undefined, 'fahrenheit', now);
     expect(state.alarm).toEqual({ kind: 'smokerOutOfRange', raisedAt: at(27), temperature: 300 });
+    // No `acknowledgedAt` key at all while unacknowledged, not one set to undefined.
+    expect(Object.keys(state.alarm!)).not.toContain('acknowledgedAt');
+  });
+
+  it('the end of a stopped cook carries no Alarm, even when the last update did', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    await h.send({ n: 1, smokerTemp: 225 });
+    await h.send({ n: 2, smokerTemp: 225 });
+    for (let n = 3; n <= 27; n++) {
+      await h.send({ n, smokerTemp: 300 });
+    }
+    const stored = (await h.repository.getStoredCook(OWNER, COOK))!;
+    expect((stored.activityState as { alarm?: unknown }).alarm).toBeDefined();
+
+    await endCookActivity(
+      { ...stored, status: 'completed', endTime: at(30) },
+      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
+    );
+
+    const end = last(broadcasts(h.lockScreen.sent))!;
+    expect(end).toMatchObject({ event: 'end', state: { ended: true, smokerTemp: 300 } });
+    expect(end.state).not.toHaveProperty('alarm');
   });
 
   it('carries when an open Alarm was acknowledged', () => {

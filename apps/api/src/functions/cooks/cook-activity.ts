@@ -510,7 +510,9 @@ export async function endCookActivity(
   try {
     const now = deps.now();
     const last = cook.activityState as CookActivityContentState | undefined;
-    const base = last ?? activityContentState(cook, undefined, unit, now);
+    // #296: stopping clears the open Alarm, so the end carries none, even when
+    // the last update did (and a build from before #296 can still decode it).
+    const { alarm: _alarm, ...base } = last ?? activityContentState(cook, undefined, unit, now);
     const state: CookActivityContentState = {
       ...base,
       updatedAt: now.toISOString(),
