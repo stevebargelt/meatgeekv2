@@ -96,8 +96,6 @@ export interface LatestReadingOptions {
  */
 export interface TemperatureHistoryFilter {
   readonly deviceId: string;
-  /** Strict tag match on `Body.cookId`; not a time window. */
-  readonly cookId?: string;
   /** Inclusive lower bound on `iothub-enqueuedtime`. */
   readonly startTime?: string;
   /** Exclusive upper bound on `iothub-enqueuedtime`. */
@@ -121,10 +119,6 @@ export function historyPredicate(filter: TemperatureHistoryFilter): {
     'IS_OBJECT(c.Body)',
   ];
   const parameters: SqlParameter[] = [{ name: '@deviceId', value: filter.deviceId }];
-  if (filter.cookId !== undefined) {
-    clauses.push('c.Body.cookId = @cookId');
-    parameters.push({ name: '@cookId', value: filter.cookId });
-  }
   if (filter.startTime !== undefined) {
     clauses.push(`c.SystemProperties["${ENQUEUED_TIME}"] >= @startTime`);
     parameters.push({ name: '@startTime', value: filter.startTime });

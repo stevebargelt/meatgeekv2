@@ -92,10 +92,10 @@ export function initializeTelemetry(deps: TelemetryDeps = defaultDeps): void {
     // Only the environment-invariant, process-init-static standard dimensions
     // belong on the resource: service.name, component, and environment. The
     // per-request/per-span dimensions (device.id, cook.id, correlation.id,
-    // processing.path) are NOT static — the correlation.ts helper attaches them
-    // per span when a receiver exists. `component` is 'function' to match the
-    // Component taxonomy in correlation.ts and the per-span value the Functions
-    // app already emits (see docs/monitoring/observability.md).
+    // processing.path) are NOT static — getStandardDimensions in correlation.ts
+    // builds them for the `broadcastTemperature reading` span. `component` is
+    // 'function' to match the `Component` type in correlation.ts and that
+    // span's per-span value.
     resource: resourceFromAttributes({
       'service.name': 'meatgeek-api',
       component: 'function',

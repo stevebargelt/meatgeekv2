@@ -3,13 +3,15 @@ import type { Container } from '@azure/cosmos';
 import { ACTIVE_DEVICE_LOCK_DOC_TYPE, activeDeviceLockId } from './cooks-repository';
 
 /**
- * HAR-136 — an in-memory cooks container that answers POINT READS and
- * conditional REPLACES only, for unit tests that need the real
- * CooksRepository's view of the MG-84 device lock (`getActiveCookIdForDevice`)
- * or of a cook's reached targets (`updateActiveCook`). Documents are keyed by
+ * HAR-136 — an in-memory cooks container that answers POINT READS,
+ * conditional REPLACES and TRANSACTIONAL BATCHES only, for unit tests that
+ * need the real CooksRepository's view of the MG-84 device lock
+ * (`getActiveCookIdForDevice`, `lockedCookIdOf`, start and stop) or of a
+ * cook's reached targets (`updateActiveCook`). Documents are keyed by
  * `(partition = userId, id)`; a missing one answers 404 as the SDK does. Each
  * document carries an ETag that changes on every write; a replace whose
- * If-Match no longer matches fails with 412, as Cosmos does. Any other
+ * If-Match no longer matches fails with 412, as Cosmos does (#586 added the
+ * batches start and stop run, with the lock). Any other
  * operation throws, so a test proves the code under it made no query. Test-only.
  */
 
@@ -64,6 +66,11 @@ export class FakeCooksContainer {
       status,
       startTime: '2026-11-22T10:00:00.000Z',
     });
+    this.seedLock(userId, deviceId, cookId);
+  }
+
+  /** The device lock naming `cookId`, as startCook writes it. */
+  seedLock(userId: string, deviceId: string, cookId: string): void {
     this.seed({
       id: activeDeviceLockId(deviceId),
       userId,
@@ -115,7 +122,79 @@ export class FakeCooksContainer {
     };
   }
 
-  get items(): never {
-    throw new Error('fake cooks container: only point reads are supported');
+  /**
+   * #586: transactional batches, as startCook and stopCook run them (Create,
+   * Replace under If-Match, Delete), all or nothing like Cosmos: the first
+   * failing operation answers its own status and the rest 424. Each status is
+   * judged against the documents before the batch, so a batch that touches
+   * one id twice is not modelled (no caller sends one). Every other
+   * operation on `items` throws, so a test still proves no query ran.
+   */
+  get items() {
+    return {
+      batch: async (operations: BatchOperation[], partitionKey: unknown) => {
+        const statuses = operations.map(operation => this.batchStatus(operation, partitionKey));
+        const failed = statuses.findIndex(status => status >= 300);
+        if (failed !== -1) {
+          return {
+            result: statuses.map((status, index) => ({
+              statusCode: index === failed ? status : 424,
+              requestCharge: 0,
+            })),
+          };
+        }
+        const result = operations.map(operation => {
+          const id = operation.id ?? operation.resourceBody?.id ?? '';
+          if (operation.operationType === 'Delete') {
+            const key = this.key(partitionKey, id);
+            this.documents.delete(key);
+            this.versions.delete(key);
+            return { statusCode: 204, requestCharge: COOKS_WRITE_CHARGE };
+          }
+          const body = operation.resourceBody as Stored;
+          this.seed(body);
+          return {
+            statusCode: operation.operationType === 'Create' ? 201 : 200,
+            resourceBody: structuredClone(body),
+            requestCharge: COOKS_WRITE_CHARGE,
+          };
+        });
+        return { result };
+      },
+      query: () => {
+        throw new Error('fake cooks container: only point reads and batches are supported');
+      },
+    };
   }
+
+  private batchStatus(operation: BatchOperation, partitionKey: unknown): number {
+    const id = operation.id ?? operation.resourceBody?.id ?? '';
+    const key = this.key(partitionKey, id);
+    const exists = this.documents.has(key);
+    // Cosmos refuses a body whose partition key is not the batch's.
+    if (operation.resourceBody !== undefined && operation.resourceBody['userId'] !== partitionKey) {
+      return 400;
+    }
+    switch (operation.operationType) {
+      case 'Create':
+        return exists ? 409 : 201;
+      case 'Replace':
+      case 'Delete':
+        if (!exists) {
+          return 404;
+        }
+        return operation.ifMatch !== undefined && operation.ifMatch !== this.etag(key, id)
+          ? 412
+          : 200;
+      default:
+        throw new Error(`fake cooks container: no batch ${operation.operationType}`);
+    }
+  }
+}
+
+interface BatchOperation {
+  readonly operationType: string;
+  readonly id?: string;
+  readonly ifMatch?: string;
+  readonly resourceBody?: { id?: string } & Record<string, unknown>;
 }

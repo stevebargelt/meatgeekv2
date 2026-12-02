@@ -24,16 +24,35 @@ const FIELDS: { key: keyof StartCookInput; label: string; optional?: boolean }[]
 
 const NUMERIC = new Set<keyof StartCookInput>(['smokerTarget']);
 
+/** What a picker option says after an Offline device's name. */
+export const OFFLINE_MARK = ' (Offline)';
+
+/** The picker's error when no device is chosen. */
+export const CHOOSE_DEVICE = 'Choose a Device.';
+
+/**
+ * Where the cook starts: one fixed device (its row on the Devices page), or a
+ * picker over `devices` (the Cooks page's free devices, #573). The picker
+ * preselects the only device when there is exactly one.
+ */
+export type StartCookTarget = { device: Device } | { devices: Device[] };
+
 /**
  * Starts a cook on one device. The cook id is generated once, when the form
  * mounts (one start intent), and sent on every submit and retry of it: it is
  * the API's idempotency key. Closing the form unmounts it, so reopening is a
  * new intent with a new id.
  */
-export function StartCookForm({ device, onClose }: { device: Device; onClose: () => void }) {
+export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClose: () => void }) {
   const api = useApi();
   const navigate = useNavigate();
   const [cookId] = useState(() => crypto.randomUUID());
+  const picker = 'devices' in target ? target.devices : undefined;
+  const fixed = 'device' in target ? target.device : undefined;
+  const [deviceId, setDeviceId] = useState(
+    () => fixed?.id ?? (picker?.length === 1 ? picker[0].id : '')
+  );
+  const [deviceError, setDeviceError] = useState<string | undefined>(undefined);
   const [input, setInput] = useState<StartCookInput>(EMPTY_START_COOK);
   const [fieldErrors, setFieldErrors] = useState<StartCookErrors>({});
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -67,19 +86,37 @@ export function StartCookForm({ device, onClose }: { device: Device; onClose: ()
     event.preventDefault();
     const errors = validateStartCook(input);
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) return;
-    void send(toStartCookRequest(cookId, device.id, input));
+    const noDevice = deviceId === '' ? CHOOSE_DEVICE : undefined;
+    setDeviceError(noDevice);
+    if (Object.keys(errors).length > 0 || noDevice) return;
+    void send(toStartCookRequest(cookId, deviceId, input));
   }
 
+  const title = fixed ? `Start a cook on ${fixed.name}` : 'Start a cook';
+
   return (
-    <form
-      className="card start-cook-form"
-      onSubmit={submit}
-      noValidate
-      aria-label={`Start a cook on ${device.name}`}
-    >
-      <h2>Start a cook on {device.name}</h2>
+    <form className="card start-cook-form" onSubmit={submit} noValidate aria-label={title}>
+      <h2>{title}</h2>
       <div className="field-grid">
+        {picker && (
+          <label className="field">
+            <span>Device</span>
+            <select
+              name="deviceId"
+              value={deviceId}
+              onChange={e => setDeviceId(e.target.value)}
+              aria-invalid={deviceError ? true : undefined}
+            >
+              {picker.length !== 1 && <option value="">Choose a device</option>}
+              {picker.map(device => (
+                <option key={device.id} value={device.id}>
+                  {`${device.name}${device.connection?.state === 'disconnected' ? OFFLINE_MARK : ''}`}
+                </option>
+              ))}
+            </select>
+            {deviceError && <span className="field-error">{deviceError}</span>}
+          </label>
+        )}
         {FIELDS.map(({ key, label, optional }) => (
           <label key={key} className="field">
             <span>

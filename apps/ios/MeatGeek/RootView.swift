@@ -90,6 +90,8 @@ enum AccessibilityID {
     static let cooksFilter = "cooks.filter"
     static let cooksFilterSummary = "cooks.filterSummary"
     static let cooksClearFilters = "cooks.clearFilters"
+    static let cooksStartCook = "cooks.startCook"
+    static let cooksStartNote = "cooks.startNote"
     static func cookRow(_ id: String) -> String { "cook.row.\(id)" }
     static func cookName(_ id: String) -> String { "cook.name.\(id)" }
     static func cookStatus(_ id: String) -> String { "cook.status.\(id)" }
@@ -136,6 +138,7 @@ enum AccessibilityID {
     static let liveTestAdvanceClock = "live.test.advanceClock"
     static let liveTestCookStopped = "live.test.cookStopped"
     static let confirmStop = "stop.confirm"
+    static let startDevice = "startCook.device"
     static let startName = "startCook.name"
     static func startTarget(_ key: String) -> String { "startCook.target.\(key)" }
     static let startSubmit = "startCook.submit"

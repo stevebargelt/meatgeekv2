@@ -178,6 +178,14 @@ enum Live {
         }
     }
 
+    /// Waits up to `bound` for `element` to have keyboard focus; throws naming `what`.
+    static func waitFocused(_ element: XCUIElement, _ what: String, bound: TimeInterval = LiveBound.app) throws {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        guard LivePoll.holds(by: Date().addingTimeInterval(bound), { focused.evaluate(with: element) }) else {
+            throw LiveFailure("\(what) had no keyboard focus after \(Int(bound)) s")
+        }
+    }
+
     /// Waits up to `bound` for `element` to be gone; throws naming `what`.
     static func waitGone(_ element: XCUIElement, _ what: String, bound: TimeInterval = LiveBound.app) throws {
         guard LivePoll.holds(by: Date().addingTimeInterval(bound), { !element.exists }) else {

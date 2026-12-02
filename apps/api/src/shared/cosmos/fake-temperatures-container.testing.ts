@@ -14,7 +14,7 @@ import { LATEST_READING_CANDIDATES } from './temperatures-repository';
  *     first, at most {@link LATEST_READING_CANDIDATES}; HAR-136: bounded below
  *     by `@notBefore` when the query text carries it;
  *   - HAR-35's history query: the clauses of the history predicate that the
- *     query TEXT carries (hub identity, `IS_OBJECT(c.Body)`, `@cookId`, the
+ *     query TEXT carries (hub identity, `IS_OBJECT(c.Body)`, the
  *     `@startTime`/`@endTime` window), oldest first. HAR-75: read with
  *     `fetchNext`, `maxItemCount` documents a page, resumed from an opaque
  *     continuation token. A token the fake did not issue is refused as Cosmos
@@ -68,12 +68,6 @@ function matchesHistoryClauses(
   }
   const body = document['Body'];
   if (query.includes('IS_OBJECT(c.Body)') && !isObject(body)) {
-    return false;
-  }
-  if (
-    query.includes('c.Body.cookId = @cookId') &&
-    (!isObject(body) || body['cookId'] !== parameter('@cookId'))
-  ) {
     return false;
   }
   const enqueued = systemProperty(document, 'iothub-enqueuedtime');

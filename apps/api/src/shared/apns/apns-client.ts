@@ -1,10 +1,22 @@
 import type { ApnsTransport } from './apns-transport';
 import type { ProviderTokenCache } from './provider-token';
+import {
+  defaultMetricsDeps,
+  recordApnsPush,
+  startTimer,
+  type ApnsDelivery,
+  type MetricsDeps,
+} from '../telemetry/metrics';
 
 /**
  * #243 — sends one push through the transport seam with a fresh-enough provider
  * token. It reports Apple's status and reason and nothing else: the provider
  * token never appears in a result or an error.
+ *
+ * #578: each push (`send`, `startActivity`, `broadcast`) is counted and timed
+ * as `meatgeek.apns.*` (see shared/telemetry/metrics.ts), tagged accepted,
+ * rejected (with Apple's reason and status) or error. Channel management is
+ * not a push and is not counted. No token or channel id is in an attribute.
  */
 
 export interface PushRequest {
@@ -43,6 +55,8 @@ export interface ApnsClientOptions {
   readonly tokens: Pick<ProviderTokenCache, 'get'>;
   readonly host: string;
   readonly bundleId: string;
+  /** #578: where pushes are counted and timed; the global meter when absent. */
+  readonly metrics?: MetricsDeps;
 }
 
 /** #250: a Live Activity update or end sent to every activity subscribed to a broadcast channel. */
@@ -66,7 +80,23 @@ export function channelManagementAuthority(host: string): string {
 export class ApnsClient {
   constructor(private readonly options: ApnsClientOptions) {}
 
+  /** One push to one phone, counted and timed (#578). */
   async send(push: PushRequest): Promise<PushResult> {
+    return this.measured({ delivery: 'device', pushType: push.pushType }, () =>
+      this.sendToDevice(push)
+    );
+  }
+
+  /**
+   * The APNs health check's push to a made-up token (#243): sent like
+   * {@link send}, but not counted, so Apple's expected `BadDeviceToken` never
+   * shows as a rejected push in `meatgeek.apns.*` (#578).
+   */
+  async probe(push: PushRequest): Promise<PushResult> {
+    return this.sendToDevice(push);
+  }
+
+  private async sendToDevice(push: PushRequest): Promise<PushResult> {
     const token = await this.options.tokens.get();
     const response = await this.options.transport.send({
       authority: `https://${this.options.host}`,
@@ -151,6 +181,12 @@ export class ApnsClient {
 
   /** #250: sends a Live Activity push to every activity subscribed to the channel. */
   async broadcast(push: BroadcastRequest): Promise<PushResult> {
+    return this.measured({ delivery: 'broadcast', pushType: 'liveactivity' }, () =>
+      this.sendBroadcast(push)
+    );
+  }
+
+  private async sendBroadcast(push: BroadcastRequest): Promise<PushResult> {
     const token = await this.options.tokens.get();
     const response = await this.options.transport.send({
       authority: `https://${this.options.host}`,
@@ -172,6 +208,31 @@ export class ApnsClient {
       ...(reason ? { reason } : {}),
       ...(response.apnsId ? { apnsId: response.apnsId } : {}),
     };
+  }
+
+  /** Runs one push and records its outcome; the result or error passes through. */
+  private async measured(
+    push: { readonly delivery: ApnsDelivery; readonly pushType: PushRequest['pushType'] },
+    run: () => Promise<PushResult>
+  ): Promise<PushResult> {
+    const metrics = this.options.metrics ?? defaultMetricsDeps;
+    const startedAt = startTimer(metrics);
+    let result: PushResult;
+    try {
+      result = await run();
+    } catch (error) {
+      recordApnsPush(metrics, startedAt, push, { outcome: 'error' });
+      throw error;
+    }
+    recordApnsPush(
+      metrics,
+      startedAt,
+      push,
+      result.accepted
+        ? { outcome: 'accepted' }
+        : { outcome: 'rejected', status: result.status, reason: result.reason }
+    );
+    return result;
   }
 }
 

@@ -21,6 +21,7 @@ import {
   signalROutput,
   SignalRTemperatureMessage,
 } from '../functions/signalr/envelope';
+import { triggerMetricsOf } from '../shared/telemetry/metrics';
 
 interface EventHubRegistration {
   connection: string;
@@ -90,7 +91,10 @@ describe('broadcastTemperature registration (main.ts)', () => {
     expect(rule.consumerGroup).not.toBe(push.consumerGroup);
     expect(rule.cardinality).toBe('many');
     expect(rule.extraOutputs ?? []).toEqual([]);
-    expect(rule.handler).toBe(recordTargetsReachedHandler);
+    expect(triggerMetricsOf(rule.handler)).toEqual({
+      trigger: 'recordTargetsReached',
+      handler: recordTargetsReachedHandler,
+    });
     // A batch whose write failed is run again; the push never is.
     expect(rule.retry).toMatchObject({ strategy: 'exponentialBackoff' });
     expect(push.retry).toBeUndefined();
@@ -102,7 +106,10 @@ describe('broadcastTemperature registration (main.ts)', () => {
     expect(reg.eventHubName).toBe('temperature-data');
     expect(reg.consumerGroup).toBe('%TEMPERATURE_BROADCAST_CONSUMER_GROUP%');
     expect(reg.cardinality).toBe('many');
-    expect(reg.handler).toBe(broadcastTemperatureHandler);
+    expect(triggerMetricsOf(reg.handler)).toEqual({
+      trigger: 'broadcastTemperature',
+      handler: broadcastTemperatureHandler,
+    });
   });
 
   it('outputs through the existing SignalR binding on temperatureHub', () => {
