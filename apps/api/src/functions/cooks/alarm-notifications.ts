@@ -12,11 +12,11 @@ import {
 import {
   alarmPayload,
   alarmText,
-  dueAlarmNotifications,
   foodProbeLostText,
   recordAlarmNotified,
   type Alarm,
 } from './alarm-rule';
+import { alarmsDueToRepeat } from './active-cook/active-cook';
 import { alarmFields, alarmStateOf } from './cook-alarms';
 import { milestoneStateOf } from './cook-milestones';
 import { isDeadToken, type TemperatureUnit } from './target-alerts';
@@ -24,7 +24,7 @@ import { isDeadToken, type TemperatureUnit } from './target-alerts';
 /**
  * #296 — the timer that sends Alarm Notifications. Every 30 seconds it reads
  * the running cooks with an open, unacknowledged Alarm and sends each Alarm
- * whose Notification is due (./alarm-rule.ts `dueAlarmNotifications`: when
+ * whose Notification is due (./active-cook/active-cook.ts `alarmsDueToRepeat`: when
  * raised, then every 2 minutes) to every phone of the cook's Owner. A timer,
  * not the Readings, so the repeat goes out with no Reading arriving. The
  * first Notification goes out at most 30 seconds after the Reading that
@@ -139,8 +139,8 @@ export async function sendDueAlarmNotifications(
   for (const { id, userId, deviceId } of listed) {
     try {
       const cook = await repository.getStoredCook(userId, id);
-      if (!cook || cook.status !== 'active') continue;
-      const due = dueAlarmNotifications(alarmStateOf(cook), deps.now());
+      if (!cook) continue;
+      const due = alarmsDueToRepeat(cook, deps.now());
       if (due.length === 0) continue;
       const store = deps.getPushTokens();
       const { tokens } = await store.listTokens(userId);
