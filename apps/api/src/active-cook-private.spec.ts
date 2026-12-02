@@ -35,7 +35,6 @@ describe('the Active Cook module is private (#669)', () => {
 
   it.each([
     ['a pure rule', "import { editCuts } from './active-cook/milestone-rule';"],
-    ['a stored adapter', "import { smokerStateOf } from './active-cook/cook-smoker';"],
     ['the stored-only types', "import type { AlarmRuleStored } from './active-cook/stored-types';"],
   ])('fails an import of %s from outside the folder', async (_what, code) => {
     const messages = await restrictedImports('src/functions/cooks/outside.ts', `${code}\n`);
@@ -45,7 +44,7 @@ describe('the Active Cook module is private (#669)', () => {
   it('fails one from elsewhere in the api too', async () => {
     const messages = await restrictedImports(
       'src/shared/cosmos/outside.ts',
-      "import { alarmStateOf } from '../../functions/cooks/active-cook/cook-alarms';\n"
+      "import { openAlarm } from '../../functions/cooks/active-cook/alarm-rule';\n"
     );
     expect(messages).toHaveLength(1);
   });

@@ -555,7 +555,7 @@ const noSmokerTarget = (): Pick<StubCook, 'smokerTargets' | 'smokerRange' | 'smo
   smokerReady: { state: 'pending' },
 });
 
-/** #370: the Owner sets the cook's Smoker Target (./cook-smoker.ts
+/** #370: the Owner sets the cook's Smoker Target (active-cook.ts
  *  smokerTargetChange): the value joins the history at the server's clock and
  *  makes Smoker Ready pending again. The value already current changes nothing. */
 function setStubSmokerTarget(

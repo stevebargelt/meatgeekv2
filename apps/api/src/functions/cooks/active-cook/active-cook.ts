@@ -1,4 +1,13 @@
-import type { Alarm, Cook, Cut, TemperatureReading } from '@meatgeekv2/api-interfaces';
+import type {
+  Cook,
+  Cut,
+  FoodPort,
+  Milestone,
+  SmokerReady,
+  TargetsReached,
+  TargetTemperatures,
+  TemperatureReading,
+} from '@meatgeekv2/api-interfaces';
 
 import {
   projectCook,
@@ -6,43 +15,35 @@ import {
   type StoredCookRules,
 } from '../../../shared/cosmos/cooks-repository';
 import {
-  alarmFields,
-  alarmsAfterReadings,
-  alarmsOnSmokerTargetChange,
-  alarmsOnStop,
-  alarmStateOf,
-} from './cook-alarms';
-import {
-  cutNamesOf,
-  milestoneFields,
-  milestoneStateOf,
-  nextPendingTargets,
-  probesReachedOf,
-  type Probe,
-} from './cook-milestones';
-import {
-  hasSmokerTarget,
-  smokerAfterReadings,
-  smokerFields,
-  smokerReachDropped,
-  smokerStateOf,
-  smokerTargetChange,
-} from './cook-smoker';
-import {
   acknowledgeAlarm,
+  applyFoodProbeAlarmReadings,
+  applySmokerAlarmReadings,
+  clearAlarmsOnSmokerTargetChange,
+  clearAlarmsOnStop,
   dueAlarmNotifications,
   openAlarm,
   recordAlarmNotified,
+  type Alarm,
+  type AlarmRuleState,
+  type FoodPortCut,
 } from './alarm-rule';
 import {
   acknowledgeMilestone,
   applyMilestoneReadings,
   editCuts,
   type CutInput,
+  type MilestoneRuleState,
 } from './milestone-rule';
-import { changeSmokerRange, startSmoker } from './smoker-rule';
+import {
+  applySmokerReadings,
+  changeSmokerRange,
+  changeSmokerTarget,
+  currentSmokerTarget,
+  DEFAULT_SMOKER_RANGE,
+  startSmoker,
+  type SmokerRuleState,
+} from './smoker-rule';
 import type { DueAlert } from '../target-alerts';
-import { dueAlerts, recordAlerted } from './alerts-due';
 
 /**
  * #669: the module's public surface. Everything else in this folder (the
@@ -75,8 +76,10 @@ export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from '.
  * the Alarms, which are judged against the Smoker and Cuts after the event) and
  * the legacy cleanup on every write it produces: #237's smoker reach keys are
  * dropped and the pre-Cuts bridge carries its alerts over
- * (../cook-smoker.ts `smokerReachDropped`). The rules themselves
- * (../smoker-rule.ts, ../milestone-rule.ts, ../alarm-rule.ts) sit behind it.
+ * ({@link smokerReachDropped}). The rules themselves (./smoker-rule.ts,
+ * ./milestone-rule.ts, ./alarm-rule.ts) sit behind it; their stored adapters,
+ * which read and write each rule's state on the cook document, are the
+ * private functions at the end of this file (#669).
  *
  * It handles Readings arrived (#666), the Owner's commands on an Active
  * Cook (#668): Smoker Target set, Smoker Range set, Cuts edited, Milestone
@@ -118,7 +121,7 @@ export interface SmokerRangeSet {
 /**
  * #240, #294: the Owner saves the Cook's whole set of Cuts and its Smoker
  * Target at `at` (PUT /cooks/{cookId}/targets). An edited Milestone is pending
- * again (../milestone-rule.ts `editCuts`). A changed Smoker Target is set as
+ * again (./milestone-rule.ts `editCuts`). A changed Smoker Target is set as
  * {@link SmokerTargetSet}; `smokerTarget` left out clears it: the history,
  * Smoker Range and Smoker Ready are kept and its open Alarms clear. A save
  * that changes nothing: no write.
@@ -279,7 +282,7 @@ function afterReadings(
  * The fields that set the Smoker Target to `smokerTarget` at `at`, or clear it
  * when `undefined`, or `undefined` when it is already the current one.
  * Clearing keeps the history, Smoker Range and Smoker Ready; setting is
- * ../cook-smoker.ts `smokerTargetChange`. Either way a change of the Smoker
+ * {@link smokerTargetChange}. Either way a change of the Smoker
  * Target clears its open Alarms (#296).
  */
 function smokerTargetTo(
@@ -420,9 +423,9 @@ export function changeOn(event: ActiveCookEvent): ActiveCookChange {
  * The Smoker Target history, Smoker Range and Smoker Ready, always: a cook
  * stored before #368 has none of them stored, so its history is its start's
  * Smoker Target, its range the default and Smoker Ready as #237's reach left
- * it (../cook-smoker.ts `smokerStateOf`). A cook stored before Cuts has probe
+ * it ({@link smokerStateOf}). A cook stored before Cuts has probe
  * targets instead: it returns the Cuts the Milestone rule runs on for it
- * (../cook-milestones.ts `milestoneStateOf`, the #355 bridge), so its
+ * ({@link milestoneStateOf}, the #355 bridge), so its
  * Milestones can be seen and acknowledged.
  */
 function returnedFields(document: StoredCookDocument): Partial<Cook> {
@@ -560,4 +563,466 @@ export function activityRestartDue(
   }
   const started = Date.parse(cook.activityStartedAt ?? cook.startTime);
   return Number.isFinite(started) && now.getTime() - started >= afterMs;
+}
+
+// ---------------------------------------------------------------------------
+// The stored adapters: each rule's state as stored on a cook document (#669:
+// private to this file, tested through the events and questions above).
+// ---------------------------------------------------------------------------
+
+/**
+ * #368 — the Smoker Target, Smoker Range and Smoker Ready (./smoker-rule.ts)
+ * as stored on a cook document. {@link toCook} returns `smokerStateOf`'s
+ * history, range and Smoker Ready (#369), and the current `smokerTarget` from
+ * `targetTemps.grill`, which every write that changes the Smoker Target keeps
+ * equal to the last value of `smokerTargets` (absent while cleared).
+ *
+ * A cook stored before #368 has none of the fields: its history is its
+ * `targetTemps.grill` set at its start, its range ±{@link DEFAULT_SMOKER_RANGE}
+ * °F and Smoker Ready pending, or ready when #237's rule had already reached
+ * that target (`targetsReached.grill`), so the Smoker Ready Notification does
+ * not repeat #237's "Smoker reached" alert. They are written with its first
+ * change, which drops #237's keys ({@link smokerReachDropped}).
+ *
+ * Clearing the Smoker Target (PUT /cooks/{cookId}/targets without one) leaves
+ * the history as it was. While the Cook has none, Readings only advance the
+ * rule's newest-seen Reading time, and setting a Smoker Target again, even the
+ * last value, adds it to the history and makes Smoker Ready pending.
+ */
+
+/** #237's reach of the current Smoker Target, as Smoker Ready. Its
+ *  temperature is the target: #237 did not keep the Reading's. */
+function legacySmokerReady(cook: StoredCookDocument): SmokerReady {
+  const reachedAt = cook.targetsReached?.grill?.reachedAt;
+  const grill = cook.targetTemps?.grill;
+  return reachedAt !== undefined && typeof grill === 'number'
+    ? { state: 'ready', readyAt: reachedAt, temperature: grill }
+    : { state: 'pending' };
+}
+
+/** The cook's Smoker Target, Smoker Range and Smoker Ready. */
+function smokerStateOf(cook: StoredCookDocument): SmokerRuleState {
+  const grill = cook.targetTemps?.grill;
+  return {
+    smokerTargets:
+      cook.smokerTargets ??
+      (typeof grill === 'number' ? [{ temperature: grill, setAt: cook.startTime }] : []),
+    smokerRange: cook.smokerRange ?? DEFAULT_SMOKER_RANGE,
+    smokerReady: cook.smokerReady ?? legacySmokerReady(cook),
+    stored: cook.smokerReadyStored ?? {},
+  };
+}
+
+/** Whether the cook has a Smoker Target now. */
+function hasSmokerTarget(cook: StoredCookDocument): boolean {
+  return typeof cook.targetTemps?.grill === 'number';
+}
+
+/** The stored fields for `state`. An empty Smoker Ready record is stored as absent. */
+function smokerFields(
+  state: SmokerRuleState
+): Pick<StoredCookDocument, 'smokerTargets' | 'smokerRange' | 'smokerReady' | 'smokerReadyStored'> {
+  const stored = state.stored;
+  return {
+    smokerTargets: [...state.smokerTargets],
+    smokerRange: state.smokerRange,
+    smokerReady: state.smokerReady,
+    smokerReadyStored:
+      stored.pending === undefined && stored.seen === undefined ? undefined : stored,
+  };
+}
+
+/**
+ * The fields to write when the Owner sets the Smoker Target to `temperature`
+ * at `at` (an edit of the targets, or an acknowledged Milestone carrying one),
+ * or `undefined` when it is already the current one.
+ */
+function smokerTargetChange(
+  cook: StoredCookDocument,
+  temperature: number,
+  at: string
+): Partial<StoredCookDocument> | undefined {
+  const before = smokerStateOf(cook);
+  let after = changeSmokerTarget(before, temperature, at);
+  if (!hasSmokerTarget(cook)) {
+    // Cleared: the history's last value is not current, so it is set anew.
+    const set = changeSmokerTarget({ ...before, smokerTargets: [] }, temperature, at);
+    after = { ...set, smokerTargets: [...before.smokerTargets, ...set.smokerTargets] };
+  }
+  if (after === before && cook.targetTemps?.grill === temperature) return undefined;
+  return {
+    targetTemps: { ...cook.targetTemps, grill: temperature },
+    ...smokerFields(after),
+    // #296: a new Smoker Target clears the open Alarm; Smoker Ready is pending again.
+    ...alarmsOnSmokerTargetChange(cook, temperature, at),
+  };
+}
+
+/**
+ * The state after `readings`, from `before` (the cook's {@link smokerStateOf}).
+ * While the Cook has no Smoker Target only the newest-seen Reading time moves,
+ * so a late Reading from that time never counts for the next Smoker Target.
+ * `before` itself when nothing changed.
+ */
+function smokerAfterReadings(
+  cook: StoredCookDocument,
+  before: SmokerRuleState,
+  readings: readonly TemperatureReading[]
+): SmokerRuleState {
+  if (hasSmokerTarget(cook)) return applySmokerReadings(before, readings);
+  const advanced = applySmokerReadings({ ...before, smokerTargets: [] }, readings);
+  return advanced.stored === before.stored ? before : { ...before, stored: advanced.stored };
+}
+
+/**
+ * The fields that drop #237's smoker reach (`targetsPending`, `targetsSeen`,
+ * `targetsAlerted`) from a cook, carrying what is still needed: its smoker
+ * alert into `smokerReadyAlerted` and, on a cook without Cuts, its probes'
+ * alerts into `milestonesAlerted`. Every write of the rules includes them.
+ */
+function smokerReachDropped(cook: StoredCookDocument): Partial<StoredCookDocument> {
+  return {
+    // Stryker disable next-line ConditionalExpression: equivalent, a cook with Cuts would write back its own milestonesAlerted.
+    ...(cook.cuts === undefined ? { milestonesAlerted: nonEmpty(milestonesAlertedOf(cook)) } : {}),
+    smokerReadyAlerted: smokerReadyAlertedOf(cook),
+    targetsPending: undefined,
+    targetsSeen: undefined,
+    targetsAlerted: undefined,
+  };
+}
+
+/**
+ * #355 — a Cook's Cuts and Milestones on the stored cook document, while the
+ * contract still speaks in per-probe targets (part A of #294; the contract and
+ * routes move to Cuts in #362).
+ *
+ * STORED ONLY. `cuts`, `milestonesPending`, `milestonesSeen` and
+ * `milestonesAlerted` live on the cook document and are never returned
+ * (`toCook` does not list them).
+ *
+ * THE BRIDGE. Until the routes take Cuts, a probe target in `targetTemps`
+ * stands for one Cut on that Food Port with one Milestone at the target
+ * ({@link cutsForTargets}). A cook stored before this change has no `cuts`;
+ * {@link milestoneStateOf} builds them from its targets, carrying over a probe
+ * already reached and its alert, so a running cook neither loses a reach nor
+ * alerts it twice.
+ *
+ * THE CONTRACT'S VIEW. `targetsReached.probeN` is the `reachedAt` of a
+ * reached, unacknowledged Milestone of the Cut on Food Port N
+ * ({@link probesReachedOf}); the lock screen's `targetTemps.probeN` is the
+ * next pending Milestone of that Cut, or its reached one when none is pending
+ * ({@link nextPendingTargets}).
+ */
+
+const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
+
+type Probe = 'probe1' | 'probe2' | 'probe3' | 'probe4';
+
+function probeOf(port: FoodPort): Probe {
+  return `probe${port}`;
+}
+
+/** The action label of a Milestone made from a probe target. */
+const BRIDGE_ACTION = 'Target reached';
+
+/** One Cut per probe target: Food Port N, named "Food N", one Milestone with id `probeN`. */
+function cutsForTargets(
+  targets: TargetTemperatures | undefined,
+  meatType: string | undefined
+): CutInput[] {
+  const cuts: CutInput[] = [];
+  for (const port of FOOD_PORTS) {
+    const temperature = targets?.[probeOf(port)];
+    if (typeof temperature !== 'number') continue;
+    cuts.push({
+      id: `food-port-${port}`,
+      name: `Food ${port}`,
+      meatType: meatType !== undefined && meatType.trim() !== '' ? meatType : 'meat',
+      foodPort: port,
+      milestones: [{ id: probeOf(port), temperature, action: BRIDGE_ACTION }],
+    });
+  }
+  return cuts;
+}
+
+const EMPTY: MilestoneRuleState = { cuts: [], pending: {}, seen: {} };
+
+/** The Milestone rule's state of a stored cook (built from its targets when it has no Cuts). */
+function milestoneStateOf(cook: StoredCookDocument): MilestoneRuleState {
+  if (cook.cuts !== undefined) {
+    return {
+      cuts: cook.cuts,
+      pending: cook.milestonesPending ?? {},
+      seen: cook.milestonesSeen ?? {},
+    };
+  }
+  const built = editCuts(EMPTY, cutsForTargets(cook.targetTemps, cook.meatType));
+  const cuts: Cut[] = built.cuts.map(cut => {
+    const reachedAt = cook.targetsReached?.[probeOf(cut.foodPort)]?.reachedAt;
+    if (reachedAt === undefined) return cut;
+    return {
+      ...cut,
+      milestones: cut.milestones.map((m): Milestone => ({ ...m, state: 'reached', reachedAt })),
+    };
+  });
+  const pending: Record<string, string> = {};
+  for (const cut of cuts) {
+    const at = cook.targetsPending?.[probeOf(cut.foodPort)];
+    // A bridged Cut has its one Milestone.
+    if (at !== undefined && cut.milestones[0].state === 'pending') {
+      pending[cut.milestones[0].id] = at;
+    }
+  }
+  // #240's watermarks: a probe's counted reading time, kept whether or not it
+  // still has a target, so a redelivered Reading never counts twice.
+  const seen: Record<string, string> = {};
+  for (const port of FOOD_PORTS) {
+    const at = cook.targetsSeen?.[probeOf(port)];
+    if (at !== undefined) seen[probeOf(port)] = at;
+  }
+  return { cuts, pending, seen };
+}
+
+/** Per Milestone id, the `reachedAt` whose alert is recorded (#244). */
+function milestonesAlertedOf(cook: StoredCookDocument): Record<string, string> {
+  if (cook.milestonesAlerted !== undefined || cook.cuts !== undefined) {
+    return cook.milestonesAlerted ?? {};
+  }
+  const alerted: Record<string, string> = {};
+  for (const port of FOOD_PORTS) {
+    const at = cook.targetsAlerted?.[probeOf(port)];
+    if (at !== undefined) alerted[probeOf(port)] = at;
+  }
+  return alerted;
+}
+
+function cutOn(cuts: readonly Cut[], port: FoodPort): Cut | undefined {
+  return cuts.find(cut => cut.foodPort === port);
+}
+
+/** Per Food Port, the name of its Cut (#380): the lock screen's label in place of "Food N". */
+function cutNamesOf(cuts: readonly Cut[]): Partial<Record<Probe, string>> {
+  const names: Partial<Record<Probe, string>> = {};
+  for (const port of FOOD_PORTS) {
+    const name = cutOn(cuts, port)?.name;
+    if (name !== undefined) names[probeOf(port)] = name;
+  }
+  return names;
+}
+
+/** Per Food Port, the `reachedAt` of its Cut's reached, unacknowledged Milestone (the newest). */
+function probesReachedOf(cuts: readonly Cut[]): TargetsReached {
+  const reached: TargetsReached = {};
+  for (const port of FOOD_PORTS) {
+    let at: string | undefined;
+    for (const m of cutOn(cuts, port)?.milestones ?? []) {
+      if (m.state === 'reached' && m.reachedAt !== undefined) {
+        if (at === undefined || Date.parse(m.reachedAt) > Date.parse(at)) at = m.reachedAt;
+      }
+    }
+    if (at !== undefined) reached[probeOf(port)] = { reachedAt: at };
+  }
+  return reached;
+}
+
+/**
+ * Per Food Port, the temperature of its Cut's next (lowest) pending Milestone.
+ * A Cut with none pending shows its newest reached, unacknowledged Milestone
+ * instead, so the lock screen (which marks a reach only next to a target) still
+ * shows the ✓ of `targetsReached.probeN`.
+ */
+function nextPendingTargets(cuts: readonly Cut[]): Partial<Record<Probe, number>> {
+  const targets: Partial<Record<Probe, number>> = {};
+  for (const port of FOOD_PORTS) {
+    const milestones = cutOn(cuts, port)?.milestones ?? [];
+    const pending = milestones.filter(m => m.state === 'pending');
+    if (pending.length > 0) {
+      targets[probeOf(port)] = Math.min(...pending.map(m => m.temperature));
+      continue;
+    }
+    let newest: Milestone | undefined;
+    for (const m of milestones) {
+      if (m.state !== 'reached' || m.reachedAt === undefined) continue;
+      if (
+        newest?.reachedAt === undefined ||
+        Date.parse(m.reachedAt) > Date.parse(newest.reachedAt)
+      ) {
+        newest = m;
+      }
+    }
+    if (newest !== undefined) targets[probeOf(port)] = newest.temperature;
+  }
+  return targets;
+}
+
+/** `map`, or `undefined` when it is empty: empty state is stored as absent. */
+function nonEmpty<T extends object>(map: T | undefined): T | undefined {
+  return map !== undefined && Object.keys(map).length > 0 ? map : undefined;
+}
+
+/**
+ * The stored fields for `state`, with `targetsReached` rebuilt from its
+ * probes. #237's smoker reach (`grill`) is dropped: Smoker Ready replaced it
+ * (#368, {@link smokerReachDropped}).
+ */
+function milestoneFields(
+  state: MilestoneRuleState
+): Pick<StoredCookDocument, 'cuts' | 'milestonesPending' | 'milestonesSeen' | 'targetsReached'> {
+  const reached: TargetsReached = { ...probesReachedOf(state.cuts) };
+  return {
+    cuts: [...state.cuts],
+    milestonesPending: nonEmpty(state.pending),
+    milestonesSeen: nonEmpty(state.seen),
+    targetsReached: nonEmpty(reached),
+  };
+}
+
+/**
+ * #296 — the Alarm rule (./alarm-rule.ts) as stored on a cook document:
+ * `alarms` (the history, returned on the Cook) and `alarmsStored` (the rule's
+ * own state, never returned).
+ *
+ * A cook stored before #296, and a cook running when it deploys, has neither
+ * field: it has no Alarms, and its first excursion after Smoker Ready is
+ * counted from the first Reading outside the Smoker Range that arrives after
+ * the deploy. Both fields are written with the first change.
+ */
+
+function alarmStateOf(cook: StoredCookDocument): AlarmRuleState {
+  return { alarms: cook.alarms ?? [], stored: cook.alarmsStored ?? {} };
+}
+
+/** The stored fields for `state`. An empty history or record is stored as absent. */
+function alarmFields(state: AlarmRuleState): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
+  return {
+    alarms: state.alarms.length === 0 ? undefined : [...state.alarms],
+    alarmsStored: Object.keys(state.stored).length === 0 ? undefined : state.stored,
+  };
+}
+
+/**
+ * The Alarms after `readings`, judged against the Smoker after them
+ * (`smoker`, from {@link smokerAfterReadings}) and the cook's Cuts
+ * (`cuts`, #298). A cook without a Smoker Target now (`hasTarget` false) has
+ * nothing to be out of. `before` itself (the cook's {@link alarmStateOf})
+ * when nothing changed.
+ */
+function alarmsAfterReadings(
+  before: AlarmRuleState,
+  smoker: SmokerRuleState,
+  hasTarget: boolean,
+  cuts: readonly FoodPortCut[],
+  readings: readonly TemperatureReading[]
+): AlarmRuleState {
+  // Food first: it skips Readings the Smoker rule had seen before this batch.
+  const afterFood = applyFoodProbeAlarmReadings(before, cuts, readings);
+  return applySmokerAlarmReadings(
+    afterFood,
+    {
+      target: hasTarget ? currentSmokerTarget(smoker) : undefined,
+      range: smoker.smokerRange,
+      // Stryker disable next-line ConditionalExpression: equivalent, the Smoker rule stores a pending Smoker Ready without a readyAt.
+      readyAt: smoker.smokerReady.state === 'ready' ? smoker.smokerReady.readyAt : undefined,
+    },
+    readings
+  );
+}
+
+/**
+ * The fields to write when the Smoker Target changes (set, changed or
+ * cleared) from the cook's current one to `to` at `at`. Setting the current
+ * one again clears nothing.
+ */
+function alarmsOnSmokerTargetChange(
+  cook: StoredCookDocument,
+  to: number | undefined,
+  at: string
+): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
+  const from = cook.targetTemps?.grill;
+  return alarmFields(clearAlarmsOnSmokerTargetChange(alarmStateOf(cook), { from, to }, at));
+}
+
+/** The fields to write when the cook stops at `at`: no Alarm is left open. */
+function alarmsOnStop(
+  cook: StoredCookDocument,
+  at: string
+): Pick<StoredCookDocument, 'alarms' | 'alarmsStored'> {
+  return alarmFields(clearAlarmsOnStop(alarmStateOf(cook), at));
+}
+
+/**
+ * #244, #368 — which Smoker Ready and Milestone alerts a stored Cook still owes
+ * (../target-alerts.ts sends them), and what it records once they are sent.
+ */
+
+/** Smoker Ready's `readyAt` and temperature, when the cook's Smoker is ready. */
+function smokerReadyOf(cook: StoredCookDocument): { at: string; temperature: number } | undefined {
+  const ready = cook.smokerReady;
+  if (ready?.state !== 'ready' || ready.readyAt === undefined) return undefined;
+  if (typeof ready.temperature !== 'number') return undefined;
+  return { at: ready.readyAt, temperature: ready.temperature };
+}
+
+/** The `readyAt` whose Smoker Ready Notification is recorded; on a cook
+ *  stored before #368, #237's smoker alert (`targetsAlerted.grill`). */
+function smokerReadyAlertedOf(cook: StoredCookDocument): string | undefined {
+  return cook.smokerReadyAlerted ?? cook.targetsAlerted?.grill;
+}
+
+/** The cook's alerts not yet sent: Smoker Ready first, then the Milestones in Cut order. */
+function dueAlerts(cook: StoredCookDocument): DueAlert[] {
+  const due: DueAlert[] = [];
+  const ready = smokerReadyOf(cook);
+  if (ready !== undefined && smokerReadyAlertedOf(cook) !== ready.at) {
+    due.push({ kind: 'smokerReady', reachedAt: ready.at, targetF: ready.temperature });
+  }
+  const alerted = milestonesAlertedOf(cook);
+  for (const cut of milestoneStateOf(cook).cuts) {
+    for (const m of cut.milestones) {
+      if (m.state !== 'reached' || m.reachedAt === undefined) continue;
+      if (alerted[m.id] === m.reachedAt) continue;
+      due.push({
+        kind: 'milestone',
+        milestoneId: m.id,
+        cutName: cut.name,
+        action: m.action,
+        reachedAt: m.reachedAt,
+        targetF: m.temperature,
+      });
+    }
+  }
+  return due;
+}
+
+/**
+ * The alerted records with `done` recorded, keeping only what is still
+ * current on `cook` (Smoker Ready at that same `readyAt`, a Milestone reached
+ * or since acknowledged at that same time). A Smoker Target changed since
+ * keeps the record: the next Smoker Ready has its own `readyAt`.
+ */
+function recordAlerted(
+  cook: StoredCookDocument,
+  done: readonly DueAlert[]
+): { smokerReadyAlerted?: string; milestonesAlerted?: Record<string, string> } {
+  const readyAt = smokerReadyOf(cook)?.at;
+  // A sent alert's `reachedAt` is always a time, so none matches when the
+  // Smoker is not ready (`readyAt` undefined).
+  const smokerReadyAlerted = done.some(d => d.kind === 'smokerReady' && d.reachedAt === readyAt)
+    ? readyAt
+    : smokerReadyAlertedOf(cook);
+  const before = milestonesAlertedOf(cook);
+  const milestonesAlerted: Record<string, string> = {};
+  for (const cut of milestoneStateOf(cook).cuts) {
+    for (const m of cut.milestones) {
+      if (m.reachedAt === undefined) continue;
+      const sent = done.some(
+        d => d.kind === 'milestone' && d.milestoneId === m.id && d.reachedAt === m.reachedAt
+      );
+      if (sent || before[m.id] === m.reachedAt) milestonesAlerted[m.id] = m.reachedAt;
+    }
+  }
+  return {
+    smokerReadyAlerted,
+    milestonesAlerted: Object.keys(milestonesAlerted).length > 0 ? milestonesAlerted : undefined,
+  };
 }
