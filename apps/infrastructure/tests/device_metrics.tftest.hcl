@@ -4,7 +4,8 @@
 # apply (static check 15). It pins:
 #
 #   - device_metrics_enabled defaults to false (prod): no module, null outputs;
-#   - dev.tfvars turns it on, prod.tfvars does not;
+#   - dev.tfvars turns it on and sets the device-telemetry object id, prod.tfvars
+#     does not;
 #   - on: the root outputs carry the module's endpoints, and the module gets the
 #     Function App's identity and the device-telemetry object id.
 #
@@ -79,6 +80,13 @@ run "dev_tfvars_turns_it_on" {
   assert {
     condition     = can(regex("(?m)^device_metrics_enabled[[:space:]]*=[[:space:]]*true[[:space:]]*(#.*)?$", file("${path.module}/environments/dev.tfvars")))
     error_message = "environments/dev.tfvars must set device_metrics_enabled = true"
+  }
+
+  # Without the object id the module skips the device-telemetry app's grant, and
+  # Devices could not write metrics in dev (#582: both identities, in dev).
+  assert {
+    condition     = can(regex("(?m)^device_telemetry_principal_object_id[[:space:]]*=[[:space:]]*\"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\"", file("${path.module}/environments/dev.tfvars")))
+    error_message = "environments/dev.tfvars must set device_telemetry_principal_object_id to a GUID, so the device-telemetry app gets its metrics grant in dev"
   }
 
   assert {

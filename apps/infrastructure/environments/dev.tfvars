@@ -135,9 +135,14 @@ apns_key_signer_enabled = true
 browser_rum_enabled = true
 
 # Device metric ingestion (#582): Azure Monitor workspace, OTLP metrics DCE and
-# DCR. Needs Microsoft.Monitor registered on the subscription (ADR 0017). The
-# device-telemetry app's grant also needs device_telemetry_principal_object_id.
+# DCR. Needs Microsoft.Monitor registered on the subscription (ADR 0017).
+# Monitoring Metrics Publisher on the DCR for the Function App, and for the
+# device-telemetry app through device_telemetry_principal_object_id below.
 device_metrics_enabled = true
+
+# The meatgeek-v2-dev-device-telemetry app's service principal object id
+# (bootstrap's DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID). Empty skips its grant.
+device_telemetry_principal_object_id = "080e74f2-ffe4-4671-a65f-65a1259652b5"
 
 # What the API needs to call Apple. Key id and team id come from the APNS_KEY_ID
 # and APNS_TEAM_ID GitHub secrets (TF_VAR_apns_key_id, TF_VAR_apns_team_id).

@@ -483,9 +483,9 @@ model {
           description '''
             <prefix>-amw, dev only (device_metrics_enabled, #582). Takes OTLP metrics at the
             device_metrics_otlp_endpoint output (stream Custom-Metrics-Otel) and answers PromQL.
-            The Function App's identity holds Monitoring Metrics Publisher on the DCR; the
-            device-telemetry app does once device_telemetry_principal_object_id is set. Nothing
-            sends to it yet.
+            The Function App's identity and the device-telemetry app
+            (device_telemetry_principal_object_id) hold Monitoring Metrics Publisher on the DCR.
+            Nothing sends to it yet.
           '''
         }
         logs = service 'Log Analytics' {

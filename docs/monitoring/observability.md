@@ -342,13 +342,15 @@ short, none of this exists yet:
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi. `modules/native-otlp` and
   `apps/infrastructure/otel-collector/` hold an earlier design of that path; `enable_native_otlp` is false, so
   nothing of it is deployed ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md),
-  proposed). The metrics end of that path is deployed in dev: `modules/device-metrics` (#582) takes OTLP metrics
-  at the `device_metrics_otlp_endpoint` output into the Azure Monitor workspace `meatgeek-v2-dev-amw` (query with
-  PromQL at `device_metrics_query_endpoint`). The Function App's identity may write, and so may the
-  device-telemetry app once `device_telemetry_principal_object_id` is set in `dev.tfvars`. Nothing sends to it yet.
+  proposed). Only the metrics end of that path exists (below).
 - Web vitals and Reading-to-screen latency from `web`; OpenTelemetry for the iOS app, sending `traceparent` on every
   API call.
 - Alerts from client RUM: sign-in success, and Reading to screen measured on the screen instead of at the API's push.
   The server-side objectives are live ([User-journey objectives](#user-journey-objectives-severity-2)).
+
+Already in dev, with nothing sending to it yet: the metrics end of the Device path. `modules/device-metrics` (#582)
+takes OTLP metrics at the `device_metrics_otlp_endpoint` output into the Azure Monitor workspace
+`meatgeek-v2-dev-amw` (query with PromQL at `device_metrics_query_endpoint`). The Function App's identity and the
+device-telemetry app (`device_telemetry_principal_object_id` in `dev.tfvars`) may write.
 - One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,
   `<prefix>-observability`, whose one text item reads "Populated in ticket #6".
