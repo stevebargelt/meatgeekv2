@@ -6,8 +6,9 @@ name: Agent review
 # (variable AGENT_AUTOMERGE=true) and nothing holds it, it turns on auto-merge, so the
 # pull request merges itself when the required checks pass. Held for the owner, with the
 # needs-owner label and a comment repeating the owner's steps: steps in the body's
-# "🙋 Owner: do this before merging" section (what merging needs first), or a change
-# under a held path (workflows, infrastructure, migrations).
+# "🙋 Owner: do this before merging" section (what merging needs first), a change
+# under a held path (workflows, infrastructure, migrations), or "Door: one-way" in its
+# Merge Danger (a change a revert does not undo).
 # "Checks after merge" items do not hold; after the merge they join the one "Owner checks"
 # issue (agent-checks.yml), where an agent proves the [dev] ones.
 #
@@ -108,6 +109,7 @@ jobs:
             | grep -viE '^\W*(nothing|none)\b' | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' > "$RUNNER_TEMP/owner-steps.md" || true
           [[ "$AUTOMERGE" == true ]] || { echo "this repository has not opted in to auto-merge"; exit 0; }
           ! grep -qE '\w' "$RUNNER_TEMP/owner-steps.md" || { echo "the pull request has steps for the owner"; exit 0; }
+          ! grep -qiE '^\**door:?\**:?[[:space:]]*`?one-way' <<<"$body" || { echo "its Merge Danger says one-way door"; exit 0; }
           held=$(gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' | grep -E "$HOLD_PATHS" | head -5 || true)
           [[ -z "$held" ]] || echo "it changes $(echo "$held" | paste -sd, - | sed 's/,/, /g')"
           EOF
@@ -310,6 +312,10 @@ jobs:
                Commit following AGENTS.md's conventions and push. Reply to each inline comment with what you
                changed, or why it needs no change. Never run `az` itself, `terraform apply` or `supabase`, and never deploy.
             4. Sort the pull request body's sections, and fix them if the author misfiled anything:
+               - "## Summary", "## Evidence", "## Merge Danger", after the owner section, written as the `pr` skill
+                 says (load it). Check them against the diff: the picture matches the change, the evidence is real
+                 output, and the door is right. A change a revert does not undo (a migration, deleted or rewritten
+                 data, a destructive infrastructure change) is `**Door:** one-way`, whatever the author wrote.
                - "## 🙋 Owner: do this before merging", right after the Closes line at the top: only what merging
                  needs first, such as a missing step, a secret, or a fix that needs the owner's account. A workflow
                  change is staged as the whole file under `.github/staged-workflows/`, never as a file the owner
