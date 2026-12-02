@@ -1,0 +1,100 @@
+// Drives one scenario: starts its Cook through the API, runs its steps
+// (simdevice runs, waits, pauses, questions), and always stops every Cook on
+// the Device at the end, also when a step fails or the owner presses Ctrl-C.
+import { devicePaths, stopCooks } from './setup.mjs';
+
+export class NoAnswer extends Error {}
+
+/** simdevice's arguments for a `sim` step. */
+export function simArgs(sim) {
+  const args = ['--twin', '--count', String(sim.count), '--interval', sim.interval ?? '10s'];
+  if (sim.smoker !== undefined) args.push('--smoker', String(sim.smoker));
+  return args;
+}
+
+/** The question line, as the owner sees it. */
+export function questionLine(step) {
+  return `${step.ask} [y/n/?] `;
+}
+
+async function startCook(ctx, api, scenario) {
+  const body = { id: ctx.uuid(), deviceId: ctx.deviceId, ...scenario.cook };
+  let r = await api.startCook(body);
+  if (r.status === 409 && r.body?.activeCookId) {
+    await stopCooks(ctx, api, [r.body.activeCookId]);
+    r = await api.startCook(body);
+  }
+  if (r.status !== 200 && r.status !== 201) {
+    throw new Error(`POST /cooks: HTTP ${r.status} ${JSON.stringify(r.body ?? '')}`);
+  }
+  ctx.out(`Started cook "${scenario.cook.name}" (${r.body.id}) through the dev API.`);
+  return r.body.id;
+}
+
+async function runSim(ctx, step, cookId) {
+  const args = simArgs(step.sim);
+  ctx.out(`simdevice ${args.join(' ')}${step.why ? `  (${step.why})` : ''}`);
+  const r = await ctx.runSim(devicePaths(ctx).simdevice, args, { env: ctx.simEnv, signal: ctx.signal });
+  if (r.code !== 0) throw new Error(`simdevice exited with ${r.code}`);
+  if (!r.stdout.includes(`"activeCookId":"${cookId}"`)) {
+    throw new Error(`simdevice's twin does not carry the cook ${cookId}: the device does not know the Cook, so the check cannot run.`);
+  }
+}
+
+async function askStep(ctx, step) {
+  for (;;) {
+    const a = await ctx.ask(questionLine(step), { signal: ctx.signal, timeoutMs: (step.timeoutMinutes ?? 10) * 60_000 });
+    if (a === null) throw new NoAnswer(`No answer within ${step.timeoutMinutes ?? 10} minutes to: ${step.ask}`);
+    const v = a.trim().toLowerCase();
+    if (v === 'y' || v === 'yes' || v === 'n' || v === 'no') return v[0];
+    ctx.out(step.look);
+  }
+}
+
+/**
+ * Runs one scenario. Returns { passed, answers, failed? } where failed is the
+ * question answered `n`. Throws on anything else that stops it (a failed
+ * command, Ctrl-C, no answer): nothing is then recorded. Cooks are stopped in
+ * every case.
+ */
+export async function runScenario(ctx, api, scenario) {
+  ctx.out(`\n== ${scenario.id}: ${scenario.title}`);
+  let cookId;
+  const answers = [];
+  try {
+    cookId = await startCook(ctx, api, scenario);
+    for (const step of scenario.steps) {
+      ctx.signal?.throwIfAborted();
+      if (step.sim) await runSim(ctx, step, cookId);
+      else if (step.say) {
+        ctx.out(step.say);
+        await ctx.ask('Press Enter when done. ', { signal: ctx.signal });
+      } else if (step.waitSeconds) {
+        ctx.out(`Waiting ${step.waitSeconds} s${step.why ? ` (${step.why})` : ''}…`);
+        await ctx.sleep(step.waitSeconds * 1000, { signal: ctx.signal });
+      } else if (step.ask) {
+        const answer = await askStep(ctx, step);
+        answers.push({ ask: step.ask, look: step.look, answer, at: ctx.now().toISOString() });
+        if (answer === 'n') return { passed: false, answers, failed: answers.at(-1), cookId };
+      } else throw new Error(`unknown step in ${scenario.id}: ${JSON.stringify(step)}`);
+    }
+    return { passed: true, answers, cookId };
+  } finally {
+    await cleanUp(ctx, api, cookId);
+  }
+}
+
+async function cleanUp(ctx, api, cookId) {
+  ctx.out('Cleaning up: stopping every Cook on the Device…');
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await stopCooks(ctx, api, cookId ? [cookId] : []);
+      return;
+    } catch (e) {
+      if (attempt === 3) {
+        ctx.out(`Could not stop the Cook: ${e.message}\nStop it by hand: ${ctx.webUrl}/cooks → the cook → Stop cook.`);
+        return;
+      }
+    }
+  }
+}
