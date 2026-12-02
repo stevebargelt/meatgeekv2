@@ -9,6 +9,9 @@ Type=simple
 User=meatgeek
 Group=meatgeek
 ExecStart=/usr/local/bin/meatgeek-controller
+# Traces go to the collector on this Pi (meatgeek-otelcol.service), which
+# listens on loopback only.
+Environment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 Restart=on-failure
 RestartSec=10
 

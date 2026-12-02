@@ -84,9 +84,30 @@ if [[ "$dest" == *:* ]]; then
   for ((i = 0; i < n - 1; i++)); do
     cp "${args[$i]}" "$FAKE_UPLOAD/" || exit 1
   done
+elif [[ "${args[0]}" == *telemetry.crt ]]; then
+  cp "$FAKE_TELEMETRY_CERT" "$dest"
 else
   cp "$FAKE_CERT" "$dest"
 fi
+`
+
+// fakeCurl answers "curl ... -o <path> <url>" by copying
+// $FAKE_DIR/curl/<last segment of url> to <path>; no such file is a 404 (exit
+// 22, curl -f's).
+const fakeCurl = `#!/usr/bin/env bash
+set -u
+` + logLine + `
+out=""
+url=""
+prev=""
+for a in "$@"; do
+  [[ "$prev" == -o ]] && out=$a
+  [[ "$a" == https://* ]] && url=$a
+  prev=$a
+done
+f="$FAKE_DIR/curl/${url##*/}"
+[[ -f "$f" ]] || exit 22
+cp "$f" "$out"
 `
 
 // fakeGo answers "go env GOVERSION" from $FAKE_DIR/go_version.out (default
@@ -126,9 +147,10 @@ var hostTools = []string{
 
 type onboardEnv struct {
 	*env
-	upload string
-	cert   string
-	tmp    string
+	upload    string
+	cert      string
+	telemetry string // the telemetry certificate the Pi hands over
+	tmp       string
 }
 
 // newOnboardEnv sets up a fresh Pi (serial 10000000ABCDEF12, aarch64, SPI on)
@@ -152,9 +174,9 @@ func newOnboardEnv(t *testing.T, tools ...string) *onboardEnv {
 		t.Fatal("could not adapt the fake az")
 	}
 	if len(tools) == 0 {
-		tools = []string{"ssh", "scp", "go", "az"}
+		tools = []string{"ssh", "scp", "go", "az", "curl"}
 	}
-	scripts := map[string]string{"ssh": fakeSSH, "scp": fakeSCP, "go": fakeGo, "az": az}
+	scripts := map[string]string{"ssh": fakeSSH, "scp": fakeSCP, "go": fakeGo, "az": az, "curl": fakeCurl}
 	if err := os.Remove(filepath.Join(e.bin, "az")); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +188,18 @@ func newOnboardEnv(t *testing.T, tools ...string) *onboardEnv {
 	linkHostTools(t, e.bin)
 
 	e.cert, _ = e.writeCert("device.crt", derivedID)
+	e.telemetry = e.writeRSACert("telemetry.crt", derivedID)
 	e.reply("iot_dps_show", idScope+"\n", 0, "")
+	// The device-telemetry app, with no certificate yet, and the ingestion
+	// endpoints Terraform made.
+	e.reply("account_show", tenantID+"\n", 0, "")
+	e.reply("ad_app_list", telemetryAppID+"\n", 0, "")
+	e.replyNth("resource_show_dataCollectionEndpoints", 1, dceHost+"/\n", 0, "")
+	e.replyNth("resource_show_dataCollectionRules", 1, dcrID+"\n", 0, "")
+	e.replyNth("resource_show_dataCollectionEndpoints", 2, metricsDCEHost+"/\n", 0, "")
+	e.replyNth("resource_show_dataCollectionRules", 2, metricsDCRID+"\n", 0, "")
+	// The collector release.
+	e.release("stand-in collector\n")
 	e.notFound("iot_dps_enrollment_show")
 	e.reply("ssh_uname", "aarch64\n", 0, "")
 	e.reply("ssh_dt_serial", piSerial+"\x00", 0, "")
@@ -233,6 +266,7 @@ func (e *onboardEnv) run(extraEnv []string, args ...string) onboardResult {
 		"FAKE_AZ_DIR=" + e.fixtures,
 		"FAKE_UPLOAD=" + e.upload,
 		"FAKE_CERT=" + e.cert,
+		"FAKE_TELEMETRY_CERT=" + e.telemetry,
 	}, extraEnv...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -325,6 +359,10 @@ func steps(cs []call) []string {
 			s = "build"
 		case c.tool == "go":
 			s = "go version"
+		case c.tool == "curl":
+			s = "download"
+		case c.tool == "az" && downloaded && len(c.args) > 2 && c.args[0] == "ad" && c.args[2] == "credential":
+			s = "telemetry"
 		case c.tool == "az" && downloaded:
 			s = "enrol"
 		case c.tool == "az":
@@ -379,8 +417,8 @@ func TestOnboardFreshPi(t *testing.T) {
 		t.Fatalf("exit %d, stdout:\n%s\nwant:\n%s\nstderr:\n%s", r.code, r.stdout, unclaimedOutput(derivedID), r.stderr)
 	}
 
-	want := []string{"go version", "az preflight", "ssh preflight", "build", "prepare", "upload",
-		"install", "certificate", "enrol", "start"}
+	want := []string{"go version", "az preflight", "ssh preflight", "build", "download", "prepare", "upload",
+		"install", "certificate", "enrol", "telemetry", "start"}
 	if got := steps(r.calls); strings.Join(got, " → ") != strings.Join(want, " → ") {
 		t.Errorf("steps:\n got: %s\nwant: %s", strings.Join(got, " → "), strings.Join(want, " → "))
 	}
@@ -413,23 +451,39 @@ func TestOnboardFreshPi(t *testing.T) {
 	for _, en := range entries {
 		names = append(names, en.Name())
 	}
-	if got := strings.Join(names, " "); got != "99-meatgeek.rules meatgeek-controller meatgeek-controller.service meatgeek-pusher meatgeek-pusher.service "+
+	if got := strings.Join(names, " "); got != "99-meatgeek.rules meatgeek-controller meatgeek-controller.service "+
+		"meatgeek-otelcol meatgeek-otelcol.service meatgeek-otelcol.yaml meatgeek-pusher meatgeek-pusher.service "+
 		"meatgeek-wifi-watchdog.service meatgeek-wifi-watchdog.sh meatgeek-wifi-watchdog.timer remote-install.sh" {
 		t.Errorf("uploaded: %s", got)
 	}
-	for _, f := range []string{"remote-install.sh", "meatgeek-pusher.service", "99-meatgeek.rules",
-		"meatgeek-wifi-watchdog.sh", "meatgeek-wifi-watchdog.service", "meatgeek-wifi-watchdog.timer"} {
+	for f, src := range map[string]string{"remote-install.sh": "", "meatgeek-pusher.service": "", "99-meatgeek.rules": "",
+		"meatgeek-wifi-watchdog.sh": "", "meatgeek-wifi-watchdog.service": "", "meatgeek-wifi-watchdog.timer": "",
+		"meatgeek-otelcol.service": "", "meatgeek-otelcol.yaml": collectorConfig} {
+		if src == "" {
+			src = f
+		}
 		got, _ := os.ReadFile(filepath.Join(e.upload, f))
-		want, _ := os.ReadFile(f)
+		want, _ := os.ReadFile(src)
 		if !bytes.Equal(got, want) {
-			t.Errorf("uploaded %s differs from the repository's", f)
+			t.Errorf("uploaded %s differs from the repository's %s", f, src)
+		}
+	}
+	// The collector is the release's arm64 binary.
+	if got, _ := os.ReadFile(filepath.Join(e.upload, "meatgeek-otelcol")); string(got) != "stand-in collector\n" {
+		t.Errorf("uploaded collector: %q", got)
+	}
+	v := collectorVersion(t)
+	for _, asset := range []string{"SHA256SUMS", "meatgeek-otelcol_" + v + "_linux_arm64"} {
+		url := "https://github.com/stevebargelt/meatgeekv2/releases/download/collector-v" + v + "/" + asset
+		if got := find(r.calls, func(c call) bool { return c.tool == "curl" && contains(c.args, url) }); len(got) != 1 {
+			t.Errorf("want one download of %s, got %v", url, got)
 		}
 	}
 
 	// The two root phases, each one ssh -t with sudo.
 	for _, w := range []string{
 		"sudo bash " + remoteDir + "/remote-install.sh install --device-id " + derivedID,
-		"sudo bash " + remoteDir + "/remote-install.sh start --device-id " + derivedID + " --id-scope " + idScope,
+		"sudo bash " + remoteDir + "/remote-install.sh " + strings.Join(startArgs(), " "),
 	} {
 		got := find(r.calls, func(c call) bool { return c.tool == "ssh" && remoteCommand(c) == w })
 		if len(got) != 1 || !contains(got[0].args, "-t") {
@@ -456,10 +510,42 @@ func TestOnboardFreshPi(t *testing.T) {
 		t.Errorf("want one az iot dps show for the ID scope")
 	}
 
+	// The telemetry certificate is added to the app, named by the device id.
+	if got := telemetryWrites(r.calls); len(got) != 1 ||
+		!strings.HasPrefix(got[0], "ad app credential reset --id "+telemetryAppID+" --cert @") ||
+		!strings.HasSuffix(got[0], "/telemetry.crt --append --display-name "+derivedID+" --output none") {
+		t.Errorf("telemetry app writes: %v", got)
+	}
+	if !strings.Contains(r.stderr, "telemetry certificate added "+derivedID+" on meatgeek-v2-dev-device-telemetry") {
+		t.Errorf("stderr:\n%s", r.stderr)
+	}
+	// The endpoints are read from the resources Terraform names after the group.
+	for _, want := range []string{
+		"resource show --resource-group " + rg + " --name meatgeek-v2-dev-otlp-dce --resource-type Microsoft.Insights/dataCollectionEndpoints --query properties.logsIngestion.endpoint --output tsv",
+		"resource show --resource-group " + rg + " --name meatgeek-v2-dev-otlp-metrics-dcr --resource-type Microsoft.Insights/dataCollectionRules --query properties.immutableId --output tsv",
+		"ad app list --display-name meatgeek-v2-dev-device-telemetry --query [?displayName=='meatgeek-v2-dev-device-telemetry'].appId --output tsv",
+	} {
+		if got := find(r.calls, func(c call) bool { return c.tool == "az" && strings.Join(c.args, " ") == want }); len(got) != 1 {
+			t.Errorf("want one az %s", want)
+		}
+	}
+
 	// The laptop's temporary files are gone.
 	if left, _ := os.ReadDir(e.tmp); len(left) != 0 {
 		t.Errorf("left in TMPDIR: %v", left)
 	}
+}
+
+// telemetryWrites are the az calls that change the device-telemetry app.
+func telemetryWrites(cs []call) []string {
+	var w []string
+	for _, c := range cs {
+		a := strings.Join(c.args, " ")
+		if c.tool == "az" && (strings.HasPrefix(a, "ad app credential reset") || strings.HasPrefix(a, "ad app credential delete")) {
+			w = append(w, a)
+		}
+	}
+	return w
 }
 
 func contains(ss []string, s string) bool {
