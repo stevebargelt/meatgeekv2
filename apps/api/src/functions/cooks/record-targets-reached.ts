@@ -49,7 +49,8 @@ import { applyMilestoneReadings } from './milestone-rule';
  * reached state of that batch, never a reading.
  *
  * WHICH COOK (#586). A Reading counts for the Cook that was Active on its
- * Device when it was taken: the Cook on the Reading's Device, running, whose
+ * Device when it was taken: the Cook on the Reading's Device, still running
+ * when the batch is handled, whose
  * `[startTime, endTime)` holds the Reading's timestamp (see
  * {@link readingsOfCook}). The Cook is the one the Device's lock names (one
  * point read in the device owner's partition); a stale lock names a Cook that
