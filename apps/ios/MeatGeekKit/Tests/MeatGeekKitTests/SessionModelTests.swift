@@ -273,7 +273,7 @@ struct ProfileModelTests {
         let provider = FakeTokenProvider(account: Self.account)
         let transport = FakeTransport(response: .init(status: .unauthorized, body: nil))
         let client = APIClientFactory.makeClient(
-            baseURL: APIClientTests.baseURL, tokenProvider: provider, transport: transport
+            baseURL: APIClientTests.baseURL, tokenProvider: provider, tracer: NewTraceTracer(), transport: transport
         )
         let session = await Self.signedIn(api: client, provider: provider)
         let profile = ProfileModel(session: session)
@@ -289,7 +289,7 @@ struct ProfileModelTests {
         let provider = FakeTokenProvider(account: Self.account, token: "token-from-provider")
         let transport = FakeTransport(response: .json(status: .ok, Data(Self.userJSON.utf8)))
         let client = APIClientFactory.makeClient(
-            baseURL: APIClientTests.baseURL, tokenProvider: provider, transport: transport
+            baseURL: APIClientTests.baseURL, tokenProvider: provider, tracer: NewTraceTracer(), transport: transport
         )
         let session = await Self.signedIn(api: client, provider: provider)
         let profile = ProfileModel(session: session)
@@ -309,7 +309,7 @@ struct ProfileModelTests {
         let provider = FakeTokenProvider(account: Self.account)
         let transport = FakeTransport(response: .json(status: .ok, Data(Self.userJSON.utf8)))
         let client = APIClientFactory.makeClient(
-            baseURL: APIClientTests.baseURL, tokenProvider: provider, transport: transport
+            baseURL: APIClientTests.baseURL, tokenProvider: provider, tracer: NewTraceTracer(), transport: transport
         )
         let session = await Self.signedIn(api: client, provider: provider)
         let profile = ProfileModel(session: session)

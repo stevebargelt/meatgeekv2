@@ -2,6 +2,7 @@ import MeatGeekActivity
 import MeatGeekKit
 import MeatGeekLive
 import MeatGeekMSAL
+import MeatGeekTelemetry
 import SwiftUI
 
 @main
@@ -112,7 +113,11 @@ enum AppComposition {
             if let injected = InjectedTokenProvider(environment: environment) {
                 return SessionModel(
                     tokenProvider: injected,
-                    api: APIClientFactory.makeClient(baseURL: config.apiBaseURL, tokenProvider: injected)
+                    api: APIClientFactory.makeClient(
+                        baseURL: config.apiBaseURL,
+                        tokenProvider: injected,
+                        tracer: makeTracer(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected)
+                    )
                 )
             }
             #endif
@@ -132,11 +137,30 @@ enum AppComposition {
                 }
                 return SessionModel(
                     tokenProvider: provider,
-                    api: APIClientFactory.makeClient(baseURL: config.apiBaseURL, tokenProvider: provider)
+                    api: APIClientFactory.makeClient(
+                        baseURL: config.apiBaseURL,
+                        tokenProvider: provider,
+                        tracer: makeTracer(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider)
+                    )
                 )
             } catch {
                 return .unavailable("Sign-in could not start: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// #596: each API call is a span, exported through the API's /otlp with
+    /// the same token as the call, tagged with this app's version and the OS's.
+    private static func makeTracer(
+        apiBaseURL: URL, bundle: Bundle, tokenProvider: any TokenProvider
+    ) -> OpenTelemetryRequestTracer {
+        OpenTelemetryRequestTracer(
+            apiBaseURL: apiBaseURL,
+            resource: TelemetryResource.attributes(
+                osVersion: ProcessInfo.processInfo.operatingSystemVersion,
+                appVersion: bundle.infoDictionary?["CFBundleShortVersionString"] as? String
+            ),
+            accessToken: { try await tokenProvider.accessToken() }
+        )
     }
 }

@@ -11,7 +11,8 @@ public typealias AccessTokenProvider = @Sendable () async throws -> String
 /// Builds the generated API client (`MeatGeekAPI.Client`).
 ///
 /// Every request it sends carries `Authorization: Bearer <token>` from
-/// `accessToken` and a new W3C `traceparent` (see `Traceparent`); the UI
+/// `accessToken` and the W3C `traceparent` of a span `tracer` starts for it
+/// (see `TraceparentMiddleware`); the UI
 /// tests' `StubAPI` sends nothing, so carries neither. The operations and their types are generated from the
 /// OpenAPI contract (see apps/ios/README.md, "API client"); nothing here
 /// knows a route.
@@ -22,18 +23,21 @@ public enum APIClientFactory {
     /// - Parameters:
     ///   - baseURL: e.g. `https://<app>.azurewebsites.net/api`.
     ///   - accessToken: called before each request for the bearer token.
+    ///   - tracer: starts each call's span; the app passes MeatGeekTelemetry's,
+    ///     which exports through `/otlp`.
     ///   - transport: how requests are sent; URLSession unless a test passes
     ///     its own.
     public static func makeClient(
         baseURL: URL,
         accessToken: @escaping AccessTokenProvider,
+        tracer: any RequestTracer = NewTraceTracer(),
         transport: any ClientTransport = URLSessionTransport()
     ) -> Client {
         Client(
             serverURL: baseURL,
             configuration: configuration,
             transport: transport,
-            middlewares: [TraceparentMiddleware(), BearerTokenMiddleware(accessToken: accessToken)]
+            middlewares: [TraceparentMiddleware(tracer: tracer), BearerTokenMiddleware(accessToken: accessToken)]
         )
     }
 
@@ -41,14 +45,18 @@ public enum APIClientFactory {
     /// When the provider throws `TokenProviderError.signInRequired`, the call
     /// throws a `ClientError` wrapping it and sends nothing;
     /// `SessionModel.perform(_:)` turns that into a signed-out session.
+    /// `tracer` is required: the app's sessions come through here, and one
+    /// left out would silently export no spans.
     public static func makeClient(
         baseURL: URL,
         tokenProvider: any TokenProvider,
+        tracer: any RequestTracer,
         transport: any ClientTransport = URLSessionTransport()
     ) -> Client {
         makeClient(
             baseURL: baseURL,
             accessToken: { try await tokenProvider.accessToken() },
+            tracer: tracer,
             transport: transport
         )
     }
