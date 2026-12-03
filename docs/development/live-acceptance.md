@@ -162,6 +162,9 @@ Every proof below also checks each response against the OpenAPI contract,
 |                                     | `simdevice --count <8640 − readings + 60> --inflight 32 --interval 50ms`, only when readings < 8,640                                                                                                                                             | exit `0` and one JSON line per reading requested; prints `METRIC topup-sent` (`0` when no top-up was needed) and `METRIC topup-ms`                                                                                                                                                                                                                                                                     |
 |                                     | after a top-up only: `GET /temperatures/current/<simulated device>`, every 10 s for at most 15 min                                                                                                                                               | the reading's `timestamp` reaches the top-up's end (the reading 32 places from its last: see below), else it fails naming the cap                                                                                                                                                                                                                                                                      |
 |                                     | the same walk again                                                                                                                                                                                                                              | at least 8,640 readings, and the last page's RU ≤ 1.5 × the first page's; prints `METRIC history-readings`, `history-pages`, `history-ru-first-page`, `history-ru-last-page`, `history-readings-first-page`, `history-readings-last-page`                                                                                                                                                              |
+| `traceparent.proof.ts`              | `GET /devices` with `traceparent: 00-<new trace id>-00f067aa0ba902b7-01` (#686)                                                                                                                                                                  | `200`; `X-Request-ID` is that trace id; prints `METRIC traceparent-sampled-id <id>`                                                                                                                                                                                                                                                                                                                    |
+|                                     | `GET /devices` with no `traceparent`                                                                                                                                                                                                             | `200`; `X-Request-ID` is a 32-hex trace id, not the one sent above                                                                                                                                                                                                                                                                                                                                     |
+|                                     | `GET /devices` with `traceparent: 00-<another new trace id>-00f067aa0ba902b7-00` (not sampled)                                                                                                                                                   | `200`; `X-Request-ID` is still that trace id; prints `METRIC traceparent-unsampled-id <id>`. App Insights is not queried here: see [Trace ids](#trace-ids-686)                                                                                                                                                                                                                                         |
 | `users.proof.ts`                    | `PUT /users/me` with a run-unique `name` and `acceptance@example.invalid`                                                                                                                                                                        | `200` or `201` (the profile persists between runs); body is an api-interfaces `User` with the name and email sent and a `<tid>:<oid>` id                                                                                                                                                                                                                                                               |
 |                                     | `GET /users/me`                                                                                                                                                                                                                                  | `200`; this run's name reads back, with the same `id` and `createdAt` as the PUT returned                                                                                                                                                                                                                                                                                                              |
 | `volume-cook-chart.proof.ts`        | checks the chart device is configured (`ACCEPTANCE_CHART_DEVICE_ID`, `ACCEPTANCE_CHART_STATE_DIR`)                                                                                                                                               | both set, else it fails naming both                                                                                                                                                                                                                                                                                                                                                                    |
@@ -531,6 +534,23 @@ the read-back proves that run's write. Its `devices` lists the devices the
 identity holds at that moment: the standing simulated and chart devices, plus
 the run-unique devices of groups that have not deleted theirs yet.
 
+### Trace ids (#686)
+
+`traceparent.proof.ts` proves, for a signed-in caller, that `X-Request-ID` is
+the trace id of the request's trace (#433): the `traceparent`'s when one is
+sent, sampled (`-01`) or not (`-00`), and a new one when none is. Whether the
+API recorded those traces is App Insights' half, and the suite never queries
+App Insights. After a Deploy Dev App run, take the two ids from its
+`METRIC traceparent-sampled-id` and `METRIC traceparent-unsampled-id` lines
+and query dev's App Insights (read-only) with each:
+
+```kusto
+union requests, dependencies, traces | where operation_Id == "<id>"
+```
+
+The sampled id finds the `GET /devices` request and its Cosmos dependencies.
+The unsampled id finds no dependency rows from the API worker.
+
 ## Output
 
 One line per request, then a per-route RU table and a total:
@@ -601,9 +621,12 @@ PASS telemetry round-trip › GET /temperatures/current/{deviceId} returns the s
 | `chart-ru-12h`                 | `volume-cook-chart.proof.ts`        | RU of one `GET /cooks/{cookId}/chart` of the standing 12 h cook; must be ≤ 40                                                                                                                                                         |
 | `chart-points`                 | `volume-cook-chart.proof.ts`        | points in that chart                                                                                                                                                                                                                  |
 | `chart-bucket-seconds`         | `volume-cook-chart.proof.ts`        | its `bucketSeconds`                                                                                                                                                                                                                   |
+| `traceparent-sampled-id`       | `traceparent.proof.ts`              | not a measurement: the trace id the sampled `GET /devices` sent (#686), for the App Insights query in [Trace ids](#trace-ids-686)                                                                                                     |
+| `traceparent-unsampled-id`     | `traceparent.proof.ts`              | the trace id the unsampled (`-00`) `GET /devices` sent, for the same query                                                                                                                                                            |
 
 There are no thresholds on them, except that `chart-ru-12h` must be ≤ 40; the numbers are the deliverable. The CI job copies every line starting with
-`METRIC ` into the run summary. Proofs print one with `api.metric(name, value)`.
+`METRIC ` into the run summary. Proofs print one with `api.metric(name, value)`: `value` is a
+finite number, or an id in the same lower-case kebab-case form as `name` (the two trace ids).
 
 Any failed proof makes the process exit non-zero, and the `FAIL` line names the
 proof, the route and the status received (or `simdevice → exit <code>` when

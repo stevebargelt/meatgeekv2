@@ -22,8 +22,9 @@ export function traceIdOf(traceParent: string | undefined): string | undefined {
   return match[2];
 }
 
-/** A new random W3C trace id (32 lowercase hex, not all zeros). */
-function newTraceId(): string {
+/** A new random W3C trace id (32 lowercase hex, not all zeros). The
+ *  acceptance suite's traceparent proof (#686) sends ids made by it too. */
+export function newTraceId(): string {
   for (;;) {
     const id = randomBytes(16).toString('hex');
     if (id !== INVALID_TRACE_ID) return id;
