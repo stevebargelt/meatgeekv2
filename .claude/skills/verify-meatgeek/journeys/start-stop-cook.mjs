@@ -1,21 +1,15 @@
 // Starts a Cook on the Verification Device from its row on the Devices page, has the Device
 // send Readings for it, watches them arrive in the live panel, then stops the Cook.
-// Needs the simdevice env (features/README.md) and meatgeek-dev-verify claimed by this User
-// with no Active Cook. Never runs against any other Device.
+// Needs the Verification Device (scripts/device.sh) claimed by this User with no Active Cook.
+// Never runs against any other Device.
 import { expect } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { resolve } from 'node:path';
-
-const DEVICE = 'meatgeek-dev-verify';
+import { verificationDevice } from '../scripts/device.mjs';
 
 export default async function ({ page, shot, step, api, evidenceDir }) {
-  for (const v of ['MEATGEEK_DEVICE_ID', 'MEATGEEK_STATE_DIR', 'MEATGEEK_DPS_ID_SCOPE']) {
-    if (!process.env[v])
-      throw new Error(`precondition unmet: ${v} is not set (features/README.md)`);
-  }
-  if (process.env.MEATGEEK_DEVICE_ID !== DEVICE)
-    throw new Error(`MEATGEEK_DEVICE_ID must be ${DEVICE}`);
+  const { id: DEVICE } = verificationDevice();
   const devices = (await api('GET', '/devices')).body.devices;
   const device = devices.find(d => d.id === DEVICE);
   if (!device)

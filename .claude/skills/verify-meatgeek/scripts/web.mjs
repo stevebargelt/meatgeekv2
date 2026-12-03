@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Drive the MeatGeek web app in a real Chromium against the real dev API and SignalR.
-// Only login.microsoftonline.com is substituted: it hands MSAL the caller's real `az`
-// access token for the API scope, plus an unsigned id token for the same user, so the
-// app signs in without the Microsoft pages (which need a password and MFA). Every other
-// request is real.
+// Only login.microsoftonline.com is substituted: it hands MSAL a real access token for the
+// API (verify.sh token: the agent run's VERIFY_TOKEN_COMMAND, VERIFY_ACCESS_TOKEN, or the
+// owner's `az`), plus an unsigned id token for the same caller, so the app signs in without
+// the Microsoft pages (which need a password and MFA). Every other request is real.
 //
 //   node web.mjs <journey.mjs> [--base http://localhost:4200] [--headed]
 //
@@ -11,7 +11,14 @@
 // and runs after sign-in, on the Devices page. Evidence goes to $VERIFY_EVIDENCE_DIR.
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -45,31 +52,32 @@ const log = line => {
 };
 
 const config = await (await fetch(`${base}/config.json`)).json();
-const token = execFileSync(
-  'az',
-  [
-    'account',
-    'get-access-token',
-    '--scope',
-    config.apiScope,
-    '--query',
-    '{t:accessToken,e:expiresOn}',
-    '-o',
-    'json',
-  ],
-  { encoding: 'utf8' }
-);
-const { t: accessToken } = JSON.parse(token);
+const verifySh = resolve(repo, '.claude/skills/verify-meatgeek/scripts/verify.sh');
+const fetchToken = () => execFileSync(verifySh, ['token'], { encoding: 'utf8' }).trim();
+let accessToken = fetchToken();
+let tokenAt = Date.now();
+// A fresh token for api(): the agent run's command caches its own; az is asked again after 30 min.
+const currentToken = () => {
+  if (Date.now() - tokenAt > 30 * 60_000) {
+    accessToken = fetchToken();
+    tokenAt = Date.now();
+  }
+  return accessToken;
+};
 const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'));
+// An app-only token (the pipeline agent's identity) names no person: it signs in as "Verify agent".
+const appOnly = !(claims.name || claims.upn || claims.preferred_username || claims.unique_name);
 const user = {
   oid: claims.oid,
   tid: claims.tid,
-  name: claims.name ?? claims.upn,
-  upn: claims.upn ?? claims.unique_name ?? claims.preferred_username ?? claims.email,
+  name: appOnly ? 'Verify agent' : (claims.name ?? claims.upn),
+  upn: appOnly
+    ? `agent-verify@${claims.tid}`
+    : (claims.upn ?? claims.unique_name ?? claims.preferred_username ?? claims.email),
 };
 if (user.tid !== config.tenantId) {
   console.error(
-    `az is signed in to tenant ${user.tid}; the app's tenant is ${config.tenantId}. Run az login --tenant ${config.tenantId}.`
+    `The token is for tenant ${user.tid}; the app's tenant is ${config.tenantId}. Run az login --tenant ${config.tenantId}.`
   );
   process.exit(2);
 }
@@ -180,7 +188,7 @@ async function signInStandIn(route) {
       scope: config.apiScope,
       expires_in: expiresIn,
       ext_expires_in: expiresIn,
-      access_token: accessToken,
+      access_token: currentToken(),
       refresh_token: `verify-refresh-${randomUUID()}`,
       id_token: idToken(nonce),
       client_info: clientInfo,
@@ -219,7 +227,7 @@ const step = text => log(`STEP ${text}`);
 const api = async (method, path, body) => {
   const res = await fetch(`${config.apiBaseUrl}${path}`, {
     method,
-    headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${currentToken()}`, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -245,5 +253,19 @@ try {
   writeFileSync(resolve(evidenceDir, 'api-calls.log'), apiCalls.join('\n') + '\n');
   writeFileSync(resolve(evidenceDir, 'console-errors.log'), consoleErrors.join('\n') + '\n');
   await browser.close();
+}
+// Evidence is meant to be attached to pull requests: a token in it (a JWT starts eyJ) fails the
+// run and the evidence is deleted, never kept.
+const leaked = readdirSync(evidenceDir, { recursive: true }).filter(f => {
+  try {
+    return /eyJ[A-Za-z0-9_-]{20,}/.test(readFileSync(resolve(evidenceDir, String(f)), 'latin1'));
+  } catch {
+    return false;
+  }
+});
+if (leaked.length) {
+  rmSync(evidenceDir, { recursive: true, force: true });
+  console.error(`RESULT FAIL a token was found in the evidence (${leaked.join(', ')}): deleted it`);
+  process.exit(1);
 }
 process.exit(failed ? 1 : 0);

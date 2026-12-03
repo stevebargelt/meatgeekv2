@@ -4,8 +4,7 @@
 #   ios.sh launch                 create and boot this run's own simulator, build the app and VerifyUITests (Debug)
 #   ios.sh doctor                 read-only: Xcode, az, the API, this run's simulator booted and the build present
 #   ios.sh drive cook-history     the Cooks tab lists the newest completed Cook; it opens and reads Completed
-#   ios.sh drive start-stop       start a Cook on the Verification Device, see a pushed Reading, stop it
-#                                 (needs the simdevice env from features/README.md)
+#   ios.sh drive start-stop       start a Cook on the Verification Device (device.sh), see a pushed Reading, stop it
 #   ios.sh stop                   delete this run's simulator (by its recorded udid only); evidence stays
 set -euo pipefail
 
@@ -13,7 +12,6 @@ REPO=$(git rev-parse --show-toplevel)
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="$REPO/apps/ios/MeatGeek.xcodeproj"
 SIMDEVICE="$REPO/apps/data-pusher/dist/simdevice"
-DEVICE='meatgeek-dev-verify'
 # Shared across runs so a rebuild is incremental; one iOS run at a time (the lock below).
 DERIVED="$REPO/dist/.verify/ios-derived-data"
 
@@ -120,14 +118,15 @@ cmd_drive() {
     lock
     run_test testCookHistory "$out"
   elif [ "$journey" = start-stop ]; then
-    [ "${MEATGEEK_DEVICE_ID:-}" = "$DEVICE" ] && [ -n "${MEATGEEK_STATE_DIR:-}" ] && [ -n "${MEATGEEK_DPS_ID_SCOPE:-}" ] \
-      || { echo "precondition unmet: export the simdevice env for $DEVICE (features/README.md)" >&2; exit 1; }
+    local env
+    env=$("$HERE/device.sh") || exit 1
+    eval "$env"
     "$SIMDEVICE" --twin --count 0 >/dev/null 2>&1
     local claim sender rc=0
     claim=$("$SIMDEVICE" claim-code --state-dir "$MEATGEEK_STATE_DIR" 2>/dev/null || true)
     TEST_RUNNER_MEATGEEK_VERIFY_CLAIM_CODE=$(echo "$claim" | jq -r 'select(.state=="unclaimed") | .claimCode // empty' 2>/dev/null || true)
     export TEST_RUNNER_MEATGEEK_VERIFY_CLAIM_CODE
-    export TEST_RUNNER_MEATGEEK_VERIFY_DEVICE_ID="$DEVICE"
+    export TEST_RUNNER_MEATGEEK_VERIFY_DEVICE_ID="$MEATGEEK_DEVICE_ID"
     TEST_RUNNER_MEATGEEK_VERIFY_RUN_ID=$(basename "$VERIFY_RUN_DIR")
     export TEST_RUNNER_MEATGEEK_VERIFY_RUN_ID
     lock

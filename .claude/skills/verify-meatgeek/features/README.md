@@ -28,11 +28,12 @@ apps/data-pusher/dist/simdevice identity init --device-id $D --state-dir "$SD" >
 apps/data-pusher/deploy/enrol-device.sh --device-id $D --certificate "$SD.pem"
 ```
 
-Each journey that needs it runs it with:
+A pipeline agent run has its own, `meatgeek-dev-agent-verify`, from its kit (SKILL.md, _In a
+pipeline agent run_). `scripts/device.sh` prints the env for whichever applies; the journeys
+and `ios.sh` read it themselves. By hand:
 
 ```bash
-export MEATGEEK_DEVICE_ID=meatgeek-dev-verify MEATGEEK_STATE_DIR="$HOME/.meatgeek-verify/meatgeek-dev-verify"
-export MEATGEEK_DPS_ID_SCOPE=$(az iot dps list -g meatgeek-v2-dev-rg --query '[0].properties.idScope' -o tsv)
+eval "$(.claude/skills/verify-meatgeek/scripts/device.sh)"   # MEATGEEK_DEVICE_ID, _STATE_DIR, _DPS_ID_SCOPE
 apps/data-pusher/dist/simdevice --twin --count 0                     # reads its twin: cook, claim state
 apps/data-pusher/dist/simdevice claim-code --state-dir "$MEATGEEK_STATE_DIR"   # its claim code (JSON); never log it
 apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings a User can see arrive
