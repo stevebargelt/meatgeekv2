@@ -127,6 +127,9 @@ const DEVICE_SCRIPT_TIMEOUT_MS = 300_000;
 
 const REDACTED = '[redacted]';
 
+/** A METRIC name, and a METRIC value that is not a number (#686: a trace id). */
+const METRIC_TOKEN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
 export interface RunOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** Receives each output line (no trailing newline). */
@@ -532,9 +535,10 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
       return result;
     },
 
-    metric(name: string, value: number) {
-      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || !Number.isFinite(value)) {
-        throw new Error(`invalid metric ${JSON.stringify(name)} ${value}`);
+    metric(name: string, value: number | string) {
+      const valid = typeof value === 'number' ? Number.isFinite(value) : METRIC_TOKEN.test(value);
+      if (!METRIC_TOKEN.test(name) || !valid) {
+        throw new Error(`invalid metric ${JSON.stringify(name)} ${JSON.stringify(value)}`);
       }
       write(`METRIC ${name} ${value}`);
     },

@@ -165,8 +165,10 @@ export interface AcceptanceApi {
    */
   runDeviceScript(script: DeviceScript, args: readonly string[]): Promise<DeviceScriptRun>;
   /** Print `METRIC <name> <value>`. The CI job copies these lines to the run
-   *  summary. `name` is lower-case kebab-case; `value` a finite number. */
-  metric(name: string, value: number): void;
+   *  summary. `name` is lower-case kebab-case; `value` a finite number, or an
+   *  id in the same form as `name` (#686: a trace id a later App Insights
+   *  query looks up). */
+  metric(name: string, value: number | string): void;
   /**
    * Send a request and check the response against the OpenAPI contract
    * (HAR-77): the status is declared for the operation, a JSON body matches

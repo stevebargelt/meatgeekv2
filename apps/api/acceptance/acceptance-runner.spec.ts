@@ -110,6 +110,7 @@ import liveGroup, { LIVE_WAIT } from './proofs/signalr-live-temperature.proof';
 import roundtripGroup, { ROUNDTRIP_POLL } from './proofs/telemetry-roundtrip.proof';
 import volumeGroup, { topupDrainedAt, VOLUME } from './proofs/telemetry-volume.proof';
 import temperaturesGroup from './proofs/temperatures.proof';
+import traceparentGroup from './proofs/traceparent.proof';
 import usersGroup from './proofs/users.proof';
 import chartGroup, {
   CHART,
@@ -445,6 +446,13 @@ interface StubOptions {
    *  `first-reading`: it is raised at the first; `not-cleared`: it never clears;
    *  `cleared-first`: it clears at the first reading back, not the second. */
   readonly foodProbeFault?: 'never' | 'first-reading' | 'not-cleared' | 'cleared-first';
+  /** #686: how X-Request-ID follows an inbound `traceparent`. By default it is
+   *  the traceparent's trace id, else {@link STUB_TRACE_ID}. `ignored`: always
+   *  STUB_TRACE_ID; `unsampled-ignored`: a traceparent with flags `00` is
+   *  ignored; `reused`: a request without one gets the last trace id sent;
+   *  `invocation-id`: a request without one gets the invocation id, as before
+   *  #577. */
+  readonly traceparentFault?: 'ignored' | 'unsampled-ignored' | 'reused' | 'invocation-id';
   /** HAR-77: answer this route without the X-Request-ID header. */
   readonly omitRequestIdOn?: StubRoute;
   /** HAR-77: rewrite the body of this route's 2xx answer. */
@@ -614,6 +622,8 @@ interface Stub {
     authorization?: string;
     /** HAR-68: the request's X-Request-ID header, when it sent one. */
     requestId?: string;
+    /** #686: the request's traceparent header, when it sent one. */
+    traceparent?: string;
   }>;
   /** HAR-68: the arguments of each `simdevice --twin` run the fake reported. */
   readonly twinRuns: string[][];
@@ -799,6 +809,8 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
   // The acceptance identity's profile persists between runs, as it does in dev.
   let profile: Record<string, unknown> | undefined;
   const requests: Stub['requests'] = [];
+  /** #686: the last trace id a request's traceparent carried. */
+  let lastTraceId: string | undefined;
   // HAR-87: the chart device and its chart cook, as an earlier run left them.
   const chartCook = options.chartCook ?? 'completed';
   /** The `--start` of the chart readings that are rolled up, as epoch ms. */
@@ -1450,11 +1462,14 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       const authorization = request.headers['authorization'];
       const requestIdHeader = request.headers['x-request-id'];
       const requestId = typeof requestIdHeader === 'string' ? requestIdHeader : undefined;
+      const traceparentHeader = request.headers['traceparent'];
+      const traceparent = typeof traceparentHeader === 'string' ? traceparentHeader : undefined;
       requests.push({
         method: request.method ?? '',
         path: url.pathname + url.search,
         authorization,
         ...(requestId === undefined ? {} : { requestId }),
+        ...(traceparent === undefined ? {} : { traceparent }),
       });
       apiInFlight += 1;
       let answered = false;
@@ -1472,9 +1487,17 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       // HAR-77, #577: every API response carries X-Request-ID, the trace id of
       // the request's trace (stampTraceRequestId): the traceparent's when
       // sent, else a new trace's (a fixed stub id here).
-      const traceparent = request.headers['traceparent'];
+      const fault = options.traceparentFault;
+      const continued =
+        fault === 'ignored' || (fault === 'unsampled-ignored' && traceparent?.endsWith('-00'))
+          ? undefined
+          : traceIdOf(traceparent);
+      if (continued !== undefined) lastTraceId = continued;
       const responseTraceId =
-        traceIdOf(typeof traceparent === 'string' ? traceparent : undefined) ?? STUB_TRACE_ID;
+        continued ??
+        (fault === 'reused' && traceparent === undefined ? lastTraceId : undefined) ??
+        (fault === 'invocation-id' && traceparent === undefined ? 'stub-invocation' : undefined) ??
+        STUB_TRACE_ID;
       const send = (status: number, body: unknown, route?: StubRoute, charge?: string) => {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (!route || options.omitRequestIdOn !== route) {
@@ -3292,10 +3315,11 @@ describe('live acceptance runner (against an in-process stub)', () => {
    *  registration is no cleanup failure: the cleanup's DELETE may be 404.
    *  HAR-142: the claim, release and revoke groups claim fresh devices too;
    *  the release group releases one in a step and holds two to clean up,
-   *  and the claim and release groups read a device back. */
+   *  and the claim and release groups read a device back.
+   *  #686: the traceparent group lists the devices first. */
   const groupsUsing = (route: DeviceRoute): string[] =>
     route === 'GET /devices'
-      ? ['device sweep ›', 'devices ›']
+      ? ['device sweep ›', 'devices ›', 'traceparent ›']
       : route === 'DELETE /devices/{id}'
         ? [
             'cooks lifecycle ›',
@@ -6566,6 +6590,102 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
       expect(coverage.covered).toBe(false);
       expect(coverage.reason).toContain(reason);
     });
+  });
+});
+
+describe('traceparent (#686, against the stub)', () => {
+  const SAMPLED = 'traceparent › X-Request-ID is the sampled trace id';
+  const NEW_TRACE = 'traceparent › X-Request-ID without a traceparent is a new trace id';
+  const UNSAMPLED = 'traceparent › X-Request-ID is the unsampled trace id';
+  const runTraceparent = (options: StubOptions = {}) =>
+    runAgainstStub(options, 'ok', [traceparentGroup]);
+  const metricValue = (result: Run, name: string) => {
+    const lines = result.lines.filter(line => line.startsWith(`METRIC ${name} `));
+    expect(lines).toHaveLength(1);
+    return lines[0].slice(`METRIC ${name} `.length);
+  };
+
+  it('passes all three, and prints the sampled and unsampled ids it sent', async () => {
+    const result = await runTraceparent();
+
+    expect(result.failures).toEqual([]);
+    expect(result.exitCode).toBe(0);
+    expect(result.lines).toEqual(
+      expect.arrayContaining([`PASS ${SAMPLED}`, `PASS ${NEW_TRACE}`, `PASS ${UNSAMPLED}`])
+    );
+    const sampled = metricValue(result, 'traceparent-sampled-id');
+    const unsampled = metricValue(result, 'traceparent-unsampled-id');
+    expect(sampled).toMatch(/^[0-9a-f]{32}$/);
+    expect(unsampled).toMatch(/^[0-9a-f]{32}$/);
+    expect(unsampled).not.toBe(sampled);
+    const devices = (stub?.requests ?? []).filter(request => request.path === '/api/devices');
+    expect(devices.map(request => request.traceparent)).toEqual([
+      `00-${sampled}-00f067aa0ba902b7-01`,
+      undefined,
+      `00-${unsampled}-00f067aa0ba902b7-00`,
+    ]);
+    expect(devices.every(request => request.authorization === `Bearer ${TOKEN}`)).toBe(true);
+  });
+
+  it('sends a new trace id on every run', async () => {
+    const first = metricValue(await runTraceparent(), 'traceparent-sampled-id');
+    await stub?.close();
+    const second = metricValue(await runTraceparent(), 'traceparent-sampled-id');
+
+    expect(second).not.toBe(first);
+  });
+
+  it('fails the sampled step when X-Request-ID is not the traceparent trace id', async () => {
+    const result = await runTraceparent({ traceparentFault: 'ignored' });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${SAMPLED}`);
+    expect(result.failures[0]).toContain(`X-Request-ID ${STUB_TRACE_ID} is not the trace id sent`);
+    expect(result.lines.some(line => line.startsWith('METRIC traceparent-'))).toBe(false);
+  });
+
+  it('fails the no-traceparent step when X-Request-ID repeats the last trace id', async () => {
+    const result = await runTraceparent({ traceparentFault: 'reused' });
+
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${NEW_TRACE}`);
+    expect(result.failures[0]).toContain('is the trace id the sampled request sent');
+  });
+
+  it('fails the no-traceparent step when X-Request-ID is not a trace id', async () => {
+    const result = await runTraceparent({ traceparentFault: 'invocation-id' });
+
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${NEW_TRACE}`);
+    expect(result.failures[0]).toContain('X-Request-ID stub-invocation is not a 32-hex trace id');
+  });
+
+  it('fails the unsampled step when a -00 traceparent is not continued', async () => {
+    const result = await runTraceparent({ traceparentFault: 'unsampled-ignored' });
+
+    expect(result.lines).toContain(`PASS ${SAMPLED}`);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${UNSAMPLED}`);
+    expect(result.failures[0]).toContain(`X-Request-ID ${STUB_TRACE_ID} is not the trace id sent`);
+    expect(result.lines.some(line => line.startsWith('METRIC traceparent-unsampled-id'))).toBe(
+      false
+    );
+  });
+
+  it('refuses a METRIC value that is neither a finite number nor an id token', async () => {
+    const group: ProofGroup = {
+      name: 'metric',
+      create: () => [
+        { name: 'id', run: async api => api.metric('an-id', 'ab12') },
+        { name: 'spaced', always: true, run: async api => api.metric('an-id', 'a b') },
+      ],
+    };
+    const result = await runAgainstStub({}, 'ok', [group]);
+
+    expect(result.lines).toContain('METRIC an-id ab12');
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain('invalid metric "an-id" "a b"');
   });
 });
 
