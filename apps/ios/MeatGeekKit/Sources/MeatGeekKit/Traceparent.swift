@@ -78,7 +78,7 @@ public struct NewTraceTracer: RequestTracer {
 /// already there, so each API call is the root of its own trace. The span
 /// ends when the response arrives or the call throws; a call that failed
 /// (`RequestOutcome.errorType`) is also counted in `metrics` (#597), unless
-/// it was cancelled.
+/// it was cancelled or refused for want of a sign-in.
 public struct TraceparentMiddleware: ClientMiddleware {
     private let tracer: any RequestTracer
     private let metrics: any AppMetrics
@@ -120,7 +120,12 @@ public struct TraceparentMiddleware: ClientMiddleware {
 
     private func end(_ span: any RequestSpan, operationID: String, status: Int?, error: (any Error)?) {
         span.end(status: status, error: error)
-        if let error, SessionModel.isCancellation(error) { return }
+        // A cancel is not an error, and neither is a call the token
+        // middleware refused because the User must sign in again: nothing
+        // reached the API, and the session ends rather than showing a problem.
+        if let error, SessionModel.isCancellation(error) || error as? TokenProviderError == .signInRequired {
+            return
+        }
         if let errorType = RequestOutcome(status: status, error: error).errorType {
             metrics.record(.apiError(operationID: operationID, errorType: errorType))
         }

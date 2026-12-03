@@ -217,7 +217,7 @@ struct AppMetricsTests {
         #expect(metrics.metrics == [.signIn(succeeded: false), .signIn(succeeded: true)])
     }
 
-    @Test("a failed API call is counted with its operation and error type; a success or a cancel is not")
+    @Test("a failed API call is counted with its operation and error type; a success, a cancel or a signed-out refusal is not")
     func apiErrors() async throws {
         let metrics = RecordingMetrics()
         let middleware = TraceparentMiddleware(metrics: metrics)
@@ -233,6 +233,12 @@ struct AppMetricsTests {
         await #expect(throws: CancellationError.self) {
             _ = try await middleware.intercept(request, body: nil, baseURL: base, operationID: "getDevices") { _, _, _ in
                 throw CancellationError()
+            }
+        }
+        // Signed out: the token middleware refuses the call and nothing is sent.
+        await #expect(throws: TokenProviderError.signInRequired) {
+            _ = try await middleware.intercept(request, body: nil, baseURL: base, operationID: "getDevices") { _, _, _ in
+                throw TokenProviderError.signInRequired
             }
         }
         await #expect(throws: Offline.self) {

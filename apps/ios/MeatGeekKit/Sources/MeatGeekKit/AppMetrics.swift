@@ -11,7 +11,8 @@ public enum AppMetric: Equatable, Sendable {
     case foreground(milliseconds: Double)
     /// `app_errors`: an API call that failed (a 4xx or 5xx, or a throw before
     /// any answer), tagged with its operation id and `error.type`. A cancelled
-    /// call is not an error.
+    /// call is not an error, nor one refused because the User must sign in
+    /// again (`TokenProviderError.signInRequired`: nothing was sent).
     case apiError(operationID: String, errorType: String)
     /// `sign_in_success`: 1 for an interactive sign-in that succeeded, 0 for
     /// one that failed; a cancelled sign-in is neither.

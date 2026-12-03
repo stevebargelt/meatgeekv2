@@ -239,7 +239,8 @@ which exports every 30 s as OTLP/HTTP protobuf to `POST /otlp/v1/metrics`:
 `app_launch_ms` (process start to the first active scene) and
 `app_foreground_ms` (leaving the background to active), both from
 `LaunchTiming`; `app_errors` (a failed API call, with `meatgeek.operation_id`
-and `error.type`; a cancelled one is not counted); `sign_in_success` (1 or 0
+and `error.type`; a cancelled one, or one refused because the User must sign
+in again, is not counted); `sign_in_success` (1 or 0
 per interactive sign-in, none when cancelled); and `reading_to_screen_ms` (a
 pushed Reading's Device timestamp to the live panel showing it). UI test mode
 records nothing. Screens do not hold the client:
