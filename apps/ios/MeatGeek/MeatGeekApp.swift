@@ -63,6 +63,10 @@ enum AppComposition {
         bundle: Bundle = .main
     ) -> AppServices {
         if UITestMode.isEnabled(environment) {
+            // #444: every XCUITest tap, swipe and type waits for the app to
+            // go idle, animations included; with them off, the stub UI tests
+            // spend less of the ios job's time waiting on pushes and sheets.
+            UIView.setAnimationsEnabled(false)
             let app = UITestMode.makeApp(environment: environment)
             return AppServices(
                 session: app.session, now: app.now, live: app.live, notifications: app.notifications,
