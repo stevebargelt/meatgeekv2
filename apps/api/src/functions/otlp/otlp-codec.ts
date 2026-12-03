@@ -28,7 +28,7 @@ interface GeneratedRoot {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const root = require('@opentelemetry/otlp-transformer/build/src/generated/root') as GeneratedRoot;
+const root: GeneratedRoot = require('@opentelemetry/otlp-transformer/build/src/generated/root');
 
 export const tracesCodec = root.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 export const metricsCodec =

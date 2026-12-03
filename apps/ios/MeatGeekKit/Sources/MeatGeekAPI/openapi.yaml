@@ -2471,8 +2471,9 @@ paths:
         - removing every resource, scope, span, event and link attribute whose
           key is not on the allow-list in `otlp-scrub.ts` (the OpenTelemetry
           semantic-convention keys for the app, the phone, HTTP and errors, plus
-          any key under `meatgeek.`), and counting the removed ones in
-          `droppedAttributesCount`.
+          any key under `meatgeek.`), or whose value holds a key-value list at
+          any depth (its keys are not on the allow-list), and counting the
+          removed ones in `droppedAttributesCount`.
 
         Limits: 512 KiB per body, before and after gzip; 30 requests per minute
         per User on each API instance.

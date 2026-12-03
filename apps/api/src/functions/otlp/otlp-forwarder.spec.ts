@@ -1,6 +1,20 @@
 import type { TokenCredential } from '@azure/identity';
 
-import { forwardOtlp, MONITOR_INGESTION_SCOPE, type FetchLike } from './otlp-forwarder';
+import type { FetchLike, ForwarderDeps } from './otlp-forwarder';
+
+// The module is loaded inside each test (beforeEach), not when this file loads:
+// StrykerJS credits a module-level constant (the token scope) only to the tests
+// that load its module, so loaded at file load no test here would run against
+// its mutants.
+let subject: typeof import('./otlp-forwarder');
+beforeEach(() => {
+  jest.isolateModules(() => {
+    subject = require('./otlp-forwarder');
+  });
+});
+const forwardOtlp = (endpoint: string, body: Uint8Array, deps: ForwarderDeps) =>
+  subject.forwardOtlp(endpoint, body, deps);
+const MONITOR_INGESTION_SCOPE = 'https://monitor.azure.com/.default';
 
 const URL = 'https://dce.example/dataCollectionRules/dcr/streams/Microsoft-OTLP-Traces/otlp/v1/traces';
 const BODY = new Uint8Array([1, 2, 3]);

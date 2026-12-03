@@ -1,12 +1,20 @@
 import { metricsCodec } from './otlp-codec';
-import {
-  ALLOWED_ATTRIBUTE_KEYS,
-  CLIENT_SERVICE_NAME,
-  isAllowedAttributeKey,
-  scrubMetrics,
-  scrubTraces,
-  type KeyValue,
-} from './otlp-scrub';
+import type { KeyValue, MetricsRequest, TracesRequest } from './otlp-scrub';
+
+// The module is loaded inside each test (beforeEach), not when this file loads.
+// StrykerJS credits a module-level constant (the allow-list, the service name)
+// only to the tests that load its module; loaded at file load, those constants
+// would count as covered only by the suites that load main.ts in a test, and
+// these tests would never run against their mutants.
+let subject: typeof import('./otlp-scrub');
+beforeEach(() => {
+  jest.isolateModules(() => {
+    subject = require('./otlp-scrub');
+  });
+});
+const isAllowedAttributeKey = (key: string) => subject.isAllowedAttributeKey(key);
+const scrubTraces = (request: TracesRequest) => subject.scrubTraces(request);
+const scrubMetrics = (request: MetricsRequest) => subject.scrubMetrics(request);
 
 const str = (key: string, value: string) => ({ key, value: { stringValue: value } });
 const keysOf = (attributes: KeyValue[] | null | undefined) => (attributes ?? []).map(kv => kv.key);
@@ -15,7 +23,7 @@ describe('otlp-scrub (#595)', () => {
   // Spelled out, not read from the module: a key added to or taken off the
   // allow-list changes what reaches Azure Monitor, so it changes this test too.
   it('allows exactly these attribute keys, plus the meatgeek. prefix', () => {
-    expect([...ALLOWED_ATTRIBUTE_KEYS].sort()).toEqual(
+    expect([...subject.ALLOWED_ATTRIBUTE_KEYS].sort()).toEqual(
       [
         'service.version',
         'telemetry.sdk.name',
@@ -50,14 +58,14 @@ describe('otlp-scrub (#595)', () => {
         'exception.escaped',
       ].sort()
     );
-    for (const key of ALLOWED_ATTRIBUTE_KEYS) expect(isAllowedAttributeKey(key)).toBe(true);
+    for (const key of subject.ALLOWED_ATTRIBUTE_KEYS) expect(isAllowedAttributeKey(key)).toBe(true);
     expect(isAllowedAttributeKey('meatgeek.reading.lag_ms')).toBe(true);
     expect(isAllowedAttributeKey('url.full')).toBe(false);
     expect(isAllowedAttributeKey('service.name')).toBe(false);
   });
 
   it('labels every batch meatgeek-ios', () => {
-    expect(CLIENT_SERVICE_NAME).toBe('meatgeek-ios');
+    expect(subject.CLIENT_SERVICE_NAME).toBe('meatgeek-ios');
     const request = { resourceSpans: [{ resource: { attributes: [str('service.name', 'evil')] } }] };
     scrubTraces(request);
     expect(request.resourceSpans[0].resource.attributes).toEqual([str('service.name', 'meatgeek-ios')]);
@@ -65,14 +73,15 @@ describe('otlp-scrub (#595)', () => {
 
   it('removes an allowed key whose value nests a key-value list, at any depth', () => {
     const nested = { kvlistValue: { values: [str('user.email', 'pat@example.com')] } };
+    const attributes: KeyValue[] = [
+      str('meatgeek.screen', 'cook'),
+      { key: 'meatgeek.context', value: nested },
+      { key: 'meatgeek.list', value: { arrayValue: { values: [nested] } } },
+      { key: 'meatgeek.deep', value: { arrayValue: { values: [{ arrayValue: { values: [nested] } }] } } },
+      { key: 'meatgeek.tags', value: { arrayValue: { values: [{ stringValue: 'a' }, { stringValue: 'b' }] } } },
+    ];
     const span = {
-      attributes: [
-        str('meatgeek.screen', 'cook'),
-        { key: 'meatgeek.context', value: nested },
-        { key: 'meatgeek.list', value: { arrayValue: { values: [nested] } } },
-        { key: 'meatgeek.deep', value: { arrayValue: { values: [{ arrayValue: { values: [nested] } }] } } },
-        { key: 'meatgeek.tags', value: { arrayValue: { values: [{ stringValue: 'a' }, { intValue: 2 }] } } },
-      ] as KeyValue[],
+      attributes,
       droppedAttributesCount: 0,
     };
     const report = scrubTraces({ resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] });

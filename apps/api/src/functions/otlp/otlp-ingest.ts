@@ -9,7 +9,7 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import { correlationIdOf, errorBody, jsonResponse } from '../devices/devices-http';
+import { correlationIdOf, errorBody } from '../devices/devices-http';
 import { metricsCodec, tracesCodec } from './otlp-codec';
 import { forwardOtlp, type FetchLike, type ForwardResult } from './otlp-forwarder';
 import { scrubMetrics, scrubTraces, type ScrubReport } from './otlp-scrub';
@@ -85,7 +85,8 @@ type ReadBody = { ok: true; bytes: Uint8Array } | { ok: false; status: 400 | 413
 
 /** Reads at most OTLP_MAX_BODY_BYTES, then unzips to at most as many. */
 async function readBody(request: HttpRequest): Promise<ReadBody> {
-  const encoding = (request.headers.get('content-encoding') ?? 'identity').trim().toLowerCase();
+  // Headers trims a value's surrounding whitespace itself.
+  const encoding = (request.headers.get('content-encoding') ?? 'identity').toLowerCase();
   if (encoding !== 'identity' && encoding !== 'gzip') return { ok: false, status: 415 };
 
   const declared = Number(request.headers.get('content-length'));
@@ -96,16 +97,18 @@ async function readBody(request: HttpRequest): Promise<ReadBody> {
   const chunks: Uint8Array[] = [];
   let total = 0;
   if (request.body) {
-    const reader = (request.body as ReadableStream<Uint8Array>).getReader();
+    const reader = request.body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      total += value.byteLength;
+      // The Functions host streams the body as bytes.
+      const chunk: Uint8Array = value;
+      total += chunk.byteLength;
       if (total > OTLP_MAX_BODY_BYTES) {
         await reader.cancel();
         return { ok: false, status: 413 };
       }
-      chunks.push(value);
+      chunks.push(chunk);
     }
   }
   const sent = Buffer.concat(chunks);
@@ -114,8 +117,9 @@ async function readBody(request: HttpRequest): Promise<ReadBody> {
   try {
     return { ok: true, bytes: gunzipSync(sent, { maxOutputLength: OTLP_MAX_BODY_BYTES }) };
   } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    return { ok: false, status: code === 'ERR_BUFFER_TOO_LARGE' ? 413 : 400 };
+    const tooLarge =
+      typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE';
+    return { ok: false, status: tooLarge ? 413 : 400 };
   }
 }
 
@@ -147,8 +151,11 @@ function errorResponse(
   context: InvocationContext,
   extraHeaders: Record<string, string> = {}
 ): HttpResponseInit {
-  const response = jsonResponse(status, errorBody(code, message, context), correlationId);
-  return { ...response, headers: { ...(response.headers as Record<string, string>), ...extraHeaders } };
+  return {
+    status,
+    headers: { 'Content-Type': 'application/json', 'X-Request-ID': correlationId, ...extraHeaders },
+    jsonBody: errorBody(code, message, context),
+  };
 }
 
 const REFUSALS = {

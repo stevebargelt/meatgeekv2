@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 
-import { HttpRequest, type InvocationContext } from '@azure/functions';
+import { HttpRequest, InvocationContext } from '@azure/functions';
 
 import { principalFromRequest } from '../../shared/auth/principal';
 import { metricsCodec, tracesCodec } from './otlp-codec';
@@ -111,6 +111,8 @@ class Harness {
   now = 1_000_000;
   forwarded: Call[] = [];
   forwardResult: ForwardResult = { ok: true };
+  /** The handler under test; a test that loads the module itself swaps in its own. */
+  handler = otlpIngestHandler;
   endpoints: Partial<Record<OtlpSignal, string>> = { traces: TRACES_URL, metrics: METRICS_URL };
   readonly limiter = new FixedWindowRateLimiter({
     limit: OTLP_RATE_LIMIT,
@@ -130,8 +132,10 @@ class Harness {
   logs: string[] = [];
 
   context(): InvocationContext {
-    const write = (...args: unknown[]) => this.logs.push(args.map(String).join(' '));
-    return { invocationId: 'inv-1', log: write, warn: write, error: write } as unknown as InvocationContext;
+    return new InvocationContext({
+      invocationId: 'inv-1',
+      logHandler: (_level, ...args) => this.logs.push(args.map(String).join(' ')),
+    });
   }
 
   async post(
@@ -151,12 +155,18 @@ class Harness {
       headers,
       body: { bytes: body },
     });
-    return otlpIngestHandler(signal, request, this.context(), this.deps);
+    return this.handler(signal, request, this.context(), this.deps);
   }
 
   forwardedTraces() {
-    return tracesCodec.decode(this.forwarded[0].body) as ReturnType<typeof tracesCodec.decode>;
+    return tracesCodec.decode(this.forwarded[0].body);
   }
+}
+
+/** A field of a decoded message the scrubber's types leave out; bytes as a Buffer. */
+function field(message: unknown, name: string): unknown {
+  const value: unknown = typeof message === 'object' && message !== null ? Reflect.get(message, name) : undefined;
+  return value instanceof Uint8Array ? Buffer.from(value) : value;
 }
 
 const keysOf = (attributes: Array<{ key?: string | null }> | null | undefined) =>
@@ -191,11 +201,11 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
   it('keeps the span itself: ids, name and times arrive as sent', async () => {
     const h = new Harness();
     await h.post('traces', traceBatch());
-    const span = ((h.forwardedTraces().resourceSpans ?? [])[0].scopeSpans ?? [])[0].spans?.[0] as unknown as Record<string, unknown>;
-    expect(Buffer.from(span['traceId'] as Uint8Array)).toEqual(Buffer.alloc(16, 1));
-    expect(Buffer.from(span['spanId'] as Uint8Array)).toEqual(Buffer.alloc(8, 2));
-    expect(span['name']).toBe('GET');
-    expect(String(span['endTimeUnixNano'])).toBe('1700000000500000000');
+    const span: unknown = ((h.forwardedTraces().resourceSpans ?? [])[0].scopeSpans ?? [])[0].spans?.[0];
+    expect(field(span, 'traceId')).toEqual(Buffer.alloc(16, 1));
+    expect(field(span, 'spanId')).toEqual(Buffer.alloc(8, 2));
+    expect(field(span, 'name')).toBe('GET');
+    expect(String(field(span, 'endTimeUnixNano'))).toBe('1700000000500000000');
   });
 
   it('forwards metrics to the metrics URL with data point and exemplar attributes scrubbed', async () => {
@@ -435,6 +445,35 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
         headers: { 'content-length': String(OTLP_MAX_BODY_BYTES) },
       });
       expect(response.status).not.toBe(413);
+    });
+  });
+
+  // Loaded inside the test, not when this file loads. StrykerJS credits a
+  // module-level constant only to the tests that load its module; loaded at
+  // file load, these would count as covered only by the suites that load
+  // main.ts in a test, and no test here would run against their mutants.
+  describe('its constants, as a fresh load of the module has them', () => {
+    let fresh: typeof import('./otlp-ingest');
+    beforeEach(() => {
+      jest.isolateModules(() => {
+        fresh = require('./otlp-ingest');
+      });
+    });
+
+    it('caps a body at 512 KiB and reads each URL from its own app setting', () => {
+      expect(fresh.OTLP_MAX_BODY_BYTES).toBe(524_288);
+      expect(fresh.OTLP_ENDPOINT_SETTINGS).toEqual({
+        traces: 'MEATGEEK_OTLP_TRACES_ENDPOINT',
+        metrics: 'MEATGEEK_OTLP_METRICS_ENDPOINT',
+      });
+    });
+
+    it('takes application/x-protobuf and answers in it', async () => {
+      const h = new Harness();
+      h.handler = fresh.otlpIngestHandler;
+      const response = await h.post('traces', traceBatch());
+      expect(response.status).toBe(200);
+      expect(response.headers).toMatchObject({ 'Content-Type': 'application/x-protobuf' });
     });
   });
 
