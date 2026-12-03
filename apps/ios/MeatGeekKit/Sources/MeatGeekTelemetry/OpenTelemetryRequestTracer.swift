@@ -21,9 +21,14 @@ public final class OpenTelemetryRequestTracer: RequestTracer, @unchecked Sendabl
     /// Held so its batch processor keeps exporting for the app's lifetime.
     private let provider: TracerProviderSdk
 
-    /// Starts exporting to `apiBaseURL`'s `/otlp/v1/traces`. `accessToken` is
-    /// asked before each export; a signed-out export is dropped.
-    public init(apiBaseURL: URL, accessToken: @escaping AccessTokenProvider) {
+    /// Starts exporting to `apiBaseURL`'s `/otlp/v1/traces`. `resource` goes
+    /// on every span (`TelemetryResource.attributes`). `accessToken` is asked
+    /// before each export; a signed-out export is dropped.
+    public init(
+        apiBaseURL: URL,
+        resource: [String: String],
+        accessToken: @escaping AccessTokenProvider
+    ) {
         let exporter = OtlpHttpTraceExporter(
             endpoint: TelemetryEndpoints.traces(apiBaseURL: apiBaseURL),
             // The API takes protobuf only (JSON is a 415); gzip is the default.
@@ -35,7 +40,7 @@ public final class OpenTelemetryRequestTracer: RequestTracer, @unchecked Sendabl
             requeueOnFailure: false
         )
         provider = TracerProviderBuilder()
-            .with(resource: Resource(attributes: Self.resourceAttributes()))
+            .with(resource: Resource(attributes: resource.mapValues { AttributeValue.string($0) }))
             .add(spanProcessor: BatchSpanProcessor(spanExporter: exporter))
             .build()
         tracer = provider.get(instrumentationName: "meatgeek-ios")
@@ -52,19 +57,6 @@ public final class OpenTelemetryRequestTracer: RequestTracer, @unchecked Sendabl
             .startSpan()
         return OpenTelemetrySpan(span: span)
     }
-
-    /// The app's version and the phone's OS, on the semantic-convention keys
-    /// the API's scrub keeps. `service.name` is the API's to set.
-    private static func resourceAttributes() -> [String: AttributeValue] {
-        var attributes: [String: AttributeValue] = [
-            "os.name": .string("iOS"),
-            "os.version": .string(ProcessInfo.processInfo.operatingSystemVersionString),
-        ]
-        if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-            attributes["service.version"] = .string(version)
-        }
-        return attributes
-    }
 }
 
 /// One API call's OpenTelemetry span.
@@ -80,17 +72,13 @@ private final class OpenTelemetrySpan: RequestSpan, @unchecked Sendable {
     }
 
     func end(status: Int?, error: (any Error)?) {
-        if let status {
-            span.setAttribute(key: "http.response.status_code", value: status)
-            if status >= 500 {
-                span.setAttribute(key: "error.type", value: String(status))
-                span.status = .error(description: "HTTP \(status)")
-            }
+        let outcome = RequestOutcome(status: status, error: error)
+        if let statusCode = outcome.statusCode {
+            span.setAttribute(key: "http.response.status_code", value: statusCode)
         }
-        if let error {
-            let type = String(describing: Swift.type(of: error))
-            span.setAttribute(key: "error.type", value: type)
-            span.status = .error(description: type)
+        if let errorType = outcome.errorType {
+            span.setAttribute(key: "error.type", value: errorType)
+            span.status = .error(description: errorType)
         }
         span.end()
     }

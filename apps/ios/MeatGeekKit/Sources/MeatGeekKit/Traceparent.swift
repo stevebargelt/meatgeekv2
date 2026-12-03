@@ -135,3 +135,47 @@ public enum TelemetryEndpoints {
         return request
     }
 }
+
+/// How one API call ended, as its span records it: `http.response.status_code`
+/// and `error.type`. A client span is an error for any 4xx or 5xx (OTel HTTP
+/// semantic conventions), and for a call that threw before a response.
+public struct RequestOutcome: Equatable, Sendable {
+    /// `http.response.status_code`; nil when no response came back.
+    public let statusCode: Int?
+    /// `error.type`, and the span's error status: the thrown error's type
+    /// name, else the status code of a 4xx or 5xx; nil for a success.
+    public let errorType: String?
+
+    public init(status: Int?, error: (any Error)?) {
+        statusCode = status
+        if let error {
+            errorType = String(describing: type(of: error))
+        } else if let status, status >= 400 {
+            errorType = String(status)
+        } else {
+            errorType = nil
+        }
+    }
+}
+
+/// The app's OTLP resource: what every span says about the app and the phone,
+/// on the semantic-convention keys the API's scrub keeps. `service.name` is
+/// the API's to set.
+public enum TelemetryResource {
+    /// `os.name`, `os.version` (`26.1.0`, as semconv wants: the full string
+    /// with the build is `os.description`) and, when the bundle has one,
+    /// `service.version`.
+    public static func attributes(
+        osVersion: OperatingSystemVersion,
+        appVersion: String?
+    ) -> [String: String] {
+        var attributes = [
+            "os.name": "iOS",
+            "os.version": "\(osVersion.majorVersion).\(osVersion.minorVersion).\(osVersion.patchVersion)",
+        ]
+        if let appVersion {
+            attributes["service.version"] = appVersion
+        }
+        return attributes
+    }
+}

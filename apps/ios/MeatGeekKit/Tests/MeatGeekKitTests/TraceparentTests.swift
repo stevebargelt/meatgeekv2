@@ -187,13 +187,55 @@ struct RequestSpanTests {
         #expect(authorized.httpBody == Data([1, 2, 3]))
     }
 
-    @Test("signed out, an export is not sent: the token's error is thrown")
+    @Test("signed out, authorizing an export throws the token's error, so there is no request to send")
     func exportSignedOut() async {
         let request = URLRequest(url: URL(string: "https://app.example.test/api/otlp/v1/traces")!)
 
         await #expect(throws: TokenProviderError.signInRequired) {
             _ = try await TelemetryEndpoints.authorize(request, accessToken: { throw TokenProviderError.signInRequired })
         }
+    }
+
+    @Test(
+        "a client span is an error for any 4xx or 5xx, with the status as error.type",
+        arguments: [(200, nil), (204, nil), (399, nil), (400, "400"), (401, "401"), (404, "404"), (503, "503")]
+            as [(Int, String?)]
+    )
+    func outcomeFromStatus(status: Int, errorType: String?) {
+        let outcome = RequestOutcome(status: status, error: nil)
+
+        #expect(outcome.statusCode == status)
+        #expect(outcome.errorType == errorType)
+    }
+
+    @Test("a call that threw has no status, and its error's type is error.type")
+    func outcomeFromError() {
+        struct Offline: Error {}
+
+        let outcome = RequestOutcome(status: nil, error: Offline())
+
+        #expect(outcome.statusCode == nil)
+        #expect(outcome.errorType == "Offline")
+    }
+
+    @Test("the resource carries the OS as semconv's os.version and the app's version")
+    func resourceAttributes() {
+        let attributes = TelemetryResource.attributes(
+            osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
+            appVersion: "1.4"
+        )
+
+        #expect(attributes == ["os.name": "iOS", "os.version": "26.1.0", "service.version": "1.4"])
+    }
+
+    @Test("a bundle with no version sends no service.version")
+    func resourceWithoutAppVersion() {
+        let attributes = TelemetryResource.attributes(
+            osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 2),
+            appVersion: nil
+        )
+
+        #expect(attributes == ["os.name": "iOS", "os.version": "26.0.2"])
     }
 }
 

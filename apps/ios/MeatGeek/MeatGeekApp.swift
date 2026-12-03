@@ -112,10 +112,7 @@ enum AppComposition {
                     api: APIClientFactory.makeClient(
                         baseURL: config.apiBaseURL,
                         tokenProvider: injected,
-                        tracer: OpenTelemetryRequestTracer(
-                            apiBaseURL: config.apiBaseURL,
-                            accessToken: { try await injected.accessToken() }
-                        )
+                        tracer: makeTracer(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected)
                     )
                 )
             }
@@ -134,22 +131,32 @@ enum AppComposition {
                         if event != .cached { log.append("token", event) }
                     }
                 }
-                // #596: each API call is a span, exported through the API's
-                // /otlp with the same token as the call.
                 return SessionModel(
                     tokenProvider: provider,
                     api: APIClientFactory.makeClient(
                         baseURL: config.apiBaseURL,
                         tokenProvider: provider,
-                        tracer: OpenTelemetryRequestTracer(
-                            apiBaseURL: config.apiBaseURL,
-                            accessToken: { try await provider.accessToken() }
-                        )
+                        tracer: makeTracer(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider)
                     )
                 )
             } catch {
                 return .unavailable("Sign-in could not start: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// #596: each API call is a span, exported through the API's /otlp with
+    /// the same token as the call, tagged with this app's version and the OS's.
+    private static func makeTracer(
+        apiBaseURL: URL, bundle: Bundle, tokenProvider: any TokenProvider
+    ) -> OpenTelemetryRequestTracer {
+        OpenTelemetryRequestTracer(
+            apiBaseURL: apiBaseURL,
+            resource: TelemetryResource.attributes(
+                osVersion: ProcessInfo.processInfo.operatingSystemVersion,
+                appVersion: bundle.infoDictionary?["CFBundleShortVersionString"] as? String
+            ),
+            accessToken: { try await tokenProvider.accessToken() }
+        )
     }
 }

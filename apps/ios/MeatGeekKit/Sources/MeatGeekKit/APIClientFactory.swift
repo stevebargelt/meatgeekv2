@@ -45,10 +45,12 @@ public enum APIClientFactory {
     /// When the provider throws `TokenProviderError.signInRequired`, the call
     /// throws a `ClientError` wrapping it and sends nothing;
     /// `SessionModel.perform(_:)` turns that into a signed-out session.
+    /// `tracer` is required: the app's sessions come through here, and one
+    /// left out would silently export no spans.
     public static func makeClient(
         baseURL: URL,
         tokenProvider: any TokenProvider,
-        tracer: any RequestTracer = NewTraceTracer(),
+        tracer: any RequestTracer,
         transport: any ClientTransport = URLSessionTransport()
     ) -> Client {
         makeClient(
