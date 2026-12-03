@@ -178,11 +178,15 @@ AAD_ACCEPTANCE_PEER_APP_NAME="meatgeek-v2-dev-acceptance-peer"
 # the identity holds no Azure role and no Graph permission:
 # bootstrap_agent_verify_identity dies on any role assignment, and
 # assert_federated_environment_map dies if AGENT_VERIFY_CLAIMS is anything but
-# these two. Emitted as the REPOSITORY variable AZURE_AGENT_VERIFY_CLIENT_ID. Not
-# env-overridable: another display name would create a second identity.
+# these two. Emitted as three REPOSITORY variables, the names the agent runner
+# reads to mint its token: the client id, the tenant, and the dev API scope
+# (<the dev API's App ID URI>/.default). Not env-overridable: another display
+# name would create a second identity.
 AAD_AGENT_VERIFY_APP_NAME="meatgeek-v2-dev-agent-verify"
 AGENT_VERIFY_CLAIMS="ref:refs/heads/main pull_request"
 AGENT_VERIFY_VARIABLE="AZURE_AGENT_VERIFY_CLIENT_ID"
+AGENT_VERIFY_TENANT_VARIABLE="AZURE_AGENT_VERIFY_TENANT_ID"
+AGENT_VERIFY_SCOPE_VARIABLE="AZURE_AGENT_VERIFY_SCOPE"
 
 # --- dev infra-apply identity ---------------------------------------------
 # What infra-apply-dev.yml assumes to apply dev after a green merge. Bounded by
@@ -1767,12 +1771,23 @@ agent_verify_credential_name() {
 bootstrap_agent_verify_identity() {
   local app_name="$AAD_AGENT_VERIFY_APP_NAME"
   local app_id sp_id roles claim cred_name subject cred_names="" subjects=""
+  local tenant_id api_app_id scope
 
   # main() already ran assert_federated_environment_map; this holds even when the
   # function is called on its own.
   assert_agent_verify_claims
 
   log "── dev AGENT-VERIFY identity ${app_name} (zero Azure roles, the pipeline agents' dev API caller)"
+
+  # The token's tenant and audience, resolved before anything is created. The
+  # scope is the dev API's App ID URI (api://<appId>, as
+  # bootstrap_dev_api_registration writes it) plus /.default, so this step runs
+  # after that one in main().
+  tenant_id="$(az account show --query tenantId -o tsv)" \
+    || die "could not read the tenant id of the signed-in az account."
+  assert_uuid "$tenant_id" "the tenant id"
+  api_app_id="$(require_dev_api_app_id)" || exit 1
+  scope="api://${api_app_id}/.default"
 
   app_id="$(az_discover_unique "AAD application '${app_name}'" \
     az ad app list --display-name "$app_name" --query '[].appId' -o tsv)" || exit 1
@@ -1823,16 +1838,20 @@ $(printf '%s\n' "$roles" | sed 's/^/    /')"
   prune_unexpected_federated_credentials "$app_id" $cred_names
 
   ensure_repository_variable "$AGENT_VERIFY_VARIABLE" "$app_id"
+  ensure_repository_variable "$AGENT_VERIFY_TENANT_VARIABLE" "$tenant_id"
+  ensure_repository_variable "$AGENT_VERIFY_SCOPE_VARIABLE" "$scope"
 
   cat <<SUMMARY
 
 ────────────────────────────────────────────────────────────────────
 dev AGENT-VERIFY identity — separate SP, ZERO Azure roles, no Graph permission.
 
-  Set on this run, as a REPOSITORY variable (agent runs have no environment;
+  Set on this run, as REPOSITORY variables (agent runs have no environment;
   NO client secret exists or is needed):
 
        ${AGENT_VERIFY_VARIABLE} = ${app_id}
+       ${AGENT_VERIFY_TENANT_VARIABLE} = ${tenant_id}
+       ${AGENT_VERIFY_SCOPE_VARIABLE} = ${scope}
 
   FOLLOW-UP (a pull request, not bootstrap): add the SAME id to the dev Easy Auth
   allow-list in apps/infrastructure/environments/dev.tfvars, so the dev API
@@ -2821,6 +2840,14 @@ dev Device telemetry app (#580): no credential, no role, no Graph permission.
 SUMMARY
 }
 
+# The agent-verify identity federates no environment at all: exactly the two
+# repository claims in AGENT_VERIFY_CLAIMS. Called by
+# assert_federated_environment_map and by bootstrap_agent_verify_identity.
+assert_agent_verify_claims() {
+  [ "$AGENT_VERIFY_CLAIMS" = "ref:refs/heads/main pull_request" ] \
+    || die "ENVIRONMENT MAP COLLISION: the agent-verify identity '${AAD_AGENT_VERIFY_APP_NAME}' is configured to federate '${AGENT_VERIFY_CLAIMS}', but it may federate exactly 'ref:refs/heads/main pull_request' and nothing else. An environment subject would let it stand in for that environment's identity (the development one included), and any other ref widens who can sign in as it."
+}
+
 # --------------------------------------------------------------------------
 # The environment/subject map, enforced before any identity is provisioned
 # --------------------------------------------------------------------------
@@ -2835,13 +2862,8 @@ SUMMARY
 # it must equal APP_DEPLOY_ENVIRONMENT exactly, so the exception cannot stretch to
 # another environment.
 #
-# The agent-verify identity federates no environment at all: exactly the two
-# repository claims in AGENT_VERIFY_CLAIMS (assert_agent_verify_claims).
-assert_agent_verify_claims() {
-  [ "$AGENT_VERIFY_CLAIMS" = "ref:refs/heads/main pull_request" ] \
-    || die "ENVIRONMENT MAP COLLISION: the agent-verify identity '${AAD_AGENT_VERIFY_APP_NAME}' is configured to federate '${AGENT_VERIFY_CLAIMS}', but it may federate exactly 'ref:refs/heads/main pull_request' and nothing else. An environment subject would let it stand in for that environment's identity (the development one included), and any other ref widens who can sign in as it."
-}
-
+# The agent-verify identity federates no environment at all: its claims are
+# checked here too (assert_agent_verify_claims).
 assert_federated_environment_map() {
   local env seen="" dupes=""
 
@@ -2889,12 +2911,12 @@ main() {
   bootstrap_oidc_identity        # per-env PLAN/READ identities (Reader)
   bootstrap_deploy_identity      # dev APP-DEPLOYMENT identity (publish-only)
   bootstrap_acceptance_peer_identity # dev ACCEPTANCE PEER (zero roles, HAR-61)
-  bootstrap_agent_verify_identity # dev AGENT-VERIFY caller (zero roles, #723)
   bootstrap_infra_apply_identity # dev INFRA-APPLY identity (MG-23, RG-scoped)
   bootstrap_dev_api_registration # dev Entra API auth registration (access_as_user)
   bootstrap_dev_web_registration # dev web SPA + TOTP acceptance user (HAR-82)
   bootstrap_dev_ios_registration # dev iOS public client (HAR-159)
   bootstrap_dev_device_telemetry_registration # dev Device telemetry app (#580)
+  bootstrap_agent_verify_identity # dev AGENT-VERIFY caller (zero roles, #723; needs the API's scope)
   # Both environments must exist with the right protection before activation, or
   # GitHub auto-creates them unprotected: the apply environment reaches Contributor
   # on ${DEV_WORKLOAD_RG}, and the recovery one is the only human gate on a

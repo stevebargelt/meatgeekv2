@@ -2381,9 +2381,11 @@ rm -f "$HAR61_LOG"
 # --- the claim set is fixed, and anything else dies -------------------------
 if grep -Eq '^AAD_AGENT_VERIFY_APP_NAME="meatgeek-v2-dev-agent-verify"$' "$BOOT" \
    && grep -Eq '^AGENT_VERIFY_CLAIMS="ref:refs/heads/main pull_request"$' "$BOOT" \
-   && grep -Eq '^AGENT_VERIFY_VARIABLE="AZURE_AGENT_VERIFY_CLIENT_ID"$' "$BOOT"; then
-  ok "#723: the agent-verify name, claims and variable are committed constants (not env-overridable)"
-else bad "#723: AAD_AGENT_VERIFY_APP_NAME / AGENT_VERIFY_CLAIMS / AGENT_VERIFY_VARIABLE must be literal constants"; fi
+   && grep -Eq '^AGENT_VERIFY_VARIABLE="AZURE_AGENT_VERIFY_CLIENT_ID"$' "$BOOT" \
+   && grep -Eq '^AGENT_VERIFY_TENANT_VARIABLE="AZURE_AGENT_VERIFY_TENANT_ID"$' "$BOOT" \
+   && grep -Eq '^AGENT_VERIFY_SCOPE_VARIABLE="AZURE_AGENT_VERIFY_SCOPE"$' "$BOOT"; then
+  ok "#723: the agent-verify name, claims and three variable names are committed constants (not env-overridable)"
+else bad "#723: AAD_AGENT_VERIFY_APP_NAME / AGENT_VERIFY_CLAIMS / the three AGENT_VERIFY_*VARIABLE names must be literal constants"; fi
 
 for mg723_claims in \
   "ref:refs/heads/main pull_request environment:development" \
@@ -2423,9 +2425,9 @@ if [ -n "$mg723_fn" ] \
   ok "#723: bootstrap_agent_verify_identity grants no role, mints no secret, asks for no Graph permission and builds no environment subject"
 else bad "#723: bootstrap_agent_verify_identity must exist and never grant a role, a secret, a permission or an environment subject"; fi
 mg723_main="$(awk '/^main\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT" | grep -vE '^[[:space:]]*#')"
-if printf '%s\n' "$mg723_main" | matches -E '^[[:space:]]*bootstrap_agent_verify_identity'; then
-  ok "#723: main() calls bootstrap_agent_verify_identity"
-else bad "#723: main() must call bootstrap_agent_verify_identity"; fi
+if printf '%s\n' "$mg723_main" | awk '/^[[:space:]]*bootstrap_dev_api_registration/{api=NR} /^[[:space:]]*bootstrap_agent_verify_identity/{av=NR} END{exit !(api && av && av > api)}'; then
+  ok "#723: main() calls bootstrap_agent_verify_identity after bootstrap_dev_api_registration (its scope needs the API)"
+else bad "#723: main() must call bootstrap_agent_verify_identity after bootstrap_dev_api_registration"; fi
 
 # --- behaviour, against a stubbed az and gh ---------------------------------
 # State lives in files, so the creates of a first run are what a second run
@@ -2433,15 +2435,23 @@ else bad "#723: main() must call bootstrap_agent_verify_identity"; fi
 MG723="$(mktemp -d)"
 MG723_NEW_APP="abababab-abab-abab-abab-abababababab"
 MG723_NEW_SP="cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd"
+MG723_TENANT="efefefef-efef-efef-efef-efefefefefef"
+MG723_API_APP="348570b2-44e5-41a6-ad15-2a7032366130"
+MG723_SCOPE="api://${MG723_API_APP}/.default"
 mg723_reset() {
   rm -rf "${MG723:?}"/*
   : > "$MG723/log"; : > "$MG723/fc"; : > "$MG723/vars"
-  MG723_ROLES=""; MG723_ROLES_FAIL=""
+  MG723_ROLES=""; MG723_ROLES_FAIL=""; MG723_API="$MG723_API_APP"; MG723_VARS_FAIL=""
 }
+# Stands in for az: `ad app list --display-name` (both the agent-verify app and
+# the dev API registration), `account show`, `ad sp`, `role assignment list` and
+# `ad app federated-credential` list/create/delete, with az's tsv output.
 az() {
   local id cred name
   case "$*" in
+    *"ad app list --display-name ${DEV_API_APP_NAME} "*) printf '%s' "$MG723_API" ;;
     *"ad app list"*)  cat "$MG723/app" 2>/dev/null ;;
+    "account show --query tenantId -o tsv") echo "$MG723_TENANT" ;;
     *"ad app create"*) echo "APP-CREATE $*" >> "$MG723/log"; printf '%s' "$MG723_NEW_APP" > "$MG723/app"; echo "$MG723_NEW_APP" ;;
     *"ad sp list"*)   cat "$MG723/sp" 2>/dev/null ;;
     *"ad sp create"*) echo "SP-CREATE $*" >> "$MG723/log"; printf '%s' "$MG723_NEW_SP" > "$MG723/sp"; echo "$MG723_NEW_SP" ;;
@@ -2467,9 +2477,11 @@ az() {
     *) echo "OTHER $*" >> "$MG723/log" ;;
   esac
 }
+# Stands in for `gh variable list` (non-TTY output: NAME<TAB>VALUE<TAB>...) and
+# `gh variable set NAME --repo R --body V`.
 gh() {
   case "$*" in
-    "variable list --repo ${GITHUB_REPO}") cat "$MG723/vars" ;;
+    "variable list --repo ${GITHUB_REPO}") [ -n "$MG723_VARS_FAIL" ] && return 1; cat "$MG723/vars" ;;
     "variable set "*" --repo ${GITHUB_REPO} --body "*)
       echo "VAR-SET $*" >> "$MG723/log"
       awk -F'\t' -v n="$3" '$1 != n' "$MG723/vars" > "$MG723/vars.new"
@@ -2485,7 +2497,7 @@ MG723_MAIN_SUBJECT="repo:${GITHUB_REPO}:ref:refs/heads/main"
 MG723_PR_SUBJECT="repo:${GITHUB_REPO}:pull_request"
 
 # FIRST RUN: the app and SP are created, roles are checked, exactly the two
-# subjects are federated, and the repository variable is set.
+# subjects are federated, and the three repository variables are set.
 mg723_reset
 mg723_run
 if [ "$MG723_RC" -eq 0 ] \
@@ -2503,11 +2515,16 @@ else bad "#723: expected exactly the main and pull_request subjects (got: ${mg72
 if grep -qE '^(ROLE-MUTATE|OTHER|GH-OTHER)' "$MG723/log"; then
   bad "#723: the run issued an unexpected call (a grant, a secret, an environment variable or something unmodelled): $(grep -E '^(ROLE-MUTATE|OTHER|GH-OTHER)' "$MG723/log")"
 else ok "#723: the run grants no role and makes no other az or gh call"; fi
-if [ "$(cat "$MG723/vars")" = "$(printf 'AZURE_AGENT_VERIFY_CLIENT_ID\t%s' "$MG723_NEW_APP")" ] \
-   && grep -q "^VAR-SET variable set AZURE_AGENT_VERIFY_CLIENT_ID --repo ${GITHUB_REPO} --body ${MG723_NEW_APP}$" "$MG723/log"; then
-  ok "#723: the REPOSITORY variable AZURE_AGENT_VERIFY_CLIENT_ID is set to the appId (no --env)"
-else bad "#723: the repository variable must be set to the appId (vars: $(cat "$MG723/vars"), log: $(cat "$MG723/log"))"; fi
+mg723_vars="$(printf 'AZURE_AGENT_VERIFY_CLIENT_ID\t%s\nAZURE_AGENT_VERIFY_SCOPE\t%s\nAZURE_AGENT_VERIFY_TENANT_ID\t%s' "$MG723_NEW_APP" "$MG723_SCOPE" "$MG723_TENANT")"
+if [ "$(sort "$MG723/vars")" = "$mg723_vars" ] \
+   && grep -q "^VAR-SET variable set AZURE_AGENT_VERIFY_CLIENT_ID --repo ${GITHUB_REPO} --body ${MG723_NEW_APP}$" "$MG723/log" \
+   && grep -q "^VAR-SET variable set AZURE_AGENT_VERIFY_TENANT_ID --repo ${GITHUB_REPO} --body ${MG723_TENANT}$" "$MG723/log" \
+   && grep -q "^VAR-SET variable set AZURE_AGENT_VERIFY_SCOPE --repo ${GITHUB_REPO} --body api://${MG723_API_APP}/.default$" "$MG723/log"; then
+  ok "#723: the three REPOSITORY variables are set (no --env): client id = appId, tenant id, scope = api://<dev API appId>/.default"
+else bad "#723: the three repository variables must be set (vars: $(cat "$MG723/vars"), log: $(cat "$MG723/log"))"; fi
 if printf '%s' "$MG723_OUT" | matches -F "AZURE_AGENT_VERIFY_CLIENT_ID = ${MG723_NEW_APP}" \
+   && printf '%s' "$MG723_OUT" | matches -F "AZURE_AGENT_VERIFY_TENANT_ID = ${MG723_TENANT}" \
+   && printf '%s' "$MG723_OUT" | matches -F "AZURE_AGENT_VERIFY_SCOPE = ${MG723_SCOPE}" \
    && printf '%s' "$MG723_OUT" | matches -F "apps/infrastructure/environments/dev.tfvars" \
    && printf '%s' "$MG723_OUT" | matches -F "functions_auth_allowed_client_app_ids gains \"${MG723_NEW_APP}\""; then
   ok "#723: the summary prints the client id and names the dev.tfvars functions_auth_allowed_client_app_ids follow-up"
@@ -2558,11 +2575,41 @@ else bad "#723: a failed role listing must die before federating (rc=${MG723_RC}
 # Called on its own with another claim configured: dies before any call.
 mg723_reset
 MG723_RC=0
-# shellcheck disable=SC2034  # read by bootstrap_agent_verify_identity
+# shellcheck disable=SC2034  # MG723_OUT is read by the assertion below
 MG723_OUT="$( ( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}"; AGENT_VERIFY_CLAIMS="ref:refs/heads/main pull_request environment:development"; bootstrap_agent_verify_identity ) 2>&1 )" || MG723_RC=$?
 if [ "$MG723_RC" -ne 0 ] && printf '%s' "$MG723_OUT" | matches 'ENVIRONMENT MAP COLLISION' && [ ! -s "$MG723/log" ]; then
   ok "#723: bootstrap_agent_verify_identity refuses any other subject even when called directly, before any call"
 else bad "#723: the function must refuse another claim before any call (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
+
+# A variable that holds ANOTHER value is rewritten; the ones already right are not.
+mg723_reset
+printf '%s' "$MG723_NEW_APP" > "$MG723/app"; printf '%s' "$MG723_NEW_SP" > "$MG723/sp"
+printf 'github-agent-verify-main\t%s\ngithub-agent-verify-pull-request\t%s\n' "$MG723_MAIN_SUBJECT" "$MG723_PR_SUBJECT" > "$MG723/fc"
+printf 'AZURE_AGENT_VERIFY_CLIENT_ID\t%s\nAZURE_AGENT_VERIFY_TENANT_ID\t%s\nAZURE_AGENT_VERIFY_SCOPE\tapi://stale/.default\n' "$MG723_NEW_APP" "$MG723_TENANT" > "$MG723/vars"
+mg723_run
+if [ "$MG723_RC" -eq 0 ] && [ "$(sort "$MG723/vars")" = "$mg723_vars" ] \
+   && [ "$(grep -c '^VAR-SET' "$MG723/log")" -eq 1 ] \
+   && grep -q "^VAR-SET variable set AZURE_AGENT_VERIFY_SCOPE " "$MG723/log"; then
+  ok "#723: a repository variable holding another value is rewritten, and only that one"
+else bad "#723: only the stale variable must be rewritten (rc=${MG723_RC}, vars: $(cat "$MG723/vars"), log: $(cat "$MG723/log"))"; fi
+
+# The variable listing FAILS: dies, and writes no variable blind.
+mg723_reset
+MG723_VARS_FAIL=1
+mg723_run
+if [ "$MG723_RC" -ne 0 ] && printf '%s' "$MG723_OUT" | matches 'could not list the repository variables' \
+   && ! grep -q '^VAR-SET' "$MG723/log"; then
+  ok "#723: a FAILED repository-variable listing dies and sets nothing"
+else bad "#723: a failed variable listing must die before any write (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
+
+# No dev API registration yet: no scope to set, so it dies before creating anything.
+mg723_reset
+MG723_API=""
+mg723_run
+if [ "$MG723_RC" -ne 0 ] && printf '%s' "$MG723_OUT" | matches "the dev API registration '${DEV_API_APP_NAME}' does not exist" \
+   && ! grep -qE '^(APP-CREATE|SP-CREATE|FC-CREATE|VAR-SET)' "$MG723/log"; then
+  ok "#723: with no dev API registration the step dies before creating anything (the scope would be unknown)"
+else bad "#723: a missing dev API registration must die before any create (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
 
 unset -f az gh mg723_reset mg723_run
 rm -rf "$MG723"

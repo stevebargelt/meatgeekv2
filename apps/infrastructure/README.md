@@ -731,8 +731,10 @@ bash scripts/fixtures/run-live-host-storage-fixtures.sh
     `<prefix>:ref:refs/heads/main` and `<prefix>:pull_request`, never an
     environment, so any run on `main` or any pull request can sign in as it;
     bootstrap dies on every run if it holds any role or if its claims are
-    anything but those two. Surfaced as the **repository** variable
-    `AZURE_AGENT_VERIFY_CLIENT_ID`. See the
+    configured as anything but those two, and deletes any other credential on
+    it. Surfaced as the **repository** variables `AZURE_AGENT_VERIFY_CLIENT_ID`,
+    `AZURE_AGENT_VERIFY_TENANT_ID` and `AZURE_AGENT_VERIFY_SCOPE`
+    (`api://<dev API appId>/.default`). See the
     [bootstrap runbook](../../docs/infrastructure/bootstrap-runbook.md#dev-agent-verify-identity--zero-roles-the-pipeline-agents-dev-api-caller-723).
 
   (The **prod** deploy identity and a prod infra-apply identity are **MG-25**

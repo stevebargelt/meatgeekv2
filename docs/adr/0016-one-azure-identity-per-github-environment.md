@@ -15,7 +15,7 @@ The repository in every subject is the committed constant `GITHUB_REPO` in `boot
 ## Consequences
 
 - One sanctioned exception: the dev acceptance peer, a second caller for the cross-User SignalR proof, shares `development` with the app-deploy identity. It holds no Azure role, and bootstrap fails if it ever holds one, so sharing the subject can only lower privilege.
-- One identity federates no environment: the dev agent-verify identity, the caller pipeline agents use for the dev API, federates exactly `ref:refs/heads/main` and `pull_request`. It holds no Azure role and no Graph permission, bootstrap fails if it holds a role or any other subject, and so any run on `main` or any pull request can sign in as it without gaining an Azure privilege. Every identity that holds a role still federates only an `environment:` scope.
+- One identity federates no environment: the dev agent-verify identity, the caller pipeline agents use for the dev API, federates exactly `ref:refs/heads/main` and `pull_request`. It holds no Azure role and no Graph permission, bootstrap fails if it holds a role or is configured for any other claim, and deletes any other credential found on it, so any run on `main` or any pull request can sign in as it without gaining an Azure privilege. Every identity that holds a role still federates only an `environment:` scope.
 - `oidc-subject-consistency.spec.ts` checks that every Azure-authenticating job's `environment:` gives a subject bootstrap federates.
 
 History: MG-23 (F8, F16), MG-42, HAR-61, #723.

@@ -576,8 +576,14 @@ AZURE_TENANT_ID             = <tenantId>
 AZURE_SUBSCRIPTION_ID       = <subscriptionId>
 ```
 
-One more is a **repository** variable, which bootstrap sets itself:
-`AZURE_AGENT_VERIFY_CLIENT_ID = <agent-verify appId>` (zero Azure roles, #723).
+Three more are **repository** variables, which bootstrap sets itself for the
+zero-role agent-verify identity (#723):
+
+```text
+AZURE_AGENT_VERIFY_CLIENT_ID = <agent-verify appId>
+AZURE_AGENT_VERIFY_TENANT_ID = <tenantId>
+AZURE_AGENT_VERIFY_SCOPE     = api://<dev API appId>/.default
+```
 
 These are identifiers, not secrets. The prod-activation wiring (enabling the
 `production` environment secret + `PROD_DEPLOY_ENABLED`, and the **prod**
@@ -803,10 +809,14 @@ environment:
 | `github-agent-verify-main` | `<prefix>:ref:refs/heads/main` | a workflow run on `main` with no `environment:` |
 | `github-agent-verify-pull-request` | `<prefix>:pull_request` | a workflow run on a pull request with no `environment:` |
 
-Agent runs (`agent.yml`) declare no environment, so this is what they present.
-Bootstrap sets the client id as the **repository** variable
-`AZURE_AGENT_VERIFY_CLIENT_ID` (not an environment variable: agent runs have
-none).
+Agent runs declare no environment, so these are what they present: an
+`agent.yml` run (started by an issue or by hand, on `main`) presents the `main`
+subject, and a run started by a pull request presents `pull_request`.
+Bootstrap sets three **repository** variables (not environment variables: agent
+runs have none), the names the agent runner reads to mint its token:
+`AZURE_AGENT_VERIFY_CLIENT_ID` (its appId), `AZURE_AGENT_VERIFY_TENANT_ID` (the
+tenant) and `AZURE_AGENT_VERIFY_SCOPE` (`api://<dev API appId>/.default`). The
+scope needs the dev API registration, so this step runs after it.
 
 **What it may do.** Call the dev API as itself, with an app-only token, once its
 appId is in `functions_auth_allowed_client_app_ids`. It owns only the Devices
@@ -832,10 +842,10 @@ enforces this on every run:
 
 **After the bootstrap run** (once, for dev):
 
-1. The run prints a block headed `dev AGENT-VERIFY identity` with
-   `AZURE_AGENT_VERIFY_CLIENT_ID = <appId>`, and has already set that
-   repository variable. Check it with
-   `gh variable list --repo stevebargelt/meatgeekv2 | grep AZURE_AGENT_VERIFY_CLIENT_ID`.
+1. The run prints a block headed `dev AGENT-VERIFY identity` with the three
+   variables, and has already set them. Check them with
+   `gh variable list --repo stevebargelt/meatgeekv2 | grep AZURE_AGENT_VERIFY_`
+   (three lines).
 2. A follow-up pull request adds the same appId to
    `functions_auth_allowed_client_app_ids` in
    `apps/infrastructure/environments/dev.tfvars`, so Easy Auth accepts its token.
