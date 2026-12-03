@@ -352,6 +352,12 @@ interface StubOptions {
   /** #688: the RU GET /temperatures/history?cookId= reports, instead of the
    *  route's usual charge. */
   readonly historyCookIdCharge?: string;
+  /** #718: the RU GET /temperatures/history reports for the Cook's window
+   *  asked by `startTime`/`endTime` without `cookId`, instead of the route's
+   *  usual charge. */
+  readonly historyWindowCharge?: string;
+  /** #718: that window page leaves out its last Reading. */
+  readonly historyWindowShort?: boolean;
   /** #688: GET /temperatures/history?cookId= selects the Readings by their
    *  `cookId` tag (the pre-#588 behaviour), by time with no `endTime`, or
    *  with a Reading of another sender's in the window, or only the window's
@@ -644,6 +650,8 @@ interface Stub {
   readonly cookPushes: Array<{ target: string; cookId: string; connections: number }>;
   /** HAR-67: the simulated device's cooks. */
   readonly simCooks: () => Array<{ id: string; status: string }>;
+  /** #718: a stopped cook's `startTime` and `endTime`. */
+  readonly cookWindow: (id: string) => { startTime: string; endTime: string };
   /** #296: the Alarms of the simulated device's cooks, in start order. */
   readonly simAlarms: () => StubAlarm[][];
   /** #244: the ids of the owner's registered phones. */
@@ -2101,6 +2109,20 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           send(200, pageOf(all, limit, 'c-').body, route, options.historyCookIdCharge);
           return;
         }
+        const windowEnd = url.searchParams.get('endTime');
+        if (deviceId === SIM_DEVICE && windowEnd !== null) {
+          // #718: the history cookId group's baseline, the Cook's window asked
+          // by time without `cookId`: the same Readings, [startTime, endTime).
+          const from = Date.parse(url.searchParams.get('startTime') ?? '');
+          const to = Date.parse(windowEnd);
+          const limit = Number(url.searchParams.get('limit') ?? '100');
+          const all = windowReadings
+            .filter(r => Date.parse(r.timestamp) >= from && Date.parse(r.timestamp) < to)
+            .map(r => ({ ...simReading(r.timestamp), ...(r.cookId ? { cookId: r.cookId } : {}) }));
+          if (options.historyWindowShort) all.pop();
+          send(200, pageOf(all, limit, 'b-').body, route, options.historyWindowCharge);
+          return;
+        }
         if (deviceId === SIM_DEVICE && !url.searchParams.has('startTime')) {
           // HAR-45/75: the volume, walked by token (`v-<position>`).
           const limit = Number(url.searchParams.get('limit') ?? '100');
@@ -2442,6 +2464,11 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
     phoneIds: () => [...phones.keys()],
     simCooks: () =>
       cooks.filter(c => c.deviceId === SIM_DEVICE).map(({ id, status }) => ({ id, status })),
+    cookWindow: id => {
+      const cook = cooks.find(c => c.id === id);
+      if (!cook || cook.endTime === undefined) throw new Error(`no stopped cook ${id}`);
+      return { startTime: cook.startTime, endTime: cook.endTime };
+    },
     simAlarms: () => cooks.filter(c => c.deviceId === SIM_DEVICE).map(c => c.alarms ?? []),
     drainTotals,
     chartTopups,
@@ -4608,11 +4635,12 @@ describe('telemetry round-trip (HAR-44, against the stub and a fake simdevice)',
     expect(current).toHaveLength(1 + 3 + 4);
     // History was paged (two per page, HAR-75: by continuation token) until the
     // sent reading turned up, from a window opening five minutes before the
-    // send. (The volume group's reads carry no window.)
+    // send. (The volume group's reads carry no window; #718: the history
+    // cookId group's carries an endTime.)
     const history = stub!.requests
       .filter(r => r.path.startsWith(`/api/temperatures/history?deviceId=${SIM_DEVICE}&`))
       .map(r => new URL(r.path, 'http://stub').searchParams)
-      .filter(params => params.has('startTime'));
+      .filter(params => params.has('startTime') && !params.has('endTime'));
     expect(history.map(params => params.get('continuationToken'))).toEqual([null, 'w-2']);
     expect(history.every(params => !params.has('offset'))).toBe(true);
     // HAR-120: exactly five minutes before the send's sentAt, which is the fake
@@ -5405,6 +5433,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
 describe('history cookId (#688, against the stub and a fake simdevice)', () => {
   const GROUP = 'history cookId ›';
   const MEMBERSHIP = 'window membership';
+  const COST = 'cookId page cost: within 2 RU of the same window without cookId';
   /** The stub of the test's run. */
   const running = (): Stub => {
     if (!stub) throw new Error('no stub is running');
@@ -5415,19 +5444,36 @@ describe('history cookId (#688, against the stub and a fake simdevice)', () => {
   const historyRequests = () =>
     running().requests.filter(r => r.path.startsWith('/api/temperatures/history'));
 
-  it("(a) passes: the page is the Cook's window, untagged first Reading and all, and prints METRIC history-ru-cookid", async () => {
+  it("(a) passes: the page is the Cook's window, untagged first Reading and all, costs no more than the window without cookId, and prints the METRICs", async () => {
     const result = await runWindow();
 
     expect(result.failures).toEqual([]);
     expect(result.exitCode).toBe(0);
     expect(result.lines).toContain(`PASS ${GROUP} ${MEMBERSHIP}`);
+    expect(result.lines).toContain(`PASS ${GROUP} ${COST}`);
+    const [cook] = running().simCooks();
+    const { startTime, endTime } = running().cookWindow(cook.id);
+    const startMs = Date.parse(startTime);
+    const endMs = Date.parse(endTime);
+    const inWindow = running().windowReadings.filter(
+      r => Date.parse(r.timestamp) >= startMs && Date.parse(r.timestamp) < endMs
+    ).length;
+    expect(inWindow).toBeGreaterThan(0);
     expect(result.lines.filter(line => line.startsWith('METRIC history-'))).toEqual([
       'METRIC history-ru-cookid 7.71',
+      `METRIC history-readings-cookid ${inWindow}`,
+      'METRIC history-ru-cookid-baseline 7.71',
     ]);
-    const [cook] = running().simCooks();
     expect(running().simCooks()).toEqual([{ id: cook.id, status: 'completed' }]);
+    const window = new URLSearchParams({
+      deviceId: SIM_DEVICE,
+      startTime,
+      endTime,
+      limit: '1000',
+    });
     expect(historyRequests().map(r => r.path)).toEqual([
       `/api/temperatures/history?deviceId=${SIM_DEVICE}&cookId=${cook.id}&limit=1000`,
+      `/api/temperatures/history?${window.toString()}`,
     ]);
     // The untagged run, then the tagged one; the Cook's page held only the
     // first's Readings from its start on.
@@ -5442,11 +5488,47 @@ describe('history cookId (#688, against the stub and a fake simdevice)', () => {
     ).toEqual(Array(WINDOW.taggedCount).fill(cook.id));
   });
 
-  it('(a) reports the page charge the API sent', async () => {
-    const result = await runWindow({ historyCookIdCharge: '8.94' });
+  it('(a) reports the page charges the API sent, and passes at the baseline + 2 RU', async () => {
+    const result = await runWindow({ historyCookIdCharge: '8.94', historyWindowCharge: '6.94' });
 
     expect(result.failures).toEqual([]);
     expect(result.lines).toContain('METRIC history-ru-cookid 8.94');
+    expect(result.lines).toContain('METRIC history-ru-cookid-baseline 6.94');
+    expect(result.lines).toContain(`PASS ${GROUP} ${COST}`);
+  });
+
+  it('(b) #718: fails naming both charges when the cookId page costs over its window without cookId + 2 RU', async () => {
+    const result = await runWindow({ historyCookIdCharge: '46.94', historyWindowCharge: '9.01' });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${COST}`);
+    expect(result.failures[0]).toContain(
+      'history-ru-cookid 46.94 is more than history-ru-cookid-baseline 9.01 + 2 RU'
+    );
+    // Both are printed, so the run's log shows the numbers it compared.
+    expect(result.lines).toContain('METRIC history-ru-cookid 46.94');
+    expect(result.lines).toContain('METRIC history-ru-cookid-baseline 9.01');
+    expect(running().activeCookDevices()).toEqual([]);
+  });
+
+  it('(b) #718: fails when the window without cookId holds a different number of Readings, so the charges are not like for like', async () => {
+    const result = await runWindow({ historyWindowShort: true });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${COST}`);
+    expect(result.failures[0]).toMatch(
+      /the window without cookId holds \d+ Reading\(s\), the cookId page \d+: not the same page/
+    );
+  });
+
+  it('(c) #718: the cost step is skipped when the membership step failed', async () => {
+    const result = await runWindow({ historyCookIdFault: 'truncated' });
+
+    expect(result.failures).toHaveLength(1);
+    expect(result.output).toContain(`SKIP ${GROUP} ${COST}`);
+    expect(historyRequests()).toHaveLength(1);
   });
 
   it('(b) fails when the page is chosen by the Readings’ tag, not the time', async () => {
@@ -5512,7 +5594,9 @@ describe('history cookId (#688, against the stub and a fake simdevice)', () => {
       failRoute: { route: 'POST /cooks/{cookId}/stop', status: 503 },
     });
 
-    expect(stopping.failures[0]).toContain(`FAIL ${GROUP} POST /cooks/{cookId}/stop stops the Cook`);
+    expect(stopping.failures[0]).toContain(
+      `FAIL ${GROUP} POST /cooks/{cookId}/stop stops the Cook`
+    );
     const taggedExec = lineOf(stopping, /^\s+EXEC\s+simdevice --twin --count 30 /);
     expect(taggedExec).toBeGreaterThanOrEqual(0);
     expect(taggedExec).toBeLessThan(lineOf(stopping, /^FAIL /));
@@ -6234,8 +6318,11 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     // 10 s up to the 15 min cap.
     expect(stub!.drainTotals).toHaveLength(1 + 900 / 10);
     expect(result.output).toContain(`SKIP ${GROUP} ${STEPS[3]}`);
-    // (#688's history-ru-cookid is the history cookId group's.)
-    expect(result.output).not.toMatch(/^METRIC history-(readings|pages|ru-(?!cookid)[a-z-]+) /m);
+    // (#688's history-ru-cookid and #718's history-readings-cookid and
+    // history-ru-cookid-baseline are the history cookId group's.)
+    expect(result.output).not.toMatch(
+      /^METRIC history-(readings(?!-cookid )|pages|ru-(?!cookid)[a-z-]+) /m
+    );
     // Only this group failed.
     expect(result.failures).toEqual(failures);
   });
