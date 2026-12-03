@@ -461,7 +461,7 @@ export default defineProofs('history cookId', () => {
       },
     },
     {
-      name: `cookId page cost: within ${COST_SLACK_RU} RU of the same window without cookId`,
+      name: `cookId page cost: at most ${COST_SLACK_RU} RU over the same window without cookId`,
       async run(api: AcceptanceApi) {
         if (!cookIdPage || !stopped) {
           throw new Error("the Cook's page was not read by an earlier proof");
