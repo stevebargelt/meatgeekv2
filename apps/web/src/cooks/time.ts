@@ -15,6 +15,11 @@ export function formatElapsed(ms: number): string {
   return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+/** The current time in epoch milliseconds: the web app's one read of the clock outside `useNow`. */
+export function currentTimeMs(): number {
+  return Date.now();
+}
+
 /** The current time, re-read once a second while `ticking` is true. */
 export function useNow(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now());

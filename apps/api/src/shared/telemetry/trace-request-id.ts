@@ -30,16 +30,34 @@ function newTraceId(): string {
   }
 }
 
-/** The HTTP result with `X-Request-ID` set to `traceId`, everything else kept. */
+const EXPOSE_HEADERS = 'Access-Control-Expose-Headers';
+
+/**
+ * The HTTP result with `X-Request-ID` set to `traceId`, and exposed to a
+ * cross-origin caller (the web app), everything else kept. A browser hides
+ * every response header that is not CORS-safelisted or listed in
+ * `Access-Control-Expose-Headers`, and App Service CORS sets no such list.
+ */
 export function withRequestId(result: unknown, traceId: string): unknown {
   if (result instanceof HttpResponse) {
-    result.headers.set(REQUEST_ID_HEADER, traceId);
+    stamp(result.headers, traceId);
     return result;
   }
   const init = (typeof result === 'object' && result !== null ? result : {}) as HttpResponseInit;
   const headers = new HttpResponse({ headers: init.headers }).headers;
-  headers.set(REQUEST_ID_HEADER, traceId);
+  stamp(headers, traceId);
   return { ...init, headers: Object.fromEntries(headers.entries()) };
+}
+
+function stamp(headers: Headers, traceId: string): void {
+  headers.set(REQUEST_ID_HEADER, traceId);
+  const exposed = headers
+    .get(EXPOSE_HEADERS)
+    ?.split(',')
+    .some(name => name.trim().toLowerCase() === REQUEST_ID_HEADER.toLowerCase());
+  if (exposed !== true) {
+    headers.append(EXPOSE_HEADERS, REQUEST_ID_HEADER);
+  }
 }
 
 /** Post-invocation hook: stamps the trace id on every HTTP trigger's response. */

@@ -814,7 +814,7 @@ model {
       #notBuilt
       description 'Onboarding installs and configures it (#584); no span from a Pi has been seen here yet (#433 ticket 6c proves it).'
     }
-    web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing (JS SDK)'
+    web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing, Reading-to-screen latency, sign-ins, web vitals (JS SDK)'
     cloud.ingest.iothub -> cloud.observability.logs 'diagnostic settings'
     cloud.data -> cloud.observability.logs 'diagnostic settings'
     cloud.realtime -> cloud.observability.logs 'diagnostic settings'

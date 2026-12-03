@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { components } from '@meatgeekv2/api-specs/types';
 import { useApi } from '../api/api-context';
 import type { Cook, Device } from '../api/client';
-import { formatDateTime, useNow } from '../cooks/time';
+import { currentTimeMs, formatDateTime, useNow } from '../cooks/time';
+import { READING_TO_SCREEN_METRIC, readingToScreenMs, trackMetric } from '../telemetry/telemetry';
 import { formatDuration, formatTemperature, type TemperatureUnit } from './format';
 import type { CookStoppedMessage, TemperatureMessage } from './hub';
 import { useHubFactory } from './hub-context';
@@ -56,6 +57,20 @@ export function LivePanel({
   onCookStoppedRef.current = onCookStopped;
   const onReadingRef = useRef(onReading);
   onReadingRef.current = onReading;
+  // The last pushed message, until it is on screen or a newer push replaces it.
+  const pushedRef = useRef<TemperatureMessage | undefined>(undefined);
+
+  // Runs after the commit that put `reading` on screen. Only a push is
+  // measured: a backfill's age is how long the Device has been quiet, not
+  // how long delivery took.
+  useEffect(() => {
+    if (reading === undefined || reading !== pushedRef.current) return;
+    pushedRef.current = undefined;
+    const latencyMs = readingToScreenMs(reading.timestamp, currentTimeMs());
+    if (latencyMs !== undefined) {
+      trackMetric(READING_TO_SCREEN_METRIC, latencyMs, { deviceId: reading.deviceId });
+    }
+  }, [reading]);
 
   useEffect(() => {
     let mounted = true;
@@ -93,6 +108,7 @@ export function LivePanel({
       onConnected: () => void backfill(),
       onTemperature: message => {
         if (message.deviceId !== deviceId) return;
+        pushedRef.current = message;
         show(message);
         if (mounted) onReadingRef.current?.(message);
       },

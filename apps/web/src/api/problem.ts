@@ -3,12 +3,18 @@ import { InteractionRedirectError } from '../auth/token';
 /**
  * What the UI shows when a call fails. The API's error bodies are flat,
  * `{error, message, requestId}` (the 401 variant carries `reason` in place of
- * `message`); `requestId` is kept so a user can quote it to support.
+ * `message`). The id a User quotes is the request's trace id, which the API
+ * returns as `X-Request-ID` (#433 decision 3) and App Insights finds the
+ * request by; the body's `requestId` (the caller's `X-Request-ID`, else the invocation id) stands in only when
+ * the header cannot be read.
  */
 export interface ApiProblem {
   status?: number;
   code?: string;
   message: string;
+  /** The trace id from the response's `X-Request-ID`. */
+  traceId?: string;
+  /** The body's `requestId`, kept only when there is no trace id. */
   requestId?: string;
   /** The call stopped because the page is leaving for sign-in: not a failure to show. */
   redirecting?: true;
@@ -24,12 +30,12 @@ export function problemFromResponse(body: unknown, response: Response): ApiProbl
     (response.status === 401
       ? `You are not authorized${reason ? ` (${reason})` : ''}. Try signing out and in again.`
       : `The request failed with HTTP ${response.status}.`);
+  const traceId = response.headers.get('X-Request-ID') || undefined;
   return {
     status: response.status,
     code,
     message,
-    requestId:
-      stringField(fields, 'requestId') ?? response.headers.get('X-Request-ID') ?? undefined,
+    ...(traceId ? { traceId } : { requestId: stringField(fields, 'requestId') }),
   };
 }
 

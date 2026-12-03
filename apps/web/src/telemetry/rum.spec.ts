@@ -1,34 +1,76 @@
 import { correlationIdCanIncludeCorrelationHeader } from '@microsoft/applicationinsights-core-js';
 import { DistributedTracingModes } from '@microsoft/applicationinsights-web';
 import { TEST_CONFIG } from '../test/fakes';
+import { recordingSink } from '../test/fakes';
 import { rumSdkConfig, startRum, type RumSdk, type RumSdkConfig } from './rum';
+import { setTelemetrySink, trackEvent, trackMetric } from './telemetry';
 
 const RUM =
   'InstrumentationKey=00000000-0000-0000-0000-000000000001;' +
   'IngestionEndpoint=https://westus2-0.in.applicationinsights.azure.com/';
 
-function fakeSdk(): RumSdk & { calls: string[] } {
+function fakeSdk() {
   const calls: string[] = [];
-  return {
-    calls,
+  const recorded = recordingSink();
+  const sdk: RumSdk = {
+    ...recorded.sink,
     loadAppInsights: () => calls.push('loadAppInsights'),
     trackPageView: () => calls.push('trackPageView'),
   };
+  return { sdk, calls, ...recorded };
 }
 
+afterEach(() => setTelemetrySink(undefined));
+
 describe('startRum', () => {
-  it('loads nothing when config.json has no connection string', async () => {
+  it('loads nothing, and records nothing, when config.json has no connection string', async () => {
     const load = jest.fn();
-    await expect(startRum(TEST_CONFIG, load)).resolves.toBe(false);
+    const vitals = jest.fn();
+    await expect(startRum(TEST_CONFIG, load, vitals)).resolves.toBe(false);
     expect(load).not.toHaveBeenCalled();
+    expect(vitals).not.toHaveBeenCalled();
   });
 
   it('loads the SDK with the connection string, starts it, then records the first page view', async () => {
-    const sdk = fakeSdk();
+    const { sdk, calls } = fakeSdk();
     const load = jest.fn(async (_config: RumSdkConfig) => sdk);
-    await expect(startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, load)).resolves.toBe(true);
+    await expect(
+      startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, load, async () => undefined)
+    ).resolves.toBe(true);
     expect(load).toHaveBeenCalledWith(rumSdkConfig(RUM, TEST_CONFIG.apiBaseUrl));
-    expect(sdk.calls).toEqual(['loadAppInsights', 'trackPageView']);
+    expect(calls).toEqual(['loadAppInsights', 'trackPageView']);
+  });
+
+  it("sends the app's events and metrics to the SDK once it has started", async () => {
+    const { sdk, events, metrics } = fakeSdk();
+    await startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, async () => sdk, async () => undefined);
+
+    trackMetric('reading_to_screen_ms', 900);
+    trackEvent('sign_in', { outcome: 'success' });
+
+    expect(metrics).toEqual([{ name: 'reading_to_screen_ms', value: 900, properties: undefined }]);
+    expect(events).toEqual([{ name: 'sign_in', properties: { outcome: 'success' } }]);
+  });
+
+  it('starts web vitals reporting once the SDK has started', async () => {
+    const { sdk } = fakeSdk();
+    const vitals = jest.fn(async () => undefined);
+    await startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, async () => sdk, vitals);
+    expect(vitals).toHaveBeenCalledTimes(1);
+  });
+
+  it('still resolves true when web vitals fail to load', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { sdk } = fakeSdk();
+    const failed = new Error('vitals chunk failed');
+    await expect(
+      startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, async () => sdk, () =>
+        Promise.reject(failed)
+      )
+    ).resolves.toBe(true);
+    await Promise.resolve();
+    expect(warn).toHaveBeenCalledWith('Web vitals not reported:', failed);
+    warn.mockRestore();
   });
 
   it('resolves false, without throwing, when the SDK fails to load or start', async () => {

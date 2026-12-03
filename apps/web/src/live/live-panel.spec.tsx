@@ -11,12 +11,14 @@ import {
   jsonResponse,
   makeCook,
   makeTemperature,
+  recordingSink,
   trackGets,
   type FakeHubs,
   type RecordedRequest,
 } from '../test/fakes';
 import { createTestClient, renderPages } from '../test/render';
 import type { components } from '@meatgeekv2/api-specs/types';
+import { setTelemetrySink } from '../telemetry/telemetry';
 import { TRACEPARENT } from '../telemetry/traceparent';
 import { HubFactoryProvider } from './hub-context';
 import { LivePanel } from './live-panel';
@@ -438,6 +440,43 @@ describe('live cook panel', () => {
     const status = screen.getByText('Status', { selector: 'dt' }).nextElementSibling;
     expect(status?.textContent).toBe('completed');
     expect(screen.queryByRole('button', { name: 'Stop cook' })).toBeNull();
+  });
+
+  describe('Reading-to-screen latency', () => {
+    afterEach(() => setTelemetrySink(undefined));
+
+    it('records Device timestamp to render for each pushed Reading it shows', async () => {
+      const { sink, metrics } = recordingSink();
+      setTelemetrySink(sink);
+      const { hubs } = await openCook({ cook: COOK, device: device() });
+      await waitFor(() => expect(state()).toBe('waiting'));
+
+      push(hubs, { timestamp: nowIso(-2_500), smokerTemp: 225 });
+      push(hubs, { timestamp: nowIso(-800), smokerTemp: 226 });
+
+      expect(channel('smoker')).toBe('226 °F');
+      expect(metrics).toEqual([
+        { name: 'reading_to_screen_ms', value: 2_500, properties: { deviceId: BRISKET_BOX.id } },
+        { name: 'reading_to_screen_ms', value: 800, properties: { deviceId: BRISKET_BOX.id } },
+      ]);
+    });
+
+    it('records nothing for a backfill, another Device, or a push older than the one shown', async () => {
+      const { sink, metrics } = recordingSink();
+      setTelemetrySink(sink);
+      const { hubs } = await openCook({
+        cook: COOK,
+        device: device(),
+        current: () => jsonResponse(200, makeTemperature({ timestamp: nowIso(-1_000) })),
+      });
+      await waitFor(() => expect(state()).toBe('live'));
+
+      push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 999 });
+      push(hubs, { timestamp: nowIso(-60_000), smokerTemp: 1 });
+
+      expect(channel('smoker')).toBe('225 °F');
+      expect(metrics).toEqual([]);
+    });
   });
 
   it('passes each temperature message it accepts to onReading, and no other', async () => {
