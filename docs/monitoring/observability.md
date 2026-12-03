@@ -11,7 +11,7 @@ alert updates this page in the same pull request.
 | --- | --- | --- |
 | `api` (Azure Functions) | Requests, dependencies, logs, OpenTelemetry spans, three latency histograms and RED metrics for its non-HTTP triggers and APNs pushes, through `@azure/monitor-opentelemetry` | Application Insights `<prefix>-appinsights` (in dev, `meatgeek-v2-dev-appinsights`), workspace-based, in the Log Analytics workspace `<prefix>-logs` |
 | Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
-| `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans, and data-pusher's RED metrics ([below](#data-pusher-metrics)), sent over OTLP to the collector on the Pi when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, else dropped | the collector sends them to Azure Monitor; none from a Pi has been seen there yet. Logs go to the Pi's journald |
+| `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans and RED metrics: data-pusher's ([below](#data-pusher-metrics), #590) and device-controller's ([below](#device-controller-red-metrics), #591). Dropped on a Device with no `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector on the Pi (`meatgeek-otelcol`, #584), which sends them, and the two units' journald lines as logs, to Azure Monitor; no Pi has been seen sending yet ([The Device](#the-device)) |
 | `web` | Sessions, page views, unhandled exceptions and fetch dependencies, through the Application Insights JavaScript SDK, when `config.json` has a `rumConnectionString` ([web app: Telemetry](../applications/web-app.md#telemetry)); every API call and `POST /negotiate` carries a `traceparent` | Application Insights `<prefix>-web-rum` (`meatgeek-v2-dev-web-rum`), browser only, local auth on, in the same workspace ([ADR 0005](../adr/0005-data-service-keys-in-state-are-inert.md)); its connection string is the Terraform output `browser_rum_connection_string` |
 | iOS app | nothing | — |
 
@@ -169,6 +169,22 @@ them to the Azure Monitor workspace (`device_metrics_otlp_endpoint`). Every data
 
 The names, units and attribute keys are listed once in code, in `apps/data-pusher/internal/telemetry/metrics.go`; its
 tests and the callers' read them back through an in-memory OpenTelemetry reader.
+
+### device-controller RED metrics
+
+device-controller (`internal/redmetrics`, #591) counts and times each HTTP request it serves and each probe read,
+on the meter `device-controller`, and exports them over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT` every 30 s
+(`internal/telemetry`); with the variable unset or blank nothing is exported. Every point carries `device.id` (the
+Device id, `MEATGEEK_DEVICE_ID` from `/etc/meatgeek-controller/env`, which onboarding writes; `meatgeek3` without
+it) besides the resource's six attributes. Through the collector they are meant for the Azure Monitor workspace
+(`modules/device-metrics`); no Pi has been seen sending them yet.
+
+| Metric | Unit | Per | Attributes |
+|---|---|---|---|
+| `meatgeek.controller.http.requests` | `{request}` | HTTP request served, a 500 from a recovered panic included | `device.id`, `route` (`/api/robots/MeatGeekBot/commands/get_status`, `…/get_temps`, or `other`), `status_class` (`2xx`, `4xx`, `5xx`, …) |
+| `meatgeek.controller.http.duration_ms` | ms | the same | the same |
+| `meatgeek.controller.probe.reads` | `{read}` | ADC read of one Port (every 10 ms per Port) | `device.id`, `port` (0 Smoker, 1–4 Food), `outcome` (`ok` or `error`); probe read errors per Port are `outcome="error"` |
+| `meatgeek.controller.probe.read_duration_ms` | ms | the same | the same; buckets from 0.05 to 100 ms |
 
 The Device's logs are in journald on the Pi: `journalctl -u meatgeek-pusher` and `journalctl -u meatgeek-controller`.
 The collector reads only those two units and sends their lines as logs; `journalctl -u meatgeek-otelcol` shows the
@@ -373,8 +389,6 @@ Cost data reaches budgets several hours late, and Azure evaluates them a few tim
 [#433](https://github.com/stevebargelt/meatgeekv2/issues/433) specifies the rest and splits it into tickets. In
 short, none of this exists yet:
 
-- RED metrics (rate, errors, duration) for device-controller. data-pusher ([data-pusher metrics](#data-pusher-metrics))
-  and the API's non-HTTP triggers and APNs pushes ([Metrics](#metrics)) have them.
 - The web and iOS apps quoting the `X-Request-ID` trace id to a User, and CORS exposing `X-Request-ID`. The API
   already returns it ([The API](#the-api)); the Function App's CORS already allows `traceparent`.
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi

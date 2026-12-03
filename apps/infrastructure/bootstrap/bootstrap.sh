@@ -200,9 +200,12 @@ ROLE_ALLOWLIST_FILE="${BOOTSTRAP_DIR}/tf-managed-role-allowlist.tsv"
 # roles, both on meatgeek-v2-dev-rg only (DEV_WORKLOAD_RG): Website Contributor
 # (app settings, stop, start; no other resource type) and Monitoring Reader
 # (alert state, scheduled query rules, metrics, log queries). Not Contributor:
-# a proof never creates or deletes a resource. Emitted as DEV_PROOF_CLIENT_ID.
+# a proof never creates or deletes a resource. Plus DEV_PROOF_STATE_ROLE on the
+# tfstate-dev container only, to read dev state as `terraform output` does
+# (433.16, #682). Emitted as DEV_PROOF_CLIENT_ID.
 AAD_DEV_PROOF_APP_NAME="meatgeek-v2-github-dev-proof"
 DEV_PROOF_ROLES=("Website Contributor" "Monitoring Reader")
+DEV_PROOF_STATE_ROLE="Storage Blob Data Reader"
 
 # --- dev API auth registration --------------------------------------------
 # The API app Easy Auth validates tokens against: distinct from every OIDC app,
@@ -1716,8 +1719,9 @@ SUMMARY
 #       WHO    One federated credential on <prefix>:environment:dev-proof, an
 #              environment with a required reviewer, pinned to main.
 #       WHAT   Website Contributor and Monitoring Reader on meatgeek-v2-dev-rg
-#              only. The dev API admits its app-only token once its appId is in
-#              the Easy Auth allowed client applications (dev.tfvars).
+#              only, and Storage Blob Data Reader on the tfstate-dev container
+#              only (never write). The dev API admits its app-only token once its
+#              appId is in the Easy Auth allowed client applications (dev.tfvars).
 #       HOW    OIDC only; no secret. DEV_PROOF_CLIENT_ID, AZURE_TENANT_ID and
 #              AZURE_SUBSCRIPTION_ID are set on the environment when gh is
 #              signed in.
@@ -1725,6 +1729,7 @@ SUMMARY
 bootstrap_dev_proof_identity() {
   local env="$DEV_PROOF_ENVIRONMENT" app_name="$AAD_DEV_PROOF_APP_NAME"
   local sub_id tenant_id app_id sp_id cred_name subject rg_scope role var value
+  local state_container state_scope
 
   assert_v2_name "resource group" "$DEV_WORKLOAD_RG"
   sub_id="$(az account show --query id -o tsv)"
@@ -1772,6 +1777,12 @@ bootstrap_dev_proof_identity() {
     ensure_role_assignment "$sp_id" ServicePrincipal "$role" "$rg_scope"
     ok "${role} granted on ${DEV_WORKLOAD_RG} ONLY"
   done
+  # Dev state, read-only, for a proof about a Terraform output (433.16). Reader,
+  # never Contributor: a proof must not write state.
+  state_container="$(state_container_for "$env")"
+  state_scope="$(state_account_id)/blobServices/default/containers/${state_container}"
+  ensure_role_assignment "$sp_id" ServicePrincipal "$DEV_PROOF_STATE_ROLE" "$state_scope"
+  ok "${DEV_PROOF_STATE_ROLE} granted on container ${state_container} ONLY (read-only)"
 
   # The three values proof.yml's azure/login reads, on the environment itself.
   for var in DEV_PROOF_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
@@ -1803,6 +1814,7 @@ dev PROOF identity — separate SP, owner-approved runs only (#660, ADR 0023).
 
   Federated subject: ${subject}
   Roles: ${DEV_PROOF_ROLES[0]} + ${DEV_PROOF_ROLES[1]} on ${DEV_WORKLOAD_RG} ONLY. Not Contributor.
+         ${DEV_PROOF_STATE_ROLE} on ${state_container} ONLY (reads dev state).
 ────────────────────────────────────────────────────────────────────
 SUMMARY
 }

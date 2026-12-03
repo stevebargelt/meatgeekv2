@@ -413,6 +413,7 @@ func TestRemoteInstallFresh(t *testing.T) {
 		"/usr/local/bin/meatgeek-pusher":                     0o755,
 		"/etc/udev/rules.d/99-meatgeek.rules":                0o644,
 		"/etc/systemd/system/meatgeek-controller.service":    0o644,
+		"/etc/meatgeek-controller/env":                       0o644,
 		"/etc/systemd/system/meatgeek-pusher.service":        0o644,
 		"/usr/local/sbin/meatgeek-wifi-watchdog":             0o755,
 		"/etc/systemd/system/meatgeek-wifi-watchdog.service": 0o644,
@@ -437,6 +438,11 @@ func TestRemoteInstallFresh(t *testing.T) {
 	}
 	if got := e.read("/etc/modules-load.d/meatgeek.conf"); got != "i2c-dev\n" {
 		t.Errorf("modules-load: %q", got)
+	}
+	// The controller, started in this phase, tags its telemetry with the
+	// Device id (#591).
+	if got := e.read("/etc/meatgeek-controller/env"); got != "MEATGEEK_DEVICE_ID="+derivedID+"\n" {
+		t.Errorf("controller env: %q", got)
 	}
 	// The state dirs and the telemetry key belong to the service user;
 	// identity init ran as it.

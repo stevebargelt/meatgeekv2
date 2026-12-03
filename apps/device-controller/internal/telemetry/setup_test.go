@@ -3,10 +3,12 @@ package telemetry
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
 // Shutdown in these tests runs under context.Background(), with no deadline
@@ -16,7 +18,8 @@ import (
 // test never starts a span (see
 // TestSetup_OTLPEndpointSet_ConstructsWithoutLiveBackend).
 
-// restoreGlobals puts back the global TracerProvider and TextMapPropagator
+// restoreGlobals puts back the global TracerProvider, MeterProvider and
+// TextMapPropagator
 // that Setup replaces, when the test ends, so no test leaves a global behind
 // for the next one. Tests that call Setup must not be parallel: the globals
 // are process-wide.
@@ -24,8 +27,10 @@ func restoreGlobals(t *testing.T) {
 	t.Helper()
 	prevTP := otel.GetTracerProvider()
 	prevProp := otel.GetTextMapPropagator()
+	prevMP := otel.GetMeterProvider()
 	t.Cleanup(func() {
 		otel.SetTracerProvider(prevTP)
+		otel.SetMeterProvider(prevMP)
 		otel.SetTextMapPropagator(prevProp)
 	})
 }
@@ -211,5 +216,76 @@ func TestConfigFromEnv_UnsetEnvIsEmpty(t *testing.T) {
 	}
 	if _, ok := exp.(noopExporter); !ok {
 		t.Fatalf("expected noopExporter for unset OTLP endpoint, got %T", exp)
+	}
+}
+
+func TestSetup_InstallsTheMeterProviderGlobally(t *testing.T) {
+	// internal/redmetrics records on otel.GetMeterProvider(); without Setup
+	// installing the SDK provider there, every RED measurement is dropped.
+	t.Setenv(EnvOTLPEndpoint, "")
+	restoreGlobals(t)
+
+	shutdown, err := Setup(context.Background(), Config{DeviceID: "meatgeek3"})
+	if err != nil {
+		t.Fatalf("Setup returned error: %v", err)
+	}
+	if _, ok := otel.GetMeterProvider().(*sdkmetric.MeterProvider); !ok {
+		t.Fatalf("global MeterProvider = %T, want *sdkmetric.MeterProvider", otel.GetMeterProvider())
+	}
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: unexpected error: %v", err)
+	}
+}
+
+func TestNewMetricExporter_NoEndpointIsNone(t *testing.T) {
+	for _, v := range []string{"", "   "} {
+		t.Setenv(EnvOTLPEndpoint, v)
+		exp, err := newMetricExporter(context.Background())
+		if err != nil {
+			t.Fatalf("newMetricExporter(%q): unexpected error: %v", v, err)
+		}
+		if exp != nil {
+			t.Fatalf("endpoint %q: expected no metric exporter (offline), got %T", v, exp)
+		}
+	}
+}
+
+func TestNewMetricExporter_EndpointSetBuildsOTLPWithoutLiveBackend(t *testing.T) {
+	// The exporter connects lazily: building it and shutting it down without
+	// an export makes no network call (otlpmetrichttp v1.44.0: New parses the
+	// endpoint and builds an http.Client; Shutdown only marks it stopped).
+	t.Setenv(EnvOTLPEndpoint, "http://collector.invalid:4318")
+	exp, err := newMetricExporter(context.Background())
+	if err != nil {
+		t.Fatalf("newMetricExporter (endpoint set): unexpected error: %v", err)
+	}
+	if exp == nil {
+		t.Fatal("endpoint set: expected the OTLP metric exporter, got none")
+	}
+	if err := exp.Shutdown(context.Background()); err != nil {
+		t.Fatalf("exporter shutdown: unexpected error: %v", err)
+	}
+}
+
+func TestMetricInterval_IsThirtySeconds(t *testing.T) {
+	// docs/monitoring/observability.md promises the RED metrics every 30 s.
+	// The PeriodicReader ignores an interval of 0 or less and falls back to
+	// the SDK's 60 s, so a wrong constant would halve freshness silently.
+	if got := metricInterval(); got != 30*time.Second {
+		t.Fatalf("metricInterval() = %v, want 30s", got)
+	}
+}
+
+func TestDeviceIDFromEnv(t *testing.T) {
+	for env, want := range map[string]string{
+		"meatgeek-a1b2":   "meatgeek-a1b2",
+		" meatgeek-a1b2 ": "meatgeek-a1b2",
+		"":                "meatgeek3",
+		"   ":             "meatgeek3",
+	} {
+		t.Setenv(EnvDeviceID, env)
+		if got := DeviceIDFromEnv("meatgeek3"); got != want {
+			t.Errorf("DeviceIDFromEnv with %s=%q = %q, want %q", EnvDeviceID, env, got, want)
+		}
 	}
 }
