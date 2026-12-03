@@ -84,9 +84,9 @@ private final class OpenTelemetrySpan: RequestSpan, @unchecked Sendable {
     }
 }
 
-/// The exporter's HTTP client: each request goes out with the User's bearer
+/// The exporters' HTTP client: each request goes out with the User's bearer
 /// token (`TelemetryEndpoints.authorize`), on its own ephemeral session.
-private final class BearerHTTPClient: HTTPClient, @unchecked Sendable {
+final class BearerHTTPClient: HTTPClient, @unchecked Sendable {
     // @unchecked: both stored properties are Sendable; HTTPClient is not.
     private let accessToken: AccessTokenProvider
     private let session: URLSession

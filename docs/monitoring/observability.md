@@ -13,7 +13,7 @@ alert updates this page in the same pull request.
 | Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
 | `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans and RED metrics: data-pusher's ([below](#data-pusher-metrics), #590) and device-controller's ([below](#device-controller-red-metrics), #591). Dropped on a Device with no `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector on the Pi (`meatgeek-otelcol`, #584), which sends them, and the two units' journald lines as logs, to Azure Monitor; no Pi has been seen sending yet ([The Device](#the-device)) |
 | `web` | Sessions, page views, unhandled exceptions, fetch dependencies, Reading-to-screen latency, sign-in outcomes and web vitals, through the Application Insights JavaScript SDK, when `config.json` has a `rumConnectionString` ([web app: Telemetry](../applications/web-app.md#telemetry)); every API call and `POST /negotiate` carries a `traceparent` | Application Insights `<prefix>-web-rum` (`meatgeek-v2-dev-web-rum`), browser only, local auth on, in the same workspace ([ADR 0005](../adr/0005-data-service-keys-in-state-are-inert.md)); its connection string is the Terraform output `browser_rum_connection_string` |
-| iOS app | A client span for every API call and `POST /negotiate` (OpenTelemetry Swift, `OpenTelemetryRequestTracer`), exported as OTLP/HTTP protobuf to the API's `/otlp/v1/traces` with the User's token; each call carries that span's `traceparent` ([iOS app: API client](../../apps/ios/README.md#api-client)), so the API's request joins the app's trace under the trace id it returns as `X-Request-ID`. The API's `POST /otlp/v1/traces` and `POST /otlp/v1/metrics` (#595) take a signed-in client's OTLP/HTTP protobuf, cap it at 512 KiB and 30 requests a minute per User (per API instance), set `service.name` to `meatgeek-ios`, keep only the attribute keys allow-listed in `apps/api/src/functions/otlp/otlp-scrub.ts`, and forward it under the Function App's identity; there is no logs route | spans: the native-OTLP DCR into the Log Analytics workspace (OTel tables); metrics: the Azure Monitor workspace `<prefix>-amw`. Only where the Function App has `MEATGEEK_OTLP_TRACES_ENDPOINT` / `MEATGEEK_OTLP_METRICS_ENDPOINT` (dev); elsewhere the routes answer 503 `TELEMETRY_UNAVAILABLE` |
+| iOS app | A client span for every API call and `POST /negotiate` (OpenTelemetry Swift, `OpenTelemetryRequestTracer`), exported as OTLP/HTTP protobuf to the API's `/otlp/v1/traces` with the User's token; each call carries that span's `traceparent` ([iOS app: API client](../../apps/ios/README.md#api-client)), so the API's request joins the app's trace under the trace id it returns as `X-Request-ID`, which the app's problem messages show as "Trace ID". Metrics (`OpenTelemetryAppMetrics`, #597), exported every 30 s to `/otlp/v1/metrics`: `app_launch_ms`, `app_foreground_ms`, `app_errors` (`meatgeek.operation_id`, `error.type`), `sign_in_success` (1 or 0) and `reading_to_screen_ms` ([iOS app: API client](../../apps/ios/README.md#api-client)). The API's `POST /otlp/v1/traces` and `POST /otlp/v1/metrics` (#595) take a signed-in client's OTLP/HTTP protobuf, cap it at 512 KiB and 30 requests a minute per User (per API instance), set `service.name` to `meatgeek-ios`, keep only the attribute keys allow-listed in `apps/api/src/functions/otlp/otlp-scrub.ts`, and forward it under the Function App's identity; there is no logs route | spans: the native-OTLP DCR into the Log Analytics workspace (OTel tables); metrics: the Azure Monitor workspace `<prefix>-amw`. Only where the Function App has `MEATGEEK_OTLP_TRACES_ENDPOINT` / `MEATGEEK_OTLP_METRICS_ENDPOINT` (dev); elsewhere the routes answer 503 `TELEMETRY_UNAVAILABLE` |
 
 The workspace has a daily ingestion cap (`ingestion_cap_gb`, 2 GB in dev). The two [ingestion alerts](#ingestion-cap-reached-severity-1)
 watch it.
@@ -41,7 +41,7 @@ watch it.
 - **Incoming trace context:** an HTTP request's `traceparent` is continued by the Functions host, so its trace id is
   the request's `operation_Id`. The web app sends one on every call, so a browser dependency in `<prefix>-web-rum`
   and the API's request share an `operation_Id` (with RUM on, that is the page view's trace, shared by every call
-  in that page view); iOS sends none yet.
+  in that page view). The iOS app sends one on every call too, each call the root of its own trace.
 - **`X-Request-ID` is the trace id:** a post-invocation hook (`stampTraceRequestId` in
   `apps/api/src/shared/telemetry/trace-request-id.ts`, registered in `main.ts`) sets every HTTP response's
   `X-Request-ID` to the request's trace id: the incoming `traceparent`'s when sent, else the new trace's. That is the
@@ -391,8 +391,6 @@ Cost data reaches budgets several hours late, and Azure evaluates them a few tim
 [#433](https://github.com/stevebargelt/meatgeekv2/issues/433) specifies the rest and splits it into tickets. In
 short, none of this exists yet:
 
-- The iOS app quoting the `X-Request-ID` trace id to a User. The web app does
-  ([web app: API client](../applications/web-app.md#api-client)).
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi
   ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)). In dev, `modules/native-otlp`
   already accepts traces and logs over OTLP (a DCE and a DCR into the workspace; the `otlp_traces_endpoint` and
@@ -400,8 +398,6 @@ short, none of this exists yet:
   and the Function App only. Onboarding installs the collector on the Pi (#584), but no Pi has been seen sending to
   them yet. `apps/infrastructure/otel-collector/` holds the config of an
   earlier, Container App design that Terraform no longer deploys.
-- iOS metrics, launch timing and Reading-to-screen latency through `/otlp/v1/metrics`; the app already exports a span for every API call. `web` already sends Reading-to-screen
-  latency, sign-in outcomes and web vitals ([web app: Telemetry](../applications/web-app.md#telemetry)).
 - Alerts from client RUM: sign-in success, and Reading to screen measured on the screen instead of at the API's push.
   The server-side objectives are live ([User-journey objectives](#user-journey-objectives-severity-2)).
 - One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,

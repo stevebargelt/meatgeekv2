@@ -92,8 +92,8 @@ public final class ClaimDeviceModel {
             problem = APIProblem(status: 503, body: try? response.body.json).with(message: Self.busyMessage)
         case .internalServerError(let response):
             problem = APIProblem(status: 500, body: try? response.body.json)
-        case .undocumented(let status, _):
-            problem = APIProblem(status: status, body: nil)
+        case .undocumented(let status, let payload):
+            problem = APIProblem(status: status, undocumented: payload)
         }
         return nil
     }

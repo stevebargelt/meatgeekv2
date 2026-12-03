@@ -1,9 +1,11 @@
 import Foundation
+public import HTTPTypes
 public import MeatGeekAPI
+public import OpenAPIRuntime
 
 /// What a screen shows when an API call fails: the API's message (or one the
-/// screen chose for that status), and the request id a user can quote to
-/// support. Mirrors `ApiProblem` in apps/web/src/api/problem.ts.
+/// screen chose for that status), and the id a User can quote to support.
+/// Mirrors `ApiProblem` in apps/web/src/api/problem.ts.
 ///
 /// A 401 is never shown as a problem: the models hand it to
 /// `SessionModel.endSession()` (a documented `.unauthorized`) or let
@@ -14,7 +16,10 @@ public struct APIProblem: Error, Equatable, Sendable {
     /// The body's `error` code (`ErrorCode`), e.g. "CLAIM_REFUSED".
     public var code: String?
     public var message: String
-    /// The body's `requestId`.
+    /// The id a User quotes: the response's `X-Request-ID`, which is the
+    /// request's trace id (#597). `TraceIDMiddleware` puts it in the error
+    /// body's `requestId` before the body is decoded; an undocumented answer
+    /// takes it from its headers. Else the body's own `requestId`.
     public var requestID: String?
 
     public init(status: Int? = nil, code: String? = nil, message: String, requestID: String? = nil) {
@@ -45,6 +50,14 @@ public struct APIProblem: Error, Equatable, Sendable {
         }
     }
 
+    /// From an answer the spec does not document (a bodiless 502 from the
+    /// platform, say): the message says the status, and the id is the
+    /// response's `X-Request-ID` when it has one.
+    public init(status: Int, undocumented payload: UndocumentedPayload) {
+        self.init(status: status, body: nil)
+        requestID = payload.headerFields[.requestID].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// The same problem with another message (a screen's own words for a
     /// status), keeping the status, code and request id.
     public func with(message: String) -> APIProblem {
@@ -53,11 +66,15 @@ public struct APIProblem: Error, Equatable, Sendable {
         return copy
     }
 
-    /// The line a screen shows: the message, then "Request ID: <id>" when
-    /// known (apps/web/src/api/problem-message.tsx).
+    /// The line a screen shows: the message, then the id a User can quote
+    /// when known (apps/web/src/api/problem-message.tsx): "Trace ID: <id>"
+    /// for a W3C trace id (the response's `X-Request-ID`, #433 decision 3),
+    /// "Request ID: <id>" for any other id (the body's invocation id, when
+    /// the answer carried no trace id).
     public var text: String {
         guard let requestID else { return message }
-        return "\(message) Request ID: \(requestID)"
+        let label = TraceID.isTraceID(requestID) ? "Trace ID" : "Request ID"
+        return "\(message) \(label): \(requestID)"
     }
 }
 

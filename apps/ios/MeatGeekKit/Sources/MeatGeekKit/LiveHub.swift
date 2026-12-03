@@ -55,17 +55,22 @@ public struct LiveServices: Sendable {
     /// #401: where each connection's steps are written, when the launch
     /// asked for it (`LiveConnectionLog.environmentKey`). Nil otherwise.
     public let log: LiveConnectionLog?
+    /// #597: where the live panel records `reading_to_screen_ms`. Required,
+    /// so a caller that forgets it does not silently measure nothing.
+    public let metrics: any AppMetrics
 
     public init(
         createHub: @escaping LiveHubFactory,
         sleep: @escaping LiveSleep = LiveServices.realSleep,
         testControls: StubLive? = nil,
-        log: LiveConnectionLog? = nil
+        log: LiveConnectionLog? = nil,
+        metrics: any AppMetrics
     ) {
         self.createHub = createHub
         self.sleep = sleep
         self.testControls = testControls
         self.log = log
+        self.metrics = metrics
     }
 
     /// `Task.sleep`: the app's retry wait.

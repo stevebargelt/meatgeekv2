@@ -60,7 +60,9 @@ public final class StubLive {
         LiveServices(
             createHub: { [self] _ in StubLiveHub(owner: self) },
             sleep: { [self] _ in try await self.waitForReconnect() },
-            testControls: self
+            testControls: self,
+            // UI test mode measures nothing.
+            metrics: NoAppMetrics()
         )
     }
 

@@ -254,8 +254,8 @@ public final class StartCookModel {
             outcome = .problem(APIProblem(status: 422, body: try? response.body.json))
         case .internalServerError(let response):
             outcome = .problem(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _):
-            outcome = .problem(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload):
+            outcome = .problem(APIProblem(status: status, undocumented: payload))
         }
         return nil
     }
@@ -354,8 +354,8 @@ public final class EditTargetsModel {
             problem = APIProblem(status: 404, body: try? response.body.json)
         case .internalServerError(let response):
             problem = APIProblem(status: 500, body: try? response.body.json)
-        case .undocumented(let status, _):
-            problem = APIProblem(status: status, body: nil)
+        case .undocumented(let status, let payload):
+            problem = APIProblem(status: status, undocumented: payload)
         }
         return nil
     }
@@ -467,8 +467,8 @@ public final class CookDetailModel {
                 state = .failed(APIProblem(status: 400, body: try? response.body.json))
             case .internalServerError(let response):
                 state = .failed(APIProblem(status: 500, body: try? response.body.json))
-            case .undocumented(let status, _):
-                state = .failed(APIProblem(status: status, body: nil))
+            case .undocumented(let status, let payload):
+                state = .failed(APIProblem(status: status, undocumented: payload))
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
@@ -521,8 +521,8 @@ public final class CookDetailModel {
             stopState = .failed(APIProblem(status: 404, body: try? response.body.json))
         case .internalServerError(let response):
             stopState = .failed(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _):
-            stopState = .failed(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload):
+            stopState = .failed(APIProblem(status: status, undocumented: payload))
         }
     }
 
@@ -809,8 +809,8 @@ public enum MilestoneAcknowledgement {
             return .failed(APIProblem(status: 404, body: try? response.body.json))
         case .internalServerError(let response):
             return .failed(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _):
-            return .failed(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload):
+            return .failed(APIProblem(status: status, undocumented: payload))
         }
     }
 }
@@ -854,8 +854,8 @@ public enum AlarmAcknowledgement {
             return .failed(APIProblem(status: 404, body: try? response.body.json))
         case .internalServerError(let response):
             return .failed(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _):
-            return .failed(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload):
+            return .failed(APIProblem(status: status, undocumented: payload))
         }
     }
 }

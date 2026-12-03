@@ -132,8 +132,8 @@ public final class CookChartModel {
                 next = .failed(APIProblem(status: 400, body: try? response.body.json))
             case .internalServerError(let response):
                 next = .failed(APIProblem(status: 500, body: try? response.body.json))
-            case .undocumented(let status, _):
-                next = .failed(APIProblem(status: status, body: nil))
+            case .undocumented(let status, let payload):
+                next = .failed(APIProblem(status: status, undocumented: payload))
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.

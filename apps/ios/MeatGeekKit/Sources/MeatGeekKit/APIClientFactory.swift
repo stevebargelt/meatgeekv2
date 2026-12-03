@@ -25,19 +25,28 @@ public enum APIClientFactory {
     ///   - accessToken: called before each request for the bearer token.
     ///   - tracer: starts each call's span; the app passes MeatGeekTelemetry's,
     ///     which exports through `/otlp`.
+    ///   - metrics: where a failed call is counted (`app_errors`).
     ///   - transport: how requests are sent; URLSession unless a test passes
     ///     its own.
     public static func makeClient(
         baseURL: URL,
         accessToken: @escaping AccessTokenProvider,
         tracer: any RequestTracer = NewTraceTracer(),
+        metrics: any AppMetrics = NoAppMetrics(),
         transport: any ClientTransport = URLSessionTransport()
     ) -> Client {
         Client(
             serverURL: baseURL,
             configuration: configuration,
             transport: transport,
-            middlewares: [TraceparentMiddleware(tracer: tracer), BearerTokenMiddleware(accessToken: accessToken)]
+            // #597: TraceIDMiddleware sits nearest the transport, so the span
+            // ends on the answer as it came and the body the client decodes
+            // already carries the trace id.
+            middlewares: [
+                TraceparentMiddleware(tracer: tracer, metrics: metrics),
+                BearerTokenMiddleware(accessToken: accessToken),
+                TraceIDMiddleware(),
+            ]
         )
     }
 
@@ -45,18 +54,20 @@ public enum APIClientFactory {
     /// When the provider throws `TokenProviderError.signInRequired`, the call
     /// throws a `ClientError` wrapping it and sends nothing;
     /// `SessionModel.perform(_:)` turns that into a signed-out session.
-    /// `tracer` is required: the app's sessions come through here, and one
-    /// left out would silently export no spans.
+    /// `tracer` and `metrics` are required: the app's sessions come through
+    /// here, and one left out would silently export nothing.
     public static func makeClient(
         baseURL: URL,
         tokenProvider: any TokenProvider,
         tracer: any RequestTracer,
+        metrics: any AppMetrics,
         transport: any ClientTransport = URLSessionTransport()
     ) -> Client {
         makeClient(
             baseURL: baseURL,
             accessToken: { try await tokenProvider.accessToken() },
             tracer: tracer,
+            metrics: metrics,
             transport: transport
         )
     }

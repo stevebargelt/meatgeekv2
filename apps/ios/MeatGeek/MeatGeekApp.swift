@@ -3,6 +3,7 @@ import MeatGeekKit
 import MeatGeekLive
 import MeatGeekMSAL
 import MeatGeekTelemetry
+import Darwin
 import SwiftUI
 
 @main
@@ -16,6 +17,8 @@ struct MeatGeekApp: App {
     /// The cook a tapped lock-screen activity opens (`meatgeek://cook/<id>`),
     /// until the signed-in screens show it.
     @State private var openCook: String?
+    /// #597: launch and foreground timing, from the scene phase.
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -37,6 +40,9 @@ struct MeatGeekApp: App {
                     }
                 }
                 .task { await app.session.restore() }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    app.launchTiming.scenePhase(AppScenePhase(phase))
+                }
         }
     }
 }
@@ -51,6 +57,8 @@ struct AppServices {
     let activities: any LiveActivities
     /// What the activities follow readings with; nil in UI test mode.
     let activityLive: LiveServices?
+    /// #597: records `app_launch_ms` and `app_foreground_ms`.
+    let launchTiming: LaunchTiming
 }
 
 /// Builds the app's session from its Info.plist config, with the real clock
@@ -71,13 +79,16 @@ enum AppComposition {
             let app = UITestMode.makeApp(environment: environment)
             return AppServices(
                 session: app.session, now: app.now, live: app.live, notifications: app.notifications,
-                activities: app.activities, activityLive: nil
+                activities: app.activities, activityLive: nil,
+                launchTiming: LaunchTiming(processStart: Date(), now: app.now, metrics: NoAppMetrics())
             )
         }
         // #401: the live proof turns on the connection log.
         let log = LiveConnectionLog.from(environment: environment, now: { Date() })
         let session = makeSession(bundle: bundle, log: log, environment: environment)
-        let live = LiveServices(createHub: SignalRLiveHub.factory, log: log)
+        // #597: makeSession gave the session the app's metrics (none when
+        // the app cannot sign in); the live panel and launch timing share them.
+        let live = LiveServices(createHub: SignalRLiveHub.factory, log: log, metrics: session.metrics)
         let activities = ActivityKitLiveActivities()
         let notifications = NotificationsModel(port: SystemNotifications.shared, session: session, defaults: .standard)
         // #251: the push-to-start token goes to the API with the device token.
@@ -88,7 +99,10 @@ enum AppComposition {
             live: live,
             notifications: notifications,
             activities: activities,
-            activityLive: live
+            activityLive: live,
+            launchTiming: LaunchTiming(
+                processStart: ProcessStart.date ?? Date(), now: { Date() }, metrics: session.metrics
+            )
         )
     }
 
@@ -111,14 +125,7 @@ enum AppComposition {
             // app against dev without Microsoft's sign-in sheet. Release
             // builds have no InjectedTokenProvider and never read the variable.
             if let injected = InjectedTokenProvider(environment: environment) {
-                return SessionModel(
-                    tokenProvider: injected,
-                    api: APIClientFactory.makeClient(
-                        baseURL: config.apiBaseURL,
-                        tokenProvider: injected,
-                        tracer: makeTracer(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected)
-                    )
-                )
+                return makeSession(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected)
             }
             #endif
             do {
@@ -135,32 +142,50 @@ enum AppComposition {
                         if event != .cached { log.append("token", event) }
                     }
                 }
-                return SessionModel(
-                    tokenProvider: provider,
-                    api: APIClientFactory.makeClient(
-                        baseURL: config.apiBaseURL,
-                        tokenProvider: provider,
-                        tracer: makeTracer(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider)
-                    )
-                )
+                return makeSession(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider)
             } catch {
                 return .unavailable("Sign-in could not start: \(error.localizedDescription)")
             }
         }
     }
 
-    /// #596: each API call is a span, exported through the API's /otlp with
-    /// the same token as the call, tagged with this app's version and the OS's.
-    private static func makeTracer(
+    /// A session on the API at `apiBaseURL`, signed in through `tokenProvider`.
+    /// #596: each API call is a span; #597: the app's metrics. Both are
+    /// exported through the API's /otlp with the same token as the calls,
+    /// tagged with this app's version and the OS's.
+    @MainActor
+    private static func makeSession(
         apiBaseURL: URL, bundle: Bundle, tokenProvider: any TokenProvider
-    ) -> OpenTelemetryRequestTracer {
-        OpenTelemetryRequestTracer(
-            apiBaseURL: apiBaseURL,
-            resource: TelemetryResource.attributes(
-                osVersion: ProcessInfo.processInfo.operatingSystemVersion,
-                appVersion: bundle.infoDictionary?["CFBundleShortVersionString"] as? String
-            ),
-            accessToken: { try await tokenProvider.accessToken() }
+    ) -> SessionModel {
+        let resource = TelemetryResource.attributes(
+            osVersion: ProcessInfo.processInfo.operatingSystemVersion,
+            appVersion: bundle.infoDictionary?["CFBundleShortVersionString"] as? String
         )
+        let accessToken: AccessTokenProvider = { try await tokenProvider.accessToken() }
+        let metrics = OpenTelemetryAppMetrics(apiBaseURL: apiBaseURL, resource: resource, accessToken: accessToken)
+        let session = SessionModel(
+            tokenProvider: tokenProvider,
+            api: APIClientFactory.makeClient(
+                baseURL: apiBaseURL,
+                tokenProvider: tokenProvider,
+                tracer: OpenTelemetryRequestTracer(apiBaseURL: apiBaseURL, resource: resource, accessToken: accessToken),
+                metrics: metrics
+            )
+        )
+        session.metrics = metrics
+        return session
     }
+}
+
+/// When this process started, from the kernel (`kinfo_proc.p_starttime`):
+/// the start of `app_launch_ms` (#597). Nil if the kernel does not say.
+enum ProcessStart {
+    static let date: Date? = {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&name, u_int(name.count), &info, &size, nil, 0) == 0 else { return nil }
+        let start = info.kp_proc.p_un.__p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
+    }()
 }

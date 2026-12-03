@@ -40,6 +40,8 @@ public final class SessionModel {
 
     @ObservationIgnored private let tokenProvider: (any TokenProvider)?
     @ObservationIgnored private let api: (any APIProtocol)?
+    /// #597: where `sign_in_success` goes, set once by the app.
+    @ObservationIgnored public var metrics: any AppMetrics = NoAppMetrics()
     /// Runs at the start of `signOut()`, while the session can still call
     /// the API: `NotificationsModel` removes this phone's push token here.
     @ObservationIgnored public var beforeSignOut: (@MainActor () async -> Void)?
@@ -102,15 +104,19 @@ public final class SessionModel {
         await restore()
     }
 
-    /// Interactive sign-in in the system browser.
+    /// Interactive sign-in in the system browser. Records `sign_in_success`
+    /// (#597): 1 when it succeeds, 0 when it fails; nothing when the User
+    /// cancels it.
     public func signIn() async {
         guard let tokenProvider, state != .signingIn else { return }
         state = .signingIn
         do {
             signedIn(try await tokenProvider.signIn())
+            metrics.record(.signIn(succeeded: true))
         } catch TokenProviderError.cancelled {
             state = .signedOut(message: nil)
         } catch {
+            metrics.record(.signIn(succeeded: false))
             state = .failed("Sign-in failed. \(Self.describe(error))")
         }
     }
