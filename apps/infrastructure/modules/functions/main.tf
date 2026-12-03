@@ -145,6 +145,10 @@ locals {
     var.live_activity_restart_after_minutes == 0 ? {} : {
       "LIVE_ACTIVITY_RESTART_AFTER_MINUTES" = tostring(var.live_activity_restart_after_minutes)
     },
+    # #595: where POST /otlp/v1/traces and /otlp/v1/metrics forward, each only
+    # where its ingestion exists (dev).
+    var.otlp_traces_endpoint == "" ? {} : { "MEATGEEK_OTLP_TRACES_ENDPOINT" = var.otlp_traces_endpoint },
+    var.otlp_metrics_endpoint == "" ? {} : { "MEATGEEK_OTLP_METRICS_ENDPOINT" = var.otlp_metrics_endpoint },
   )
 }
 

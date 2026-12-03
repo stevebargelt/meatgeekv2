@@ -814,6 +814,17 @@ model {
       #notBuilt
       description 'Onboarding installs and configures it (#584); no span from a Pi has been seen here yet (#433 ticket 6c proves it).'
     }
+    cloud.api -> cloud.observability.collector 'signed-in clients\' spans (POST /otlp/v1/traces)' {
+      description '''
+        #595: the API checks the caller's sign-in, caps the body (512 KiB) and the rate (30 a
+        minute per User per instance), sets service.name to meatgeek-ios, keeps only
+        allow-listed attributes, and forwards the protobuf under the Function App's managed
+        identity. No client sends to it yet (iOS, #433 ticket 13).
+      '''
+    }
+    cloud.api -> cloud.observability.deviceMetrics 'signed-in clients\' metrics (POST /otlp/v1/metrics)' {
+      description 'Checked and scrubbed as the spans are (#595). No client sends to it yet.'
+    }
     web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing, Reading-to-screen latency, sign-ins, web vitals (JS SDK)'
     cloud.ingest.iothub -> cloud.observability.logs 'diagnostic settings'
     cloud.data -> cloud.observability.logs 'diagnostic settings'

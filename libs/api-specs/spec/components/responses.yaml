@@ -97,3 +97,89 @@ RecipeNotFound:
     application/json:
       schema:
         $ref: './schemas/common.yaml#/ErrorResponse'
+
+# --- /otlp (#595) ----------------------------------------------------------
+# An OTLP exporter retries 429 and 503 (honouring Retry-After) and drops the
+# batch on any other refusal.
+
+OtlpAccepted:
+  description: |
+    Forwarded to Azure Monitor. The body is an empty
+    `Export{Trace,Metrics}ServiceResponse`, which is zero bytes, as OTLP/HTTP
+    specifies.
+  headers:
+    X-Request-ID:
+      $ref: './headers.yaml#/X-Request-ID'
+  content:
+    application/x-protobuf:
+      schema:
+        type: string
+        format: binary
+
+OtlpInvalid:
+  description: |
+    VALIDATION_ERROR: the body is not an OTLP export request of this signal
+    (or is marked gzip and is not), or Azure Monitor refused the batch itself.
+  headers:
+    X-Request-ID:
+      $ref: './headers.yaml#/X-Request-ID'
+  content:
+    application/json:
+      schema:
+        $ref: './schemas/common.yaml#/ErrorResponse'
+
+OtlpTooLarge:
+  description: |
+    PAYLOAD_TOO_LARGE: the body, or what it unzips to, is over 512 KiB
+    (524288 bytes). Nothing is forwarded; send smaller batches.
+  headers:
+    X-Request-ID:
+      $ref: './headers.yaml#/X-Request-ID'
+  content:
+    application/json:
+      schema:
+        $ref: './schemas/common.yaml#/ErrorResponse'
+
+OtlpUnsupportedMediaType:
+  description: |
+    UNSUPPORTED_MEDIA_TYPE: the Content-Type is not `application/x-protobuf`
+    (OTLP JSON is not accepted), or the Content-Encoding is neither absent nor
+    `gzip`.
+  headers:
+    X-Request-ID:
+      $ref: './headers.yaml#/X-Request-ID'
+  content:
+    application/json:
+      schema:
+        $ref: './schemas/common.yaml#/ErrorResponse'
+
+OtlpRateLimited:
+  description: |
+    RATE_LIMITED: the caller has made 30 exports in its current one-minute
+    window on this API instance (the window starts at the caller's first
+    export after the last one ended). Retry after `Retry-After` seconds.
+  headers:
+    X-Request-ID:
+      $ref: './headers.yaml#/X-Request-ID'
+    Retry-After:
+      description: Whole seconds until the caller's window ends (at least 1).
+      schema:
+        type: integer
+        minimum: 1
+  content:
+    application/json:
+      schema:
+        $ref: './schemas/common.yaml#/ErrorResponse'
+
+OtlpUnavailable:
+  description: |
+    TELEMETRY_UNAVAILABLE: this environment has no ingestion URL for the
+    signal (prod today), or Azure Monitor did not take the batch (no token,
+    no answer, or a status other than 2xx, 400 and 413). Retry later.
+  headers:
+    X-Request-ID:
+      $ref: './headers.yaml#/X-Request-ID'
+  content:
+    application/json:
+      schema:
+        $ref: './schemas/common.yaml#/ErrorResponse'

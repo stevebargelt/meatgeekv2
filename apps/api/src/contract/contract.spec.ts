@@ -252,6 +252,17 @@ describe('(a) routes: main.ts registrations equal the spec operations', () => {
     expect(validated.paths['/devices']?.get?.operationId).toBe('getDevices');
     expect(validated.paths['/devices/claim']?.post?.operationId).toBe('claimDevice');
   });
+
+  it('#595: /otlp takes traces and metrics only; a client\'s logs have no route', () => {
+    const otlp = (operations: Operation[]) =>
+      operations
+        .filter(operation => operation.path.startsWith('/otlp'))
+        .map(operation => `${operation.method} ${operation.path}`)
+        .sort();
+    const expected = ['POST /otlp/v1/metrics', 'POST /otlp/v1/traces'];
+    expect(otlp(registeredOperations(mockHttpRegistrations))).toEqual(expected);
+    expect(otlp(specOperations(validated))).toEqual(expected);
+  });
 });
 
 describe('(b) auth: every operation requires the bearer token and declares a 401', () => {

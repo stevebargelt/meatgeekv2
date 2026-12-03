@@ -85,3 +85,20 @@ run "wiring" {
     error_message = "prod.tfvars must not turn native OTLP ingestion on (dev only, #433)"
   }
 }
+
+# #595 — the API's /otlp endpoint is handed both ingestion URLs, each only
+# while its module exists (asserted against the source: the URLs are unknown
+# under the mock).
+run "api_forward_urls" {
+  command = plan
+
+  assert {
+    condition     = can(regex("(?m)^\\s*otlp_traces_endpoint\\s*=\\s*var\\.enable_native_otlp \\? module\\.native_otlp\\[0\\]\\.otlp_traces_endpoint : \"\"\\s*$", regex("(?ms)^module \"azure_functions\" \\{\\n(.*?)^\\}", file("${path.module}/main.tf"))[0]))
+    error_message = "module.azure_functions must be handed the native-OTLP traces URL while the module is on"
+  }
+
+  assert {
+    condition     = can(regex("(?m)^\\s*otlp_metrics_endpoint\\s*=\\s*var\\.device_metrics_enabled \\? module\\.device_metrics\\[0\\]\\.otlp_metrics_endpoint : \"\"\\s*$", regex("(?ms)^module \"azure_functions\" \\{\\n(.*?)^\\}", file("${path.module}/main.tf"))[0]))
+    error_message = "module.azure_functions must be handed the device-metrics URL while the module is on"
+  }
+}
