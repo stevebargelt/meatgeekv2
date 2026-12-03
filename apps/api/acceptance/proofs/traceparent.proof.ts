@@ -1,5 +1,4 @@
-import { randomBytes } from 'crypto';
-
+import { newTraceId } from '../../src/shared/telemetry/trace-request-id';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { defineProofs } from '../lib/proof';
 
@@ -22,18 +21,10 @@ import { defineProofs } from '../lib/proof';
  * API-worker dependency rows for the unsampled one.
  */
 
-/** The parent span id every request names; only the trace id matters. */
-export const PARENT_SPAN_ID = '00f067aa0ba902b7';
+/** The parent span id every request names (#686's); only the trace id matters. */
+const PARENT_SPAN_ID = '00f067aa0ba902b7';
 
 const TRACE_ID = /^[0-9a-f]{32}$/;
-
-/** A new random W3C trace id: 32 lowercase hex, not all zeros. */
-function newTraceId(): string {
-  for (;;) {
-    const id = randomBytes(16).toString('hex');
-    if (!/^0+$/.test(id)) return id;
-  }
-}
 
 async function listDevices(
   api: AcceptanceApi,
