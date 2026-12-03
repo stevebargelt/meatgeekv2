@@ -1579,6 +1579,12 @@ paths:
         with one GET per device, at most 8 at a time. A device whose twin
         cannot be read is `unknown`; that never fails the list.
 
+        #297: every device also carries `liveness` (DeviceLiveness): Live,
+        Online or Offline, and its latest Reading's time, from one Readings
+        query per device. A device whose Readings cannot be read has
+        no `state` and `latestReadingAt: null`; that never fails the list.
+        The Readings queries' RU are added to `x-meatgeek-request-charge`.
+
         HAR-145: there is no POST /devices, so no such operation. A device is
         owned only by claiming it with POST /devices/claim.
       tags:
@@ -1713,6 +1719,8 @@ paths:
         HAR-143: the device carries `connection`, read from its IoT Hub twin.
         A twin that cannot be read gives `unknown`; that never fails the
         request.
+
+        #297: the device also carries `liveness`, as on GET /devices.
       tags:
         - devices
       parameters:
@@ -3784,6 +3792,8 @@ components:
             before HAR-145 removed that route.
         connection:
           $ref: '#/components/schemas/DeviceConnection'
+        liveness:
+          $ref: '#/components/schemas/DeviceLiveness'
     DeviceConfiguration:
       type: object
       description: |
@@ -3825,6 +3835,45 @@ components:
             When IoT Hub last heard from the device (ISO-8601 UTC, millisecond
             precision). `null` when it never has (IoT Hub's
             `0001-01-01T00:00:00Z`) or the twin could not be read.
+    DeviceState:
+      type: string
+      description: |
+        #297: a Device's state (GLOSSARY.md). `live`: its latest Reading is at
+        most 3 reading intervals old (`configuration.pollingInterval`, 30 s when
+        unset), whatever IoT Hub says. `online`: not Live, and IoT Hub says it is
+        connected. `offline`: not Live, and IoT Hub says it is not connected.
+      enum:
+        - live
+        - online
+        - offline
+    DeviceLiveness:
+      type: object
+      description: |
+        #297: the Device's state and when its latest Reading was taken, worked
+        out on every GET /devices and GET /devices/{id} and never stored. The
+        other routes that return a Device leave it out. Only Readings from the
+        caller's `claimedAt` onward count. Clients show "last Reading <age> ago"
+        from `latestReadingAt`, not IoT Hub's `connection.lastActivityAt`, which
+        lags by minutes.
+      required:
+        - latestReadingAt
+      additionalProperties: false
+      properties:
+        state:
+          $ref: '#/components/schemas/DeviceState'
+          description: |
+            Absent when MeatGeek does not know: no recent Reading and IoT Hub
+            could not be asked (`connection.state` is `unknown`), or the
+            Readings could not be read. Shown as "Status unknown"; it is not a
+            Device state.
+        latestReadingAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            The latest Reading's own timestamp (device clock, ISO-8601 UTC).
+            `null` when the Device has sent none since it was claimed, or the
+            Readings could not be read.
     DeviceListResponse:
       type: object
       description: |

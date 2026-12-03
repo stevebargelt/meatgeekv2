@@ -1,4 +1,4 @@
-import type { DeviceConnectionState } from '@meatgeekv2/api-interfaces';
+import type { DeviceConnectionState, DeviceState } from '@meatgeekv2/api-interfaces';
 
 import { DEFAULT_DEVICE_CONFIGURATION } from '../../shared/cosmos/devices-repository';
 
@@ -24,7 +24,7 @@ import { DEFAULT_DEVICE_CONFIGURATION } from '../../shared/cosmos/devices-reposi
  * (./device-connection.ts).
  */
 
-export type DeviceState = 'live' | 'online' | 'offline';
+export type { DeviceState };
 
 /**
  * The reading interval a Device has before its Owner sets one (seconds): the

@@ -27,6 +27,25 @@ export interface Device {
    * return a Device leave it out.
    */
   connection?: DeviceConnection;
+  /**
+   * #297: the Device's state and its latest Reading's time, worked out on
+   * every `GET /devices` and `GET /devices/{id}`. Never stored. The other
+   * routes that return a Device leave it out.
+   */
+  liveness?: DeviceLiveness;
+}
+
+/** #297: a Device's state (GLOSSARY.md). */
+export type DeviceState = 'live' | 'online' | 'offline';
+
+/**
+ * #297: `state` is absent when MeatGeek does not know ("Status unknown").
+ * `latestReadingAt` is the latest Reading's own timestamp since the claim, or
+ * `null` when there is none or the Readings could not be read.
+ */
+export interface DeviceLiveness {
+  state?: DeviceState;
+  latestReadingAt: string | null;
 }
 
 /** HAR-143: what IoT Hub says about a device's connection. */

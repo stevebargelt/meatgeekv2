@@ -31,11 +31,17 @@ import {
   READ_CHARGE,
   WRITE_CHARGE,
 } from '../../shared/cosmos/fake-devices-container.testing';
+import {
+  FakeTemperaturesContainer,
+  TEMPERATURES_QUERY_CHARGE,
+  routedDocument,
+} from '../../shared/cosmos/fake-temperatures-container.testing';
+import { TemperaturesRepository } from '../../shared/cosmos/temperatures-repository';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { DeviceTwinError } from '../../shared/iothub/device-twin';
 import { FakeTwinHub } from '../../shared/iothub/fake-device-twin.testing';
 import { deleteDeviceHandler, type DeleteDeviceDeps } from './delete-device';
-import { defaultDevicesDeps } from './devices-http';
+import { defaultDevicesDeps, type GetDevicesDeps } from './devices-http';
 import { getDeviceHandler } from './get-device';
 import { getDevicesHandler } from './get-devices';
 import { updateDeviceHandler } from './update-device';
@@ -45,6 +51,8 @@ const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
 const OTHER_OID = 'oid-zzzz-9999';
 const USER_ID = `${TID}:${OID}`;
+/** #297: the server clock the GETs judge `liveness` at. */
+const NOW = new Date('2026-12-03T12:00:00.000Z');
 const OTHER_USER_ID = `${TID}:${OTHER_OID}`;
 
 function encodedPrincipal(oid: string, tid = TID): string {
@@ -106,15 +114,19 @@ function setup() {
   const getRepository = jest.fn(() => new DevicesRepository(fake.asContainer()));
   const cooks = new FakeCooksContainer();
   const twins = new FakeTwinHub();
+  const temperatures = new FakeTemperaturesContainer();
   // DeleteDeviceDeps is the DevicesHandlerDeps every other route takes, plus
-  // the cook lock and the twin hub DELETE uses.
-  const deps: DeleteDeviceDeps = {
+  // the cook lock and the twin hub DELETE uses; GetDevicesDeps adds the
+  // Readings and the clock the GETs work out `liveness` from (#297).
+  const deps: DeleteDeviceDeps & GetDevicesDeps = {
     resolvePrincipal: principalFromRequest,
     getRepository,
     getCooksRepository: () => new CooksRepository(cooks.asContainer(), storedCookRules),
     getDeviceTwin: () => twins,
+    getTemperatures: () => new TemperaturesRepository(temperatures.asContainer()),
+    now: () => NOW,
   };
-  return { fake, deps, getRepository, cooks, twins };
+  return { fake, deps, getRepository, cooks, twins, temperatures };
 }
 
 function device(overrides: Partial<Device> = {}): Device {
@@ -149,7 +161,7 @@ function header(response: HttpResponseInit, name: string): string | undefined {
 type Handler = (
   request: HttpRequest,
   context: InvocationContext,
-  deps: DeleteDeviceDeps
+  deps: DeleteDeviceDeps & GetDevicesDeps
 ) => Promise<HttpResponseInit>;
 
 /** One valid, successful-path request per route, for the shared cases below. */
@@ -272,6 +284,9 @@ describe('HAR-20 devices routes — shared contract', () => {
 /** HAR-143: what a device whose twin could not be read reports. */
 const UNKNOWN = { state: 'unknown', lastActivityAt: null } as const;
 
+/** #297: no Reading and no answer from IoT Hub: "Status unknown". */
+const NOT_KNOWN = { latestReadingAt: null } as const;
+
 describe('GET /devices', () => {
   it('returns 200 { devices } for the caller only', async () => {
     const { fake, deps } = setup();
@@ -285,11 +300,13 @@ describe('GET /devices', () => {
     expect(response.status).toBe(200);
     expect(response.jsonBody).toEqual({
       devices: [
-        { ...device(), connection: UNKNOWN },
-        { ...device({ id: 'smoker-2', name: 'Patio' }), connection: UNKNOWN },
+        { ...device(), connection: UNKNOWN, liveness: NOT_KNOWN },
+        { ...device({ id: 'smoker-2', name: 'Patio' }), connection: UNKNOWN, liveness: NOT_KNOWN },
       ],
     });
-    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(String(QUERY_CHARGE));
+    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
+      String(QUERY_CHARGE + 2 * TEMPERATURES_QUERY_CHARGE)
+    );
   });
 
   it('HAR-143: maps each twin to connected / disconnected and its lastActivityTime', async () => {
@@ -383,7 +400,9 @@ describe('GET /devices', () => {
       ['smoker-3', UNKNOWN],
       ['smoker-4', { state: 'connected', lastActivityAt: '2026-11-20T12:00:00.000Z' }],
     ]);
-    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(String(QUERY_CHARGE));
+    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
+      String(QUERY_CHARGE + 4 * TEMPERATURES_QUERY_CHARGE)
+    );
     // Counts only: no device id reaches the log.
     const logged = [...logs, ...errors].join('\n');
     expect(logged).toContain(
@@ -404,7 +423,9 @@ describe('GET /devices', () => {
     const response = await getDevicesHandler(request(), context().ctx, deps);
 
     expect(response.status).toBe(200);
-    expect(response.jsonBody).toEqual({ devices: [{ ...device(), connection: UNKNOWN }] });
+    expect(response.jsonBody).toEqual({
+      devices: [{ ...device(), connection: UNKNOWN, liveness: NOT_KNOWN }],
+    });
   });
 
   it('HAR-143: never returns connectionStatus, even from a document stored with it', async () => {
@@ -417,6 +438,56 @@ describe('GET /devices', () => {
     expect(devices).toHaveLength(1);
     expect(devices[0]).not.toHaveProperty('connectionStatus');
     expect(JSON.stringify(response.jsonBody)).not.toContain('connectionStatus');
+  });
+
+  it('#297: each device carries liveness: Live from a recent Reading, else Online or Offline', async () => {
+    const { fake, deps, twins, temperatures } = setup();
+    fake.seed(device({ id: 'smoker-1', name: 'A' }));
+    fake.seed(device({ id: 'smoker-2', name: 'B' }));
+    fake.seed(device({ id: 'smoker-3', name: 'C' }));
+    twins.addDevice('smoker-1').setConnection('smoker-1', { connectionState: 'Disconnected' });
+    twins.addDevice('smoker-2').setConnection('smoker-2', { connectionState: 'Connected' });
+    twins.addDevice('smoker-3').setConnection('smoker-3', { connectionState: 'Disconnected' });
+    // 90 s old at the default 30 s interval: still Live. 91 s old: not.
+    const live = new Date(NOW.getTime() - 90_000).toISOString();
+    const old = new Date(NOW.getTime() - 91_000).toISOString();
+    temperatures.seed(routedDocument({ deviceId: 'smoker-1', enqueuedTime: live }));
+    temperatures.seed(routedDocument({ deviceId: 'smoker-2', enqueuedTime: old }));
+    const { ctx, logs } = context();
+
+    const response = await getDevicesHandler(request(), ctx, deps);
+
+    expect(response.status).toBe(200);
+    expect(response.jsonBody).toHaveProperty(['devices', 0, 'liveness'], {
+      state: 'live',
+      latestReadingAt: live,
+    });
+    expect(response.jsonBody).toHaveProperty(['devices', 1, 'liveness'], {
+      state: 'online',
+      latestReadingAt: old,
+    });
+    expect(response.jsonBody).toHaveProperty(['devices', 2, 'liveness'], {
+      state: 'offline',
+      latestReadingAt: null,
+    });
+    expect(logs.join('\n')).toContain('getDevices liveness live=1 online=1 offline=1 unknown=0');
+  });
+
+  it('#297: a Readings read that fails makes that device unknown and still answers 200', async () => {
+    const { fake, deps, twins, temperatures } = setup();
+    fake.seed(device());
+    twins.addDevice('smoker-1').setConnection('smoker-1', { connectionState: 'Connected' });
+    temperatures.failNext(503);
+    const { ctx, errors } = context();
+
+    const response = await getDevicesHandler(request(), ctx, deps);
+
+    expect(response.status).toBe(200);
+    expect(response.jsonBody).toHaveProperty(['devices', 0, 'liveness'], NOT_KNOWN);
+    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
+      String(QUERY_CHARGE + TEMPERATURES_QUERY_CHARGE)
+    );
+    expect(errors).toEqual([]);
   });
 
   it('takes identity only from the principal: ?userId= and x-user-id for another user are ignored', async () => {
@@ -455,8 +526,10 @@ describe('GET /devices/{id}', () => {
     const response = await getDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
     expect(response.status).toBe(200);
-    expect(response.jsonBody).toEqual({ ...device(), connection: UNKNOWN });
-    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(String(READ_CHARGE));
+    expect(response.jsonBody).toEqual({ ...device(), connection: UNKNOWN, liveness: NOT_KNOWN });
+    expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
+      String(READ_CHARGE + TEMPERATURES_QUERY_CHARGE)
+    );
   });
 
   it('HAR-143: carries the connection read from the device twin', async () => {
@@ -481,6 +554,31 @@ describe('GET /devices/{id}', () => {
     expect(twins.gets).toEqual(['smoker-1']);
   });
 
+  it('#297: carries liveness from the Readings since the caller claimed it', async () => {
+    const { fake, deps, twins, temperatures } = setup();
+    const claimedAt = new Date(NOW.getTime() - 10_000).toISOString();
+    fake.seed(device({ claimedAt }));
+    twins.addDevice('smoker-1').setConnection('smoker-1', { connectionState: 'Connected' });
+    // A Reading from before the claim is not the caller's.
+    temperatures.seed(
+      routedDocument({
+        deviceId: 'smoker-1',
+        enqueuedTime: new Date(NOW.getTime() - 11_000).toISOString(),
+      })
+    );
+
+    const response = await getDeviceHandler(
+      request({ params: { id: 'smoker-1' } }),
+      context().ctx,
+      deps
+    );
+
+    expect(response.jsonBody).toHaveProperty('liveness', {
+      state: 'online',
+      latestReadingAt: null,
+    });
+  });
+
   it('HAR-143: a twin failure makes the device unknown and still answers 200', async () => {
     const { fake, deps, twins } = setup();
     fake.seed({ ...device(), connectionStatus: 'online' } as Device);
@@ -491,7 +589,7 @@ describe('GET /devices/{id}', () => {
     const response = await getDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
     expect(response.status).toBe(200);
-    expect(response.jsonBody).toEqual({ ...device(), connection: UNKNOWN });
+    expect(response.jsonBody).toEqual({ ...device(), connection: UNKNOWN, liveness: NOT_KNOWN });
     expect(JSON.stringify(response.jsonBody)).not.toContain('connectionStatus');
     expect(logs.join('\n')).toContain('getDevice connection');
     expect(logs.join('\n')).not.toContain('smoker-1');

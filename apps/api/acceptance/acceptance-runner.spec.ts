@@ -329,6 +329,8 @@ interface StubOptions {
     readonly never?: boolean;
     readonly offsetMs?: number;
   };
+  /** #297: answer the two device GETs with this `liveness` instead. */
+  readonly liveness?: unknown;
   /** Answer this route with this status (and an RU header) instead. */
   readonly failRoute?: { readonly route: StubRoute; readonly status: number };
   /** Answer this route normally but without the RU header. */
@@ -815,6 +817,15 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           ? new Date(at + (options.lastActivity?.offsetMs ?? 0)).toISOString()
           : null,
       },
+      // #297, as GET /devices answers a device with no Reading since its
+      // claim: Offline when the hub says disconnected, else "Status unknown"
+      // (no state).
+      liveness:
+        'liveness' in options
+          ? options.liveness
+          : published
+            ? { state: 'offline', latestReadingAt: null }
+            : { latestReadingAt: null },
     };
   };
   const claimCodes = new Map<string, { code: string; consumedBy?: string }>();
@@ -4537,6 +4548,21 @@ describe('devices: the live connection (HAR-143, against the stub)', () => {
     expect(fakeClock.slept.length).toBe(sleptBefore);
   });
 
+  it('#297: fails when a device GET carries no liveness, or a state that is not one', async () => {
+    const missing = await runDevices({ liveness: undefined });
+    const unknownState = await runDevices({
+      liveness: { state: 'connected', latestReadingAt: null },
+    });
+
+    expect(missing.exitCode).not.toBe(0);
+    expect(missing.failures.join('\n')).toContain('device.liveness is undefined, not an object');
+    expect(unknownState.exitCode).not.toBe(0);
+    // The contract check meets the bad state before the proof's own check.
+    expect(unknownState.failures.join('\n')).toContain(
+      '/liveness/state must be equal to one of the allowed values'
+    );
+  });
+
   it('(a) accepts a hub clock up to 5 min behind the runner', async () => {
     const result = await runDevices({ lastActivity: { offsetMs: -CLOCK_SKEW_MS + 1_000 } });
 
@@ -5512,7 +5538,9 @@ describe('history cookId (#688, against the stub and a fake simdevice)', () => {
       failRoute: { route: 'POST /cooks/{cookId}/stop', status: 503 },
     });
 
-    expect(stopping.failures[0]).toContain(`FAIL ${GROUP} POST /cooks/{cookId}/stop stops the Cook`);
+    expect(stopping.failures[0]).toContain(
+      `FAIL ${GROUP} POST /cooks/{cookId}/stop stops the Cook`
+    );
     const taggedExec = lineOf(stopping, /^\s+EXEC\s+simdevice --twin --count 30 /);
     expect(taggedExec).toBeGreaterThanOrEqual(0);
     expect(taggedExec).toBeLessThan(lineOf(stopping, /^FAIL /));

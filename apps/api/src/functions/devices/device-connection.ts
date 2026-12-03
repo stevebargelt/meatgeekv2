@@ -113,7 +113,7 @@ async function readOne(
  * Runs `task` over `items` with at most `limit` running at once, keeping the
  * input order in the result. `task` must not reject.
  */
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: readonly T[],
   limit: number,
   task: (item: T) => Promise<R>

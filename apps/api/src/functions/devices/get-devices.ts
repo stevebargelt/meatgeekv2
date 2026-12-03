@@ -3,12 +3,13 @@ import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/fu
 import { unauthenticatedResponse } from '../../shared/auth/principal';
 import {
   correlationIdOf,
-  defaultDevicesDeps,
+  defaultGetDevicesDeps,
   jsonResponse,
   serverError,
-  type DevicesHandlerDeps,
+  type GetDevicesDeps,
 } from './devices-http';
 import { formatConnectionCounts, withConnections } from './device-connection';
+import { formatLivenessCounts, withLiveness } from './device-liveness';
 
 /**
  * HAR-20 (MG-80) — GET /devices: the authenticated caller's devices, read from
@@ -20,11 +21,15 @@ import { formatConnectionCounts, withConnections } from './device-connection';
  * HAR-143: each device carries `connection`, read from its IoT Hub twin (at
  * most 8 twin GETs at once). A twin that cannot be read makes that device
  * `unknown`; it never fails the list. The log line carries counts only.
+ *
+ * #297: each device also carries `liveness` (./device-liveness.ts): Live,
+ * Online or Offline and its latest Reading's time, one Readings query per
+ * device. Their RU are added to the list's.
  */
 export async function getDevicesHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: DevicesHandlerDeps = defaultDevicesDeps
+  deps: GetDevicesDeps = defaultGetDevicesDeps
 ): Promise<HttpResponseInit> {
   context.log('Processing getDevices request');
   const correlationId = correlationIdOf(request, context);
@@ -41,7 +46,14 @@ export async function getDevicesHandler(
     context.log(`getDevices returned ${devices.length} (requestCharge=${requestCharge} RU)`);
     const connected = await withConnections(devices, () => deps.getDeviceTwin());
     context.log(`getDevices connections ${formatConnectionCounts(connected.counts)}`);
-    return jsonResponse(200, { devices: connected.devices }, correlationId, requestCharge);
+    const live = await withLiveness(connected.devices, () => deps.getTemperatures(), deps.now());
+    context.log(`getDevices liveness ${formatLivenessCounts(live.counts)}`);
+    return jsonResponse(
+      200,
+      { devices: live.devices },
+      correlationId,
+      requestCharge + live.requestCharge
+    );
   } catch (error) {
     return serverError('getDevices', 'Failed to retrieve devices', error, correlationId, context);
   }

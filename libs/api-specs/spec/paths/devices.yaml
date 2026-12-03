@@ -33,6 +33,12 @@ devices-collection:
       with one GET per device, at most 8 at a time. A device whose twin
       cannot be read is `unknown`; that never fails the list.
 
+      #297: every device also carries `liveness` (DeviceLiveness): Live,
+      Online or Offline, and its latest Reading's time, from one Readings
+      query per device. A device whose Readings cannot be read has
+      no `state` and `latestReadingAt: null`; that never fails the list.
+      The Readings queries' RU are added to `x-meatgeek-request-charge`.
+
       HAR-145: there is no POST /devices, so no such operation. A device is
       owned only by claiming it with POST /devices/claim.
     tags: [devices]
@@ -167,6 +173,8 @@ device-item:
       HAR-143: the device carries `connection`, read from its IoT Hub twin.
       A twin that cannot be read gives `unknown`; that never fails the
       request.
+
+      #297: the device also carries `liveness`, as on GET /devices.
     tags: [devices]
     parameters:
       - $ref: '../components/parameters.yaml#/DeviceIdPath'

@@ -114,9 +114,9 @@ const configurationFieldsAreExhaustive: [UnmappedConfigurationField] extends [ne
 void configurationFieldsAreExhaustive;
 
 /** A devices document as Cosmos returns it: the Device fields but the live
- *  `connection`, plus system properties the static type cannot see. Never
- *  returned without {@link toDevice}. */
-type StoredDevice = Omit<Device, 'connection'>;
+ *  `connection` and `liveness` (#297), plus system properties the static type
+ *  cannot see. Never returned without {@link toDevice}. */
+type StoredDevice = Omit<Device, 'connection' | 'liveness'>;
 
 /** Projects a stored document onto the Device shape. Absent fields stay absent;
  *  a stored configuration keeps only its declared fields. */
