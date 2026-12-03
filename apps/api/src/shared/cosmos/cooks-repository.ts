@@ -64,11 +64,10 @@ void cookFieldsAreExhaustive;
 type StoredCook = Cook;
 
 /** A stored cook with the fields that are stored but never returned: the
- *  Smoker Ready rule's own state (#368, see
- *  apps/api/src/functions/cooks/active-cook/cook-smoker.ts); the Cook's Cuts and the Milestone rule's state (#355, see
- *  apps/api/src/functions/cooks/active-cook/cook-milestones.ts); and the `reachedAt` whose
- *  alert Apple accepted, for the smoker and per Milestone (#244, see
- *  apps/api/src/functions/cooks/active-cook/alerts-due.ts). The rules' own
+ *  Smoker Ready rule's own state (#368); the Cook's Cuts and the Milestone rule's state (#355);
+ *  and the `reachedAt` whose alert Apple accepted, for the smoker and per Milestone (#244).
+ *  The stored adapters in apps/api/src/functions/cooks/active-cook/active-cook.ts read and
+ *  write them. The rules' own
  *  state is {@link ActiveCookStoredFields}, private to the Active Cook module (#669). */
 export interface StoredCookDocument extends Cook, ActiveCookStoredFields {
   /** The Smoker Target lives in `targetTemps.grill` (#362: {@link projectCook} returns

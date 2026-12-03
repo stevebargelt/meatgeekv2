@@ -177,7 +177,7 @@ public actor StubCooks {
     /// unchanged keeps its state; any other starts pending, as the API
     /// does. A Smoker Target other than the current one (also after a
     /// clear) joins the history and makes Smoker Ready pending again; a
-    /// clear keeps the history (cook-smoker.ts `smokerTargetChange`). A cook
+    /// clear keeps the history (active-cook.ts `smokerTargetChange`). A cook
     /// that is not running is 409 COOK_NOT_ACTIVE.
     public func updateTargets(_ input: Operations.UpdateCookTargets.Input) -> Operations.UpdateCookTargets.Output {
         guard case .json(let request) = input.body else { return .undocumented(statusCode: 415, .init()) }

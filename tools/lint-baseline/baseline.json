@@ -102,12 +102,6 @@
     "@typescript-eslint/consistent-type-assertions": 1,
     "@typescript-eslint/no-non-null-assertion": 3
   },
-  "apps/api/src/functions/cooks/active-cook/cook-alarms.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 1
-  },
-  "apps/api/src/functions/cooks/active-cook/cook-milestones.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 7
-  },
   "apps/api/src/functions/cooks/active-cook/food-probe-alarm.spec.ts": {
     "@typescript-eslint/no-non-null-assertion": 1
   },
