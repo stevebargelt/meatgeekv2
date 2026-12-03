@@ -5449,7 +5449,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
 describe('history cookId (#688, against the stub and a fake simdevice)', () => {
   const GROUP = 'history cookId ›';
   const MEMBERSHIP = 'window membership';
-  const COST = 'cookId page cost: within 2 RU of the same window without cookId';
+  const COST = 'cookId page cost: at most 2 RU over the same window without cookId';
   /** The stub of the test's run. */
   const running = (): Stub => {
     if (!stub) throw new Error('no stub is running');
