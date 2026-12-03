@@ -215,9 +215,13 @@ builds a URL or a request for an API route by hand.
 MeatGeekKit returns the generated `Client` (module `MeatGeekAPI`) with a
 middleware that sets `Authorization: Bearer <token>` from the token provider's
 `accessToken()`, called once per request (`makeClient(baseURL:accessToken:)`
-takes a closure instead). Screens do not hold the client: they call it through
-`SessionModel.perform`, which ends the session on a 401 (see
-[Sign-in](#sign-in)). Each operation is a method named after its
+takes a closure instead). A second middleware, `TraceparentMiddleware`, sets a
+new W3C `traceparent` (version 00, random trace and span ids, sampled) on every
+request, `POST /negotiate` included, so each call starts a trace the API
+continues and returns as `X-Request-ID`. UI test mode runs on `StubAPI`, which
+sends nothing, so it carries neither header. Screens do not hold the client:
+they call it through `SessionModel.perform`, which ends the session on a 401
+(see [Sign-in](#sign-in)). Each operation is a method named after its
 `operationId`, returning an enum with one case per documented status:
 
 ```swift
