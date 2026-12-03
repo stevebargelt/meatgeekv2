@@ -7,6 +7,7 @@ import { AppRoutes } from '../app/app';
 import { HubFactoryProvider } from '../live/hub-context';
 import {
   BRISKET_BOX,
+  OFFSET,
   apiPath,
   createFakeHubs,
   deferred,
@@ -28,16 +29,20 @@ const COOK = makeCook({
 });
 const STOPPED_AT = '2026-11-20T23:15:00.000Z';
 
-/** GET /devices, GET /cooks/cook-1 answering `cook`, and `stop` answering each stop. */
+/**
+ * GET /devices (`devices` answers it; the default lists `device`), GET
+ * /cooks/cook-1 answering `cook`, and `stop` answering each stop.
+ */
 function fakeApi(
   cook: Cook | null,
   stop: (req: RecordedRequest) => Response = () =>
     jsonResponse(200, { ...COOK, status: 'completed', endTime: STOPPED_AT }),
-  device: Device = BRISKET_BOX
+  device: Device = BRISKET_BOX,
+  devices: () => Response | Promise<Response> = () => jsonResponse(200, { devices: [device] })
 ) {
   return installFetch(req => {
     const path = apiPath(req);
-    if (path === '/devices') return jsonResponse(200, { devices: [device] });
+    if (path === '/devices') return devices();
     if (req.method === 'GET' && path === '/cooks/cook-1') {
       return cook
         ? jsonResponse(200, cook)
@@ -359,6 +364,75 @@ describe('cook detail: Cuts and Milestones', () => {
     await screen.findByRole('heading', { name: 'Saturday brisket' });
     const [butt] = cutItems();
     expect(within(butt).getByText('No milestones.')).toBeTruthy();
+  });
+
+  it("shows no °F while the Device's unit is loading, then the celsius Device's °C (#649)", async () => {
+    const celsius: Device = { ...BRISKET_BOX, configuration: { temperatureUnit: 'celsius' } };
+    const devices = deferred<Response>();
+    const cook = makeCook({
+      ...COOK,
+      smokerRange: 25,
+      cuts: [
+        {
+          id: 'c',
+          name: 'Butt',
+          meatType: 'pork',
+          foodPort: 2,
+          milestones: [
+            { id: 'm', temperature: 203, action: 'pull', smokerTarget: 275, state: 'pending' },
+          ],
+        },
+      ],
+    });
+    const { requests } = fakeApi(cook, undefined, celsius, () => devices.promise);
+    renderPages('/cooks/cook-1');
+
+    // The cook has answered; /devices has not.
+    await waitFor(() => expect(requests.some(r => apiPath(r) === '/cooks/cook-1')).toBe(true));
+    await act(async () => {});
+    expect(document.body.textContent).not.toContain('°F');
+
+    await act(async () => devices.resolve(jsonResponse(200, { devices: [celsius] })));
+    await waitFor(() => expect(field('Smoker target')).toBe('107.2 °C'));
+    expect(field('Smoker range')).toBe('± 13.9 °C');
+    expect(within(cutItems()[0]).getByText('95 °C · pull · smoker to 135 °C')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('°F');
+  });
+
+  it("shows no temperatures when the Device's unit cannot be read, and says why (#649)", async () => {
+    fakeApi({ ...COOK, smokerRange: 25 }, undefined, BRISKET_BOX, () =>
+      jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'down', requestId: 'r' })
+    );
+    renderPages('/cooks/cook-1');
+
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    expect(
+      await screen.findByText("Temperatures are not shown: this cook's Device could not be read.")
+    ).toBeTruthy();
+    expect(field('Smoker target')).toBe('—');
+    expect(field('Smoker range')).toBe('—');
+    expect(screen.queryByRole('region', { name: 'Cuts' })).toBeNull();
+    expect(screen.queryByTestId('cook-chart')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/°[FC]/);
+  });
+
+  it("shows no temperatures, and says why, when the cook's Device is no longer listed (#649)", async () => {
+    // The caller's other Device is listed: its unit is not this cook's.
+    fakeApi({ ...COOK, smokerRange: 25 }, undefined, BRISKET_BOX, () =>
+      jsonResponse(200, { devices: [OFFSET] })
+    );
+    renderPages('/cooks/cook-1');
+
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    expect(
+      await screen.findByText(
+        "Temperatures are not shown: this cook's Device is no longer yours, so its unit is not known."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(field('Smoker target')).toBe('—');
+    expect(screen.queryByTestId('cook-chart')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/°[FC]/);
   });
 
   it("shows Milestone and Smoker Target temperatures in the device's unit", async () => {
@@ -829,6 +903,18 @@ describe('cook detail: Alarms (#296)', () => {
     );
     expect(requests.filter(r => apiPath(r) === ackPath)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+  });
+
+  it("still offers Acknowledge, naming no temperature, when the Device's unit cannot be read (#649)", async () => {
+    fakeApi({ ...COOK, alarms: [OPEN] }, undefined, BRISKET_BOX, () =>
+      jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'down', requestId: 'r' })
+    );
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    expect(alarm.textContent).toContain('Smoker out of Range');
+    expect(alarm.textContent).not.toMatch(/°|target|—/);
+    expect(within(alarm).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();
   });
 
   it('names the Cut and its Food Port on a Food Probe Lost Alarm (#298)', async () => {
