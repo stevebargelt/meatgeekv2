@@ -93,6 +93,7 @@ describe('#297 withLiveness', () => {
       { latestReadingAt: at(0) },
     ]);
     expect(result.counts).toEqual({ live: 0, online: 1, offline: 1, unknown: 1 });
+    expect(result.devices[2].liveness).not.toHaveProperty('state');
   });
 
   it('the latest Reading is the newest one the hub enqueued', async () => {

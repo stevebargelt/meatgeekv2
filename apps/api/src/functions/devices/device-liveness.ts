@@ -37,6 +37,7 @@ async function readOne(
     const notBefore = boundedStartTime(undefined, claimedAtBound(device));
     const latest = await readings.getLatestReading(
       device.id,
+      // Stryker disable next-line ConditionalExpression: getLatestReading reads { notBefore: undefined } as no bound, the same as {}
       notBefore !== undefined ? { notBefore } : {}
     );
     const latestReadingAt = latest.status === 'found' ? latest.reading.timestamp : null;
@@ -78,7 +79,7 @@ export async function withLiveness(
   try {
     readings = getTemperatures();
   } catch {
-    readings = undefined;
+    // No repository: every Device is unknown (readings stays undefined).
   }
   const port = readings;
   const reads = await mapWithConcurrency(devices, limit, device =>

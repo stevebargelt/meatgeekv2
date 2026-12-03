@@ -592,6 +592,7 @@ describe('GET /devices/{id}', () => {
     expect(response.jsonBody).toEqual({ ...device(), connection: UNKNOWN, liveness: NOT_KNOWN });
     expect(JSON.stringify(response.jsonBody)).not.toContain('connectionStatus');
     expect(logs.join('\n')).toContain('getDevice connection');
+    expect(logs.join('\n')).toContain('getDevice liveness live=0 online=0 offline=0 unknown=1');
     expect(logs.join('\n')).not.toContain('smoker-1');
   });
 
