@@ -20,7 +20,7 @@ public actor InjectedTokenProvider: TokenProvider {
     private var account: SignedInAccount?
 
     /// Nil when the variable is unset or empty, or is not a JWT whose claims
-    /// name an account.
+    /// name an account or an app.
     public init?(environment: [String: String]) {
         let raw = environment[Self.environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !raw.isEmpty, let account = Self.account(fromJWT: raw) else { return nil }
@@ -45,8 +45,14 @@ public actor InjectedTokenProvider: TokenProvider {
 
     public var currentAccount: SignedInAccount? { account }
 
+    /// The name an app-only token signs in as: the pipeline agent run's
+    /// identity has no person's name or username to show.
+    static let appOnlyDisplayName = "Verify agent"
+
     /// The account a JWT's payload names: `name` to show (or the username),
     /// and `email`, `upn`, `preferred_username` or `unique_name` as the email.
+    /// An app-only token (none of those, but an `appid` or `azp`) is
+    /// `Verify agent` with no email.
     static func account(fromJWT jwt: String) -> SignedInAccount? {
         let parts = jwt.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { return nil }
@@ -58,8 +64,11 @@ public actor InjectedTokenProvider: TokenProvider {
             (claims[key] as? String).flatMap { $0.isEmpty ? nil : $0 }
         }
         let username = text("email") ?? text("upn") ?? text("preferred_username") ?? text("unique_name")
-        guard let displayName = text("name") ?? username else { return nil }
-        return SignedInAccount(displayName: displayName, email: username)
+        if let displayName = text("name") ?? username {
+            return SignedInAccount(displayName: displayName, email: username)
+        }
+        guard text("appid") ?? text("azp") != nil else { return nil }
+        return SignedInAccount(displayName: appOnlyDisplayName, email: nil)
     }
 }
 #endif
