@@ -87,13 +87,14 @@ describe('#297 withLiveness', () => {
       clock(16)
     );
 
-    expect(result.devices.map(d => d.liveness)).toEqual([
+    // Strict: an unknown state is an absent `state`, not `state: undefined`.
+    expect(result.devices.map(d => d.liveness)).toStrictEqual([
       { state: 'online', latestReadingAt: at(0) },
       { state: 'offline', latestReadingAt: at(0) },
       { latestReadingAt: at(0) },
     ]);
-    expect(result.counts).toEqual({ live: 0, online: 1, offline: 1, unknown: 1 });
     expect(result.devices[2].liveness).not.toHaveProperty('state');
+    expect(result.counts).toEqual({ live: 0, online: 1, offline: 1, unknown: 1 });
   });
 
   it('the latest Reading is the newest one the hub enqueued', async () => {
@@ -164,7 +165,7 @@ describe('#297 withLiveness', () => {
       clock(1)
     );
 
-    expect(result.devices.map(d => d.liveness)).toEqual([
+    expect(result.devices.map(d => d.liveness)).toStrictEqual([
       { latestReadingAt: null },
       { state: 'live', latestReadingAt: at(0) },
     ]);
@@ -180,7 +181,7 @@ describe('#297 withLiveness', () => {
       clock(0)
     );
 
-    expect(result.devices[0].liveness).toEqual({ latestReadingAt: null });
+    expect(result.devices[0].liveness).toStrictEqual({ latestReadingAt: null });
     expect(result.requestCharge).toBe(0);
   });
 

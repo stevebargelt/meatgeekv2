@@ -567,16 +567,17 @@ describe('GET /devices/{id}', () => {
       })
     );
 
-    const response = await getDeviceHandler(
-      request({ params: { id: 'smoker-1' } }),
-      context().ctx,
-      deps
-    );
+    const { ctx, logs } = context();
+
+    const response = await getDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
     expect(response.jsonBody).toHaveProperty('liveness', {
       state: 'online',
       latestReadingAt: null,
     });
+    // Counts only: no device id reaches the log.
+    expect(logs.join('\n')).toContain('getDevice liveness live=0 online=1 offline=0 unknown=0');
+    expect(logs.join('\n')).not.toContain('smoker-1');
   });
 
   it('HAR-143: a twin failure makes the device unknown and still answers 200', async () => {
