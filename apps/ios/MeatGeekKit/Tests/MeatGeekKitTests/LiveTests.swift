@@ -359,6 +359,22 @@ struct UntilTests {
         // Every tenth gap is a pause: 60 counted gaps of 0.5 s need 66 checks.
         #expect(checks == 66)
     }
+
+    @Test("a gap of exactly untilPause is a pause and does not count")
+    func gapOfUntilPauseIsAPause() async {
+        let now = Box(Duration.zero)
+        var checks = 0
+        await withKnownIssue {
+            await until("a hung wait with 1 s gaps", elapsed: { now.value }) {
+                checks += 1
+                now.value += checks.isMultiple(of: 2) ? untilPause : .milliseconds(500)
+                return false
+            }
+        }
+        // Only the odd checks' 0.5 s gaps count: 60 of them need 119 checks.
+        // Were a 1 s gap counted, 20 pairs of 1.5 s would end it at check 40.
+        #expect(checks == 119)
+    }
 }
 
 // MARK: - LiveConnection

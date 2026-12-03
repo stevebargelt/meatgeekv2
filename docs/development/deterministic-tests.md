@@ -161,7 +161,10 @@ that would otherwise never finish, so it cannot turn a slow pass into a failure.
   whose deadline has passed.
 - **`until(what) { condition }`** (`LiveTests.swift`, shared by every
   MeatGeekKit test) yields until the condition holds. After
-  `untilHangGuard` (30 s) it records an issue naming `what` and returns. The
+  `untilHangGuard` (30 s) of checking it records an issue naming `what` and
+  returns. A gap of `untilPause` (1 s) or more between two checks is the
+  whole process paused, as on a freshly erased simulator's first run, and
+  does not count (#658). The
   waits it guards come true in well under a second, so the limit is a hang
   guard, not a timing bet: it stops a stuck wait from running into the test
   plan's 300 s allowance with no clue which wait stuck. It is the one
