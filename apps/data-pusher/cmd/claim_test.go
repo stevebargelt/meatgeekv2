@@ -103,18 +103,21 @@ func TestClaimCode_PusherBinary(t *testing.T) {
 	}
 }
 
-// captureLogs sends logrus output to a buffer at debug level for the test.
+// captureLogs sets logrus up as the service does (setupLogging, debug level)
+// and sends its output to a buffer for the test.
 func captureLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 	buf := &syncBuffer{}
-	out, level, formatter := logrus.StandardLogger().Out, logrus.GetLevel(), logrus.StandardLogger().Formatter
+	std := logrus.StandardLogger()
+	out, level, formatter := std.Out, logrus.GetLevel(), std.Formatter
+	hooks := std.ReplaceHooks(make(logrus.LevelHooks))
+	setupLogging(true)
 	logrus.SetOutput(buf)
-	logrus.SetLevel(logrus.DebugLevel)
-	logrus.SetFormatter(&logrus.JSONFormatter{})
 	t.Cleanup(func() {
 		logrus.SetOutput(out)
 		logrus.SetLevel(level)
 		logrus.SetFormatter(formatter)
+		std.ReplaceHooks(hooks)
 	})
 	return buf
 }

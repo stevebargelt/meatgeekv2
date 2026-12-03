@@ -96,7 +96,7 @@ a second `ExecStart` for a `Type=simple` service. Check it took:
 ```sh
 systemctl cat meatgeek-controller            # shows divider.conf after the unit
 journalctl -u meatgeek-controller -n 50 --no-pager | grep divider
-# Starting MeatGeek controller: divider probe-high
+# {"time":"…","level":"info","msg":"Starting MeatGeek controller","divider":"probe-high"}
 ```
 
 The second line appears once the new build runs. Then the probes read what
@@ -271,18 +271,15 @@ apps/data-pusher/deploy/revoke-device.sh --device-id meatgeek-abcdef12
 ```
 
 This disables the device's DPS enrollment and its IoT Hub identity. The hub
-then refuses it, and it cannot register again. Nothing is deleted.
+then refuses it, and it cannot register again. It also removes the Device's
+telemetry certificate from the `meatgeek-v2-dev-device-telemetry` app, so the
+Pi's collector can no longer send telemetry. Your `az` login needs to be able
+to change that app, as for onboarding. Nothing in DPS or IoT Hub is deleted,
+and running it again changes nothing (`already revoked`). Then release the
+device in the web app. The script does not change who owns it.
 
-The script does not yet remove the Device's telemetry certificate from the
-device-telemetry app, so a lost Pi could still send telemetry (never
-Readings). Remove it by hand:
-
-```sh
-app=$(az ad app list --display-name meatgeek-v2-dev-device-telemetry --query "[0].appId" -o tsv)
-az ad app credential list --id "$app" --cert --query "[?displayName=='meatgeek-abcdef12'].keyId" -o tsv
-az ad app credential delete --id "$app" --cert --key-id <keyId from the line above>
-``` Then
-release the device in the web app. The script does not change who owns it.
+**Release keeps the certificate.** Releasing a device changes only its owner,
+so its collector keeps sending telemetry. Only revoke removes it.
 
 The onboarding command refuses a revoked device with exit 4:
 
@@ -296,6 +293,9 @@ the onboarding command with `REINSTATE=1`:
 ```sh
 REINSTATE=1 apps/data-pusher/deploy/onboard-pi.sh pi@<lan ip>
 ```
+
+It adds the Pi's telemetry certificate to the app again
+(`telemetry certificate added` in its output).
 
 A re-imaged Pi with the same serial number has the same device id and a new
 key. The command replaces the certificate in its enrollment (`certificate

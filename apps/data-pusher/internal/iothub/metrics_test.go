@@ -1,6 +1,7 @@
 package iothub
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -111,7 +112,7 @@ func TestConnected_FalseWhenLostWhileConnecting(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 
 	c.mu.Lock()
-	err = c.ensureConnectedLocked()
+	err = c.ensureConnectedLocked(context.Background())
 	c.mu.Unlock()
 	if err != nil {
 		t.Fatalf("connect: %v", err)

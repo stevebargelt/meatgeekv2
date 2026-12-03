@@ -27,19 +27,19 @@ func testMetrics(t *testing.T) *telemetry.Metrics {
 	return telemetrytest.New(t).Metrics("test-device", clocktest.New(time.Unix(0, 0)))
 }
 
-// failingClient stands in for iothub.AzureClient while IoT Hub refuses
+// refusingClient stands in for iothub.AzureClient while IoT Hub refuses
 // publishes: PublishTelemetry fails with err, and Connected is false as the
 // real client's is when it cannot publish.
-type failingClient struct {
+type refusingClient struct {
 	*iothub.MockClient
 	err error
 }
 
-func (c *failingClient) PublishTelemetry(context.Context, []byte, map[string]string) error {
+func (c *refusingClient) PublishTelemetry(context.Context, []byte, map[string]string) error {
 	return c.err
 }
 
-func (c *failingClient) Connected() bool { return false }
+func (c *refusingClient) Connected() bool { return false }
 
 // publishOnce runs runPublisher over a queue holding one reading until it has
 // recorded one publish with outcome, then stops it. It never waits out
@@ -79,7 +79,7 @@ func publishOnce(t *testing.T, client publishClient, outcome string) *telemetryt
 // as an error, one it takes as a success.
 func TestRunPublisher_RecordsREDMetrics(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
-		r := publishOnce(t, &failingClient{MockClient: iothub.NewMockClient(), err: errors.New("iothub: not connected")}, telemetry.OutcomeError)
+		r := publishOnce(t, &refusingClient{MockClient: iothub.NewMockClient(), err: errors.New("iothub: not connected")}, telemetry.OutcomeError)
 		if n := r.Count(telemetry.OpPublish, telemetry.OutcomeSuccess); n != 0 {
 			t.Errorf("successes = %d, want 0", n)
 		}

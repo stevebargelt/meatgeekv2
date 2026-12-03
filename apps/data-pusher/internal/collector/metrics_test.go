@@ -54,13 +54,13 @@ func TestPoll_RecordsREDMetrics(t *testing.T) {
 		}
 	}()
 
-	if err := c.pollOnce(ctx); err != nil {
+	if err := c.poll(ctx); err != nil {
 		t.Fatalf("first poll: %v", err)
 	}
-	if err := c.pollOnce(ctx); err == nil {
+	if err := c.poll(ctx); err == nil {
 		t.Fatal("second poll: want the 500 as an error")
 	}
-	if err := c.pollOnce(ctx); err != nil {
+	if err := c.poll(ctx); err != nil {
 		t.Fatalf("third poll: %v", err)
 	}
 

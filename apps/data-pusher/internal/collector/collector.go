@@ -116,9 +116,7 @@ func (c *Collector) Start(ctx context.Context) error {
 	ticker := time.NewTicker(c.pollInterval)
 	defer ticker.Stop()
 
-	if err := c.pollOnce(ctx); err != nil {
-		logrus.WithError(err).Warn("Initial poll failed")
-	}
+	c.pollOnce(ctx, logrus.WarnLevel, "Initial poll failed")
 
 	for {
 		select {
@@ -126,17 +124,24 @@ func (c *Collector) Start(ctx context.Context) error {
 			logrus.Info("Temperature collection stopped")
 			return ctx.Err()
 		case <-ticker.C:
-			if err := c.pollOnce(ctx); err != nil {
-				logrus.WithError(err).Error("Poll failed")
-			}
+			c.pollOnce(ctx, logrus.ErrorLevel, "Poll failed")
 		}
 	}
 }
 
-func (c *Collector) pollOnce(ctx context.Context) error {
+// pollOnce runs one poll inside a fresh `collector.poll` span and, when it
+// fails, logs failMsg at level inside that span, so the line carries the
+// poll's trace_id and span_id.
+func (c *Collector) pollOnce(ctx context.Context, level logrus.Level, failMsg string) {
 	ctx, span := c.tracer.Start(ctx, "collector.poll")
 	defer span.End()
 
+	if err := c.poll(ctx); err != nil {
+		logrus.WithContext(ctx).WithError(err).Log(level, failMsg)
+	}
+}
+
+func (c *Collector) poll(ctx context.Context) error {
 	done := c.metrics.Start(telemetry.OpPoll)
 	status, err := c.fetchDeviceStatus(ctx)
 	done(err)
