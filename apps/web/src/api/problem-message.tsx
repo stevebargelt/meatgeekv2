@@ -1,7 +1,8 @@
 import type { ApiProblem } from './problem';
 
 /**
- * An error line with the server's message and, when known, its request id; or,
+ * An error line with the server's message and, when known, the id a User can
+ * quote (the trace id, else the body's request id); or,
  * while the page is leaving for sign-in, a quiet status instead of an error.
  */
 export function ProblemMessage({ problem }: { problem: ApiProblem }) {

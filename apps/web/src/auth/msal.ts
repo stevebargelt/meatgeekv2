@@ -64,7 +64,8 @@ const SIGN_IN_INTERACTIONS: ReadonlySet<InteractionType | null> = new Set([
  * ACQUIRE_TOKEN_SUCCESS or _FAILURE of interaction type Redirect, on the
  * page Entra sends the browser back to, both for the first sign-in and for
  * signing in again when silent renewal cannot. Register before
- * `initialize()`, which handles that return.
+ * `handleRedirectPromise`, which handles that return (`MsalProvider` calls it
+ * on mount).
  */
 export function trackSignIn(instance: IPublicClientApplication): void {
   instance.addEventCallback(event => {

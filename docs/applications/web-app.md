@@ -152,7 +152,8 @@ the API normalizes it and judges it.
 | 400                             | The API's message                                                                                                                     |
 | 503                             | "The device service is busy — try again."                                                                                             |
 
-Every answer keeps the request id visible. The code lives only in the form's
+Every answer keeps the trace id visible (the request id when the header cannot
+be read; see [API client](#api-client)). The code lives only in the form's
 state: not in a store, the URL or local storage, and nothing logs it.
 
 ### Release a device (devices page)
