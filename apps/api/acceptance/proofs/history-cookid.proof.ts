@@ -46,11 +46,20 @@ import { expectSimDeviceExit0, parseSentReading, registerSimulatedDevice } from 
  *      `startTime`; every one is stamped before `endTime` (so the last is, and
  *      none sent after the stop is in it); every one is a Reading steps 3 and
  *      4 sent; and every Reading they sent stamped more than
- *      {@link INSIDE_MARGIN_MS} inside the window is in it. Prints `METRIC history-ru-cookid`, the
- *      page's `x-meatgeek-request-charge`, beside telemetry-volume's
- *      `history-ru-first-page` (the same `limit=1000` page without `cookId`:
- *      the Cook's point read should add about 1 RU);
- *   7. always: no Cook is left active on the simulated device.
+ *      {@link INSIDE_MARGIN_MS} inside the window is in it. Prints `METRIC
+ *      history-ru-cookid`, the page's `x-meatgeek-request-charge`, and
+ *      `history-readings-cookid`, its Reading count;
+ *   7. `cookId page cost` (#718): `GET /temperatures/history?deviceId=<sim>
+ *      &startTime=<startTime>&endTime=<endTime>&limit=1000`, the same window
+ *      asked by time without `cookId`, is one page of as many Readings as
+ *      step 6's; prints its charge as `METRIC history-ru-cookid-baseline`.
+ *      Step 6's charge is at most this one + {@link COST_SLACK_RU}: the
+ *      Cook's point read adds about 1 RU, and the `cookId` filter keeps the
+ *      page query on the (`deviceId`, enqueued time) composite index (#588).
+ *      Not telemetry-volume's `history-ru-first-page`: that page holds 1000
+ *      Readings, this one a minute and a half's, and Cosmos charges by what a
+ *      query reads and returns;
+ *   8. always: no Cook is left active on the simulated device.
  *
  * Why the first Reading may be stamped a little BEFORE `startTime`: the window
  * is on the hub's enqueued time, and a Reading's `timestamp` is the Device's,
@@ -86,6 +95,10 @@ export const START_BOUND = { beforeMs: 1_000, afterMs: 2_000 };
  *  `[startTime, endTime)` must be in the page. The margin covers the gap
  *  between a Reading's stamp and the hub's enqueued time at either end. */
 const INSIDE_MARGIN_MS = 2_000;
+
+/** Step 7: the `cookId` page may cost this many RU more than the same window
+ *  without `cookId` (the Cook's point read is about 1). */
+export const COST_SLACK_RU = 2;
 
 const SIMDEVICE_SLACK_MS = 120_000;
 
@@ -131,6 +144,8 @@ export default defineProofs('history cookId', () => {
   let untagged: number[] = [];
   let tagged: number[] = [];
   let drained = false;
+  /** Step 6's page: its charge and Reading count, once its checks passed. */
+  let cookIdPage: { readonly charge: number; readonly readings: number } | undefined;
 
   const currentReading = (api: AcceptanceApi) =>
     api.request<TemperatureReading>({
@@ -308,7 +323,7 @@ export default defineProofs('history cookId', () => {
             run.ended
           );
           // Stopped whether or not the tagged Readings showed: no Cook is left
-          // running on the twin (step 7 would stop it too).
+          // running on the twin (step 8 would stop it too).
           const response = await stopCook(api, active.id);
           return { sending, response };
         });
@@ -386,9 +401,11 @@ export default defineProofs('history cookId', () => {
         });
         api.expectStatus(response, 200);
         // The runner already failed a response without a numeric charge.
-        api.metric('history-ru-cookid', response.requestCharge ?? NaN);
+        const charge = response.requestCharge ?? NaN;
+        api.metric('history-ru-cookid', charge);
         const { readings } = response.body;
         api.check(response, Array.isArray(readings), 'body.readings is not an array');
+        api.metric('history-readings-cookid', readings.length);
         api.check(
           response,
           response.body.hasMore === false,
@@ -439,6 +456,43 @@ export default defineProofs('history cookId', () => {
           missing.length === 0,
           `${missing.length} Reading(s) sent well inside the Cook's window are not in its page` +
             (missing.length > 0 ? `, the first stamped ${iso(missing[0])}` : '')
+        );
+        cookIdPage = { charge, readings: readings.length };
+      },
+    },
+    {
+      name: `cookId page cost: within ${COST_SLACK_RU} RU of the same window without cookId`,
+      async run(api: AcceptanceApi) {
+        if (!cookIdPage || !stopped) {
+          throw new Error("the Cook's page was not read by an earlier proof");
+        }
+        const query = new URLSearchParams({
+          deviceId: api.simulatedDeviceId,
+          startTime: stopped.startTime,
+          endTime: stopped.endTime,
+          limit: '1000',
+        });
+        const response = await api.request<TemperatureHistoryResponse>({
+          method: 'GET',
+          path: `/temperatures/history?${query.toString()}`,
+          route: '/temperatures/history',
+        });
+        api.expectStatus(response, 200);
+        const baseline = response.requestCharge ?? NaN;
+        api.metric('history-ru-cookid-baseline', baseline);
+        const { readings } = response.body;
+        api.check(response, Array.isArray(readings), 'body.readings is not an array');
+        api.check(
+          response,
+          response.body.hasMore === false && readings.length === cookIdPage.readings,
+          `the window without cookId holds ${readings.length} Reading(s), the cookId page ` +
+            `${cookIdPage.readings}: not the same page (hasMore ${String(response.body.hasMore)})`
+        );
+        api.check(
+          response,
+          cookIdPage.charge <= baseline + COST_SLACK_RU,
+          `history-ru-cookid ${cookIdPage.charge} is more than history-ru-cookid-baseline ` +
+            `${baseline} + ${COST_SLACK_RU} RU: the cookId filter costs more than the Cook's point read`
         );
       },
     },
