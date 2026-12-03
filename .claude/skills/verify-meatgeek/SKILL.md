@@ -1,6 +1,6 @@
 ---
 name: verify-meatgeek
-description: Drive the MeatGeek web app (apps/web) in real Chromium against the live dev API, SignalR and Cosmos, signed in as your az user, and capture screenshots, ARIA snapshots and API logs as proof. Use to prove a web or API change works for a User, to reproduce a bug a User would see, or to check the deployed web app; not for unit or offline e2e tests (those are `npx nx e2e web-e2e`).
+description: Drive the MeatGeek web app (apps/web, real Chromium) or iOS app (apps/ios, an iPhone simulator) against the live dev API, SignalR and Cosmos, signed in as your az user, and capture screenshots, accessibility trees and API logs as proof. Use to prove a web, iOS or API change works for a User, to reproduce a bug a User would see, or to check the deployed web app; not for unit, stubbed UI or offline e2e tests (`npx nx e2e web-e2e`, the MeatGeek test plan).
 ---
 
 # Verify MeatGeek
@@ -104,3 +104,40 @@ Stops only the server whose pid this run recorded; the evidence stays in
 `$VERIFY_EVIDENCE_DIR`. A journey that started a Cook stops it (and says so in
 `steps.log`); one that claimed the verification Device releases it only if the journey
 claimed it. Never `pkill node`/`vite`: other servers on this machine are not yours.
+
+## iOS
+
+The same idea for `apps/ios`: this checkout's **Debug** build in a simulator this run
+creates, against dev, driven by XCUITest (`MeatGeekLiveUITests/VerifyUITests.swift`, only
+in the `Verify` test plan). Sign-in is substituted differently: the app's Debug-only
+`InjectedTokenProvider` takes your `az` API token from `MEATGEEK_VERIFY_ACCESS_TOKEN`, so
+the app starts signed in and no Microsoft page is shown. Release builds do not contain it.
+Everything after that is the real API, SignalR and Cosmos.
+
+Needs a Mac with Xcode 26 and an iPhone 17 simulator runtime. One iOS run at a time
+(`dist/.verify/ios.lock`); the build cache `dist/.verify/ios-derived-data` is shared.
+
+```bash
+eval "$($S/scripts/verify.sh run-dir)"
+$S/scripts/ios.sh launch                 # create + boot this run's simulator, build app + tests (Debug)
+$S/scripts/ios.sh doctor                 # Xcode, az, API, this run's simulator booted, build present
+$S/scripts/ios.sh drive cook-history     # read-only: Cooks tab -> newest completed Cook -> Completed
+$S/scripts/ios.sh drive start-stop       # Verification Device: start, pushed Reading, stop (simdevice env)
+$S/scripts/ios.sh stop                   # delete this run's simulator (recorded udid only)
+```
+
+- `launch` prints `ready: Debug build of <sha>` (and says when `apps/ios` has uncommitted
+  changes, which are built too). The first build takes minutes; later ones are incremental.
+- `drive` prints the test's `PASS`/`FAIL` step lines, then `RESULT PASS|FAIL|SKIP`.
+  `start-stop` reads the claim code from simdevice (claims the Device only if it is
+  unclaimed), runs simdevice `--twin` in the background for the Readings, and stops any
+  Cook it started if a step fails. The Device stays claimed.
+- Evidence: `$VERIFY_EVIDENCE_DIR/ios-<journey>/` with `N-<name>.png`, `N-<name>.tree.txt`
+  (the accessibility tree), `steps.log`, `simdevice.log`; the `.xcresult` and full
+  xcodebuild log stay in `$VERIFY_RUN_DIR/state/`. `drive` deletes its evidence and fails
+  if a token turns up in it.
+- A new journey: a `test…` method in `VerifyUITests` (reuse `Proof`'s steps and the
+  `LiveProofUITests.ID` accessibility ids, take `Self.shot(app, name)`), and a `drive`
+  case in `ios.sh` that passes its inputs as `TEST_RUNNER_MEATGEEK_VERIFY_*`.
+- Never `xcrun simctl delete all` or erase a simulator you did not create: `stop` deletes
+  only the udid in `$VERIFY_RUN_DIR/state/simulator.udid`.

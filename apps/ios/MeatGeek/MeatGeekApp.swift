@@ -71,7 +71,7 @@ enum AppComposition {
         }
         // #401: the live proof turns on the connection log.
         let log = LiveConnectionLog.from(environment: environment, now: { Date() })
-        let session = makeSession(bundle: bundle, log: log)
+        let session = makeSession(bundle: bundle, log: log, environment: environment)
         let live = LiveServices(createHub: SignalRLiveHub.factory, log: log)
         let activities = ActivityKitLiveActivities()
         let notifications = NotificationsModel(port: SystemNotifications.shared, session: session, defaults: .standard)
@@ -88,7 +88,10 @@ enum AppComposition {
     }
 
     @MainActor
-    static func makeSession(bundle: Bundle, log: LiveConnectionLog? = nil) -> SessionModel {
+    static func makeSession(
+        bundle: Bundle, log: LiveConnectionLog? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> SessionModel {
         switch AppConfig.parse(infoDictionary: bundle.infoDictionary) {
         case .invalid(let problems):
             return .unavailable(
@@ -97,6 +100,18 @@ enum AppComposition {
         case .notConfigured:
             return .notConfigured()
         case .ready(let config):
+            #if DEBUG
+            // Debug builds only: the verify-meatgeek skill launches the app
+            // with an access token for the API, so an agent drives the real
+            // app against dev without Microsoft's sign-in sheet. Release
+            // builds have no InjectedTokenProvider and never read the variable.
+            if let injected = InjectedTokenProvider(environment: environment) {
+                return SessionModel(
+                    tokenProvider: injected,
+                    api: APIClientFactory.makeClient(baseURL: config.apiBaseURL, tokenProvider: injected)
+                )
+            }
+            #endif
             do {
                 let provider = try MSALTokenProvider(
                     config: config,

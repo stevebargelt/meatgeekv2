@@ -4,6 +4,7 @@
 #   verify.sh launch               build this checkout's web app and serve it on :4200 (needs VERIFY_RUN_DIR)
 #   verify.sh doctor               read-only: az, API, and the :4200 server is ours and this build
 #   verify.sh api METHOD PATH [JSON]  call the dev API as the az user; prints status and body
+#   verify.sh token                print the az user's API access token (for ios.sh; never log it)
 #   verify.sh stop                 stop the server this run started (by its pid file only)
 set -euo pipefail
 
@@ -82,6 +83,11 @@ case "${1:-}" in
     out=$(curl "${args[@]}" "$(api_base)$path")
     echo "$out"
     [ -n "${VERIFY_EVIDENCE_DIR:-}" ] && printf '%s %s %s\n%s\n\n' "$(date -u +%FT%TZ)" "$method" "$path" "$out" >>"$VERIFY_EVIDENCE_DIR/api.log"
+    ;;
+
+  token)
+    # For a launcher that hands it to the app (ios.sh); never echo it into a log.
+    token
     ;;
 
   stop)
