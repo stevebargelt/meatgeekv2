@@ -354,8 +354,9 @@ interface StubOptions {
   readonly historyCookIdCharge?: string;
   /** #688: GET /temperatures/history?cookId= selects the Readings by their
    *  `cookId` tag (the pre-#588 behaviour), by time with no `endTime`, or
-   *  with a Reading of another sender's in the window. */
-  readonly historyCookIdFault?: 'by-tag' | 'open-ended' | 'foreign-reading';
+   *  with a Reading of another sender's in the window, or only the window's
+   *  first Reading. */
+  readonly historyCookIdFault?: 'by-tag' | 'open-ended' | 'foreign-reading' | 'truncated';
   /** Echo the caller's Authorization header back in bodies and headers. */
   readonly echoAuthorization?: boolean;
   /** Start cooks on any device, registered or not (the pre-HAR-26 behaviour). */
@@ -2096,6 +2097,7 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
               simReading(new Date(Date.parse(all[0].timestamp) + 500).toISOString())
             );
           }
+          if (options.historyCookIdFault === 'truncated') all.splice(1);
           send(200, pageOf(all, limit, 'c-').body, route, options.historyCookIdCharge);
           return;
         }
@@ -5476,6 +5478,46 @@ describe('history cookId (#688, against the stub and a fake simdevice)', () => {
     expect(result.failures[0]).toContain("the Cook's page holds a Reading this group did not send");
   });
 
+  it('(b) fails when the page is cut short, missing Readings well inside the window', async () => {
+    const result = await runWindow({ historyCookIdFault: 'truncated' });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${MEMBERSHIP}`);
+    expect(result.failures[0]).toContain(
+      "Reading(s) sent well inside the Cook's window are not in its page, the first stamped "
+    );
+  });
+
+  /** The index of the first output line matching `pattern`. */
+  const lineOf = (result: Run, pattern: RegExp) =>
+    result.lines.findIndex(line => pattern.test(line));
+
+  it('(c) a current-reading poll that fails while simdevice sends still waits for the run before it fails', async () => {
+    // Step 3: the current reading answers 503 while the untagged run sends.
+    const polled = await runWindow({
+      failRoute: { route: 'GET /temperatures/current/{deviceId}', status: 503 },
+    });
+
+    expect(polled.failures).toHaveLength(1);
+    expect(polled.failures[0]).toContain(`FAIL ${GROUP} POST /cooks starts a Cook`);
+    const untaggedExec = lineOf(polled, /^\s+EXEC\s+simdevice --count 90 /);
+    expect(untaggedExec).toBeGreaterThanOrEqual(0);
+    expect(untaggedExec).toBeLessThan(lineOf(polled, /^FAIL /));
+  });
+
+  it('(c) a stop that fails while simdevice --twin sends still waits for the run before it fails', async () => {
+    // Step 4: the stop answers 503 while the tagged run sends.
+    const stopping = await runWindow({
+      failRoute: { route: 'POST /cooks/{cookId}/stop', status: 503 },
+    });
+
+    expect(stopping.failures[0]).toContain(`FAIL ${GROUP} POST /cooks/{cookId}/stop stops the Cook`);
+    const taggedExec = lineOf(stopping, /^\s+EXEC\s+simdevice --twin --count 30 /);
+    expect(taggedExec).toBeGreaterThanOrEqual(0);
+    expect(taggedExec).toBeLessThan(lineOf(stopping, /^FAIL /));
+  });
+
   it('(c) fails naming the exit code when simdevice exits 1, and stops the Cook it never started', async () => {
     const result = await runWindow({}, 'exit1');
 
@@ -7331,6 +7373,49 @@ describe('real-time waits, on the fake clock (HAR-120)', () => {
         "the response did not finish in 60000 ms (the runner's per-request limit)",
     ]);
     expect(fakeClock.deadlines()).toEqual([]);
+  });
+
+  it('#688: a request that fails after a simdevice run ended alongside it is attributed to the request, not the run', async () => {
+    stub = await startStub({ holdRoute: 'GET /users/me' });
+    deviceScriptsDir = writeFakeDeviceScripts();
+    let runEnded: () => void = () => undefined;
+    const ended = new Promise<void>(resolve => {
+      runEnded = resolve;
+    });
+    const running = runAcceptance({
+      env: {
+        ACCEPTANCE_BASE_URL: stub.baseUrl,
+        ACCEPTANCE_BEARER_TOKEN: TOKEN,
+        ACCEPTANCE_PEER_BEARER_TOKEN: PEER_TOKEN,
+        ...simEnv(),
+      },
+      write: () => undefined,
+      groups: [
+        {
+          name: 'alongside',
+          create: () => [
+            {
+              name: 'GET /users/me fails after simdevice ends',
+              run: async api => {
+                const held = api.request({ method: 'GET', path: '/users/me' });
+                await api.runSimDevice(['--count', '1']);
+                runEnded();
+                await held;
+              },
+            },
+          ],
+        },
+      ],
+    });
+    await stub.whenHeld();
+    await ended;
+    fakeClock.advance(60_000);
+    const result = await running;
+
+    expect(result.failures).toEqual([
+      'FAIL alongside › GET /users/me fails after simdevice ends — GET /users/me → no response: ' +
+        "the response did not finish in 60000 ms (the runner's per-request limit)",
+    ]);
   });
 
   it('a finished request leaves no deadline behind', async () => {

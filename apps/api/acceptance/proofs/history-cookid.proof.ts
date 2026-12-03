@@ -43,8 +43,10 @@ import { expectSimDeviceExit0, parseSentReading, registerSimulatedDevice } from 
  *   6. `window membership`: `GET /temperatures/history?deviceId=<sim>
  *      &cookId=<cook>&limit=1000` is one page (no `hasMore`). Its first Reading
  *      has no `cookId` and is stamped within {@link START_BOUND} of
- *      `startTime`; its last is stamped before `endTime`; no Reading stamped at
- *      or after `endTime` is in it. Prints `METRIC history-ru-cookid`, the
+ *      `startTime`; every one is stamped before `endTime` (so the last is, and
+ *      none sent after the stop is in it); every one is a Reading steps 3 and
+ *      4 sent; and every Reading they sent stamped more than
+ *      {@link INSIDE_MARGIN_MS} inside the window is in it. Prints `METRIC history-ru-cookid`, the
  *      page's `x-meatgeek-request-charge`, beside telemetry-volume's
  *      `history-ru-first-page` (the same `limit=1000` page without `cookId`:
  *      the Cook's point read should add about 1 RU);
@@ -79,6 +81,11 @@ export const WINDOW = {
 /** Step 6: the first Reading's `timestamp` may be this far before or after the
  *  Cook's `startTime` (see the file comment for why before). */
 export const START_BOUND = { beforeMs: 1_000, afterMs: 2_000 };
+
+/** Step 6: every Reading the group sent stamped at least this far inside
+ *  `[startTime, endTime)` must be in the page. The margin covers the gap
+ *  between a Reading's stamp and the hub's enqueued time at either end. */
+const INSIDE_MARGIN_MS = 2_000;
 
 const SIMDEVICE_SLACK_MS = 120_000;
 
@@ -174,6 +181,26 @@ export default defineProofs('history cookId', () => {
     return { running, ended: () => ended };
   };
 
+  /**
+   * Do `work` while `run` sends, then wait for the run, whether `work`
+   * returned or threw: one simdevice per device at a time, so no run outlives
+   * its step into the cleanup or the next group.
+   */
+  const alongside = async <T>(
+    run: ReturnType<typeof startRun>,
+    work: () => Promise<T>
+  ): Promise<{ result: T; finished: SimDeviceRun }> => {
+    let result: T;
+    try {
+      result = await work();
+    } catch (error) {
+      // The step's own failure is the one to report, not the run's.
+      await run.running.catch(() => undefined);
+      throw error;
+    }
+    return { result, finished: await run.running };
+  };
+
   const startedCook = (): Cook => {
     if (!cook) {
       throw new Error('no Cook was started by an earlier proof');
@@ -209,14 +236,28 @@ export default defineProofs('history cookId', () => {
           ['--count', String(WINDOW.untaggedCount), '--interval', '1s'],
           WINDOW.untaggedCount
         );
-        const sending = await pollCurrent(
-          api,
-          reading => Date.parse(reading.timestamp) >= launched,
-          WINDOW.sendingCapMs,
-          run.ended
-        );
-        if (!sending.held) {
-          const finished = await run.running;
+        const started: StartCookRequest = {
+          id: randomUUID(),
+          name: `acceptance history cookId ${api.runId}`,
+          deviceId: api.simulatedDeviceId,
+        };
+        // Started or not, the run is waited for (alongside).
+        const {
+          result: { sending, response },
+          finished,
+        } = await alongside(run, async () => {
+          const sending = await pollCurrent(
+            api,
+            reading => Date.parse(reading.timestamp) >= launched,
+            WINDOW.sendingCapMs,
+            run.ended
+          );
+          const response = sending.held
+            ? await api.request<Cook>({ method: 'POST', path: '/cooks', body: started })
+            : undefined;
+          return { sending, response };
+        });
+        if (!response) {
           expectSimDeviceExit0(finished);
           throw new ProofFailure(
             `the current reading is ${sending.last.status === 200 ? JSON.stringify(sending.last.body?.timestamp) : 'none'}, ` +
@@ -224,14 +265,6 @@ export default defineProofs('history cookId', () => {
             sending.last
           );
         }
-        const started: StartCookRequest = {
-          id: randomUUID(),
-          name: `acceptance history cookId ${api.runId}`,
-          deviceId: api.simulatedDeviceId,
-        };
-        const response = await api.request<Cook>({ method: 'POST', path: '/cooks', body: started });
-        // Started or not, wait for the run: one simdevice per device at a time.
-        const finished = await run.running;
         api.expectStatus(response, 201);
         api.check(
           response,
@@ -264,16 +297,21 @@ export default defineProofs('history cookId', () => {
           ['--twin', '--count', String(WINDOW.taggedCount), '--interval', '1s', '--timeout', '60s'],
           WINDOW.taggedCount
         );
-        const sending = await pollCurrent(
-          api,
-          reading => Date.parse(reading.timestamp) >= launched && reading.cookId === active.id,
-          WINDOW.sendingCapMs,
-          run.ended
-        );
-        // Stopped whether or not the tagged Readings showed: no Cook is left
-        // running on the twin (step 7 would stop it too).
-        const response = await stopCook(api, active.id);
-        const finished = await run.running;
+        const {
+          result: { sending, response },
+          finished,
+        } = await alongside(run, async () => {
+          const sending = await pollCurrent(
+            api,
+            reading => Date.parse(reading.timestamp) >= launched && reading.cookId === active.id,
+            WINDOW.sendingCapMs,
+            run.ended
+          );
+          // Stopped whether or not the tagged Readings showed: no Cook is left
+          // running on the twin (step 7 would stop it too).
+          const response = await stopCook(api, active.id);
+          return { sending, response };
+        });
         const endTime = response.body?.endTime;
         api.check(
           response,
@@ -372,25 +410,35 @@ export default defineProofs('history cookId', () => {
           first.cookId === undefined,
           `the first Reading carries cookId ${first.cookId}; expected one sent untagged`
         );
-        const last = readings[readings.length - 1];
+        // Every Reading, not only the last: the check holds whatever order the
+        // page is in, and so covers "no Reading sent after the stop".
+        const late = readings.filter(r => Date.parse(r.timestamp) >= endMs);
         api.check(
           response,
-          Date.parse(last.timestamp) < endMs,
-          `the last Reading is stamped ${last.timestamp}, not before endTime ${stopped.endTime}`
-        );
-        const afterStop = new Set(tagged.filter(stamp => stamp >= endMs));
-        const leaked = readings.filter(r => afterStop.has(Date.parse(r.timestamp)));
-        api.check(
-          response,
-          leaked.length === 0,
-          `${leaked.length} Reading(s) sent after the stop are in the Cook's page, the first ` +
-            `${leaked[0]?.timestamp} (endTime ${stopped.endTime})`
+          late.length === 0,
+          `${late.length} Reading(s) in the page are not before endTime ${stopped.endTime}, ` +
+            `the first stamped ${late[0]?.timestamp}`
         );
         const sent = new Set([...untagged, ...tagged]);
         api.check(
           response,
           readings.every(r => sent.has(Date.parse(r.timestamp))),
           "the Cook's page holds a Reading this group did not send"
+        );
+        // And none is missing: a page cut short (one Reading, the first
+        // minute) would pass every check above.
+        const held = new Set(readings.map(r => Date.parse(r.timestamp)));
+        const missing = [...untagged, ...tagged].filter(
+          stamp =>
+            stamp >= startMs + INSIDE_MARGIN_MS &&
+            stamp < endMs - INSIDE_MARGIN_MS &&
+            !held.has(stamp)
+        );
+        api.check(
+          response,
+          missing.length === 0,
+          `${missing.length} Reading(s) sent well inside the Cook's window are not in its page` +
+            (missing.length > 0 ? `, the first stamped ${iso(missing[0])}` : '')
         );
       },
     },

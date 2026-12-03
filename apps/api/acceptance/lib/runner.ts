@@ -606,6 +606,10 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
         });
         text = await response.text();
       } catch (error) {
+        // #688: a simdevice run that ended while this request was in flight
+        // does not take the failure: it is this request's.
+        lastRequest = current;
+        lastExec = undefined;
         if (timedOut) {
           throw new ProofFailure(
             `the response did not finish in ${timeoutMs} ms (the runner's per-request limit)`
