@@ -435,10 +435,14 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(renamed, "the renamed device in the list")
         XCTAssertEqual(renamed.label, "Pork Shed")
 
-        // Release, from the row's swipe action, with confirmation.
-        app.buttons[ID.deviceRow(Stub.claimableID)].swipeLeft()
-        let release = app.buttons[ID.deviceRelease(Stub.claimableID)]
-        waitUntilExists(release, "the row's Release action")
+        // Release, from the row's context menu, with confirmation. Not the
+        // swipe action: on a loaded CI runner a synthesized swipeLeft() can
+        // spring back without leaving the actions open, and the test then
+        // waits on a Release button that never comes (#709). A press is held
+        // for its whole duration, so the menu opens however slow the runner.
+        app.buttons[ID.deviceRow(Stub.claimableID)].press(forDuration: 1.5)
+        let release = app.buttons["Release"]
+        waitUntilExists(release, "Release in the row's context menu")
         release.tap()
         // iOS lists a confirmation dialog's button twice in the accessibility
         // tree; either one confirms.
