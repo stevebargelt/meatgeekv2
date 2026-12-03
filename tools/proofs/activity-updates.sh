@@ -102,12 +102,6 @@ az_tsv() { proof_call "$CALL_LIMIT" az "$@" -o tsv; }
 # a background `az login` rewrites az's profile every few minutes, and a call
 # that lands on it fails once; a restore must not give up on that.
 RETRY_AFTER=10
-az_tsv_retry() {
-  az_tsv "$@" && return 0
-  proof_log "az $1 $2 failed; trying once more in ${RETRY_AFTER}s"
-  proof_sleep "$RETRY_AFTER"
-  az_tsv "$@"
-}
 
 # The value is never logged: the key id names the owner's Apple account.
 current_key() {
@@ -115,9 +109,18 @@ current_key() {
     --query "[?name=='${SETTING}'].value | [0]"
 }
 
+# A timeout logs the command with the value hidden, never the value itself.
+set_key_once() {
+  proof_call_as "$CALL_LIMIT" "az functionapp config appsettings set -g ${RG} -n ${FUNC} --settings ${SETTING}=<hidden>" \
+    az functionapp config appsettings set -g "$RG" -n "$FUNC" \
+    --settings "${SETTING}=$1" --query "[?name=='${SETTING}'].name | [0]" -o tsv >/dev/null
+}
+
 set_key() {
-  az_tsv_retry functionapp config appsettings set -g "$RG" -n "$FUNC" \
-    --settings "${SETTING}=$1" --query "[?name=='${SETTING}'].name | [0]" >/dev/null
+  set_key_once "$1" && return 0
+  proof_log "setting ${SETTING} failed; trying once more in ${RETRY_AFTER}s"
+  proof_sleep "$RETRY_AFTER"
+  set_key_once "$1"
 }
 
 fetch_token() {
@@ -221,11 +224,29 @@ stop_cooks() {
   return "$rc"
 }
 
+# Exited, or exited and not yet reaped (a zombie).
+sim_gone() {
+  local stat
+  stat="$(ps -p "$1" -o stat= 2>/dev/null)" || return 0
+  [ -z "$stat" ] || [ "${stat#Z}" != "$stat" ]
+}
+
 stop_simdevice() {
   local pid="$SIM_PID"
   [ -n "$pid" ] || pid="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  if [ -n "$pid" ] && ! sim_gone "$pid"; then
+    # A pid from the file of a run killed long ago may now be another process.
+    case "$(ps -p "$pid" -o args= 2>/dev/null)" in
+      *"simdevice --twin --count ${READINGS} "*) ;;
+      *) proof_log "pid ${pid} in ${PID_FILE} is no longer the proof's simdevice: left alone"
+         SIM_PID=""; rm -f "$PID_FILE"; return 0 ;;
+    esac
     kill "$pid" 2>/dev/null || true
+    if ! proof_wait_until 30 1 "simdevice (pid ${pid}) to stop" sim_gone "$pid"; then
+      kill -KILL "$pid" 2>/dev/null || true
+      proof_wait_until 10 1 "simdevice (pid ${pid}) to stop after SIGKILL" sim_gone "$pid" \
+        || { proof_log "simdevice (pid ${pid}) did not stop. By hand: kill -9 ${pid}"; return 1; }
+    fi
     proof_log "stopped simdevice (pid ${pid})"
   fi
   SIM_PID=""
@@ -236,7 +257,7 @@ restore() {
   local rc=0
   put_key_back || rc=1
   stop_cooks || rc=1
-  stop_simdevice
+  stop_simdevice || rc=1
   return "$rc"
 }
 
@@ -286,7 +307,9 @@ RULE_ENABLED="$(az_tsv resource show --ids "$RULE_ID" --query properties.enabled
 
 # The alert state the proof waits on, read once now. An alert of the rule still
 # Fired would keep the stateful rule from firing again: stop now instead.
-OPEN_SINCE="$(alerts_since "1970-01-01T00:00:00Z" | awk '$1 == "Fired" { print $2; exit }')" \
+# awk reads every line (no early exit): a closed pipe would kill alerts_since
+# with SIGPIPE, and pipefail would read that as "the read failed".
+OPEN_SINCE="$(alerts_since "1970-01-01T00:00:00Z" | awk '$1 == "Fired" && first == "" { first = $2 } END { print first }')" \
   || proof_fail "reading ${ALERT_RULE}'s alerts (Microsoft.AlertsManagement) failed: the proof could not see it fire"
 [ -z "$OPEN_SINCE" ] \
   || proof_fail "${ALERT_RULE} is already Fired (since ${OPEN_SINCE}), so it would not fire again: wait until it resolves (a Cook left running with no lock-screen updates keeps it fired), then run the proof"
@@ -343,7 +366,8 @@ if [ "$CLAIMED" = no ]; then
   proof_call "$CALL_LIMIT" "$SIMDEVICE" --twin --count 0 >&2 || proof_fail "simdevice --twin --count 0 (reporting the claim code) failed"
   CLAIM_CODE="$(proof_call "$CALL_LIMIT" "$SIMDEVICE" claim-code | tail -n 1 | jq -r '.claimCode // empty')" \
     || proof_fail "simdevice claim-code failed"
-  proof_require "the claim code" "$CLAIM_CODE" '^[A-Za-z0-9]{12}$'
+  # simdevice prints it as XXXX-XXXX-XXXX (claim.Format); the API ignores hyphens.
+  proof_require "the claim code" "$CLAIM_CODE" '^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$'
   api POST /devices/claim "$(jq -cn --arg d "$DEVICE_ID" --arg c "$CLAIM_CODE" --arg n "$DEVICE_NAME" '{deviceId: $d, claimCode: $c, name: $n}')"
   case "$API_STATUS" in
     200|201) proof_log "claimed ${DEVICE_ID} as \"${DEVICE_NAME}\"" ;;

@@ -473,6 +473,8 @@ case "$*" in
     all="$*"; v="${all#*APNS_KEY_ID=}"; v="${v%% *}"
     echo "SET $v" >> "$A/log"
     [ "$(knob set_fails)" = "$v" ] && exit 1
+    # A call killed at its time limit: proof_call reads 124 as "timed out".
+    [ "$(knob set_hangs)" = "$v" ] && exit 124
     echo "$v" > "$A/key"
     if [ "$v" = WRONGKEY00 ]; then cat "$PROOF_FAKE_CLOCK" > "$A/broken_at"; elif [ -f "$A/broken_at" ]; then : > "$A/fixed"; fi
     echo APNS_KEY_ID ;;
@@ -552,7 +554,7 @@ cat > "$ABIN/simdevice" <<'EOF'
 A="$FAKE_STATE"
 case "$*" in
   "identity init"*) echo "-----BEGIN CERTIFICATE-----" ;;
-  "claim-code"*) echo '{"deviceId":"proof-sim-1","state":"unclaimed","claimCode":"ABCDEFGHJKLM","expiresAt":"x"}' ;;
+  "claim-code"*) echo '{"deviceId":"proof-sim-1","state":"unclaimed","claimCode":"ABCD-EFGH-JKLM","expiresAt":"x"}' ;;
   "--twin --count 0") echo '{"event":"twin","desired":{"activeCookId":null}}' ;;
   "--twin --count 300 --interval 30s")
     [ "$MEATGEEK_DEVICE_ID" = proof-sim-1 ] && [ "$MEATGEEK_DPS_ID_SCOPE" = 0ne00ABCDEF ] || exit 3
@@ -561,7 +563,8 @@ case "$*" in
     [ "$(cat "$A/twin_cook" 2>/dev/null)" = other ] && cook="11111111-2222-3333-4444-555555555555"
     printf '{"event":"twin","desired":{"activeCookId":"%s"}}\n' "$cook"
     [ "$(cat "$A/sim_exits" 2>/dev/null)" = yes ] && exit 1
-    exec tail -f /dev/null ;;
+    # Its command line stays simdevice's, which the restore checks before a kill.
+    exec -a "simdevice --twin --count 300 --interval 30s" tail -f /dev/null ;;
   *) echo "OTHER-SIM $*" >> "$A/log"; exit 2 ;;
 esac
 EOF
@@ -579,7 +582,7 @@ run_act() {
 }
 amut() { sed 's/^ENROL .*/ENROL/' "$A/log" | tr '\n' ' ' | sed 's/ $//'; }
 sim_stopped() { [ ! -e "$T/asave/433.12-simdevice-pid" ] && has -F "stopped simdevice (pid $(cat "$A/simpid"))" "$T/err"; }
-SETUP="ENROL CLAIM proof-sim-1 ABCDEFGHJKLM START proof-sim-1 Proof 433.12 SIM"
+SETUP="ENROL CLAIM proof-sim-1 ABCD-EFGH-JKLM START proof-sim-1 Proof 433.12 SIM"
 
 reset_act; run_act --dry-run
 if [ "$RC" -eq 0 ] && [ ! -s "$A/log" ] && [ ! -e "$T/asave" ] \
@@ -617,6 +620,13 @@ if [ "$RC" -ne 0 ] && [ "$(amut)" = "${SETUP} SET WRONGKEY00 SET WRONGKEY00 STOP
    && printf '%s' "$OUT" | has -F "FAIL 433.12 lock-screen-activity-updates alert: setting APNS_KEY_ID to WRONGKEY00 failed"; then
   ok "433.12: a failure midway (the break errors, twice) still restores: the Cook is stopped, the key left as it was"
 else bad "433.12 failed break: rc=${RC} log=$(amut) out=${OUT}"; fi
+
+reset_act; echo "$APNS_KEY" > "$A/set_hangs"; run_act
+if [ "$RC" -ne 0 ] && [ "$(cat "$A/key")" = WRONGKEY00 ] && [ ! -s "$A/active" ] && sim_stopped \
+   && has -F "timed out after 120s: az functionapp config appsettings set -g meatgeek-v2-dev-rg -n meatgeek-v2-dev-func-abc --settings APNS_KEY_ID=<hidden>" "$T/err" \
+   && ! has -F "$APNS_KEY" "$T/err" && ! printf '%s' "$OUT" | has -F "$APNS_KEY" && has -F "By hand:" "$T/err"; then
+  ok "433.12: putting the key back timing out: FAIL with the by-hand command, the Cook stopped, and the key id still never logged"
+else bad "433.12 key back times out: rc=${RC} log=$(amut) out=${OUT} err=$(tail -8 "$T/err")"; fi
 
 reset_act; echo never > "$A/resolve"; run_act
 if [ "$RC" -ne 0 ] && [ "$(amut)" = "${SETUP} SET WRONGKEY00 SET ${APNS_KEY} STOP" ] && printf '%s' "$OUT" | has -F "but not resolved with accepted updates"; then
@@ -673,6 +683,13 @@ else bad "433.12 --restore: rc=${RC} log=$(amut) out=${OUT} err=$(tail -5 "$T/er
 reset_act; run_act --restore
 [ "$RC" -eq 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "PASS 433.12" \
   && ok "433.12: --restore with nothing to put back changes nothing" || bad "433.12 --restore nothing: rc=${RC} log=$(amut) out=${OUT}"
+
+# A pid file from a run killed long ago whose pid is now another process.
+reset_act; mkdir -p "$T/asave"; tail -f /dev/null & other=$!; echo "$other" > "$T/asave/433.12-simdevice-pid"; run_act --restore
+if [ "$RC" -eq 0 ] && kill -0 "$other" 2>/dev/null && [ ! -e "$T/asave/433.12-simdevice-pid" ] && has -F "is no longer the proof's simdevice: left alone" "$T/err"; then
+  ok "433.12: --restore leaves alone a process that took over simdevice's old pid"
+else bad "433.12 --restore stale pid: rc=${RC} out=${OUT} err=$(tail -5 "$T/err")"; fi
+kill "$other" 2>/dev/null || true; wait "$other" 2>/dev/null || true
 
 reset_act; echo WRONGKEY00 > "$A/key"; run_act --restore
 [ "$RC" -ne 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "FAIL 433.12" && has -F "By hand:" "$T/err" \

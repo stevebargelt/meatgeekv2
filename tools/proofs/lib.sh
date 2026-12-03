@@ -76,8 +76,17 @@ proof_step() {
 # Runs an external command (not a shell function) with a time limit. Returns its
 # status; a command killed at the limit logs "timed out" and returns 124.
 proof_call() {
-  local secs="$1" rc=0
+  local secs="$1"
   shift
+  proof_call_as "$secs" "$*" "$@"
+}
+
+# usage: proof_call_as <seconds> <shown> <command> [args...]
+# proof_call that logs <shown> instead of the command line when it times out:
+# for a command whose arguments carry a value the log must not (a key id).
+proof_call_as() {
+  local secs="$1" shown="$2" rc=0
+  shift 2
   if command -v timeout >/dev/null 2>&1; then
     timeout -k 10 "$secs" "$@" || rc=$?
   elif command -v gtimeout >/dev/null 2>&1; then
@@ -88,7 +97,7 @@ proof_call() {
     [ "$rc" -eq 142 ] && rc=124
   fi
   case "$rc" in
-    124|137) proof_log "timed out after ${secs}s: $*"; return 124 ;;
+    124|137) proof_log "timed out after ${secs}s: ${shown}"; return 124 ;;
   esac
   return "$rc"
 }
