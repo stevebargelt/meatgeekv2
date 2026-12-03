@@ -326,8 +326,8 @@ public final class CooksModel {
                 return .problem(APIProblem(status: 400, body: try? response.body.json))
             case .internalServerError(let response):
                 return .problem(APIProblem(status: 500, body: try? response.body.json))
-            case .undocumented(let status, _):
-                return .problem(APIProblem(status: status, body: nil))
+            case .undocumented(let status, let payload):
+                return .problem(APIProblem(status: status, undocumented: payload))
             }
         } catch SessionError.sessionEnded {
             return .sessionEnded

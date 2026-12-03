@@ -163,8 +163,8 @@ public final class DevicesModel {
             return .failed(APIProblem(status: 409, body: try? response.body.json))
         case .internalServerError(let response):
             return .failed(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _):
-            return .failed(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload):
+            return .failed(APIProblem(status: status, undocumented: payload))
         }
     }
 
@@ -210,8 +210,8 @@ public final class DevicesModel {
             return .failed(APIProblem(status: 409, body: try? response.body.json))
         case .internalServerError(let response):
             return .failed(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _):
-            return .failed(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload):
+            return .failed(APIProblem(status: status, undocumented: payload))
         }
     }
 
@@ -253,8 +253,8 @@ public final class DevicesModel {
             return .failed(APIProblem(status: 403, body: try? response.body.json))
         case .internalServerError(let response):
             return .failed(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _):
-            return .failed(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload):
+            return .failed(APIProblem(status: status, undocumented: payload))
         }
     }
 
@@ -281,8 +281,8 @@ public final class DevicesModel {
                 session.endSession()
             case .internalServerError(let response):
                 list = .failed(APIProblem(status: 500, body: try? response.body.json))
-            case .undocumented(let status, _):
-                list = .failed(APIProblem(status: status, body: nil))
+            case .undocumented(let status, let payload):
+                list = .failed(APIProblem(status: status, undocumented: payload))
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.
@@ -314,8 +314,8 @@ public final class DevicesModel {
                 activeCooks = .failed(APIProblem(status: 400, body: try? response.body.json))
             case .internalServerError(let response):
                 activeCooks = .failed(APIProblem(status: 500, body: try? response.body.json))
-            case .undocumented(let status, _):
-                activeCooks = .failed(APIProblem(status: status, body: nil))
+            case .undocumented(let status, let payload):
+                activeCooks = .failed(APIProblem(status: status, undocumented: payload))
             }
         } catch SessionError.sessionEnded {
             // Signed out; the root screen says why.

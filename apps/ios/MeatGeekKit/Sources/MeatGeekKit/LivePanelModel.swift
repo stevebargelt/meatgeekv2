@@ -275,7 +275,8 @@ public final class LivePanelModel {
                 },
                 onTemperature: { [weak self] message in
                     guard let self, message.deviceId == deviceID else { return }
-                    self.show(LiveReading(message))
+                    let reading = LiveReading(message)
+                    if self.show(reading) { self.measure(reading) }
                     self.onReading(message)
                 },
                 onCookStopped: { [weak self] message in
@@ -291,10 +292,23 @@ public final class LivePanelModel {
         connection.start()
     }
 
-    /// Keeps whichever reading is newer: a backfill can race a push.
-    private func show(_ next: LiveReading) {
-        if let previous = reading, let at = next.date, let before = previous.date, at < before { return }
+    /// Keeps whichever reading is newer: a backfill can race a push. True
+    /// when `next` is now the one shown.
+    @discardableResult
+    private func show(_ next: LiveReading) -> Bool {
+        if let previous = reading, let at = next.date, let before = previous.date, at < before { return false }
         reading = next
+        return true
+    }
+
+    /// #597: `reading_to_screen_ms` for a pushed Reading the panel now shows,
+    /// on the panel's clock. The view redraws from `reading` on its next
+    /// frame, so this is the moment the Reading reaches the screen, give or
+    /// take that frame. A backfilled Reading is not measured.
+    private func measure(_ shown: LiveReading) {
+        if let milliseconds = ReadingToScreen.milliseconds(readAt: shown.date, shownAt: now()) {
+            services.metrics.record(.readingToScreen(milliseconds: milliseconds))
+        }
     }
 
     /// `GET /temperatures/current/{deviceId}`. A 404 is "no reading yet"; any

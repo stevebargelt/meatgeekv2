@@ -452,7 +452,7 @@ struct CookDetailChartTests {
         await session.restore()
         let devices = DevicesModel(session: session, now: { fixedNow })
         await devices.start()
-        let cooks = CooksModel(devices: devices, now: { fixedNow }, live: LiveServices(createHub: hubs.factory, sleep: clock.sleep))
+        let cooks = CooksModel(devices: devices, now: { fixedNow }, live: LiveServices(createHub: hubs.factory, sleep: clock.sleep, metrics: NoAppMetrics()))
 
         let detail = CookDetailModel(cookID: "c1", cooks: cooks)
         #expect(detail.chart == nil)

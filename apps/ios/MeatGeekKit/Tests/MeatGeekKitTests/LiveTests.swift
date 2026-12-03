@@ -781,6 +781,8 @@ final class PanelHarness {
     private(set) var model: LivePanelModel!
     /// #401: the connection log the services carry; nil, as in the real app.
     var log: LiveConnectionLog?
+    /// #597: what the panel records.
+    let metrics = RecordingMetrics()
 
     init(cook: Cook = CookFixtures.cook("cook-1", device: "box", status: .active), configuration: Components.Schemas.DeviceConfiguration? = nil) {
         self.cook = cook
@@ -832,7 +834,7 @@ final class PanelHarness {
             cook: cook,
             session: session,
             device: { [unowned self] in self.device },
-            services: LiveServices(createHub: hubs.factory, sleep: clock.sleep, log: log),
+            services: LiveServices(createHub: hubs.factory, sleep: clock.sleep, log: log, metrics: metrics),
             now: { now.value },
             onCookStopped: { [unowned self] in self.stoppedCooks.append($0) }
         )
@@ -1049,7 +1051,7 @@ struct LivePanelModelTests {
         await session.restore()
         let model = LivePanelModel(
             cook: p.cook, session: session, device: { nil },
-            services: LiveServices(createHub: p.hubs.factory, sleep: p.clock.sleep), now: { fixedNow }
+            services: LiveServices(createHub: p.hubs.factory, sleep: p.clock.sleep, metrics: NoAppMetrics()), now: { fixedNow }
         )
         model.appear()
         await until("the retry wait") { p.clock.pending == [.seconds(2)] }
@@ -1207,7 +1209,7 @@ struct CookDetailLiveTests {
         await devices.start()
         let cooks = CooksModel(
             devices: devices, now: { fixedNow },
-            live: LiveServices(createHub: hubs.factory, sleep: clock.sleep)
+            live: LiveServices(createHub: hubs.factory, sleep: clock.sleep, metrics: NoAppMetrics())
         )
         await cooks.start()
         return (cooks, CookDetailModel(cookID: active.id, cooks: cooks), hubs)

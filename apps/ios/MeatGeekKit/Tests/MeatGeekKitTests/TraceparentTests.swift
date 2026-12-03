@@ -174,6 +174,12 @@ struct RequestSpanTests {
         #expect(url.absoluteString == "https://app.example.test/api/otlp/v1/traces")
     }
 
+    @Test("#597: the metrics endpoint is the API's otlp/v1/metrics, under its /api base")
+    func metricsEndpoint() {
+        let url = TelemetryEndpoints.metrics(apiBaseURL: URL(string: "https://app.example.test/api")!)
+        #expect(url.absoluteString == "https://app.example.test/api/otlp/v1/metrics")
+    }
+
     @Test("an export request carries the User's bearer token and keeps its body")
     func exportAuthorized() async throws {
         var request = URLRequest(url: URL(string: "https://app.example.test/api/otlp/v1/traces")!)

@@ -76,12 +76,16 @@ public struct NewTraceTracer: RequestTracer {
 
 /// Starts a span for every request and sets its `traceparent`, replacing any
 /// already there, so each API call is the root of its own trace. The span
-/// ends when the response arrives or the call throws.
+/// ends when the response arrives or the call throws; a call that failed
+/// (`RequestOutcome.errorType`) is also counted in `metrics` (#597), unless
+/// it was cancelled or refused for want of a sign-in.
 public struct TraceparentMiddleware: ClientMiddleware {
     private let tracer: any RequestTracer
+    private let metrics: any AppMetrics
 
-    public init(tracer: any RequestTracer = NewTraceTracer()) {
+    public init(tracer: any RequestTracer = NewTraceTracer(), metrics: any AppMetrics = NoAppMetrics()) {
         self.tracer = tracer
+        self.metrics = metrics
     }
 
     public init(makeTraceparent: @escaping @Sendable () -> String) {
@@ -106,11 +110,24 @@ public struct TraceparentMiddleware: ClientMiddleware {
         request.headerFields[.traceparent] = span.traceparent
         do {
             let (response, responseBody) = try await next(request, body, baseURL)
-            span.end(status: response.status.code, error: nil)
+            end(span, operationID: operationID, status: response.status.code, error: nil)
             return (response, responseBody)
         } catch {
-            span.end(status: nil, error: error)
+            end(span, operationID: operationID, status: nil, error: error)
             throw error
+        }
+    }
+
+    private func end(_ span: any RequestSpan, operationID: String, status: Int?, error: (any Error)?) {
+        span.end(status: status, error: error)
+        // A cancel is not an error, and neither is a call the token
+        // middleware refused because the User must sign in again: nothing
+        // reached the API, and the session ends rather than showing a problem.
+        if let error, SessionModel.isCancellation(error) || error as? TokenProviderError == .signInRequired {
+            return
+        }
+        if let errorType = RequestOutcome(status: status, error: error).errorType {
+            metrics.record(.apiError(operationID: operationID, errorType: errorType))
         }
     }
 }
@@ -121,6 +138,11 @@ public enum TelemetryEndpoints {
     /// `<apiBaseURL>/otlp/v1/traces`; `apiBaseURL` already ends in `/api`.
     public static func traces(apiBaseURL: URL) -> URL {
         apiBaseURL.appending(path: "otlp/v1/traces")
+    }
+
+    /// `<apiBaseURL>/otlp/v1/metrics` (#597).
+    public static func metrics(apiBaseURL: URL) -> URL {
+        apiBaseURL.appending(path: "otlp/v1/metrics")
     }
 
     /// `request` with `Authorization: Bearer <token>`, replacing any there.

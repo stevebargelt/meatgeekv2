@@ -628,7 +628,7 @@ final class ActivityHarness {
         await devices.start()
         cooks = CooksModel(
             devices: devices, now: { fixedNow }, activities: port,
-            activityLive: withLive ? LiveServices(createHub: hubs.factory, sleep: clock.sleep) : nil
+            activityLive: withLive ? LiveServices(createHub: hubs.factory, sleep: clock.sleep, metrics: NoAppMetrics()) : nil
         )
     }
 

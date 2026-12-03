@@ -226,7 +226,24 @@ client span (`operationId` as its name, `http.request.method`, `url.path`,
 protobuf to the API's `POST /otlp/v1/traces` with the User's token. Without a
 tracer, `NewTraceTracer` makes a random traceparent and records nothing. UI test
 mode runs on `StubAPI`, which sends nothing and builds no tracer, so it carries
-neither header and exports nothing. Screens do not hold the client:
+neither header and exports nothing.
+
+**Trace id and metrics (#597).** A third middleware, `TraceIDMiddleware`,
+puts an error answer's `X-Request-ID` (the request's trace id) in its JSON
+body's `requestId` before the client decodes it, and an undocumented answer's
+problem reads it from the headers (`APIProblem(status:undocumented:)`), so a
+problem message ends "Trace ID: <32 hex>", the id a User quotes and App
+Insights finds the request by; "Request ID: <id>" only when the answer had no
+trace id. The app's `AppMetrics` is `OpenTelemetryAppMetrics` (MeatGeekTelemetry),
+which exports every 30 s as OTLP/HTTP protobuf to `POST /otlp/v1/metrics`:
+`app_launch_ms` (process start to the first active scene) and
+`app_foreground_ms` (leaving the background to active), both from
+`LaunchTiming`; `app_errors` (a failed API call, with `meatgeek.operation_id`
+and `error.type`; a cancelled one, or one refused because the User must sign
+in again, is not counted); `sign_in_success` (1 or 0
+per interactive sign-in, none when cancelled); and `reading_to_screen_ms` (a
+pushed Reading's Device timestamp to the live panel showing it). UI test mode
+records nothing. Screens do not hold the client:
 they call it through `SessionModel.perform`, which ends the session on a 401
 (see [Sign-in](#sign-in)). Each operation is a method named after its
 `operationId`, returning an enum with one case per documented status:
@@ -475,8 +492,9 @@ The Devices tab (HAR-165) ports the web app's devices page
   a Change smoker sheet opened after it are in the new unit. A failed save puts
   the previous unit back and shows why under the picker; a 404 is handled as
   for rename.
-- **Errors**: `APIProblem` maps an error body to the message and request id a
-  screen shows (`apps/web/src/api/problem.ts`). A 401 from any call goes
+- **Errors**: `APIProblem` maps an error body to the message and the trace id
+  a screen shows (`apps/web/src/api/problem.ts`; see
+  [API client](#api-client)). A 401 from any call goes
   through `SessionModel.endSession()` and the signed-out screen.
 
 The logic is in `DevicesModel`, `ClaimDeviceModel`, `RenameDeviceModel` and

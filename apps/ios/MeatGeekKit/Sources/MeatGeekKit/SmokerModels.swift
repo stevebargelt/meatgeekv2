@@ -225,7 +225,7 @@ public final class EditSmokerModel {
         case .forbidden(let response): .problem(APIProblem(status: 403, body: try? response.body.json))
         case .notFound(let response): .problem(APIProblem(status: 404, body: try? response.body.json))
         case .internalServerError(let response): .problem(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _): .problem(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload): .problem(APIProblem(status: status, undocumented: payload))
         }
     }
 
@@ -238,7 +238,7 @@ public final class EditSmokerModel {
         case .forbidden(let response): .problem(APIProblem(status: 403, body: try? response.body.json))
         case .notFound(let response): .problem(APIProblem(status: 404, body: try? response.body.json))
         case .internalServerError(let response): .problem(APIProblem(status: 500, body: try? response.body.json))
-        case .undocumented(let status, _): .problem(APIProblem(status: status, body: nil))
+        case .undocumented(let status, let payload): .problem(APIProblem(status: status, undocumented: payload))
         }
     }
 }
@@ -334,8 +334,8 @@ public final class DefaultSmokerRangeModel {
         case .internalServerError(let response):
             problem = APIProblem(status: 500, body: try? response.body.json)
             return nil
-        case .undocumented(let status, _):
-            problem = APIProblem(status: status, body: nil)
+        case .undocumented(let status, let payload):
+            problem = APIProblem(status: status, undocumented: payload)
             return nil
         }
         guard let saved else {
