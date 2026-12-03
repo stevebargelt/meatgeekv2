@@ -86,10 +86,8 @@ jobs:
         # ~/Library/Caches/org.swift.swiftpm, which every xcodebuild that can
         # resolve packages here turns off with -disablePackageRepositoryCache.
         # "Size the SwiftPM paths" prints what this step saves.
-        # Before any simctl step (#709): while a new simulator makes its
-        # first boot, unpacking this 44 MB entry (about 6,500 files) took
-        # 53 to 88 s on a macOS runner instead of 2 to 4 s, and on main it
-        # took 72 to 118 s right after "Start booting the simulator".
+        # Before every simctl step: a new simulator's first boot slows
+        # unpacking this entry's ~6,500 files from seconds to minutes (#709).
         if: hashFiles('apps/ios/**/Package.resolved') != ''
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:

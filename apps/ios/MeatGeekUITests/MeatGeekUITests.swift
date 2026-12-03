@@ -17,7 +17,6 @@ final class MeatGeekUITests: XCTestCase {
         static func deviceRow(_ id: String) -> String { "device.row.\(id)" }
         static func deviceName(_ id: String) -> String { "device.name.\(id)" }
         static func deviceConnection(_ id: String) -> String { "device.connection.\(id)" }
-        static func deviceRelease(_ id: String) -> String { "device.release.\(id)" }
         static let detailRename = "deviceDetail.rename"
         static let detailTemperatureUnit = "deviceDetail.temperatureUnit"
         static let confirmRelease = "release.confirm"
