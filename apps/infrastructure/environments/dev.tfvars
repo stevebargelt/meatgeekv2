@@ -70,7 +70,7 @@ functions_auth_tenant_id         = "7466b411-ac2e-49a0-b5d5-b1e866d26bac"
 functions_auth_allowed_audiences = ["api://348570b2-44e5-41a6-ad15-2a7032366130"]
 
 # allowed_applications = the CALLING clients Easy Auth accepts (the token's
-# appid/azp), never the API registration itself. Dev has five:
+# appid/azp), never the API registration itself. Dev has six:
 # 1. The Azure CLI public client: by-hand smoke tests with a delegated token;
 #    bootstrap pre-authorizes it for access_as_user.
 # 2. The dev app-publish identity (AZURE_APP_DEPLOY_CLIENT_ID): the acceptance job
@@ -81,12 +81,16 @@ functions_auth_allowed_audiences = ["api://348570b2-44e5-41a6-ad15-2a7032366130"
 #    (PKCE), pre-authorized so sign-in shows no consent prompt.
 # 5. The dev iOS app (DEV_IOS_CLIENT_ID): delegated User tokens through MSAL,
 #    public native client (msauth.com.meatgeek.ios://auth), pre-authorized.
+# 6. The dev agent-verify identity (AZURE_AGENT_VERIFY_CLIENT_ID): pipeline agent
+#    runs drive the real app with the verify-meatgeek skill; app-only, zero Azure
+#    roles, owns only its own Devices and Cooks (#723).
 functions_auth_allowed_client_app_ids = [
   "04b07795-8ddb-461a-bbee-02f9e1bf7b46", # Azure CLI public client
   "8426e178-a4f6-49f8-868a-f070a4ae397f", # dev app-publish identity (AZURE_APP_DEPLOY_CLIENT_ID)
   "62d55e23-b8e8-412f-bcd5-147674ec53bd", # dev acceptance peer identity (AZURE_ACCEPTANCE_PEER_CLIENT_ID), zero Azure roles, second caller for the HAR-55 cross-user proof (HAR-61)
   "508bb3be-30f9-4b03-8d95-93e086de85e1", # dev web SPA meatgeek-v2-dev-web (DEV_WEB_CLIENT_ID), HAR-82, delegated user tokens, pre-authorized for access_as_user
   "b422c945-cb04-4d97-a816-3f20eb54176b", # dev iOS public client meatgeek-v2-dev-ios (DEV_IOS_CLIENT_ID), HAR-159, delegated user tokens, pre-authorized for access_as_user
+  "db81313a-f970-4bb2-ae62-94af415416cd", # dev agent-verify identity meatgeek-v2-dev-agent-verify (AZURE_AGENT_VERIFY_CLIENT_ID), #723, app-only, zero Azure roles, pipeline agents' verify-meatgeek runs
 ]
 
 # The app-deploy principal's object id (bootstrap's
