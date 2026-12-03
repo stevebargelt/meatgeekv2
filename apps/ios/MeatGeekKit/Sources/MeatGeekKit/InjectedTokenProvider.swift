@@ -3,13 +3,15 @@ import Foundation
 
 /// Debug builds only: a `TokenProvider` holding one API access token handed
 /// to the app at launch in `MEATGEEK_VERIFY_ACCESS_TOKEN`, so an agent can
-/// drive the real app against dev as the account `az` is signed in as,
-/// without Microsoft's sign-in sheet (.claude/skills/verify-meatgeek, the iOS
-/// section). Release builds do not contain this type, and the app chooses it
-/// only under `#if DEBUG` (MeatGeekApp.swift), so a shipped app never takes a
-/// token from its environment.
+/// drive the real app against dev without Microsoft's sign-in sheet
+/// (.claude/skills/verify-meatgeek, the iOS section): as the account `az` is
+/// signed in as, or, with an app-only token, as the agent identity whose
+/// token it is. Release builds do not contain this type, and the app chooses
+/// it only under `#if DEBUG` (MeatGeekApp.swift), so a shipped app never
+/// takes a token from its environment.
 ///
-/// The account shown is read from the token's own claims. Nothing here checks
+/// The account shown is read from the token's own claims; an app-only token
+/// has no name to read and shows `appOnlyDisplayName`. Nothing here checks
 /// the token: the API does, and answers 401 to one that is expired or for
 /// another audience.
 public actor InjectedTokenProvider: TokenProvider {
@@ -67,7 +69,7 @@ public actor InjectedTokenProvider: TokenProvider {
         if let displayName = text("name") ?? username {
             return SignedInAccount(displayName: displayName, email: username)
         }
-        guard text("appid") ?? text("azp") != nil else { return nil }
+        guard (text("appid") ?? text("azp")) != nil else { return nil }
         return SignedInAccount(displayName: appOnlyDisplayName, email: nil)
     }
 }
