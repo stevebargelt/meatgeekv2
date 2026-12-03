@@ -287,6 +287,75 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/azread"
           echo "Resource groups the agent can read:"; "$RUNNER_TEMP/bin/azread" --granted
 
+      - name: Agent verify identity
+        continue-on-error: true
+        env:
+          CLIENT_ID: ${{ vars.AZURE_AGENT_VERIFY_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_AGENT_VERIFY_TENANT_ID }}
+          SCOPE: ${{ vars.AZURE_AGENT_VERIFY_SCOPE }}
+          KIT: ${{ secrets.AGENT_VERIFY_KIT }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/agent-verify"; mkdir -p "$d/kit" "$RUNNER_TEMP/bin"; chmod 700 "$d"
+          printf 'OIDC_URL=%q\nOIDC_TOKEN=%q\nCLIENT_ID=%q\nTENANT_ID=%q\nSCOPE=%q\n' \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$CLIENT_ID" "$TENANT_ID" "$SCOPE" > "$d/oidc.env"
+          cat > "$d/agent-verify-token" <<'AVT'
+          #!/usr/bin/env bash
+          # agent-verify-token — print a fresh access token for an app's own API, as that app's
+          # zero-role "agent verify" identity, inside a GitHub Actions agent run.
+          #
+          # bin/install-agent-action copies this file into agent.yml for a repository that holds the
+          # variables AZURE_AGENT_VERIFY_CLIENT_ID, AZURE_AGENT_VERIFY_TENANT_ID and
+          # AZURE_AGENT_VERIFY_SCOPE (the app's bootstrap sets them). The workflow writes the run's
+          # OIDC request URL and token, and those three values, to $AGENT_VERIFY_DIR/oidc.env; this
+          # signs in with a fresh GitHub OIDC token (federated credential) and prints an access token
+          # for the scope on stdout. Nothing else is printed there, so `$(agent-verify-token)` is the
+          # token. Never echo it, log it, or write it to a file the run uploads.
+          #
+          # The identity holds no Azure role: the token only calls the app's API, as its own user.
+          # A token is cached in the private az config dir and reused until 5 minutes before expiry.
+
+          set -uo pipefail
+          export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+          export AZURE_CORE_COLLECT_TELEMETRY=no
+
+          die() { echo "agent-verify-token: $*" >&2; exit 1; }
+
+          dir="${AGENT_VERIFY_DIR:-}"
+          [ -n "$dir" ] && [ -f "$dir/oidc.env" ] || die "no \$AGENT_VERIFY_DIR/oidc.env: this runs only in an agent run whose workflow set it up"
+          # shellcheck disable=SC1091
+          . "$dir/oidc.env"
+          [ -n "${CLIENT_ID:-}" ] && [ -n "${TENANT_ID:-}" ] && [ -n "${SCOPE:-}" ] || die "oidc.env lacks CLIENT_ID, TENANT_ID or SCOPE"
+
+          export AZURE_CONFIG_DIR="$dir/az"
+          mkdir -p "$AZURE_CONFIG_DIR"
+          cache="$dir/token.json"
+
+          now=$(date +%s)
+          if [ -f "$cache" ]; then
+            exp=$(jq -r '.expires_on // 0' "$cache" 2>/dev/null || echo 0)
+            if [ "$exp" -gt $((now + 300)) ] 2>/dev/null; then
+              jq -r .accessToken "$cache"; exit 0
+            fi
+          fi
+
+          oidc="$(curl -fsS -H "Authorization: bearer $OIDC_TOKEN" "$OIDC_URL&audience=api://AzureADTokenExchange" | jq -r '.value // empty')" \
+            || die "GitHub gave no OIDC token (the job needs id-token: write)"
+          [ -n "$oidc" ] || die "GitHub gave an empty OIDC token"
+          az login --service-principal -u "$CLIENT_ID" --tenant "$TENANT_ID" --federated-token "$oidc" \
+            --allow-no-subscriptions -o none >/dev/null 2>&1 || die "az login as $CLIENT_ID failed (is the repository's federated credential on it?)"
+          out="$(az account get-access-token --scope "$SCOPE" --query '{accessToken: accessToken, expires_on: expires_on}' -o json 2>/dev/null)" \
+            || die "no token for $SCOPE"
+          umask 077
+          printf '%s' "$out" > "$cache"
+          jq -r .accessToken <<<"$out"
+          AVT
+          printf '#!/usr/bin/env bash\nexport AGENT_VERIFY_DIR=%q\nexec bash %q "$@"\n' "$d" "$d/agent-verify-token" > "$RUNNER_TEMP/bin/agent-verify-token"
+          chmod +x "$RUNNER_TEMP/bin/agent-verify-token"
+          if [ -n "$KIT" ]; then base64 -d <<<"$KIT" | tar -xz -C "$d/kit"; echo "kit: $(ls "$d/kit" | paste -sd' ' -)"; fi
+          { echo "VERIFY_TOKEN_COMMAND=$RUNNER_TEMP/bin/agent-verify-token"; echo "AGENT_VERIFY_KIT_DIR=$d/kit"; } >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/bin/agent-verify-token" >/dev/null && echo "agent verify identity: token OK"
+
       # The agent's GitHub token is minted when the action starts; the rules tell it this time.
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
@@ -309,7 +378,7 @@ jobs:
             --model claude-opus-5-5
             --permission-mode acceptEdits
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,WebSearch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then approve the pull request. The approval moves it into .github/workflows/ and turns on auto-merge. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then approve the pull request. The approval moves it into .github/workflows/ and turns on auto-merge. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
           prompt: |
             You are working on issue #${{ needs.gate.outputs.issue }} in ${{ github.repository }}, with no one watching.
             Nothing blocks it: every issue it was blocked by is closed as completed.
