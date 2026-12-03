@@ -17,11 +17,24 @@ import Testing
 /// set per wait, so it cannot be tuned into a timing bet.
 let untilHangGuard: Duration = .seconds(30)
 
+/// #658: a gap between two of `until`'s checks longer than this is time the
+/// loop did not run, so neither did the work it waits for. A check comes
+/// round again in microseconds, and in milliseconds with every suite running.
+/// Only a whole test process paused, as on a freshly erased simulator's first
+/// run, leaves a gap like this: there every test, even one with no awaits,
+/// took about 35 s.
+let untilPause: Duration = .seconds(1)
+
 /// Waits until `condition` holds, letting the code under test run between
 /// checks. It is a hang guard, not a timing bet: every wait here comes true
 /// in well under a second, so one that has not after `untilHangGuard` never
 /// will. It records an issue naming `what` and returns, instead of spinning
 /// until the test plan's 300 s allowance with no word on which wait stuck.
+///
+/// #658: only the time the loop kept checking counts toward the guard. A
+/// pause of the whole process (`untilPause`) used to use up the guard on its
+/// own, and the first check after it failed a wait whose work had not yet
+/// had a turn.
 @MainActor
 func until(
     _ what: String,
@@ -29,9 +42,27 @@ func until(
     _ condition: () -> Bool
 ) async {
     let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: untilHangGuard)
+    let start = clock.now
+    await until(what, elapsed: { clock.now - start }, sourceLocation: sourceLocation, condition)
+}
+
+/// `until` on a clock the caller gives: `elapsed` is the time since the wait
+/// began.
+@MainActor
+func until(
+    _ what: String,
+    elapsed: () -> Duration,
+    sourceLocation: SourceLocation = #_sourceLocation,
+    _ condition: () -> Bool
+) async {
+    var checking: Duration = .zero
+    var last = elapsed()
     while !condition() {
-        if clock.now >= deadline {
+        let now = elapsed()
+        let gap = now - last
+        last = now
+        if gap < untilPause { checking += gap }
+        if checking >= untilHangGuard {
             Issue.record("Waited \(untilHangGuard) for \"\(what)\"; it never came true", sourceLocation: sourceLocation)
             return
         }
@@ -276,6 +307,57 @@ final class ConnectionHarness {
         clock.advance(by: delay)
         await until("negotiate call \(calls)") { negotiate.calls >= calls }
         #expect(negotiate.calls == calls)
+    }
+}
+
+// MARK: - until
+
+@Suite("until: the hang guard counts only the time it kept checking")
+@MainActor
+struct UntilTests {
+    @Test("#658: a pause of the whole process uses up none of the guard: the wait still comes true after it")
+    func pauseIsNotAHang() async {
+        let now = Box(Duration.zero)
+        var checks = 0
+        await until("the work after a pause", elapsed: { now.value }) {
+            checks += 1
+            // The process pauses for 40 s before the second check.
+            if checks == 2 { now.value += .seconds(40) }
+            return checks == 4
+        }
+        #expect(checks == 4)
+    }
+
+    @Test("a wait that keeps checking and never comes true records an issue once the guard is used up")
+    func hangIsReported() async {
+        let now = Box(Duration.zero)
+        var checks = 0
+        await withKnownIssue {
+            await until("a hung wait", elapsed: { now.value }) {
+                checks += 1
+                now.value += .milliseconds(500)
+                return false
+            }
+        } matching: { issue in
+            issue.comments.contains { $0.rawValue.contains("Waited 30.0 seconds for \"a hung wait\"") }
+        }
+        // 60 checks of 0.5 s each use up 30 s.
+        #expect(checks == 60)
+    }
+
+    @Test("pauses between checks do not count, but the checking around them does")
+    func checkingAroundPausesCounts() async {
+        let now = Box(Duration.zero)
+        var checks = 0
+        await withKnownIssue {
+            await until("a hung wait with pauses", elapsed: { now.value }) {
+                checks += 1
+                now.value += checks.isMultiple(of: 10) ? .seconds(60) : .milliseconds(500)
+                return false
+            }
+        }
+        // Every tenth gap is a pause: 60 counted gaps of 0.5 s need 66 checks.
+        #expect(checks == 66)
     }
 }
 
