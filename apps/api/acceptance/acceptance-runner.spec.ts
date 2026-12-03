@@ -108,6 +108,7 @@ import smokerReadyGroup, {
 import isolationGroup, { ISOLATION_WAIT } from './proofs/signalr-isolation.proof';
 import liveGroup, { LIVE_WAIT } from './proofs/signalr-live-temperature.proof';
 import roundtripGroup, { ROUNDTRIP_POLL } from './proofs/telemetry-roundtrip.proof';
+import historyCookIdGroup, { WINDOW } from './proofs/history-cookid.proof';
 import volumeGroup, { topupDrainedAt, VOLUME } from './proofs/telemetry-volume.proof';
 import temperaturesGroup from './proofs/temperatures.proof';
 import traceparentGroup from './proofs/traceparent.proof';
@@ -348,6 +349,13 @@ interface StubOptions {
   /** HAR-75: the RU the last page of a walk of the simulated device's volume
    *  reports, instead of the route's usual charge. */
   readonly simDeepPageCharge?: string;
+  /** #688: the RU GET /temperatures/history?cookId= reports, instead of the
+   *  route's usual charge. */
+  readonly historyCookIdCharge?: string;
+  /** #688: GET /temperatures/history?cookId= selects the Readings by their
+   *  `cookId` tag (the pre-#588 behaviour), by time with no `endTime`, or
+   *  with a Reading of another sender's in the window. */
+  readonly historyCookIdFault?: 'by-tag' | 'open-ended' | 'foreign-reading';
   /** Echo the caller's Authorization header back in bodies and headers. */
   readonly echoAuthorization?: boolean;
   /** Start cooks on any device, registered or not (the pre-HAR-26 behaviour). */
@@ -690,11 +698,22 @@ interface Stub {
   settled(): Promise<void>;
   /** HAR-120: resolves once a request to `holdRoute` has arrived. */
   whenHeld(): Promise<void>;
+  /** #688: a history cookId run was started: GET /temperatures/current of the
+   *  simulated device waits until it reports, or until `ended` resolves. */
+  holdCurrentUntilReported(ended: Promise<unknown>): void;
+  /** #688: every reading the history cookId runs sent, in order. */
+  readonly windowReadings: Array<{ timestamp: string; cookId?: string }>;
   /** HAR-142: resolves once the stub has answered a revoked device's send
    *  with "hang" (`revokedSendHangs`), so no request of it is still open. */
   whenSendHung(): Promise<void>;
   close(): Promise<void>;
 }
+
+/** #688: the history cookId group's two runs, as the runner hands them over. */
+const WINDOW_UNTAGGED_ARGS = `--count ${WINDOW.untaggedCount} --interval 1s`;
+const WINDOW_TAGGED_ARGS = `--twin --count ${WINDOW.taggedCount} --interval 1s --timeout 60s`;
+/** #688: how far the fake time moves between the Cook's start and its stop. */
+const WINDOW_COOK_RUN_MS = 50_000;
 
 const simReading = (timestamp: string) => ({
   deviceId: SIM_DEVICE,
@@ -905,6 +924,18 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
   let simPending = 0;
   /** HAR-75: the timestamp of the last reading the last top-up "sent". */
   let topupLast: string | undefined;
+  /** #688: the history cookId runs' readings (the untagged run's, then the
+   *  tagged one's), the newest one the current reading shows until another
+   *  send replaces it, and the wait for a started run to report. */
+  const windowReadings: Stub['windowReadings'] = [];
+  let windowLatest: { timestamp: string; cookId?: string } | undefined;
+  let windowRunPending: Promise<unknown> | undefined;
+  let windowRunReported: (() => void) | undefined;
+  const windowRunReport = () => {
+    windowRunReported?.();
+    windowRunReported = undefined;
+    windowRunPending = undefined;
+  };
   const signalRRequests: Stub['signalRRequests'] = [];
   // HAR-57: a minimal Azure SignalR client endpoint, long polling only. Per
   // connection token: messages queued for the client, the poll being held, and
@@ -1118,6 +1149,21 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         // answers with the fake time, which the fake prints as `sentAt`.
         const { args } = (await readJson(request)) as { args: string[] };
         const now = fakeClock.now();
+        windowLatest = undefined;
+        if (args.join(' ') === WINDOW_UNTAGGED_ARGS) {
+          // #688: untagged readings 1 s apart from 2 s before now; the Cook
+          // starts at now, once the current reading shows the run sending.
+          const count = WINDOW.untaggedCount;
+          const timestamps = Array.from({ length: count }, (_, i) =>
+            new Date(now - 2_000 + i * 1_000).toISOString()
+          );
+          windowReadings.push(...timestamps.map(timestamp => ({ timestamp })));
+          windowLatest = { timestamp: new Date(now).toISOString() };
+          windowRunReport();
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ now: new Date(now).toISOString(), timestamps }));
+          return;
+        }
         if (args.includes('--start')) {
           // HAR-87: a chart top-up, rolled up after a few chart reads.
           chartTopups.push(args);
@@ -1275,6 +1321,14 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         // HAR-68: the fake simdevice reconnecting with --twin. Not an API route.
         const { args } = (await readJson(request)) as { args: string[] };
         twinRuns.push(args);
+        windowLatest = undefined;
+        const windowRun = args.join(' ') === WINDOW_TAGGED_ARGS;
+        if (windowRun) {
+          // #688: the Cook has been running since the untagged run; a 50 s
+          // move (under the runner's 60 s request limit, which the held
+          // current poll is on) gives it readings in [startTime, endTime).
+          fakeClock.advance(WINDOW_COOK_RUN_MS);
+        }
         twin.reported = {
           ...twin.desired,
           appliedDesiredVersion: twin.version,
@@ -1368,7 +1422,23 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
           }
         }
         let timestamps: string[] | undefined;
-        if (alarmRun) {
+        if (windowRun) {
+          // #688: readings 1 s apart from now, tagged with the applied cook;
+          // the proof stops the Cook once the current reading shows them.
+          const now = fakeClock.now();
+          const cookId = reported.activeCookId ?? undefined;
+          timestamps = Array.from({ length: WINDOW.taggedCount }, (_, i) =>
+            new Date(now + i * 1_000).toISOString()
+          );
+          windowReadings.push(
+            ...timestamps.map(timestamp => ({ timestamp, ...(cookId ? { cookId } : {}) }))
+          );
+          windowLatest = {
+            timestamp: timestamps[timestamps.length - 1],
+            ...(cookId ? { cookId } : {}),
+          };
+          windowRunReport();
+        } else if (alarmRun) {
           // #296: the Alarm rule (alarm-rule.ts) on readings 30 s apart.
           const count = Number(args[args.indexOf('--count') + 1]);
           const foodRun = (tagged?.cuts?.length ?? 0) > 0;
@@ -1921,6 +1991,15 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
       if (route === 'GET /temperatures/current/{deviceId}') {
         const deviceId = decodeURIComponent(temperatureMatch![1]);
         const owned = owns(deviceId);
+        if (owned && deviceId === SIM_DEVICE && windowRunPending) {
+          // #688: a history cookId run was started and has not reported yet.
+          await windowRunPending;
+        }
+        if (owned && deviceId === SIM_DEVICE && windowLatest) {
+          const { timestamp, cookId } = windowLatest;
+          send(200, { ...simReading(timestamp), ...(cookId ? { cookId } : {}) }, route);
+          return;
+        }
         if (owned && deviceId === SIM_DEVICE && topupLast !== undefined) {
           // HAR-75: while a top-up is routed, each poll makes a batch readable;
           // once all of it is, the newest reading is its last.
@@ -1984,6 +2063,42 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
             },
           };
         };
+        const cookId = url.searchParams.get('cookId');
+        if (cookId !== null) {
+          // #588/#688: the Cook's Readings by time, [startTime, endTime), on
+          // the stamp (the stub's enqueued time); never by their tag.
+          const cook = cooks.find(
+            c => c.id === cookId && c.userId === callerUser && c.deviceId === deviceId
+          );
+          if (!cook) {
+            send(404, errorBody('NOT_FOUND'), route);
+            return;
+          }
+          windowLatest = undefined;
+          const from = Date.parse(cook.startTime);
+          const to =
+            cook.endTime === undefined || options.historyCookIdFault === 'open-ended'
+              ? Infinity
+              : Date.parse(cook.endTime);
+          const limit = Number(url.searchParams.get('limit') ?? '100');
+          const all = windowReadings
+            .filter(r =>
+              options.historyCookIdFault === 'by-tag'
+                ? r.cookId === cook.id
+                : Date.parse(r.timestamp) >= from && Date.parse(r.timestamp) < to
+            )
+            .map(r => ({ ...simReading(r.timestamp), ...(r.cookId ? { cookId: r.cookId } : {}) }));
+          if (options.historyCookIdFault === 'foreign-reading' && all.length > 1) {
+            // Between the first two, 500 ms after the first: no send of the group's.
+            all.splice(
+              1,
+              0,
+              simReading(new Date(Date.parse(all[0].timestamp) + 500).toISOString())
+            );
+          }
+          send(200, pageOf(all, limit, 'c-').body, route, options.historyCookIdCharge);
+          return;
+        }
         if (deviceId === SIM_DEVICE && !url.searchParams.has('startTime')) {
           // HAR-45/75: the volume, walked by token (`v-<position>`).
           const limit = Number(url.searchParams.get('limit') ?? '100');
@@ -2352,6 +2467,13 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
     mintedCodes,
     freshSends,
     revokedSendHangs: options.revokedSendHangs ?? false,
+    windowReadings,
+    holdCurrentUntilReported: ended => {
+      windowRunPending = new Promise<void>(resolve => {
+        windowRunReported = resolve;
+        void ended.then(() => resolve());
+      });
+    },
     revokedIds: () => [...revokedIds].sort(),
     sendTimes,
     settled,
@@ -2445,7 +2567,7 @@ const chartHandedOver = dpsHandedOver && dpsDevice === ${JSON.stringify(CHART_DE
 // HAR-87: a chart top-up, stamped start + i × step.
 const chartTopup = /^--count ([1-9][0-9]*) --start ([^ ]+) --step ([1-9][0-9]*)s --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
 const topup = /^--count ([1-9][0-9]*) --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
-const twin = /^--twin --count ([0-9])(?: --interval (?:2s|30s))?(?: --smoker [0-9]+)?(?: --no-food [1-4])? --timeout 60s$/.exec(args);
+const twin = /^--twin --count ([0-9]+)(?: --interval (?:1s|2s|30s))?(?: --smoker [0-9]+)?(?: --no-food [1-4])? --timeout 60s$/.exec(args);
 // HAR-140: a fresh device. identity init makes a state dir; in DPS mode a
 // --twin --count 0 registers through the stub's fake DPS (which mints the
 // claim code); claim-code prints the stub's claim state. In every mode.
@@ -2559,11 +2681,25 @@ if (handledFresh) {
       process.exit(1);
     });
 } else if (mode === 'ok' || mode === 'topup-exit1') {
-  if (!handedOver || (args !== '--count 1' && !topup)) {
+  const windowRun = args === ${JSON.stringify(WINDOW_UNTAGGED_ARGS)};
+  if (!handedOver || (args !== '--count 1' && !topup && !windowRun)) {
     process.stderr.write('fake simdevice: bad hand-over: ' + args + '\\n');
     process.exit(2);
   }
-  if (!topup) {
+  if (windowRun) {
+    // #688: the history cookId group's untagged run, stamped by the stub.
+    fetch(${JSON.stringify(notifyUrl)}, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ args: process.argv.slice(2) }),
+    }).then(r => r.json()).then(body => {
+      sentAt = body.now;
+      for (const timestamp of body.timestamps) line(reading(timestamp));
+    }, () => {
+      process.stderr.write('fake simdevice: could not report the run\\n');
+      process.exit(3);
+    });
+  } else if (!topup) {
     process.stderr.write('connected\\n');
     const print = () => line(reading(${JSON.stringify(SIM_TIMESTAMP)}));
     // HAR-63: tell the stub, so it can push the reading to SignalR clients.
@@ -2717,7 +2853,19 @@ const inProcessSpawn: Spawn = (bin, args, env) => {
     inProcessChildren && stub && !hangingSend
       ? freshDeviceStep(bin, args, env, stub.baseUrl)
       : undefined;
-  return fresh ? inProcessChild(fresh) : realSpawn(bin, args, env);
+  if (fresh) return inProcessChild(fresh);
+  const child = realSpawn(bin, args, env);
+  const joined = args.join(' ');
+  if (
+    stub &&
+    basename(bin) !== 'simdevice-hang' &&
+    (joined === WINDOW_UNTAGGED_ARGS || joined === WINDOW_TAGGED_ARGS)
+  ) {
+    // #688: the proof polls the current reading while this run sends; the
+    // stub answers once the run has reported (or ended), not before.
+    stub.holdCurrentUntilReported(once(child, 'close'));
+  }
+  return child;
 };
 
 type ChildWork = (out: (text: string) => void, err: (text: string) => void) => Promise<number>;
@@ -3078,9 +3226,10 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // HAR-26: one start on the registered device, one refused on the unowned one.
     // HAR-67: the isolation group starts one more as the owner and is refused
     // one as the peer. HAR-68: the twin group starts one more as the owner, and
-    // so do the milestone-reached and smoker-ready groups.
+    // so do the milestone-reached and smoker-ready groups, and #688 the
+    // history cookId group.
     const posts = stub!.requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
-    expect(posts.filter(r => r.authorization === `Bearer ${TOKEN}`)).toHaveLength(6);
+    expect(posts.filter(r => r.authorization === `Bearer ${TOKEN}`)).toHaveLength(7);
     expect(posts.filter(r => r.authorization === `Bearer ${PEER_TOKEN}`)).toHaveLength(1);
     expect(
       stub!.requests.filter(
@@ -3132,6 +3281,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // #370: so does the smoker-ready group.
     const smoker = result.failures.filter(line => line.startsWith('FAIL smoker ready ›'));
     expect(smoker).toHaveLength(twinFailures(route, true));
+    // #688: so does the history cookId group.
+    const history = result.failures.filter(line => line.startsWith('FAIL history cookId ›'));
+    expect(history).toHaveLength(twinFailures(route, true));
     // #345: the device sweep lists the owner's active cooks to stop leftovers.
     const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
     expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
@@ -3142,6 +3294,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
         twin.length +
         milestone.length +
         smoker.length +
+        history.length +
         chart.length
     );
     expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
@@ -3345,6 +3498,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
               'device twin ›',
               'signalr isolation ›',
               'signalr live temperature ›',
+              'history cookId ›',
               'milestone reached ›',
               'smoker ready ›',
               'telemetry round-trip ›',
@@ -3892,10 +4046,11 @@ describe('live acceptance runner (against an in-process stub)', () => {
   /** HAR-44: the telemetry round-trip reads both temperatures routes too;
    *  HAR-45: the telemetry volume group reads history only; HAR-67: the
    *  isolation group reads current, as the peer; HAR-68: so does the twin
-   *  group, as the owner. */
+   *  group, as the owner. #688: the history cookId group reads both. */
   const temperatureGroups = (route: TemperatureRoute): string[] => [
     'FAIL temperatures ›',
     'FAIL telemetry round-trip ›',
+    'FAIL history cookId ›',
     ...(route === 'GET /temperatures/history'
       ? ['FAIL telemetry volume ›']
       : // HAR-142: the release group reads the released device's current
@@ -4052,6 +4207,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
             ![
               'signalr isolation ›',
               'signalr live temperature ›',
+              'history cookId ›',
               'milestone reached ›',
               'smoker ready ›',
               'telemetry round-trip ›',
@@ -4172,6 +4328,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // #370: so does the smoker-ready group.
     const smoker = result.failures.filter(line => line.startsWith('FAIL smoker ready ›'));
     expect(smoker).toHaveLength(twinFailures(route, false));
+    // #688: so does the history cookId group.
+    const history = result.failures.filter(line => line.startsWith('FAIL history cookId ›'));
+    expect(history).toHaveLength(twinFailures(route, false));
     // #345: the device sweep lists the owner's active cooks to stop leftovers.
     const sweep = result.failures.filter(line => line.startsWith('FAIL device sweep ›'));
     expect(sweep).toHaveLength(route === 'GET /cooks' ? 1 : 0);
@@ -4182,6 +4341,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
         twin.length +
         milestone.length +
         smoker.length +
+        history.length +
         chart.length
     );
     expect(result.failures[sweep.length]).toContain('cooks lifecycle ›');
@@ -4286,8 +4446,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     // In file order: the three fresh devices are new (201: cooks lifecycle,
     // devices, temperatures); the owner already held the simulated device
     // (200, device twin), and its later groups claim it again with the same
-    // code (200: milestone reached, isolation, live temperature, smoker ready,
-    // round trip); the
+    // code (200: history cookId, milestone reached, isolation, live
+    // temperature, smoker ready, round trip); the
     // chart device was held too (200). HAR-142: between them, the owner's claims in the
     // claim group (three refusals, the claim, its retry), the release group
     // (both devices, then the old code after the release) and the revoke
@@ -4297,7 +4457,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
       ...['403', '403', '403', '201', '200'],
       ...['201', '201', '403'],
       '201',
-      ...['200', '201', '200', '200', '200', '200', '200', '201', '200'],
+      ...['200', '201', '200', '200', '200', '200', '200', '200', '201', '200'],
     ]);
     // HAR-145: one POST /devices, the devices group's proof that the removed
     // route is not served; it registers nothing.
@@ -4436,13 +4596,14 @@ describe('telemetry round-trip (HAR-44, against the stub and a fake simdevice)',
 
     // A 404 NO_READINGS, then older readings, were polled past.
     // (HAR-67: the isolation group's one read is the peer's, not counted.
-    // HAR-68: the twin group's one read, before the round trip, is.)
+    // HAR-68: the twin group's one read, before the round trip, is; #688: so
+    // are the history cookId group's three.)
     const current = stub!.requests.filter(
       r =>
         r.path === `/api/temperatures/current/${SIM_DEVICE}` &&
         r.authorization === `Bearer ${TOKEN}`
     );
-    expect(current).toHaveLength(1 + 4);
+    expect(current).toHaveLength(1 + 3 + 4);
     // History was paged (two per page, HAR-75: by continuation token) until the
     // sent reading turned up, from a window opening five minutes before the
     // send. (The volume group's reads carry no window.)
@@ -4502,7 +4663,8 @@ describe('telemetry round-trip (HAR-44, against the stub and a fake simdevice)',
         r.path === `/api/temperatures/current/${SIM_DEVICE}` &&
         r.authorization === `Bearer ${TOKEN}`
     );
-    expect(polls).toHaveLength(1 + 121);
+    // The twin group's one read and the history cookId group's three (#688) first.
+    expect(polls).toHaveLength(1 + 3 + 121);
     expect(fakeClock.slept.filter(ms => ms === ROUNDTRIP_POLL.intervalMs)).toHaveLength(120);
     expect(result.output).toContain(
       `SKIP ${GROUP} GET /temperatures/history holds the sent reading`
@@ -5238,6 +5400,97 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
   });
 });
 
+describe('history cookId (#688, against the stub and a fake simdevice)', () => {
+  const GROUP = 'history cookId ›';
+  const MEMBERSHIP = 'window membership';
+  /** The stub of the test's run. */
+  const running = (): Stub => {
+    if (!stub) throw new Error('no stub is running');
+    return stub;
+  };
+  const runWindow = (options: StubOptions = {}, mode: FakeMode = 'ok') =>
+    runAgainstStub(options, mode, [historyCookIdGroup]);
+  const historyRequests = () =>
+    running().requests.filter(r => r.path.startsWith('/api/temperatures/history'));
+
+  it("(a) passes: the page is the Cook's window, untagged first Reading and all, and prints METRIC history-ru-cookid", async () => {
+    const result = await runWindow();
+
+    expect(result.failures).toEqual([]);
+    expect(result.exitCode).toBe(0);
+    expect(result.lines).toContain(`PASS ${GROUP} ${MEMBERSHIP}`);
+    expect(result.lines.filter(line => line.startsWith('METRIC history-'))).toEqual([
+      'METRIC history-ru-cookid 7.71',
+    ]);
+    const [cook] = running().simCooks();
+    expect(running().simCooks()).toEqual([{ id: cook.id, status: 'completed' }]);
+    expect(historyRequests().map(r => r.path)).toEqual([
+      `/api/temperatures/history?deviceId=${SIM_DEVICE}&cookId=${cook.id}&limit=1000`,
+    ]);
+    // The untagged run, then the tagged one; the Cook's page held only the
+    // first's Readings from its start on.
+    expect(running().twinRuns.map(args => args.join(' '))).toEqual([
+      `--twin --count ${WINDOW.taggedCount} --interval 1s --timeout 60s`,
+    ]);
+    expect(running().windowReadings).toHaveLength(WINDOW.untaggedCount + WINDOW.taggedCount);
+    expect(
+      running()
+        .windowReadings.slice(WINDOW.untaggedCount)
+        .map(r => r.cookId)
+    ).toEqual(Array(WINDOW.taggedCount).fill(cook.id));
+  });
+
+  it('(a) reports the page charge the API sent', async () => {
+    const result = await runWindow({ historyCookIdCharge: '8.94' });
+
+    expect(result.failures).toEqual([]);
+    expect(result.lines).toContain('METRIC history-ru-cookid 8.94');
+  });
+
+  it('(b) fails when the page is chosen by the Readings’ tag, not the time', async () => {
+    const result = await runWindow({ historyCookIdFault: 'by-tag' });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${MEMBERSHIP}`);
+    expect(result.failures[0]).toContain('the first Reading is stamped');
+    // The cleanup still ran: no Cook is left active.
+    expect(running().activeCookDevices()).toEqual([]);
+  });
+
+  it('(b) fails when Readings sent after the stop are in the page', async () => {
+    const result = await runWindow({ historyCookIdFault: 'open-ended' });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${MEMBERSHIP}`);
+    expect(result.failures[0]).toContain('not before endTime');
+  });
+
+  it('(b) fails when the page holds a Reading the group did not send', async () => {
+    const result = await runWindow({ historyCookIdFault: 'foreign-reading' });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${MEMBERSHIP}`);
+    expect(result.failures[0]).toContain("the Cook's page holds a Reading this group did not send");
+  });
+
+  it('(c) fails naming the exit code when simdevice exits 1, and stops the Cook it never started', async () => {
+    const result = await runWindow({}, 'exit1');
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(
+      `FAIL ${GROUP} POST /cooks starts a Cook while simdevice sends untagged Readings, for about a minute`
+    );
+    expect(result.failures[0]).toContain('simdevice exited 1, expected 0');
+    expect(result.output).toContain(`SKIP ${GROUP} ${MEMBERSHIP}`);
+    expect(running().activeCookDevices()).toEqual([]);
+    expect(historyRequests()).toEqual([]);
+  });
+});
+
 describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   const GROUP = 'smoker ready ›';
   const STEPS = [
@@ -5823,7 +6076,7 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     stub!.requests
       .filter(r => r.path.startsWith(`/api/temperatures/history?deviceId=${SIM_DEVICE}`))
       .map(r => new URL(r.path, 'http://stub').searchParams)
-      .filter(params => !params.has('startTime'))
+      .filter(params => !params.has('startTime') && !params.has('cookId'))
       .map(params => params.toString().replace(/^deviceId=[^&]+&?/, ''));
   /** One walk of `readings` at the self-test's page size, as volumeReads shows it. */
   const walk = (readings: number) =>
@@ -5849,8 +6102,13 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     expect(stub!.topups).toEqual([]);
     // HAR-140: the simulated device's runs only; fresh devices run as themselves.
     const execs = result.lines.filter(line => /^\s+EXEC\s+simdevice\s(?!\()/.test(line));
-    const sends = execs.filter(line => !/^\s+EXEC\s+simdevice (--twin|claim-code)\s/.test(line));
-    expect(execs).toHaveLength(sends.length + 10);
+    // #688: the history cookId group's two runs, 1 s apart, one of them --twin.
+    const windowRuns = execs.filter(line => /\s--interval 1s\s/.test(line));
+    expect(windowRuns).toHaveLength(2);
+    const sends = execs.filter(
+      line => !/^\s+EXEC\s+simdevice (--twin|claim-code)\s/.test(line) && !windowRuns.includes(line)
+    );
+    expect(execs).toHaveLength(sends.length + 1 + 11);
     expect(sends).toHaveLength(3);
     sends.forEach(line => expect(line).toMatch(/^\s+EXEC\s+simdevice --count 1\s/));
     // Two walks, page by page by continuation token: never an offset, never a total.
@@ -5934,7 +6192,8 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     // 10 s up to the 15 min cap.
     expect(stub!.drainTotals).toHaveLength(1 + 900 / 10);
     expect(result.output).toContain(`SKIP ${GROUP} ${STEPS[3]}`);
-    expect(result.output).not.toMatch(/^METRIC history-(readings|pages|ru-[a-z-]+) /m);
+    // (#688's history-ru-cookid is the history cookId group's.)
+    expect(result.output).not.toMatch(/^METRIC history-(readings|pages|ru-(?!cookid)[a-z-]+) /m);
     // Only this group failed.
     expect(result.failures).toEqual(failures);
   });

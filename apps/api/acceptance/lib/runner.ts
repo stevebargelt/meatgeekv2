@@ -467,7 +467,11 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
         redact,
         simOptions?.timeoutMs ?? SIMDEVICE_TIMEOUT_MS
       );
-      lastExec.exitCode = run.exitCode;
+      // #688: a proof may send requests while the run sends (history-cookid);
+      // the run's exit is then the last thing that happened, so a failure
+      // after it is attributed to the run, as when nothing ran alongside.
+      lastRequest = undefined;
+      lastExec = { label, exitCode: run.exitCode };
       write(
         `  ${'EXEC'.padEnd(6)} ${`${label} ${args.join(' ')}`.padEnd(30)}` +
           ` ${`exit ${run.exitCode ?? 'killed'}`.padEnd(7)} ${`${durationMs} ms`.padStart(6)}` +
@@ -548,11 +552,14 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
       const outsideContract = request.outsideContract ?? false;
       const expectCharge = request.expectRequestCharge ?? !outsideContract;
       const as: Caller = request.as ?? 'owner';
-      lastRequest = {
+      // #688: this request's own record, so a simdevice run ending while it
+      // is in flight (history-cookid) cannot take it away.
+      const current: NonNullable<typeof lastRequest> = {
         method: request.method,
         route: request.route ?? request.path.split('?')[0],
         as,
       };
+      lastRequest = current;
       lastExec = undefined;
       // HAR-77: before anything is sent, the request must be a spec operation.
       // HAR-145: or, outside the contract, must not be one.
@@ -565,7 +572,7 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
         operation = contract.resolve(request.method, request.path, request.route);
         route = operation.path;
       }
-      lastRequest.route = route;
+      current.route = route;
 
       // A proof's own headers go first, so the runner's always win (Headers
       // matches names case-insensitively).
@@ -609,7 +616,9 @@ export async function runAcceptance(options: RunOptions): Promise<RunResult> {
         cancelTimeout();
       }
       const latencyMs = Math.round(clock().monotonic() - started);
-      lastRequest.status = response.status;
+      current.status = response.status;
+      lastRequest = current;
+      lastExec = undefined;
 
       let body: unknown = text;
       let json = false;
