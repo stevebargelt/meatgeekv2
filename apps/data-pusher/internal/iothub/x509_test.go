@@ -102,11 +102,11 @@ func TestX509Client_NoTokenRefresh(t *testing.T) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.ensureConnectedLocked(); err != nil {
+	if err := c.ensureConnectedLocked(context.Background()); err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	clk.Advance(2 * time.Hour)
-	if err := c.ensureConnectedLocked(); err != nil {
+	if err := c.ensureConnectedLocked(context.Background()); err != nil {
 		t.Fatalf("second ensure: %v", err)
 	}
 	if n := len(broker.Connects()); n != 1 {

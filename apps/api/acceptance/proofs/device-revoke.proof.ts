@@ -8,9 +8,12 @@ import { defineProofs, ProofFailure } from '../lib/proof';
  * A fresh device, `acceptance-revoke-<runId>`, enrolled through DPS (so its
  * state dir holds its hub assignment) and claimed by the owner:
  *
- *   1. `revoke-device.sh --device-id <id>` (HAR-135; the runner adds `--auth-type
- *      login` and the host names) → exit 0, `revoked <id>`: its DPS enrollment
- *      and its IoT Hub identity are disabled;
+ *   1. `revoke-device.sh --device-id <id> --skip-telemetry` (HAR-135; the
+ *      runner adds `--auth-type login` and the host names) → exit 0,
+ *      `revoked <id>`: its DPS enrollment and its IoT Hub identity are
+ *      disabled. `--skip-telemetry` (#585): the job's identity has no
+ *      Microsoft Graph access (ADR 0017), and a fresh device has no telemetry
+ *      certificate on the device-telemetry app to remove;
  *   2. `simdevice --count 1` as the device, with its cached assignment, must
  *      fail: IoT Hub refuses the disabled identity, the device drops the
  *      assignment and registers again, and DPS refuses the disabled
@@ -83,7 +86,7 @@ export default defineProofs('device revoke', () => {
       name: 'revoke-device.sh revokes it: exit 0, "revoked acceptance-revoke-<runId>"',
       async run(api: AcceptanceApi) {
         const { deviceId } = device();
-        const run = await api.runDeviceScript('revoke-device.sh', ['--device-id', deviceId]);
+        const run = await api.runDeviceScript('revoke-device.sh', ['--device-id', deviceId, '--skip-telemetry']);
         expectScriptLine(run, `revoked ${deviceId}`);
         revoked = true;
       },
@@ -124,7 +127,7 @@ export default defineProofs('device revoke', () => {
       name: 'revoke-device.sh again prints "already revoked acceptance-revoke-<runId>"',
       async run(api: AcceptanceApi) {
         const { deviceId } = device();
-        const run = await api.runDeviceScript('revoke-device.sh', ['--device-id', deviceId]);
+        const run = await api.runDeviceScript('revoke-device.sh', ['--device-id', deviceId, '--skip-telemetry']);
         expectScriptLine(run, `already revoked ${deviceId}`);
       },
     },

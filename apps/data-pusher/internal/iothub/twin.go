@@ -17,6 +17,7 @@ import (
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/claim"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry"
 )
 
 // Device twin over the telemetry MQTT connection (HAR-58).
@@ -162,6 +163,9 @@ type twin struct {
 	claimDesired claim.Desired
 	claimKnown   bool
 	claimStarted bool
+
+	// metrics counts and times each apply (nil without WithMetrics).
+	metrics *telemetry.Metrics
 
 	syncedOnce sync.Once
 	synced     chan struct{} // closed after the first GET applied and reported
@@ -373,10 +377,27 @@ func (t *twin) onPatch(ctx context.Context, p twinPatch) {
 // claim file still holds, so the cook is never held up by the claim.
 //
 // lag, when known, adds desiredUpdatedAt and applyLagMs to the log line.
+//
+// Each call is one twin apply Operation in the RED metrics (WithMetrics):
+// an error when either step failed.
 func (t *twin) apply(ctx context.Context, c twinConn, cook, corr *string, version int64, source string, lag applyLag) bool {
-	if err := t.state.ApplyDesired(cook, corr, version); err != nil {
-		t.fail(fmt.Errorf("apply desired version %d: %w", version, err))
+	done := func(error) {}
+	if t.metrics != nil {
+		done = t.metrics.Start(telemetry.OpTwinApply)
+	}
+	err := t.applyAndReport(ctx, c, cook, corr, version, source, lag)
+	done(err)
+	if err != nil {
+		t.fail(err)
 		return false
+	}
+	return true
+}
+
+// applyAndReport is apply without the metrics and the failure bookkeeping.
+func (t *twin) applyAndReport(ctx context.Context, c twinConn, cook, corr *string, version int64, source string, lag applyLag) error {
+	if err := t.state.ApplyDesired(cook, corr, version); err != nil {
+		return fmt.Errorf("apply desired version %d: %w", version, err)
 	}
 	patch := reportedPatch{ActiveCookID: cook, CorrelationID: corr, AppliedDesiredVersion: version}
 	hasClaim := false
@@ -392,17 +413,14 @@ func (t *twin) apply(ctx context.Context, c twinConn, cook, corr *string, versio
 	}
 	body, err := json.Marshal(patch)
 	if err != nil {
-		t.fail(fmt.Errorf("encode reported patch: %w", err))
-		return false
+		return fmt.Errorf("encode reported patch: %w", err)
 	}
 	resp, err := t.request(ctx, c, twinReportTopicPrefix, body)
 	if err != nil {
-		t.fail(fmt.Errorf("report applied version %d: %w", version, err))
-		return false
+		return fmt.Errorf("report applied version %d: %w", version, err)
 	}
 	if !is2xx(resp.status) {
-		t.fail(fmt.Errorf("report applied version %d: status %d: %s", version, resp.status, truncate(resp.payload)))
-		return false
+		return fmt.Errorf("report applied version %d: status %d: %s", version, resp.status, truncate(resp.payload))
 	}
 	if hasClaim {
 		t.claimStarted = true
@@ -417,7 +435,7 @@ func (t *twin) apply(ctx context.Context, c twinConn, cook, corr *string, versio
 	}
 	lag.addTo(fields)
 	logrus.WithFields(fields).Info(twinAppliedLogMessage)
-	return true
+	return nil
 }
 
 // twinAppliedLogMessage is the line logged after a desired apply is reported.

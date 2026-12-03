@@ -312,6 +312,13 @@ describe('#371: the Smoker Range on the lock screen', () => {
     expect(state).not.toHaveProperty('smokerRange');
   });
 
+  it('sends no targets, reach or Cut names for a cook with no Cuts (#355, #380)', () => {
+    const state = activityContentState(cook({ cuts: [] }), undefined, 'fahrenheit', now);
+    expect(state).not.toHaveProperty('targetTemps');
+    expect(state).not.toHaveProperty('targetsReached');
+    expect(state).not.toHaveProperty('cutNames');
+  });
+
   it("the broadcast update carries a started cook's range", async () => {
     const h = new Harness();
     h.startCook({ grill: 225 });

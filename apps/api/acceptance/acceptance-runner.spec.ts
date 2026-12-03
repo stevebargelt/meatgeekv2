@@ -555,7 +555,7 @@ const noSmokerTarget = (): Pick<StubCook, 'smokerTargets' | 'smokerRange' | 'smo
   smokerReady: { state: 'pending' },
 });
 
-/** #370: the Owner sets the cook's Smoker Target (./cook-smoker.ts
+/** #370: the Owner sets the cook's Smoker Target (active-cook.ts
  *  smokerTargetChange): the value joins the history at the server's clock and
  *  makes Smoker Ready pending again. The value already current changes nothing. */
 function setStubSmokerTarget(
@@ -2610,6 +2610,7 @@ if (process.env.ACCEPTANCE_BEARER_TOKEN || process.env.ACCEPTANCE_PEER_BEARER_TO
 const id = get('--device-id');
 if (!id) fail(2, '--device-id is required');
 if (script === 'enrol-device.sh' && !require('fs').existsSync(get('--certificate') || '')) fail(2, 'cannot read the certificate');
+if (script === 'revoke-device.sh' && !args.includes('--skip-telemetry')) fail(1, 'no Graph access: pass --skip-telemetry');
 if (script === 'delete-device.sh') {
   const prefix = get('--only-prefix');
   if (!prefix) fail(2, '--only-prefix is required');
@@ -2740,6 +2741,11 @@ function freshDeviceStep(
       if (!id) return fail(2, '--device-id is required');
       if (script === 'enrol-device.sh' && !existsSync(get('--certificate') ?? '')) {
         return fail(2, 'cannot read the certificate');
+      }
+      // #585: CI's identity has no Graph access, so revoke-device.sh would
+      // fail reading the device-telemetry app without --skip-telemetry.
+      if (script === 'revoke-device.sh' && !argv.includes('--skip-telemetry')) {
+        return fail(1, 'no Graph access: pass --skip-telemetry');
       }
       if (script === 'delete-device.sh') {
         const prefix = get('--only-prefix');

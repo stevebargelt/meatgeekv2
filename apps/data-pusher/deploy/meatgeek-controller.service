@@ -9,6 +9,12 @@ Type=simple
 User=meatgeek
 Group=meatgeek
 ExecStart=/usr/local/bin/meatgeek-controller
+# Traces go to the collector on this Pi (meatgeek-otelcol.service), which
+# listens on loopback only.
+Environment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+# MEATGEEK_DEVICE_ID, the Device id its traces and metrics carry as device.id.
+# remote-install.sh writes it; without it the controller uses its smoker id.
+EnvironmentFile=-/etc/meatgeek-controller/env
 Restart=on-failure
 RestartSec=10
 

@@ -168,7 +168,7 @@ This device controller is designed to work with the new V2 system through:
 
 1. **Data Pusher Service**: The separate `data-pusher` service polls this controller's API and sends data to Azure IoT Hub
 2. **Existing API Compatibility**: Maintains the original API endpoints for backward compatibility
-3. **Observability**: NewRelic instrumentation was removed in ticket #4. OTel Go SDK + Azure Monitor exporter will be re-added in ticket #6 at the same `main.go` init site.
+3. **Observability**: `internal/telemetry` sets up OpenTelemetry traces and metrics, exported over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT` (the collector on the Pi); unset, nothing is exported. `internal/redmetrics` records RED metrics for each HTTP request and each probe read per Port, listed in [observability](../../docs/monitoring/observability.md#device-controller-red-metrics).
 
 ## Temperature Data Structure
 

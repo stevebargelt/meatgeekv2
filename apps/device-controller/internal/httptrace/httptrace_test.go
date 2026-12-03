@@ -2,12 +2,14 @@ package httptrace
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -75,5 +77,38 @@ func TestStartSpanFromRequest_NoTraceparentStartsRoot(t *testing.T) {
 
 	if !trace.SpanContextFromContext(ctx).IsValid() {
 		t.Fatal("expected a valid root span when no traceparent is present")
+	}
+}
+
+// TestHandler_ServesInsideTheContinuedSpan: next gets the request with the
+// server span in its context (continuing the inbound trace), and the span is
+// still open while next runs and ended once it returns.
+func TestHandler_ServesInsideTheContinuedSpan(t *testing.T) {
+	setPropagator(t, propagation.TraceContext{})
+	spans := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	const wantTraceID = "0af7651916cd43dd8448eb211c80319c"
+	var seen trace.SpanContext
+	var endedWhileServing int
+	h := Handler(tp.Tracer("t"), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen = trace.SpanContextFromContext(r.Context())
+		endedWhileServing = len(spans.Ended())
+	}))
+
+	req := httptest.NewRequest("GET", "/api/robots/MeatGeekBot/commands/get_status", nil)
+	req.Header.Set("traceparent", "00-"+wantTraceID+"-b7ad6b7169203331-01")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := seen.TraceID().String(); got != wantTraceID {
+		t.Fatalf("next saw trace %s, want the inbound %s", got, wantTraceID)
+	}
+	if endedWhileServing != 0 {
+		t.Errorf("%d spans ended before next returned, want 0", endedWhileServing)
+	}
+	ended := spans.Ended()
+	if len(ended) != 1 || ended[0].SpanContext().SpanID() != seen.SpanID() {
+		t.Fatalf("ended spans %v, want next's span %s", ended, seen.SpanID())
 	}
 }

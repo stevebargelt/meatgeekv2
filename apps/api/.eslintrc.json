@@ -1,5 +1,6 @@
 {
   "root": true,
+  "extends": ["../../.eslintrc.type-aware.json"],
   "ignorePatterns": [
     "!**/*",
     "dist/**/*",
@@ -45,7 +46,7 @@
             "patterns": [
               {
                 "group": ["**/active-cook/*", "!**/active-cook/active-cook"],
-                "message": "The Active Cook module's rules, stored adapters and stored-only types are private (#669): import from active-cook/active-cook."
+                "message": "The Active Cook module's rules and stored-only types are private (#669): import from active-cook/active-cook."
               }
             ]
           }

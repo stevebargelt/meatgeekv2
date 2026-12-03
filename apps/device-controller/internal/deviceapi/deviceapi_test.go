@@ -24,10 +24,15 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/trace"
 	"gobot.io/x/gobot/v2"
 	"gobot.io/x/gobot/v2/api"
+
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
 )
 
 // goldenFile is shared with the data-pusher's contract test.
@@ -85,13 +90,18 @@ func (w testWriter) Write(p []byte) (int, error) {
 // commands a test needs.
 func newHandler(t *testing.T, extra func(*gobot.Robot)) http.Handler {
 	t.Helper()
+	return newHandlerWith(t, extra, Config{})
+}
+
+func newHandlerWith(t *testing.T, extra func(*gobot.Robot), cfg Config) http.Handler {
+	t.Helper()
 	manager := gobot.NewManager()
 	robot := NewRobot(fixedSource{}, nil, nil, nil)
 	if extra != nil {
 		extra(robot)
 	}
 	manager.AddRobot(robot)
-	return NewHandler(manager, Config{})
+	return NewHandler(manager, cfg)
 }
 
 // pusherRequest builds a request the way the data-pusher builds its poll:
@@ -309,5 +319,54 @@ func TestStore_UpdateIsVisibleToStatus(t *testing.T) {
 	<-done
 	if got := st.Status(); got.Temps.SmokerTemp != 225 || got.SmokerID != "meatgeek3" {
 		t.Fatalf("Status() = %+v", got)
+	}
+}
+
+// TestNewHandler_MetricsCountRequestsAndRecovered500s: with Metrics set, the
+// real handler counts each request by route and status class, a panic that
+// Recover turns into a 500 included (#591).
+func TestNewHandler_MetricsCountRequestsAndRecovered500s(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	fixed := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	rec, err := redmetrics.New(mp, "meatgeek3", func() time.Time { return fixed })
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := serve(t, newHandlerWith(t, func(r *gobot.Robot) {
+		r.AddCommand("explode", func(map[string]interface{}) interface{} { panic("probe on fire") })
+	}, Config{Metrics: rec}))
+
+	if code, body, _ := do(t, srv, pusherRequest(t, srv.URL, statusPath)); code != http.StatusOK {
+		t.Fatalf("get_status: %d %s", code, body)
+	}
+	code, body, hdr := do(t, srv, pusherRequest(t, srv.URL, "/api/robots/MeatGeekBot/commands/explode"))
+	assert500(t, code, body, hdr)
+	srv.Close() // waits for both handlers, and so for their measurements
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != redmetrics.HTTPRequests {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				route, _ := dp.Attributes.Value(attribute.Key(redmetrics.AttrRoute))
+				class, _ := dp.Attributes.Value(attribute.Key(redmetrics.AttrStatusClass))
+				got[route.AsString()+" "+class.AsString()] += dp.Value
+			}
+		}
+	}
+	want := map[string]int64{
+		redmetrics.RouteGetStatus + " 2xx": 1,
+		redmetrics.RouteOther + " 5xx":     1,
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("request counts = %v, want %v", got, want)
 	}
 }

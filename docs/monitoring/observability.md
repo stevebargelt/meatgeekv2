@@ -11,7 +11,7 @@ alert updates this page in the same pull request.
 | --- | --- | --- |
 | `api` (Azure Functions) | Requests, dependencies, logs, OpenTelemetry spans, three latency histograms and RED metrics for its non-HTTP triggers and APNs pushes, through `@azure/monitor-opentelemetry` | Application Insights `<prefix>-appinsights` (in dev, `meatgeek-v2-dev-appinsights`), workspace-based, in the Log Analytics workspace `<prefix>-logs` |
 | Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
-| `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans, created and then dropped: no Device has an exporter configured | nowhere; logs go to the Pi's journald only |
+| `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans and RED metrics: data-pusher's ([below](#data-pusher-metrics), #590) and device-controller's ([below](#device-controller-red-metrics), #591). Dropped on a Device with no `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector on the Pi (`meatgeek-otelcol`, #584), which sends them, and the two units' journald lines as logs, to Azure Monitor; no Pi has been seen sending yet ([The Device](#the-device)) |
 | `web` | Sessions, page views, unhandled exceptions and fetch dependencies, through the Application Insights JavaScript SDK, when `config.json` has a `rumConnectionString` ([web app: Telemetry](../applications/web-app.md#telemetry)); every API call and `POST /negotiate` carries a `traceparent` | Application Insights `<prefix>-web-rum` (`meatgeek-v2-dev-web-rum`), browser only, local auth on, in the same workspace ([ADR 0005](../adr/0005-data-service-keys-in-state-are-inert.md)); its connection string is the Terraform output `browser_rum_connection_string` |
 | iOS app | nothing yet. The API's `POST /otlp/v1/traces` and `POST /otlp/v1/metrics` (#595) take a signed-in client's OTLP/HTTP protobuf, cap it at 512 KiB and 30 requests a minute per User (per API instance), set `service.name` to `meatgeek-ios`, keep only the attribute keys allow-listed in `apps/api/src/functions/otlp/otlp-scrub.ts`, and forward it under the Function App's identity; there is no logs route | spans: the native-OTLP DCR into the Log Analytics workspace (OTel tables); metrics: the Azure Monitor workspace `<prefix>-amw`. Only where the Function App has `MEATGEEK_OTLP_TRACES_ENDPOINT` / `MEATGEEK_OTLP_METRICS_ENDPOINT` (dev); elsewhere the routes answer 503 `TELEMETRY_UNAVAILABLE` |
 
@@ -136,7 +136,10 @@ in journald on the Pi.
 Both Go services run an OpenTelemetry tracer provider that samples every span and sets W3C Trace Context as the
 propagator (`apps/data-pusher/internal/telemetry/tracing.go`, `apps/device-controller/internal/telemetry/setup.go`).
 They export over OTLP/HTTP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; otherwise a no-op exporter drops every
-span. Onboarding (`apps/data-pusher/deploy/remote-install.sh`) does not set it, so no Device exports anything.
+span. Onboarding (#584) sets it to `http://127.0.0.1:4318` in both units and installs the telemetry collector
+(`meatgeek-otelcol`, [apps/collector](../../apps/collector/README.md)) that listens there and sends to Azure Monitor
+signed in as the device-telemetry app with the Device's own RSA certificate. A Pi onboarded before #584 exports
+nothing until onboarding is run on it again; no span from a Pi has been seen in Azure Monitor yet.
 
 What the trace context does today: data-pusher puts a `traceparent` (from its publish span) on every Reading it sends
 to IoT Hub, and a `correlation.id` on those taken during a Cook (`Properties` in
@@ -149,8 +152,59 @@ Spans created (and dropped): data-pusher `collector.poll`, `collector.fetchDevic
 `publisher.publish` (service `meatgeek-pusher`); device-controller `device-controller <method> <path>` (service
 `device-controller`); simdevice `simdevice.publish`.
 
-The Device's logs stay on the Pi: `journalctl -u meatgeek-pusher` and `journalctl -u meatgeek-controller`. See
-[the device runbook](../devices/runbook.md).
+### data-pusher metrics
+
+data-pusher records rate, errors and duration of its work (#590, #433 decision 7) through the meter
+`meatgeek-pusher`, with the same resource as its spans, and sends them to the collector's metrics pipeline every 60 s
+over OTLP/HTTP (`/v1/metrics`); without `OTEL_EXPORTER_OTLP_ENDPOINT` the meter is a no-op. The collector forwards
+them to the Azure Monitor workspace (`device_metrics_otlp_endpoint`). Every data point carries `device.id`.
+
+| Metric | Unit | Recorded | Attributes |
+|---|---|---|---|
+| `meatgeek.pusher.operations` | `{operation}` | counter: each poll of device-controller, each publish attempt to IoT Hub (a retry counts again), each twin apply (the GET on connect or a desired patch, stored and reported) | `device.id`, `operation` (`poll`, `publish`, `twin_apply`), `outcome` (`success` or `error`) |
+| `meatgeek.pusher.operation.duration` | s | histogram: the same operations' durations | the same |
+| `meatgeek.pusher.queue.depth` | `{reading}` | gauge: Readings waiting in the outbound queue | `device.id` |
+| `meatgeek.pusher.queue.oldest_age` | s | gauge: age of the oldest waiting Reading (now − its timestamp); 0 when the queue is empty | `device.id` |
+| `meatgeek.pusher.iothub.connected` | 1 | gauge: 1 while the IoT Hub connection is up, else 0 (always 1 under `--mock-iot`) | `device.id` |
+
+The names, units and attribute keys are listed once in code, in `apps/data-pusher/internal/telemetry/metrics.go`; its
+tests and the callers' read them back through an in-memory OpenTelemetry reader.
+
+### device-controller RED metrics
+
+device-controller (`internal/redmetrics`, #591) counts and times each HTTP request it serves and each probe read,
+on the meter `device-controller`, and exports them over OTLP/HTTP to `OTEL_EXPORTER_OTLP_ENDPOINT` every 30 s
+(`internal/telemetry`); with the variable unset or blank nothing is exported. Every point carries `device.id` (the
+Device id, `MEATGEEK_DEVICE_ID` from `/etc/meatgeek-controller/env`, which onboarding writes; `meatgeek3` without
+it) besides the resource's six attributes. Through the collector they are meant for the Azure Monitor workspace
+(`modules/device-metrics`); no Pi has been seen sending them yet.
+
+| Metric | Unit | Per | Attributes |
+|---|---|---|---|
+| `meatgeek.controller.http.requests` | `{request}` | HTTP request served, a 500 from a recovered panic included | `device.id`, `route` (`/api/robots/MeatGeekBot/commands/get_status`, `…/get_temps`, or `other`), `status_class` (`2xx`, `4xx`, `5xx`, …) |
+| `meatgeek.controller.http.duration_ms` | ms | the same | the same |
+| `meatgeek.controller.probe.reads` | `{read}` | ADC read of one Port (every 10 ms per Port) | `device.id`, `port` (0 Smoker, 1–4 Food), `outcome` (`ok` or `error`); probe read errors per Port are `outcome="error"` |
+| `meatgeek.controller.probe.read_duration_ms` | ms | the same | the same; buckets from 0.05 to 100 ms |
+
+The Device's logs are in journald on the Pi: `journalctl -u meatgeek-pusher` and `journalctl -u meatgeek-controller`.
+The collector reads only those two units and sends their lines as logs; `journalctl -u meatgeek-otelcol` shows the
+collector's own. See [the device runbook](../devices/runbook.md).
+
+Both services write one JSON object per line, with the same keys: `time` (RFC 3339), `level` (`debug`, `info`,
+`warning`, `error`), `msg`, an error (when the line has one) under `error`, then the line's fields. A line written inside a span also has `trace_id` and `span_id`
+(32 and 16 lowercase hex), the ids of that span, so it joins its trace: the line is the log record's body, and those
+two fields match the span's trace id and span id. Which lines are inside a span:
+
+- data-pusher: a failed poll (`Poll failed`, inside `collector.poll`), every line the enqueuer writes for a Reading
+  (`out_of_range` and the drop errors, inside `reading.enqueue`), a refused publish (`publisher: PublishTelemetry
+  failed, will retry`, inside `publisher.publish`) and the IoT Hub client's lines under it: `iothub: publish failed,
+  retrying once`, and `iothub: hub assigned` and `iothub: connected` when that publish finds the hub or connects.
+  The same two lines from the connection loop, and the lines from the twin and startup, are outside any span and
+  have neither field.
+- device-controller: `deviceapi: request` and `deviceapi: recovered panic`, inside `device-controller <method>
+  <path>`. gobot runs a command with no request context, so the two `marshal failed` lines from `get_status` and
+  `get_temps` (which cannot happen: `Temps` encodes NaN as null) have neither field; nor have the hardware loop's
+  `probe window` and `ADC read failed` lines, which no span covers.
 
 ## Lock-screen activity: refused APNs channel calls (#329)
 
@@ -335,15 +389,14 @@ Cost data reaches budgets several hours late, and Azure evaluates them a few tim
 [#433](https://github.com/stevebargelt/meatgeekv2/issues/433) specifies the rest and splits it into tickets. In
 short, none of this exists yet:
 
-- RED metrics (rate, errors, duration) for both Device services. The API's non-HTTP triggers and APNs pushes have
-  them ([Metrics](#metrics)).
 - The web and iOS apps quoting the `X-Request-ID` trace id to a User, and CORS exposing `X-Request-ID`. The API
   already returns it ([The API](#the-api)); the Function App's CORS already allows `traceparent`.
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi
   ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)). In dev, `modules/native-otlp`
   already accepts traces and logs over OTLP (a DCE and a DCR into the workspace; the `otlp_traces_endpoint` and
   `otlp_logs_endpoint` outputs), and `modules/device-metrics` accepts metrics (below), from the device-telemetry app
-  and the Function App only. No Pi sends to them yet. `apps/infrastructure/otel-collector/` holds the config of an
+  and the Function App only. Onboarding installs the collector on the Pi (#584), but no Pi has been seen sending to
+  them yet. `apps/infrastructure/otel-collector/` holds the config of an
   earlier, Container App design that Terraform no longer deploys.
 - Web vitals and Reading-to-screen latency from `web`; OpenTelemetry for the iOS app, sending `traceparent` on every
   API call.
@@ -352,7 +405,7 @@ short, none of this exists yet:
 - One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,
   `<prefix>-observability`, whose one text item reads "Populated in ticket #6".
 
-Already in dev, with nothing sending to it yet: the metrics end of the Device path. `modules/device-metrics` (#582)
+Already in dev, with nothing seen arriving yet: the metrics end of the Device path. `modules/device-metrics` (#582)
 takes OTLP metrics at the `device_metrics_otlp_endpoint` output into the Azure Monitor workspace
 `meatgeek-v2-dev-amw` (query with PromQL at `device_metrics_query_endpoint`). The Function App's identity and the
 device-telemetry app (`device_telemetry_principal_object_id` in `dev.tfvars`) may write.

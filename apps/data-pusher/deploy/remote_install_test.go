@@ -8,6 +8,9 @@ package deploy
 
 import (
 	"bytes"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io/fs"
 	"os"
@@ -38,7 +41,10 @@ case "$verb" in
   is-enabled)
     if [[ -f "$FAKE_STATE/$unit.enabled" ]]; then answer enabled 0; else answer disabled 1; fi ;;
   enable) touch "$FAKE_STATE/$unit.enabled" ;;
-  start | restart) touch "$FAKE_STATE/$unit.active" ;;
+  start | restart)
+    # A unit with a .fail marker does not come up.
+    if [[ -f "$FAKE_STATE/$unit.fail" ]]; then echo "Job for $unit failed." >&2; exit 1; fi
+    touch "$FAKE_STATE/$unit.active" ;;
 esac
 exit 0
 `
@@ -189,6 +195,9 @@ func newPiEnv(t *testing.T) *piEnv {
 		e.writeBundle(f, string(b), 0o644)
 	}
 	e.writeBundle("meatgeek-controller", "controller v1\n", 0o755)
+	e.writeBundle("meatgeek-otelcol", "collector v1\n", 0o755)
+	e.writeBundle("meatgeek-otelcol.service", string(mustRead(t, "meatgeek-otelcol.service")), 0o644)
+	e.writeBundle("meatgeek-otelcol.yaml", string(mustRead(t, collectorConfig)), 0o644)
 	e.writeBundle("meatgeek-pusher", fakePusher, 0o755)
 	if err := os.WriteFile(filepath.Join(e.fixtures, "claim.out"), []byte(unclaimedLine+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -270,7 +279,28 @@ func (e *piEnv) install(extraEnv ...string) onboardResult {
 
 func (e *piEnv) start(extraEnv ...string) onboardResult {
 	e.t.Helper()
-	return e.run(extraEnv, "start", "--device-id", derivedID, "--id-scope", idScope)
+	return e.run(extraEnv, startArgs()...)
+}
+
+// The collector's settings onboard-pi.sh passes to the start phase.
+const (
+	tenantID         = "11111111-2222-3333-4444-555555555555"
+	telemetryAppID   = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	dceHost          = "https://meatgeek-v2-dev-otlp-dce-x1y2.westus2-1.ingest.monitor.azure.com"
+	metricsDCEHost   = "https://meatgeek-v2-dev-otlp-metrics-dce-z9.westus2-1.metrics.ingest.monitor.azure.com"
+	dcrID            = "dcr-0123456789abcdef0123456789abcdef"
+	metricsDCRID     = "dcr-fedcba9876543210fedcba9876543210"
+	tracesEndpoint   = dceHost + "/dataCollectionRules/" + dcrID + "/streams/Microsoft-OTLP-Traces/otlp/v1/traces"
+	logsEndpoint     = dceHost + "/dataCollectionRules/" + dcrID + "/streams/Microsoft-OTLP-Logs/otlp/v1/logs"
+	metricsEndpoint  = metricsDCEHost + "/datacollectionRules/" + metricsDCRID + "/streams/Custom-Metrics-Otel/otlp/v1/metrics"
+	collectorConfig  = "../../collector/config.sample.yaml"
+	telemetryPEMPath = "/var/lib/meatgeek-otelcol/identity/telemetry.pem"
+)
+
+func startArgs() []string {
+	return []string{"start", "--device-id", derivedID, "--id-scope", idScope,
+		"--tenant-id", tenantID, "--client-id", telemetryAppID, "--traces-endpoint", tracesEndpoint,
+		"--logs-endpoint", logsEndpoint, "--metrics-endpoint", metricsEndpoint}
 }
 
 // systemWrites are the calls that change the system, as opposed to the
@@ -383,12 +413,19 @@ func TestRemoteInstallFresh(t *testing.T) {
 		"/usr/local/bin/meatgeek-pusher":                     0o755,
 		"/etc/udev/rules.d/99-meatgeek.rules":                0o644,
 		"/etc/systemd/system/meatgeek-controller.service":    0o644,
+		"/etc/meatgeek-controller/env":                       0o644,
 		"/etc/systemd/system/meatgeek-pusher.service":        0o644,
 		"/usr/local/sbin/meatgeek-wifi-watchdog":             0o755,
 		"/etc/systemd/system/meatgeek-wifi-watchdog.service": 0o644,
 		"/etc/systemd/system/meatgeek-wifi-watchdog.timer":   0o644,
 		"/etc/modules-load.d/meatgeek.conf":                  0o644,
 		"/var/lib/meatgeek-pusher":                           fs.ModeDir | 0o700,
+		"/usr/local/bin/meatgeek-otelcol":                    0o755,
+		"/etc/meatgeek-otelcol/config.yaml":                  0o644,
+		"/etc/systemd/system/meatgeek-otelcol.service":       0o644,
+		"/var/lib/meatgeek-otelcol":                          fs.ModeDir | 0o700,
+		"/var/lib/meatgeek-otelcol/identity":                 fs.ModeDir | 0o700,
+		telemetryPEMPath:                                     0o600,
 	} {
 		info, err := os.Stat(filepath.Join(e.root, rel))
 		if err != nil {
@@ -402,12 +439,23 @@ func TestRemoteInstallFresh(t *testing.T) {
 	if got := e.read("/etc/modules-load.d/meatgeek.conf"); got != "i2c-dev\n" {
 		t.Errorf("modules-load: %q", got)
 	}
-	// The state dir belongs to the service user; identity init ran as it.
-	if got := find(r.calls, func(c call) bool { return c.tool == "chown" }); len(got) != 1 ||
-		got[0].String() != "chown meatgeek:meatgeek "+filepath.Join(e.root, "/var/lib/meatgeek-pusher") {
-		t.Errorf("chown: %v", got)
+	// The controller, started in this phase, tags its telemetry with the
+	// Device id (#591).
+	if got := e.read("/etc/meatgeek-controller/env"); got != "MEATGEEK_DEVICE_ID="+derivedID+"\n" {
+		t.Errorf("controller env: %q", got)
 	}
-	inits := find(r.calls, func(c call) bool { return c.tool == "runuser" })
+	// The state dirs and the telemetry key belong to the service user;
+	// identity init ran as it.
+	wantChown := []string{
+		"chown meatgeek:meatgeek " + filepath.Join(e.root, "/var/lib/meatgeek-pusher"),
+		"chown meatgeek:meatgeek " + filepath.Join(e.root, "/var/lib/meatgeek-otelcol") + " " +
+			filepath.Join(e.root, "/var/lib/meatgeek-otelcol/identity"),
+		"chown meatgeek:meatgeek " + filepath.Join(e.root, telemetryPEMPath) + ".new",
+	}
+	if got := callStrings(find(r.calls, func(c call) bool { return c.tool == "chown" })); strings.Join(got, "\n") != strings.Join(wantChown, "\n") {
+		t.Errorf("chown:\n got: %v\nwant: %v", got, wantChown)
+	}
+	inits := find(r.calls, func(c call) bool { return c.tool == "runuser" && contains(c.args, "identity") })
 	if len(inits) != 1 || strings.Join(inits[0].args, " ") != "-u meatgeek -- "+
 		filepath.Join(e.root, "/usr/local/bin/meatgeek-pusher")+" identity init --device-id "+derivedID+
 		" --state-dir "+filepath.Join(e.root, "/var/lib/meatgeek-pusher") {
@@ -454,17 +502,19 @@ func TestRemoteInstallCopiesOnlyTheCertificate(t *testing.T) {
 	for _, en := range entries {
 		names = append(names, en.Name())
 	}
-	if got := strings.Join(names, " "); got != "99-meatgeek.rules device.crt meatgeek-controller meatgeek-controller.service meatgeek-pusher meatgeek-pusher.service "+
-		"meatgeek-wifi-watchdog.service meatgeek-wifi-watchdog.sh meatgeek-wifi-watchdog.timer remote-install.sh" {
+	if got := strings.Join(names, " "); got != "99-meatgeek.rules device.crt meatgeek-controller meatgeek-controller.service "+
+		"meatgeek-otelcol meatgeek-otelcol.service meatgeek-otelcol.yaml meatgeek-pusher meatgeek-pusher.service "+
+		"meatgeek-wifi-watchdog.service meatgeek-wifi-watchdog.sh meatgeek-wifi-watchdog.timer remote-install.sh telemetry.crt" {
 		t.Errorf("bundle: %s", got)
 	}
 	identityDir := filepath.Join(e.root, "var/lib/meatgeek-pusher/identity")
+	pem := filepath.Join(e.root, telemetryPEMPath)
 	_ = filepath.WalkDir(e.root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Dir(path) == identityDir {
+		if err != nil || d.IsDir() || filepath.Dir(path) == identityDir || path == pem {
 			return nil
 		}
-		if b, _ := os.ReadFile(path); bytes.Contains(b, []byte("FAKEKEYMATERIAL")) {
-			t.Errorf("the key was copied to %s", path)
+		if b, _ := os.ReadFile(path); bytes.Contains(b, []byte("FAKEKEYMATERIAL")) || bytes.Contains(b, []byte("PRIVATE KEY-----\nMII")) {
+			t.Errorf("a key was copied to %s", path)
 		}
 		return nil
 	})
@@ -976,7 +1026,7 @@ func TestRemoteStartWaitsForRegistration(t *testing.T) {
 	e := installed(t)
 	r := e.start("FAKE_ASSIGN_AFTER=2", "FAKE_CLAIM_AFTER=3")
 	want := "MEATGEEK-CLAIM-BEGIN\n" + unclaimedLine + "\nMEATGEEK-CLAIM-END\n" +
-		"meatgeek-controller.service: active\nmeatgeek-pusher.service: active\n"
+		"meatgeek-controller.service: active\nmeatgeek-pusher.service: active\nmeatgeek-otelcol.service: active\n"
 	if r.code != 0 || r.stdout != want {
 		t.Fatalf("exit %d, stdout:\n%s\nwant:\n%s\nstderr:\n%s", r.code, r.stdout, want, r.stderr)
 	}
@@ -989,9 +1039,11 @@ func TestRemoteStartWaitsForRegistration(t *testing.T) {
 			t.Errorf("poll: %s", s)
 		}
 	}
-	// enable, then restart (which also starts a stopped pusher), then wait.
+	// The collector first, so the pusher's first spans have somewhere to go;
+	// each enabled, then restarted (which also starts a stopped unit), then wait.
 	writes := callStrings(systemWrites(r.calls))
-	if strings.Join(writes, "|") != "systemctl enable meatgeek-pusher.service|systemctl restart meatgeek-pusher.service" {
+	if strings.Join(writes, "|") != "systemctl enable meatgeek-otelcol.service|systemctl restart meatgeek-otelcol.service|"+
+		"systemctl enable meatgeek-pusher.service|systemctl restart meatgeek-pusher.service" {
 		t.Errorf("system changes: %v", writes)
 	}
 	if i, j := indexOf(r.calls, "systemctl"), indexOf(r.calls, "sleep"); j < i {
@@ -1028,7 +1080,7 @@ func TestRemoteStartEnvFile(t *testing.T) {
 	if info.Mode() != 0o640 {
 		t.Errorf("env file mode %v, want 0640", info.Mode())
 	}
-	if got := find(r.calls, func(c call) bool { return c.tool == "chown" }); len(got) != 1 ||
+	if got := find(r.calls, func(c call) bool { return c.tool == "chown" && strings.Contains(c.String(), "meatgeek-pusher") }); len(got) != 1 ||
 		got[0].String() != "chown root:meatgeek "+filepath.Join(e.root, "etc/meatgeek-pusher/env") {
 		t.Errorf("chown: %v", got)
 	}
@@ -1044,19 +1096,58 @@ func TestRemoteStartAgainRestartsThePusher(t *testing.T) {
 	// onboard-pi.sh copies the bundle again on its next run.
 	e.writeBundle(remoteScript, string(mustRead(t, remoteScript)), 0o644)
 	env := filepath.Join(e.root, "etc/meatgeek-pusher/env")
+	collectorEnv := filepath.Join(e.root, "etc/meatgeek-otelcol/env")
 	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(env, old, old); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{env, collectorEnv} {
+		if err := os.Chtimes(f, old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := e.start()
 	if r.code != 0 {
 		t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
 	}
-	if got := callStrings(systemWrites(r.calls)); strings.Join(got, "|") != "systemctl restart meatgeek-pusher.service" {
+	if got := callStrings(systemWrites(r.calls)); strings.Join(got, "|") != "systemctl restart meatgeek-otelcol.service|systemctl restart meatgeek-pusher.service" {
 		t.Errorf("system changes on the second start: %v", got)
 	}
-	if info, _ := os.Stat(env); !info.ModTime().Equal(old) {
-		t.Errorf("the unchanged env file was rewritten")
+	for _, f := range []string{env, collectorEnv} {
+		if info, _ := os.Stat(f); !info.ModTime().Equal(old) {
+			t.Errorf("the unchanged env file %s was rewritten", f)
+		}
+	}
+}
+
+// Partial failure, order and retry: the collector is (re)started before the
+// pusher. When it does not come up, start stops with the pusher untouched,
+// and a re-run once it is fixed starts both.
+func TestRemoteStartCollectorFailsThenRetries(t *testing.T) {
+	t.Parallel()
+	e := installed(t)
+	e.registered()
+	fail := filepath.Join(e.state, "meatgeek-otelcol.service.fail")
+	if err := os.WriteFile(fail, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := e.start()
+	if r.code == 0 {
+		t.Fatalf("exit 0 with the collector down\nstderr:\n%s", r.stderr)
+	}
+	if got := find(r.calls, func(c call) bool {
+		return c.tool == "systemctl" && strings.Contains(c.String(), "meatgeek-pusher.service")
+	}); len(got) != 0 {
+		t.Errorf("touched the pusher: %v", got)
+	}
+	if err := os.Remove(fail); err != nil {
+		t.Fatal(err)
+	}
+	e.writeBundle(remoteScript, string(mustRead(t, remoteScript)), 0o644)
+	r = e.start()
+	if r.code != 0 {
+		t.Fatalf("retry: exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if got := callStrings(systemWrites(r.calls)); strings.Join(got, "|") !=
+		"systemctl restart meatgeek-otelcol.service|systemctl enable meatgeek-pusher.service|systemctl restart meatgeek-pusher.service" {
+		t.Errorf("retry: system changes: %v", got)
 	}
 }
 
@@ -1127,6 +1218,12 @@ func TestRemoteUsage(t *testing.T) {
 		"bad device id":      {"install", "--device-id", "x;reboot"},
 		"start without zone": {"start", "--device-id", derivedID},
 		"bad scope":          {"start", "--device-id", derivedID, "--id-scope", "0ne;x"},
+		"no telemetry app":   startArgs()[:5],
+		"bad tenant":         withArg(startArgs(), "--tenant-id", "not-a-uuid"),
+		"bad client":         withArg(startArgs(), "--client-id", "aaaaaaaa-bbbb"),
+		"http endpoint":      withArg(startArgs(), "--traces-endpoint", "http://x.example/v1/traces"),
+		"newline in url":     withArg(startArgs(), "--logs-endpoint", logsEndpoint+"\nAZURE_CLIENT_ID=x"),
+		"space in url":       withArg(startArgs(), "--metrics-endpoint", metricsEndpoint+" x"),
 		"extra argument":     {"install", "--device-id", derivedID, "now"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1181,5 +1278,195 @@ func TestUnits(t *testing.T) {
 		if !strings.Contains(rules, want) {
 			t.Errorf("99-meatgeek.rules lacks %s", want)
 		}
+	}
+}
+
+// withArg is args with the value after flag replaced.
+func withArg(args []string, flag, value string) []string {
+	out := append([]string(nil), args...)
+	for i := range out {
+		if out[i] == flag {
+			out[i+1] = value
+		}
+	}
+	return out
+}
+
+// --- the telemetry collector (#584) ---------------------------------------------------
+
+// readPEM returns each PEM block's type in the file at rel, and the first
+// certificate.
+func (e *piEnv) readPEM(rel string) (types []string, cert *x509.Certificate) {
+	e.t.Helper()
+	rest := []byte(e.read(rel))
+	for {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			return types, cert
+		}
+		types = append(types, b.Type)
+		if b.Type == "CERTIFICATE" && cert == nil {
+			c, err := x509.ParseCertificate(b.Bytes)
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			cert = c
+		}
+	}
+}
+
+// The Device makes its own RSA key, as the service user; one PEM holds the key
+// then the certificate, as azure_auth reads it; only the certificate goes to
+// the bundle for the laptop.
+func TestRemoteInstallTelemetryIdentity(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	r := e.install()
+	if r.code != 0 {
+		t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	gens := find(r.calls, func(c call) bool { return c.tool == "runuser" && contains(c.args, "openssl") })
+	if len(gens) != 1 || strings.Join(gens[0].args[:4], " ") != "-u meatgeek -- openssl" ||
+		!contains(gens[0].args, "rsa:2048") || !contains(gens[0].args, "/O=MeatGeek/CN="+derivedID) {
+		t.Errorf("key generation: %v", gens)
+	}
+	types, cert := e.readPEM(telemetryPEMPath)
+	if strings.Join(types, " ") != "PRIVATE KEY CERTIFICATE" {
+		t.Fatalf("telemetry.pem holds %v, want the key then the certificate", types)
+	}
+	if _, ok := cert.PublicKey.(*rsa.PublicKey); !ok {
+		t.Errorf("the telemetry key is %T, want RSA (Entra refuses ECDSA)", cert.PublicKey)
+	}
+	if cert.Subject.CommonName != derivedID {
+		t.Errorf("certificate CN %q, want %q", cert.Subject.CommonName, derivedID)
+	}
+	if got := cert.NotAfter.Sub(cert.NotBefore); got < 3649*24*time.Hour {
+		t.Errorf("certificate valid for %v, want 10 years", got)
+	}
+	crtTypes, crt := e.readPEM(remoteDir + "/telemetry.crt")
+	if strings.Join(crtTypes, " ") != "CERTIFICATE" || !crt.Equal(cert) {
+		t.Errorf("telemetry.crt holds %v, want only the Device's certificate", crtTypes)
+	}
+	for _, f := range []string{"telemetry.key.new", "telemetry.crt.new", "telemetry.pem.new"} {
+		if e.exists("/var/lib/meatgeek-otelcol/identity/" + f) {
+			t.Errorf("%s left behind", f)
+		}
+	}
+	if strings.Contains(r.stdout+r.stderr, "PRIVATE KEY") {
+		t.Errorf("the telemetry key reached the output")
+	}
+
+	// A re-run keeps the key, and hands the laptop the same certificate.
+	pemBefore := e.read(telemetryPEMPath)
+	e.writeBundle(remoteScript, string(mustRead(t, remoteScript)), 0o644)
+	r = e.install()
+	if r.code != 0 {
+		t.Fatalf("second run: exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if e.read(telemetryPEMPath) != pemBefore {
+		t.Errorf("the second run replaced the telemetry key")
+	}
+	if got := find(r.calls, func(c call) bool { return c.tool == "runuser" && contains(c.args, "openssl") }); len(got) != 0 {
+		t.Errorf("the second run made a key: %v", got)
+	}
+	if _, again := e.readPEM(remoteDir + "/telemetry.crt"); !again.Equal(cert) {
+		t.Errorf("the second run handed over a different certificate")
+	}
+}
+
+func TestRemoteInstallRefusesAnUnreadableTelemetryPEM(t *testing.T) {
+	t.Parallel()
+	e := newPiEnv(t)
+	e.write(telemetryPEMPath, "not a pem\n", 0o600)
+	r := e.install()
+	if r.code != 1 || !strings.Contains(r.stderr, "holds no readable certificate") {
+		t.Errorf("exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if e.exists(remoteDir + "/telemetry.crt") {
+		t.Errorf("telemetry.crt left in the bundle")
+	}
+}
+
+func TestRemoteInstallNewCollectorIsInstalled(t *testing.T) {
+	t.Parallel()
+	e := installed(t)
+	if got := e.read("/usr/local/bin/meatgeek-otelcol"); got != "collector v1\n" {
+		t.Errorf("collector binary: %q", got)
+	}
+	if got, want := e.read("/etc/meatgeek-otelcol/config.yaml"), string(mustRead(t, collectorConfig)); got != want {
+		t.Errorf("the installed config is not apps/collector/config.sample.yaml")
+	}
+	e.writeBundle(remoteScript, string(mustRead(t, remoteScript)), 0o644)
+	e.writeBundle("meatgeek-otelcol", "collector v2\n", 0o755)
+	if r := e.install(); r.code != 0 {
+		t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	if got := e.read("/usr/local/bin/meatgeek-otelcol"); got != "collector v2\n" {
+		t.Errorf("collector binary after an update: %q", got)
+	}
+}
+
+func TestRemoteStartCollectorEnvFile(t *testing.T) {
+	t.Parallel()
+	e := installed(t)
+	e.registered()
+	r := e.start()
+	if r.code != 0 {
+		t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
+	}
+	want := "AZURE_TENANT_ID=" + tenantID + "\nAZURE_CLIENT_ID=" + telemetryAppID +
+		"\nAZURE_CLIENT_CERTIFICATE_PATH=" + telemetryPEMPath +
+		"\nAZURE_MONITOR_TRACES_ENDPOINT=" + tracesEndpoint +
+		"\nAZURE_MONITOR_LOGS_ENDPOINT=" + logsEndpoint +
+		"\nAZURE_MONITOR_METRICS_ENDPOINT=" + metricsEndpoint +
+		"\nMEATGEEK_COLLECTOR_STORAGE=/var/lib/meatgeek-otelcol/queue\n"
+	if got := e.read("etc/meatgeek-otelcol/env"); got != want {
+		t.Errorf("collector env file:\n%s\nwant:\n%s", got, want)
+	}
+	info, err := os.Stat(filepath.Join(e.root, "etc/meatgeek-otelcol/env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode() != 0o640 {
+		t.Errorf("collector env file mode %v, want 0640", info.Mode())
+	}
+	if got := find(r.calls, func(c call) bool { return c.tool == "chown" && strings.Contains(c.String(), "otelcol") }); len(got) != 1 ||
+		got[0].String() != "chown root:meatgeek "+filepath.Join(e.root, "etc/meatgeek-otelcol/env") {
+		t.Errorf("chown: %v", got)
+	}
+	// Every variable the installed config reads is set.
+	for _, v := range []string{"AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_CERTIFICATE_PATH",
+		"AZURE_MONITOR_TRACES_ENDPOINT", "AZURE_MONITOR_LOGS_ENDPOINT", "AZURE_MONITOR_METRICS_ENDPOINT",
+		"MEATGEEK_COLLECTOR_STORAGE"} {
+		if !strings.Contains(e.read("etc/meatgeek-otelcol/config.yaml"), "${env:"+v+"}") {
+			t.Errorf("the config does not read %s", v)
+		}
+	}
+}
+
+func TestCollectorUnit(t *testing.T) {
+	t.Parallel()
+	u := string(mustRead(t, "meatgeek-otelcol.service"))
+	for _, line := range []string{
+		"User=meatgeek", "Group=meatgeek", "SupplementaryGroups=systemd-journal",
+		"StateDirectory=meatgeek-otelcol", "StateDirectoryMode=0700",
+		"EnvironmentFile=/etc/meatgeek-otelcol/env",
+		"ExecStart=/usr/local/bin/meatgeek-otelcol --config=/etc/meatgeek-otelcol/config.yaml",
+		"Restart=on-failure", "NoNewPrivileges=true", "WantedBy=multi-user.target",
+	} {
+		if !strings.Contains(u, "\n"+line+"\n") {
+			t.Errorf("meatgeek-otelcol.service lacks %s", line)
+		}
+	}
+	// Both services export to the collector on loopback, where its OTLP/HTTP
+	// receiver listens.
+	for _, unit := range []string{"meatgeek-controller.service", "meatgeek-pusher.service"} {
+		if !strings.Contains(string(mustRead(t, unit)), "\nEnvironment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318\n") {
+			t.Errorf("%s does not export to the local collector", unit)
+		}
+	}
+	if !strings.Contains(string(mustRead(t, collectorConfig)), "endpoint: 127.0.0.1:4318") {
+		t.Errorf("the collector config no longer receives OTLP/HTTP on 127.0.0.1:4318")
 	}
 }

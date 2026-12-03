@@ -331,13 +331,14 @@ expected_subject_fns="assert_oidc_subject_prefix() federated_environment_subject
 # One GitHub Environment per identity (ADR 0016)
 # ===========================================================================
 # A shared subject let a one-line client-id edit turn a read-only job into an
-# apply. D3: exactly these three environments are federated, as an exact set, so
-# a re-added dev plan environment fails. The approval-only recovery environment
-# is the fourth and is deliberately absent: adding it would mint it an identity.
-expected_envs="development development-infra-apply production"
+# apply. D3: exactly these four environments are federated, as an exact set, so
+# a re-added dev plan environment fails (dev-proof is the dev proof identity's,
+# #660). The approval-only recovery environment is deliberately absent: adding it
+# would mint it an identity.
+expected_envs="dev-proof development development-infra-apply production"
 actual_envs="$(printf '%s\n' $GITHUB_ENVIRONMENTS | sort | tr '\n' ' ' | sed 's/ $//')"
 if [ "$actual_envs" = "$expected_envs" ]; then
-  ok "D3: GITHUB_ENVIRONMENTS is EXACTLY {development, development-infra-apply, production}"
+  ok "D3: GITHUB_ENVIRONMENTS is EXACTLY {dev-proof, development, development-infra-apply, production}"
 else bad "D3: GITHUB_ENVIRONMENTS must be exactly '${expected_envs}' (got '${actual_envs}')"; fi
 case " $GITHUB_ENVIRONMENTS " in
   *" dev "*) bad "GITHUB_ENVIRONMENTS must not federate bare 'dev' (workflows use long names; subjects would never match)";;
@@ -466,17 +467,17 @@ boot_code="$(grep -vE '^[[:space:]]*#' "$BOOT")"
 if printf '%s\n' "$boot_code" | matches 'subject="repo:${GITHUB_REPO}:environment:'; then
   bad "MG-42: no federated subject may be built from a hardcoded 'repo:\${GITHUB_REPO}' literal"
 else ok "MG-42: no hardcoded 'repo:\${GITHUB_REPO}:environment:' subject literal remains"; fi
-# ALL FOUR identities compose through the helper — plan/read, app-deploy,
-# acceptance peer (HAR-61), apply.
+# ALL FIVE identities compose through the helper — plan/read, app-deploy,
+# acceptance peer (HAR-61), apply, dev proof (#660).
 subject_call_sites="$(printf '%s\n' "$boot_code" \
   | grep -c 'subject="\$(federated_environment_subject "\$env")"' || true)"
-[ "$subject_call_sites" -eq 4 ] \
-  && ok "MG-42: all FOUR federated subjects (plan, app-deploy, acceptance peer, apply) compose from the derived prefix" \
-  || bad "MG-42: expected 4 federated_environment_subject call sites, found ${subject_call_sites}"
+[ "$subject_call_sites" -eq 5 ] \
+  && ok "MG-42: all FIVE federated subjects (plan, app-deploy, acceptance peer, apply, dev proof) compose from the derived prefix" \
+  || bad "MG-42: expected 5 federated_environment_subject call sites, found ${subject_call_sites}"
 # A bare assignment would swallow the helper's die inside `$( )` and federate a
 # bogus subject anyway.
 if [ "$(printf '%s\n' "$boot_code" \
-        | grep -c 'subject="\$(federated_environment_subject "\$env")" || exit 1' || true)" -eq 4 ]; then
+        | grep -c 'subject="\$(federated_environment_subject "\$env")" || exit 1' || true)" -eq 5 ]; then
   ok "MG-42: every subject composition carries '|| exit 1' (a die cannot be swallowed)"
 else bad "MG-42: every 'subject=\$(federated_environment_subject …)' must carry '|| exit 1'"; fi
 # Resolution happens in main BEFORE any identity is provisioned, so an
@@ -1462,10 +1463,11 @@ rm -rf "$PATCH_DIR" 2>/dev/null
 grant_calls="$(sed -e ':a' -e '/\\$/N; s/\\\n/ /; ta' "$BOOT" \
   | grep -E '^[[:space:]]*ensure_(conditioned_)?role_assignment[[:space:]]' \
   | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//; s/ \|\| die .*$//' | sort -u)"
-# The container-scoped grants belong to three identities:
+# The container-scoped grants belong to four identities:
 #   "$state_role"                   -> the prod plan identity
 #   "Storage Blob Data Contributor" -> the infra-apply identity (writes state)
 #   "Storage Blob Data Reader"      -> the app-deploy identity (reads outputs)
+#   "$DEV_PROOF_STATE_ROLE"         -> the dev proof identity (reads dev state, #682)
 expected_grants="$(printf '%s\n' \
   'ensure_conditioned_role_assignment "$sp_id" ServicePrincipal "$INFRA_APPLY_RBAC_ROLE" "$rg_scope" "$condition"' \
   'ensure_role_assignment "$operator_oid" User "Storage Blob Data Contributor" "$state_sa_id"' \
@@ -1474,9 +1476,11 @@ expected_grants="$(printf '%s\n' \
   'ensure_role_assignment "$sp_id" ServicePrincipal "$state_role" "$container_scope"' \
   'ensure_role_assignment "$sp_id" ServicePrincipal "Storage Blob Data Contributor" "$container_scope"' \
   'ensure_role_assignment "$sp_id" ServicePrincipal "Storage Blob Data Reader" "$container_scope"' \
+  'ensure_role_assignment "$sp_id" ServicePrincipal "$role" "$rg_scope"' \
+  'ensure_role_assignment "$sp_id" ServicePrincipal "$DEV_PROOF_STATE_ROLE" "$state_scope"' \
   | sort -u)"
 if [ "$grant_calls" = "$expected_grants" ]; then
-  ok "the bootstrap-managed role-grant inventory is exactly the expected set (7 distinct grants)"
+  ok "the bootstrap-managed role-grant inventory is exactly the expected set (9 distinct grants)"
 else
   bad "the bootstrap role-grant inventory CHANGED. Every grant here is a deliberate boundary decision — review the diff, then update this expectation.
 --- expected ---
@@ -1513,13 +1517,17 @@ else bad "bootstrap must fail closed when a committed GUID disagrees with the li
 # Allowlisted role names must not be inlined in bootstrap.sh. 'Storage Blob Data
 # Contributor' and 'Storage Blob Data Owner' may appear because bootstrap also
 # handles blob data-plane roles on the state account, a separate concern whose
-# names happen to collide.
+# names happen to collide. 'Website Contributor' may appear in DEV_PROOF_ROLES:
+# bootstrap grants it to the dev proof identity itself (#660, ADR 0023), which
+# is not the allowlist's use (the roles Terraform may grant), so naming it here
+# is no inlined copy of the list.
 if [ -f "$ALLOWLIST" ]; then
   inlined=""
   while IFS= read -r r; do
     [ -z "$r" ] && continue
     [ "$r" = "Storage Blob Data Contributor" ] && continue
     [ "$r" = "Storage Blob Data Owner" ] && continue
+    [ "$r" = "Website Contributor" ] && continue
     grep -qF "\"$r\"" "$BOOT" && inlined="${inlined}${r}; "
   done <<< "$(allowlist_role_names)"
   if [ -z "$inlined" ]; then
@@ -1931,12 +1939,12 @@ prune_unexpected_federated_credentials app-1 "github-development-infra-apply" >/
   || bad "prune must not delete an expected credential (log: $(cat "$PRUNE_LOG"))"
 unset -f az
 rm -f "$PRUNE_LOG"
-# Every identity function prunes (four call sites: plan, app-deploy,
-# acceptance peer (HAR-61), infra-apply).
+# Every identity function prunes (five call sites: plan, app-deploy,
+# acceptance peer (HAR-61), infra-apply, dev proof (#660)).
 prune_sites="$(grep -c 'prune_unexpected_federated_credentials "\$app_id"' "$BOOT" || true)"
-[ "${prune_sites:-0}" -eq 4 ] \
-  && ok "all four identities prune their federated credentials (${prune_sites}/4)" \
-  || bad "each identity must prune its federated credentials (found ${prune_sites}, expected 4)"
+[ "${prune_sites:-0}" -eq 5 ] \
+  && ok "all five identities prune their federated credentials (${prune_sites}/5)" \
+  || bad "each identity must prune its federated credentials (found ${prune_sites}, expected 5)"
 
 # ===========================================================================
 # The infra-apply identity is OIDC-only, distinct, and emits its client id
@@ -1987,11 +1995,12 @@ if printf '%s\n' "$(grep -A3 'az_discover ' "$BOOT")" | matches 'az storage acco
   bad "az_discover must not be used with 'az storage account show' — az_discover is for LIST-style queries whose empty result means ABSENT, and 'show' returns non-zero for not-found, so absence and error become indistinguishable"
 else ok "no az_discover invocation wraps 'az storage account show' (single-value show reads go through state_account_id, which fails loud)"; fi
 
-# ...and the three grant summaries the runbook relies on survive, unconditional.
+# ...and the four grant summaries the runbook relies on survive, unconditional
+# (the fourth is the dev proof identity's, #682).
 sa_grant_oks="$(grep -c 'granted on container' "$BOOT" || true)"
-if [ "$sa_grant_oks" -eq 3 ]; then
-  ok "all three container-scoped grant confirmations survive the fallback removal (now unconditional)"
-else bad "expected exactly 3 'granted on container' confirmations after removing the unreachable fallback; got ${sa_grant_oks}"; fi
+if [ "$sa_grant_oks" -eq 4 ]; then
+  ok "all four container-scoped grant confirmations survive the fallback removal (now unconditional)"
+else bad "expected exactly 4 'granted on container' confirmations after removing the unreachable fallback; got ${sa_grant_oks}"; fi
 
 # ===========================================================================
 # Fail-fast preconditions and errexit-safe grants
@@ -3070,6 +3079,93 @@ if (resource_absent_or_die "har125-large-authfail" h125_az_authfail) >/dev/null 
 else ok "HAR-125: resource_absent_or_die still dies on an auth error with 2 MiB of output"; fi
 unset -f h125_producer h125_az_notfound h125_az_authfail
 unset h125_big h125_ps
+
+# ===========================================================================
+# #660: the dev proof identity (ADR 0023)
+# ===========================================================================
+# Website Contributor and Monitoring Reader on the dev RG and Storage Blob Data
+# Reader on the tfstate-dev container (#682), nothing else; one credential on
+# dev-proof, an environment with a required reviewer; DEV_PROOF_CLIENT_ID set on it.
+P660_LOG="$(mktemp)"
+P660_APP="77777777-7777-7777-7777-777777777777"
+P660_SP="88888888-8888-8888-8888-888888888888"
+P660_SUB="99999999-9999-9999-9999-999999999999"
+P660_TENANT="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+P660_SA_ID="/subscriptions/${P660_SUB}/resourceGroups/meatgeek-v2-tfstate-rg/providers/Microsoft.Storage/storageAccounts/meatgeekv2tf0123456789ab"
+az() {
+  case "$*" in
+    *"storage account show"*) echo "$P660_SA_ID" ;;
+    *"account show --query tenantId"*) echo "$P660_TENANT" ;;
+    *"account show"*) echo "$P660_SUB" ;;
+    *"ad app list"*)  printf '' ;;
+    *"ad app create"*) echo "APP-CREATE $*" >> "$P660_LOG"; echo "$P660_APP" ;;
+    *"ad sp list"*)   printf '' ;;
+    *"ad sp create"*) echo "SP-CREATE $*" >> "$P660_LOG"; echo "$P660_SP" ;;
+    *"role assignment list"*) printf '' ;;
+    *"role assignment create"*) echo "ROLE-CREATE $*" >> "$P660_LOG" ;;
+    *"federated-credential list"*) printf '' ;;
+    *"federated-credential create"*) echo "FC-CREATE $*" >> "$P660_LOG" ;;
+    *) echo "OTHER $*" >> "$P660_LOG" ;;
+  esac
+}
+gh() { echo "GH $*" >> "$P660_LOG"; }
+p660_run() {
+  P660_RC=0
+  P660_OUT="$( (
+    OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}"
+    # shellcheck disable=SC2329,SC2034  # replaces the GitHub call; the status is read by the function under test
+    ensure_deployment_environment() { echo "ENV $*" >> "$P660_LOG"; DEV_PROOF_ENV_STATUS="$P660_ENV_STATUS"; }
+    bootstrap_dev_proof_identity
+  ) 2>&1 )" || P660_RC=$?
+}
+: > "$P660_LOG"; P660_ENV_STATUS=PROTECTED; p660_run
+p660_scope="/subscriptions/${P660_SUB}/resourceGroups/meatgeek-v2-dev-rg"
+if [ "$P660_RC" -eq 0 ] && grep -q "^APP-CREATE ad app create --display-name meatgeek-v2-github-dev-proof " "$P660_LOG"; then
+  ok "#660: an absent dev proof identity is created (meatgeek-v2-github-dev-proof)"
+else bad "#660: an absent dev proof identity must be created (rc=${P660_RC}, log: $(cat "$P660_LOG"), out: ${P660_OUT})"; fi
+p660_roles="$(grep '^ROLE-CREATE' "$P660_LOG" | sed -E 's/.*--role (.*) --scope ([^ ]*) .*/\1@\2/' | sort | tr '\n' ';')"
+p660_state="${P660_SA_ID}/blobServices/default/containers/tfstate-dev"
+[ "$p660_roles" = "Monitoring Reader@${p660_scope};Storage Blob Data Reader@${p660_state};Website Contributor@${p660_scope};" ] \
+  && ok "#660/#682: the dev proof identity gets exactly Website Contributor + Monitoring Reader on meatgeek-v2-dev-rg and Storage Blob Data Reader on tfstate-dev" \
+  || bad "#660/#682: expected Website Contributor + Monitoring Reader on ${p660_scope} and Storage Blob Data Reader on ${p660_state} only (got ${p660_roles})"
+grep '^ROLE-CREATE' "$P660_LOG" | matches -E -- '--role (Contributor|Owner|Storage Blob Data (Contributor|Owner)) ' \
+  && bad "#660: the dev proof identity must never get Contributor or Owner, nor write dev state" \
+  || ok "#660: the dev proof identity gets no Contributor or Owner, and cannot write dev state"
+if [ "$(grep -c '^FC-CREATE' "$P660_LOG" || true)" -eq 1 ] \
+   && grep -A20 '^FC-CREATE' "$P660_LOG" | matches -F "\"subject\": \"repo:${GITHUB_REPO}:environment:dev-proof\""; then
+  ok "#660: exactly one federated credential, on environment:dev-proof"
+else bad "#660: expected one credential on environment:dev-proof (log: $(cat "$P660_LOG"))"; fi
+grep -q '^ENV dev-proof yes$' "$P660_LOG" \
+  && ok "#660: the dev-proof environment is created with a required reviewer" \
+  || bad "#660: dev-proof must be ensured with a required reviewer (log: $(cat "$P660_LOG"))"
+p660_env_line="$(grep -n '^ENV ' "$P660_LOG" | head -1 | cut -d: -f1)"
+p660_fc_line="$(grep -n '^FC-CREATE' "$P660_LOG" | head -1 | cut -d: -f1)"
+[ -n "$p660_env_line" ] && [ -n "$p660_fc_line" ] && [ "$p660_env_line" -lt "$p660_fc_line" ] \
+  && ok "#660: the approval environment exists before its federated credential" \
+  || bad "#660: the environment must be ensured before the credential (env@${p660_env_line:-none}, fc@${p660_fc_line:-none})"
+grep -qF "GH variable set DEV_PROOF_CLIENT_ID --env dev-proof --body ${P660_APP} -R ${GITHUB_REPO}" "$P660_LOG" \
+  && grep -qF "GH variable set AZURE_TENANT_ID --env dev-proof --body ${P660_TENANT} -R ${GITHUB_REPO}" "$P660_LOG" \
+  && grep -qF "GH variable set AZURE_SUBSCRIPTION_ID --env dev-proof --body ${P660_SUB} -R ${GITHUB_REPO}" "$P660_LOG" \
+  && ok "#660: DEV_PROOF_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are set on the dev-proof environment" \
+  || bad "#660: DEV_PROOF_CLIENT_ID must be set on dev-proof (log: $(cat "$P660_LOG"))"
+printf '%s' "$P660_OUT" | matches -F "functions_auth_allowed_client_app_ids gains \"${P660_APP}\"" \
+  && ok "#660: the summary names the Easy Auth allow-list change" \
+  || bad "#660: the summary must name the functions_auth_allowed_client_app_ids change (out: ${P660_OUT})"
+grep -qE '^OTHER' "$P660_LOG" \
+  && bad "#660: unexpected az call: $(grep '^OTHER' "$P660_LOG")" \
+  || ok "#660: the dev proof run makes no other az call (no secret)"
+# An unprotected environment gets no client id: a proof must not run unapproved.
+: > "$P660_LOG"; P660_ENV_STATUS=UNVERIFIED; p660_run
+if ! grep -q '^GH variable set' "$P660_LOG" && printf '%s' "$P660_OUT" | matches -F 'DEV_PROOF_CLIENT_ID was NOT set'; then
+  ok "#660: an unverified dev-proof environment does not get DEV_PROOF_CLIENT_ID"
+else bad "#660: DEV_PROOF_CLIENT_ID must not be set while dev-proof is unverified (log: $(cat "$P660_LOG"))"; fi
+unset -f az gh
+rm -f "$P660_LOG"
+p660_main="$(awk '/^main\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT")"
+printf '%s\n' "$p660_main" | matches '^[[:space:]]*bootstrap_dev_proof_identity' \
+  && printf '%s\n' "$p660_main" | matches 'DEV_PROOF_ENV_STATUS" != "PROTECTED"' \
+  && ok "#660: main() runs bootstrap_dev_proof_identity and fails unless dev-proof is PROTECTED" \
+  || bad "#660: main() must run bootstrap_dev_proof_identity and gate on DEV_PROOF_ENV_STATUS"
 
 echo "-----------------------------------------"
 echo "passed=$pass failed=$fail"

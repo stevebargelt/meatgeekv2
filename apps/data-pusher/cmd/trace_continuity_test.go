@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/collector"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry/telemetrytest"
 
 	"go.opentelemetry.io/otel"
 )
@@ -62,7 +64,7 @@ func TestTraceContinuity_EndToEnd_OneTracePerReading(t *testing.T) {
 	// large poll interval means Start's immediate initial poll is the only tick
 	// we depend on — we read that one sample and cancel.
 	pollAndPublish := func() (pollTP, reqTP, recordTP, messageTP string) {
-		c, err := collector.New(server.URL, time.Hour, tracer)
+		c, err := collector.New(server.URL, time.Hour, tracer, telemetrytest.New(t).Metrics("meatgeek3", clocktest.New(time.Unix(0, 0))))
 		if err != nil {
 			t.Fatalf("collector.New: %v", err)
 		}
