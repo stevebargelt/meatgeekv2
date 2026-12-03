@@ -402,6 +402,16 @@ func (q *Queue) evictLocked() error {
 	return nil
 }
 
+// Len returns how many records wait to be Ack'd: 0 once the queue is closed.
+func (q *Queue) Len() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return 0
+	}
+	return int(q.nextID - q.headID)
+}
+
 // NextSeq returns and persists the next monotonic sequence number. Used by the
 // queue runner to mint deterministic IoT Hub MessageIds whose uniqueness is
 // preserved across process restarts.

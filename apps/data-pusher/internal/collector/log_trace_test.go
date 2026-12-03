@@ -44,7 +44,7 @@ func TestPollOnce_FailureLineCarriesThePollSpanIDs(t *testing.T) {
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
-	c, err := New(srv.URL, time.Hour, tp.Tracer("t"))
+	c, err := New(srv.URL, time.Hour, tp.Tracer("t"), testMetrics(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestStart_InitialPollFailureIsAWarning(t *testing.T) {
 
 	tp := sdktrace.NewTracerProvider()
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
-	c, err := New("http://127.0.0.1:1", time.Hour, tp.Tracer("t"))
+	c, err := New("http://127.0.0.1:1", time.Hour, tp.Tracer("t"), testMetrics(t))
 	if err != nil {
 		t.Fatal(err)
 	}
