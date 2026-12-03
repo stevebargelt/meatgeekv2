@@ -149,6 +149,23 @@ describe('start a cook from the Cooks page', () => {
     expect(within(form).getByLabelText(/^Smoker target \(°F\)/)).toBeTruthy();
   });
 
+  it('asks for no temperature until a device, and so its unit, is chosen (#649)', async () => {
+    const celsius: Device = { ...OFFSET, configuration: { temperatureUnit: 'celsius' } };
+    fakeApi({ devices: devicesAre(BRISKET_BOX, celsius) });
+    renderPages('/cooks');
+
+    const form = await openForm();
+    expect(within(form).getByText('Choose a Device to set temperatures.')).toBeTruthy();
+    expect(within(form).queryByLabelText(/^Smoker target/)).toBeNull();
+    expect(within(form).queryByRole('button', { name: 'Add cut' })).toBeNull();
+    expect(form.textContent).not.toMatch(/°[FC]/);
+
+    await userEvent.selectOptions(within(form).getByLabelText('Device'), celsius.id);
+    expect(within(form).getByLabelText(/^Smoker target \(°C\)/)).toBeTruthy();
+    expect(within(form).queryByText('Choose a Device to set temperatures.')).toBeNull();
+    expect(form.textContent).not.toContain('°F');
+  });
+
   it('preselects the one free device', async () => {
     const { requests } = fakeApi({ activeCooks: cooking(makeCook({ deviceId: OFFSET.id })) });
     renderPages('/cooks');

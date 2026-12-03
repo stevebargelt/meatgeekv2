@@ -4,7 +4,7 @@ import { useApi } from '../api/api-context';
 import type { Cook, Device } from '../api/client';
 import { currentTimeMs, formatDateTime, useNow } from '../cooks/time';
 import { READING_TO_SCREEN_METRIC, readingToScreenMs, trackMetric } from '../telemetry/telemetry';
-import { formatDuration, formatTemperature, type TemperatureUnit } from './format';
+import { deviceUnit, formatDuration, formatTemperature } from './format';
 import type { CookStoppedMessage, TemperatureMessage } from './hub';
 import { useHubFactory } from './hub-context';
 import { openLiveConnection, type ConnectionStatus } from './live-connection';
@@ -125,8 +125,10 @@ export function LivePanel({
     };
   }, [api, createHub, cook.id, cook.deviceId]);
 
-  const unit: TemperatureUnit = device?.configuration?.temperatureUnit ?? 'fahrenheit';
-  const pollingS = device?.configuration?.pollingInterval ?? DEFAULT_POLLING_INTERVAL_S;
+  // No temperature shows until the Device's unit is known (#649).
+  const loaded = device.status === 'loaded' ? device.device : undefined;
+  const unit = loaded === undefined ? undefined : deviceUnit(loaded);
+  const pollingS = loaded?.configuration?.pollingInterval ?? DEFAULT_POLLING_INTERVAL_S;
   const staleAfterMs = STALE_AFTER_INTERVALS * pollingS * 1000;
   const ageMs = reading ? Math.max(0, now - Date.parse(reading.timestamp)) : undefined;
   const { state, badge } = panelState(status, ageMs, staleAfterMs);
@@ -146,6 +148,11 @@ export function LivePanel({
       </h2>
       {status === 'signed-out' && (
         <p className="problem">Your sign-in has expired. Sign out and sign in again.</p>
+      )}
+      {device.status === 'failed' && (
+        <p className="problem">
+          Readings are not shown: this cook&apos;s Device could not be read.
+        </p>
       )}
       {state === 'waiting' && (
         <p className="muted">
@@ -189,18 +196,26 @@ function panelState(
   return { state: 'live', badge: 'Live' };
 }
 
-/** GET /devices/{id}, for the unit and polling interval. Undefined until it answers or if it fails. */
-function useDevice(deviceId: string): Device | undefined {
+type DeviceRead =
+  | { status: 'loading' }
+  | { status: 'loaded'; device: Device }
+  | { status: 'failed' };
+
+/** GET /devices/{id}, for the unit and polling interval. */
+function useDevice(deviceId: string): DeviceRead {
   const api = useApi();
-  const [device, setDevice] = useState<Device | undefined>(undefined);
+  const [device, setDevice] = useState<DeviceRead>({ status: 'loading' });
   useEffect(() => {
     let current = true;
+    setDevice({ status: 'loading' });
     api
       .GET('/devices/{id}', { params: { path: { id: deviceId } } })
       .then(({ data }) => {
-        if (current && data) setDevice(data);
+        if (current) setDevice(data ? { status: 'loaded', device: data } : { status: 'failed' });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (current) setDevice({ status: 'failed' });
+      });
     return () => {
       current = false;
     };

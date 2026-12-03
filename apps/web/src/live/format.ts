@@ -1,14 +1,29 @@
 import type { components } from '@meatgeekv2/api-specs/types';
+import type { Device } from '../api/client';
 
 export type TemperatureUnit = components['schemas']['TemperatureUnit'];
 
 /**
+ * The unit a Device's temperatures are shown in: its configured one, or the
+ * API's DEFAULT_DEVICE_CONFIGURATION unit (fahrenheit) for a Device stored
+ * without one. A caller that has not read the Device yet has no unit: it
+ * passes `undefined`, never a guess (#649).
+ */
+export function deviceUnit(device: Device): TemperatureUnit {
+  return device.configuration?.temperatureUnit ?? 'fahrenheit';
+}
+
+/**
  * A reading in the device's unit. Readings arrive in °F (the spec's
  * TemperatureReading), so a celsius device's are converted. Rounded to one
- * decimal; "—" when the device sent no value for the channel.
+ * decimal; "—" when the device sent no value for the channel, or the unit is
+ * not known yet.
  */
-export function formatTemperature(fahrenheit: number | undefined, unit: TemperatureUnit): string {
-  if (fahrenheit === undefined) return '—';
+export function formatTemperature(
+  fahrenheit: number | undefined,
+  unit: TemperatureUnit | undefined
+): string {
+  if (fahrenheit === undefined || unit === undefined) return '—';
   return `${toDisplayUnit(fahrenheit, unit)} ${unitSymbol(unit)}`;
 }
 
@@ -29,9 +44,13 @@ export function toFahrenheit(value: number, unit: TemperatureUnit): number {
 /**
  * A temperature difference in °F, such as the Smoker Range, as "± 25 °F" in
  * the device's unit: a celsius device's is scaled by 5/9, with no offset.
- * Rounded to one decimal, as toDisplayUnit.
+ * Rounded to one decimal, as toDisplayUnit; "—" when the unit is not known yet.
  */
-export function formatTemperatureSpread(fahrenheit: number, unit: TemperatureUnit): string {
+export function formatTemperatureSpread(
+  fahrenheit: number,
+  unit: TemperatureUnit | undefined
+): string {
+  if (unit === undefined) return '—';
   const value = toOneDecimal(unit === 'celsius' ? (fahrenheit * 5) / 9 : fahrenheit);
   return `± ${value} ${unitSymbol(unit)}`;
 }

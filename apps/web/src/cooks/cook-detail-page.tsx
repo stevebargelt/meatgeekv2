@@ -6,7 +6,7 @@ import { problemFromError, problemFromResponse, type ApiProblem } from '../api/p
 import { ProblemMessage, ProblemText } from '../api/problem-message';
 import type { TemperatureMessage } from '../live/hub';
 import { LivePanel } from '../live/live-panel';
-import { formatTemperature, formatTemperatureSpread } from '../live/format';
+import { deviceUnit, formatTemperature, formatTemperatureSpread } from '../live/format';
 import { MAX_PUSHED_ROWS } from './chart-series';
 import { CookAlarms } from './cook-alarms';
 import { CookChart } from './cook-chart';
@@ -112,9 +112,6 @@ function CookDetail({
   const devices = useDevices();
   const active = cook.status === 'active';
   const now = useNow(active);
-  const unit =
-    devices?.find(device => device.id === cook.deviceId)?.configuration?.temperatureUnit ??
-    'fahrenheit';
   // Readings pushed over the live panel's connection, for the chart. Kept to
   // the chart's cap: older ones can never be drawn.
   const [pushed, setPushed] = useState<TemperatureMessage[]>([]);
@@ -123,6 +120,13 @@ function CookDetail({
       setPushed(previous => [...previous, message].slice(-MAX_PUSHED_ROWS)),
     []
   );
+
+  // Every temperature on the page is in the Device's unit, so nothing shows
+  // until GET /devices answers (#649). If it failed, or the Device is not the
+  // caller's any more, the unit stays unknown and no temperature is shown.
+  if (devices === undefined) return <p className="muted">Loading cook…</p>;
+  const device = devices.find(d => d.id === cook.deviceId);
+  const unit = device === undefined ? undefined : deviceUnit(device);
 
   return (
     <section className="cook-detail">
@@ -155,7 +159,13 @@ function CookDetail({
 
       {active && <StopCook cook={cook} onStopped={onChanged} />}
 
-      <CookCuts cook={cook} unit={unit} onChanged={onChanged} />
+      {unit === undefined ? (
+        <p className="notice">
+          Temperatures are not shown: this cook&apos;s Device could not be read.
+        </p>
+      ) : (
+        <CookCuts cook={cook} unit={unit} onChanged={onChanged} />
+      )}
 
       {active && (
         <LivePanel
@@ -164,13 +174,15 @@ function CookDetail({
           onReading={onReading}
         />
       )}
-      <CookChart
-        cookId={cook.id}
-        cookStatus={cook.status}
-        pushed={pushed}
-        unit={unit}
-        smoker={cook}
-      />
+      {unit !== undefined && (
+        <CookChart
+          cookId={cook.id}
+          cookStatus={cook.status}
+          pushed={pushed}
+          unit={unit}
+          smoker={cook}
+        />
+      )}
     </section>
   );
 }

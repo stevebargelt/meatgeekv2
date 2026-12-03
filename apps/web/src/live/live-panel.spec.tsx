@@ -67,6 +67,8 @@ interface ServerState {
   negotiate?: (call: number) => Response;
   /** Answers GET /temperatures/current/{deviceId}; the default is 404 (no reading yet). */
   current?: () => Response;
+  /** Answers GET /devices/{id}; the default is 200 with `device`. */
+  deviceAnswer?: () => Response | Promise<Response>;
 }
 
 /** The fake API: the cook, the device, negotiate and the current reading. */
@@ -83,7 +85,7 @@ function fakeServer(server: ServerState) {
       return jsonResponse(200, { devices: [server.device] });
     }
     if (req.method === 'GET' && path === `/devices/${server.device.id}`) {
-      return jsonResponse(200, server.device);
+      return server.deviceAnswer ? server.deviceAnswer() : jsonResponse(200, server.device);
     }
     if (req.method === 'POST' && path === '/negotiate') {
       negotiations += 1;
@@ -197,6 +199,44 @@ describe('live cook panel', () => {
     push(hubs, { timestamp: nowIso(), smokerTemp: 212, food1Temp: 32 });
     await waitFor(() => expect(channel('smoker')).toBe('100 °C'));
     expect(channel('food1')).toBe('0 °C');
+  });
+
+  it("shows no temperature until the device's unit has loaded, then the reading in °C (#649)", async () => {
+    const celsius = device({ temperatureUnit: 'celsius' });
+    const held = deferred<Response>();
+    const { hubs } = await openCook({
+      cook: COOK,
+      device: celsius,
+      deviceAnswer: () => held.promise,
+    });
+    await waitFor(() => expect(state()).toBe('waiting'));
+
+    push(hubs, { timestamp: nowIso(), smokerTemp: 212, food1Temp: 32 });
+    expect(state()).toBe('live');
+    expect(channel('smoker')).toBe('—');
+    expect(channel('food1')).toBe('—');
+    expect(panel().textContent).not.toContain('°F');
+
+    await act(async () => held.resolve(jsonResponse(200, celsius)));
+    await waitFor(() => expect(channel('smoker')).toBe('100 °C'));
+    expect(channel('food1')).toBe('0 °C');
+  });
+
+  it("shows no temperature, and says why, when the device's unit cannot be read (#649)", async () => {
+    const { hubs } = await openCook({
+      cook: COOK,
+      device: device(),
+      deviceAnswer: () =>
+        jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'down', requestId: 'r' }),
+    });
+    expect(
+      await screen.findByText("Readings are not shown: this cook's Device could not be read.")
+    ).toBeTruthy();
+
+    push(hubs, { timestamp: nowIso(), smokerTemp: 225 });
+    expect(state()).toBe('live');
+    expect(channel('smoker')).toBe('—');
+    expect(panel().textContent).not.toMatch(/°[FC]/);
   });
 
   it('shows the reading time and its age, updated every second', async () => {
