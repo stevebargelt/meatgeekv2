@@ -415,6 +415,11 @@ What it creates (and nothing else):
    See [Dev acceptance peer identity](#dev-acceptance-peer-identity--zero-roles-second-caller-for-har-55-har-61)
    below for why it is allowed and how bootstrap keeps it narrow.
 
+   One identity federates no environment: the zero-role **agent-verify**
+   identity takes `<prefix>:ref:refs/heads/main` and `<prefix>:pull_request`
+   and nothing else. See
+   [Dev agent-verify identity](#dev-agent-verify-identity--zero-roles-the-pipeline-agents-dev-api-caller-723).
+
    The bare `gh api` above is for **reading** the current value. If you are
    about to *act* on a prefix — compare a live credential, or create one —
    resolve it through B10's `oidc_subject_prefix` helper instead: it discriminates
@@ -570,6 +575,9 @@ AZURE_ACCEPTANCE_PEER_CLIENT_ID = <acceptance-peer appId> # `development` ONLY; 
 AZURE_TENANT_ID             = <tenantId>
 AZURE_SUBSCRIPTION_ID       = <subscriptionId>
 ```
+
+One more is a **repository** variable, which bootstrap sets itself:
+`AZURE_AGENT_VERIFY_CLIENT_ID = <agent-verify appId>` (zero Azure roles, #723).
 
 These are identifiers, not secrets. The prod-activation wiring (enabling the
 `production` environment secret + `PROD_DEPLOY_ENABLED`, and the **prod**
@@ -781,6 +789,57 @@ the acceptance job to sign in as the peer.
 `62d55e23-b8e8-412f-bcd5-147674ec53bd`, and `dev.tfvars` now lists it in
 `functions_auth_allowed_client_app_ids`, so Easy Auth accepts its app-only
 token. Teaching the acceptance job to mint that token is a separate issue.
+
+### Dev agent-verify identity — zero roles, the pipeline agents' dev API caller (#723)
+
+**What it is.** A dedicated Entra app registration and service principal,
+`meatgeek-v2-dev-agent-verify`, created by `bootstrap_agent_verify_identity` in
+`bootstrap.sh`. It has no client secret. Its only credentials are two GitHub
+OIDC federated credentials on the repository's own claims, not on any
+environment:
+
+| Credential | Federated subject | Who can sign in as it |
+| --- | --- | --- |
+| `github-agent-verify-main` | `<prefix>:ref:refs/heads/main` | a workflow run on `main` with no `environment:` |
+| `github-agent-verify-pull-request` | `<prefix>:pull_request` | a workflow run on a pull request with no `environment:` |
+
+Agent runs (`agent.yml`) declare no environment, so this is what they present.
+Bootstrap sets the client id as the **repository** variable
+`AZURE_AGENT_VERIFY_CLIENT_ID` (not an environment variable: agent runs have
+none).
+
+**What it may do.** Call the dev API as itself, with an app-only token, once its
+appId is in `functions_auth_allowed_client_app_ids`. It owns only the Devices
+and Cooks it makes, so agent-made data stays apart from acceptance's and the
+owner's. That is how the `verify-meatgeek` skill drives the real app from a
+pipeline run.
+
+**What it may not do.** Hold any Azure role, at any scope, or any Graph
+permission. Either claim is reachable by any workflow on `main` and by any pull
+request, so a role here would be that role for every pull request. Bootstrap
+enforces this on every run:
+
+- `assert_federated_environment_map` (via `assert_agent_verify_claims`) aborts
+  with `ENVIRONMENT MAP COLLISION` unless `AGENT_VERIFY_CLAIMS` is exactly
+  `ref:refs/heads/main pull_request`. `federated_agent_verify_subject` refuses to
+  compose any other claim, an `environment:` one included. It never federates
+  `development`, so the acceptance peer's federation rule is untouched.
+- `bootstrap_agent_verify_identity` lists the identity's role assignments across
+  the subscription (`az role assignment list --assignee <sp object id> --all`)
+  before it touches the federated credentials, and aborts with
+  `ENVIRONMENT MAP COLLISION` if there is even one. It never grants a role. Any
+  other credential on the app is deleted.
+
+**After the bootstrap run** (once, for dev):
+
+1. The run prints a block headed `dev AGENT-VERIFY identity` with
+   `AZURE_AGENT_VERIFY_CLIENT_ID = <appId>`, and has already set that
+   repository variable. Check it with
+   `gh variable list --repo stevebargelt/meatgeekv2 | grep AZURE_AGENT_VERIFY_CLIENT_ID`.
+2. A follow-up pull request adds the same appId to
+   `functions_auth_allowed_client_app_ids` in
+   `apps/infrastructure/environments/dev.tfvars`, so Easy Auth accepts its token.
+   Until then the dev API rejects it.
 
 ### Dev app / API authentication registration (item 3)
 

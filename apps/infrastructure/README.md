@@ -701,8 +701,9 @@ bash scripts/fixtures/run-live-host-storage-fixtures.sh
   `environment:development` subject, so a one-line client-id edit could
   silently upgrade a low-privilege job to full apply. The one sanctioned
   exception is the zero-role acceptance peer, which shares `development` with
-  APP-DEPLOYMENT (below). **None is reachable from a pull request**: MG-23 removed the PR-time plan identity and its environment
-  outright, and the PR job now holds no Azure identity at all.
+  APP-DEPLOYMENT (below). **None with a role is reachable from a pull request**: MG-23 removed the PR-time plan identity and its environment
+  outright, and the PR job now holds no Azure identity at all. The one identity
+  a pull request can sign in as is the zero-role AGENT-VERIFY caller (below).
   - `development-infra-apply` → the **dev INFRA-APPLY** identity (MG-23),
     OIDC-only with no client secret ever: `Contributor` and a **conditioned**
     `Role Based Access Control Administrator` scoped **only** to
@@ -723,6 +724,16 @@ bash scripts/fixtures/run-live-host-storage-fixtures.sh
     and `assert_federated_environment_map` allows this one collision and no
     other. Surfaced as `AZURE_ACCEPTANCE_PEER_CLIENT_ID`. See the
     [bootstrap runbook](../../docs/infrastructure/bootstrap-runbook.md#dev-acceptance-peer-identity--zero-roles-second-caller-for-har-55-har-61).
+  - no environment → the **AGENT-VERIFY** identity (#723),
+    `meatgeek-v2-dev-agent-verify`: OIDC-only, no secret, **zero Azure role
+    assignments** and no Graph permission. The pipeline agents sign in as it to
+    call the dev API with the `verify-meatgeek` skill. It federates exactly
+    `<prefix>:ref:refs/heads/main` and `<prefix>:pull_request`, never an
+    environment, so any run on `main` or any pull request can sign in as it;
+    bootstrap dies on every run if it holds any role or if its claims are
+    anything but those two. Surfaced as the **repository** variable
+    `AZURE_AGENT_VERIFY_CLIENT_ID`. See the
+    [bootstrap runbook](../../docs/infrastructure/bootstrap-runbook.md#dev-agent-verify-identity--zero-roles-the-pipeline-agents-dev-api-caller-723).
 
   (The **prod** deploy identity and a prod infra-apply identity are **MG-25**
   deliverables, out of scope here.)

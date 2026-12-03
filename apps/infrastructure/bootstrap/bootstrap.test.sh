@@ -314,12 +314,24 @@ else bad "federated subject must be environment-scoped, composed by federated_en
 if grep -Eq 'subject.*:ref:refs/heads' "$BOOT"; then
   bad "federated subject must NOT be a bare branch ref"
 else ok "no branch-ref-only federated subject"; fi
+# The one repository-claim subject is the zero-role agent-verify identity's
+# (#723): `ref:refs/heads` appears in code only in its claim list, its composer
+# and its credential-name map, all of which accept main alone.
+ref_code_lines="$(grep -vE '^[[:space:]]*#' "$BOOT" | grep -F 'ref:refs/heads' \
+  | grep -vE '^AGENT_VERIFY_CLAIMS="ref:refs/heads/main pull_request"$' \
+  | grep -vE '^[[:space:]]+ref:refs/heads/main(\|pull_request)?\)' \
+  | grep -vE "AGENT_VERIFY_CLAIMS\" = \"ref:refs/heads/main pull_request\"" \
+  | grep -vE '^[[:space:]]+\|\| die ' | grep -vE '^[[:space:]]+\*\) die ' || true)"
+[ -z "$ref_code_lines" ] \
+  && ok "#723: a branch-ref claim appears only in the agent-verify identity's claim list, composer and checks (main alone)" \
+  || bad "#723: no code outside the agent-verify identity may name a branch ref (found: ${ref_code_lines})"
 # Exact set of subject-building functions: a new ref-scoped helper would gate
-# trust by branch instead of by environment protection.
+# trust by branch instead of by environment protection. The one exception is the
+# agent-verify composer, which accepts only main and pull_request (tested below).
 subject_fns="$(grep -Eo '^[a-z_]*subject[a-z_]*\(\)' "$BOOT" | sort | tr '\n' ' ')"
-expected_subject_fns="assert_oidc_subject_prefix() federated_environment_subject() resolve_oidc_subject_prefix() "
+expected_subject_fns="assert_oidc_subject_prefix() federated_agent_verify_subject() federated_environment_subject() resolve_oidc_subject_prefix() "
 [ "$subject_fns" = "$expected_subject_fns" ] \
-  && ok "MG-42: exactly three subject functions exist — validate, resolve, compose (no ref-scoped composer)" \
+  && ok "MG-42: exactly four subject functions exist — validate, resolve, compose per environment, compose the agent-verify claims" \
   || bad "MG-42: subject functions must be exactly '${expected_subject_fns}' (got '${subject_fns}')"
 
 # --- OIDC subject consistency: bootstrap subjects == workflow environments ----
@@ -1931,12 +1943,12 @@ prune_unexpected_federated_credentials app-1 "github-development-infra-apply" >/
   || bad "prune must not delete an expected credential (log: $(cat "$PRUNE_LOG"))"
 unset -f az
 rm -f "$PRUNE_LOG"
-# Every identity function prunes (four call sites: plan, app-deploy,
-# acceptance peer (HAR-61), infra-apply).
+# Every identity function prunes (five call sites: plan, app-deploy,
+# acceptance peer (HAR-61), agent-verify (#723), infra-apply).
 prune_sites="$(grep -c 'prune_unexpected_federated_credentials "\$app_id"' "$BOOT" || true)"
-[ "${prune_sites:-0}" -eq 4 ] \
-  && ok "all four identities prune their federated credentials (${prune_sites}/4)" \
-  || bad "each identity must prune its federated credentials (found ${prune_sites}, expected 4)"
+[ "${prune_sites:-0}" -eq 5 ] \
+  && ok "all five identities prune their federated credentials (${prune_sites}/5)" \
+  || bad "each identity must prune its federated credentials (found ${prune_sites}, expected 5)"
 
 # ===========================================================================
 # The infra-apply identity is OIDC-only, distinct, and emits its client id
@@ -2358,6 +2370,202 @@ else bad "HAR-61: the peer function must refuse a non-app-deploy environment bef
 
 unset -f az har61_reset har61_run
 rm -f "$HAR61_LOG"
+
+# ===========================================================================
+# The zero-role dev agent-verify identity (#723)
+# ===========================================================================
+# The caller agent.yml runs sign in as to drive the real app. It federates the
+# repository's own claims (main and pull_request), never an environment, so it
+# is safe only while it holds no Azure role: both halves are asserted.
+
+# --- the claim set is fixed, and anything else dies -------------------------
+if grep -Eq '^AAD_AGENT_VERIFY_APP_NAME="meatgeek-v2-dev-agent-verify"$' "$BOOT" \
+   && grep -Eq '^AGENT_VERIFY_CLAIMS="ref:refs/heads/main pull_request"$' "$BOOT" \
+   && grep -Eq '^AGENT_VERIFY_VARIABLE="AZURE_AGENT_VERIFY_CLIENT_ID"$' "$BOOT"; then
+  ok "#723: the agent-verify name, claims and variable are committed constants (not env-overridable)"
+else bad "#723: AAD_AGENT_VERIFY_APP_NAME / AGENT_VERIFY_CLAIMS / AGENT_VERIFY_VARIABLE must be literal constants"; fi
+
+for mg723_claims in \
+  "ref:refs/heads/main pull_request environment:development" \
+  "environment:development" \
+  "ref:refs/heads/main" \
+  "ref:refs/heads/main pull_request ref:refs/heads/feature" \
+  "ref:refs/heads/* pull_request" \
+  ""; do
+  mg723_rc=0
+  mg723_err="$( ( AGENT_VERIFY_CLAIMS="$mg723_claims"; assert_federated_environment_map ) 2>&1 )" || mg723_rc=$?
+  if [ "$mg723_rc" -ne 0 ] && printf '%s' "$mg723_err" | matches 'ENVIRONMENT MAP COLLISION: the agent-verify identity'; then
+    ok "#723: agent-verify claims '${mg723_claims}' fail the map check (ENVIRONMENT MAP COLLISION)"
+  else bad "#723: agent-verify claims '${mg723_claims}' must die in the map check (rc=${mg723_rc}, out: ${mg723_err})"; fi
+done
+
+# The composer builds exactly the two subjects and refuses every other claim.
+mg723_got="$( ( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}"
+  federated_agent_verify_subject "ref:refs/heads/main"; printf '\n'
+  federated_agent_verify_subject "pull_request" ) 2>/dev/null )"
+[ "$mg723_got" = "repo:${GITHUB_REPO}:ref:refs/heads/main
+repo:${GITHUB_REPO}:pull_request" ] \
+  && ok "#723: the composer builds <prefix>:ref:refs/heads/main and <prefix>:pull_request" \
+  || bad "#723: the composer must build the two repository-claim subjects (got '${mg723_got}')"
+for mg723_claim in "environment:development" "environment:${INFRA_APPLY_ENVIRONMENT}" "ref:refs/heads/feature" "ref:refs/tags/v1" ""; do
+  if ( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}"; federated_agent_verify_subject "$mg723_claim" ) >/dev/null 2>&1; then
+    bad "#723: the composer must refuse claim '${mg723_claim}'"
+  else ok "#723: the composer refuses claim '${mg723_claim}'"; fi
+done
+if ( OIDC_SUBJECT_PREFIX=""; federated_agent_verify_subject "pull_request" ) >/dev/null 2>&1; then
+  bad "#723: the composer must refuse an unresolved prefix"
+else ok "#723: the composer refuses an unresolved prefix"; fi
+
+# --- static: never a grant, a secret or a Graph permission ---------------------
+mg723_fn="$(awk '/^bootstrap_agent_verify_identity\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT")"
+if [ -n "$mg723_fn" ] \
+   && ! printf '%s\n' "$mg723_fn" | matches -E 'role assignment create|ensure_role_assignment|ensure_conditioned_role_assignment|credential reset|--password|add-password|client-secret|ad app permission|appRoleAssignments|oauth2PermissionGrants|required-resource-accesses|requiredResourceAccess|ensure_graph_admin_consent|federated_environment_subject'; then
+  ok "#723: bootstrap_agent_verify_identity grants no role, mints no secret, asks for no Graph permission and builds no environment subject"
+else bad "#723: bootstrap_agent_verify_identity must exist and never grant a role, a secret, a permission or an environment subject"; fi
+mg723_main="$(awk '/^main\(\)/{f=1} f{print} f&&/^}/{exit}' "$BOOT" | grep -vE '^[[:space:]]*#')"
+if printf '%s\n' "$mg723_main" | matches -E '^[[:space:]]*bootstrap_agent_verify_identity'; then
+  ok "#723: main() calls bootstrap_agent_verify_identity"
+else bad "#723: main() must call bootstrap_agent_verify_identity"; fi
+
+# --- behaviour, against a stubbed az and gh ---------------------------------
+# State lives in files, so the creates of a first run are what a second run
+# lists: the second run must be a no-op.
+MG723="$(mktemp -d)"
+MG723_NEW_APP="abababab-abab-abab-abab-abababababab"
+MG723_NEW_SP="cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd"
+mg723_reset() {
+  rm -rf "${MG723:?}"/*
+  : > "$MG723/log"; : > "$MG723/fc"; : > "$MG723/vars"
+  MG723_ROLES=""; MG723_ROLES_FAIL=""
+}
+az() {
+  local id cred name
+  case "$*" in
+    *"ad app list"*)  cat "$MG723/app" 2>/dev/null ;;
+    *"ad app create"*) echo "APP-CREATE $*" >> "$MG723/log"; printf '%s' "$MG723_NEW_APP" > "$MG723/app"; echo "$MG723_NEW_APP" ;;
+    *"ad sp list"*)   cat "$MG723/sp" 2>/dev/null ;;
+    *"ad sp create"*) echo "SP-CREATE $*" >> "$MG723/log"; printf '%s' "$MG723_NEW_SP" > "$MG723/sp"; echo "$MG723_NEW_SP" ;;
+    *"role assignment list"*)
+      echo "ROLE-LIST $*" >> "$MG723/log"
+      [ -n "$MG723_ROLES_FAIL" ] && return 1
+      printf '%s' "$MG723_ROLES" ;;
+    *"role assignment"*) echo "ROLE-MUTATE $*" >> "$MG723/log" ;;
+    *"federated-credential list"*"[].name"*) cut -f1 "$MG723/fc" ;;
+    *"federated-credential list"*)
+      name="$(printf '%s' "$*" | sed -n "s/.*name=='\([^']*\)'.*/\1/p")"
+      awk -F'\t' -v n="$name" '$1 == n { print $2 }' "$MG723/fc" ;;
+    *"federated-credential create"*)
+      echo "FC-CREATE $*" >> "$MG723/log"
+      cred="$(printf '%s' "$*" | tr -d '\n')"
+      name="$(printf '%s' "$cred" | sed -n 's/.*"name": "\([^"]*\)".*/\1/p')"
+      id="$(printf '%s' "$cred" | sed -n 's/.*"subject": "\([^"]*\)".*/\1/p')"
+      printf '%s\t%s\n' "$name" "$id" >> "$MG723/fc" ;;
+    *"federated-credential delete"*)
+      echo "FC-DELETE $*" >> "$MG723/log"
+      name="$(printf '%s' "$*" | sed -n 's/.*--federated-credential-id \([^ ]*\).*/\1/p')"
+      awk -F'\t' -v n="$name" '$1 != n' "$MG723/fc" > "$MG723/fc.new"; mv "$MG723/fc.new" "$MG723/fc" ;;
+    *) echo "OTHER $*" >> "$MG723/log" ;;
+  esac
+}
+gh() {
+  case "$*" in
+    "variable list --repo ${GITHUB_REPO}") cat "$MG723/vars" ;;
+    "variable set "*" --repo ${GITHUB_REPO} --body "*)
+      echo "VAR-SET $*" >> "$MG723/log"
+      awk -F'\t' -v n="$3" '$1 != n' "$MG723/vars" > "$MG723/vars.new"
+      printf '%s\t%s\n' "$3" "$7" >> "$MG723/vars.new"; mv "$MG723/vars.new" "$MG723/vars" ;;
+    *) echo "GH-OTHER $*" >> "$MG723/log"; return 1 ;;
+  esac
+}
+mg723_run() {
+  MG723_RC=0
+  MG723_OUT="$( ( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}"; bootstrap_agent_verify_identity ) 2>&1 )" || MG723_RC=$?
+}
+MG723_MAIN_SUBJECT="repo:${GITHUB_REPO}:ref:refs/heads/main"
+MG723_PR_SUBJECT="repo:${GITHUB_REPO}:pull_request"
+
+# FIRST RUN: the app and SP are created, roles are checked, exactly the two
+# subjects are federated, and the repository variable is set.
+mg723_reset
+mg723_run
+if [ "$MG723_RC" -eq 0 ] \
+   && grep -q "^APP-CREATE ad app create --display-name ${AAD_AGENT_VERIFY_APP_NAME} " "$MG723/log" \
+   && grep -q "^SP-CREATE ad sp create --id ${MG723_NEW_APP} " "$MG723/log"; then
+  ok "#723: an ABSENT agent-verify identity is created (app '${AAD_AGENT_VERIFY_APP_NAME}' + its service principal)"
+else bad "#723: an absent agent-verify identity must be created (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
+grep -q "^ROLE-LIST role assignment list --assignee ${MG723_NEW_SP} --all " "$MG723/log" \
+  && ok "#723: its role assignments are listed across the subscription (--assignee <sp object id> --all)" \
+  || bad "#723: the zero-role check must list assignments with --assignee <sp object id> --all (log: $(cat "$MG723/log"))"
+mg723_fc="$(sort "$MG723/fc")"
+if [ "$mg723_fc" = "$(printf 'github-agent-verify-main\t%s\ngithub-agent-verify-pull-request\t%s' "$MG723_MAIN_SUBJECT" "$MG723_PR_SUBJECT")" ]; then
+  ok "#723: exactly TWO federated subjects: ${MG723_MAIN_SUBJECT} and ${MG723_PR_SUBJECT}"
+else bad "#723: expected exactly the main and pull_request subjects (got: ${mg723_fc})"; fi
+if grep -qE '^(ROLE-MUTATE|OTHER|GH-OTHER)' "$MG723/log"; then
+  bad "#723: the run issued an unexpected call (a grant, a secret, an environment variable or something unmodelled): $(grep -E '^(ROLE-MUTATE|OTHER|GH-OTHER)' "$MG723/log")"
+else ok "#723: the run grants no role and makes no other az or gh call"; fi
+if [ "$(cat "$MG723/vars")" = "$(printf 'AZURE_AGENT_VERIFY_CLIENT_ID\t%s' "$MG723_NEW_APP")" ] \
+   && grep -q "^VAR-SET variable set AZURE_AGENT_VERIFY_CLIENT_ID --repo ${GITHUB_REPO} --body ${MG723_NEW_APP}$" "$MG723/log"; then
+  ok "#723: the REPOSITORY variable AZURE_AGENT_VERIFY_CLIENT_ID is set to the appId (no --env)"
+else bad "#723: the repository variable must be set to the appId (vars: $(cat "$MG723/vars"), log: $(cat "$MG723/log"))"; fi
+if printf '%s' "$MG723_OUT" | matches -F "AZURE_AGENT_VERIFY_CLIENT_ID = ${MG723_NEW_APP}" \
+   && printf '%s' "$MG723_OUT" | matches -F "apps/infrastructure/environments/dev.tfvars" \
+   && printf '%s' "$MG723_OUT" | matches -F "functions_auth_allowed_client_app_ids gains \"${MG723_NEW_APP}\""; then
+  ok "#723: the summary prints the client id and names the dev.tfvars functions_auth_allowed_client_app_ids follow-up"
+else bad "#723: the summary must print the client id and the tfvars follow-up (out: ${MG723_OUT})"; fi
+
+# SECOND RUN on the state the first left: nothing is created, deleted or set.
+: > "$MG723/log"
+mg723_run
+if [ "$MG723_RC" -eq 0 ] && ! grep -qE '^(APP-CREATE|SP-CREATE|FC-CREATE|FC-DELETE|ROLE-MUTATE|VAR-SET|OTHER|GH-OTHER)' "$MG723/log" \
+   && grep -q "^ROLE-LIST role assignment list --assignee ${MG723_NEW_SP} --all " "$MG723/log" \
+   && [ "$(sort "$MG723/fc")" = "$mg723_fc" ]; then
+  ok "#723: a second run is a no-op (no create, no credential churn, no variable write) and still re-checks roles"
+else bad "#723: a second run must change nothing (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
+
+# A stray credential (an environment subject someone added) is PRUNED, and a
+# right-named credential with a drifted subject is reconciled.
+mg723_reset
+printf '%s' "$MG723_NEW_APP" > "$MG723/app"; printf '%s' "$MG723_NEW_SP" > "$MG723/sp"
+printf 'github-agent-verify-main\trepo:%s:ref:refs/heads/feature\ngithub-agent-verify-development\trepo:%s:environment:development\n' "$GITHUB_REPO" "$GITHUB_REPO" > "$MG723/fc"
+mg723_run
+if [ "$MG723_RC" -eq 0 ] && [ "$(sort "$MG723/fc")" = "$mg723_fc" ] \
+   && grep -q '^FC-DELETE.*github-agent-verify-development' "$MG723/log"; then
+  ok "#723: a stray environment credential is deleted and a drifted subject is reconciled (the two subjects only)"
+else bad "#723: stray or drifted credentials must end as exactly the two subjects (rc=${MG723_RC}, fc: $(cat "$MG723/fc"), log: $(cat "$MG723/log"))"; fi
+
+# ANY role assignment: bootstrap DIES, federates nothing, sets nothing.
+mg723_reset
+printf '%s' "$MG723_NEW_APP" > "$MG723/app"; printf '%s' "$MG723_NEW_SP" > "$MG723/sp"
+MG723_ROLES="$(printf 'Reader\t/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/meatgeek-v2-dev-rg')"
+mg723_run
+if [ "$MG723_RC" -ne 0 ] && printf '%s' "$MG723_OUT" | matches 'ENVIRONMENT MAP COLLISION: the dev agent-verify identity' \
+   && printf '%s' "$MG723_OUT" | matches 'must hold NONE' \
+   && printf '%s' "$MG723_OUT" | matches 'Reader' \
+   && ! grep -qE '^(FC-CREATE|FC-DELETE|ROLE-MUTATE|VAR-SET)' "$MG723/log" \
+   && ! printf '%s' "$MG723_OUT" | matches 'AZURE_AGENT_VERIFY_CLIENT_ID ='; then
+  ok "#723: an agent-verify identity holding ANY role makes bootstrap DIE (names the role, federates nothing, sets nothing)"
+else bad "#723: a role on the agent-verify identity must die before federating (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
+
+# The role listing ERRORS: that is not "no roles".
+mg723_reset
+MG723_ROLES_FAIL=1
+mg723_run
+if [ "$MG723_RC" -ne 0 ] && printf '%s' "$MG723_OUT" | matches 'discovery failed' \
+   && ! grep -qE '^(FC-CREATE|FC-DELETE|VAR-SET)' "$MG723/log"; then
+  ok "#723: a FAILED role listing is not read as zero roles (dies, federates nothing)"
+else bad "#723: a failed role listing must die before federating (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
+
+# Called on its own with another claim configured: dies before any call.
+mg723_reset
+MG723_RC=0
+# shellcheck disable=SC2034  # read by bootstrap_agent_verify_identity
+MG723_OUT="$( ( OIDC_SUBJECT_PREFIX="repo:${GITHUB_REPO}"; AGENT_VERIFY_CLAIMS="ref:refs/heads/main pull_request environment:development"; bootstrap_agent_verify_identity ) 2>&1 )" || MG723_RC=$?
+if [ "$MG723_RC" -ne 0 ] && printf '%s' "$MG723_OUT" | matches 'ENVIRONMENT MAP COLLISION' && [ ! -s "$MG723/log" ]; then
+  ok "#723: bootstrap_agent_verify_identity refuses any other subject even when called directly, before any call"
+else bad "#723: the function must refuse another claim before any call (rc=${MG723_RC}, log: $(cat "$MG723/log"), out: ${MG723_OUT})"; fi
+
+unset -f az gh mg723_reset mg723_run
+rm -rf "$MG723"
 
 # ===========================================================================
 # The dev web SPA registration and TOTP-enrolled acceptance test user

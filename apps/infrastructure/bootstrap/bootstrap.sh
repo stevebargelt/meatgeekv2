@@ -169,6 +169,21 @@ DEPLOY_APP_ROLE="${DEPLOY_APP_ROLE:-Website Contributor}"
 # env-overridable: another display name would create a second peer.
 AAD_ACCEPTANCE_PEER_APP_NAME="meatgeek-v2-dev-acceptance-peer"
 
+# --- dev agent-verify identity --------------------------------------------
+# A zero-role app/SP the pipeline agents (agent.yml runs) sign in as to call the
+# dev API with the verify-meatgeek skill. Agent runs declare no GitHub
+# Environment, so it federates two claims of the repository itself, never an
+# `environment:` subject: pushes to main and pull requests. Either claim is
+# reachable by any workflow on main or any pull request, which is safe only while
+# the identity holds no Azure role and no Graph permission:
+# bootstrap_agent_verify_identity dies on any role assignment, and
+# assert_federated_environment_map dies if AGENT_VERIFY_CLAIMS is anything but
+# these two. Emitted as the REPOSITORY variable AZURE_AGENT_VERIFY_CLIENT_ID. Not
+# env-overridable: another display name would create a second identity.
+AAD_AGENT_VERIFY_APP_NAME="meatgeek-v2-dev-agent-verify"
+AGENT_VERIFY_CLAIMS="ref:refs/heads/main pull_request"
+AGENT_VERIFY_VARIABLE="AZURE_AGENT_VERIFY_CLIENT_ID"
+
 # --- dev infra-apply identity ---------------------------------------------
 # What infra-apply-dev.yml assumes to apply dev after a green merge. Bounded by
 # the dev workload RG and the dev state container (ADR 0017;
@@ -700,6 +715,22 @@ federated_environment_subject() {
   [ -n "$env" ] \
     || die "a federated subject was requested for an EMPTY GitHub Environment name; the result would be '${OIDC_SUBJECT_PREFIX}:environment:' and would match nothing (or, worse, something unintended)."
   printf '%s:environment:%s' "$OIDC_SUBJECT_PREFIX" "$env"
+}
+
+# Compose one of the zero-role agent-verify identity's two repository-claim
+# subjects: the proven prefix, then `ref:refs/heads/main` or `pull_request`. The one place a
+# subject that is not environment-scoped is built, and it accepts only those two
+# claims, so no other identity can reuse it to gate trust by branch.
+#   usage: subject="$(federated_agent_verify_subject "<claim>")" || exit 1
+federated_agent_verify_subject() {
+  local claim="$1"
+  [ -n "$OIDC_SUBJECT_PREFIX" ] \
+    || die "an agent-verify subject was requested before resolve_oidc_subject_prefix() ran (claim '${claim}'). main() must resolve the prefix before any identity is provisioned."
+  case "$claim" in
+    ref:refs/heads/main|pull_request) ;;
+    *) die "ENVIRONMENT MAP COLLISION: the agent-verify identity '${AAD_AGENT_VERIFY_APP_NAME}' may federate ONLY '<prefix>:ref:refs/heads/main' and '<prefix>:pull_request', but was asked for '<prefix>:${claim}'. Refusing to compose it: an environment subject would let it stand in for that environment's identity, and any other ref widens who can sign in as it." ;;
+  esac
+  printf '%s:%s' "$OIDC_SUBJECT_PREFIX" "$claim"
 }
 
 # --------------------------------------------------------------------------
@@ -1685,6 +1716,131 @@ dev ACCEPTANCE PEER identity — separate SP, ZERO Azure roles (HAR-61).
 
   Federated subject: ${subject} (shared with the app-deploy identity;
                      the one exception the environment map allows)
+  Roles: NONE, verified on this run. Re-running bootstrap re-verifies it and
+         fails if any role has been added.
+────────────────────────────────────────────────────────────────────
+SUMMARY
+}
+
+# Set a REPOSITORY variable (not an environment one) only if it differs.
+# Identifiers, not secrets, so the value may be an argument.
+#   usage: ensure_repository_variable <name> <value>
+ensure_repository_variable() {
+  local name="$1" value="$2" listing current
+  listing="$(gh variable list --repo "$GITHUB_REPO")" \
+    || die "could not list the repository variables of ${GITHUB_REPO}."
+  current="$(printf '%s\n' "$listing" | awk -F'\t' -v n="$name" '$1 == n { print $2 }')"
+  if [ "$current" = "$value" ]; then
+    ok "GitHub repository variable ${name} already = ${value}"
+    return 0
+  fi
+  gh variable set "$name" --repo "$GITHUB_REPO" --body "$value" >/dev/null \
+    || die "failed to set the GitHub repository variable ${name} on ${GITHUB_REPO}."
+  ok "GitHub repository variable ${name} = ${value}"
+}
+
+# The credential name for one agent-verify claim. Dies on any other claim, like
+# federated_agent_verify_subject.
+agent_verify_credential_name() {
+  case "$1" in
+    ref:refs/heads/main) echo "github-agent-verify-main" ;;
+    pull_request) echo "github-agent-verify-pull-request" ;;
+    *) die "ENVIRONMENT MAP COLLISION: '${1}' is not one of the agent-verify identity's two claims (ref:refs/heads/main, pull_request)." ;;
+  esac
+}
+
+# --------------------------------------------------------------------------
+# 3a'. dev agent-verify identity (create-if-absent)
+#     The caller pipeline agents (agent.yml runs) sign in as to drive the real
+#     app against the dev API with the verify-meatgeek skill. Its own identity
+#     keeps agent-made Devices and Cooks apart from acceptance's and the owner's.
+#       WHO    Two federated credentials, on the repository's own claims:
+#              <prefix>:ref:refs/heads/main and <prefix>:pull_request. Never an
+#              environment subject (see AGENT_VERIFY_CLAIMS).
+#       WHAT   No Azure role at any scope, no Graph permission. The dev API
+#              admits it once its appId is in the Easy Auth allowed client
+#              applications (dev.tfvars, a follow-up).
+#       HOW    OIDC only; no secret.
+#     Zero roles is enforced like the acceptance peer's: every run lists the SP's
+#     role assignments and dies on any, before any credential is reconciled.
+# --------------------------------------------------------------------------
+bootstrap_agent_verify_identity() {
+  local app_name="$AAD_AGENT_VERIFY_APP_NAME"
+  local app_id sp_id roles claim cred_name subject cred_names="" subjects=""
+
+  # main() already ran assert_federated_environment_map; this holds even when the
+  # function is called on its own.
+  assert_agent_verify_claims
+
+  log "── dev AGENT-VERIFY identity ${app_name} (zero Azure roles, the pipeline agents' dev API caller)"
+
+  app_id="$(az_discover_unique "AAD application '${app_name}'" \
+    az ad app list --display-name "$app_name" --query '[].appId' -o tsv)" || exit 1
+  if [ -z "$app_id" ] || [ "$app_id" = "null" ]; then
+    log "Creating AAD application: ${app_name}"
+    app_id="$(az ad app create --display-name "$app_name" --query appId -o tsv)" \
+      || die "failed to create the AAD application '${app_name}' for the dev agent-verify identity — check tenant app-registration permissions."
+    ok "AAD application created: ${app_id}"
+  else
+    ok "AAD application already exists: ${app_id}"
+  fi
+
+  # Service principal (create-if-absent). NO password/secret.
+  sp_id="$(az_discover_unique "service principal for app ${app_id}" \
+    az ad sp list --filter "appId eq '${app_id}'" --query '[].id' -o tsv)" || exit 1
+  if [ -z "$sp_id" ] || [ "$sp_id" = "null" ]; then
+    log "Creating service principal for ${app_id}"
+    sp_id="$(az ad sp create --id "$app_id" --query id -o tsv)" \
+      || die "failed to create the service principal for the dev agent-verify identity (${app_id}) — check you may create service principals in the tenant."
+    ok "Service principal created: ${sp_id}"
+  else
+    ok "Service principal already exists: ${sp_id}"
+  fi
+
+  # Zero roles, checked before the credentials are reconciled, so an identity that
+  # picked up a role gains no fresh trust path. A failed listing dies (az_discover).
+  roles="$(az_discover "role assignments held by the agent-verify identity ${sp_id}" \
+    az role assignment list --assignee "$sp_id" --all \
+    --query '[].[roleDefinitionName, scope]' -o tsv)" || exit 1
+  roles="$(printf '%s\n' "$roles" | grep -v '^[[:space:]]*$' | grep -v '^null$' || true)"
+  if [ -n "$roles" ]; then
+    die "ENVIRONMENT MAP COLLISION: the dev agent-verify identity ${app_name} (SP ${sp_id}) holds Azure role assignments. This identity must hold NONE: any workflow on main and any pull request can sign in as it, so a role here is that role for every pull request. Remove every assignment below, then re-run. If its federated credentials already exist, they are a live path into these roles until they are removed.
+$(printf '%s\n' "$roles" | sed 's/^/    /')"
+  fi
+  ok "Agent-verify identity holds no Azure role assignments (verified across the subscription)"
+
+  for claim in $AGENT_VERIFY_CLAIMS; do
+    cred_name="$(agent_verify_credential_name "$claim")" || exit 1
+    # Subject built from the LIVE sub-claim prefix (MG-42), never a literal.
+    subject="$(federated_agent_verify_subject "$claim")" || exit 1
+    ensure_federated_credential "$app_id" "$cred_name" "$subject" \
+      "GitHub Actions OIDC (zero-role agent-verify) for ${claim} of ${GITHUB_REPO}"
+    cred_names="${cred_names} ${cred_name}"
+    subjects="${subjects}
+                      ${subject}"
+  done
+  # shellcheck disable=SC2086  # the credential names are split on purpose.
+  prune_unexpected_federated_credentials "$app_id" $cred_names
+
+  ensure_repository_variable "$AGENT_VERIFY_VARIABLE" "$app_id"
+
+  cat <<SUMMARY
+
+────────────────────────────────────────────────────────────────────
+dev AGENT-VERIFY identity — separate SP, ZERO Azure roles, no Graph permission.
+
+  Set on this run, as a REPOSITORY variable (agent runs have no environment;
+  NO client secret exists or is needed):
+
+       ${AGENT_VERIFY_VARIABLE} = ${app_id}
+
+  FOLLOW-UP (a pull request, not bootstrap): add the SAME id to the dev Easy Auth
+  allow-list in apps/infrastructure/environments/dev.tfvars, so the dev API
+  accepts this caller:
+
+       # → functions_auth_allowed_client_app_ids gains "${app_id}"
+
+  Federated subjects (the only two):${subjects}
   Roles: NONE, verified on this run. Re-running bootstrap re-verifies it and
          fails if any role has been added.
 ────────────────────────────────────────────────────────────────────
@@ -2678,8 +2834,18 @@ SUMMARY
 # ${APP_DEPLOY_ENVIRONMENT}, and nothing else. It is not in the collision loop;
 # it must equal APP_DEPLOY_ENVIRONMENT exactly, so the exception cannot stretch to
 # another environment.
+#
+# The agent-verify identity federates no environment at all: exactly the two
+# repository claims in AGENT_VERIFY_CLAIMS (assert_agent_verify_claims).
+assert_agent_verify_claims() {
+  [ "$AGENT_VERIFY_CLAIMS" = "ref:refs/heads/main pull_request" ] \
+    || die "ENVIRONMENT MAP COLLISION: the agent-verify identity '${AAD_AGENT_VERIFY_APP_NAME}' is configured to federate '${AGENT_VERIFY_CLAIMS}', but it may federate exactly 'ref:refs/heads/main pull_request' and nothing else. An environment subject would let it stand in for that environment's identity (the development one included), and any other ref widens who can sign in as it."
+}
+
 assert_federated_environment_map() {
   local env seen="" dupes=""
+
+  assert_agent_verify_claims
 
   [ -n "$ACCEPTANCE_PEER_ENVIRONMENT" ] \
     || die "the acceptance peer is configured to federate an EMPTY GitHub Environment name; the resulting subject would end ':environment:' and would match nothing (or, worse, something unintended)."
@@ -2723,6 +2889,7 @@ main() {
   bootstrap_oidc_identity        # per-env PLAN/READ identities (Reader)
   bootstrap_deploy_identity      # dev APP-DEPLOYMENT identity (publish-only)
   bootstrap_acceptance_peer_identity # dev ACCEPTANCE PEER (zero roles, HAR-61)
+  bootstrap_agent_verify_identity # dev AGENT-VERIFY caller (zero roles, #723)
   bootstrap_infra_apply_identity # dev INFRA-APPLY identity (MG-23, RG-scoped)
   bootstrap_dev_api_registration # dev Entra API auth registration (access_as_user)
   bootstrap_dev_web_registration # dev web SPA + TOTP acceptance user (HAR-82)
