@@ -354,6 +354,12 @@ phase_install() {
   ensure_i2c
 
   install_file "$BUNDLE/meatgeek-controller.service" "$(p /etc/systemd/system/meatgeek-controller.service)" 0644 && units_changed=1 && controller_changed=1
+  # The controller tags its telemetry with the Device id (#591); it is
+  # written here because the controller starts in this phase.
+  mkdir -p "$(p /etc/meatgeek-controller)"
+  chmod 0755 "$(p /etc/meatgeek-controller)"
+  write_file "$(p /etc/meatgeek-controller/env)" 0644 "MEATGEEK_DEVICE_ID=$DEVICE_ID
+" && controller_changed=1
   install_file "$BUNDLE/meatgeek-pusher.service" "$(p /etc/systemd/system/meatgeek-pusher.service)" 0644 && units_changed=1
   # The timer starts the script afresh each run, so a new script needs no
   # restart; a new unit does.

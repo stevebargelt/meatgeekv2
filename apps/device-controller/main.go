@@ -18,6 +18,7 @@ import (
 	queue "github.com/stevebargelt/meatgeekv2/apps/device-controller/goqueue"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/deviceapi"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/logging"
+	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/redmetrics"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/rtd"
 	"github.com/stevebargelt/meatgeekv2/apps/device-controller/internal/telemetry"
 
@@ -29,7 +30,8 @@ import (
 	"gobot.io/x/gobot/v2/platforms/raspi"
 )
 
-// smokerID is the device.id on telemetry and the smokerid get_status serves.
+// smokerID is the smokerid get_status serves, and the device.id on telemetry
+// when MEATGEEK_DEVICE_ID is not set.
 const smokerID = "meatgeek3"
 
 // smoker is the state the hardware loop writes and the HTTP commands read.
@@ -66,10 +68,12 @@ func main() {
 
 	// Re-add observability (MG-6). Telemetry is configured from the environment
 	// (OTEL_EXPORTER_OTLP_ENDPOINT); an empty value runs a no-op exporter so
-	// the controller works fully offline. device.id comes from the SmokerID.
+	// the controller works fully offline. device.id is the Device id
+	// onboarding writes (MEATGEEK_DEVICE_ID), else the SmokerID.
 	// The App Insights connection string lives only on the collector, which
 	// fronts Azure Monitor; this edge service never reads it.
-	shutdownTelemetry, err := telemetry.Setup(context.Background(), telemetry.ConfigFromEnv(smokerID))
+	deviceID := telemetry.DeviceIDFromEnv(smokerID)
+	shutdownTelemetry, err := telemetry.Setup(context.Background(), telemetry.ConfigFromEnv(deviceID))
 	check(err)
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -79,6 +83,11 @@ func main() {
 		}
 	}()
 
+	// RED metrics (#591): each HTTP request and each probe read, per Port,
+	// tagged with the Device id, on the MeterProvider Setup installed.
+	red, err := redmetrics.New(otel.GetMeterProvider(), deviceID, time.Now)
+	check(err)
+
 	manager := gobot.NewManager()
 
 	// The HTTP surface (routes, commands, middleware) lives in
@@ -87,8 +96,9 @@ func main() {
 	// answers a command request that has no body (the pusher's plain GET), and
 	// turns a panic in any handler into a 500 instead of a dropped connection.
 	handler := deviceapi.NewHandler(manager, deviceapi.Config{
-		Tracer: otel.Tracer("device-controller"),
-		Debug:  true,
+		Tracer:  otel.Tracer("device-controller"),
+		Debug:   true,
+		Metrics: red,
 	})
 	go func() {
 		server := &http.Server{
@@ -134,7 +144,9 @@ func main() {
 	work := func() {
 		gobot.Every(10*time.Millisecond, func() {
 			for _, probe := range RTDs {
-				result, err := adc.Read(probe.channel)
+				result, err := red.ReadProbe(probe.channel, func() (int, error) {
+					return adc.Read(probe.channel)
+				})
 
 				if err != nil {
 					slog.Error("ADC read failed", "port", probe.channel, logging.Err(err))
