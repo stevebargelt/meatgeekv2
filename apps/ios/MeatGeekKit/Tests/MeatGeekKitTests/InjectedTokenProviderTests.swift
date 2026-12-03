@@ -47,6 +47,19 @@ struct InjectedTokenProviderTests {
             == SignedInAccount(displayName: "P", email: "e@x"))
     }
 
+    @Test("an app-only token (appid or azp, no name or username) signs in as Verify agent")
+    func appOnly() async throws {
+        let token = Self.jwt(["oid": "x", "tid": "t", "appid": "a", "roles": [String]()])
+        let provider = try #require(InjectedTokenProvider(environment: [Self.key: token]))
+        #expect(await provider.currentAccount == SignedInAccount(displayName: "Verify agent", email: nil))
+        #expect(try await provider.accessToken() == token)
+        #expect(InjectedTokenProvider.account(fromJWT: Self.jwt(["oid": "x", "azp": "a"]))
+            == SignedInAccount(displayName: "Verify agent", email: nil))
+        #expect(InjectedTokenProvider.account(fromJWT: Self.jwt(["oid": "x", "appid": ""])) == nil)
+        #expect(InjectedTokenProvider.account(fromJWT: Self.jwt(["name": "P", "appid": "a"]))
+            == SignedInAccount(displayName: "P", email: nil))
+    }
+
     @Test("sign out ends the session; sign in brings the token's account back")
     func signOutAndIn() async throws {
         let provider = try #require(InjectedTokenProvider(environment: [Self.key: Self.jwt(["name": "P"])]))
