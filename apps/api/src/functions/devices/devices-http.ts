@@ -12,6 +12,8 @@ import {
 } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { getDeviceTwinClient, type DeviceTwinPort } from '../../shared/iothub/device-twin';
+import { getTemperaturesRepository } from '../../shared/cosmos/temperatures-repository';
+import type { LatestReadingPort } from './device-liveness';
 
 /**
  * HAR-20 (MG-80) — what the devices handlers share: their injection seam
@@ -47,6 +49,19 @@ export const defaultDevicesDeps: DevicesHandlerDeps = {
   resolvePrincipal: principalFromRequest,
   getRepository: getDevicesRepository,
   getDeviceTwin: getDeviceTwinClient,
+};
+
+/** #297: what GET /devices and GET /devices/{id} also need to work out each
+ *  Device's `liveness`: its latest Reading, and the server's clock. */
+export interface GetDevicesDeps extends DevicesHandlerDeps {
+  getTemperatures(): LatestReadingPort;
+  now(): Date;
+}
+
+export const defaultGetDevicesDeps: GetDevicesDeps = {
+  ...defaultDevicesDeps,
+  getTemperatures: getTemperaturesRepository,
+  now: () => new Date(),
 };
 
 /** The request id echoed in `X-Request-ID`: the caller's, else the invocation id. */

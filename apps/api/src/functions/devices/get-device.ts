@@ -3,13 +3,14 @@ import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/fu
 import { unauthenticatedResponse } from '../../shared/auth/principal';
 import {
   correlationIdOf,
-  defaultDevicesDeps,
+  defaultGetDevicesDeps,
   deviceNotFound,
   jsonResponse,
   serverError,
-  type DevicesHandlerDeps,
+  type GetDevicesDeps,
 } from './devices-http';
 import { formatConnectionCounts, withConnections } from './device-connection';
+import { formatLivenessCounts, withLiveness } from './device-liveness';
 
 /**
  * HAR-20 (MG-80) — GET /devices/{id}: one device the caller owns, as a bare
@@ -19,11 +20,12 @@ import { formatConnectionCounts, withConnections } from './device-connection';
  *
  * HAR-143: the device carries `connection`, read from its IoT Hub twin. A twin
  * that cannot be read makes it `unknown`; it never fails the request.
+ * #297: it also carries `liveness` (./device-liveness.ts).
  */
 export async function getDeviceHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: DevicesHandlerDeps = defaultDevicesDeps
+  deps: GetDevicesDeps = defaultGetDevicesDeps
 ): Promise<HttpResponseInit> {
   context.log('Processing getDevice request');
   const correlationId = correlationIdOf(request, context);
@@ -44,7 +46,14 @@ export async function getDeviceHandler(
     }
     const connected = await withConnections([ownership.device], () => deps.getDeviceTwin());
     context.log(`getDevice connection ${formatConnectionCounts(connected.counts)}`);
-    return jsonResponse(200, connected.devices[0], correlationId, ownership.requestCharge);
+    const live = await withLiveness(connected.devices, () => deps.getTemperatures(), deps.now());
+    context.log(`getDevice liveness ${formatLivenessCounts(live.counts)}`);
+    return jsonResponse(
+      200,
+      live.devices[0],
+      correlationId,
+      ownership.requestCharge + live.requestCharge
+    );
   } catch (error) {
     return serverError('getDevice', 'Failed to retrieve device', error, correlationId, context);
   }

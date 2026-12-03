@@ -65,6 +65,49 @@ Device:
         before HAR-145 removed that route.
     connection:
       $ref: '#/DeviceConnection'
+    liveness:
+      $ref: '#/DeviceLiveness'
+
+DeviceState:
+  type: string
+  description: |
+    #297: a Device's state (GLOSSARY.md). `live`: its latest Reading is at
+    most 3 reading intervals old (`configuration.pollingInterval`, 30 s when
+    unset), whatever IoT Hub says. `online`: not Live, and IoT Hub says it is
+    connected. `offline`: not Live, and IoT Hub says it is not connected.
+  enum:
+    - live
+    - online
+    - offline
+
+DeviceLiveness:
+  type: object
+  description: |
+    #297: the Device's state and when its latest Reading was taken, worked
+    out on every GET /devices and GET /devices/{id} and never stored. The
+    other routes that return a Device leave it out. Only Readings from the
+    caller's `claimedAt` onward count. Clients show "last Reading <age> ago"
+    from `latestReadingAt`, not IoT Hub's `connection.lastActivityAt`, which
+    lags by minutes.
+  required:
+    - latestReadingAt
+  additionalProperties: false
+  properties:
+    state:
+      $ref: '#/DeviceState'
+      description: |
+        Absent when MeatGeek does not know: no recent Reading and IoT Hub
+        could not be asked (`connection.state` is `unknown`), or the
+        Readings could not be read. Shown as "Status unknown"; it is not a
+        Device state.
+    latestReadingAt:
+      type: string
+      format: date-time
+      nullable: true
+      description: |
+        The latest Reading's own timestamp (device clock, ISO-8601 UTC).
+        `null` when the Device has sent none since it was claimed, or the
+        Readings could not be read.
 
 DeviceConnection:
   type: object

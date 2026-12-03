@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 
-import type { Device, DeviceConnection } from '@meatgeekv2/api-interfaces';
+import type { Device, DeviceConnection, DeviceState } from '@meatgeekv2/api-interfaces';
 
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { expectErrorCode, expectNoSystemProperties } from '../lib/checks';
@@ -60,6 +60,32 @@ import { defineProofs } from '../lib/proof';
  * `GET /devices/{that id}` by the same caller is then 404: no device was made.
  */
 
+/** #297: a Device's states. No `state` is "Status unknown". */
+const DEVICE_STATES: readonly DeviceState[] = ['live', 'online', 'offline'];
+
+/**
+ * #297: fail unless `liveness` is an object whose `state`, when present, is
+ * a Device state and whose `latestReadingAt` is `null` or a time.
+ */
+function expectLiveness(api: AcceptanceApi, response: AcceptanceResponse, liveness: unknown): void {
+  if (liveness === null || typeof liveness !== 'object') {
+    api.check(response, false, `device.liveness is ${JSON.stringify(liveness)}, not an object`);
+    return;
+  }
+  const state = 'state' in liveness ? liveness.state : undefined;
+  api.check(
+    response,
+    state === undefined || DEVICE_STATES.some(known => known === state),
+    `device.liveness.state ${JSON.stringify(state)} is not valid`
+  );
+  const at = 'latestReadingAt' in liveness ? liveness.latestReadingAt : undefined;
+  api.check(
+    response,
+    at === null || (typeof at === 'string' && !Number.isNaN(Date.parse(at))),
+    `device.liveness.latestReadingAt ${JSON.stringify(at)} is neither null nor a time`
+  );
+}
+
 const CONNECTION_STATES: ReadonlyArray<DeviceConnection['state']> = [
   'connected',
   'disconnected',
@@ -72,7 +98,7 @@ export const CLOCK_SKEW_MS = 5 * 60_000;
 /**
  * Fail unless `value` is shaped like an api-interfaces Device, without the
  * removed status field. `connection` is `required` on the two GETs (HAR-143) and
- * `absent` on every other route.
+ * `absent` on every other route; so is `liveness` (#297, {@link expectLiveness}).
  */
 function expectDevice(
   api: AcceptanceApi,
@@ -89,7 +115,9 @@ function expectDevice(
   api.check(response, !('connectionStatus' in device), 'device.connectionStatus is present');
   if (connection === 'absent') {
     api.check(response, !('connection' in device), 'device.connection is present');
+    api.check(response, !('liveness' in device), 'device.liveness is present');
   } else {
+    expectLiveness(api, response, device['liveness']);
     const live = device['connection'] as Record<string, unknown> | undefined;
     api.check(
       response,

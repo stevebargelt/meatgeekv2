@@ -264,6 +264,10 @@ components:
       $ref: './components/schemas/device.yaml#/DeviceConfiguration'
     DeviceConnection:
       $ref: './components/schemas/device.yaml#/DeviceConnection'
+    DeviceState:
+      $ref: './components/schemas/device.yaml#/DeviceState'
+    DeviceLiveness:
+      $ref: './components/schemas/device.yaml#/DeviceLiveness'
     DeviceListResponse:
       $ref: './components/schemas/device.yaml#/DeviceListResponse'
     DeviceConfigurationPatch:
