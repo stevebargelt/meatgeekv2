@@ -124,18 +124,12 @@ INFRA_APPLY_ENVIRONMENT="development-infra-apply"
 # other environment. Not env-overridable.
 ACCEPTANCE_PEER_ENVIRONMENT="$APP_DEPLOY_ENVIRONMENT"
 
-# The GitHub Environment the dev proof identity federates (#660, ADR 0023): the
-# Proof workflow's job, which waits for the owner's approval. Not
-# env-overridable: bootstrap creates it with a required reviewer.
-DEV_PROOF_ENVIRONMENT="dev-proof"
-
 # Every GitHub Environment an Azure identity federates, derived from the variables
 # above so it cannot describe a map the code does not build. Word-splitting on the
 # space-separated PLAN_IDENTITY_ENVIRONMENTS is intended.
 # shellcheck disable=SC2086
 GITHUB_ENVIRONMENTS="$(printf '%s\n' $PLAN_IDENTITY_ENVIRONMENTS \
   "$APP_DEPLOY_ENVIRONMENT" "$INFRA_APPLY_ENVIRONMENT" "$ACCEPTANCE_PEER_ENVIRONMENT" \
-  "$DEV_PROOF_ENVIRONMENT" \
   | grep -v '^[[:space:]]*$' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 
 # The approval-only environment infra-apply-dev.yml's recovery path binds; nothing
@@ -194,19 +188,6 @@ INFRA_APPLY_RBAC_ROLE="Role Based Access Control Administrator"
 # condition) and scripts/tf-static-checks.sh CHECK 13 (to diff against the
 # Terraform graph). NEVER inline the role list here — see the file's header.
 ROLE_ALLOWLIST_FILE="${BOOTSTRAP_DIR}/tf-managed-role-allowlist.tsv"
-# --- dev proof identity (#660, ADR 0023) -----------------------------------
-# What proof.yml assumes to run an approved proof against dev: change a Function
-# App setting, stop and start the app, read alerts, logs and metrics. Two stock
-# roles, both on meatgeek-v2-dev-rg only (DEV_WORKLOAD_RG): Website Contributor
-# (app settings, stop, start; no other resource type) and Monitoring Reader
-# (alert state, scheduled query rules, metrics, log queries). Not Contributor:
-# a proof never creates or deletes a resource. Plus DEV_PROOF_STATE_ROLE on the
-# tfstate-dev container only, to read dev state as `terraform output` does
-# (433.16, #682). Emitted as DEV_PROOF_CLIENT_ID.
-AAD_DEV_PROOF_APP_NAME="meatgeek-v2-github-dev-proof"
-DEV_PROOF_ROLES=("Website Contributor" "Monitoring Reader")
-DEV_PROOF_STATE_ROLE="Storage Blob Data Reader"
-
 # --- dev API auth registration --------------------------------------------
 # The API app Easy Auth validates tokens against: distinct from every OIDC app,
 # one delegated scope `access_as_user`, no secret. SMOKE_TEST_CLIENT_IDS is the
@@ -373,7 +354,7 @@ hcl_string_list() {
 # tfstate-dev container. Federation uses the GitHub name, never this.
 tf_env_for() {
   case "$1" in
-    development|development-infra-apply|dev-proof) echo "dev" ;;
+    development|development-infra-apply) echo "dev" ;;
     production) echo "prod" ;;
     *) echo "$1" ;;
   esac
@@ -806,7 +787,6 @@ prune_unexpected_federated_credentials() {
 # blocking banner with the commands to run; it is never a silent skip.
 APPLY_ENV_STATUS="UNVERIFIED"
 RECOVERY_ENV_STATUS="UNVERIFIED"
-DEV_PROOF_ENV_STATUS="UNVERIFIED"
 
 # --------------------------------------------------------------------------
 # The blocking pre-activation gate
@@ -898,7 +878,6 @@ ensure_deployment_environment() {
   case "$env" in
     "$INFRA_APPLY_ENVIRONMENT")       status_var="APPLY_ENV_STATUS" ;;
     "$RECOVERY_APPROVAL_ENVIRONMENT") status_var="RECOVERY_ENV_STATUS" ;;
-    "$DEV_PROOF_ENVIRONMENT")         status_var="DEV_PROOF_ENV_STATUS" ;;
     *) die "ensure_deployment_environment called with an unmanaged environment '${env}'" ;;
   esac
 
@@ -1708,113 +1687,6 @@ dev ACCEPTANCE PEER identity — separate SP, ZERO Azure roles (HAR-61).
                      the one exception the environment map allows)
   Roles: NONE, verified on this run. Re-running bootstrap re-verifies it and
          fails if any role has been added.
-────────────────────────────────────────────────────────────────────
-SUMMARY
-}
-
-# --------------------------------------------------------------------------
-# 3c. dev proof identity (create-if-absent; #660, ADR 0023)
-#     What proof.yml assumes to run a proof script (tools/proofs/) against dev
-#     once the owner approves the run.
-#       WHO    One federated credential on <prefix>:environment:dev-proof, an
-#              environment with a required reviewer, pinned to main.
-#       WHAT   Website Contributor and Monitoring Reader on meatgeek-v2-dev-rg
-#              only, and Storage Blob Data Reader on the tfstate-dev container
-#              only (never write). The dev API admits its app-only token once its
-#              appId is in the Easy Auth allowed client applications (dev.tfvars).
-#       HOW    OIDC only; no secret. DEV_PROOF_CLIENT_ID, AZURE_TENANT_ID and
-#              AZURE_SUBSCRIPTION_ID are set on the environment when gh is
-#              signed in.
-# --------------------------------------------------------------------------
-bootstrap_dev_proof_identity() {
-  local env="$DEV_PROOF_ENVIRONMENT" app_name="$AAD_DEV_PROOF_APP_NAME"
-  local sub_id tenant_id app_id sp_id cred_name subject rg_scope role var value
-  local state_container state_scope
-
-  assert_v2_name "resource group" "$DEV_WORKLOAD_RG"
-  sub_id="$(az account show --query id -o tsv)"
-  [ -n "$sub_id" ] || die "az account show returned no subscription id; sign in with az login first."
-  tenant_id="$(az account show --query tenantId -o tsv)"
-  [ -n "$tenant_id" ] || die "az account show returned no tenant id; sign in with az login first."
-  rg_scope="/subscriptions/${sub_id}/resourceGroups/${DEV_WORKLOAD_RG}"
-
-  log "── dev PROOF identity ${app_name} (Website Contributor + Monitoring Reader on ${DEV_WORKLOAD_RG})"
-
-  app_id="$(az_discover_unique "AAD application '${app_name}'" \
-    az ad app list --display-name "$app_name" --query '[].appId' -o tsv)" || exit 1
-  if [ -z "$app_id" ] || [ "$app_id" = "null" ]; then
-    log "Creating AAD application: ${app_name}"
-    app_id="$(az ad app create --display-name "$app_name" --query appId -o tsv)" \
-      || die "failed to create the AAD application '${app_name}' for the dev proof identity — check tenant app-registration permissions."
-    ok "AAD application created: ${app_id}"
-  else
-    ok "AAD application already exists: ${app_id}"
-  fi
-
-  # Service principal (create-if-absent). NO password/secret.
-  sp_id="$(az_discover_unique "service principal for app ${app_id}" \
-    az ad sp list --filter "appId eq '${app_id}'" --query '[].id' -o tsv)" || exit 1
-  if [ -z "$sp_id" ] || [ "$sp_id" = "null" ]; then
-    log "Creating service principal for ${app_id}"
-    sp_id="$(az ad sp create --id "$app_id" --query id -o tsv)" \
-      || die "failed to create the service principal for the dev proof identity (${app_id}) — check you may create service principals in the tenant."
-    ok "Service principal created: ${sp_id}"
-  else
-    ok "Service principal already exists: ${sp_id}"
-  fi
-
-  # The approval environment first, so the trust below never points at an
-  # environment GitHub would auto-create without a reviewer.
-  ensure_deployment_environment "$env" yes
-
-  cred_name="github-dev-proof-${env}"
-  subject="$(federated_environment_subject "$env")" || exit 1
-  ensure_federated_credential "$app_id" "$cred_name" "$subject" \
-    "GitHub Actions OIDC (dev proofs, owner-approved) for the '${env}' environment of ${GITHUB_REPO}"
-  prune_unexpected_federated_credentials "$app_id" "$cred_name"
-
-  for role in "${DEV_PROOF_ROLES[@]}"; do
-    ensure_role_assignment "$sp_id" ServicePrincipal "$role" "$rg_scope"
-    ok "${role} granted on ${DEV_WORKLOAD_RG} ONLY"
-  done
-  # Dev state, read-only, for a proof about a Terraform output (433.16). Reader,
-  # never Contributor: a proof must not write state.
-  state_container="$(state_container_for "$env")"
-  state_scope="$(state_account_id)/blobServices/default/containers/${state_container}"
-  ensure_role_assignment "$sp_id" ServicePrincipal "$DEV_PROOF_STATE_ROLE" "$state_scope"
-  ok "${DEV_PROOF_STATE_ROLE} granted on container ${state_container} ONLY (read-only)"
-
-  # The three values proof.yml's azure/login reads, on the environment itself.
-  for var in DEV_PROOF_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
-    case "$var" in
-      DEV_PROOF_CLIENT_ID)   value="$app_id" ;;
-      AZURE_TENANT_ID)       value="$tenant_id" ;;
-      AZURE_SUBSCRIPTION_ID) value="$sub_id" ;;
-    esac
-    if [ "$DEV_PROOF_ENV_STATUS" = "PROTECTED" ]; then
-      gh variable set "$var" --env "$env" --body "$value" -R "$GITHUB_REPO" >/dev/null \
-        || die "failed to set ${var} on the '${env}' environment. Set it by hand: gh variable set ${var} --env ${env} --body ${value} -R ${GITHUB_REPO}"
-      ok "${var} set on the '${env}' environment"
-    else
-      warn "'${env}' is ${DEV_PROOF_ENV_STATUS}, so ${var} was NOT set. Once it is protected: gh variable set ${var} --env ${env} --body ${value} -R ${GITHUB_REPO}"
-    fi
-  done
-
-  cat <<SUMMARY
-
-────────────────────────────────────────────────────────────────────
-dev PROOF identity — separate SP, owner-approved runs only (#660, ADR 0023).
-
-  DEV_PROOF_CLIENT_ID = ${app_id}  (on the '${env}' environment)
-
-  Add the SAME id to the dev Easy Auth allow-list in
-  environments/dev.tfvars, so the proof's traffic reaches the API:
-
-    # → functions_auth_allowed_client_app_ids gains "${app_id}"
-
-  Federated subject: ${subject}
-  Roles: ${DEV_PROOF_ROLES[0]} + ${DEV_PROOF_ROLES[1]} on ${DEV_WORKLOAD_RG} ONLY. Not Contributor.
-         ${DEV_PROOF_STATE_ROLE} on ${state_container} ONLY (reads dev state).
 ────────────────────────────────────────────────────────────────────
 SUMMARY
 }
@@ -2817,7 +2689,7 @@ assert_federated_environment_map() {
   # Every environment an identity federates, in GITHUB_ENVIRONMENTS's derivation
   # order and with duplicates on purpose: duplicates are what this looks for.
   # shellcheck disable=SC2086
-  for env in $PLAN_IDENTITY_ENVIRONMENTS "$APP_DEPLOY_ENVIRONMENT" "$INFRA_APPLY_ENVIRONMENT" "$DEV_PROOF_ENVIRONMENT"; do
+  for env in $PLAN_IDENTITY_ENVIRONMENTS "$APP_DEPLOY_ENVIRONMENT" "$INFRA_APPLY_ENVIRONMENT"; do
     [ -n "$env" ] || die "an identity is configured to federate an EMPTY GitHub Environment name; the resulting subject would end ':environment:' and would match nothing (or, worse, something unintended)."
     case " $seen " in
       *" $env "*) dupes="${dupes} ${env}" ;;
@@ -2856,7 +2728,6 @@ main() {
   bootstrap_dev_web_registration # dev web SPA + TOTP acceptance user (HAR-82)
   bootstrap_dev_ios_registration # dev iOS public client (HAR-159)
   bootstrap_dev_device_telemetry_registration # dev Device telemetry app (#580)
-  bootstrap_dev_proof_identity   # dev PROOF identity + its approval environment (#660)
   # Both environments must exist with the right protection before activation, or
   # GitHub auto-creates them unprotected: the apply environment reaches Contributor
   # on ${DEV_WORKLOAD_RG}, and the recovery one is the only human gate on a
@@ -2866,10 +2737,6 @@ main() {
   # The gate, before the success line: if either environment is not verifiably
   # PROTECTED this returns non-zero and "Bootstrap complete" is never printed.
   assert_environments_protected || return 1
-  if [ "$DEV_PROOF_ENV_STATUS" != "PROTECTED" ]; then
-    printf '\033[0;31m❌ %s\033[0m\n' "'${DEV_PROOF_ENVIRONMENT}' is ${DEV_PROOF_ENV_STATUS}: it needs a main-only branch policy and a required reviewer, or a proof that breaks dev runs without the owner's approval." >&2
-    return 1
-  fi
   ok "Bootstrap complete. Next: follow docs/infrastructure/bootstrap-runbook.md"
 }
 

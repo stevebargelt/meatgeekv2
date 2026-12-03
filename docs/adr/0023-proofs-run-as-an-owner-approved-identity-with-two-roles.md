@@ -1,5 +1,7 @@
 # Proofs run as an owner-approved dev identity with Website Contributor and Monitoring Reader
 
+**Status: superseded (2026-12-03).** The Proof workflow, `tools/proofs/`, the `dev-proof` environment and its identity are removed; what follows is history. The path never worked end to end: its only run (47042871264, check 433.11) failed at Azure login because the `dev-proof` step in `bootstrap.sh` was never run. And most proofs tested Azure's platform (that an alert fires), not our code. The rule now: a check tests our code and config, never a vendor's platform; a check that needs signed-in or device traffic on dev goes in the post-deploy `api:acceptance` suite and prints a PASS line; no check breaks dev on purpose.
+
 An owner check that is only commands (break a setting, send traffic, wait for an alert, put it back) is a proof script in `tools/proofs/`, run by the Proof workflow (`proof.yml`) in the `dev-proof` GitHub Environment. Hand runs were fragile: on 2026-12-02 the owner's run of 433.11 sent no traffic (an empty host, so every `curl` failed instantly) and its restore left a Function App instance on the broken Cosmos endpoint until the app was stopped and started.
 
 The job signs in as its own identity, `meatgeek-v2-github-dev-proof` (`DEV_PROOF_CLIENT_ID`), federated on `<prefix>:environment:dev-proof` only ([0016](0016-one-azure-identity-per-github-environment.md)). `dev-proof` has a required reviewer and a main-only branch policy, both created and read back by `bootstrap.sh`, so nothing changes on dev until the owner clicks **Approve**. The identity holds two stock roles, both on `meatgeek-v2-dev-rg` only:
@@ -16,7 +18,7 @@ Not Contributor: a proof changes settings of resources that exist and never crea
 ## Consequences
 
 - A proof whose break needs another resource type (an IoT Hub route, a Cosmos setting) needs a new decision here and a new role in `DEV_PROOF_ROLES`; the bootstrap test pins the two, and the state read (`DEV_PROOF_STATE_ROLE`) beside them.
-- Every proof restores what it changes, on any exit (docs/development/proofs.md). A restore that fails turns the result into FAIL and prints the command to put it back by hand.
+- Every proof restores what it changes, on any exit (`docs/development/proofs.md`, removed). A restore that fails turns the result into FAIL and prints the command to put it back by hand.
 - Owner checks that need the owner's eyes or hands (phone, browser, device) are not proofs.
 
 History: #660; the state read, #682.

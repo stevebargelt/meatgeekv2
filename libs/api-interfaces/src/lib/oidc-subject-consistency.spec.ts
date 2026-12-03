@@ -126,13 +126,12 @@ const planIdentityEnvs = bashConstant(bootstrapSrc, 'PLAN_IDENTITY_ENVIRONMENTS'
   .filter(Boolean);
 const appDeployEnv = bashConstant(bootstrapSrc, 'APP_DEPLOY_ENVIRONMENT');
 const infraApplyEnv = bashConstant(bootstrapSrc, 'INFRA_APPLY_ENVIRONMENT');
-const devProofEnv = bashConstant(bootstrapSrc, 'DEV_PROOF_ENVIRONMENT');
 
 /**
  * The set of GitHub Environments an Azure identity federates.
  *
  * DERIVED HERE, exactly as bootstrap.sh derives GITHUB_ENVIRONMENTS — from the
- * four variables the identity functions actually read — rather than parsed
+ * three variables the identity functions actually read — rather than parsed
  * from GITHUB_ENVIRONMENTS itself.
  *
  * Why: GITHUB_ENVIRONMENTS used to be a hand-written literal that NO bootstrap
@@ -143,7 +142,7 @@ const devProofEnv = bashConstant(bootstrapSrc, 'DEV_PROOF_ENVIRONMENT');
  * removes the second source of truth entirely.
  */
 const federatedEnvs = Array.from(
-  new Set([...planIdentityEnvs, appDeployEnv, infraApplyEnv, devProofEnv].filter(Boolean))
+  new Set([...planIdentityEnvs, appDeployEnv, infraApplyEnv].filter(Boolean))
 ).sort();
 
 /**
@@ -201,21 +200,19 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
     expect(AZURE_WORKFLOWS).toEqual(expect.arrayContaining(['ci.yml', 'infra-apply-dev.yml']));
   });
 
-  it('bootstrap federates EXACTLY four environments (MG-23, #660), and never a bare dev', () => {
+  it('bootstrap federates EXACTLY three environments (MG-23), and never a bare dev', () => {
     // An EXACT-set assertion, deliberately not `arrayContaining`. A contains
     // check would still pass if a dev plan environment were re-added, which is
     // precisely the regression this re-scope exists to prevent.
     //
-    // FOUR FEDERATED, FIVE TOTAL — not a contradiction. This asserts on
-    // FEDERATION, so it covers only environments backing an identity. The fifth
+    // THREE FEDERATED, FOUR TOTAL — not a contradiction. This asserts on
+    // FEDERATION, so it covers only environments backing an identity. The fourth
     // environment, `development-infra-apply-recovery`, is approval-only and
     // deliberately unfederated: it exists for its protection rules, and the
     // recovery_approval job that binds it has no id-token permission and never
     // calls azure/login. Federating it would mint it an identity, defeating it.
     // Topology table: docs/infrastructure/mg23-live-acceptance.md.
-    // `dev-proof` is the dev proof identity's (#660, ADR 0023): owner-approved.
     expect([...federatedEnvs].sort()).toEqual([
-      'dev-proof',
       'development',
       'development-infra-apply',
       'production',
@@ -244,7 +241,6 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
       'PLAN_IDENTITY_ENVIRONMENTS',
       'APP_DEPLOY_ENVIRONMENT',
       'INFRA_APPLY_ENVIRONMENT',
-      'DEV_PROOF_ENVIRONMENT',
     ]) {
       expect(assignment?.[1]).toContain(enforcer);
     }
@@ -292,15 +288,15 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
     // every bootstrap re-run rewrote the hand-corrected credential back to it.
     expect(bootstrapSrc).not.toMatch(/subject="repo:\$\{GITHUB_REPO\}:environment:/);
 
-    // All FIVE identities — prod plan/read, dev app-deploy, the zero-role dev
+    // All FOUR identities — prod plan/read, dev app-deploy, the zero-role dev
     // acceptance peer (HAR-61, shares the app-deploy environment), dev
-    // infra-apply, dev proof (#660) — compose through the single helper. Counted, not merely
+    // infra-apply — compose through the single helper. Counted, not merely
     // present: a call site left behind is a credential that still federates the
     // wrong subject.
     const composed = bootstrapSrc.match(
       /^\s*subject="\$\(federated_environment_subject "\$env"\)" \|\| exit 1$/gm
     );
-    expect(composed).toHaveLength(5);
+    expect(composed).toHaveLength(4);
 
     // The composer appends the environment scope and nothing else, so trust
     // stays gated by GitHub Environment protection rules rather than by a ref.

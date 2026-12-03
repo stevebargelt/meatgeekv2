@@ -5,6 +5,9 @@ items on the **Owner checks** issue (label `owner-checks`), in the sitting **On 
 scenario in `tools/owner-checks/scenarios/` is one command. The command does the setup, drives the simulated Device
 and a Cook in dev, and asks the owner yes/no questions about what the phone shows.
 
+A check that needs signed-in or device traffic on dev, and no eyes, goes in the `api:acceptance` suite
+([live acceptance](live-acceptance.md)) and prints a PASS line.
+
 ## Running a check
 
 From the repository root on the Mac (an up-to-date `main`), with the MeatGeek app on the iPhone signed in and
