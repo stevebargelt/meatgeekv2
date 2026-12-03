@@ -37,13 +37,55 @@ public enum Traceparent {
     }
 }
 
-/// Sets a new `traceparent` on every request, replacing any already there, so
-/// each API call is the root of its own trace.
-public struct TraceparentMiddleware: ClientMiddleware {
+/// Starts the span behind one API call (#596). The app's tracer is
+/// `MeatGeekTelemetry.OpenTelemetryRequestTracer`, which exports its spans
+/// through the API's `/otlp`; without one, `NewTraceTracer` only makes a
+/// traceparent and records nothing.
+public protocol RequestTracer: Sendable {
+    /// A new root span for a call of `operationID`: `method` and `path` are
+    /// the request's (`path` from the host, query left off).
+    func startSpan(method: String, path: String, operationID: String) -> any RequestSpan
+}
+
+/// One API call's span.
+public protocol RequestSpan: Sendable {
+    /// The W3C `traceparent` naming this span, sent on the call.
+    var traceparent: String { get }
+    /// Ends the span: with the response's `status`, or with the `error` the
+    /// call threw before a response came back.
+    func end(status: Int?, error: (any Error)?)
+}
+
+/// A tracer that records nothing: each call gets a new random traceparent.
+public struct NewTraceTracer: RequestTracer {
     private let makeTraceparent: @Sendable () -> String
 
     public init(makeTraceparent: @escaping @Sendable () -> String = { Traceparent.new() }) {
         self.makeTraceparent = makeTraceparent
+    }
+
+    public func startSpan(method: String, path: String, operationID: String) -> any RequestSpan {
+        Unrecorded(traceparent: makeTraceparent())
+    }
+
+    private struct Unrecorded: RequestSpan {
+        let traceparent: String
+        func end(status: Int?, error: (any Error)?) {}
+    }
+}
+
+/// Starts a span for every request and sets its `traceparent`, replacing any
+/// already there, so each API call is the root of its own trace. The span
+/// ends when the response arrives or the call throws.
+public struct TraceparentMiddleware: ClientMiddleware {
+    private let tracer: any RequestTracer
+
+    public init(tracer: any RequestTracer = NewTraceTracer()) {
+        self.tracer = tracer
+    }
+
+    public init(makeTraceparent: @escaping @Sendable () -> String) {
+        self.init(tracer: NewTraceTracer(makeTraceparent: makeTraceparent))
     }
 
     public func intercept(
@@ -53,8 +95,43 @@ public struct TraceparentMiddleware: ClientMiddleware {
         operationID: String,
         next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
+        let requestPath = (request.path ?? "").split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
+        let basePath = baseURL.path.hasSuffix("/") ? String(baseURL.path.dropLast()) : baseURL.path
+        let span = tracer.startSpan(
+            method: request.method.rawValue,
+            path: basePath + requestPath,
+            operationID: operationID
+        )
         var request = request
-        request.headerFields[.traceparent] = makeTraceparent()
-        return try await next(request, body, baseURL)
+        request.headerFields[.traceparent] = span.traceparent
+        do {
+            let (response, responseBody) = try await next(request, body, baseURL)
+            span.end(status: response.status.code, error: nil)
+            return (response, responseBody)
+        } catch {
+            span.end(status: nil, error: error)
+            throw error
+        }
+    }
+}
+
+/// Where the app's telemetry goes: the API's OTLP/HTTP endpoints (#595),
+/// signed in as the User like every other call.
+public enum TelemetryEndpoints {
+    /// `<apiBaseURL>/otlp/v1/traces`; `apiBaseURL` already ends in `/api`.
+    public static func traces(apiBaseURL: URL) -> URL {
+        apiBaseURL.appending(path: "otlp/v1/traces")
+    }
+
+    /// `request` with `Authorization: Bearer <token>`, replacing any there.
+    /// Throws what `accessToken` throws (signed out: nothing is sent).
+    public static func authorize(
+        _ request: URLRequest,
+        accessToken: AccessTokenProvider
+    ) async throws -> URLRequest {
+        let token = try await accessToken()
+        var request = request
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
     }
 }

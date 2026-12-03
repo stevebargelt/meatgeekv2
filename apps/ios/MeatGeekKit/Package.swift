@@ -1,8 +1,9 @@
 // swift-tools-version: 6.0
 // MeatGeekKit holds the app's logic: models, formatting, the API client and
 // the sign-in session. The MeatGeek app target is a thin SwiftUI shell over it.
-// MeatGeekMSAL is the one target that links MSAL, and MeatGeekLive the one
-// that links the SignalR client; MeatGeekKit and its unit tests link neither.
+// MeatGeekMSAL is the one target that links MSAL, MeatGeekLive the one that
+// links the SignalR client, and MeatGeekTelemetry the one that links
+// OpenTelemetry; MeatGeekKit and its unit tests link none of them.
 // iOS only: `swift build` on macOS is not expected to work; build and test it
 // through the MeatGeek scheme (see apps/ios/README.md).
 import PackageDescription
@@ -15,6 +16,7 @@ let package = Package(
         .library(name: "MeatGeekMSAL", targets: ["MeatGeekMSAL"]),
         .library(name: "MeatGeekLive", targets: ["MeatGeekLive"]),
         .library(name: "MeatGeekActivity", targets: ["MeatGeekActivity"]),
+        .library(name: "MeatGeekTelemetry", targets: ["MeatGeekTelemetry"]),
     ],
     dependencies: [
         // Exact pins: the generated code is only as stable as the generator.
@@ -31,6 +33,10 @@ let package = Package(
         // The ASP.NET Core SignalR client (MIT): the live temperatures' hub
         // connection, over WebSockets with the JSON hub protocol.
         .package(url: "https://github.com/moozzyk/SignalR-Client-Swift", exact: "1.2.1"),
+        // OpenTelemetry Swift (Apache-2.0): the SDK and its OTLP/HTTP exporter,
+        // which the app points at the API's /otlp (#596). No package traits:
+        // the gRPC, Prometheus and other exporters stay out of the build.
+        .package(url: "https://github.com/open-telemetry/opentelemetry-swift", exact: "3.0.0"),
     ],
     targets: [
         // The API client, generated on every build from Sources/MeatGeekAPI/openapi.yaml
@@ -82,6 +88,17 @@ let package = Package(
             dependencies: [
                 "MeatGeekKit",
                 "MeatGeekAPI",
+            ]
+        ),
+        // The OpenTelemetry-backed RequestTracer: a span per API call, exported
+        // as OTLP/HTTP protobuf to the API's /otlp with the User's token.
+        .target(
+            name: "MeatGeekTelemetry",
+            dependencies: [
+                "MeatGeekKit",
+                .product(name: "OpenTelemetryApi", package: "opentelemetry-swift"),
+                .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift"),
+                .product(name: "OpenTelemetryProtocolExporterHTTP", package: "opentelemetry-swift"),
             ]
         ),
         .testTarget(

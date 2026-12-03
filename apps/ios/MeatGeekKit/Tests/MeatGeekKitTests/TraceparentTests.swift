@@ -122,3 +122,116 @@ private actor Captured {
     private(set) var values: [String] = []
     func set(_ values: [String]) { self.values = values }
 }
+
+/// The span behind each call's traceparent (#596): `MeatGeekTelemetry`'s
+/// OpenTelemetry tracer in the app, `RecordingTracer` here.
+@Suite("request spans")
+struct RequestSpanTests {
+    static let traceparent = "00-\(String(repeating: "a", count: 32))-\(String(repeating: "b", count: 16))-01"
+
+    @Test("the call's traceparent is its span's, and the span ends with the response status")
+    func spanEndsWithStatus() async throws {
+        let tracer = RecordingTracer(traceparent: Self.traceparent)
+        let transport = FakeTransport(response: .json(status: .ok, Fixtures.deviceList))
+        let client = APIClientFactory.makeClient(
+            baseURL: APIClientTests.baseURL,
+            accessToken: { "token" },
+            tracer: tracer,
+            transport: transport
+        )
+
+        _ = try await client.getDevices()
+
+        let sent = try #require(await transport.requests.first)
+        #expect(sent.request.headerFields[values: .traceparent] == [Self.traceparent])
+        let spans = tracer.spans
+        #expect(spans.count == 1)
+        #expect(spans.first?.method == "GET")
+        #expect(spans.first?.path == "/api/devices")
+        #expect(spans.first?.operationID == "getDevices")
+        #expect(spans.first?.endedWith == .status(200))
+    }
+
+    @Test("a call that fails before a response ends its span with the error")
+    func spanEndsWithError() async throws {
+        struct Offline: Error {}
+        let tracer = RecordingTracer(traceparent: Self.traceparent)
+        let middleware = TraceparentMiddleware(tracer: tracer)
+        let request = HTTPRequest(method: .post, scheme: "https", authority: "api.example.test", path: "/negotiate")
+
+        await #expect(throws: Offline.self) {
+            _ = try await middleware.intercept(
+                request, body: nil, baseURL: APIClientTests.baseURL, operationID: "negotiate"
+            ) { _, _, _ in throw Offline() }
+        }
+
+        #expect(tracer.spans.first?.endedWith == .error("Offline"))
+    }
+
+    @Test("the traces endpoint is the API's otlp/v1/traces, under its /api base")
+    func tracesEndpoint() {
+        let url = TelemetryEndpoints.traces(apiBaseURL: URL(string: "https://app.example.test/api")!)
+        #expect(url.absoluteString == "https://app.example.test/api/otlp/v1/traces")
+    }
+
+    @Test("an export request carries the User's bearer token and keeps its body")
+    func exportAuthorized() async throws {
+        var request = URLRequest(url: URL(string: "https://app.example.test/api/otlp/v1/traces")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data([1, 2, 3])
+        request.setValue("Bearer stale", forHTTPHeaderField: "Authorization")
+
+        let authorized = try await TelemetryEndpoints.authorize(request, accessToken: { "user-token" })
+
+        #expect(authorized.value(forHTTPHeaderField: "Authorization") == "Bearer user-token")
+        #expect(authorized.httpBody == Data([1, 2, 3]))
+    }
+
+    @Test("signed out, an export is not sent: the token's error is thrown")
+    func exportSignedOut() async {
+        let request = URLRequest(url: URL(string: "https://app.example.test/api/otlp/v1/traces")!)
+
+        await #expect(throws: TokenProviderError.signInRequired) {
+            _ = try await TelemetryEndpoints.authorize(request, accessToken: { throw TokenProviderError.signInRequired })
+        }
+    }
+}
+
+/// Records each span started and how it ended.
+private final class RecordingTracer: RequestTracer, @unchecked Sendable {
+    enum Ending: Equatable { case status(Int), error(String) }
+    final class Span: RequestSpan, @unchecked Sendable {
+        let traceparent: String
+        let method: String
+        let path: String
+        let operationID: String
+        private(set) var endedWith: Ending?
+
+        init(traceparent: String, method: String, path: String, operationID: String) {
+            self.traceparent = traceparent
+            self.method = method
+            self.path = path
+            self.operationID = operationID
+        }
+
+        func end(status: Int?, error: (any Error)?) {
+            endedWith = error.map { .error(String(describing: type(of: $0))) } ?? status.map { .status($0) }
+        }
+    }
+
+    private let traceparent: String
+    private let lock = NSLock()
+    private var started: [Span] = []
+
+    init(traceparent: String) {
+        self.traceparent = traceparent
+    }
+
+    var spans: [Span] { lock.withLock { started } }
+
+    func startSpan(method: String, path: String, operationID: String) -> any RequestSpan {
+        let span = Span(traceparent: traceparent, method: method, path: path, operationID: operationID)
+        lock.withLock { started.append(span) }
+        return span
+    }
+}

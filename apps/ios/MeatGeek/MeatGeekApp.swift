@@ -2,6 +2,7 @@ import MeatGeekActivity
 import MeatGeekKit
 import MeatGeekLive
 import MeatGeekMSAL
+import MeatGeekTelemetry
 import SwiftUI
 
 @main
@@ -108,7 +109,14 @@ enum AppComposition {
             if let injected = InjectedTokenProvider(environment: environment) {
                 return SessionModel(
                     tokenProvider: injected,
-                    api: APIClientFactory.makeClient(baseURL: config.apiBaseURL, tokenProvider: injected)
+                    api: APIClientFactory.makeClient(
+                        baseURL: config.apiBaseURL,
+                        tokenProvider: injected,
+                        tracer: OpenTelemetryRequestTracer(
+                            apiBaseURL: config.apiBaseURL,
+                            accessToken: { try await injected.accessToken() }
+                        )
+                    )
                 )
             }
             #endif
@@ -126,9 +134,18 @@ enum AppComposition {
                         if event != .cached { log.append("token", event) }
                     }
                 }
+                // #596: each API call is a span, exported through the API's
+                // /otlp with the same token as the call.
                 return SessionModel(
                     tokenProvider: provider,
-                    api: APIClientFactory.makeClient(baseURL: config.apiBaseURL, tokenProvider: provider)
+                    api: APIClientFactory.makeClient(
+                        baseURL: config.apiBaseURL,
+                        tokenProvider: provider,
+                        tracer: OpenTelemetryRequestTracer(
+                            apiBaseURL: config.apiBaseURL,
+                            accessToken: { try await provider.accessToken() }
+                        )
+                    )
                 )
             } catch {
                 return .unavailable("Sign-in could not start: \(error.localizedDescription)")

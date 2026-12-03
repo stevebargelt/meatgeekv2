@@ -11,6 +11,7 @@
 		A10000000000000000000024 /* MeatGeekMSAL in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000025 /* MeatGeekMSAL */; };
 		A10000000000000000000028 /* MeatGeekLive in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000029 /* MeatGeekLive */; };
 		A10000000000000000000041 /* MeatGeekActivity in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000042 /* MeatGeekActivity */; };
+		A10000000000000000000060 /* MeatGeekTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000061 /* MeatGeekTelemetry */; };
 		A10000000000000000000043 /* MeatGeekActivity in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000044 /* MeatGeekActivity */; };
 		A10000000000000000000050 /* MeatGeekWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000045 /* MeatGeekWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -114,6 +115,7 @@
 				A10000000000000000000024 /* MeatGeekMSAL in Frameworks */,
 				A10000000000000000000028 /* MeatGeekLive in Frameworks */,
 				A10000000000000000000041 /* MeatGeekActivity in Frameworks */,
+				A10000000000000000000060 /* MeatGeekTelemetry in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -216,6 +218,7 @@
 				A10000000000000000000025 /* MeatGeekMSAL */,
 				A10000000000000000000029 /* MeatGeekLive */,
 				A10000000000000000000042 /* MeatGeekActivity */,
+				A10000000000000000000061 /* MeatGeekTelemetry */,
 			);
 			productName = MeatGeek;
 			productReference = A10000000000000000000007 /* MeatGeek.app */;
@@ -707,6 +710,10 @@
 		A10000000000000000000044 /* MeatGeekActivity */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MeatGeekActivity;
+		};
+		A10000000000000000000061 /* MeatGeekTelemetry */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MeatGeekTelemetry;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

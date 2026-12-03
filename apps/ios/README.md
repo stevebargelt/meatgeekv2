@@ -215,11 +215,18 @@ builds a URL or a request for an API route by hand.
 MeatGeekKit returns the generated `Client` (module `MeatGeekAPI`) with a
 middleware that sets `Authorization: Bearer <token>` from the token provider's
 `accessToken()`, called once per request (`makeClient(baseURL:accessToken:)`
-takes a closure instead). A second middleware, `TraceparentMiddleware`, sets a
-new W3C `traceparent` (version 00, random trace and span ids, sampled) on every
-request, `POST /negotiate` included, so each call starts a trace the API
-continues and returns as `X-Request-ID`. UI test mode runs on `StubAPI`, which
-sends nothing, so it carries neither header. Screens do not hold the client:
+takes a closure instead). A second middleware, `TraceparentMiddleware`, starts
+a span for every request, `POST /negotiate` included, through the
+`RequestTracer` passed as `tracer:` and sets that span's W3C `traceparent`
+(version 00, sampled), so each call starts a trace the API continues and
+returns as `X-Request-ID`. The app passes `OpenTelemetryRequestTracer` (target
+`MeatGeekTelemetry`, the one that links OpenTelemetry Swift): each call is a
+client span (`operationId` as its name, `http.request.method`, `url.path`,
+`http.response.status_code`, `error.type`), batched and exported as OTLP/HTTP
+protobuf to the API's `POST /otlp/v1/traces` with the User's token. Without a
+tracer, `NewTraceTracer` makes a random traceparent and records nothing. UI test
+mode runs on `StubAPI`, which sends nothing and builds no tracer, so it carries
+neither header and exports nothing. Screens do not hold the client:
 they call it through `SessionModel.perform`, which ends the session on a 401
 (see [Sign-in](#sign-in)). Each operation is a method named after its
 `operationId`, returning an enum with one case per documented status:
