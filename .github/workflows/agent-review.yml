@@ -322,7 +322,7 @@ jobs:
                  copies, and its step is exactly "Read the staged workflow in the diff, then add the
                  `install-workflows` label." If the author asked the owner to move or paste a workflow by hand,
                  stage it that way instead and take the staging out of any docs. Numbered steps, each saying exactly what to edit
-                 or run and how to tell it worked; rewrite any step that is vague. Keep the steps one list with
+                 or run and how to tell it worked; rewrite any step that is vague. Never an owner step: waiting for checks, starting CI, re-running a job, merging, or ignoring a failed check that is not required (say that in Evidence instead); the runner does all of those. A step that only the author could not do because of your tools (a read, a query, a dry run) is not an owner step either: do it now, or say in Evidence why it could not be done. Delete such steps. Keep the steps one list with
                  no blank lines inside it, and a `##` heading after the section. If there are none, the section
                  is the single line "Nothing, merges itself when green." (An older body's "Left undone" section
                  becomes this one.)

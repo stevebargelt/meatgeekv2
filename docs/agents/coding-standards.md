@@ -59,6 +59,8 @@ What a reviewer checks beyond the tests. Each was found again and again after CI
 - A claim comes with the command that produced it and its result. "Tests pass" without the command and the count is unverified.
 - A number read from a live environment is quoted with the command that read it.
 - Say plainly what was not done.
+- A check after merge tests our code and config, never a vendor's platform. That an Azure alert fires, an APNs push arrives or Azure refuses a removed role is Microsoft's or Apple's to prove: a failure would not be ours to fix. Check that the alert rule, the push payload or the role assignment is what we wrote.
+- A check that needs a signed-in user's or a device's traffic on dev runs in the app's post-deploy acceptance suite, not as a script someone approves. No check breaks dev on purpose.
 
 ## Attribution
 
