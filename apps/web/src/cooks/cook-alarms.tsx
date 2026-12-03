@@ -21,7 +21,8 @@ export function CookAlarms({
   onChanged,
 }: {
   cook: Cook;
-  unit: TemperatureUnit;
+  /** Undefined when the Device's unit is unknown: the alarm then names no temperature. */
+  unit: TemperatureUnit | undefined;
   onChanged: (cook: Cook) => void;
 }) {
   const open = (cook.alarms ?? []).filter(alarm => alarm.clearedAt === undefined);
@@ -48,7 +49,8 @@ function OpenAlarm({
 }: {
   cook: Cook;
   alarm: Alarm;
-  unit: TemperatureUnit;
+  /** Undefined when the Device's unit is unknown: the alarm then names no temperature. */
+  unit: TemperatureUnit | undefined;
   onChanged: (cook: Cook) => void;
 }) {
   const api = useApi();
@@ -76,7 +78,7 @@ function OpenAlarm({
   }
 
   const target =
-    cook.smokerTarget === undefined
+    cook.smokerTarget === undefined || unit === undefined
       ? ''
       : ` (target ${formatTemperature(cook.smokerTarget, unit)})`;
   return (
@@ -89,7 +91,7 @@ function OpenAlarm({
       ) : (
         <p>
           <strong>Smoker out of Range</strong>
-          {alarm.temperature === undefined
+          {alarm.temperature === undefined || unit === undefined
             ? ''
             : ` at ${formatTemperature(alarm.temperature, unit)}`}
           {target}, since {formatDateTime(alarm.raisedAt)}

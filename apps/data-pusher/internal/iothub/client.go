@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -16,6 +17,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry"
 )
 
 // CorrelationIDPropertyName is the IoT Hub message-property key used
@@ -107,6 +109,12 @@ type AzureClient struct {
 	claimState     ClaimState
 	clock          clock.Clock
 	newMQTT        func(*mqtt.ClientOptions) mqtt.Client
+	metrics        *telemetry.Metrics // optional
+
+	// liveGen is the dial attempt (c.attempts) of the connection that is up,
+	// or 0 when none is. Atomic, so Connected never waits on c.mu while a
+	// connect is in flight.
+	liveGen atomic.Uint64
 
 	mu         sync.Mutex
 	hostName   string // may change when resolveHub assigns another hub
@@ -114,6 +122,7 @@ type AzureClient struct {
 	refreshHub bool // IoT Hub refused the hub we have; resolve with refresh
 	mqttClient mqtt.Client
 	gen        uint64        // counts connections; a publish names the one it used by it
+	attempts   uint64        // counts dials, connected or not (liveGen)
 	lost       chan struct{} // closed when the current connection drops or is replaced
 	markLost   func()
 	twin       *twin
@@ -208,6 +217,14 @@ func WithClock(clk clock.Clock) Option {
 	}
 }
 
+// WithMetrics counts and times every twin apply (telemetry.OpTwinApply).
+// Without it the twin records no metrics.
+func WithMetrics(m *telemetry.Metrics) Option {
+	return func(c *AzureClient) {
+		c.metrics = m
+	}
+}
+
 // withReconnectBackoff overrides the reconnect backoff bounds (tests).
 func withReconnectBackoff(lo, hi time.Duration) Option {
 	return func(c *AzureClient) {
@@ -264,6 +281,7 @@ func newAzureClient(hostName, deviceID string, opts []Option) *AzureClient {
 	if c.twinState != nil {
 		c.twin = newTwin(c.twinState, c.twinTimeout, c.clock)
 		c.twin.claims = c.claimState
+		c.twin.metrics = c.metrics
 	}
 	if !c.brokerFixed && hostName != "" {
 		c.brokerURL = hubBrokerURL(hostName)
@@ -272,6 +290,10 @@ func newAzureClient(hostName, deviceID string, opts []Option) *AzureClient {
 }
 
 func hubBrokerURL(hostName string) string { return fmt.Sprintf("tls://%s:8883", hostName) }
+
+// Connected reports whether the IoT Hub connection is up: true from a
+// successful CONNECT until that connection is lost, dropped or closed.
+func (c *AzureClient) Connected() bool { return c.liveGen.Load() != 0 }
 
 // DeviceID returns the device id given to NewX509Client. Callers (the queue runner, MintMessageId) thread this
 // through instead of relying on the hard-coded legacy value.
@@ -316,7 +338,7 @@ func (c *AzureClient) resolve(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if host != c.hostName {
-		logrus.WithFields(logrus.Fields{"from": c.hostName, "to": host}).Info("iothub: hub assigned")
+		logrus.WithContext(ctx).WithFields(logrus.Fields{"from": c.hostName, "to": host}).Info("iothub: hub assigned")
 		c.dropLocked()
 	}
 	c.hostName = host
@@ -371,7 +393,7 @@ func (c *AzureClient) supervise(ctx context.Context) {
 		var lost chan struct{}
 		if err == nil {
 			c.mu.Lock()
-			err = c.ensureConnectedLocked()
+			err = c.ensureConnectedLocked(ctx)
 			lost = c.lost
 			c.mu.Unlock()
 		}
@@ -415,8 +437,9 @@ func (c *AzureClient) supervise(ctx context.Context) {
 }
 
 // ensureConnectedLocked makes sure we have a live MQTT session. Each new
-// connection is handed to the twin. Caller must hold c.mu.
-func (c *AzureClient) ensureConnectedLocked() error {
+// connection is handed to the twin. Caller must hold c.mu. ctx only joins the
+// `connected` line to the caller's span (a publish's), when it has one.
+func (c *AzureClient) ensureConnectedLocked(ctx context.Context) error {
 	if c.mqttClient != nil && c.mqttClient.IsConnectionOpen() {
 		return nil
 	}
@@ -433,7 +456,25 @@ func (c *AzureClient) ensureConnectedLocked() error {
 	opts := c.mqttOptionsLocked()
 	lost := make(chan struct{})
 	var lostOnce sync.Once
-	markLost := func() { lostOnce.Do(func() { close(lost) }) }
+	gen := c.gen + 1 // this connection's gen, should it connect
+	// attempt names this dial in liveGen. Unlike gen it is never reused: a
+	// dial that timed out keeps gen unspent, and its paho client may still
+	// connect and drop later; its markLost must not clear the next one.
+	c.attempts++
+	attempt := c.attempts
+	// liveMu orders markLost against the Store below: a loss either comes
+	// first (lost is closed, so the Store is skipped) or clears the Store.
+	// liveGen is cleared before lost closes, so whoever wakes on lost (the
+	// supervisor's backoff) already reads Connected false.
+	var liveMu sync.Mutex
+	markLost := func() {
+		lostOnce.Do(func() {
+			liveMu.Lock()
+			defer liveMu.Unlock()
+			c.liveGen.CompareAndSwap(attempt, 0)
+			close(lost)
+		})
+	}
 
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 		logrus.WithError(err).Warn("iothub: connection lost")
@@ -456,10 +497,17 @@ func (c *AzureClient) ensureConnectedLocked() error {
 	}
 
 	c.mqttClient = client
-	c.gen++
+	c.gen = gen
+	liveMu.Lock()
+	select {
+	case <-lost: // lost while Connect returned: the connection is not up
+	default:
+		c.liveGen.Store(attempt)
+	}
+	liveMu.Unlock()
 	c.lost = lost
 	c.markLost = markLost
-	logrus.WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
+	logrus.WithContext(ctx).WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
 	if c.twin != nil {
 		c.twin.connected(twinConn{client: client, lost: lost})
 	}
@@ -537,7 +585,7 @@ func (c *AzureClient) connectForPublish(ctx context.Context) (publishConn, error
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	err := c.ensureConnectedLocked()
+	err := c.ensureConnectedLocked(ctx)
 	return publishConn{client: c.mqttClient, lost: c.lost, gen: c.gen}, err
 }
 
@@ -621,7 +669,7 @@ func (c *AzureClient) PublishTelemetry(ctx context.Context, payload []byte, prop
 		// The caller gave up; the connection is not at fault.
 		return err
 	}
-	logrus.WithError(err).Warn("iothub: publish failed, retrying once")
+	logrus.WithContext(ctx).WithError(err).Warn("iothub: publish failed, retrying once")
 	c.mu.Lock()
 	if c.gen == gen {
 		c.dropLocked()
@@ -803,7 +851,7 @@ func NewMockClient() *MockClient { return &MockClient{} }
 
 // PublishTelemetry records the call (deep-copying payload + properties
 // so caller-side mutations after the call do not corrupt the log).
-func (m *MockClient) PublishTelemetry(_ context.Context, payload []byte, properties map[string]string) error {
+func (m *MockClient) PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -816,7 +864,7 @@ func (m *MockClient) PublishTelemetry(_ context.Context, payload []byte, propert
 
 	m.calls = append(m.calls, MockPublishCall{Payload: payloadCopy, Properties: propsCopy})
 
-	logrus.WithFields(logrus.Fields{
+	logrus.WithContext(ctx).WithFields(logrus.Fields{
 		MessageIDPropertyName:     properties[MessageIDPropertyName],
 		CorrelationIDPropertyName: properties[CorrelationIDPropertyName],
 		"payloadBytes":            len(payload),
@@ -835,6 +883,9 @@ func (m *MockClient) PublishTelemetryAsync(ctx context.Context, payload []byte, 
 
 // Close is a no-op for MockClient.
 func (m *MockClient) Close() error { return nil }
+
+// Connected is always true: the mock has no connection to lose.
+func (m *MockClient) Connected() bool { return true }
 
 // Calls returns a snapshot of recorded PublishTelemetry calls. Safe
 // for concurrent use; the returned slice is a fresh copy.

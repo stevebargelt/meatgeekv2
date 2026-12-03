@@ -11,8 +11,8 @@ import {
   CooksRepository,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
-  getCooksRepository,
 } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { requestChargeHeaders, requestChargeOfError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf } from '../devices/devices-http';
 

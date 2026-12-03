@@ -122,9 +122,8 @@ resource "azurerm_role_assignment" "device_telemetry_metrics_publisher" {
   principal_type       = "ServicePrincipal"
 }
 
-# The Function App's managed identity, for the API's planned /otlp endpoint
-# (#433 decision 9, ticket 12; not built yet), which will forward signed-in
-# clients' metrics.
+# The Function App's managed identity, for the API's POST /otlp/v1/metrics
+# (#433 decision 9, #595), which forwards signed-in clients' metrics here.
 resource "azurerm_role_assignment" "function_app_metrics_publisher" {
   scope                = azapi_resource.metrics_dcr.id
   role_definition_name = "Monitoring Metrics Publisher"

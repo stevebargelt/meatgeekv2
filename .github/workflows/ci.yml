@@ -626,6 +626,11 @@ jobs:
         # fake dev API and a fake simdevice. Plain Node, no install.
         run: node tools/owner-checks/run-tests.mjs
 
+      - name: The lint baseline's tests
+        # The check every TypeScript project's `nx lint` runs (#674): a new
+        # violation and a stale baseline entry each fail. Plain Node, no install.
+        run: node tools/lint-baseline/run-tests.mjs
+
   # Shell and workflow checks (#464). Credential-less: contents: read, no
   # secret, no Azure identity. Required through `check`. Tool versions and
   # checksums live in tools/shell-checks/install-tools.sh. See

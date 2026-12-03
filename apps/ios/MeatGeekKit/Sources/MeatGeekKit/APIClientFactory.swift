@@ -11,7 +11,8 @@ public typealias AccessTokenProvider = @Sendable () async throws -> String
 /// Builds the generated API client (`MeatGeekAPI.Client`).
 ///
 /// Every request it sends carries `Authorization: Bearer <token>` from
-/// `accessToken`. The operations and their types are generated from the
+/// `accessToken` and a new W3C `traceparent` (see `Traceparent`); the UI
+/// tests' `StubAPI` sends nothing, so carries neither. The operations and their types are generated from the
 /// OpenAPI contract (see apps/ios/README.md, "API client"); nothing here
 /// knows a route.
 public enum APIClientFactory {
@@ -32,7 +33,7 @@ public enum APIClientFactory {
             serverURL: baseURL,
             configuration: configuration,
             transport: transport,
-            middlewares: [BearerTokenMiddleware(accessToken: accessToken)]
+            middlewares: [TraceparentMiddleware(), BearerTokenMiddleware(accessToken: accessToken)]
         )
     }
 

@@ -35,6 +35,7 @@ import {
   nextClaimGeneration,
   type DeleteDeviceDeps,
 } from './delete-device';
+import { storedCookRules } from '../cooks/active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -127,7 +128,7 @@ function setup() {
   const deps: DeleteDeviceDeps = {
     resolvePrincipal: principalFromRequest,
     getRepository: () => new DevicesRepository(devices.asContainer()),
-    getCooksRepository: () => new CooksRepository(cooks.asContainer()),
+    getCooksRepository: () => new CooksRepository(cooks.asContainer(), storedCookRules),
     getDeviceTwin: () => twins,
   };
   const claimDeps: ClaimDeviceDeps = {

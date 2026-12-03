@@ -10,13 +10,14 @@ any other edit to an item is overwritten at the next rebuild.
 
 Kinds: dev (an agent proves it on dev), phone, browser, device, account, judgement, other.
 States: open, waiting (needs something not yet true), done, failed, covered (a newer check
-of the same behaviour replaces it).
+of the same behaviour replaces it), dropped (not ours to check: it tests a vendor's platform).
 
   owner-checks.py add-pr <pr>          add a merged pull request's "## Checks after merge" items
   owner-checks.py sync [--days 7]      add any recently merged pull request's items that are missing
   owner-checks.py add --spec N --kind K --text T [--pr P] [--at YYYY-MM-DD] [--state S] [--note X]
   owner-checks.py list [--kind K] [--state S] [--id ID]    the items, as JSON lines
   owner-checks.py set <id> <state> [--note X]              e.g. set 534.3 done --note "query ... returned 60 rows"
+                                                           set 433.11 dropped --note "tests that Azure Monitor fires an alert"
   owner-checks.py move <id> <kind> [--note X]              hand a dev check to the owner, or the reverse
   owner-checks.py comment "<text>"     apply an owner comment: "wait <id>: <what it needs>" or "ready <id>"
   owner-checks.py rank                 apply ticked boxes and rebuild the order
@@ -26,11 +27,17 @@ of the same behaviour replaces it).
 
 Uses gh, with GH_TOKEN, in the repository GITHUB_REPOSITORY (or the current one).
 
-FIRST, IS IT AN OWNER CHECK AT ALL? The owner never types a sequence of commands.
-- A check that is only commands (change a setting, send traffic, query, put it back) is a
-  proof script the pull request adds (an app with tools/proofs/: see its docs), run by an
-  approved workflow; the owner's part is clicking Approve. Without one yet, file the script
-  as its own ready-for-agent issue and list the check as waiting on it.
+FIRST, IS IT A CHECK AT ALL, AND WHOSE? The owner never types a sequence of commands.
+- A check tests our code and our config, never a vendor's platform. "The alert fires and
+  emails", "Apple delivers the push", "Azure refuses the call once the role is removed" test
+  Microsoft or Apple: if it failed, we would not fix Azure. Don't add one; check instead,
+  read-only, what we wrote (the alert rule exists with our query, threshold and action
+  group). An item like that already on the list: `set <id> dropped --note "<what vendor
+  behaviour it tests>"`.
+- A check that is only commands (send traffic, query, read a setting) is a dev check. When
+  it needs traffic only a signed-in user or a device can send, the pull request adds that
+  traffic to the app's post-deploy acceptance suite, which prints a PASS line, and the dev
+  check reads that line. Never a check that breaks dev on purpose to watch what happens.
 - A check that needs the owner's eyes or hands (phone, device, browser, judgement) is a
   scenario for the app's owner-check runner (tools/owner-checks/), when it has one: one
   command that does the setup and asks the owner yes/no. Add the scenario in the pull request.
@@ -82,8 +89,8 @@ SITTINGS = {  # kind -> section heading, for the owner's kinds
 KINDS = set(SITTINGS) | {"dev"}
 ALIASES = {"pi": "device", "hardware": "device", "owner": "account", "accounts": "account",
            "judgment": "judgement", "web": "browser", "iphone": "phone", "ci": "dev", "logs": "dev"}
-STATES = {"open", "waiting", "done", "failed", "covered"}
-FINISHED = {"done", "failed", "covered"}
+STATES = {"open", "waiting", "done", "failed", "covered", "dropped"}
+FINISHED = {"done", "failed", "covered", "dropped"}
 KEEP_FINISHED_DAYS = 14
 MARK = "<!-- owner-checks:"
 SETUPS = {}  # kind -> the sitting's "Set up once" text
@@ -230,6 +237,8 @@ def render_item(it, weight):
         meta.append(f"failed {it.get('closed', '')[5:]}" + (f" → {it['note']}" if it.get("note") else ""))
     elif it["state"] == "covered":
         meta.append(f"covered by {it.get('note') or '?'}")
+    elif it["state"] == "dropped":
+        meta.append(f"dropped {it.get('closed', '')[5:]}: not ours to check" + (f", {it['note']}" if it.get("note") else ""))
     lines = [f"<!-- item {note_json(it)} -->", f"{first} _({' · '.join(meta)})_"]
     if it["state"] not in FINISHED:
         # "1\\." keeps GitHub from turning the steps into a nested list it renumbers (i, ii, iii).

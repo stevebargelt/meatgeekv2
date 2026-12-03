@@ -1,6 +1,6 @@
 import type { InvocationContext, Timer } from '@azure/functions';
 
-import { getCooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from '../cooks/get-cooks-repository';
 import {
   getTemperaturesRepository,
   type TemperaturesRepository,

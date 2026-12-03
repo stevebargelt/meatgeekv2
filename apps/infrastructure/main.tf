@@ -310,6 +310,12 @@ module "azure_functions" {
   # #252: dev only; 0 publishes nothing.
   live_activity_restart_after_minutes = var.live_activity_restart_after_minutes
 
+  # #595: where the API's /otlp endpoint forwards signed-in clients' traces and
+  # metrics; empty where that ingestion is off (prod). No cycle: the DCRs need
+  # the app's identity only for their role assignments, not to exist.
+  otlp_traces_endpoint  = var.enable_native_otlp ? module.native_otlp[0].otlp_traces_endpoint : ""
+  otlp_metrics_endpoint = var.device_metrics_enabled ? module.device_metrics[0].otlp_metrics_endpoint : ""
+
   # S2 HTTP posture — explicit per-environment CORS + optional Entra ID auth.
   cors_allowed_origins            = var.functions_cors_allowed_origins
   auth_active_directory_client_id = var.functions_auth_client_id

@@ -1,0 +1,124 @@
+import Foundation
+import HTTPTypes
+import MeatGeekAPI
+import OpenAPIRuntime
+import Testing
+@testable import MeatGeekKit
+
+/// W3C Trace Context on every API call (#596): the app is the root of the
+/// trace, so it makes the sampling decision; the API continues the trace and
+/// returns its id as `X-Request-ID`. Mirrors apps/web/src/telemetry/traceparent.ts.
+@Suite("traceparent")
+struct TraceparentTests {
+    /// A version-00 traceparent: lowercase hex, neither id all zeros.
+    static var pattern: Regex<Substring> { /^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-01$/ }
+
+    @Test("a new traceparent is version 00, a 16-byte trace id, an 8-byte span id, sampled")
+    func format() {
+        let bytes = ByteSequence([Array(1...16), Array(17...24)])
+
+        let header = Traceparent.new(randomBytes: bytes.next)
+
+        #expect(header == "00-0102030405060708090a0b0c0d0e0f10-1112131415161718-01")
+        #expect(bytes.requested == [16, 8])
+    }
+
+    @Test("an all-zero id is drawn again: W3C forbids it")
+    func allZeroRedrawn() {
+        let bytes = ByteSequence([
+            Array(repeating: 0, count: 16), Array(repeating: 0xab, count: 16),
+            Array(repeating: 0, count: 8), Array(repeating: 0xcd, count: 8),
+        ])
+
+        let header = Traceparent.new(randomBytes: bytes.next)
+
+        #expect(header == "00-\(String(repeating: "ab", count: 16))-\(String(repeating: "cd", count: 8))-01")
+        #expect(bytes.requested == [16, 16, 8, 8])
+    }
+
+    @Test("the system's random bytes make a valid traceparent, a new one each time")
+    func systemRandom() {
+        let first = Traceparent.new()
+        let second = Traceparent.new()
+
+        #expect(first.wholeMatch(of: Self.pattern) != nil)
+        #expect(second.wholeMatch(of: Self.pattern) != nil)
+        #expect(first != second)
+    }
+
+    @Test("every API call carries its own traceparent, the token's too")
+    func everyCall() async throws {
+        let transport = FakeTransport(response: .json(status: .ok, Fixtures.deviceList))
+        let client = APIClientFactory.makeClient(
+            baseURL: APIClientTests.baseURL,
+            accessToken: { "token" },
+            transport: transport
+        )
+
+        _ = try await client.getDevices()
+        _ = try await client.getDevices()
+
+        let headers = await transport.requests.map { $0.request.headerFields[.traceparent] }
+        #expect(headers.count == 2)
+        for header in headers {
+            #expect(try #require(header).wholeMatch(of: Self.pattern) != nil)
+        }
+        #expect(headers[0] != headers[1])
+        #expect(await transport.requests.allSatisfy { $0.request.headerFields[.authorization] == "Bearer token" })
+    }
+
+    @Test("SignalR negotiate carries a traceparent")
+    func negotiate() async throws {
+        // negotiate.ts's 200: the hub URL and a token minted for the caller.
+        let body = Data(#"{"url":"https://hub.example.test/client/?hub=temperatureHub","accessToken":"hub-token"}"#.utf8)
+        let transport = FakeTransport(response: .json(status: .ok, body))
+        let client = APIClientFactory.makeClient(
+            baseURL: APIClientTests.baseURL,
+            accessToken: { "token" },
+            transport: transport
+        )
+
+        _ = try await client.negotiate()
+
+        let sent = try #require(await transport.requests.first)
+        #expect(sent.operationID == "negotiate")
+        #expect(try #require(sent.request.headerFields[.traceparent]).wholeMatch(of: Self.pattern) != nil)
+    }
+
+    @Test("a traceparent already on the request is replaced, never sent twice")
+    func replaces() async throws {
+        let middleware = TraceparentMiddleware(makeTraceparent: { "00-\(String(repeating: "1", count: 32))-\(String(repeating: "2", count: 16))-01" })
+        var request = HTTPRequest(method: .get, scheme: "https", authority: "api.example.test", path: "/devices")
+        request.headerFields.append(HTTPField(name: .traceparent, value: "00-old-old-00"))
+        let seen = Captured()
+
+        _ = try await middleware.intercept(
+            request, body: nil, baseURL: APIClientTests.baseURL, operationID: "getDevices"
+        ) { request, body, _ in
+            await seen.set(request.headerFields[values: .traceparent])
+            return (HTTPResponse(status: .ok), body)
+        }
+
+        #expect(await seen.values == ["00-\(String(repeating: "1", count: 32))-\(String(repeating: "2", count: 16))-01"])
+    }
+}
+
+/// Hands out byte arrays in order, recording each count asked for.
+private final class ByteSequence: @unchecked Sendable {
+    private var queue: [[UInt8]]
+    private(set) var requested: [Int] = []
+
+    init(_ queue: [[UInt8]]) {
+        self.queue = queue
+    }
+
+    func next(_ count: Int) -> [UInt8] {
+        requested.append(count)
+        return queue.removeFirst()
+    }
+}
+
+private actor Captured {
+    private(set) var values: [String] = []
+    func set(_ values: [String]) { self.values = values }
+}

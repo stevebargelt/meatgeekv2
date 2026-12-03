@@ -1,4 +1,4 @@
-import { invalidCuts, type CutInput, type MilestoneInput } from './milestone-rule';
+import { invalidCuts, type CutInput, type MilestoneInput } from './active-cook/active-cook';
 
 /**
  * HAR-75 — validation of the POST /cooks body. Returns the cleaned request or
@@ -101,7 +101,7 @@ const MILESTONE_KEY_SET: Record<keyof MilestoneInput, true> = {
 const CUT_KEYS: readonly string[] = Object.keys(CUT_KEY_SET);
 const MILESTONE_KEYS: readonly string[] = Object.keys(MILESTONE_KEY_SET);
 
-/** `cuts` as sent, checked by ./milestone-rule.ts `invalidCuts`, names and kinds trimmed. */
+/** `cuts` as sent, checked by ./active-cook/milestone-rule.ts `invalidCuts`, names and kinds trimmed. */
 function cuts(value: unknown): Validated<CutInput[]> {
   if (!Array.isArray(value)) {
     return fail('cuts must be a list');

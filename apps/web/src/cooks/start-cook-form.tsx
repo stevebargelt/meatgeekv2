@@ -4,7 +4,8 @@ import { useApi } from '../api/api-context';
 import type { Device, StartCookRequest } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { ProblemMessage, ProblemText } from '../api/problem-message';
-import { unitSymbol } from '../live/format';
+import { validateLabel } from '../devices/validation';
+import { deviceUnit, unitSymbol } from '../live/format';
 import { CutsEditor } from './start-cook-cuts';
 import {
   EMPTY_START_COOK,
@@ -61,7 +62,8 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [sending, setSending] = useState(false);
   const device = fixed ?? picker?.find(d => d.id === deviceId);
-  const unit = device?.configuration?.temperatureUnit ?? 'fahrenheit';
+  // A picker with no device chosen has no unit, so it asks for no temperature (#649).
+  const unit = device === undefined ? undefined : deviceUnit(device);
 
   async function send(body: StartCookRequest) {
     setSending(true);
@@ -99,11 +101,13 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const errors = validateStartCook(input, unit);
+    const nameError = validateLabel('Name', input.name);
+    const errors =
+      unit !== undefined ? validateStartCook(input, unit) : nameError ? { name: nameError } : {};
     setFieldErrors(errors);
-    const noDevice = deviceId === '' ? CHOOSE_DEVICE : undefined;
+    const noDevice = unit === undefined ? CHOOSE_DEVICE : undefined;
     setDeviceError(noDevice);
-    if (Object.keys(errors).length > 0 || noDevice) return;
+    if (Object.keys(errors).length > 0 || unit === undefined) return;
     void send(toStartCookRequest(cookId, deviceId, input, unit));
   }
 
@@ -132,29 +136,35 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
             {deviceError && <span className="field-error">{deviceError}</span>}
           </label>
         )}
-        {FIELDS.map(({ key, label, optional, numeric }) => (
-          <label key={key} className="field">
-            <span>
-              {numeric ? `${label} (${unitSymbol(unit)})` : label}
-              {optional && <span className="muted"> (optional)</span>}
-            </span>
-            <input
-              name={key}
-              value={input[key]}
-              inputMode={numeric ? 'decimal' : undefined}
-              onChange={e => setInput({ ...input, [key]: e.target.value })}
-              aria-invalid={fieldErrors[key] ? true : undefined}
-            />
-            {fieldErrors[key] && <span className="field-error">{fieldErrors[key]}</span>}
-          </label>
-        ))}
+        {FIELDS.filter(({ numeric }) => !numeric || unit !== undefined).map(
+          ({ key, label, optional, numeric }) => (
+            <label key={key} className="field">
+              <span>
+                {numeric && unit !== undefined ? `${label} (${unitSymbol(unit)})` : label}
+                {optional && <span className="muted"> (optional)</span>}
+              </span>
+              <input
+                name={key}
+                value={input[key]}
+                inputMode={numeric ? 'decimal' : undefined}
+                onChange={e => setInput({ ...input, [key]: e.target.value })}
+                aria-invalid={fieldErrors[key] ? true : undefined}
+              />
+              {fieldErrors[key] && <span className="field-error">{fieldErrors[key]}</span>}
+            </label>
+          )
+        )}
       </div>
-      <CutsEditor
-        cuts={input.cuts}
-        unit={unit}
-        errors={fieldErrors}
-        onChange={cuts => setInput({ ...input, cuts })}
-      />
+      {unit === undefined ? (
+        <p className="muted">Choose a Device to set temperatures.</p>
+      ) : (
+        <CutsEditor
+          cuts={input.cuts}
+          unit={unit}
+          errors={fieldErrors}
+          onChange={cuts => setInput({ ...input, cuts })}
+        />
+      )}
 
       {outcome?.kind === 'already-active' && (
         <div className="problem" role="alert">

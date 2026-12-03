@@ -88,6 +88,45 @@ describe('target alerts', () => {
     expect(smoker.aps).not.toHaveProperty('category');
   });
 
+  it('sends Smoker Ready, then a Milestone named for its Cut and its action, and records each by its time (#355)', async () => {
+    const h = new Harness();
+    h.startCookWithCuts(
+      [
+        {
+          id: 'cut-1',
+          name: 'Brisket point',
+          meatType: 'beef',
+          foodPort: 1,
+          milestones: [
+            { id: 'wrap', temperature: 165, action: 'Wrap', state: 'pending' },
+            { id: 'pull', temperature: 203, action: 'Pull', state: 'pending' },
+          ],
+        },
+      ],
+      { grill: 225 }
+    );
+    await h.registerPhone(PHONE_1);
+
+    await h.send(
+      { n: 1, smokerTemp: 226, food1Temp: 166 },
+      { n: 2, smokerTemp: 227, food1Temp: 167 }
+    );
+
+    expect(h.apple.alerts().map(a => [a.title, a.body])).toEqual([
+      ['Brisket: Smoker ready at 227 °F', undefined],
+      ['Brisket point reached 165 °F', 'Brisket: Wrap'],
+    ]);
+    expect(h.container.peek(OWNER, COOK)).toMatchObject({
+      smokerReadyAlerted: at(2),
+      milestonesAlerted: { wrap: at(2) },
+    });
+    // Stored only: the alert records are never returned.
+    const { cook } = await h.repository.getCook(OWNER, COOK);
+    expect(cook).not.toHaveProperty('smokerReadyAlerted');
+    expect(cook).not.toHaveProperty('milestonesAlerted');
+    expect(cook?.cuts?.[0].milestones[0]).toMatchObject({ state: 'reached', reachedAt: at(2) });
+  });
+
   it('sends nothing for one reading at the target', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });

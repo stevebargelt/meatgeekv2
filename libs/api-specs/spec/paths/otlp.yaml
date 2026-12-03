@@ -1,0 +1,85 @@
+# OTLP path items (#595, #433 decision 9).
+# Handler: apps/api/src/functions/otlp/otlp-ingest.ts.
+#
+# OTLP/HTTP export endpoints for signed-in clients (the iOS app). Point an
+# OpenTelemetry OTLP/HTTP exporter at <base>/otlp/v1/traces and
+# <base>/otlp/v1/metrics with the same bearer token as every other route.
+# There is no /otlp/v1/logs: a client's logs are not accepted.
+
+otlp-traces:
+  post:
+    operationId: exportTraces
+    summary: Export the caller's spans to Azure Monitor
+    description: |
+      An OTLP/HTTP `ExportTraceServiceRequest` in protobuf. The API forwards it
+      to Azure Monitor under its own managed identity after:
+
+      - setting the resource's `service.name` to `meatgeek-ios`, whatever the
+        client sent;
+      - removing every resource, scope, span, event and link attribute whose
+        key is not on the allow-list in `otlp-scrub.ts` (the OpenTelemetry
+        semantic-convention keys for the app, the phone, HTTP and errors, plus
+        any key under `meatgeek.`), or whose value holds a key-value list at
+        any depth (its keys are not on the allow-list), and counting the
+        removed ones in `droppedAttributesCount`.
+
+      Limits: 512 KiB per body, before and after gzip; 30 requests per minute
+      per User on each API instance.
+    tags: [telemetry]
+    requestBody:
+      required: true
+      description: 'Protobuf, uncompressed or with `Content-Encoding: gzip`. JSON is refused (415).'
+      content:
+        application/x-protobuf:
+          schema:
+            type: string
+            format: binary
+    responses:
+      '200':
+        $ref: '../components/responses.yaml#/OtlpAccepted'
+      '400':
+        $ref: '../components/responses.yaml#/OtlpInvalid'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthenticated'
+      '413':
+        $ref: '../components/responses.yaml#/OtlpTooLarge'
+      '415':
+        $ref: '../components/responses.yaml#/OtlpUnsupportedMediaType'
+      '429':
+        $ref: '../components/responses.yaml#/OtlpRateLimited'
+      '503':
+        $ref: '../components/responses.yaml#/OtlpUnavailable'
+
+otlp-metrics:
+  post:
+    operationId: exportMetrics
+    summary: Export the caller's metrics to Azure Monitor
+    description: |
+      An OTLP/HTTP `ExportMetricsServiceRequest` in protobuf, forwarded like
+      `exportTraces`: `service.name` set to `meatgeek-ios`, and resource,
+      scope, data point and exemplar attributes cut to the same allow-list.
+      Azure Monitor wants delta temporality. Same limits as `exportTraces`.
+    tags: [telemetry]
+    requestBody:
+      required: true
+      description: 'Protobuf, uncompressed or with `Content-Encoding: gzip`. JSON is refused (415).'
+      content:
+        application/x-protobuf:
+          schema:
+            type: string
+            format: binary
+    responses:
+      '200':
+        $ref: '../components/responses.yaml#/OtlpAccepted'
+      '400':
+        $ref: '../components/responses.yaml#/OtlpInvalid'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthenticated'
+      '413':
+        $ref: '../components/responses.yaml#/OtlpTooLarge'
+      '415':
+        $ref: '../components/responses.yaml#/OtlpUnsupportedMediaType'
+      '429':
+        $ref: '../components/responses.yaml#/OtlpRateLimited'
+      '503':
+        $ref: '../components/responses.yaml#/OtlpUnavailable'

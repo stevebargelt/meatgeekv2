@@ -196,7 +196,7 @@ describe('buildChartSeries', () => {
     it('draws a Smoker Target cleared and set again from its new change on', () => {
       // 225 at T0, cleared, then 275 set again at T0 + 1 h and later cleared and
       // set to 275 once more at T0 + 2 h: the API appends each set, even an
-      // equal one, and keeps the history on a clear (cook-smoker.ts).
+      // equal one, and keeps the history on a clear (active-cook.ts).
       const history = [
         { temperature: 225, setAt: iso(T0) },
         { temperature: 275, setAt: iso(T0 + HOUR_MS) },

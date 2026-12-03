@@ -2,12 +2,11 @@ import type {
   Cut,
   FoodPort,
   Milestone,
-  MilestonesPending,
-  MilestonesSeen,
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
 import { invalidSmokerTarget } from './smoker-rule';
+import type { MilestonesPending, MilestonesSeen } from './stored-types';
 
 /**
  * The Milestone rule (#294): #237's target rule (the probes' half, now gone), rekeyed

@@ -36,6 +36,9 @@
          <TestPlanReference
             reference = "container:Live.xctestplan">
          </TestPlanReference>
+         <TestPlanReference
+            reference = "container:Verify.xctestplan">
+         </TestPlanReference>
       </TestPlans>
    </TestAction>
    <LaunchAction

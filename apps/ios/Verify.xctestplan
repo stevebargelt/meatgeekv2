@@ -1,0 +1,36 @@
+{
+  "configurations" : [
+    {
+      "id" : "7B2F9C41-3D5E-4A86-9F10-2C4B6D8E0A13",
+      "name" : "Verify",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {
+    "defaultTestExecutionTimeAllowance" : 900,
+    "maximumTestExecutionTimeAllowance" : 900,
+    "preferredScreenCaptureFormat" : "screenshots",
+    "systemAttachmentLifetime" : "keepNever",
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:MeatGeek.xcodeproj",
+      "identifier" : "A1000000000000000000000C",
+      "name" : "MeatGeek"
+    },
+    "testTimeoutsEnabled" : true,
+    "uiTestingScreenshotsLifetime" : "keepNever",
+    "userAttachmentLifetime" : "keepAlways"
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:MeatGeek.xcodeproj",
+        "identifier" : "A1000000000000000000002C",
+        "name" : "MeatGeekLiveUITests"
+      },
+      "selectedTests" : [
+        "VerifyUITests"
+      ]
+    }
+  ],
+  "version" : 1
+}

@@ -149,6 +149,48 @@ describe('start a cook from the Cooks page', () => {
     expect(within(form).getByLabelText(/^Smoker target \(°F\)/)).toBeTruthy();
   });
 
+  it('asks for no temperature until a device, and so its unit, is chosen (#649)', async () => {
+    const celsius: Device = { ...OFFSET, configuration: { temperatureUnit: 'celsius' } };
+    fakeApi({ devices: devicesAre(BRISKET_BOX, celsius) });
+    renderPages('/cooks');
+
+    const form = await openForm();
+    expect(within(form).getByText('Choose a Device to set temperatures.')).toBeTruthy();
+    expect(within(form).queryByLabelText(/^Smoker target/)).toBeNull();
+    expect(within(form).queryByRole('button', { name: 'Add cut' })).toBeNull();
+    expect(form.textContent).not.toMatch(/°[FC]/);
+
+    await userEvent.selectOptions(within(form).getByLabelText('Device'), celsius.id);
+    expect(within(form).getByLabelText(/^Smoker target \(°C\)/)).toBeTruthy();
+    expect(within(form).queryByText('Choose a Device to set temperatures.')).toBeNull();
+    expect(form.textContent).not.toContain('°F');
+  });
+
+  it('asks for a Device and checks the Name when started with no device chosen (#649)', async () => {
+    const celsius: Device = { ...OFFSET, configuration: { temperatureUnit: 'celsius' } };
+    const { requests } = fakeApi({ devices: devicesAre(BRISKET_BOX, celsius) });
+    renderPages('/cooks');
+
+    const form = await openForm();
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+    expect(within(form).getByText('Name is required.')).toBeTruthy();
+    expect(within(form).getByText('Choose a Device.')).toBeTruthy();
+    expect(posts(requests)).toEqual([]);
+
+    // Choosing the device clears its error; a field's own error still holds the form.
+    await userEvent.selectOptions(within(form).getByLabelText(/^Device/), celsius.id);
+    await userEvent.type(within(form).getByLabelText(/^Name/), 'Saturday brisket');
+    const target = within(form).getByLabelText(/^Smoker target \(°C\) \(optional\)$/);
+    await userEvent.type(target, 'hot');
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+    expect(within(form).queryByText('Choose a Device.')).toBeNull();
+    expect(target.getAttribute('aria-invalid')).toBe('true');
+    expect(within(form).getByLabelText('Name').getAttribute('aria-invalid')).toBeNull();
+    const errors = Array.from(form.querySelectorAll('.field-error'), e => e.textContent);
+    expect(errors).toEqual([expect.stringMatching(/^Smoker target must be a number/)]);
+    expect(posts(requests)).toEqual([]);
+  });
+
   it('preselects the one free device', async () => {
     const { requests } = fakeApi({ activeCooks: cooking(makeCook({ deviceId: OFFSET.id })) });
     renderPages('/cooks');

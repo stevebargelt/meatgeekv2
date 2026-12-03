@@ -692,3 +692,39 @@ run "apns_key_vault_uri_must_be_a_vault_uri" {
     var.apns_key_vault_uri,
   ]
 }
+
+# #595 — the API's /otlp endpoint forwards to the native-OTLP traces URL and the
+# device-metrics metrics URL. Each setting is published only when its URL is
+# known; absent, not empty, otherwise (the API answers 503 TELEMETRY_UNAVAILABLE).
+run "otlp_forward_urls_are_absent_by_default" {
+  command = plan
+  assert {
+    condition     = length([for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : s.name if startswith(s.name, "MEATGEEK_OTLP_")]) == 0
+    error_message = "With no ingestion URLs, no MEATGEEK_OTLP_* setting may be published"
+  }
+}
+
+run "otlp_forward_urls_reach_the_app" {
+  command = plan
+  variables {
+    otlp_traces_endpoint  = "https://dce.westus2-1.ingest.monitor.azure.com/dataCollectionRules/dcr-1/streams/Microsoft-OTLP-Traces/otlp/v1/traces"
+    otlp_metrics_endpoint = "https://dce.westus2-1.metrics.ingest.monitor.azure.com/datacollectionRules/dcr-2/streams/Custom-Metrics-Otel/otlp/v1/metrics"
+  }
+  assert {
+    condition = jsonencode({ for s in azapi_resource.function_app.body.properties.siteConfig.appSettings : s.name => s.value if startswith(s.name, "MEATGEEK_OTLP_") }) == jsonencode({
+      MEATGEEK_OTLP_METRICS_ENDPOINT = "https://dce.westus2-1.metrics.ingest.monitor.azure.com/datacollectionRules/dcr-2/streams/Custom-Metrics-Otel/otlp/v1/metrics"
+      MEATGEEK_OTLP_TRACES_ENDPOINT  = "https://dce.westus2-1.ingest.monitor.azure.com/dataCollectionRules/dcr-1/streams/Microsoft-OTLP-Traces/otlp/v1/traces"
+    })
+    error_message = "Both ingestion URLs must reach the app as MEATGEEK_OTLP_TRACES_ENDPOINT and MEATGEEK_OTLP_METRICS_ENDPOINT"
+  }
+}
+
+run "otlp_forward_urls_must_be_https" {
+  command = plan
+  variables {
+    otlp_traces_endpoint = "http://dce.example/otlp/v1/traces"
+  }
+  expect_failures = [
+    var.otlp_traces_endpoint,
+  ]
+}

@@ -44,20 +44,9 @@ const EnvOTLPEndpoint = "OTEL_EXPORTER_OTLP_ENDPOINT"
 // downstream Functions/API layers. Sampling is AlwaysSample. The returned
 // shutdown func is always non-nil.
 func SetupTracing(ctx context.Context) (func(), error) {
-	res, err := resource.New(ctx,
-		resource.WithAttributes(
-			semconv.ServiceName("meatgeek-pusher"),
-			semconv.ServiceVersion("1.0.0"),
-			semconv.ServiceInstanceID("meatgeek-pusher-1"),
-			// Resource-level copies of the environment-invariant custom
-			// dimensions so every span carries them even before the
-			// per-record Dimensions helper runs.
-			DimComponent.String(componentName),
-			DimEnvironment.String(resolveEnvironment()),
-		),
-	)
+	res, err := newResource(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create resource: %w", err)
+		return nil, err
 	}
 
 	var exporter trace.SpanExporter
@@ -89,6 +78,27 @@ func SetupTracing(ctx context.Context) (func(), error) {
 			fmt.Fprintf(os.Stderr, "Error shutting down tracer provider: %v\n", err)
 		}
 	}, nil
+}
+
+// newResource is the pusher's OpenTelemetry resource, shared by its spans and
+// its metrics.
+func newResource(ctx context.Context) (*resource.Resource, error) {
+	res, err := resource.New(ctx,
+		resource.WithAttributes(
+			semconv.ServiceName("meatgeek-pusher"),
+			semconv.ServiceVersion("1.0.0"),
+			semconv.ServiceInstanceID("meatgeek-pusher-1"),
+			// Resource-level copies of the environment-invariant custom
+			// dimensions so every span carries them even before the
+			// per-record Dimensions helper runs.
+			DimComponent.String(componentName),
+			DimEnvironment.String(resolveEnvironment()),
+		),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create resource: %w", err)
+	}
+	return res, nil
 }
 
 // newSpanExporter builds the concrete backing exporter, an OTLP/HTTP exporter

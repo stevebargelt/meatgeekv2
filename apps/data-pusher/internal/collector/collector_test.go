@@ -122,7 +122,7 @@ func TestCollector_PollEmitsSampleWithAllHardwareFlags(t *testing.T) {
 	// The test takes the first sample, whenever it comes: if a poll fails
 	// (say the client's 10s timeout on a starved machine), the next tick
 	// polls again. No assertion depends on the interval.
-	c, err := New(srv.URL, 50*time.Millisecond, noop.NewTracerProvider().Tracer(""))
+	c, err := New(srv.URL, 50*time.Millisecond, noop.NewTracerProvider().Tracer(""), testMetrics(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestEndToEnd_CollectorQueueMockClient(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	// As above: the first sample, from whichever poll succeeds first.
-	c, err := New(srv.URL, 50*time.Millisecond, noop.NewTracerProvider().Tracer(""))
+	c, err := New(srv.URL, 50*time.Millisecond, noop.NewTracerProvider().Tracer(""), testMetrics(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -353,7 +353,7 @@ func TestNewStatusRequest_InjectsW3CTraceparent(t *testing.T) {
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	tracer := tp.Tracer("collector-test")
 
-	c, err := New("http://device.local:3000", time.Second, tracer)
+	c, err := New("http://device.local:3000", time.Second, tracer, testMetrics(t))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

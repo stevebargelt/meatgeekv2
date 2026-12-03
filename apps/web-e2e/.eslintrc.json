@@ -1,9 +1,13 @@
 {
-  "extends": ["../../.eslintrc.json"],
+  "extends": ["../../.eslintrc.json", "../../.eslintrc.type-aware.json"],
   "ignorePatterns": ["!**/*"],
   "overrides": [
     {
       "files": ["*.ts"],
+      "parserOptions": {
+        "projectService": false,
+        "project": ["apps/web-e2e/tsconfig.json", "apps/web-e2e/tsconfig.spec.json"]
+      },
       "rules": {}
     }
   ]

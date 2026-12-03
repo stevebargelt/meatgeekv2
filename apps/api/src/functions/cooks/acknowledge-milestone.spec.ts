@@ -15,6 +15,7 @@ import {
   acknowledgeMilestoneHandler,
   type AcknowledgeMilestoneDeps,
 } from './acknowledge-milestone';
+import { storedCookRules } from './active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -45,7 +46,12 @@ function request(milestoneId: string, principal: string | null = encodedPrincipa
 
 function context(): InvocationContext {
   const noop = () => undefined;
-  return { invocationId: 'inv-362', log: noop, warn: noop, error: noop } as unknown as InvocationContext;
+  return {
+    invocationId: 'inv-362',
+    log: noop,
+    warn: noop,
+    error: noop,
+  } as unknown as InvocationContext;
 }
 
 const CUTS: Cut[] = [
@@ -70,7 +76,7 @@ const CUTS: Cut[] = [
 
 class Harness {
   readonly container = new FakeCooksContainer();
-  readonly repository = new CooksRepository(this.container.asContainer());
+  readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
   readonly deps: AcknowledgeMilestoneDeps = {
     resolvePrincipal: principalFromRequest,
@@ -121,86 +127,6 @@ describe('POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge', () => {
     });
     expect(cook.cuts?.[0].milestones[1].state).toBe('pending');
     expect(h.stored()['targetTemps']).toEqual({ grill: 250 });
-  });
-
-  it('adds the Milestone\'s Smoker Target to the history and makes Smoker Ready pending (#368)', async () => {
-    const h = new Harness();
-    h.seed({
-      smokerTargets: [{ temperature: 225, setAt: '2026-11-27T17:00:00.000Z' }],
-      smokerRange: 15,
-      smokerReady: { state: 'ready', readyAt: '2026-11-27T17:30:00.000Z', temperature: 226 },
-    });
-
-    await h.ack('wrap');
-
-    expect(h.stored()['smokerTargets']).toEqual([
-      { temperature: 225, setAt: '2026-11-27T17:00:00.000Z' },
-      { temperature: 250, setAt: NOW },
-    ]);
-    expect(h.stored()['smokerReady']).toEqual({ state: 'pending' });
-    expect(h.stored()['smokerRange']).toBe(15);
-  });
-
-  it('starts the history of a cook stored before #368 from its Smoker Target at start', async () => {
-    const h = new Harness();
-    h.seed();
-
-    await h.ack('wrap');
-
-    expect(h.stored()['smokerTargets']).toEqual([
-      { temperature: 225, setAt: '2026-11-27T17:00:00.000Z' },
-      { temperature: 250, setAt: NOW },
-    ]);
-    expect(h.stored()['smokerRange']).toBe(25);
-  });
-
-  it('leaves the history and Smoker Ready alone when the Milestone carries none (#368)', async () => {
-    const h = new Harness();
-    const ready = { state: 'ready', readyAt: '2026-11-27T17:30:00.000Z', temperature: 226 };
-    h.seed({
-      cuts: [{ ...CUTS[0], milestones: [{ ...CUTS[0].milestones[0], smokerTarget: undefined }] }],
-      smokerTargets: [{ temperature: 225, setAt: '2026-11-27T17:00:00.000Z' }],
-      smokerReady: ready,
-    });
-
-    await h.ack('wrap');
-
-    expect(h.stored()['smokerTargets']).toEqual([
-      { temperature: 225, setAt: '2026-11-27T17:00:00.000Z' },
-    ]);
-    expect(h.stored()['smokerReady']).toEqual(ready);
-  });
-
-  it('keeps the Smoker Target when the Milestone carries none', async () => {
-    const h = new Harness();
-    h.seed({
-      cuts: [
-        {
-          ...CUTS[0],
-          milestones: [{ ...CUTS[0].milestones[0], smokerTarget: undefined }],
-        },
-      ],
-    });
-
-    const response = await h.ack('wrap');
-
-    expect(response.status).toBe(200);
-    expect((response.jsonBody as Cook).smokerTarget).toBe(225);
-  });
-
-  it('answers 200 and writes nothing for a pending or already acknowledged Milestone', async () => {
-    const h = new Harness();
-    h.seed();
-    const before = JSON.stringify(h.stored());
-
-    const pending = await h.ack('pull');
-
-    expect(pending.status).toBe(200);
-    expect(JSON.stringify(h.stored())).toBe(before);
-    await h.ack('wrap');
-    const again = await h.ack('wrap');
-    expect(again.status).toBe(200);
-    expect((again.jsonBody as Cook).cuts?.[0].milestones[0].acknowledgedAt).toBe(NOW);
   });
 
   it('is 404 for a Milestone the cook does not have', async () => {

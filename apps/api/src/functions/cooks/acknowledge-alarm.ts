@@ -6,12 +6,12 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import { getCooksRepository, type CooksRepository } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import { acknowledgeAlarm } from './alarm-rule';
-import { alarmFields, alarmStateOf } from './cook-alarms';
+import { changeOn, hasAlarm } from './active-cook/active-cook';
 import { deviceNotOwnedBody } from './device-ownership';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
@@ -20,11 +20,12 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  * acknowledges an Alarm of their RUNNING cook, from the notification's
  * Acknowledge action or the app.
  *
- * The Alarm gets `acknowledgedAt` at the server's clock (./alarm-rule.ts
- * `acknowledgeAlarm`), which stops its Notification repeating; it stays open
- * until it clears. An Alarm already acknowledged or cleared changes nothing
- * and answers 200, so a retried notification action is safe; one the cook
- * does not have is 404.
+ * The Alarm gets `acknowledgedAt` at the server's clock (the Active Cook
+ * module's Alarm acknowledged, ./active-cook/active-cook.ts), which stops its
+ * Notification repeating; it stays open until it clears. Like every write of
+ * the module, it also drops #237's smoker reach. An Alarm already acknowledged
+ * or cleared changes nothing and answers 200, so a retried notification action
+ * is safe; one the cook does not have is 404.
  *
  * Order of checks and the conditional write are those of
  * ./acknowledge-milestone.ts.
@@ -99,11 +100,10 @@ export async function acknowledgeAlarmHandler(
     const at = deps.now().toISOString();
     // Stryker disable next-line BooleanLiteral: updateActiveCook runs the change below on every outcome but notActive, which returns before `known` is read, so this first value is never read
     let known = true;
+    const change = changeOn({ kind: 'alarmAcknowledged', alarmId, at });
     const result = await repository.updateActiveCook(userId, cookId, cook => {
-      const before = alarmStateOf(cook);
-      const after = acknowledgeAlarm(before, alarmId, at);
-      known = after !== undefined;
-      return after === undefined || after === before ? undefined : alarmFields(after);
+      known = hasAlarm(cook, alarmId);
+      return change(cook);
     });
     spent += result.requestCharge;
     context.log(`acknowledgeAlarm outcome=${result.outcome} requestCharge=${spent}`);

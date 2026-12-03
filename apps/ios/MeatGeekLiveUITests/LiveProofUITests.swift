@@ -128,6 +128,8 @@ final class Proof {
     /// Called once, when step 1 (sign-in) has passed: the test case registers
     /// its interruption monitor for the rest of the run (#434, #450).
     var watchAlerts: () -> Void = {}
+    /// The started cook's name, before the run id. VerifyUITests names its own.
+    var cookNamePrefix = "acceptance ios"
 
     init(app: XCUIApplication, inputs: LiveInputs, steps: LiveSteps) {
         self.app = app
@@ -296,7 +298,7 @@ final class Proof {
             try Live.waitFor(start, "Start cook on the device screen after stopping the leftover cook")
         }
         start.tap()
-        let cookName = "acceptance ios \(inputs.runID)"
+        let cookName = "\(cookNamePrefix) \(inputs.runID)"
         let name = app.textFields[ID.startName]
         try Live.waitFor(name, "the start cook form")
         name.tap()
@@ -339,7 +341,7 @@ final class Proof {
     /// `GET /temperatures/current` once, when it connects). simdevice's
     /// synthetic probe 1 climbs 0.5 °F a reading, so every reading reads
     /// differently.
-    private func pushedReading(since startedAt: Date) throws {
+    func pushedReading(since startedAt: Date) throws {
         answerNotificationPrompt()
         let badge = app.staticTexts[ID.liveBadge]
         let smoker = app.staticTexts[ID.liveChannel("smoker")]
@@ -466,7 +468,7 @@ final class Proof {
     /// wait swipes up, at most 5 times, also when the status showed and then
     /// left the hierarchy as the chart loaded above it. Answers the
     /// notification prompt if it comes up meanwhile (#461).
-    private func waitStatus(_ what: String, _ labels: [String]) throws -> String {
+    func waitStatus(_ what: String, _ labels: [String]) throws -> String {
         let badge = app.staticTexts[ID.liveBadge]
         let status = self.status
         let (found, swipes) = try LiveScroll.find(

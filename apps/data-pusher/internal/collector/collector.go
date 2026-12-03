@@ -71,21 +71,27 @@ type Collector struct {
 	pollInterval time.Duration
 	httpClient   *http.Client
 	tracer       trace.Tracer
+	metrics      *telemetry.Metrics
 	samples      chan Sample
 }
 
 // New constructs a Collector. The samples buffer is small (16) so a slow
 // downstream queue runner backpressures the poll loop rather than buffering
-// arbitrarily many readings in memory.
-func New(deviceURL string, pollInterval time.Duration, tracer trace.Tracer) (*Collector, error) {
+// arbitrarily many readings in memory. Each poll is counted and timed on
+// metrics as a telemetry.OpPoll.
+func New(deviceURL string, pollInterval time.Duration, tracer trace.Tracer, metrics *telemetry.Metrics) (*Collector, error) {
 	if deviceURL == "" {
 		return nil, fmt.Errorf("device URL is required")
+	}
+	if metrics == nil {
+		return nil, fmt.Errorf("metrics are required")
 	}
 	return &Collector{
 		deviceURL:    deviceURL,
 		pollInterval: pollInterval,
 		httpClient:   &http.Client{Timeout: 10 * time.Second},
 		tracer:       tracer,
+		metrics:      metrics,
 		samples:      make(chan Sample, 16),
 	}, nil
 }
@@ -110,9 +116,7 @@ func (c *Collector) Start(ctx context.Context) error {
 	ticker := time.NewTicker(c.pollInterval)
 	defer ticker.Stop()
 
-	if err := c.pollOnce(ctx); err != nil {
-		logrus.WithError(err).Warn("Initial poll failed")
-	}
+	c.pollOnce(ctx, logrus.WarnLevel, "Initial poll failed")
 
 	for {
 		select {
@@ -120,18 +124,27 @@ func (c *Collector) Start(ctx context.Context) error {
 			logrus.Info("Temperature collection stopped")
 			return ctx.Err()
 		case <-ticker.C:
-			if err := c.pollOnce(ctx); err != nil {
-				logrus.WithError(err).Error("Poll failed")
-			}
+			c.pollOnce(ctx, logrus.ErrorLevel, "Poll failed")
 		}
 	}
 }
 
-func (c *Collector) pollOnce(ctx context.Context) error {
+// pollOnce runs one poll inside a fresh `collector.poll` span and, when it
+// fails, logs failMsg at level inside that span, so the line carries the
+// poll's trace_id and span_id.
+func (c *Collector) pollOnce(ctx context.Context, level logrus.Level, failMsg string) {
 	ctx, span := c.tracer.Start(ctx, "collector.poll")
 	defer span.End()
 
+	if err := c.poll(ctx); err != nil {
+		logrus.WithContext(ctx).WithError(err).Log(level, failMsg)
+	}
+}
+
+func (c *Collector) poll(ctx context.Context) error {
+	done := c.metrics.Start(telemetry.OpPoll)
 	status, err := c.fetchDeviceStatus(ctx)
+	done(err)
 	if err != nil {
 		return fmt.Errorf("failed to fetch device status: %w", err)
 	}

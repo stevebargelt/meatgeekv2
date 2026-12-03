@@ -73,6 +73,8 @@ tags:
     description: Negotiate a SignalR connection for live readings and cook events.
   - name: health
     description: Health of the API's own dependencies.
+  - name: telemetry
+    description: OTLP/HTTP export of the signed-in client's traces and metrics, forwarded to Azure Monitor.
 paths:
   /cooks:
     get:
@@ -2456,6 +2458,84 @@ paths:
                   requestId:
                     type: string
                     description: The Functions invocation id.
+  /otlp/v1/traces:
+    post:
+      operationId: exportTraces
+      summary: Export the caller's spans to Azure Monitor
+      description: |
+        An OTLP/HTTP `ExportTraceServiceRequest` in protobuf. The API forwards it
+        to Azure Monitor under its own managed identity after:
+
+        - setting the resource's `service.name` to `meatgeek-ios`, whatever the
+          client sent;
+        - removing every resource, scope, span, event and link attribute whose
+          key is not on the allow-list in `otlp-scrub.ts` (the OpenTelemetry
+          semantic-convention keys for the app, the phone, HTTP and errors, plus
+          any key under `meatgeek.`), or whose value holds a key-value list at
+          any depth (its keys are not on the allow-list), and counting the
+          removed ones in `droppedAttributesCount`.
+
+        Limits: 512 KiB per body, before and after gzip; 30 requests per minute
+        per User on each API instance.
+      tags:
+        - telemetry
+      requestBody:
+        required: true
+        description: 'Protobuf, uncompressed or with `Content-Encoding: gzip`. JSON is refused (415).'
+        content:
+          application/x-protobuf:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          $ref: '#/components/responses/OtlpAccepted'
+        '400':
+          $ref: '#/components/responses/OtlpInvalid'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/OtlpTooLarge'
+        '415':
+          $ref: '#/components/responses/OtlpUnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/OtlpRateLimited'
+        '503':
+          $ref: '#/components/responses/OtlpUnavailable'
+  /otlp/v1/metrics:
+    post:
+      operationId: exportMetrics
+      summary: Export the caller's metrics to Azure Monitor
+      description: |
+        An OTLP/HTTP `ExportMetricsServiceRequest` in protobuf, forwarded like
+        `exportTraces`: `service.name` set to `meatgeek-ios`, and resource,
+        scope, data point and exemplar attributes cut to the same allow-list.
+        Azure Monitor wants delta temporality. Same limits as `exportTraces`.
+      tags:
+        - telemetry
+      requestBody:
+        required: true
+        description: 'Protobuf, uncompressed or with `Content-Encoding: gzip`. JSON is refused (415).'
+        content:
+          application/x-protobuf:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          $ref: '#/components/responses/OtlpAccepted'
+        '400':
+          $ref: '#/components/responses/OtlpInvalid'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/OtlpTooLarge'
+        '415':
+          $ref: '#/components/responses/OtlpUnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/OtlpRateLimited'
+        '503':
+          $ref: '#/components/responses/OtlpUnavailable'
 x-signalr:
   hub: temperatureHub
   negotiate: /negotiate
@@ -2613,6 +2693,82 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    OtlpAccepted:
+      description: |
+        Forwarded to Azure Monitor. The body is an empty
+        `Export{Trace,Metrics}ServiceResponse`, which is zero bytes, as OTLP/HTTP
+        specifies.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/x-protobuf:
+          schema:
+            type: string
+            format: binary
+    OtlpInvalid:
+      description: |
+        VALIDATION_ERROR: the body is not an OTLP export request of this signal
+        (or is marked gzip and is not), or Azure Monitor refused the batch itself.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    OtlpTooLarge:
+      description: |
+        PAYLOAD_TOO_LARGE: the body, or what it unzips to, is over 512 KiB
+        (524288 bytes). Nothing is forwarded; send smaller batches.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    OtlpUnsupportedMediaType:
+      description: |
+        UNSUPPORTED_MEDIA_TYPE: the Content-Type is not `application/x-protobuf`
+        (OTLP JSON is not accepted), or the Content-Encoding is neither absent nor
+        `gzip`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    OtlpRateLimited:
+      description: |
+        RATE_LIMITED: the caller has made 30 exports in its current one-minute
+        window on this API instance (the window starts at the caller's first
+        export after the last one ended). Retry after `Retry-After` seconds.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+        Retry-After:
+          description: Whole seconds until the caller's window ends (at least 1).
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    OtlpUnavailable:
+      description: |
+        TELEMETRY_UNAVAILABLE: this environment has no ingestion URL for the
+        signal (prod today), or Azure Monitor did not take the batch (no token,
+        no answer, or a status other than 2xx, 400 and 413). Retry later.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
   schemas:
     ErrorCode:
       type: string
@@ -2637,6 +2793,10 @@ components:
         - RECIPE_NOT_FOUND
         - DEVICE_TWIN_UPDATE_FAILED
         - SIGNALR_UNAVAILABLE
+        - PAYLOAD_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - RATE_LIMITED
+        - TELEMETRY_UNAVAILABLE
         - INTERNAL_SERVER_ERROR
     ErrorResponse:
       type: object

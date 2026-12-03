@@ -1,6 +1,7 @@
 import type { Container } from '@azure/cosmos';
 
 import { CooksRepository } from './cooks-repository';
+import { storedCookRules } from '../../functions/cooks/active-cook/active-cook';
 
 /** #231 — the cross-partition read behind the device-silence check. */
 describe('CooksRepository.listActiveCookDevices', () => {
@@ -20,7 +21,7 @@ describe('CooksRepository.listActiveCookDevices', () => {
   it('queries active cooks across every user, excluding the device lock documents', async () => {
     const { calls, container: c } = container([{ deviceId: 'pi-1' }, { deviceId: 'pi-2' }]);
 
-    const result = await new CooksRepository(c).listActiveCookDevices();
+    const result = await new CooksRepository(c, storedCookRules).listActiveCookDevices();
 
     expect(result).toEqual({ deviceIds: ['pi-1', 'pi-2'], requestCharge: 3.5 });
     expect(calls).toHaveLength(1);
@@ -46,7 +47,7 @@ describe('CooksRepository.listActiveCookDevices', () => {
       { deviceId: 7 },
     ]);
 
-    const result = await new CooksRepository(c).listActiveCookDevices();
+    const result = await new CooksRepository(c, storedCookRules).listActiveCookDevices();
 
     expect(result.deviceIds).toEqual(['pi-1']);
   });
