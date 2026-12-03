@@ -1,7 +1,7 @@
 # The owner's one click for a workflow change an agent cannot push. GitHub refuses the Claude App
 # anything under .github/workflows/, so an agent stages the whole file at
 # .github/staged-workflows/<name>.yml instead. The owner reads it in the pull request's diff and
-# adds the install-workflows label. This workflow then:
+# approves the pull request (or adds the install-workflows label). This workflow then:
 #   1. moves every staged file into .github/workflows/, replacing any file of the same name;
 #   2. pushes the move to the pull request's branch with the owner's WORKFLOW_INSTALL_TOKEN;
 #   3. removes needs-owner and the label, and turns on auto-merge, so the pull request merges
@@ -11,12 +11,14 @@
 #   - a staged file's workflow changed on the base branch after the staged copy was written.
 #     The copy is the whole file, so moving it in would undo that change (home #24). The comment
 #     asks @claude to write the copy again from the base branch's workflow;
-#   - the staged files changed after the label went on: the owner has not read them.
+#   - the staged files changed after the approval (or label): the owner has not read them.
+# An approval of a pull request with nothing staged does nothing.
 # The branch itself may move while this runs (a merge of main): it works from the branch's
 # newest commit and makes the move again when its push is refused, three times at most.
 #
-# It runs main's copy of this file (pull_request_target), so a pull request cannot change what
-# the label does. It runs none of the pull request's code: it checks the branch out, moves files
+# On the label it runs main's copy of this file (pull_request_target). On an approval it runs the
+# pull request's copy (pull_request_review), which is main's unless the owner installed a change to
+# it: no agent can push under .github/workflows/. It runs none of the pull request's code: it checks the branch out, moves files
 # with git and pushes. It refuses a fork, and anyone but the repository's owner.
 #
 # WORKFLOW_INSTALL_TOKEN: a fine-grained personal access token of the owner's with read and write
@@ -27,6 +29,8 @@ name: Agent install workflows
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] runs main's copy, never the PR's code; owner only
     types: [labeled]
+  pull_request_review:
+    types: [submitted]
 
 permissions: {}
 
@@ -36,7 +40,9 @@ concurrency:
 
 jobs:
   install:
-    if: github.event.label.name == 'install-workflows'
+    if: >-
+      (github.event_name == 'pull_request_target' && github.event.label.name == 'install-workflows') ||
+      (github.event_name == 'pull_request_review' && github.event.review.state == 'approved')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -45,20 +51,28 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       HEAD_REF: ${{ github.event.pull_request.head.ref }}
       BASE_REF: ${{ github.event.pull_request.base.ref }}
-      LABELLED: ${{ github.event.pull_request.head.sha }}
+      # The commit the owner approved or labelled: what they read.
+      LABELLED: ${{ github.event.review.commit_id || github.event.pull_request.head.sha }}
+      APPROVAL: ${{ github.event_name == 'pull_request_review' }}
       HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       SENDER: ${{ github.event.sender.login }}
       OWNER: ${{ github.repository_owner }}
       DRAFT: ${{ github.event.pull_request.draft }}
     steps:
       - name: Check who asked, and where
+        id: who
         run: |
           set -euo pipefail
-          [[ "$SENDER" == "$OWNER" ]] || { echo "::error::only $OWNER can install workflows; $SENDER added the label"; exit 1; }
+          if [[ "$SENDER" != "$OWNER" ]]; then
+            [[ "$APPROVAL" == true ]] && { echo "an approval by $SENDER, not $OWNER: nothing to do"; exit 0; }
+            echo "::error::only $OWNER can install workflows; $SENDER added the label"; exit 1
+          fi
           [[ "$HEAD_REPO" == "$REPO" ]] || { echo "::error::the pull request comes from a fork ($HEAD_REPO)"; exit 1; }
           [[ -n "$GH_TOKEN" ]] || { echo "::error::the WORKFLOW_INSTALL_TOKEN secret is not set"; exit 1; }
+          echo "owner=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: steps.who.outputs.owner == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           # Whole history: the check for a stale staged file needs merge bases with the base branch.
@@ -66,6 +80,7 @@ jobs:
           persist-credentials: false
 
       - name: Move the staged workflows into place
+        if: steps.who.outputs.owner == 'true'
         id: move
         run: |
           set -euo pipefail
@@ -81,11 +96,14 @@ jobs:
             git fetch -q "$url" "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" \
               "+refs/heads/${HEAD_REF}:refs/remotes/origin/${HEAD_REF}"
             head=$(git rev-parse "origin/${HEAD_REF}")
-            # The owner read the staged files as they were when the label went on.
+            # The owner read the staged files as they were when they approved or labelled.
             git diff --quiet "$LABELLED" "$head" -- .github/staged-workflows \
-              || refuse "Not installed: the staged workflows changed after the \`install-workflows\` label was added. Read them in the diff again, then add the label again."
+              || refuse "Not installed: the staged workflows changed after you approved (or added the \`install-workflows\` label). Read them in the diff again, then approve again."
             git checkout -q --detach "$head"
             staged=(.github/staged-workflows/*.yml .github/staged-workflows/*.yaml)
+            if [[ ${#staged[@]} -eq 0 && "${APPROVAL:-false}" == true ]]; then
+              echo "approved with nothing staged: nothing to install"; exit 0
+            fi
             [[ ${#staged[@]} -gt 0 ]] \
               || refuse "Nothing to install: this pull request has no files under \`.github/staged-workflows/\`."
 
@@ -105,7 +123,7 @@ jobs:
 
           @claude Merge \`${BASE_REF}\` into this branch. Then write each staged copy named above again: start from the file of the same name in \`.github/workflows/\` on \`${BASE_REF}\` and make this pull request's change to it. Say in your reply what you carried over.
 
-          Owner: when that is pushed, read the staged workflow in the diff again, then add the \`install-workflows\` label again."
+          Owner: when that is pushed, read the staged workflow in the diff again, then approve again."
             fi
 
             mkdir -p .github/workflows
@@ -124,9 +142,10 @@ jobs:
             fi
             echo "The push was refused (attempt $attempt): the branch moved. Starting again from its newest commit."
           done
-          refuse "Not installed: the push to this branch was refused three times (the run's log says why). Add the \`install-workflows\` label again."
+          refuse "Not installed: the push to this branch was refused three times (the run's log says why). Approve again."
 
       - name: Release the hold
+        if: steps.move.outputs.list != ''
         env:
           LIST: ${{ steps.move.outputs.list }}
         run: |
