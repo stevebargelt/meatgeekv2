@@ -7,7 +7,8 @@ name: Proof
 # - Actions → Proof → Run workflow, pick the check. The job waits in the dev-proof
 #   environment until the owner approves it (Review deployments → Approve).
 # - It signs in as the dev proof identity (DEV_PROOF_CLIENT_ID, ADR 0023: Website
-#   Contributor and Monitoring Reader on meatgeek-v2-dev-rg) and runs the proof.
+#   Contributor and Monitoring Reader on meatgeek-v2-dev-rg, Storage Blob Data
+#   Reader on the tfstate-dev container) and runs the proof.
 # - The PASS/FAIL line and the log's tail are posted on the Owner checks issue
 #   (label owner-checks). On PASS the check is marked done there; on FAIL nothing
 #   else happens: the owner, or the daily run, files the bug.
@@ -20,6 +21,7 @@ on:
         type: choice
         options:
           - "433.11"
+          - "433.16"
 
 permissions: {}
 
@@ -56,6 +58,7 @@ jobs:
           set -euo pipefail
           case "$CHECK" in
             433.11) script=tools/proofs/api-success.sh ;;
+            433.16) script=tools/proofs/rum-output-key.sh ;;
             *) echo "No proof script for check '${CHECK}'." >&2; exit 1 ;;
           esac
           echo "script=${script}" >> "$GITHUB_OUTPUT"
