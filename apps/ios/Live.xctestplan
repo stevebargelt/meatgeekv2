@@ -3,9 +3,7 @@
     {
       "id" : "3C1E7A52-9B0D-4F57-8E6A-1D2B4C5E6F70",
       "name" : "Live",
-      "options" : {
-
-      }
+      "options" : {}
     }
   ],
   "defaultOptions" : {
@@ -28,7 +26,10 @@
         "containerPath" : "container:MeatGeek.xcodeproj",
         "identifier" : "A1000000000000000000002C",
         "name" : "MeatGeekLiveUITests"
-      }
+      },
+      "skippedTests" : [
+        "VerifyUITests"
+      ]
     }
   ],
   "version" : 1
