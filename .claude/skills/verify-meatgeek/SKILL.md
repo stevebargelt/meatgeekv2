@@ -1,6 +1,6 @@
 ---
 name: verify-meatgeek
-description: Drive the MeatGeek web app (apps/web, real Chromium) or iOS app (apps/ios, an iPhone simulator) against the live dev API, SignalR and Cosmos, signed in as your az user, and capture screenshots, accessibility trees and API logs as proof. Use to prove a web, iOS or API change works for a User, to reproduce a bug a User would see, or to check the deployed web app; not for unit, stubbed UI or offline e2e tests (`npx nx e2e web-e2e`, the MeatGeek test plan).
+description: Drive the MeatGeek web app (apps/web, real Chromium) or iOS app (apps/ios, an iPhone simulator) against the live dev API, SignalR and Cosmos, signed in as your az user (or, in a pipeline agent run, as the run's own agent identity), and capture screenshots, accessibility trees and API logs as proof. Use to prove a web, iOS or API change works for a User, to reproduce a bug a User would see, or to check the deployed web app; not for unit, stubbed UI or offline e2e tests (`npx nx e2e web-e2e`, the MeatGeek test plan).
 ---
 
 # Verify MeatGeek
@@ -22,11 +22,15 @@ Helpers (run from the repository root):
 
 ## What is real, and what you must not touch
 
-- **Data is real dev data owned by the `az` user.** Read-only journeys are always safe.
+- **Data is real dev data owned by the signed-in caller**: the `az` user on the owner's
+  machine, the agent identity in a pipeline agent run (see the last section). Read-only
+  journeys are always safe.
 - **The owner's own Device `meatgeek-proto-1` is a real Pi.** Never start or stop a Cook on
   it, rename it, or release it: a Cook changes its twin and can push Notifications to the
-  owner's phone. A mutating journey uses the disposable verification Device
-  (`features/README.md` → _Verification Device_), or reports the precondition unmet.
+  owner's phone. A mutating journey uses the disposable Verification Device that
+  `scripts/device.sh` names (`features/README.md` → _Verification Device_), or reports the
+  precondition unmet. `device.sh` only ever names `meatgeek-dev-verify` or
+  `meatgeek-dev-agent-verify`.
 - Port 4200 and 3000 are the only localhost origins the dev API's CORS allows
   (`apps/infrastructure/environments/dev.tfvars`). This skill uses 4200, one instance at a
   time. `launch` refuses when 4200 is taken; never drive a server you did not start.
@@ -141,3 +145,44 @@ $S/scripts/ios.sh stop                   # delete this run's simulator (recorded
   case in `ios.sh` that passes its inputs as `TEST_RUNNER_MEATGEEK_VERIFY_*`.
 - Never `xcrun simctl delete all` or erase a simulator you did not create: `stop` deletes
   only the udid in `$VERIFY_RUN_DIR/state/simulator.udid`.
+
+## In a pipeline agent run
+
+An agent run (the agent runner's `agent.yml` and its siblings) has no `az` user. The run's
+"Agent verify identity" step provides instead:
+
+- `VERIFY_TOKEN_COMMAND`: prints a fresh app-only token for the dev API, as the zero-role
+  identity `meatgeek-v2-dev-agent-verify`. `verify.sh token`, `web.mjs` and `ios.sh` use it and
+  never call `az`. Never print its output, write it to a file, or paste it anywhere.
+  (`VERIFY_ACCESS_TOKEN`, a token itself, works the same way for a local test.)
+- `AGENT_VERIFY_KIT_DIR`: the kit unpacked from the repository secret `AGENT_VERIFY_KIT`:
+  `device.env` (`VERIFY_DEVICE_ID=meatgeek-dev-agent-verify` and `MEATGEEK_DPS_ID_SCOPE=<scope>`)
+  and `state/`, that Device's simdevice state dir with its key. `scripts/device.sh` reads it.
+
+What differs from the owner's machine:
+
+- The account is the agent identity's own and starts empty. The web app signs in as
+  **Verify agent**, and the iOS Debug app does the same. On a fresh account run
+  `journeys/claim-device.mjs` first; a mutating journey needs the Device claimed.
+- `verify.sh doctor` reports `ok   token from VERIFY_TOKEN_COMMAND (app-only <appid>)` instead
+  of the `az` line.
+- Evidence goes in the pull request. `web.mjs` and `ios.sh` fail the run and delete the
+  evidence if any file in it holds a token.
+
+Doctor without the run (any machine), with a stand-in token:
+
+```bash
+VERIFY_ACCESS_TOKEN=<a token> .claude/skills/verify-meatgeek/scripts/verify.sh doctor
+```
+
+The owner builds the kit once, after enrolling the agent's Device the way
+`features/README.md` enrols `meatgeek-dev-verify` (with `D=meatgeek-dev-agent-verify`):
+
+```bash
+K=$(mktemp -d); D=meatgeek-dev-agent-verify
+cp -R "$HOME/.meatgeek-verify/$D" "$K/state"
+printf 'VERIFY_DEVICE_ID=%s\nMEATGEEK_DPS_ID_SCOPE=%s\n' "$D" \
+  "$(az iot dps list -g meatgeek-v2-dev-rg --query '[0].properties.idScope' -o tsv)" > "$K/device.env"
+tar -czf - -C "$K" . | base64 | gh secret set AGENT_VERIFY_KIT --repo stevebargelt/meatgeekv2
+rm -rf "$K"
+```

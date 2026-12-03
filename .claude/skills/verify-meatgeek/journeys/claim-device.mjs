@@ -1,17 +1,15 @@
-// Claims the Verification Device into the signed-in User's account through the Claim page:
-// a wrong code first (refused), then the Device's real code. Needs MEATGEEK_STATE_DIR and
-// the device unclaimed (features/claim-device.md). The claim code is never logged or shot.
+// Claims the Verification Device (scripts/device.sh) into the signed-in User's account through
+// the Claim page: a wrong code first (refused), then the Device's real code. Needs the device
+// unclaimed (features/claim-device.md). The claim code is never logged or shot.
 import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { verificationDevice } from '../scripts/device.mjs';
 
-const DEVICE = 'meatgeek-dev-verify';
 const NAME = 'Verify smoker';
 
 export default async function ({ page, shot, step, api, base }) {
-  const stateDir = process.env.MEATGEEK_STATE_DIR;
-  if (!stateDir)
-    throw new Error('precondition unmet: MEATGEEK_STATE_DIR is not set (features/README.md)');
+  const { id: DEVICE, stateDir } = verificationDevice();
   const repo = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
   const simdevice = resolve(repo, 'apps/data-pusher/dist/simdevice');
   const claim = JSON.parse(
