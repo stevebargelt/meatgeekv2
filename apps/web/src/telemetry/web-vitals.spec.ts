@@ -4,7 +4,7 @@ import { setTelemetrySink } from './telemetry';
 import { reportVital, reportWebVitals, type WebVitals } from './web-vitals';
 
 function vital(overrides: Partial<Metric>): Metric {
-  return {
+  const metric: Metric = {
     name: 'LCP',
     value: 1840.5,
     rating: 'good',
@@ -12,8 +12,9 @@ function vital(overrides: Partial<Metric>): Metric {
     id: 'v5-1',
     entries: [],
     navigationType: 'navigate',
-    ...overrides,
-  } as Metric;
+    navigationId: 1,
+  };
+  return { ...metric, ...overrides };
 }
 
 afterEach(() => setTelemetrySink(undefined));
@@ -47,13 +48,13 @@ describe('reportWebVitals', () => {
   it('reports CLS, FCP, INP, LCP and TTFB through reportVital', async () => {
     const { sink, metrics } = recordingSink();
     setTelemetrySink(sink);
-    const names = ['CLS', 'FCP', 'INP', 'LCP', 'TTFB'] as const;
-    const fake = Object.fromEntries(
-      names.map(name => [
-        `on${name}`,
-        (report: (metric: Metric) => void) => report(vital({ name, value: 1 })),
-      ])
-    ) as unknown as WebVitals;
+    const fake: WebVitals = {
+      onCLS: report => report({ ...vital({ value: 1 }), name: 'CLS', entries: [] }),
+      onFCP: report => report({ ...vital({ value: 1 }), name: 'FCP', entries: [] }),
+      onINP: report => report({ ...vital({ value: 1 }), name: 'INP', entries: [] }),
+      onLCP: report => report({ ...vital({ value: 1 }), name: 'LCP', entries: [] }),
+      onTTFB: report => report({ ...vital({ value: 1 }), name: 'TTFB', entries: [] }),
+    };
 
     await reportWebVitals(async () => fake);
 
