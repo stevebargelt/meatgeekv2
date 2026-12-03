@@ -51,10 +51,11 @@ export function withRequestId(result: unknown, traceId: string): unknown {
 
 function stamp(headers: Headers, traceId: string): void {
   headers.set(REQUEST_ID_HEADER, traceId);
-  const names = (headers.get(EXPOSE_HEADERS) ?? '')
-    .split(',')
-    .map(name => name.trim().toLowerCase());
-  if (!names.includes(REQUEST_ID_HEADER.toLowerCase())) {
+  const exposed = headers
+    .get(EXPOSE_HEADERS)
+    ?.split(',')
+    .some(name => name.trim().toLowerCase() === REQUEST_ID_HEADER.toLowerCase());
+  if (exposed !== true) {
     headers.append(EXPOSE_HEADERS, REQUEST_ID_HEADER);
   }
 }

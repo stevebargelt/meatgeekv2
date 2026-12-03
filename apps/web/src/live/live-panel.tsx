@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { components } from '@meatgeekv2/api-specs/types';
 import { useApi } from '../api/api-context';
 import type { Cook, Device } from '../api/client';
-import { formatDateTime, useNow } from '../cooks/time';
+import { currentTimeMs, formatDateTime, useNow } from '../cooks/time';
 import { READING_TO_SCREEN_METRIC, readingToScreenMs, trackMetric } from '../telemetry/telemetry';
 import { formatDuration, formatTemperature, type TemperatureUnit } from './format';
 import type { CookStoppedMessage, TemperatureMessage } from './hub';
@@ -66,7 +66,7 @@ export function LivePanel({
   useEffect(() => {
     if (reading === undefined || reading !== pushedRef.current) return;
     pushedRef.current = undefined;
-    const latencyMs = readingToScreenMs(reading.timestamp, Date.now());
+    const latencyMs = readingToScreenMs(reading.timestamp, currentTimeMs());
     if (latencyMs !== undefined) {
       trackMetric(READING_TO_SCREEN_METRIC, latencyMs, { deviceId: reading.deviceId });
     }

@@ -8,7 +8,7 @@ import type {
   SignalRConnectionInfo,
   TemperatureMessage,
 } from '../live/hub';
-import type { TelemetrySink } from '../telemetry/telemetry';
+import type { TelemetryProperties, TelemetrySink } from '../telemetry/telemetry';
 
 export const TEST_CONFIG: AppConfig = {
   apiBaseUrl: 'https://api.example.test/api',
@@ -278,10 +278,14 @@ export function installResizeObserver(width = 800, height = 320): () => void {
   };
 }
 
-/** A sink that records what it was given. */
+/**
+ * Stands in for the Application Insights SDK as the telemetry sink: its
+ * `trackEvent` and `trackMetric`, recording each event and metric it is given
+ * (a metric's `average` as `value`) instead of sending it.
+ */
 export function recordingSink() {
-  const events: { name: string; properties?: Record<string, string> }[] = [];
-  const metrics: { name: string; value: number; properties?: Record<string, string> }[] = [];
+  const events: { name: string; properties?: TelemetryProperties }[] = [];
+  const metrics: { name: string; value: number; properties?: TelemetryProperties }[] = [];
   const sink: TelemetrySink = {
     trackEvent: ({ name }, properties) => events.push({ name, properties }),
     trackMetric: ({ name, average }, properties) =>

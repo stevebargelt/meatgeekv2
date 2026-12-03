@@ -5,7 +5,7 @@ import { InteractionRedirectError } from '../auth/token';
  * `{error, message, requestId}` (the 401 variant carries `reason` in place of
  * `message`). The id a User quotes is the request's trace id, which the API
  * returns as `X-Request-ID` (#433 decision 3) and App Insights finds the
- * request by; the body's `requestId` (the invocation id) stands in only when
+ * request by; the body's `requestId` (the caller's `X-Request-ID`, else the invocation id) stands in only when
  * the header cannot be read.
  */
 export interface ApiProblem {
