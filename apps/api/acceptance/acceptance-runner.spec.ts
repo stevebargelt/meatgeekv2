@@ -356,8 +356,9 @@ interface StubOptions {
    *  asked by `startTime`/`endTime` without `cookId`, instead of the route's
    *  usual charge. */
   readonly historyWindowCharge?: string;
-  /** #718: that window page leaves out its last Reading. */
-  readonly historyWindowShort?: boolean;
+  /** #718: that window page leaves out its last Reading (`short`), or holds
+   *  every Reading but reports `hasMore` with a token (`more`). */
+  readonly historyWindowFault?: 'short' | 'more';
   /** #688: GET /temperatures/history?cookId= selects the Readings by their
    *  `cookId` tag (the pre-#588 behaviour), by time with no `endTime`, or
    *  with a Reading of another sender's in the window, or only the window's
@@ -2113,14 +2114,29 @@ async function startStub(options: StubOptions = {}): Promise<Stub> {
         if (deviceId === SIM_DEVICE && windowEnd !== null) {
           // #718: the history cookId group's baseline, the Cook's window asked
           // by time without `cookId`: the same Readings, [startTime, endTime).
-          const from = Date.parse(url.searchParams.get('startTime') ?? '');
+          // As get-history.ts's parseHistoryQuery: a time that does not parse,
+          // or startTime not before endTime, is a 400; no startTime is unbounded.
+          const startParam = url.searchParams.get('startTime');
+          const from = startParam === null ? -Infinity : Date.parse(startParam);
           const to = Date.parse(windowEnd);
+          if (Number.isNaN(from) || Number.isNaN(to) || from >= to) {
+            send(400, errorBody('VALIDATION_ERROR'), route);
+            return;
+          }
           const limit = Number(url.searchParams.get('limit') ?? '100');
           const all = windowReadings
             .filter(r => Date.parse(r.timestamp) >= from && Date.parse(r.timestamp) < to)
             .map(r => ({ ...simReading(r.timestamp), ...(r.cookId ? { cookId: r.cookId } : {}) }));
-          if (options.historyWindowShort) all.pop();
-          send(200, pageOf(all, limit, 'b-').body, route, options.historyWindowCharge);
+          if (options.historyWindowFault === 'short') all.pop();
+          const { body } = pageOf(all, limit, 'b-');
+          send(
+            200,
+            options.historyWindowFault === 'more'
+              ? { ...body, hasMore: true, continuationToken: `b-${all.length}` }
+              : body,
+            route,
+            options.historyWindowCharge
+          );
           return;
         }
         if (deviceId === SIM_DEVICE && !url.searchParams.has('startTime')) {
@@ -5513,13 +5529,29 @@ describe('history cookId (#688, against the stub and a fake simdevice)', () => {
   });
 
   it('(b) #718: fails when the window without cookId holds a different number of Readings, so the charges are not like for like', async () => {
-    const result = await runWindow({ historyWindowShort: true });
+    const result = await runWindow({ historyWindowFault: 'short' });
 
     expect(result.exitCode).not.toBe(0);
     expect(result.failures).toHaveLength(1);
     expect(result.failures[0]).toContain(`FAIL ${GROUP} ${COST}`);
     expect(result.failures[0]).toMatch(
       /the window without cookId holds \d+ Reading\(s\), the cookId page \d+: not the same page/
+    );
+  });
+
+  it('(b) #718: fails when the window without cookId has more pages, even with as many Readings on the first', async () => {
+    const result = await runWindow({ historyWindowFault: 'more' });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toContain(`FAIL ${GROUP} ${COST}`);
+    const [cookIdLine] = result.lines.filter(line =>
+      line.startsWith('METRIC history-readings-cookid ')
+    );
+    const readings = cookIdLine.split(' ')[2];
+    expect(result.failures[0]).toContain(
+      `the window without cookId holds ${readings} Reading(s), the cookId page ${readings}: ` +
+        'not the same page (hasMore true)'
     );
   });
 

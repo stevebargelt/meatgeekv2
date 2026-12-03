@@ -323,7 +323,7 @@ export default defineProofs('history cookId', () => {
             run.ended
           );
           // Stopped whether or not the tagged Readings showed: no Cook is left
-          // running on the twin (step 7 would stop it too).
+          // running on the twin (step 8 would stop it too).
           const response = await stopCook(api, active.id);
           return { sending, response };
         });
