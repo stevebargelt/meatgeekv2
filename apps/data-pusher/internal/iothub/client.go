@@ -462,12 +462,17 @@ func (c *AzureClient) ensureConnectedLocked(ctx context.Context) error {
 	// connect and drop later; its markLost must not clear the next one.
 	c.attempts++
 	attempt := c.attempts
-	// Closes lost before clearing liveGen: a loss that lands before the
-	// Store below is caught by the check after it, one after by this CAS.
+	// liveMu orders markLost against the Store below: a loss either comes
+	// first (lost is closed, so the Store is skipped) or clears the Store.
+	// liveGen is cleared before lost closes, so whoever wakes on lost (the
+	// supervisor's backoff) already reads Connected false.
+	var liveMu sync.Mutex
 	markLost := func() {
 		lostOnce.Do(func() {
-			close(lost)
+			liveMu.Lock()
+			defer liveMu.Unlock()
 			c.liveGen.CompareAndSwap(attempt, 0)
+			close(lost)
 		})
 	}
 
@@ -493,12 +498,13 @@ func (c *AzureClient) ensureConnectedLocked(ctx context.Context) error {
 
 	c.mqttClient = client
 	c.gen = gen
-	c.liveGen.Store(attempt)
+	liveMu.Lock()
 	select {
-	case <-lost: // lost while Connect returned: markLost's CAS found liveGen still 0
-		c.liveGen.CompareAndSwap(attempt, 0)
+	case <-lost: // lost while Connect returned: the connection is not up
 	default:
+		c.liveGen.Store(attempt)
 	}
+	liveMu.Unlock()
 	c.lost = lost
 	c.markLost = markLost
 	logrus.WithContext(ctx).WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
