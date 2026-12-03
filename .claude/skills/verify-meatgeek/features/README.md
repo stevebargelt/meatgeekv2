@@ -60,7 +60,8 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
 
 - [Devices](./devices.md): the Devices page, connection state, rename and release.
 - [Claim a Device](./claim-device.md): claim by Device ID and claim code, wrong-code error.
+  **Proven** by `journeys/claim-device.mjs`.
 - [Start and stop a Cook](./start-stop-cook.md): start from a Device or the Cooks page, live
-  panel, stop.
+  panel, stop. **Proven** (from the Device row) by `journeys/start-stop-cook.mjs`.
 - [Cook history](./cook-history.md): the Cooks list and a finished Cook's page and chart.
   **Proven** by `journeys/cook-history.mjs`.

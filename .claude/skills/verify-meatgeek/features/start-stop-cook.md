@@ -34,9 +34,15 @@ Preconditions:
 - **Proof.** Shots of the filled form, the started Cook, the live panel with the Reading, and the stopped Cook; the read-backs in `steps.log`.
 - **Cleanup.** If the journey fails between start and stop, stop the Cook with `verify.sh api POST /cooks/<uuid>/stop` and say so in `steps.log`.
 
+- **Proven by** `journeys/start-stop-cook.mjs` (start from the Device row, twin names the
+  Cook, live Reading 231 °F, stop, read-back). It spawns simdevice itself and stops the
+  Cook through the API if anything fails between start and stop.
+
 ## Gotchas
 
 - Starting a Cook on a real Device changes its twin and can notify the owner's phone. Only the Verification Device.
+- `GET /temperatures/current/<device>` answers 404 until the Device's first Reading: expected,
+  not a failure.
 - The live panel shows `No reading for …` until the first Reading of this Cook arrives; simdevice must run with `--twin` so its Readings carry the Cook.
 - A Reading belongs to a Cook by the cook id the Device stamps (issue #428); for a few seconds after start the Device may not have it yet.
 - Cook names are not unique; assert on the URL's id.

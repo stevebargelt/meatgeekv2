@@ -28,6 +28,10 @@ Preconditions:
 - **Read-back.** `api('GET', '/devices')` lists `meatgeek-dev-verify` with name `Verify smoker`.
 - **Proof.** Shots of the error and of the claimed row; the claim code never appears in `steps.log`, a shot or an ARIA file (type it after the `wrong-code` shot, and shoot after submit).
 
+- **Proven by** `journeys/claim-device.mjs` (wrong code, right code, read-back). It
+  claims the Verification Device as `Verify smoker`; to run it again, release the Device
+  first (devices.md) and run `simdevice --twin --count 0` for a fresh code.
+
 ## Gotchas
 
 - The claim code is a secret: it is in the form field while typing. Never shoot or snapshot between typing it and submitting.
