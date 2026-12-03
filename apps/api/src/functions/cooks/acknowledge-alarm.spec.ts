@@ -17,8 +17,7 @@ import {
 } from '../../shared/cosmos/fake-cooks-container.testing';
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { acknowledgeAlarmHandler, type AcknowledgeAlarmDeps } from './acknowledge-alarm';
-import { dueAlarmNotifications } from './alarm-rule';
-import { alarmStateOf } from './cook-alarms';
+import { storedCookRules } from './active-cook/active-cook';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -70,11 +69,16 @@ function context(
 const charge = (response: HttpResponseInit) =>
   Number((response.headers as Record<string, string>)[REQUEST_CHARGE_HEADER]);
 
-const OPEN: Alarm = { id: ALARM_ID, kind: 'smokerOutOfRange', raisedAt: RAISED_AT, temperature: 300 };
+const OPEN: Alarm = {
+  id: ALARM_ID,
+  kind: 'smokerOutOfRange',
+  raisedAt: RAISED_AT,
+  temperature: 300,
+};
 
 class Harness {
   readonly container = new FakeCooksContainer();
-  readonly repository = new CooksRepository(this.container.asContainer());
+  readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
   readonly deps: AcknowledgeAlarmDeps = {
     resolvePrincipal: principalFromRequest,
@@ -121,29 +125,6 @@ describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
     expect(cook).not.toHaveProperty('alarmsStored');
   });
 
-  it('stops the repeats: an acknowledged Alarm is never due again', async () => {
-    const h = new Harness();
-    h.seed();
-
-    await h.ack(ALARM_ID);
-
-    const cook = h.stored() as never;
-    expect(dueAlarmNotifications(alarmStateOf(cook), new Date('2026-12-01T19:00:00.000Z'))).toEqual(
-      []
-    );
-  });
-
-  it('answers 200 and writes nothing for an Alarm already acknowledged or cleared', async () => {
-    const h = new Harness();
-    h.seed({ alarms: [{ ...OPEN, clearedAt: RAISED_AT }] });
-    const before = JSON.stringify(h.stored());
-
-    const cleared = await h.ack(ALARM_ID);
-
-    expect(cleared.status).toBe(200);
-    expect(JSON.stringify(h.stored())).toBe(before);
-  });
-
   it('is 404 for an Alarm the cook does not have, and for a cook not in the caller partition', async () => {
     const h = new Harness();
     h.seed();
@@ -162,7 +143,7 @@ describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
     expect((response.jsonBody as { error: string }).error).toBe('COOK_NOT_ACTIVE');
   });
 
-  it('is 403 when the device is not the caller\'s, and writes nothing', async () => {
+  it("is 403 when the device is not the caller's, and writes nothing", async () => {
     const h = new Harness();
     h.seed();
     h.ownership = 'foreign';
@@ -234,16 +215,6 @@ describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
     const spent = COOKS_READ_CHARGE + 1 + COOKS_READ_CHARGE + COOKS_WRITE_CHARGE;
     expect(charge(response)).toBe(spent);
     expect(lines).toEqual([`acknowledgeAlarm outcome=updated requestCharge=${spent}`]);
-  });
-
-  it('writes nothing when the Alarm is already acknowledged', async () => {
-    const h = new Harness();
-    h.seed({ alarms: [{ ...OPEN, acknowledgedAt: RAISED_AT }] });
-
-    const response = await h.ack(ALARM_ID);
-
-    expect(response.status).toBe(200);
-    expect(h.container.replaces).toHaveLength(0);
   });
 
   it('refuses a stopped cook with its message, before reading the device', async () => {

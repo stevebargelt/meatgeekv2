@@ -6,11 +6,8 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import {
-  getCooksRepository,
-  type CooksRepository,
-  type StoredCookDocument,
-} from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { isPlainObject } from '../../shared/cosmos/users-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
@@ -21,9 +18,13 @@ import {
   readJsonBody,
   validationError,
 } from '../devices/devices-http';
-import { smokerFields, smokerReachDropped, smokerStateOf, smokerTargetChange } from './cook-smoker';
+import {
+  changeOn,
+  invalidSmokerRange,
+  invalidSmokerTarget,
+  type ActiveCookEvent,
+} from './active-cook/active-cook';
 import { deviceNotOwnedBody } from './device-ownership';
-import { changeSmokerRange, invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
 /**
@@ -32,11 +33,12 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  *
  * - PUT /cooks/{cookId}/smoker-target, `{ "smokerTarget": <°F> }`: the value
  *   joins the Smoker Target history at the server's clock, becomes the current
- *   Smoker Target and makes Smoker Ready pending again (./cook-smoker.ts
- *   `smokerTargetChange`). The value already current changes nothing.
+ *   Smoker Target and makes Smoker Ready pending again (the Active Cook
+ *   module's Smoker Target set, ./active-cook/active-cook.ts). The value
+ *   already current changes nothing.
  * - PUT /cooks/{cookId}/smoker-range, `{ "smokerRange": <±°F> }`: the Smoker
- *   Range from now on. Smoker Ready is kept (./smoker-rule.ts
- *   `changeSmokerRange`). The range already set changes nothing.
+ *   Range from now on. Smoker Ready is kept (the module's Smoker Range set).
+ *   The range already set changes nothing.
  *
  * A request that changes nothing writes nothing and answers 200 with the cook.
  * Order of checks and the conditional write are those of
@@ -63,18 +65,13 @@ const defaultDeps: UpdateCookSmokerDeps = {
   now: () => new Date(),
 };
 
-/** One of the two routes: its body field, its rule and its write. */
+/** One of the two routes: its body field, its validation and its event. */
 interface SmokerEdit {
   readonly operation: string;
   readonly field: 'smokerTarget' | 'smokerRange';
   readonly invalid: (value: unknown) => string | undefined;
-  /** What changes, as in ./update-cook-targets.ts: the fields to write, or
-   *  `undefined` when nothing changes. */
-  readonly change: (
-    cook: StoredCookDocument,
-    value: number,
-    at: string
-  ) => Partial<StoredCookDocument> | undefined;
+  /** The Active Cook event the body's value stands for, at `at`. */
+  readonly event: (value: number, at: string) => ActiveCookEvent;
   readonly notActiveMessage: string;
   readonly failedMessage: string;
 }
@@ -83,11 +80,7 @@ const SMOKER_TARGET_EDIT: SmokerEdit = {
   operation: 'updateSmokerTarget',
   field: 'smokerTarget',
   invalid: invalidSmokerTarget,
-  change: (cook, temperature, at) => {
-    const fields = smokerTargetChange(cook, temperature, at);
-    // #237's smoker reach is gone (#368): every write of the rules drops it.
-    return fields === undefined ? undefined : { ...fields, ...smokerReachDropped(cook) };
-  },
+  event: (smokerTarget, at) => ({ kind: 'smokerTargetSet', smokerTarget, at }),
   notActiveMessage: 'The Smoker Target can be changed only on a running cook',
   failedMessage: 'Failed to change the Smoker Target',
 };
@@ -96,12 +89,7 @@ const SMOKER_RANGE_EDIT: SmokerEdit = {
   operation: 'updateSmokerRange',
   field: 'smokerRange',
   invalid: invalidSmokerRange,
-  change: (cook, range) => {
-    const before = smokerStateOf(cook);
-    const after = changeSmokerRange(before, range);
-    if (after === before) return undefined;
-    return { ...smokerFields(after), ...smokerReachDropped(cook) };
-  },
+  event: smokerRange => ({ kind: 'smokerRangeSet', smokerRange }),
   notActiveMessage: 'The Smoker Range can be changed only on a running cook',
   failedMessage: 'Failed to change the Smoker Range',
 };
@@ -180,8 +168,10 @@ async function updateCookSmoker(
     }
 
     const at = deps.now().toISOString();
-    const result = await repository.updateActiveCook(userId, cookId, cook =>
-      edit.change(cook, value, at)
+    const result = await repository.updateActiveCook(
+      userId,
+      cookId,
+      changeOn(edit.event(value, at))
     );
     spent += result.requestCharge;
     context.log(`${edit.operation} outcome=${result.outcome} requestCharge=${spent}`);

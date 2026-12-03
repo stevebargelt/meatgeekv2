@@ -151,6 +151,25 @@ model {
         session -> collector 'cook id and correlation id'
       }
 
+      otelcol = app 'telemetry collector' {
+        technology 'OpenTelemetry Collector (OCB build, apps/collector), systemd meatgeek-otelcol'
+        description '''
+          Installed by onboarding (#584) from the release collector-v<version>, with
+          apps/collector/config.sample.yaml. Receives OTLP from the controller and the pusher on
+          127.0.0.1 only, reads their two journald units, queues on disk in /var/lib/meatgeek-otelcol,
+          and exports traces, logs and metrics signed in as the device-telemetry Entra app with an
+          RSA key the Pi made for itself (its certificate is on the app, named by the device id).
+        '''
+        link https://github.com/stevebargelt/meatgeekv2/tree/main/apps/collector 'Source'
+      }
+
+      pusher.tracing -> otelcol 'OTLP/HTTP, 127.0.0.1:4318' {
+        description 'OTEL_EXPORTER_OTLP_ENDPOINT in meatgeek-pusher.service.'
+      }
+      controller -> otelcol 'OTLP/HTTP, 127.0.0.1:4318' {
+        description 'OTEL_EXPORTER_OTLP_ENDPOINT in meatgeek-controller.service.'
+      }
+
       pusher.collector -> controller 'GET get_status, every 5 s' {
         technology 'HTTP, local'
         description 'GET /api/robots/MeatGeekBot/commands/get_status on DEVICE_URL (default http://localhost:3000).'
@@ -791,12 +810,9 @@ model {
         identity, because ingestion is AAD-only (HAR-150, #182).
       '''
     }
-    edge.pusher.tracing -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
+    edge.otelcol -[planned]-> cloud.observability.collector 'OTLP/HTTP, traces, logs and metrics' {
       #notBuilt
-      description 'The exporter is in the code; it is a no-op until OTEL_EXPORTER_OTLP_ENDPOINT is set. ADR 0022 points it at a collector on the Pi, which signs in as the device-telemetry app and posts here.'
-    }
-    edge.controller -[planned]-> cloud.observability.collector 'OTLP/HTTP' {
-      #notBuilt
+      description 'Onboarding installs and configures it (#584); no span from a Pi has been seen here yet (#433 ticket 6c proves it).'
     }
     web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing, Reading-to-screen latency, sign-ins, web vitals (JS SDK)'
     cloud.ingest.iothub -> cloud.observability.logs 'diagnostic settings'
@@ -1043,7 +1059,12 @@ model {
   operator -> meatgeek.cloud.ingest.dps 'enrol-device.sh / revoke-device.sh' {
     #live
     technology 'az iot dps, --auth-type key'
-    description 'enrol-device.sh creates the individual enrollment from the public certificate the Pi printed (onboard-pi.sh runs it); the key never leaves the Pi. revoke-device.sh disables the enrollment and the IoT Hub device identity and deletes nothing. enrol-device.sh refuses a revoked device (exit 4) unless REINSTATE=1.'
+    description 'enrol-device.sh creates the individual enrollment from the public certificate the Pi printed (onboard-pi.sh runs it); the key never leaves the Pi. revoke-device.sh disables the enrollment and the IoT Hub device identity and deletes nothing there. enrol-device.sh refuses a revoked device (exit 4) unless REINSTATE=1.'
+  }
+  operator -> entra 'onboard-pi.sh / revoke-device.sh: the Device\'s telemetry certificate' {
+    #live
+    technology 'az ad app credential, Microsoft Graph'
+    description 'onboard-pi.sh adds the RSA certificate the Pi made to the device-telemetry app, named by the device id (#584); revoke-device.sh removes every certificate with that name (#585). A Release keeps it: the Device is unchanged, only its Owner is (ADR 0022). CI passes --skip-telemetry: its identity has no Graph access (ADR 0017).'
   }
 
   // Simulated device (dev acceptance).

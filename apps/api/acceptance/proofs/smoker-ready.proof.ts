@@ -30,7 +30,7 @@ import {
 /**
  * Smoker Ready for a changed Smoker Target on dev (#295, #370): the Owner
  * changes a running Cook's Smoker Target, and Smoker Ready fires for the new
- * one. The rule is apps/api/src/functions/cooks/smoker-rule.ts, run on each
+ * one. The rule is apps/api/src/functions/cooks/active-cook/smoker-rule.ts, run on each
  * batch of Readings by recordTargetsReached (#368); the routes are #369's.
  *
  * The Cook starts at {@link FIRST_SMOKER_TARGET} and its Smoker Range is set

@@ -14,6 +14,9 @@ StateDirectory=meatgeek-pusher
 StateDirectoryMode=0700
 WorkingDirectory=/var/lib/meatgeek-pusher
 ExecStart=/usr/local/bin/meatgeek-pusher
+# Traces go to the collector on this Pi (meatgeek-otelcol.service), which
+# listens on loopback only.
+Environment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 Restart=on-failure
 RestartSec=10
 

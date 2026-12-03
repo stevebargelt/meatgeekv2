@@ -316,7 +316,7 @@ func (c *AzureClient) resolve(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if host != c.hostName {
-		logrus.WithFields(logrus.Fields{"from": c.hostName, "to": host}).Info("iothub: hub assigned")
+		logrus.WithContext(ctx).WithFields(logrus.Fields{"from": c.hostName, "to": host}).Info("iothub: hub assigned")
 		c.dropLocked()
 	}
 	c.hostName = host
@@ -371,7 +371,7 @@ func (c *AzureClient) supervise(ctx context.Context) {
 		var lost chan struct{}
 		if err == nil {
 			c.mu.Lock()
-			err = c.ensureConnectedLocked()
+			err = c.ensureConnectedLocked(ctx)
 			lost = c.lost
 			c.mu.Unlock()
 		}
@@ -415,8 +415,9 @@ func (c *AzureClient) supervise(ctx context.Context) {
 }
 
 // ensureConnectedLocked makes sure we have a live MQTT session. Each new
-// connection is handed to the twin. Caller must hold c.mu.
-func (c *AzureClient) ensureConnectedLocked() error {
+// connection is handed to the twin. Caller must hold c.mu. ctx only joins the
+// `connected` line to the caller's span (a publish's), when it has one.
+func (c *AzureClient) ensureConnectedLocked(ctx context.Context) error {
 	if c.mqttClient != nil && c.mqttClient.IsConnectionOpen() {
 		return nil
 	}
@@ -459,7 +460,7 @@ func (c *AzureClient) ensureConnectedLocked() error {
 	c.gen++
 	c.lost = lost
 	c.markLost = markLost
-	logrus.WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
+	logrus.WithContext(ctx).WithFields(logrus.Fields{"hub": c.hostName, "auth": "x509"}).Info("iothub: connected")
 	if c.twin != nil {
 		c.twin.connected(twinConn{client: client, lost: lost})
 	}
@@ -537,7 +538,7 @@ func (c *AzureClient) connectForPublish(ctx context.Context) (publishConn, error
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	err := c.ensureConnectedLocked()
+	err := c.ensureConnectedLocked(ctx)
 	return publishConn{client: c.mqttClient, lost: c.lost, gen: c.gen}, err
 }
 
@@ -621,7 +622,7 @@ func (c *AzureClient) PublishTelemetry(ctx context.Context, payload []byte, prop
 		// The caller gave up; the connection is not at fault.
 		return err
 	}
-	logrus.WithError(err).Warn("iothub: publish failed, retrying once")
+	logrus.WithContext(ctx).WithError(err).Warn("iothub: publish failed, retrying once")
 	c.mu.Lock()
 	if c.gen == gen {
 		c.dropLocked()
@@ -803,7 +804,7 @@ func NewMockClient() *MockClient { return &MockClient{} }
 
 // PublishTelemetry records the call (deep-copying payload + properties
 // so caller-side mutations after the call do not corrupt the log).
-func (m *MockClient) PublishTelemetry(_ context.Context, payload []byte, properties map[string]string) error {
+func (m *MockClient) PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -816,7 +817,7 @@ func (m *MockClient) PublishTelemetry(_ context.Context, payload []byte, propert
 
 	m.calls = append(m.calls, MockPublishCall{Payload: payloadCopy, Properties: propsCopy})
 
-	logrus.WithFields(logrus.Fields{
+	logrus.WithContext(ctx).WithFields(logrus.Fields{
 		MessageIDPropertyName:     properties[MessageIDPropertyName],
 		CorrelationIDPropertyName: properties[CorrelationIDPropertyName],
 		"payloadBytes":            len(payload),

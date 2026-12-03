@@ -1,4 +1,5 @@
-import { getCooksRepository, type CooksRepository } from '../cosmos/cooks-repository';
+import type { CooksRepository } from '../cosmos/cooks-repository';
+import { getCooksRepository } from '../../functions/cooks/get-cooks-repository';
 import {
   DeviceTwinError,
   getDeviceTwinClient,

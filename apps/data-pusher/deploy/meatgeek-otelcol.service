@@ -1,0 +1,38 @@
+[Unit]
+Description=MeatGeek telemetry collector (OTLP on 127.0.0.1, journald, to Azure Monitor)
+Documentation=https://github.com/stevebargelt/meatgeekv2/blob/main/docs/devices/runbook.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=meatgeek
+Group=meatgeek
+# The journald receiver runs journalctl, which reads the system journal only
+# as a member of systemd-journal.
+SupplementaryGroups=systemd-journal
+# /var/lib/meatgeek-otelcol: the Device's telemetry key and certificate
+# (identity/telemetry.pem) and the disk-backed queue.
+StateDirectory=meatgeek-otelcol
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/meatgeek-otelcol
+ExecStart=/usr/local/bin/meatgeek-otelcol --config=/etc/meatgeek-otelcol/config.yaml
+Restart=on-failure
+RestartSec=10
+
+# AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_CERTIFICATE_PATH, the three
+# AZURE_MONITOR_*_ENDPOINT URLs and MEATGEEK_COLLECTOR_STORAGE, written by
+# remote-install.sh start, which onboard-pi.sh runs (mode 0640, root:meatgeek). No secret: the collector signs in
+# with the Device's own certificate.
+EnvironmentFile=/etc/meatgeek-otelcol/env
+
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

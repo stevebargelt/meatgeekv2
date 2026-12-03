@@ -1,7 +1,7 @@
 import type { UserPreferences } from '@meatgeekv2/api-interfaces';
 
 import { isPlainObject, type UserProfileInput } from '../../shared/cosmos/users-repository';
-import { invalidSmokerRange } from '../cooks/smoker-rule';
+import { invalidSmokerRange } from '../cooks/active-cook/active-cook';
 
 /**
  * HAR-27 (MG-81) — validation of the PUT /users/me body. Returns the cleaned

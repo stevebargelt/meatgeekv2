@@ -13,11 +13,8 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import {
-  CooksRepository,
-  getCooksRepository,
-  type StoredCookDocument,
-} from '../../shared/cosmos/cooks-repository';
+import { CooksRepository, type StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
@@ -111,7 +108,11 @@ const defaultEndStoppedCookActivityDeps: EndStoppedCookActivityDeps = {
   getStoredCook: (userId, cookId) => getCooksRepository().getStoredCook(userId, cookId),
   getDeviceOwnership,
   end: (cook, unit, warn, log) =>
-    endCookActivity(cook, { getChannels: getSharedApnsClient, now: () => new Date(), warn, log }, unit),
+    endCookActivity(
+      cook,
+      { getChannels: getSharedApnsClient, now: () => new Date(), warn, log },
+      unit
+    ),
 };
 
 /**

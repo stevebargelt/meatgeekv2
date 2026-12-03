@@ -7,6 +7,29 @@ A rule earns a place with at least two review findings or one incident that ship
 one means merging or retiring another. Code comments cite a rule by its heading, so a renamed heading means fixing
 its citations (`git grep`).
 
+## Enforced by lint
+
+These are errors in every TypeScript project (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`), from
+`.eslintrc.type-aware.json`. A reviewer does not check them by hand; `nx lint` does.
+
+- A `switch` over a union names every member; a `default` does not stand in for one, so a new member fails lint
+  until each switch decides. Enforced by `@typescript-eslint/switch-exhaustiveness-check`.
+- Every promise is awaited, `.catch`ed where it is made, or marked `void`, and no async function goes where a `void`
+  callback is expected. Enforced by `@typescript-eslint/no-floating-promises` and `@typescript-eslint/no-misused-promises`.
+- Only an `Error` (or a subclass) is thrown, never a string or plain object. Enforced by
+  `@typescript-eslint/only-throw-error`.
+- No `any`, no `!`, and no `as` except `as const`: each switches the type checker off. Enforced by
+  `@typescript-eslint/no-explicit-any`, `@typescript-eslint/no-non-null-assertion` and
+  `@typescript-eslint/consistent-type-assertions`.
+
+The violations that existed when these were turned on are recorded per file and rule in
+`tools/lint-baseline/baseline.json`, and the baseline only shrinks. Enforced by `tools/lint-baseline/check.mjs`, which
+each project's `nx lint` runs: a file that holds more of a rule than recorded fails (an `eslint-disable` comment
+does not hide one), and so does a record above
+today's count until `node tools/lint-baseline/check.mjs --prune` lowers it. A file a change touches leaves with fewer
+violations than it came with, and the baseline is never raised by hand. See
+[tools/lint-baseline](tools/lint-baseline/README.md).
+
 ## Stored shapes and cooks in flight
 
 A change to what a stored document holds (a cook, a device, a user) says what happens to documents written before

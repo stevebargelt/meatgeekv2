@@ -6,7 +6,8 @@ import type {
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
-import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './target-alerts';
+import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../target-alerts';
+import type { AlarmRuleStored } from './stored-types';
 
 /**
  * The Alarm rule and its kinds: Smoker out of Range (#296, spec #293) and
@@ -88,31 +89,18 @@ export const ALARM_CATEGORY = 'ALARM_RAISED';
 
 export type { Alarm, AlarmKind };
 
-/** Stored only. */
-export interface AlarmRuleStored {
-  /** The first Reading of the current excursion while no Alarm is open. */
-  readonly outSince?: string;
-  /** The first Reading back inside while an Alarm is open. */
-  readonly insideSince?: string;
-  /** The newest Reading time looked at. */
-  readonly seen?: string;
-  /** Food Port → the first Reading without a temperature, while no Alarm is open for it. */
-  readonly foodLostSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
-  /** Food Port → the first Reading back with a temperature, while an Alarm is open for it. */
-  readonly foodBackSince?: Readonly<Partial<Record<FoodPortKey, string>>>;
-  /** The newest Reading time the Food Probe Lost rule looked at. */
-  readonly foodSeen?: string;
-  /** Alarm id → when its last Notification was sent (server clock). */
-  readonly notifiedAt?: Readonly<Record<string, string>>;
-}
-
 /** A Food Port as a stored record key. */
 export type FoodPortKey = `${FoodPort}`;
 
 /** What the Food Probe Lost rule needs of a Cut. */
 export type FoodPortCut = Pick<Cut, 'id' | 'foodPort'>;
 
-const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
+/** Food Ports 1 to 4, in order. A function, not a module constant, so each
+ *  test that runs it covers the list (a static mutant is credited only to
+ *  specs that reload the module). */
+export function foodPorts(): readonly FoodPort[] {
+  return [1, 2, 3, 4];
+}
 
 export interface AlarmRuleState {
   readonly alarms: readonly Alarm[];
@@ -258,7 +246,7 @@ export function applyFoodProbeAlarmReadings(
     if (!isNewer(reading.timestamp, newest) || !isNewer(reading.timestamp, smokerSeen)) continue;
     newest = reading.timestamp;
     const at = reading.timestamp;
-    for (const port of FOOD_PORTS) {
+    for (const port of foodPorts()) {
       const key: FoodPortKey = `${port}`;
       const cut = cuts.find(c => c.foodPort === port);
       const present = foodTemp(reading, port) !== undefined;
@@ -308,7 +296,7 @@ export function applyFoodProbeAlarmReadings(
   }
   type Counts = Readonly<Partial<Record<FoodPortKey, string>>>;
   const same = (a: Counts | undefined, b: Counts): boolean =>
-    FOOD_PORTS.every(port => a?.[`${port}`] === b[`${port}`]);
+    foodPorts().every(port => a?.[`${port}`] === b[`${port}`]);
   const unchanged =
     alarms === state.alarms &&
     same(state.stored.foodLostSince, lostSince) &&

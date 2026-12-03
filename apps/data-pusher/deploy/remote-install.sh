@@ -6,16 +6,22 @@
 # the owner types the sudo password once per phase:
 #
 #   sudo bash /tmp/meatgeek-onboard/remote-install.sh install --device-id <id>
-#   sudo bash /tmp/meatgeek-onboard/remote-install.sh start --device-id <id> --id-scope <scope>
+#   sudo bash /tmp/meatgeek-onboard/remote-install.sh start --device-id <id> --id-scope <scope> \
+#     --tenant-id <uuid> --client-id <uuid> --traces-endpoint <url> \
+#     --logs-endpoint <url> --metrics-endpoint <url>
 #
 # install  creates the meatgeek user, installs the binaries, the udev rule and
 #          the units, turns I2C on, creates the device identity and copies
 #          its certificate (never its key) to /tmp/meatgeek-onboard/device.crt,
-#          starts the controller, sets every NetworkManager Wi-Fi
+#          installs the telemetry collector (binary, config, unit) and creates
+#          the Device's RSA telemetry key and certificate, copying the
+#          certificate (never the key) to /tmp/meatgeek-onboard/telemetry.crt
+#          (#584), starts the controller, sets every NetworkManager Wi-Fi
 #          connection to retry forever, and installs and starts the Wi-Fi
 #          watchdog (#554). It changes only what differs, so a second run
 #          changes nothing.
-# start    writes the pusher's env file, (re)starts the pusher, waits for it to
+# start    writes the collector's env file and (re)starts the collector, writes
+#          the pusher's env file, (re)starts the pusher, waits for it to
 #          register and print its claim code, and removes /tmp/meatgeek-onboard.
 #
 # Exit codes: 0 success, 2 usage, 4 I2C was just turned on (reboot, then run
@@ -33,6 +39,12 @@ ROOT=${MEATGEEK_ROOT:-}
 
 readonly SVC_USER=meatgeek
 readonly STATE_DIR=/var/lib/meatgeek-pusher
+# The collector's state: the Device's telemetry identity (one PEM, key then
+# certificate, as azure_auth wants it) and the disk-backed queue.
+readonly OTELCOL_STATE_DIR=/var/lib/meatgeek-otelcol
+readonly TELEMETRY_PEM=$OTELCOL_STATE_DIR/identity/telemetry.pem
+# Days the self-signed telemetry certificate is valid; Entra takes its dates.
+readonly TELEMETRY_CERT_DAYS=3650
 readonly BUNDLE_DIR=/tmp/meatgeek-onboard
 readonly CLAIM_BEGIN=MEATGEEK-CLAIM-BEGIN
 readonly CLAIM_END=MEATGEEK-CLAIM-END
@@ -59,6 +71,8 @@ usage() {
   cat <<'EOF'
 usage: remote-install.sh install --device-id <id>
        remote-install.sh start --device-id <id> --id-scope <scope>
+           --tenant-id <uuid> --client-id <uuid> --traces-endpoint <url>
+           --logs-endpoint <url> --metrics-endpoint <url>
 
 Run as root on the Pi by onboard-pi.sh. See onboard-pi.sh and
 docs/devices/runbook.md.
@@ -83,11 +97,24 @@ esac
 
 DEVICE_ID=""
 ID_SCOPE=""
+TENANT_ID=""
+CLIENT_ID=""
+TRACES_ENDPOINT=""
+LOGS_ENDPOINT=""
+METRICS_ENDPOINT=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --device-id | --id-scope)
+    --device-id | --id-scope | --tenant-id | --client-id | --traces-endpoint | --logs-endpoint | --metrics-endpoint)
       [[ $# -ge 2 && -n "$2" ]] || die "$EXIT_USAGE" "$1 needs a value"
-      if [[ $1 == --device-id ]]; then DEVICE_ID=$2; else ID_SCOPE=$2; fi
+      case "$1" in
+        --device-id) DEVICE_ID=$2 ;;
+        --id-scope) ID_SCOPE=$2 ;;
+        --tenant-id) TENANT_ID=$2 ;;
+        --client-id) CLIENT_ID=$2 ;;
+        --traces-endpoint) TRACES_ENDPOINT=$2 ;;
+        --logs-endpoint) LOGS_ENDPOINT=$2 ;;
+        --metrics-endpoint) METRICS_ENDPOINT=$2 ;;
+      esac
       shift 2
       ;;
     *) die "$EXIT_USAGE" "unexpected argument $1" ;;
@@ -98,6 +125,14 @@ done
   die "$EXIT_USAGE" "--device-id '$DEVICE_ID' is not valid: use 1 to 128 letters, digits, '-', '.', '_' or ':'"
 if [[ $PHASE == start ]]; then
   [[ "$ID_SCOPE" =~ ^[A-Za-z0-9]{1,64}$ ]] || die "$EXIT_USAGE" "--id-scope '$ID_SCOPE' is not a DPS ID scope"
+  uuid_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+  [[ "$TENANT_ID" =~ $uuid_re ]] || die "$EXIT_USAGE" "--tenant-id '$TENANT_ID' is not a UUID"
+  [[ "$CLIENT_ID" =~ $uuid_re ]] || die "$EXIT_USAGE" "--client-id '$CLIENT_ID' is not a UUID"
+  # The env file holds one value per line: no spaces, quotes or newlines.
+  url_re='^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%-]*$'
+  for url in "$TRACES_ENDPOINT" "$LOGS_ENDPOINT" "$METRICS_ENDPOINT"; do
+    [[ "$url" =~ $url_re ]] || die "$EXIT_USAGE" "'$url' is not an https ingestion URL (pass --traces-endpoint, --logs-endpoint and --metrics-endpoint)"
+  done
 fi
 
 if [[ -z "$ROOT" && "$(id -u)" -ne 0 ]]; then
@@ -254,6 +289,55 @@ ensure_wifi_watchdog() {
   fi
 }
 
+# The Device's telemetry identity (#584): an RSA key and a self-signed
+# certificate made here, on the Device, as the service user. Entra refuses the
+# DPS key (ECDSA) as an app credential, so this is a second key. An existing
+# one is kept, so a re-run registers the same certificate. Only the
+# certificate is copied to the bundle, for the laptop to add to the
+# device-telemetry app.
+ensure_telemetry_identity() {
+  local state id pem crt
+  state=$(p "$OTELCOL_STATE_DIR")
+  id=$state/identity
+  pem=$(p "$TELEMETRY_PEM")
+  crt=$BUNDLE/telemetry.crt
+  command -v openssl >/dev/null 2>&1 || die 1 "openssl is not installed on the Pi; run: sudo apt install openssl"
+  # The unit's StateDirectory= would create it at the collector's first
+  # start; the identity is made before that.
+  mkdir -p "$id"
+  chown "$SVC_USER:$SVC_USER" "$state" "$id"
+  chmod 0700 "$state" "$id"
+  if [[ ! -f "$pem" ]]; then
+    rm -f "$id/telemetry.key.new" "$id/telemetry.crt.new" "$pem.new"
+    (
+      umask 077
+      runuser -u "$SVC_USER" -- openssl req -x509 -newkey rsa:2048 -nodes -sha256 \
+        -days "$TELEMETRY_CERT_DAYS" -subj "/O=MeatGeek/CN=$DEVICE_ID" \
+        -keyout "$id/telemetry.key.new" -out "$id/telemetry.crt.new" 2>/dev/null &&
+        cat "$id/telemetry.key.new" "$id/telemetry.crt.new" >"$pem.new"
+    ) || {
+      rm -f "$id/telemetry.key.new" "$id/telemetry.crt.new" "$pem.new"
+      die 1 "could not create the telemetry key and certificate (openssl req)"
+    }
+    rm -f "$id/telemetry.key.new" "$id/telemetry.crt.new"
+    chown "$SVC_USER:$SVC_USER" "$pem.new"
+    chmod 0600 "$pem.new"
+    mv -f "$pem.new" "$pem"
+    log "created the telemetry key and certificate in $TELEMETRY_PEM"
+  fi
+  rm -f "$crt" "$crt.tmp"
+  openssl x509 -in "$pem" -out "$crt.tmp" 2>/dev/null || {
+    rm -f "$crt.tmp"
+    die 1 "$TELEMETRY_PEM holds no readable certificate; remove it and run onboarding again"
+  }
+  if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$crt.tmp" || grep -q -- 'PRIVATE KEY' "$crt.tmp"; then
+    rm -f "$crt.tmp"
+    die 1 "could not copy the telemetry certificate alone"
+  fi
+  chmod 0644 "$crt.tmp"
+  mv -f "$crt.tmp" "$crt"
+}
+
 phase_install() {
   ensure_user
 
@@ -270,12 +354,22 @@ phase_install() {
   ensure_i2c
 
   install_file "$BUNDLE/meatgeek-controller.service" "$(p /etc/systemd/system/meatgeek-controller.service)" 0644 && units_changed=1 && controller_changed=1
+  # The controller tags its telemetry with the Device id (#591); it is
+  # written here because the controller starts in this phase.
+  mkdir -p "$(p /etc/meatgeek-controller)"
+  chmod 0755 "$(p /etc/meatgeek-controller)"
+  write_file "$(p /etc/meatgeek-controller/env)" 0644 "MEATGEEK_DEVICE_ID=$DEVICE_ID
+" && controller_changed=1
   install_file "$BUNDLE/meatgeek-pusher.service" "$(p /etc/systemd/system/meatgeek-pusher.service)" 0644 && units_changed=1
   # The timer starts the script afresh each run, so a new script needs no
   # restart; a new unit does.
   install_file "$BUNDLE/meatgeek-wifi-watchdog.sh" "$(p /usr/local/sbin/meatgeek-wifi-watchdog)" 0755 || true
   install_file "$BUNDLE/meatgeek-wifi-watchdog.service" "$(p /etc/systemd/system/meatgeek-wifi-watchdog.service)" 0644 && units_changed=1 && watchdog_changed=1
   install_file "$BUNDLE/meatgeek-wifi-watchdog.timer" "$(p /etc/systemd/system/meatgeek-wifi-watchdog.timer)" 0644 && units_changed=1 && watchdog_changed=1
+  # The collector: start restarts it, after its env file is written.
+  install_file "$BUNDLE/meatgeek-otelcol" "$(p /usr/local/bin/meatgeek-otelcol)" 0755 || true
+  install_file "$BUNDLE/meatgeek-otelcol.yaml" "$(p /etc/meatgeek-otelcol/config.yaml)" 0644 || true
+  install_file "$BUNDLE/meatgeek-otelcol.service" "$(p /etc/systemd/system/meatgeek-otelcol.service)" 0644 && units_changed=1
   if [[ $units_changed -eq 1 ]]; then
     systemctl daemon-reload
   fi
@@ -297,6 +391,7 @@ phase_install() {
   fi
   chmod 0644 "$crt.tmp"
   mv -f "$crt.tmp" "$crt"
+  ensure_telemetry_identity
 
   unit_enabled meatgeek-controller.service || systemctl enable meatgeek-controller.service
   if ! unit_active meatgeek-controller.service; then
@@ -306,7 +401,7 @@ phase_install() {
   fi
   ensure_wifi_retries
   ensure_wifi_watchdog "$watchdog_changed"
-  log "installed; the controller is running, the Wi-Fi watchdog is on, and the pusher is not started yet"
+  log "installed; the controller is running, the Wi-Fi watchdog is on, and the collector and the pusher are not started yet"
 }
 
 # --- start -------------------------------------------------------------------
@@ -323,8 +418,32 @@ registered() {
   CLAIM_LINE=$out
 }
 
+# The collector's env file, then a (re)start: the device-telemetry app now
+# holds this Device's certificate (onboard-pi.sh added it between the
+# phases), and a restart picks up a new binary, config or unit.
+start_collector() {
+  mkdir -p "$(p /etc/meatgeek-otelcol)"
+  chmod 0755 "$(p /etc/meatgeek-otelcol)"
+  local env
+  env="AZURE_TENANT_ID=$TENANT_ID
+AZURE_CLIENT_ID=$CLIENT_ID
+AZURE_CLIENT_CERTIFICATE_PATH=$TELEMETRY_PEM
+AZURE_MONITOR_TRACES_ENDPOINT=$TRACES_ENDPOINT
+AZURE_MONITOR_LOGS_ENDPOINT=$LOGS_ENDPOINT
+AZURE_MONITOR_METRICS_ENDPOINT=$METRICS_ENDPOINT
+MEATGEEK_COLLECTOR_STORAGE=$OTELCOL_STATE_DIR/queue
+"
+  write_file "$(p /etc/meatgeek-otelcol/env)" 0640 "$env" || true
+  chown "root:$SVC_USER" "$(p /etc/meatgeek-otelcol/env)"
+  unit_enabled meatgeek-otelcol.service || systemctl enable meatgeek-otelcol.service
+  systemctl restart meatgeek-otelcol.service
+  log "started the telemetry collector"
+}
+
 phase_start() {
   trap 'rm -rf "$BUNDLE"' EXIT
+
+  start_collector
 
   mkdir -p "$(p /etc/meatgeek-pusher)"
   chmod 0755 "$(p /etc/meatgeek-pusher)"
@@ -355,7 +474,7 @@ DEVICE_URL=http://localhost:3000
 
   printf '%s\n%s\n%s\n' "$CLAIM_BEGIN" "$CLAIM_LINE" "$CLAIM_END"
   local unit state
-  for unit in meatgeek-controller.service meatgeek-pusher.service; do
+  for unit in meatgeek-controller.service meatgeek-pusher.service meatgeek-otelcol.service; do
     state=$(systemctl is-active "$unit" 2>/dev/null) || true
     printf '%s: %s\n' "$unit" "${state:-unknown}"
   done

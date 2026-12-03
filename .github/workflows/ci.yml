@@ -626,6 +626,11 @@ jobs:
         # fake dev API and a fake simdevice. Plain Node, no install.
         run: node tools/owner-checks/run-tests.mjs
 
+      - name: The lint baseline's tests
+        # The check every TypeScript project's `nx lint` runs (#674): a new
+        # violation and a stale baseline entry each fail. Plain Node, no install.
+        run: node tools/lint-baseline/run-tests.mjs
+
   # Shell and workflow checks (#464). Credential-less: contents: read, no
   # secret, no Azure identity. Required through `check`. Tool versions and
   # checksums live in tools/shell-checks/install-tools.sh. See
@@ -664,6 +669,12 @@ jobs:
         # deploys when the green-runs listing lags (#663). A throwaway git
         # repository, no network.
         run: bash tools/vercel/pick-head.test.sh
+
+      - name: Proof library and proof scripts
+        # tools/proofs/: a proof restores dev even when it fails midway, and
+        # stops before any change when its preflight fails (#660). Fake az and
+        # curl, a fake clock, no network.
+        run: bash tools/proofs/proofs.test.sh
 
   workflow-lint:
     runs-on: ubuntu-latest

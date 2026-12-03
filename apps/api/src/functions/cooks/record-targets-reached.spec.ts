@@ -15,6 +15,7 @@ import {
   noopMeter,
   OWNER,
 } from './targets-harness.testing';
+import { storedCookRules } from './active-cook/active-cook';
 
 /**
  * The target rule, driven the way the Functions host drives the Event Hub
@@ -72,7 +73,7 @@ describe('recordTargetsReachedHandler', () => {
 
     // A different instance: a new repository and handler over the same store,
     // with nothing carried over in memory.
-    const other = new CooksRepository(h.container.asContainer());
+    const other = new CooksRepository(h.container.asContainer(), storedCookRules);
     const { events, context } = batchOf([{ n: 2, food1Temp: 205 }]);
     await recordTargetsReachedHandler(events, context, {
       ...h.deps,

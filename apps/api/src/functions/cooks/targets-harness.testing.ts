@@ -13,6 +13,7 @@ import {
   type RecordTargetsReachedDeps,
 } from './record-targets-reached';
 import type { TemperatureUnit } from './target-alerts';
+import { storedCookRules } from './active-cook/active-cook';
 
 /**
  * The reading-batch handler of the target rule and its alerts, driven the way
@@ -164,7 +165,7 @@ export function phoneToken(n: number): string {
 
 export class Harness {
   readonly container = new FakeCooksContainer();
-  readonly repository = new CooksRepository(this.container.asContainer());
+  readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   readonly usersContainer = new FakeDevicesContainer();
   /** The fake clock: the time an alert is sent. Starts at reading 0. */
   now = new Date(at(0));

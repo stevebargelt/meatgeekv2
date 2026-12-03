@@ -2,7 +2,8 @@ import type { InvocationContext, Timer } from '@azure/functions';
 
 import type { ApnsClient, PushResult } from '../../shared/apns/apns-client';
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
-import { type CooksRepository, getCooksRepository } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
+import { getCooksRepository } from './get-cooks-repository';
 import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import {
   getPushTokensRepository,
@@ -11,14 +12,13 @@ import {
 } from '../../shared/cosmos/push-tokens-repository';
 import {
   alarmPayload,
+  alarmsDueToRepeat,
   alarmText,
+  changeOn,
+  cutsOf,
   foodProbeLostText,
-  recordAlarmNotified,
   type Alarm,
-} from './alarm-rule';
-import { alarmsDueToRepeat } from './active-cook/active-cook';
-import { alarmFields, alarmStateOf } from './cook-alarms';
-import { milestoneStateOf } from './cook-milestones';
+} from './active-cook/active-cook';
 import { isDeadToken, type TemperatureUnit } from './target-alerts';
 
 /**
@@ -153,12 +153,13 @@ export async function sendDueAlarmNotifications(
         const unit = await deps
           .temperatureUnitOf(userId, deviceId)
           .catch((): TemperatureUnit => 'fahrenheit');
-        const target = typeof cook.targetTemps?.grill === 'number' ? cook.targetTemps.grill : undefined;
+        const target =
+          typeof cook.targetTemps?.grill === 'number' ? cook.targetTemps.grill : undefined;
         for (const alarm of due) {
           const temperature = alarm.temperature;
           const title =
             alarm.kind === 'foodProbeLost'
-              ? foodProbeLostText({ alarm, cookName: cook.name, cuts: milestoneStateOf(cook).cuts })
+              ? foodProbeLostText({ alarm, cookName: cook.name, cuts: cutsOf(cook) })
               : target === undefined || temperature === undefined
                 ? `${cook.name}: Smoker out of Range`
                 : alarmText({
@@ -188,12 +189,11 @@ export async function sendDueAlarmNotifications(
       sweep.deadTokens += dead.size;
       if (sentAlarms.length === 0) continue;
       const sentAt = deps.now();
-      const result = await repository.updateActiveCook(userId, id, current => {
-        const before = alarmStateOf(current);
-        let state = before;
-        for (const alarm of sentAlarms) state = recordAlarmNotified(state, alarm.id, sentAt);
-        return state === before ? undefined : alarmFields(state);
-      });
+      const result = await repository.updateActiveCook(
+        userId,
+        id,
+        changeOn({ kind: 'alarmNotified', alarmIds: sentAlarms.map(a => a.id), at: sentAt })
+      );
       if (result.outcome === 'updated') sweep.notified += sentAlarms.length;
     } catch {
       // This cook's Notifications stay due for the next tick.

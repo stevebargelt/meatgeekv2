@@ -5,10 +5,7 @@ import { ApnsConfigError } from '../../shared/apns/apns-config';
 import { ApnsTransportError } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { TemperatureUnit } from './target-alerts';
-import { cutNamesOf, milestoneStateOf, nextPendingTargets, probesReachedOf } from './cook-milestones';
-import { smokerStateOf } from './cook-smoker';
-import { alarmStateOf } from './cook-alarms';
-import { openAlarm } from './alarm-rule';
+import { activityCutsOf, openSmokerAlarm, smokerRangeOf } from './active-cook/active-cook';
 
 /**
  * #250 — the server keeps each running cook's lock-screen activity current
@@ -115,25 +112,25 @@ export function activityContentState(
       state[field] = value;
     }
   }
-  const { cuts } = milestoneStateOf(cook);
+  const cuts = activityCutsOf(cook);
   // A stored cook keeps its Smoker Target in `targetTemps.grill`; a cook as
   // returned (start-cook's) carries it as `smokerTarget` (#362).
   const smokerTarget = cook.targetTemps?.grill ?? cook.smokerTarget;
   const targets: NonNullable<CookActivityContentState['targetTemps']> = {
     ...(typeof smokerTarget === 'number' ? { grill: smokerTarget } : {}),
-    ...nextPendingTargets(cuts),
+    ...cuts.targets,
   };
   if (Object.keys(targets).length > 0) {
     state.targetTemps = targets;
   }
   if (typeof smokerTarget === 'number') {
-    state.smokerRange = smokerStateOf(cook).smokerRange;
+    state.smokerRange = smokerRangeOf(cook);
   }
   if (typeof reading?.timestamp === 'string') {
     state.readingTime = reading.timestamp;
   }
   const reached: NonNullable<CookActivityContentState['targetsReached']> = {};
-  const probesReached = probesReachedOf(cuts);
+  const probesReached = cuts.reached;
   for (const probe of PROBES) {
     const at = probesReached[probe]?.reachedAt;
     if (at !== undefined) {
@@ -143,12 +140,12 @@ export function activityContentState(
   if (Object.keys(reached).length > 0) {
     state.targetsReached = reached;
   }
-  const names = cutNamesOf(cuts);
+  const names = cuts.names;
   if (Object.keys(names).length > 0) {
     state.cutNames = names;
   }
   // Only the Smoker's: CookActivityAlarm has no Food Port (#298).
-  const open = openAlarm(alarmStateOf(cook), 'smokerOutOfRange');
+  const open = openSmokerAlarm(cook);
   if (open?.temperature !== undefined) {
     state.alarm = {
       kind: open.kind,
@@ -202,7 +199,7 @@ export function activityEndPayload(
  */
 export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
   const sent = (cook.activityState as CookActivityContentState | undefined)?.targetsReached;
-  const probesReached = probesReachedOf(milestoneStateOf(cook).cuts);
+  const probesReached = activityCutsOf(cook).reached;
   return PROBES.some(probe => {
     const at = probesReached[probe]?.reachedAt;
     return at !== undefined && sent?.[probe] !== at;
@@ -216,7 +213,7 @@ export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
  */
 export function alarmChangedSinceLastUpdate(cook: StoredCookDocument): boolean {
   const sent = (cook.activityState as CookActivityContentState | undefined)?.alarm?.raisedAt;
-  return openAlarm(alarmStateOf(cook), 'smokerOutOfRange')?.raisedAt !== sent;
+  return openSmokerAlarm(cook)?.raisedAt !== sent;
 }
 
 /** What to send now: nothing, a low-priority update, or a high-priority one. */
