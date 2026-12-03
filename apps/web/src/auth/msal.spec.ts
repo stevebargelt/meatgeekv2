@@ -2,8 +2,10 @@
  * @jest-environment-options {"url": "https://meatgeekv2-web.vercel.app/cooks/abc?tab=chart#top"}
  */
 import {
+  AuthError,
   BrowserCacheLocation,
   EventType,
+  InteractionType,
   type AccountInfo,
   type Configuration,
   type EventCallbackFunction,
@@ -11,7 +13,9 @@ import {
   type EventPayload,
   type IPublicClientApplication,
 } from '@azure/msal-browser';
-import { createMsalInstance, restoreActiveAccount, trackActiveAccount } from './msal';
+import { createMsalInstance, restoreActiveAccount, trackActiveAccount, trackSignIn } from './msal';
+import { setTelemetrySink } from '../telemetry/telemetry';
+import { recordingSink } from '../test/fakes';
 
 const mockConstructed: Configuration[] = [];
 
@@ -57,10 +61,10 @@ describe('createMsalInstance', () => {
     expect(mockConstructed[0]?.cache?.cacheLocation).toBe(BrowserCacheLocation.SessionStorage);
   });
 
-  it('tracks the active account on the instance it returns', () => {
+  it('tracks the active account and records sign-ins on the instance it returns', () => {
     const instance = createMsalInstance(CONFIG);
 
-    expect(instance.addEventCallback).toHaveBeenCalledTimes(1);
+    expect(instance.addEventCallback).toHaveBeenCalledTimes(2);
   });
 
   it('uses the configured client id and tenant authority', () => {
@@ -123,12 +127,17 @@ class FakeMsalClient {
     return this as unknown as IPublicClientApplication;
   }
 
-  emit(eventType: EventType, payload: EventPayload): void {
+  emit(
+    eventType: EventType,
+    payload: EventPayload,
+    interactionType: InteractionType | null = null,
+    error: AuthError | null = null
+  ): void {
     const message: EventMessage = {
       eventType,
-      interactionType: null,
+      interactionType,
       payload,
-      error: null,
+      error,
       correlationId: 'correlation-1',
       timestamp: 0,
     };
@@ -207,6 +216,95 @@ describe('trackActiveAccount', () => {
       expect(fake.setCalls).toStrictEqual([]);
     }
   );
+});
+
+describe('trackSignIn', () => {
+  const signedIn = account('signed-in');
+
+  function tracked() {
+    const telemetry = recordingSink();
+    setTelemetrySink(telemetry.sink);
+    const fake = new FakeMsalClient();
+    trackSignIn(fake.asClient());
+    return { fake, ...telemetry };
+  }
+
+  afterEach(() => setTelemetrySink(undefined));
+
+  // MSAL 5 ends a sign-in (loginRedirect is acquireTokenRedirect) with
+  // ACQUIRE_TOKEN_SUCCESS or _FAILURE of interaction type Redirect, on the page
+  // Entra sends the browser back to; LOGIN_SUCCESS follows only for a new account.
+  it.each([InteractionType.Redirect, InteractionType.Popup])(
+    'records a completed %s sign-in as a success',
+    interaction => {
+      const { fake, events, metrics } = tracked();
+
+      fake.emit(EventType.ACQUIRE_TOKEN_SUCCESS, authResult(signedIn), interaction);
+
+      const properties = { outcome: 'success', interaction };
+      expect(events).toEqual([{ name: 'sign_in', properties }]);
+      expect(metrics).toEqual([{ name: 'sign_in_success', value: 1, properties }]);
+    }
+  );
+
+  it('records a failed sign-in with its error code', () => {
+    const { fake, events, metrics } = tracked();
+
+    fake.emit(
+      EventType.ACQUIRE_TOKEN_FAILURE,
+      null,
+      InteractionType.Redirect,
+      new AuthError('access_denied', 'The user denied consent.')
+    );
+
+    const properties = { outcome: 'failure', interaction: 'redirect', errorCode: 'access_denied' };
+    expect(events).toEqual([{ name: 'sign_in', properties }]);
+    expect(metrics).toEqual([{ name: 'sign_in_success', value: 0, properties }]);
+  });
+
+  it('records a failure with no error as unknown', () => {
+    const { fake, events } = tracked();
+
+    fake.emit(EventType.ACQUIRE_TOKEN_FAILURE, null, InteractionType.Redirect);
+
+    expect(events[0]?.properties).toEqual({
+      outcome: 'failure',
+      interaction: 'redirect',
+      errorCode: 'unknown',
+    });
+  });
+
+  // The token getter starts one redirect and swallows this from the callers
+  // that find it under way (src/auth/token.ts): no User saw a failure.
+  it('records nothing when a redirect is refused because one is already under way', () => {
+    const { fake, events, metrics } = tracked();
+
+    fake.emit(
+      EventType.ACQUIRE_TOKEN_FAILURE,
+      null,
+      InteractionType.Redirect,
+      new AuthError('interaction_in_progress', 'A redirect is already under way.')
+    );
+
+    expect(events).toEqual([]);
+    expect(metrics).toEqual([]);
+  });
+
+  it.each([
+    [EventType.ACQUIRE_TOKEN_SUCCESS, InteractionType.Silent],
+    [EventType.ACQUIRE_TOKEN_FAILURE, InteractionType.Silent],
+    [EventType.ACQUIRE_TOKEN_SUCCESS, null],
+    [EventType.ACQUIRE_TOKEN_START, InteractionType.Redirect],
+    [EventType.LOGIN_SUCCESS, InteractionType.Redirect],
+    [EventType.LOGOUT_SUCCESS, InteractionType.Redirect],
+  ])('records nothing for %s (%s)', (eventType, interaction) => {
+    const { fake, events, metrics } = tracked();
+
+    fake.emit(eventType, authResult(signedIn), interaction);
+
+    expect(events).toEqual([]);
+    expect(metrics).toEqual([]);
+  });
 });
 
 describe('restoreActiveAccount', () => {

@@ -282,6 +282,8 @@ jobs:
                  rewrite it with `text <id> --text "..."`, looking up in the code and docs every command, value
                  and click path it needs.
                - Where a newer item checks the same behaviour as an older one, `set <older> covered --note "<newer id>"`.
+               - Where an item tests a vendor's platform rather than our code or config (an alert fires, a push
+                 arrives, a role removal is refused), `set <id> dropped --note "<the vendor behaviour it tests>"`.
                - Where an open item cannot be done yet (it needs an unmerged pull request, hardware not delivered,
                  prod not applied, a third party), `set <id> waiting --note "<what it needs>"`. Where a waiting item's
                  need is now met, `set <id> open`. Check, don't guess: look at the pull request, issue or resource.
