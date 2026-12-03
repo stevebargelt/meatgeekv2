@@ -150,7 +150,7 @@ func TestPublisher_FailureLineCarriesThePublishSpanIDs(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		runPublisher(ctx, q, client, "meatgeek3", tp.Tracer("t"))
+		runPublisher(ctx, q, client, "meatgeek3", tp.Tracer("t"), testMetrics(t))
 		close(done)
 	}()
 	await.Until(t, "the publisher to try the record", func() bool { return len(client.Calls()) >= 1 },

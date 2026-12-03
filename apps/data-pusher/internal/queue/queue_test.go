@@ -420,3 +420,69 @@ func TestQueueClosedRejects(t *testing.T) {
 		t.Errorf("Close (idempotent): %v", err)
 	}
 }
+
+// TestQueueLenCountsUnAckedRecords pins what the queue depth gauge reads:
+// records enqueued and not yet Ack'd, across a reopen, after an eviction and
+// once closed.
+func TestQueueLenCountsUnAckedRecords(t *testing.T) {
+	dir := t.TempDir()
+	q, err := Open(dir, Options{Logger: quietLogger()})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if n := q.Len(); n != 0 {
+		t.Fatalf("empty queue Len = %d, want 0", n)
+	}
+	for i := 0; i < 3; i++ {
+		if err := q.Enqueue([]byte(fmt.Sprintf("r%d", i))); err != nil {
+			t.Fatalf("Enqueue: %v", err)
+		}
+	}
+	if n := q.Len(); n != 3 {
+		t.Fatalf("Len = %d, want 3", n)
+	}
+	id, _, _ := q.Peek()
+	if err := q.Ack(id); err != nil {
+		t.Fatalf("Ack: %v", err)
+	}
+	if n := q.Len(); n != 2 {
+		t.Fatalf("Len after one Ack = %d, want 2", n)
+	}
+	if err := q.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if n := q.Len(); n != 0 {
+		t.Errorf("closed queue Len = %d, want 0", n)
+	}
+
+	q, err = Open(dir, Options{Logger: quietLogger()})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer q.Close()
+	if n := q.Len(); n != 2 {
+		t.Errorf("Len after reopen = %d, want 2", n)
+	}
+}
+
+func TestQueueLenAfterEviction(t *testing.T) {
+	q, err := Open(t.TempDir(), Options{
+		MaxBytes:        256,
+		MaxSegmentBytes: 64,
+		FlushEveryN:     1,
+		Logger:          quietLogger(),
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer q.Close()
+	payload := bytes.Repeat([]byte("x"), 32)
+	for i := 0; i < 20; i++ {
+		if err := q.Enqueue(payload); err != nil {
+			t.Fatalf("Enqueue[%d]: %v", i, err)
+		}
+	}
+	if got, want := q.Len(), len(drainAll(t, q)); got != want {
+		t.Errorf("Len = %d, but %d records drained", got, want)
+	}
+}

@@ -78,7 +78,7 @@ func enqueueAndPublish(t *testing.T, tracer oteltrace.Tracer, q *queue.Queue, re
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		runPublisher(ctx, q, client, deviceID, tracer)
+		runPublisher(ctx, q, client, deviceID, tracer, testMetrics(t))
 		close(done)
 	}()
 	defer func() {

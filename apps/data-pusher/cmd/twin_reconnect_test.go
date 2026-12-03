@@ -53,7 +53,7 @@ func TestTwin_CookStartedWhileDisconnectedReachesTheNextReading(t *testing.T) {
 		dpsmode.EnvDeviceID: "pi-1",
 		dpsmode.EnvStateDir: state,
 	}))
-	client, err := newIoTHubClient(cfg, sess, clk, nil, iothub.WithBrokerURL(broker.URL()))
+	client, err := newIoTHubClient(cfg, sess, clk, testMetrics(t), nil, iothub.WithBrokerURL(broker.URL()))
 	if err != nil {
 		t.Fatalf("newIoTHubClient: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestTwin_CookStartedWhileDisconnectedReachesTheNextReading(t *testing.T) {
 
 	pubDone := make(chan struct{})
 	go func() {
-		runPublisher(ctx, q, client, client.DeviceID(), tracer)
+		runPublisher(ctx, q, client, client.DeviceID(), tracer, testMetrics(t))
 		close(pubDone)
 	}()
 	await.Until(t, "one telemetry message", func() bool { return len(broker.Telemetry()) == 1 },

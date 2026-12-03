@@ -156,7 +156,7 @@ func TestClaimCycle_NoSecretInLogsSpansOrTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := newIoTHubClient(cfg, sess, clk, nil, iothub.WithBrokerURL(broker.URL()))
+	client, err := newIoTHubClient(cfg, sess, clk, testMetrics(t), nil, iothub.WithBrokerURL(broker.URL()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestClaimCycle_NoSecretInLogsSpansOrTelemetry(t *testing.T) {
 	runEnqueuer(ctx, samples, sess, q, deviceID, tracer)
 	pubDone := make(chan struct{})
 	go func() {
-		runPublisher(ctx, q, client, deviceID, tracer)
+		runPublisher(ctx, q, client, deviceID, tracer, testMetrics(t))
 		close(pubDone)
 	}()
 	await.Until(t, "one telemetry message", func() bool { return len(broker.Telemetry()) == 1 },
