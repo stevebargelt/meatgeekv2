@@ -196,15 +196,17 @@ INFRA_APPLY_RBAC_ROLE="Role Based Access Control Administrator"
 ROLE_ALLOWLIST_FILE="${BOOTSTRAP_DIR}/tf-managed-role-allowlist.tsv"
 # --- dev proof identity (#660, ADR 0023) -----------------------------------
 # What proof.yml assumes to run an approved proof against dev: change a Function
-# App setting, stop and start the app, read alerts, logs and metrics. Two stock
-# roles, both on meatgeek-v2-dev-rg only (DEV_WORKLOAD_RG): Website Contributor
-# (app settings, stop, start; no other resource type) and Monitoring Reader
-# (alert state, scheduled query rules, metrics, log queries). Not Contributor:
-# a proof never creates or deletes a resource. Plus DEV_PROOF_STATE_ROLE on the
+# App setting, stop and start the app, read alerts, logs and metrics, enrol the
+# proof's simulated Device. Three stock roles, all on meatgeek-v2-dev-rg only
+# (DEV_WORKLOAD_RG): Website Contributor (app settings, stop, start; no other
+# resource type), Monitoring Reader (alert state, scheduled query rules,
+# metrics, log queries) and Device Provisioning Service Data Contributor (DPS
+# enrollments, data plane only: 433.12, #683). Not Contributor: a proof never
+# creates or deletes a resource. Plus DEV_PROOF_STATE_ROLE on the
 # tfstate-dev container only, to read dev state as `terraform output` does
 # (433.16, #682). Emitted as DEV_PROOF_CLIENT_ID.
 AAD_DEV_PROOF_APP_NAME="meatgeek-v2-github-dev-proof"
-DEV_PROOF_ROLES=("Website Contributor" "Monitoring Reader")
+DEV_PROOF_ROLES=("Website Contributor" "Monitoring Reader" "Device Provisioning Service Data Contributor")
 DEV_PROOF_STATE_ROLE="Storage Blob Data Reader"
 
 # --- dev API auth registration --------------------------------------------
@@ -1718,14 +1720,21 @@ SUMMARY
 #     once the owner approves the run.
 #       WHO    One federated credential on <prefix>:environment:dev-proof, an
 #              environment with a required reviewer, pinned to main.
-#       WHAT   Website Contributor and Monitoring Reader on meatgeek-v2-dev-rg
-#              only, and Storage Blob Data Reader on the tfstate-dev container
+#       WHAT   Website Contributor, Monitoring Reader and Device Provisioning
+#              Service Data Contributor on meatgeek-v2-dev-rg only, and Storage Blob Data Reader on the tfstate-dev container
 #              only (never write). The dev API admits its app-only token once its
 #              appId is in the Easy Auth allowed client applications (dev.tfvars).
 #       HOW    OIDC only; no secret. DEV_PROOF_CLIENT_ID, AZURE_TENANT_ID and
 #              AZURE_SUBSCRIPTION_ID are set on the environment when gh is
 #              signed in.
 # --------------------------------------------------------------------------
+# "Website Contributor + Monitoring Reader + ...": DEV_PROOF_ROLES for a log line.
+dev_proof_roles_text() {
+  local role text=""
+  for role in "${DEV_PROOF_ROLES[@]}"; do text="${text:+${text} + }${role}"; done
+  printf '%s' "$text"
+}
+
 bootstrap_dev_proof_identity() {
   local env="$DEV_PROOF_ENVIRONMENT" app_name="$AAD_DEV_PROOF_APP_NAME"
   local sub_id tenant_id app_id sp_id cred_name subject rg_scope role var value
@@ -1738,7 +1747,7 @@ bootstrap_dev_proof_identity() {
   [ -n "$tenant_id" ] || die "az account show returned no tenant id; sign in with az login first."
   rg_scope="/subscriptions/${sub_id}/resourceGroups/${DEV_WORKLOAD_RG}"
 
-  log "── dev PROOF identity ${app_name} (Website Contributor + Monitoring Reader on ${DEV_WORKLOAD_RG})"
+  log "── dev PROOF identity ${app_name} ($(dev_proof_roles_text) on ${DEV_WORKLOAD_RG})"
 
   app_id="$(az_discover_unique "AAD application '${app_name}'" \
     az ad app list --display-name "$app_name" --query '[].appId' -o tsv)" || exit 1
@@ -1813,7 +1822,7 @@ dev PROOF identity — separate SP, owner-approved runs only (#660, ADR 0023).
     # → functions_auth_allowed_client_app_ids gains "${app_id}"
 
   Federated subject: ${subject}
-  Roles: ${DEV_PROOF_ROLES[0]} + ${DEV_PROOF_ROLES[1]} on ${DEV_WORKLOAD_RG} ONLY. Not Contributor.
+  Roles: $(dev_proof_roles_text) on ${DEV_WORKLOAD_RG} ONLY. Not Contributor.
          ${DEV_PROOF_STATE_ROLE} on ${state_container} ONLY (reads dev state).
 ────────────────────────────────────────────────────────────────────
 SUMMARY

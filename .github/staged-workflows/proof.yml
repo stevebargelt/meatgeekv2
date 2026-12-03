@@ -7,8 +7,9 @@ name: Proof
 # - Actions → Proof → Run workflow, pick the check. The job waits in the dev-proof
 #   environment until the owner approves it (Review deployments → Approve).
 # - It signs in as the dev proof identity (DEV_PROOF_CLIENT_ID, ADR 0023: Website
-#   Contributor and Monitoring Reader on meatgeek-v2-dev-rg, Storage Blob Data
-#   Reader on the tfstate-dev container) and runs the proof.
+#   Contributor, Monitoring Reader and Device Provisioning Service Data
+#   Contributor on meatgeek-v2-dev-rg, Storage Blob Data Reader on the
+#   tfstate-dev container) and runs the proof.
 # - The PASS/FAIL line and the log's tail are posted on the Owner checks issue
 #   (label owner-checks). On PASS the check is marked done there; on FAIL nothing
 #   else happens: the owner, or the daily run, files the bug.
@@ -21,6 +22,7 @@ on:
         type: choice
         options:
           - "433.11"
+          - "433.12"
           - "433.16"
 
 permissions: {}
@@ -50,6 +52,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # 433.12 builds simdevice from apps/data-pusher. No cache: a proof runs
+      # rarely, and only on the owner's click.
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/data-pusher/go.mod
+          cache: false
+
       - name: Pick the proof script
         id: pick
         env:
@@ -58,6 +68,7 @@ jobs:
           set -euo pipefail
           case "$CHECK" in
             433.11) script=tools/proofs/api-success.sh ;;
+            433.12) script=tools/proofs/activity-updates.sh ;;
             433.16) script=tools/proofs/rum-output-key.sh ;;
             *) echo "No proof script for check '${CHECK}'." >&2; exit 1 ;;
           esac

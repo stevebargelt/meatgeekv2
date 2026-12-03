@@ -1517,10 +1517,11 @@ else bad "bootstrap must fail closed when a committed GUID disagrees with the li
 # Allowlisted role names must not be inlined in bootstrap.sh. 'Storage Blob Data
 # Contributor' and 'Storage Blob Data Owner' may appear because bootstrap also
 # handles blob data-plane roles on the state account, a separate concern whose
-# names happen to collide. 'Website Contributor' may appear in DEV_PROOF_ROLES:
-# bootstrap grants it to the dev proof identity itself (#660, ADR 0023), which
-# is not the allowlist's use (the roles Terraform may grant), so naming it here
-# is no inlined copy of the list.
+# names happen to collide. 'Website Contributor' and 'Device Provisioning
+# Service Data Contributor' may appear in DEV_PROOF_ROLES: bootstrap grants them
+# to the dev proof identity itself (#660, #683, ADR 0023), which is not the
+# allowlist's use (the roles Terraform may grant), so naming them here is no
+# inlined copy of the list.
 if [ -f "$ALLOWLIST" ]; then
   inlined=""
   while IFS= read -r r; do
@@ -1528,6 +1529,7 @@ if [ -f "$ALLOWLIST" ]; then
     [ "$r" = "Storage Blob Data Contributor" ] && continue
     [ "$r" = "Storage Blob Data Owner" ] && continue
     [ "$r" = "Website Contributor" ] && continue
+    [ "$r" = "Device Provisioning Service Data Contributor" ] && continue
     grep -qF "\"$r\"" "$BOOT" && inlined="${inlined}${r}; "
   done <<< "$(allowlist_role_names)"
   if [ -z "$inlined" ]; then
@@ -3083,8 +3085,9 @@ unset h125_big h125_ps
 # ===========================================================================
 # #660: the dev proof identity (ADR 0023)
 # ===========================================================================
-# Website Contributor and Monitoring Reader on the dev RG and Storage Blob Data
-# Reader on the tfstate-dev container (#682), nothing else; one credential on
+# Website Contributor, Monitoring Reader and Device Provisioning Service Data
+# Contributor (#683) on the dev RG and Storage Blob Data Reader on the
+# tfstate-dev container (#682), nothing else; one credential on
 # dev-proof, an environment with a required reviewer; DEV_PROOF_CLIENT_ID set on it.
 P660_LOG="$(mktemp)"
 P660_APP="77777777-7777-7777-7777-777777777777"
@@ -3125,9 +3128,9 @@ if [ "$P660_RC" -eq 0 ] && grep -q "^APP-CREATE ad app create --display-name mea
 else bad "#660: an absent dev proof identity must be created (rc=${P660_RC}, log: $(cat "$P660_LOG"), out: ${P660_OUT})"; fi
 p660_roles="$(grep '^ROLE-CREATE' "$P660_LOG" | sed -E 's/.*--role (.*) --scope ([^ ]*) .*/\1@\2/' | sort | tr '\n' ';')"
 p660_state="${P660_SA_ID}/blobServices/default/containers/tfstate-dev"
-[ "$p660_roles" = "Monitoring Reader@${p660_scope};Storage Blob Data Reader@${p660_state};Website Contributor@${p660_scope};" ] \
-  && ok "#660/#682: the dev proof identity gets exactly Website Contributor + Monitoring Reader on meatgeek-v2-dev-rg and Storage Blob Data Reader on tfstate-dev" \
-  || bad "#660/#682: expected Website Contributor + Monitoring Reader on ${p660_scope} and Storage Blob Data Reader on ${p660_state} only (got ${p660_roles})"
+[ "$p660_roles" = "Device Provisioning Service Data Contributor@${p660_scope};Monitoring Reader@${p660_scope};Storage Blob Data Reader@${p660_state};Website Contributor@${p660_scope};" ] \
+  && ok "#660/#682/#683: the dev proof identity gets exactly Website Contributor + Monitoring Reader + Device Provisioning Service Data Contributor on meatgeek-v2-dev-rg and Storage Blob Data Reader on tfstate-dev" \
+  || bad "#660/#682/#683: expected Website Contributor + Monitoring Reader + Device Provisioning Service Data Contributor on ${p660_scope} and Storage Blob Data Reader on ${p660_state} only (got ${p660_roles})"
 grep '^ROLE-CREATE' "$P660_LOG" | matches -E -- '--role (Contributor|Owner|Storage Blob Data (Contributor|Owner)) ' \
   && bad "#660: the dev proof identity must never get Contributor or Owner, nor write dev state" \
   || ok "#660: the dev proof identity gets no Contributor or Owner, and cannot write dev state"

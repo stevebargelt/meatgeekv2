@@ -446,6 +446,238 @@ if [ "$RC" -eq 0 ] && [ ! -s "$R/calls" ] && printf '%s' "$OUT" | has -F "PASS 4
   ok "433.16: --restore works on its own: nothing to put back, no az call"
 else bad "433.16 --restore: rc=${RC} out=${OUT} calls=$(cat "$R/calls")"; fi
 
+# --- activity-updates.sh (433.12, #683) ------------------------------------------------
+
+ABIN="$T/abin"; A="$T/astate"
+mkdir -p "$ABIN"
+APNS_KEY="ABCDE12345"
+# The fake az. State: $A/key (APNS_KEY_ID), $A/log (mutating calls), knobs in $A/*.
+cat > "$ABIN/az" <<'EOF'
+#!/usr/bin/env bash
+A="$FAKE_STATE"
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+knob() { cat "$A/$1" 2>/dev/null; }
+case "$*" in
+  "account show --query id -o tsv") echo "11111111-1111-1111-1111-111111111111" ;;
+  "account show --query user.type -o tsv") echo "servicePrincipal" ;;
+  "account get-access-token"*) [ "$(knob token_fails)" = yes ] && exit 1; printf 'eyJ%0200d\n' 0 ;;
+  "functionapp list"*) echo meatgeek-v2-dev-func-abc ;;
+  "resource show -g meatgeek-v2-dev-rg -n meatgeek-v2-dev-func-abc --resource-type Microsoft.Web/sites"*)
+    echo "meatgeek-v2-dev-func-abc.azurewebsites.net" ;;
+  "resource show -g meatgeek-v2-dev-rg -n meatgeek-v2-dev-lock-screen-activity-updates"*)
+    echo "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/meatgeek-v2-dev-rg/providers/microsoft.insights/scheduledqueryrules/meatgeek-v2-dev-lock-screen-activity-updates" ;;
+  "resource show --ids"*) echo true ;;
+  "iot dps list"*) knob scope || echo "0ne00ABCDEF" ;;
+  "functionapp config appsettings list"*) cat "$A/key" ;;
+  "functionapp config appsettings set"*)
+    all="$*"; v="${all#*APNS_KEY_ID=}"; v="${v%% *}"
+    echo "SET $v" >> "$A/log"
+    [ "$(knob set_fails)" = "$v" ] && exit 1
+    echo "$v" > "$A/key"
+    if [ "$v" = WRONGKEY00 ]; then cat "$PROOF_FAKE_CLOCK" > "$A/broken_at"; elif [ -f "$A/broken_at" ]; then : > "$A/fixed"; fi
+    echo APNS_KEY_ID ;;
+  "rest --method get --url https://management.azure.com/"*)
+    [ "$(knob alerts_fail)" = yes ] && exit 1
+    # An alert from before this run, which must be ignored (or still Fired: old_open).
+    if [ "$(knob old_open)" = yes ]; then printf 'Fired\t2020-01-01T00:00:00Z\tNone\n'
+    else printf 'Resolved\t2020-01-01T00:00:00Z\t2020-01-01T00:30:00Z\n'; fi
+    [ -f "$A/broken_at" ] || exit 0
+    n=$(( $(knob polls || echo 0) + 1 )); echo "$n" > "$A/polls"
+    [ "$(knob fire)" = never ] && exit 0
+    [ "$n" -ge 2 ] || exit 0
+    start="$(iso "$(( $(cat "$A/broken_at") + 60 ))")"
+    if [ -f "$A/fixed" ] && [ "$(knob resolve)" != never ]; then
+      printf 'Resolved\t%s\t%s\n' "$start" "$(iso "$(cat "$PROOF_FAKE_CLOCK")")"
+    else
+      printf 'Fired\t%s\tNone\n' "$start"
+    fi ;;
+  "monitor app-insights query -g meatgeek-v2-dev-rg --app meatgeek-v2-dev-appinsights"*)
+    [ "$(knob ai_fails)" = yes ] && exit 1
+    # <accepted> <rejected> Live Activity broadcasts: refused while the key is wrong.
+    if [ "$(cat "$A/key")" = WRONGKEY00 ]; then printf '0\t3\n'
+    elif [ "$(knob never_accepted)" = yes ]; then printf '0\t0\n'
+    else printf '4\t0\n'; fi ;;
+  *) echo "OTHER $*" >> "$A/log" ;;
+esac
+EOF
+# The fake dev API (the routes in libs/api-specs: GET /devices/{id}, POST
+# /devices/claim, GET /cooks?deviceId&status=active, POST /cooks, POST
+# /cooks/{id}/stop), 401 without the bearer header. State: $A/claimed, $A/active
+# (active Cook ids).
+cat > "$ABIN/curl" <<'EOF'
+#!/usr/bin/env bash
+A="$FAKE_STATE"
+method=GET out=/dev/stdout data="" auth="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method="$2"; shift ;;
+    -o) out="$2"; shift ;;
+    --data) data="$2"; shift ;;
+    -H) case "$2" in @*) auth="$(cat "${2#@}")" ;; esac; shift ;;
+    --max-time|-w) shift ;;
+    https://*) url="$1" ;;
+  esac
+  shift
+done
+case "$auth" in "Authorization: Bearer eyJ"*) ;; *) printf 401; exit 0 ;; esac
+path="${url#https://meatgeek-v2-dev-func-abc.azurewebsites.net/api}"
+touch "$A/active"
+case "$method $path" in
+  "GET /devices/proof-sim-1") [ -f "$A/claimed" ] && { echo '{"id":"proof-sim-1"}' > "$out"; printf 200; } || printf 404 ;;
+  "POST /devices/claim")
+    echo "CLAIM $(printf '%s' "$data" | jq -r '.deviceId + " " + .claimCode')" >> "$A/log"
+    : > "$A/claimed"; echo '{}' > "$out"; printf 201 ;;
+  "GET /cooks?deviceId=proof-sim-1&status=active"*)
+    jq -Rn '{cooks: [inputs | select(length > 0) | {id: .}], hasMore: false}' < "$A/active" > "$out"; printf 200 ;;
+  "POST /cooks")
+    # One active Cook per Device: 409 COOK_ALREADY_ACTIVE, as the API answers.
+    if [ -s "$A/active" ]; then
+      printf '{"code":"COOK_ALREADY_ACTIVE","activeCookId":"%s"}' "$(head -n 1 "$A/active")" > "$out"; printf 409; exit 0
+    fi
+    id="$(printf '%s' "$data" | jq -r .id)"
+    echo "START $(printf '%s' "$data" | jq -r '.deviceId + " " + .name')" >> "$A/log"
+    echo "$id" >> "$A/active"; printf '{"id":"%s"}' "$id" > "$out"; printf 201 ;;
+  "POST /cooks/"*"/stop")
+    id="${path#/cooks/}"; id="${id%/stop}"
+    echo "STOP" >> "$A/log"; echo "$id" >> "$A/stopped"
+    grep -vx "$id" "$A/active" > "$A/active.new"; mv "$A/active.new" "$A/active"
+    echo '{}' > "$out"; printf 200 ;;
+  *) echo "OTHER-API $method $path" >> "$A/log"; printf 404 ;;
+esac
+EOF
+# The fake simdevice: sending Readings, it prints its twin (the active Cook)
+# and then waits until it is stopped, like the real one between Readings.
+cat > "$ABIN/simdevice" <<'EOF'
+#!/usr/bin/env bash
+A="$FAKE_STATE"
+case "$*" in
+  "identity init"*) echo "-----BEGIN CERTIFICATE-----" ;;
+  "claim-code"*) echo '{"deviceId":"proof-sim-1","state":"unclaimed","claimCode":"ABCDEFGHJKLM","expiresAt":"x"}' ;;
+  "--twin --count 0") echo '{"event":"twin","desired":{"activeCookId":null}}' ;;
+  "--twin --count 300 --interval 30s")
+    [ "$MEATGEEK_DEVICE_ID" = proof-sim-1 ] && [ "$MEATGEEK_DPS_ID_SCOPE" = 0ne00ABCDEF ] || exit 3
+    echo "SIM" >> "$A/log"; echo "$$" > "$A/simpid"
+    cook="$(head -n 1 "$A/active")"
+    [ "$(cat "$A/twin_cook" 2>/dev/null)" = other ] && cook="11111111-2222-3333-4444-555555555555"
+    printf '{"event":"twin","desired":{"activeCookId":"%s"}}\n' "$cook"
+    [ "$(cat "$A/sim_exits" 2>/dev/null)" = yes ] && exit 1
+    exec tail -f /dev/null ;;
+  *) echo "OTHER-SIM $*" >> "$A/log"; exit 2 ;;
+esac
+EOF
+printf '#!/usr/bin/env bash\necho "ENROL $*" | sed "s/--certificate [^ ]*/--certificate PEM/" >> "$FAKE_STATE/log"\necho "enrolled proof-sim-1"\n' > "$ABIN/enrol"
+chmod +x "$ABIN/az" "$ABIN/curl" "$ABIN/simdevice" "$ABIN/enrol"
+
+reset_act() { rm -rf "$A" "$T/asave"; mkdir -p "$A"; echo "$APNS_KEY" > "$A/key"; : > "$A/log"; : > "$A/active"; }
+run_act() {
+  echo 1796000000 > "$T/clock"
+  OUT="$(PATH="$ABIN:$PATH" FAKE_STATE="$A" PROOF_FAKE_CLOCK="$T/clock" PROOF_SAVE_DIR="$T/asave" \
+    SIMDEVICE="$ABIN/simdevice" ENROL_DEVICE="$ABIN/enrol" bash "$DIR/activity-updates.sh" "$@" 2>"$T/err")"
+  RC=$?
+  # A fake simdevice the proof failed to stop must not outlive the test.
+  [ ! -f "$A/simpid" ] || kill "$(cat "$A/simpid")" 2>/dev/null || true
+}
+amut() { sed 's/^ENROL .*/ENROL/' "$A/log" | tr '\n' ' ' | sed 's/ $//'; }
+sim_stopped() { [ ! -e "$T/asave/433.12-simdevice-pid" ] && has -F "stopped simdevice (pid $(cat "$A/simpid"))" "$T/err"; }
+SETUP="ENROL CLAIM proof-sim-1 ABCDEFGHJKLM START proof-sim-1 Proof 433.12 SIM"
+
+reset_act; run_act --dry-run
+if [ "$RC" -eq 0 ] && [ ! -s "$A/log" ] && [ ! -e "$T/asave" ] \
+   && printf '%s' "$OUT" | has -F "PASS 433.12 lock-screen-activity-updates alert: dry run: preflight passed, nothing changed"; then
+  ok "433.12: --dry-run runs the preflight, changes nothing and prints PASS"
+else bad "433.12 dry run: rc=${RC} log=$(amut) out=${OUT} err=$(tail -5 "$T/err")"; fi
+
+reset_act; run_act
+if [ "$RC" -eq 0 ] && [ "$(amut)" = "${SETUP} SET WRONGKEY00 SET ${APNS_KEY} STOP" ] \
+   && [ "$(cat "$A/key")" = "$APNS_KEY" ] && [ ! -s "$A/active" ] && [ "$(cat "$A/stopped")" = "$(sed -n 's/.*started Cook \([0-9a-f-]*\) .*/\1/p' "$T/err")" ] \
+   && [ ! -e "$T/asave/433.12-apns-key-id" ] && sim_stopped \
+   && printf '%s' "$OUT" | has -E '^PASS 433\.12 lock-screen-activity-updates alert: Cook [0-9a-f-]{36}: Apple accepted 4 updates, key wrong [0-9TZ:-]+, refused 3, fired [0-9TZ:-]+, key back [0-9TZ:-]+, accepted 4, resolved [0-9TZ:-]+$'; then
+  ok "433.12: the whole proof: claims, starts a Cook and Readings, breaks the key, sees Fired, puts it back, sees Resolved, stops the Cook and simdevice, prints PASS"
+else bad "433.12 whole proof: rc=${RC} log=$(amut) key=$(cat "$A/key") active=$(cat "$A/active") out=${OUT} err=$(tail -8 "$T/err")"; fi
+has -F "$APNS_KEY" "$T/err" || printf '%s' "$OUT" | has -F "$APNS_KEY" \
+  && bad "433.12: the APNs key id must never be logged" || ok "433.12: the APNs key id is never logged"
+printf '%s' "$OUT" | has -F "fired 2020" && bad "433.12: an alert from before the run must be ignored" || ok "433.12: an alert that started before the break is ignored"
+
+reset_act; : > "$A/claimed"; run_act
+[ "$RC" -eq 0 ] && [ "$(amut)" = "ENROL START proof-sim-1 Proof 433.12 SIM SET WRONGKEY00 SET ${APNS_KEY} STOP" ] \
+  && ok "433.12: a Device the caller already claimed is not claimed again" || bad "433.12 claimed: rc=${RC} log=$(amut)"
+
+reset_act; : > "$A/claimed"; echo "aaaaaaaa-0000-0000-0000-000000000000" > "$A/active"; run_act
+[ "$RC" -eq 0 ] && [ "$(amut)" = "ENROL STOP START proof-sim-1 Proof 433.12 SIM SET WRONGKEY00 SET ${APNS_KEY} STOP" ] \
+  && ok "433.12: a Cook left on the Device by an earlier run is stopped before the new one starts" || bad "433.12 leftover cook: rc=${RC} log=$(amut)"
+
+reset_act; echo never > "$A/fire"; run_act
+if [ "$RC" -ne 0 ] && [ "$(amut)" = "${SETUP} SET WRONGKEY00 SET ${APNS_KEY} STOP" ] && [ "$(cat "$A/key")" = "$APNS_KEY" ] && sim_stopped \
+   && printf '%s' "$OUT" | has -F "FAIL 433.12 lock-screen-activity-updates alert: meatgeek-v2-dev-lock-screen-activity-updates did not fire"; then
+  ok "433.12: an alert that never fires: FAIL, and the key is put back, the Cook and simdevice stopped"
+else bad "433.12 never fires: rc=${RC} log=$(amut) out=${OUT}"; fi
+
+reset_act; echo WRONGKEY00 > "$A/set_fails"; run_act
+if [ "$RC" -ne 0 ] && [ "$(amut)" = "${SETUP} SET WRONGKEY00 SET WRONGKEY00 STOP" ] && [ "$(cat "$A/key")" = "$APNS_KEY" ] && [ ! -s "$A/active" ] \
+   && printf '%s' "$OUT" | has -F "FAIL 433.12 lock-screen-activity-updates alert: setting APNS_KEY_ID to WRONGKEY00 failed"; then
+  ok "433.12: a failure midway (the break errors, twice) still restores: the Cook is stopped, the key left as it was"
+else bad "433.12 failed break: rc=${RC} log=$(amut) out=${OUT}"; fi
+
+reset_act; echo never > "$A/resolve"; run_act
+if [ "$RC" -ne 0 ] && [ "$(amut)" = "${SETUP} SET WRONGKEY00 SET ${APNS_KEY} STOP" ] && printf '%s' "$OUT" | has -F "but not resolved with accepted updates"; then
+  ok "433.12: an alert that never resolves: FAIL after the key is back, and the Cook is still stopped"
+else bad "433.12 never resolves: rc=${RC} log=$(amut) out=${OUT}"; fi
+
+reset_act; echo yes > "$A/never_accepted"; run_act
+if [ "$RC" -ne 0 ] && [ "$(amut)" = "${SETUP} STOP" ] && [ ! -s "$A/active" ] && printf '%s' "$OUT" | has -F "Apple accepted no Live Activity update"; then
+  ok "433.12: Apple accepting nothing before the break stops the proof before the key is touched; the Cook is stopped"
+else bad "433.12 never accepted: rc=${RC} log=$(amut) out=${OUT}"; fi
+
+reset_act; echo other > "$A/twin_cook"; run_act
+if [ "$RC" -ne 0 ] && [ "$(amut)" = "${SETUP} STOP" ] && printf '%s' "$OUT" | has -F "the Device was not told about the Cook"; then
+  ok "433.12: a twin without the new Cook stops the proof before the break"
+else bad "433.12 twin: rc=${RC} log=$(amut) out=${OUT}"; fi
+
+reset_act; echo yes > "$A/sim_exits"; run_act
+if [ "$RC" -ne 0 ] && [ "$(cat "$A/key")" = "$APNS_KEY" ] && [ ! -s "$A/active" ] && printf '%s' "$OUT" | has -F "simdevice stopped sending Readings"; then
+  ok "433.12: simdevice stopping midway fails the proof and still restores"
+else bad "433.12 sim exits: rc=${RC} log=$(amut) out=${OUT}"; fi
+
+reset_act; echo "abc" > "$A/key"; run_act
+[ "$RC" -ne 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "APNS_KEY_ID does not look right" \
+  && ok "433.12: preflight: a key id of the wrong shape stops the proof before any change" || bad "433.12 bad key: rc=${RC} log=$(amut) out=${OUT}"
+
+reset_act; echo WRONGKEY00 > "$A/key"; run_act
+[ "$RC" -ne 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "APNS_KEY_ID is WRONGKEY00: an earlier run did not put it back" \
+  && ok "433.12: preflight: a key left wrong by an earlier run stops the proof and says how to put it back" || bad "433.12 left wrong: ${OUT}"
+
+reset_act; echo "" > "$A/scope"; run_act
+[ "$RC" -ne 0 ] && [ ! -s "$A/log" ] && [ "$OUT" = "FAIL 433.12 lock-screen-activity-updates alert: the DPS ID scope is empty" ] \
+  && ok "433.12: preflight: an empty DPS ID scope stops the proof before any change" || bad "433.12 empty scope: ${OUT}"
+
+reset_act; echo yes > "$A/old_open"; run_act
+[ "$RC" -ne 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "is already Fired (since 2020-01-01T00:00:00Z)" \
+  && ok "433.12: preflight: an alert of the rule still Fired stops the proof before any change" || bad "433.12 already fired: ${OUT}"
+
+reset_act; echo yes > "$A/ai_fails"; run_act --dry-run
+[ "$RC" -ne 0 ] && printf '%s' "$OUT" | has -F "querying meatgeek-v2-dev-appinsights failed" \
+  && ok "433.12: preflight: no access to App Insights stops the proof" || bad "433.12 App Insights preflight: ${OUT}"
+
+reset_act; mkdir -p "$T/asave"; echo "$APNS_KEY" > "$T/asave/433.12-apns-key-id"; run_act
+[ "$RC" -ne 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "from an earlier run that did not put it back: run" \
+  && ok "433.12: preflight: a key saved by an earlier run that did not restore stops the proof" || bad "433.12 saved key: ${OUT}"
+
+# --restore on its own: the key from the saved file, the Cooks stopped.
+reset_act; echo WRONGKEY00 > "$A/key"; mkdir -p "$T/asave"; echo "$APNS_KEY" > "$T/asave/433.12-apns-key-id"
+: > "$A/claimed"; echo "aaaaaaaa-0000-0000-0000-000000000000" > "$A/active"; run_act --restore
+if [ "$RC" -eq 0 ] && [ "$(amut)" = "SET ${APNS_KEY} STOP" ] && [ "$(cat "$A/key")" = "$APNS_KEY" ] && [ ! -s "$A/active" ] \
+   && [ ! -e "$T/asave/433.12-apns-key-id" ] && printf '%s' "$OUT" | has -F "PASS 433.12 lock-screen-activity-updates alert: put back"; then
+  ok "433.12: --restore puts the saved key back and stops the Cooks on the Device"
+else bad "433.12 --restore: rc=${RC} log=$(amut) out=${OUT} err=$(tail -5 "$T/err")"; fi
+
+reset_act; run_act --restore
+[ "$RC" -eq 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "PASS 433.12" \
+  && ok "433.12: --restore with nothing to put back changes nothing" || bad "433.12 --restore nothing: rc=${RC} log=$(amut) out=${OUT}"
+
+reset_act; echo WRONGKEY00 > "$A/key"; run_act --restore
+[ "$RC" -ne 0 ] && [ ! -s "$A/log" ] && printf '%s' "$OUT" | has -F "FAIL 433.12" && has -F "By hand:" "$T/err" \
+  && ok "433.12: --restore with the key wrong and nothing saved fails and says how to put it back by hand" || bad "433.12 --restore unsaved: rc=${RC} out=${OUT}"
+
 # oidc-login.sh: a fresh GitHub OIDC token, then az login with it.
 OB="$T/obin"; mkdir -p "$OB"
 printf '#!/bin/sh\necho "{\\"value\\":\\"${FAKE_OIDC:-}\\"}"\n' > "$OB/curl"

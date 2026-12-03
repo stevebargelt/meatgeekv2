@@ -110,25 +110,7 @@ fetch_token() {
 
 # Alerts from the rule that started at or after the proof's first change, one per
 # line: <monitorCondition> <startDateTime> <resolvedDateTime or None>.
-# One page is enough: the list is filtered to one stateful rule over one day, and
-# a stateful rule opens one alert per fire, so a day holds a handful, far under
-# a page.
-alerts_since_start() {
-  local rows line cond started resolved
-  rows="$(az_tsv rest --method get \
-    --url "https://management.azure.com/subscriptions/${SUB}/providers/Microsoft.AlertsManagement/alerts" \
-    --url-parameters api-version=2019-05-05-preview "alertRule=${RULE_ID}" timeRange=1d \
-    --query "value[].[properties.essentials.monitorCondition, properties.essentials.startDateTime, properties.essentials.monitorConditionResolvedDateTime]")" \
-    || return 1
-  while IFS=$'\t' read -r cond started resolved; do
-    [ -n "$cond" ] || continue
-    # ISO-8601 in UTC compares as text, to the second.
-    if [[ ! "${started:0:19}" < "${BROKEN_AT_ISO:0:19}" ]]; then
-      line="${cond} ${started} ${resolved:-None}"
-      printf '%s\n' "$line"
-    fi
-  done <<< "$rows"
-}
+alerts_since_start() { proof_alerts_since "$SUB" "$RULE_ID" "$BROKEN_AT_ISO"; }
 
 # Rows <cloud_RoleInstance> <bad> <requests> from App Insights since the restart.
 app_insights_since() {

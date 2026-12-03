@@ -128,6 +128,28 @@ proof_wait_until() {
   done
 }
 
+# usage: proof_alerts_since <subscription id> <alert rule id> <ISO time>
+# The rule's alerts that started at or after the time, one per line:
+# <monitorCondition> <startDateTime> <resolvedDateTime or None>, read from the
+# Alerts Management API (the alert state Azure emails about). One page is
+# enough: the list is filtered to one stateful rule over one day, and a stateful
+# rule opens one alert per fire, so a day holds a handful, far under a page.
+proof_alerts_since() {
+  local sub="$1" rule_id="$2" since="$3" rows cond started resolved
+  rows="$(proof_call 120 az rest --method get \
+    --url "https://management.azure.com/subscriptions/${sub}/providers/Microsoft.AlertsManagement/alerts" \
+    --url-parameters api-version=2019-05-05-preview "alertRule=${rule_id}" timeRange=1d \
+    --query "value[].[properties.essentials.monitorCondition, properties.essentials.startDateTime, properties.essentials.monitorConditionResolvedDateTime]" \
+    -o tsv)" || return 1
+  while IFS=$'\t' read -r cond started resolved; do
+    [ -n "$cond" ] || continue
+    # ISO-8601 in UTC compares as text, to the second.
+    if [[ ! "${started:0:19}" < "${since:0:19}" ]]; then
+      printf '%s %s %s\n' "$cond" "$started" "${resolved:-None}"
+    fi
+  done <<< "$rows"
+}
+
 # Register the restore. Call it before the first change: the trap can only put
 # back what it knows about. When PROOF_PENDING_FILE is set, that file exists from
 # here until the restore succeeds, so a later step can tell that a proof killed
