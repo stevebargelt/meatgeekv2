@@ -29,7 +29,7 @@ const eslint = new ESLint({ cwd: API_ROOT });
 // holds, so each lint stands in the text for a real file at the place the case needs.
 const OUTSIDE = 'src/functions/cooks/stop-cook.ts';
 const ELSEWHERE = 'src/shared/cosmos/cooks-repository.ts';
-const INSIDE = 'src/functions/cooks/active-cook/alerts-due.ts';
+const INSIDE = 'src/functions/cooks/active-cook/smoker-rule.ts';
 
 async function restrictedImports(filePath: string, code: string): Promise<string[]> {
   const [result] = await eslint.lintText(code, { filePath: path.join(API_ROOT, filePath) });
@@ -44,7 +44,6 @@ describe('the Active Cook module is private (#669)', () => {
 
   it.each([
     ['a pure rule', "import { editCuts } from './active-cook/milestone-rule';"],
-    ['a stored adapter', "import { smokerStateOf } from './active-cook/cook-smoker';"],
     ['the stored-only types', "import type { AlarmRuleStored } from './active-cook/stored-types';"],
   ])('fails an import of %s from outside the folder', async (_what, code) => {
     const messages = await restrictedImports(OUTSIDE, `${code}\n`);
@@ -54,7 +53,7 @@ describe('the Active Cook module is private (#669)', () => {
   it('fails one from elsewhere in the api too', async () => {
     const messages = await restrictedImports(
       ELSEWHERE,
-      "import { alarmStateOf } from '../../functions/cooks/active-cook/cook-alarms';\n"
+      "import { openAlarm } from '../../functions/cooks/active-cook/alarm-rule';\n"
     );
     expect(messages).toHaveLength(1);
   });

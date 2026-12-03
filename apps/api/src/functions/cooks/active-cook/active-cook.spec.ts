@@ -3,9 +3,9 @@ import type { Cut, TemperatureReading } from '@meatgeekv2/api-interfaces';
 import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import { ALARM_REPEAT_MS } from './alarm-rule';
 import { ACTIVITY_RESTART_AFTER_MS } from '../cook-activity-restart';
-import { cutsForTargets } from './cook-milestones';
 import type { DueAlert } from '../target-alerts';
 import {
+  activityCutsOf,
   activityRestartDue,
   alarmsDueToRepeat,
   alertsDue,
@@ -476,6 +476,49 @@ describe('Active Cook: Readings arrived', () => {
       expected: { milestonesAlerted: { probe1: at(1) }, targetsAlerted: undefined },
       writes: 1,
     },
+    {
+      name: "carries a pre-Cuts cook's probe watermark (#355): a redelivered Reading does not count again",
+      cook: {
+        targetTemps: { probe1: 160 },
+        targetsSeen: { probe1: at(2) },
+      },
+      batches: [
+        [
+          { n: 1, food1Temp: 166 },
+          { n: 2, food1Temp: 167 },
+        ],
+        [
+          { n: 3, food1Temp: 168 },
+          { n: 4, food1Temp: 169 },
+        ],
+      ],
+      expected: { targetsReached: { probe1: { reachedAt: at(4) } }, targetsSeen: undefined },
+      writes: 1,
+    },
+    {
+      name: "carries a pre-Cuts cook's pending probe (#355), but not one already reached",
+      cook: {
+        targetTemps: { probe1: 203, probe2: 165 },
+        targetsReached: { probe1: { reachedAt: at(1) } },
+        targetsPending: { probe1: at(1), probe2: at(1) },
+      },
+      batches: [[{ n: 2, food2Temp: 170 }]],
+      expected: {
+        targetsReached: { probe1: { reachedAt: at(1) }, probe2: { reachedAt: at(2) } },
+        milestonesPending: undefined,
+      },
+    },
+    {
+      name: 'never makes the Smoker ready while its Smoker Target is cleared, though the history has one',
+      cook: { smokerTargets: [{ temperature: 225, setAt: at(0) }] },
+      batches: [
+        [
+          { n: 1, smokerTemp: 226 },
+          { n: 2, smokerTemp: 227 },
+        ],
+      ],
+      expected: { smokerReady: { state: 'pending' }, smokerReadyStored: { seen: at(2) } },
+    },
   ])('$name', ({ cook, batches, expected, writes }) => {
     const after = afterBatches(stored(cook), batches);
     for (const [field, value] of Object.entries(expected)) {
@@ -493,13 +536,28 @@ function readings(...batch: Batch): ActiveCookEvent {
   return { kind: 'readingsArrived', deviceId: DEVICE, readings: readingsOf(batch) };
 }
 
+const FOOD_PORT_IDS: readonly Cut['foodPort'][] = [1, 2, 3, 4];
+
 /** PUT /cooks/{cookId}/targets for per-probe targets: `grill` as the Smoker
  *  Target, each `probeN` a Cut on Food Port N with one Milestone `probeN`. */
 function edited(targets: Record<string, number>, n: number): ActiveCookEvent {
   const { grill, ...probes } = targets;
+  // The Cuts the #355 bridge makes of the probe targets, so a pre-Cuts Cook's
+  // save keeps its Milestone ids.
+  const cuts = Object.entries(probes).map(([probe, temperature]) => {
+    const foodPort = FOOD_PORT_IDS.find(port => probe === `probe${port}`);
+    if (foodPort === undefined) throw new Error(`${probe} is not a Food Port's target`);
+    return {
+      id: `food-port-${foodPort}`,
+      name: `Food ${foodPort}`,
+      meatType: 'brisket',
+      foodPort,
+      milestones: [{ id: probe, temperature, action: 'Target reached' }],
+    };
+  });
   return {
     kind: 'cutsEdited',
-    cuts: cutsForTargets(probes, 'brisket'),
+    cuts,
     smokerTarget: grill,
     at: at(n),
   };
@@ -750,7 +808,31 @@ describe("Active Cook: the Owner's commands (#668)", () => {
           { temperature: 225, setAt: at(20) },
         ],
         smokerReady: { state: 'pending' },
+        alarms: undefined,
+        alarmsStored: undefined,
       },
+    },
+    {
+      name: 'Smoker Target set: the last value of the history, out of step with targetTemps, sets targetTemps alone',
+      cook: { targetTemps: { grill: 225 }, smokerTargets: [{ temperature: 250, setAt: at(0) }] },
+      steps: [smokerTarget(250, 20)],
+      expected: {
+        targetTemps: { grill: 250 },
+        smokerTargets: [{ temperature: 250, setAt: at(0) }],
+      },
+      writes: 1,
+    },
+    {
+      name: 'Smoker Target set: the targetTemps value, out of step with the history, joins the history',
+      cook: { targetTemps: { grill: 225 }, smokerTargets: [{ temperature: 250, setAt: at(0) }] },
+      steps: [smokerTarget(225, 20)],
+      expected: {
+        smokerTargets: [
+          { temperature: 250, setAt: at(0) },
+          { temperature: 225, setAt: at(20) },
+        ],
+      },
+      writes: 1,
     },
     {
       name: "Smoker Target set: keeps a pre-Cuts Cook's probe targets",
@@ -760,11 +842,18 @@ describe("Active Cook: the Owner's commands (#668)", () => {
     },
     {
       name: 'Smoker Range set: the range from now on; Smoker Ready, the history and the open Alarm are kept',
-      cook: { ...AT_225, smokerRange: 25, smokerReady: READY, alarms: [OPEN] },
+      cook: {
+        ...AT_225,
+        smokerRange: 25,
+        smokerReady: READY,
+        smokerReadyStored: { pending: at(3) },
+        alarms: [OPEN],
+      },
       steps: [smokerRange(10)],
       expected: {
         smokerRange: 10,
         smokerReady: READY,
+        smokerReadyStored: { pending: at(3) },
         smokerTargets: AT_225.smokerTargets,
         targetTemps: { grill: 225 },
         alarms: [OPEN],
@@ -874,6 +963,19 @@ describe("Active Cook: the Owner's commands (#668)", () => {
         smokerReadyStored: { seen: at(22) },
       },
       writes: 2,
+    },
+    {
+      name: 'Cuts edited: a stored Smoker Target that is not a number is none, so clearing it keeps the open Alarm',
+      cook: {
+        ...AT_225,
+        // A null the TypeScript types rule out, as Cosmos can still hold it.
+        targetTemps: JSON.parse('{"grill": null}'),
+        smokerReady: READY,
+        alarms: [OPEN],
+      },
+      steps: [edited({}, 20)],
+      expected: { alarms: [OPEN] },
+      writes: 1,
     },
     {
       name: 'Cuts edited: never counts a late Reading from while the Smoker Target was cleared',
@@ -1201,10 +1303,30 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
     const legacy = stored({
       targetTemps: { grill: 225, probe1: 203 },
     });
-    expect(
-      cutsOf(legacy).map(cut => [cut.foodPort, cut.milestones.map(m => m.temperature)])
-    ).toEqual([[1, [203]]]);
+    // #355's bridge: one Cut per probe target, "Food N" on Food Port N, its
+    // one Milestone `probeN`; a blank meat type is "meat".
+    const bridged = (foodPort: 1 | 4, temperature: number, meatType: string) => ({
+      id: `food-port-${foodPort}`,
+      name: `Food ${foodPort}`,
+      meatType,
+      foodPort,
+      milestones: [
+        { id: `probe${foodPort}`, temperature, action: 'Target reached', state: 'pending' },
+      ],
+    });
+    expect(cutsOf(legacy)).toEqual([bridged(1, 203, 'brisket')]);
+    expect(cutsOf(stored({ meatType: ' ', targetTemps: { probe1: 203, probe4: 160 } }))).toEqual([
+      bridged(1, 203, 'meat'),
+      bridged(4, 160, 'meat'),
+    ]);
     expect(storedCookRules.returnedFields(legacy).cuts).toEqual(cutsOf(legacy));
+    // #237's smoker reach without a Smoker Target is no Smoker Ready.
+    const reachWithoutTarget = stored({
+      targetsReached: { grill: { reachedAt: at(1) } },
+    });
+    expect(storedCookRules.returnedFields(reachWithoutTarget).smokerReady).toEqual({
+      state: 'pending',
+    });
     expect(cutsOf(stored({ cuts: [WRAP] }))).toEqual([WRAP]);
     expect(storedCookRules.returnedFields(stored({ cuts: [WRAP] })).cuts).toBeUndefined();
     expect(storedCookRules.returnedFields(stored()).cuts).toBeUndefined();
@@ -1225,6 +1347,113 @@ describe('Active Cook: startedFields', () => {
       targetTemps !== undefined
     );
     expect(fields.targetTemps).toEqual(targetTemps);
+  });
+});
+
+describe("Active Cook: the lock screen's Cuts (#355, #380)", () => {
+  const BRISKET: Cut = {
+    id: 'cut-1',
+    name: 'Brisket point',
+    meatType: 'beef',
+    foodPort: 1,
+    milestones: [
+      { id: 'wrap', temperature: 165, action: 'Wrap', state: 'pending' },
+      { id: 'pull', temperature: 203, action: 'Pull', state: 'pending' },
+    ],
+  };
+  const withStates = (...states: Array<Partial<Cut['milestones'][number]>>): Cut => ({
+    ...BRISKET,
+    milestones: BRISKET.milestones.map((m, i) => ({ ...m, ...states[i] })),
+  });
+  const reached = (n: number) => ({ state: 'reached' as const, reachedAt: at(n) });
+  const NAMES = { probe1: 'Brisket point' };
+
+  it.each<{
+    name: string;
+    cook: Partial<StoredCookDocument>;
+    targets: Record<string, number>;
+    reached: Record<string, { reachedAt: string }>;
+    names: Record<string, string>;
+  }>([
+    {
+      name: "each Food Port's next pending Milestone, and no reach before one",
+      cook: { cuts: [BRISKET] },
+      targets: { probe1: 165 },
+      reached: {},
+      names: NAMES,
+    },
+    {
+      name: 'a reached, unacknowledged Milestone as reached, and the next one as the target',
+      cook: { cuts: [withStates(reached(2))] },
+      targets: { probe1: 203 },
+      reached: { probe1: { reachedAt: at(2) } },
+      names: NAMES,
+    },
+    {
+      name: "a Cut's newest reached Milestone as its target once none is pending, so the reach still shows",
+      cook: { cuts: [withStates(reached(2), reached(3))] },
+      targets: { probe1: 203 },
+      reached: { probe1: { reachedAt: at(3) } },
+      names: NAMES,
+    },
+    {
+      name: 'the newest reach of a Cut, whatever its Milestone order',
+      cook: { cuts: [withStates(reached(3), reached(2))] },
+      targets: { probe1: 165 },
+      reached: { probe1: { reachedAt: at(3) } },
+      names: NAMES,
+    },
+    {
+      name: 'the first of two Milestones reached at the same instant, however its time is written',
+      cook: {
+        cuts: [withStates(reached(3), { ...reached(3), reachedAt: at(3).replace('.000Z', 'Z') })],
+      },
+      targets: { probe1: 165 },
+      reached: { probe1: { reachedAt: at(3) } },
+      names: NAMES,
+    },
+    {
+      name: 'a reached Milestone, not a newer acknowledged one, once none is pending',
+      cook: {
+        cuts: [
+          withStates({ ...reached(4), state: 'acknowledged', acknowledgedAt: at(5) }, reached(2)),
+        ],
+      },
+      targets: { probe1: 203 },
+      reached: { probe1: { reachedAt: at(2) } },
+      names: NAMES,
+    },
+    {
+      name: 'an acknowledged Milestone dropped from the reached',
+      cook: { cuts: [withStates({ ...reached(2), state: 'acknowledged', acknowledgedAt: at(3) })] },
+      targets: { probe1: 203 },
+      reached: {},
+      names: NAMES,
+    },
+    {
+      name: "a pre-Cuts cook's reached probe target kept, under its bridged Cut's name",
+      cook: {
+        targetTemps: { grill: 225, probe1: 203 },
+        targetsReached: { probe1: { reachedAt: at(2) } },
+      },
+      targets: { probe1: 203 },
+      reached: { probe1: { reachedAt: at(2) } },
+      names: { probe1: 'Food 1' },
+    },
+    {
+      name: "each Food Port's Cut named, and nothing for a Port without one",
+      cook: {
+        cuts: [
+          BRISKET,
+          { id: 'cut-3', name: 'Pork butt', meatType: 'pork', foodPort: 3, milestones: [] },
+        ],
+      },
+      targets: { probe1: 165 },
+      reached: {},
+      names: { probe1: 'Brisket point', probe3: 'Pork butt' },
+    },
+  ])('$name', ({ cook, targets, reached: probesReached, names }) => {
+    expect(activityCutsOf(stored(cook))).toStrictEqual({ targets, reached: probesReached, names });
   });
 });
 
@@ -1307,6 +1536,23 @@ describe('Active Cook: the timer questions', () => {
         targetsAlerted: { grill: at(1) },
       },
       due: [`milestone:probe1@${at(4)}`],
+    },
+    {
+      name: "a pre-Cuts cook's reach recorded since #355 in milestonesAlerted, not alerted again",
+      cook: {
+        targetTemps: { probe1: 203 },
+        targetsReached: { probe1: { reachedAt: at(4) } },
+        milestonesAlerted: { probe1: at(4) },
+      },
+      due: [],
+    },
+    {
+      name: "a cook with Cuts ignores #237's targetsAlerted",
+      cook: {
+        cuts: [{ ...wrap, milestones: [{ ...wrap.milestones[0], id: 'probe1' }] }],
+        targetsAlerted: { probe1: at(3) },
+      },
+      due: [`milestone:probe1@${at(3)}`],
     },
   ])('alerts due: $name', ({ cook, due }) => {
     expect(

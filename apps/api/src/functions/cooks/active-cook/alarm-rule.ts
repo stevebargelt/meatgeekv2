@@ -95,7 +95,12 @@ export type FoodPortKey = `${FoodPort}`;
 /** What the Food Probe Lost rule needs of a Cut. */
 export type FoodPortCut = Pick<Cut, 'id' | 'foodPort'>;
 
-const FOOD_PORTS: readonly FoodPort[] = [1, 2, 3, 4];
+/** Food Ports 1 to 4, in order. A function, not a module constant, so each
+ *  test that runs it covers the list (a static mutant is credited only to
+ *  specs that reload the module). */
+export function foodPorts(): readonly FoodPort[] {
+  return [1, 2, 3, 4];
+}
 
 export interface AlarmRuleState {
   readonly alarms: readonly Alarm[];
@@ -241,7 +246,7 @@ export function applyFoodProbeAlarmReadings(
     if (!isNewer(reading.timestamp, newest) || !isNewer(reading.timestamp, smokerSeen)) continue;
     newest = reading.timestamp;
     const at = reading.timestamp;
-    for (const port of FOOD_PORTS) {
+    for (const port of foodPorts()) {
       const key: FoodPortKey = `${port}`;
       const cut = cuts.find(c => c.foodPort === port);
       const present = foodTemp(reading, port) !== undefined;
@@ -291,7 +296,7 @@ export function applyFoodProbeAlarmReadings(
   }
   type Counts = Readonly<Partial<Record<FoodPortKey, string>>>;
   const same = (a: Counts | undefined, b: Counts): boolean =>
-    FOOD_PORTS.every(port => a?.[`${port}`] === b[`${port}`]);
+    foodPorts().every(port => a?.[`${port}`] === b[`${port}`]);
   const unchanged =
     alarms === state.alarms &&
     same(state.stored.foodLostSince, lostSince) &&

@@ -18,9 +18,8 @@ import { updateCookActivity, updateFailedMessage } from './cook-activity';
 
 /**
  * The rules on the reading stream: records on each running cook whether the
- * Smoker is ready for its Smoker Target (./active-cook/smoker-rule.ts, on the state of
- * ./active-cook/cook-smoker.ts; #368) and which of its Milestones have been reached
- * (./active-cook/milestone-rule.ts, on the Cuts of ./active-cook/cook-milestones.ts), and when.
+ * Smoker is ready for its Smoker Target (./active-cook/smoker-rule.ts; #368) and which
+ * of its Milestones have been reached (./active-cook/milestone-rule.ts), and when.
  * The write is built by the Active Cook module (./active-cook/active-cook.ts,
  * #666), which runs the rules in order and drops the legacy fields; this
  * handler picks the Cook, calls the repository and sends what is due.

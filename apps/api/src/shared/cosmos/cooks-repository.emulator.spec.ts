@@ -121,7 +121,7 @@ const stopAt = (minutesAfterStop: number) =>
 /**
  * #369: the cook as the repository returns it. {@link newCook} sets no Smoker
  * Target, so the history is empty, the range is the default and Smoker Ready
- * is pending (cook-smoker.ts `smokerStateOf`).
+ * is pending (active-cook.ts `smokerStateOf`).
  */
 function returned(cook: Cook): Cook {
   return {
