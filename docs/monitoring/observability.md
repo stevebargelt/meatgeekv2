@@ -95,7 +95,7 @@ count/sum/min/max row per metric and attribute set). None carries a Device, User
 
 | Metric | Unit | Recorded by | Value | Attributes |
 |---|---|---|---|---|
-| `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner | push time − the Reading's timestamp (Device clock) | none; `negative: true` when the Reading is ahead of the push time (recorded as 0); `late: true` when the lag is over 10 s (`READING_TO_SCREEN_MS`), for the [`reading-to-screen`](#reading-to-screen-severity-2) alert (#598) |
+| `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner | push time − the Reading's timestamp (Device clock) | none; `negative: true` when the Reading is ahead of the push time (recorded as 0); `late: true` when the lag is over 10 s (`READING_TO_SCREEN_MS`), for the [`reading-to-screen`](#reading-to-screen-severity-2) alert where there is no browser RUM (#598) |
 | `meatgeek.reading.hub_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner that carries `iothub-enqueuedtime` | `iothub-enqueuedtime` − the Reading's timestamp | none, or `negative: true` when the Reading is ahead of the hub time (recorded as 0) |
 | `meatgeek.alert.accept_lag_ms` | ms | `recordTargetsReached`, in `sendAlerts` (`apps/api/src/functions/cooks/target-alerts.ts`), per target alert APNs accepted | APNs acceptance time − the time the target was reached (Device clock) | none, or `late: true` when that is over 2 minutes (`LATE_READING_MS`); a negative lag is recorded as 0 |
 | `meatgeek.trigger.invocations` | `{invocation}` | every non-HTTP trigger, per invocation (#578) | 1 | `trigger` (the Function name), `outcome`: `success` or `error` (the handler threw; a handler that catches its own failures, like `broadcastTemperature`, always reports `success`) |
@@ -279,7 +279,8 @@ These are the alerts live in dev today. All of them except the subscription budg
 | `device-silent-during-cook` | `azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook` | log search, workspace | 2 |
 | `api-success` | `azurerm_monitor_scheduled_query_rules_alert_v2.api_success` | log search, App Insights | 2 |
 | `lock-screen-activity-updates` | `azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates` | log search, App Insights | 2 |
-| `reading-to-screen` | `azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen` | log search, App Insights | 2 |
+| `reading-to-screen` | `azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen` | log search, App Insights (`<prefix>-web-rum`; the API's without browser RUM) | 2 |
+| `sign-in-success` | `azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success` (only with `browser_rum_enabled`) | log search, App Insights `<prefix>-web-rum` | 2 |
 | `role-assignment-write` | `azurerm_monitor_activity_log_alert.role_assignment_write` | activity log | — |
 | `user-assigned-identity-write` | `azurerm_monitor_activity_log_alert.user_assigned_identity_write` | activity log | — |
 | `cosmos-sql-role-assignment-write` | `azurerm_monitor_activity_log_alert.cosmos_sql_role_assignment_write` | activity log | — |
@@ -336,9 +337,11 @@ These are the alerts live in dev today. All of them except the subscription budg
 ### User-journey objectives (severity 2)
 
 Alerts on what a User sees, not on internal errors ([#433](https://github.com/stevebargelt/meatgeekv2/issues/433)
-decision 10, #598). Each is a log search rule on Application Insights, in its classic tables, evaluated every 5 minutes
-over 30 minutes, stateful (one email when the objective breaks, one when it holds again). Sign-in success waits for
-client RUM.
+decision 10, #598, #599). Each is a log search rule on Application Insights, in its classic tables, evaluated every 5
+minutes over 30 minutes (sign-in success: 1 hour), stateful (one email when the objective breaks, one when it holds
+again). Sign-in success and Reading to screen read the web app's RUM (`<prefix>-web-rum`) where `browser_rum_enabled`
+is true (dev). The iOS app's `sign_in_success` and `reading_to_screen_ms` go to the Azure Monitor workspace, which a
+log search rule cannot read, so no alert counts them yet.
 
 #### `api-success` (severity 2)
 
@@ -354,9 +357,16 @@ client RUM.
 
 #### `reading-to-screen` (severity 2)
 
-- **Condition:** of the `meatgeek.reading.push_lag_ms` measurements in 30 minutes (the API's push to the Owner, until web and iOS measure the screen itself), the share not marked `late: true` (over 10 s) is < `95`%. The exporter sends no percentiles, so `broadcastTemperature` marks each late lag and the rule counts them.
-- **Do:** split the lag with the [latency query](../devices/runbook.md#measuring-latency): a high `hub_lag_ms` is the Device or its network (or a Pi sending Readings it buffered while offline, or a wrong Pi clock), a low `hub_lag_ms` with a high `push_lag_ms` is the API's IoT Hub receiver (look at `meatgeek.trigger.duration_ms` for `broadcastTemperature`).
-- **Proof:** not yet shown on dev. The steps: run `simdevice` on a host whose clock is 30 s behind, so every push lag is over 10 s; `customMetrics | where name == "meatgeek.reading.push_lag_ms" | summarize sum(valueCount) by tostring(customDimensions["late"])` shows `true`, and within about 10 minutes the email arrives; fix the clock and the resolved email follows within 30 minutes.
+- **Condition, with browser RUM (dev):** of the web app's `reading_to_screen_ms` rows in `<prefix>-web-rum` over 30 minutes (one per pushed Reading the live panel shows: the Device's timestamp to on screen), the share at or under 10 000 ms is < `95`%. A negative value (the Device's clock ahead of the browser's) counts as on time. No open live panel, no rows, no judgement.
+- **Condition, without browser RUM (prod):** of the `meatgeek.reading.push_lag_ms` measurements in 30 minutes (the API's push to the Owner), the share not marked `late: true` (over 10 s) is < `95`%. The exporter sends no percentiles, so `broadcastTemperature` marks each late lag and the rule counts them.
+- **Do:** in `<prefix>-web-rum`, `customMetrics | where name == "reading_to_screen_ms" | summarize count(), percentile(value, 95) by bin(timestamp, 5m)` shows when it went late. If the API's `push_lag_ms` is low over the same time, the delay is after the push: SignalR (`signalr-connection-failure-rate`) or the browser. Otherwise split the lag with the [latency query](../devices/runbook.md#measuring-latency): a high `hub_lag_ms` is the Device or its network (or a Pi sending Readings it buffered while offline, or a wrong Pi clock), a low `hub_lag_ms` with a high `push_lag_ms` is the API's IoT Hub receiver (look at `meatgeek.trigger.duration_ms` for `broadcastTemperature`).
+- **Proof:** not yet shown on dev. The steps: run `simdevice` on a host whose clock is 30 s behind, so every Reading is over 10 s old when shown, and keep a Cook's live panel open in the web app; in `<prefix>-web-rum`, `customMetrics | where name == "reading_to_screen_ms" | summarize countif(value > 10000), count()` shows them late, and within about 10 minutes the email arrives; fix the clock and the resolved email follows within 30 minutes.
+
+#### `sign-in-success` (severity 2)
+
+- **Condition:** of the web app's `sign_in_success` rows in `<prefix>-web-rum` over 1 hour (one per interactive sign-in: 1 for success, 0 for failure; silent renewals and a second redirect while one is under way are not counted, see `apps/web/src/auth/msal.ts`), the sum over the count is < `95`%. No sign-in in the hour, no judgement. Only where `browser_rum_enabled` is true.
+- **Do:** in `<prefix>-web-rum`, `customEvents | where name == "sign_in" and tostring(customDimensions.outcome) == "failure" | summarize count() by tostring(customDimensions.errorCode)` names MSAL's error. Then Entra's sign-in logs for the web app's registration, and the web build's `config.json` (client id, authority, redirect URI).
+- **Proof:** not yet shown on dev. The steps: in a private browser window, open <https://meatgeekv2-web.vercel.app>, sign in and cancel on Entra's page (MSAL records `user_cancelled` as a failure) once, with no other sign-in in the hour; within about 10 minutes the email arrives; sign in successfully 20 times, or wait an hour, and the resolved email follows.
 
 ### `role-assignment-write`, `user-assigned-identity-write`, `cosmos-sql-role-assignment-write` (activity log)
 
@@ -398,8 +408,8 @@ short, none of this exists yet:
   and the Function App only. Onboarding installs the collector on the Pi (#584), but no Pi has been seen sending to
   them yet. `apps/infrastructure/otel-collector/` holds the config of an
   earlier, Container App design that Terraform no longer deploys.
-- Alerts from client RUM: sign-in success, and Reading to screen measured on the screen instead of at the API's push.
-  The server-side objectives are live ([User-journey objectives](#user-journey-objectives-severity-2)).
+- Alerts that count the iOS app's `sign_in_success` and `reading_to_screen_ms` (in the Azure Monitor workspace, read
+  with PromQL). The web app's are live ([User-journey objectives](#user-journey-objectives-severity-2)).
 - One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,
   `<prefix>-observability`, whose one text item reads "Populated in ticket #6".
 

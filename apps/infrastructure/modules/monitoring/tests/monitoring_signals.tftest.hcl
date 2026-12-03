@@ -579,7 +579,9 @@ run "lock_screen_activity_updates_objective_alert" {
   }
 }
 
-run "reading_to_screen_objective_alert" {
+# Without browser RUM (prod, or dev before the web-rum resource), Reading to
+# screen falls back to the API's push lag: Reading timestamp to SignalR push.
+run "reading_to_screen_objective_alert_from_push_lag" {
   command = plan
 
   assert {
@@ -588,11 +590,15 @@ run "reading_to_screen_objective_alert" {
   }
   assert {
     condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.scopes == tolist([var.application_insights_id])
-    error_message = "reading_to_screen must be scoped to Application Insights"
+    error_message = "without browser RUM, reading_to_screen must be scoped to the API's Application Insights"
   }
   assert {
     condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "name == \"meatgeek.reading.push_lag_ms\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "customDimensions[\"late\"]) == \"true\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "sum(valueCount)")
-    error_message = "reading_to_screen must count the push lags marked late: true against all push lags"
+    error_message = "without browser RUM, reading_to_screen must count the push lags marked late: true against all push lags"
+  }
+  assert {
+    condition     = strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.description, "push")
+    error_message = "without browser RUM, reading_to_screen's description must say it measures the API's push"
   }
   assert {
     condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).metric_measure_column == "OnTimePercent" && one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).operator == "LessThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).threshold == 95
@@ -614,4 +620,102 @@ run "reading_to_screen_objective_alert" {
     condition     = contains(keys(output.log_alert_ids), "reading_to_screen")
     error_message = "log_alert_ids must include reading_to_screen"
   }
+  assert {
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success) == 0 && !contains(keys(output.log_alert_ids), "sign_in_success")
+    error_message = "without browser RUM there is no client measurement, so no sign_in_success alert"
+  }
+}
+
+# With browser RUM (#433 decision 10, #599), Reading to screen is what the web
+# app measured: reading_to_screen_ms, Device timestamp to shown on screen.
+run "reading_to_screen_objective_alert_from_web_rum" {
+  command = plan
+
+  variables {
+    browser_rum_enabled                 = true
+    browser_rum_application_insights_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Insights/components/mgv2dev-web-rum"
+  }
+
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.name == "meatgeek-v2-dev-reading-to-screen"
+    error_message = "reading_to_screen keeps its name, so switching source updates the rule in place"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.scopes == tolist([var.browser_rum_application_insights_id])
+    error_message = "with browser RUM, reading_to_screen must be scoped to the browser RUM resource"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "name == \"reading_to_screen_ms\"") && !strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "push_lag_ms")
+    error_message = "with browser RUM, reading_to_screen must read the web app's reading_to_screen_ms, not the push lag"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "Shown = sum(valueCount)") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).query, "Late = sumif(valueCount, value > 10000)")
+    error_message = "with browser RUM, reading_to_screen must count the Readings shown over 10 s against all Readings shown"
+  }
+  assert {
+    condition     = !strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.description, "API's push")
+    error_message = "with browser RUM, reading_to_screen's description must not say it measures the API's push"
+  }
+  assert {
+    condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).metric_measure_column == "OnTimePercent" && one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).operator == "LessThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.criteria).threshold == 95
+    error_message = "reading_to_screen must fire when under 95% are on time"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.window_duration == "PT30M" && azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.evaluation_frequency == "PT5M"
+    error_message = "reading_to_screen must cover 30 minutes, evaluated every 5"
+  }
+}
+
+run "sign_in_success_objective_alert" {
+  command = plan
+
+  variables {
+    browser_rum_enabled                 = true
+    browser_rum_application_insights_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Insights/components/mgv2dev-web-rum"
+  }
+
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].name == "meatgeek-v2-dev-sign-in-success"
+    error_message = "sign_in_success name must be <prefix>-sign-in-success"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].scopes == tolist([var.browser_rum_application_insights_id])
+    error_message = "sign_in_success must be scoped to the browser RUM resource"
+  }
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).query, "name == \"sign_in_success\"") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).query, "Attempts = sum(valueCount), Succeeded = sum(valueSum)")
+    error_message = "sign_in_success must divide the successes (the sum of the 1s) by the attempts"
+  }
+  assert {
+    condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).metric_measure_column == "SuccessPercent" && one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).operator == "LessThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).threshold == 95
+    error_message = "sign_in_success must fire when under 95% of sign-ins succeed"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].window_duration == "PT1H" && azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].evaluation_frequency == "PT5M"
+    error_message = "sign_in_success must cover 1 hour, evaluated every 5 minutes"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].severity == 2 && azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].auto_mitigation_enabled == true
+    error_message = "sign_in_success must be severity 2 and stateful"
+  }
+  assert {
+    condition     = length(one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].action).action_groups) == 1
+    error_message = "sign_in_success must notify exactly one action group"
+  }
+  assert {
+    condition     = contains(keys(output.log_alert_ids), "sign_in_success")
+    error_message = "log_alert_ids must include sign_in_success when browser RUM is on"
+  }
+}
+
+# The id alone does not turn the client alerts on: count must be known at plan,
+# and a web-rum resource created in the same apply has no id until then.
+run "browser_rum_needs_its_id" {
+  command = plan
+
+  variables {
+    browser_rum_enabled = true
+  }
+
+  expect_failures = [var.browser_rum_application_insights_id]
 }

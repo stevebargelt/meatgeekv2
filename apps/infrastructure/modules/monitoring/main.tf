@@ -432,18 +432,40 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "lock_screen_activity_
   tags = var.tags
 }
 
-# Reading to screen: 95% of Readings pushed within 10 s over 30 minutes. Until
-# the clients measure it (#433 ticket 16), from the API's push lag: Reading
-# timestamp (Device clock) to the SignalR push. The exporter sends a histogram
-# as count, sum, min and max per minute, so a percentile cannot be read back;
-# broadcastTemperature marks each push lag over 10 s (READING_TO_SCREEN_MS)
-# late: true, and this counts them.
+# Reading to screen: 95% of Readings within 10 s over 30 minutes. Two sources,
+# one rule (same name, so switching source updates it in place):
+#
+# - With browser RUM (#599): the web app's reading_to_screen_ms, from the
+#   Reading's Device timestamp to the live panel showing it
+#   (apps/web/src/live/live-panel.tsx). The SDK sends one row per Reading
+#   shown (valueCount 1, value the latency), so a row over 10 000 ms is late.
+#   A negative value (Device clock ahead of the browser's) counts as on time.
+# - Without it (prod today): the API's push lag, Reading timestamp to the
+#   SignalR push. The exporter sends a histogram as count, sum, min and max per
+#   minute, so a percentile cannot be read back; broadcastTemperature marks
+#   each push lag over 10 s (READING_TO_SCREEN_MS) late: true, and this counts
+#   them.
+#
+# The iOS app's reading_to_screen_ms goes to the Azure Monitor workspace
+# (PromQL), which a log search rule cannot read; it is not counted here.
+locals {
+  reading_to_screen = var.browser_rum_enabled ? {
+    scope       = var.browser_rum_application_insights_id
+    description = "Under 95% of Readings were shown in the web app within 10 seconds of the Device's timestamp over the last 30 minutes (reading_to_screen_ms, browser RUM): the screen lags the smoker. In the web-rum resource, customMetrics | where name == \"reading_to_screen_ms\" shows each Reading's latency. If the API's meatgeek.reading.push_lag_ms is also high, split it with meatgeek.reading.hub_lag_ms (docs/devices/runbook.md, Measuring latency); if the push lag is low, the delay is SignalR or the browser. A Device that was offline and sends its buffered Readings, or a Device clock that is wrong, also shows here."
+    query       = "customMetrics | where name == \"reading_to_screen_ms\" | summarize Shown = sum(valueCount), Late = sumif(valueCount, value > 10000) | where Shown > 0 | extend OnTimePercent = 100.0 * (Shown - Late) / Shown"
+    } : {
+    scope       = var.application_insights_id
+    description = "Under 95% of Readings reached the API's push to the Owner within 10 seconds of the Device's timestamp over the last 30 minutes: the screen lags the smoker. Split the lag with meatgeek.reading.hub_lag_ms (Device to IoT Hub) against meatgeek.reading.push_lag_ms (the queries are in docs/devices/runbook.md, Measuring latency). A Device that was offline and sends its buffered Readings, or a Device clock that is wrong, also shows here."
+    query       = "customMetrics | where name == \"meatgeek.reading.push_lag_ms\" | summarize Pushed = sum(valueCount), Late = sumif(valueCount, tostring(customDimensions[\"late\"]) == \"true\") | where Pushed > 0 | extend OnTimePercent = 100.0 * (Pushed - Late) / Pushed"
+  }
+}
+
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "reading_to_screen" {
   name                = "${var.resource_prefix}-reading-to-screen"
   resource_group_name = var.resource_group_name
   location            = var.location
-  scopes              = [var.application_insights_id]
-  description         = "Under 95% of Readings reached the API's push to the Owner within 10 seconds of the Device's timestamp over the last 30 minutes: the screen lags the smoker. Split the lag with meatgeek.reading.hub_lag_ms (Device to IoT Hub) against meatgeek.reading.push_lag_ms (the queries are in docs/devices/runbook.md, Measuring latency). A Device that was offline and sends its buffered Readings, or a Device clock that is wrong, also shows here."
+  scopes              = [local.reading_to_screen.scope]
+  description         = local.reading_to_screen.description
   severity            = 2
 
   evaluation_frequency    = "PT5M"
@@ -451,9 +473,46 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "reading_to_screen" {
   auto_mitigation_enabled = true
 
   criteria {
-    query                   = "customMetrics | where name == \"meatgeek.reading.push_lag_ms\" | summarize Pushed = sum(valueCount), Late = sumif(valueCount, tostring(customDimensions[\"late\"]) == \"true\") | where Pushed > 0 | extend OnTimePercent = 100.0 * (Pushed - Late) / Pushed"
+    query                   = local.reading_to_screen.query
     time_aggregation_method = "Minimum"
     metric_measure_column   = "OnTimePercent"
+    operator                = "LessThan"
+    threshold               = 95
+  }
+
+  action {
+    action_groups = [azurerm_monitor_action_group.main.id]
+  }
+
+  tags = var.tags
+}
+
+# Sign-in success >= 95% over 1 hour, from browser RUM (#433 decision 10,
+# #599). The web app records sign_in_success, 1 or 0, for each interactive
+# sign-in (apps/web/src/auth/msal.ts: success, or failure with MSAL's
+# errorCode; silent renewals and a second redirect while one is under way are
+# not counted), one row each. The sum of the values is the successes, the
+# count the attempts. Only with browser RUM: without it nothing measures
+# sign-in. The iOS app's sign_in_success goes to the Azure Monitor workspace
+# (PromQL), which a log search rule cannot read; it is not counted here.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "sign_in_success" {
+  count = var.browser_rum_enabled ? 1 : 0
+
+  name                = "${var.resource_prefix}-sign-in-success"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  scopes              = [var.browser_rum_application_insights_id]
+  description         = "Under 95% of the web app's sign-ins succeeded over the last hour (sign_in_success, browser RUM): Users cannot get in. In the web-rum resource, customEvents | where name == \"sign_in\" and customDimensions.outcome == \"failure\" | summarize count() by tostring(customDimensions.errorCode) names MSAL's error. Then check Entra's sign-in logs for the web app's registration and the web build's config.json (clientId, authority, redirect URI)."
+  severity            = 2
+
+  evaluation_frequency    = "PT5M"
+  window_duration         = "PT1H"
+  auto_mitigation_enabled = true
+
+  criteria {
+    query                   = "customMetrics | where name == \"sign_in_success\" | summarize Attempts = sum(valueCount), Succeeded = sum(valueSum) | where Attempts > 0 | extend SuccessPercent = 100.0 * Succeeded / Attempts"
+    time_aggregation_method = "Minimum"
+    metric_measure_column   = "SuccessPercent"
     operator                = "LessThan"
     threshold               = 95
   }

@@ -39,14 +39,16 @@ output "alert_ids" {
 
 output "log_alert_ids" {
   description = "Map of log search (scheduled query) alert IDs by alert shorthand"
-  value = {
+  value = merge({
     ingestion_cap_reached        = azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_cap_reached.id
     ingestion_near_cap           = azurerm_monitor_scheduled_query_rules_alert_v2.ingestion_near_cap.id
     device_silent_during_cook    = azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.id
     api_success                  = azurerm_monitor_scheduled_query_rules_alert_v2.api_success.id
     lock_screen_activity_updates = azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates.id
     reading_to_screen            = azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen.id
-  }
+    }, var.browser_rum_enabled ? {
+    sign_in_success = azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].id
+  } : {})
 }
 
 output "workbook_id" {
