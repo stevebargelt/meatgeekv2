@@ -383,9 +383,13 @@ jobs:
             --jq "[.[] | select(.body // \"\" | test(\"(?i)\\\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #$ISSUE\\\\b\"))][0].url // empty")
           if [[ -n "$pr" ]]; then echo "#$ISSUE: $pr" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
           # A pull request that does only part of the issue says "Part of #N" (AGENTS.md), so it is
-          # a pull request too, not a run that ended without one.
-          pr=$(gh pr list --repo "$REPO" --state open --limit 200 --json url,body \
-            --jq "[.[] | select(.body // \"\" | test(\"(?i)\\\\bpart of #$ISSUE\\\\b\"))][0].url // empty")
+          # a pull request too, not a run that ended without one. It counts open, or merged since this
+          # run started: a partial pull request can auto-merge before this step runs, leaving the
+          # issue open with no open pull request (meatgeekv2 #596 / #707).
+          started=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          pr=$(gh pr list --repo "$REPO" --state all --limit 200 --json url,body,state,mergedAt \
+            --jq "[.[] | select(.state == \"OPEN\" or (.state == \"MERGED\" and .mergedAt >= \"$started\"))
+                   | select(.body // \"\" | test(\"(?i)\\\\bpart of #$ISSUE\\\\b\"))][0].url // empty")
           if [[ -n "$pr" ]]; then echo "#$ISSUE: part of it in $pr" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
           labels=$(gh api "repos/$REPO/issues/$ISSUE" --jq '[.labels[].name] | join(",")')
           if [[ ",$labels," != *",ready-for-agent,"* ]]; then echo "#$ISSUE: parked by the agent" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
