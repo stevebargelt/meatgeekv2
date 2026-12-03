@@ -1,0 +1,66 @@
+# MeatGeek web verification map
+
+The maintained source for verifying what a MeatGeek User does in the web app. Read this
+index, then use the feature's file as the recipe. Launch, doctor, drive and cleanup are in
+`../SKILL.md`.
+
+## Baseline preconditions
+
+- `verify.sh doctor` passes: `az` in the dev tenant, the dev API answers, :4200 is this
+  run's build of HEAD.
+- The signed-in User is whoever `az` is signed in as. Their Devices and Cooks are real dev
+  data. Read-only journeys need nothing more.
+- Mutating journeys (claim, start, stop, change, acknowledge, rename, release) need the
+  **Verification Device** below, claimed by this User. Without it they report
+  `precondition unmet` and stop. They never fall back to the owner's Pi.
+
+## Verification Device
+
+A simulated Device that belongs to verification, never to a person:
+`meatgeek-dev-verify`, its key in `~/.meatgeek-verify/meatgeek-dev-verify/` (outside the
+repo, never pasted anywhere). Enrolling it writes a DPS enrollment and an IoT Hub device in
+dev, so the **owner** does it once:
+
+```bash
+make -C apps/data-pusher build
+D=meatgeek-dev-verify; SD="$HOME/.meatgeek-verify/$D"; mkdir -p "$HOME/.meatgeek-verify"
+apps/data-pusher/dist/simdevice identity init --device-id $D --state-dir "$SD" > "$SD.pem"
+apps/data-pusher/deploy/enrol-device.sh --device-id $D --certificate "$SD.pem"
+```
+
+Each journey that needs it runs it with:
+
+```bash
+export MEATGEEK_DEVICE_ID=meatgeek-dev-verify MEATGEEK_STATE_DIR="$HOME/.meatgeek-verify/meatgeek-dev-verify"
+export MEATGEEK_DPS_ID_SCOPE=$(az iot dps list -g meatgeek-v2-dev-rg --query '[0].properties.idScope' -o tsv)
+apps/data-pusher/dist/simdevice --twin --count 0                     # reads its twin: cook, claim state
+apps/data-pusher/dist/simdevice claim-code --state-dir "$MEATGEEK_STATE_DIR"   # its claim code (JSON); never log it
+apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings a User can see arrive
+```
+
+## Driving conventions
+
+- Start from the Devices page `web.mjs` lands on after sign-in.
+- Prefer roles and accessible names: `navigation "Main"`, `link "Cooks"`,
+  `form "Start a cook on <Device name>"`, `button "Stop cook"`, `region "Cuts"`. Test ids
+  only where the app has no name: `device-connection`, `cook-live-panel`, `live-badge`,
+  `cook-chart`.
+- Wait on events (`expect(...).toBeVisible()`, `toHaveURL`), never on time.
+- Undo what the journey did: stop the Cook it started, release a Device only if it claimed it.
+
+## Proof and skip reporting
+
+- A `shot` of the action and one of the resulting state, plus a second read of the stored
+  value through `api(...)` for every mutation.
+- `api-calls.log` shows the real API answered (status per call); quote the relevant lines.
+- An unmet precondition is a failure with its reason (`precondition unmet: …`), not a pass
+  through another entry point.
+
+## Features
+
+- [Devices](./devices.md): the Devices page, connection state, rename and release.
+- [Claim a Device](./claim-device.md): claim by Device ID and claim code, wrong-code error.
+- [Start and stop a Cook](./start-stop-cook.md): start from a Device or the Cooks page, live
+  panel, stop.
+- [Cook history](./cook-history.md): the Cooks list and a finished Cook's page and chart.
+  **Proven** by `journeys/cook-history.mjs`.

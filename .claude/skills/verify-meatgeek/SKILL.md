@@ -1,0 +1,106 @@
+---
+name: verify-meatgeek
+description: Drive the MeatGeek web app (apps/web) in real Chromium against the live dev API, SignalR and Cosmos, signed in as your az user, and capture screenshots, ARIA snapshots and API logs as proof. Use to prove a web or API change works for a User, to reproduce a bug a User would see, or to check the deployed web app; not for unit or offline e2e tests (those are `npx nx e2e web-e2e`).
+---
+
+# Verify MeatGeek
+
+The real app, driven the way a User drives it: this checkout's web build, served on
+`http://localhost:4200`, talking to the **dev** Function App, SignalR and Cosmos. The only
+thing not real is Microsoft's sign-in page: `scripts/web.mjs` answers
+`login.microsoftonline.com` itself and hands the app your real `az` access token for the
+API, so no password or MFA is needed. Everything after sign-in is the real backend, as
+the account `az` is signed in as.
+
+Helpers (run from the repository root):
+
+- `scripts/verify.sh` — `run-dir`, `launch`, `doctor`, `api METHOD PATH [JSON]`, `stop`
+- `scripts/web.mjs <journey.mjs> [--base URL] [--headed]` — sign in, run a journey, keep evidence
+- `journeys/*.mjs` — one per proven feature; copy one to start a new journey
+
+`S=.claude/skills/verify-meatgeek` below.
+
+## What is real, and what you must not touch
+
+- **Data is real dev data owned by the `az` user.** Read-only journeys are always safe.
+- **The owner's own Device `meatgeek-proto-1` is a real Pi.** Never start or stop a Cook on
+  it, rename it, or release it: a Cook changes its twin and can push Notifications to the
+  owner's phone. A mutating journey uses the disposable verification Device
+  (`features/README.md` → _Verification Device_), or reports the precondition unmet.
+- Port 4200 and 3000 are the only localhost origins the dev API's CORS allows
+  (`apps/infrastructure/environments/dev.tfvars`). This skill uses 4200, one instance at a
+  time. `launch` refuses when 4200 is taken; never drive a server you did not start.
+
+## Launch
+
+```bash
+eval "$($S/scripts/verify.sh run-dir)"   # exports VERIFY_RUN_DIR and VERIFY_EVIDENCE_DIR
+$S/scripts/verify.sh launch              # nx build web (GITHUB_SHA=HEAD), then vite preview on :4200
+```
+
+Ready when it prints `ready: http://localhost:4200 serves <HEAD sha>`: the server answers
+`/version.json` with this checkout's commit. Needs `corepack npm ci` once in the checkout.
+Uncommitted changes in `apps/web` are built too (it warns); `version.json` still names HEAD.
+
+To check the **deployed** web app instead (Vercel, built from `main`), skip `launch` and pass
+`--base https://meatgeekv2-web.vercel.app` to `web.mjs`; its `/version.json` names the commit.
+
+## Doctor
+
+```bash
+$S/scripts/verify.sh doctor
+```
+
+Read-only. Passes when `az` is signed in to the dev tenant, `GET /devices` answers 200 with
+your token, and whatever listens on :4200 was started by this run and serves HEAD's build.
+Run it first, and again whenever anything looks off. `FAIL az …` → `az login --tenant
+7466b411-ac2e-49a0-b5d5-b1e866d26bac`.
+
+## Drive
+
+```bash
+node $S/scripts/web.mjs $S/journeys/cook-history.mjs          # headless
+node $S/scripts/web.mjs $S/journeys/cook-history.mjs --headed # watch it
+$S/scripts/verify.sh api GET /devices                         # the same API, as the same user
+```
+
+`web.mjs` opens the app, clicks **Sign in**, waits for your name in the banner, then calls
+the journey's default export with `{ page, shot, step, api, user, evidenceDir, base, config }`:
+
+- `page` — a Playwright page; use `getByRole`/`getByLabel`/`getByTestId` with the names in
+  `features/*.md`, and `expect` from `@playwright/test` (it waits on the event; no sleeps).
+- `shot(name)` — full-page screenshot plus ARIA snapshot into the evidence dir.
+- `step(text)` — a line in `steps.log`.
+- `api(method, path, body)` — the dev API as the same user, for setup and for a second,
+  read-only view of what the UI changed.
+
+Exit 0 and `RESULT PASS`, or exit 1, `RESULT FAIL <first line>` and a `failure` shot.
+The feature map, `features/README.md`, lists each feature, its entry points and its proof.
+
+## Evidence
+
+Everything lands in `$VERIFY_EVIDENCE_DIR` (`dist/.verify/<run>/evidence/`, git-ignored):
+`NN-<name>.png` and `NN-<name>.aria.yml` per `shot`, `steps.log`, `api-calls.log` (every
+call the page made to the API: method, status, path), `console-errors.log`, and `api.log`
+from `verify.sh api`. No token, password or claim code is written.
+
+A proof:
+
+- drives the real User path (nav links, forms, buttons), never an internal setter, a
+  test-only route or a direct API write standing in for a click;
+- shoots the action and the resulting state, not only the last screen;
+- checks the side effect a second way: after a UI change, `api('GET', …)` (or
+  `verify.sh api GET …`) shows the stored value; for a Device, `simdevice --twin` shows the
+  desired properties it received;
+- cites the run dir, the feature id and the entry point it used.
+
+## Cleanup
+
+```bash
+$S/scripts/verify.sh stop
+```
+
+Stops only the server whose pid this run recorded; the evidence stays in
+`$VERIFY_EVIDENCE_DIR`. A journey that started a Cook stops it (and says so in
+`steps.log`); one that claimed the verification Device releases it only if the journey
+claimed it. Never `pkill node`/`vite`: other servers on this machine are not yours.

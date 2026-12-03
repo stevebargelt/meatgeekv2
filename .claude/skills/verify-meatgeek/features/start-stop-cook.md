@@ -1,0 +1,42 @@
+# Start and stop a Cook
+
+A User starts a Cook on one of their Devices (with a name, Smoker target and optional Cuts
+and Milestones), watches it live, and stops it.
+
+## Sub-features
+
+- `start-from-device` **Start cook** in a Device's row opens `form "Start a cook on <Device name>"`.
+- `start-from-cooks` **Start a cook** on the Cooks page opens `form "Start a cook"` with a `combobox "Device"`.
+- `start-cuts` **Add cut** / **Add milestone** add `group "Cut N"` / `group "Milestone N"` with Name, Kind of meat, Weight (lb), Food Port, Temperature (°F), Action, Smoker target (°F).
+- `live-panel` the Cook page's `cook-live-panel` shows the latest Readings (`[data-channel="smoker"] dd` etc.) and a `live-badge`.
+- `stop` **Stop cook** → `group "Confirm stop"` → **Yes, stop cook**; status becomes `completed`.
+- `one-active` a Device with an Active Cook cannot start another (`Every Device has an Active Cook` when all have one).
+
+## How to get to it (user POV)
+
+- Devices page: `button "Start cook"` in the Device's row.
+- Cooks page: `button "Start a cook"`.
+- A running Cook: its row on the Cooks page (status `active`), or the redirect after starting.
+
+## Driving it with web.mjs
+
+Preconditions:
+
+- `verify.sh doctor` passes.
+- The Verification Device `meatgeek-dev-verify` is claimed by this User and has no Active Cook. Otherwise report `precondition unmet: …`. Never use `meatgeek-proto-1`.
+- For live Readings: simdevice env exported (features/README.md).
+
+- **Start from the Device.** In the `Verify smoker` row choose `button "Start cook"`; in `form "Start a cook on Verify smoker"` fill `Name` (exact) with a run-unique name (`verify <run id>`) and `Smoker target (°F)` with `225`; choose `button "Start"` (exact). URL becomes `/cooks/<uuid>`; `heading "<name>"`; the `Smoker target` definition reads `225 °F`.
+- **Twin received it.** `simdevice --twin --count 0` prints a twin whose desired cook id is the new `<uuid>`.
+- **Live.** Run `simdevice --twin --count 10 --interval 2s --smoker 231` in the background; `getByTestId('cook-live-panel')` reaches `data-state="live"` and `[data-channel="smoker"] dd` reads `231` °F (231.0 °F or the unit the Device is set to).
+- **Stop.** `button "Stop cook"` → in `group "Confirm stop"` choose `button "Yes, stop cook"`. The `Status` definition reads `completed`; `cook-live-panel` is gone; no `button "Stop cook"`.
+- **Read-back.** `api('GET', '/cooks/<uuid>')` has `status: "completed"` and an `endTime`.
+- **Proof.** Shots of the filled form, the started Cook, the live panel with the Reading, and the stopped Cook; the read-backs in `steps.log`.
+- **Cleanup.** If the journey fails between start and stop, stop the Cook with `verify.sh api POST /cooks/<uuid>/stop` and say so in `steps.log`.
+
+## Gotchas
+
+- Starting a Cook on a real Device changes its twin and can notify the owner's phone. Only the Verification Device.
+- The live panel shows `No reading for …` until the first Reading of this Cook arrives; simdevice must run with `--twin` so its Readings carry the Cook.
+- A Reading belongs to a Cook by the cook id the Device stamps (issue #428); for a few seconds after start the Device may not have it yet.
+- Cook names are not unique; assert on the URL's id.
