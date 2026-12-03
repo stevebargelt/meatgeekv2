@@ -220,7 +220,72 @@ describe('live cook panel', () => {
     await act(async () => held.resolve(jsonResponse(200, celsius)));
     await waitFor(() => expect(channel('smoker')).toBe('100 °C'));
     expect(channel('food1')).toBe('0 °C');
+    expect(screen.queryByText(/could not be read/)).toBeNull();
   });
+
+  it("says why there is no temperature when the device's read throws (#649)", async () => {
+    const { hubs } = await openCook({
+      cook: COOK,
+      device: device(),
+      deviceAnswer: () => Promise.reject(new TypeError('Failed to fetch')),
+    });
+    expect(
+      await screen.findByText("Readings are not shown: this cook's Device could not be read.")
+    ).toBeTruthy();
+    push(hubs, { timestamp: nowIso(), smokerTemp: 225 });
+    expect(channel('smoker')).toBe('—');
+  });
+
+  it.each([
+    ['answers', () => jsonResponse(200, device({ temperatureUnit: 'celsius' }))],
+    ['fails', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])(
+    "a device read that %s after the panel moved to another cook's device is not used (#649)",
+    async (_, late: () => Response | Promise<Response>) => {
+      const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
+      const held = deferred<void>();
+      installFetch(req => {
+        const path = apiPath(req);
+        if (path === `/devices/${BRISKET_BOX.id}`) return held.promise.then(late);
+        if (path === `/devices/${OFFSET.id}`) return jsonResponse(200, OFFSET);
+        if (path.startsWith('/temperatures/current/')) {
+          return jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
+        }
+        if (req.method === 'POST' && path === '/negotiate') {
+          return jsonResponse(200, {
+            url: 'https://mg.service.signalr.net/client/',
+            accessToken: 't',
+          });
+        }
+        return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
+      });
+      const hubs = createFakeHubs();
+      const client = createTestClient();
+      const panelFor = (cook: Cook) => (
+        <ApiProvider client={client}>
+          <HubFactoryProvider createHub={hubs.createHub}>
+            <LivePanel cook={cook} onCookStopped={jest.fn()} />
+          </HubFactoryProvider>
+        </ApiProvider>
+      );
+      const view = render(panelFor(COOK));
+      await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
+
+      view.rerender(panelFor(OTHER));
+      await waitFor(() => expect(hubs.hubs.length).toBe(2));
+      await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
+      push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 212 });
+      await waitFor(() => expect(channel('smoker')).toBe('212 °F'));
+
+      await act(async () => {
+        held.resolve();
+        await held.promise;
+      });
+      await act(async () => {});
+      expect(channel('smoker')).toBe('212 °F');
+      expect(screen.queryByText(/could not be read/)).toBeNull();
+    }
+  );
 
   it("shows no temperature, and says why, when the device's unit cannot be read (#649)", async () => {
     const { hubs } = await openCook({

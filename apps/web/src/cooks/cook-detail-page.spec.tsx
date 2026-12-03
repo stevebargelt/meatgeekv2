@@ -7,6 +7,7 @@ import { AppRoutes } from '../app/app';
 import { HubFactoryProvider } from '../live/hub-context';
 import {
   BRISKET_BOX,
+  OFFSET,
   apiPath,
   createFakeHubs,
   deferred,
@@ -411,6 +412,25 @@ describe('cook detail: Cuts and Milestones', () => {
     expect(field('Smoker target')).toBe('—');
     expect(field('Smoker range')).toBe('—');
     expect(screen.queryByRole('region', { name: 'Cuts' })).toBeNull();
+    expect(screen.queryByTestId('cook-chart')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/°[FC]/);
+  });
+
+  it("shows no temperatures, and says why, when the cook's Device is no longer listed (#649)", async () => {
+    // The caller's other Device is listed: its unit is not this cook's.
+    fakeApi({ ...COOK, smokerRange: 25 }, undefined, BRISKET_BOX, () =>
+      jsonResponse(200, { devices: [OFFSET] })
+    );
+    renderPages('/cooks/cook-1');
+
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    expect(
+      await screen.findByText(
+        "Temperatures are not shown: this cook's Device is no longer yours, so its unit is not known."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(field('Smoker target')).toBe('—');
     expect(screen.queryByTestId('cook-chart')).toBeNull();
     expect(document.body.textContent).not.toMatch(/°[FC]/);
   });

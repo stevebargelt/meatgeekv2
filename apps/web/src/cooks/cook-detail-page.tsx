@@ -12,7 +12,7 @@ import { CookAlarms } from './cook-alarms';
 import { CookChart } from './cook-chart';
 import { CookCuts } from './cook-cuts';
 import { formatDateTime, formatElapsed, useNow } from './time';
-import { deviceLabel, useDevices } from './use-devices';
+import { deviceLabel, devicesForLabels, useDeviceList } from './use-devices';
 
 type DetailState =
   | { status: 'loading' }
@@ -109,7 +109,8 @@ function CookDetail({
   onChanged: (cook: Cook) => void;
   onEnded: (fallback: Cook) => void;
 }) {
-  const devices = useDevices();
+  const deviceList = useDeviceList();
+  const devices = devicesForLabels(deviceList);
   const active = cook.status === 'active';
   const now = useNow(active);
   // Readings pushed over the live panel's connection, for the chart. Kept to
@@ -161,7 +162,9 @@ function CookDetail({
 
       {unit === undefined ? (
         <p className="notice">
-          Temperatures are not shown: this cook&apos;s Device could not be read.
+          {deviceList.status === 'error'
+            ? "Temperatures are not shown: this cook's Device could not be read."
+            : "Temperatures are not shown: this cook's Device is no longer yours, so its unit is not known."}
         </p>
       ) : (
         <CookCuts cook={cook} unit={unit} onChanged={onChanged} />
