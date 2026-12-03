@@ -492,7 +492,9 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "reading_to_screen" {
 # sign-in (apps/web/src/auth/msal.ts: success, or failure with MSAL's
 # errorCode; silent renewals and a second redirect while one is under way are
 # not counted), one row each. The sum of the values is the successes, the
-# count the attempts. Only with browser RUM: without it nothing measures
+# count the attempts. A User's own cancel (errorCode user_cancelled: the
+# popup closed, the flow backed out of) is left out, as API success leaves
+# out the 4xx a User caused. Only with browser RUM: without it nothing measures
 # sign-in. The iOS app's sign_in_success goes to the Azure Monitor workspace
 # (PromQL), which a log search rule cannot read; it is not counted here.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "sign_in_success" {
@@ -502,7 +504,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "sign_in_success" {
   resource_group_name = var.resource_group_name
   location            = var.location
   scopes              = [var.browser_rum_application_insights_id]
-  description         = "Under 95% of the web app's sign-ins succeeded over the last hour (sign_in_success, browser RUM): Users cannot get in. In the web-rum resource, customEvents | where name == \"sign_in\" and customDimensions.outcome == \"failure\" | summarize count() by tostring(customDimensions.errorCode) names MSAL's error. Then check Entra's sign-in logs for the web app's registration and the web build's config.json (clientId, authority, redirect URI)."
+  description         = "Under 95% of the web app's sign-ins succeeded over the last hour (sign_in_success, browser RUM; a User's own cancel is not counted): Users cannot get in. In the web-rum resource, customEvents | where name == \"sign_in\" and customDimensions.outcome == \"failure\" | summarize count() by tostring(customDimensions.errorCode) names MSAL's error. Then check Entra's sign-in logs for the web app's registration and the web build's config.json (clientId, authority, redirect URI)."
   severity            = 2
 
   evaluation_frequency    = "PT5M"
@@ -510,7 +512,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "sign_in_success" {
   auto_mitigation_enabled = true
 
   criteria {
-    query                   = "customMetrics | where name == \"sign_in_success\" | summarize Attempts = sum(valueCount), Succeeded = sum(valueSum) | where Attempts > 0 | extend SuccessPercent = 100.0 * Succeeded / Attempts"
+    query                   = "customMetrics | where name == \"sign_in_success\" and tostring(customDimensions[\"errorCode\"]) != \"user_cancelled\" | summarize Attempts = sum(valueCount), Succeeded = sum(valueSum) | where Attempts > 0 | extend SuccessPercent = 100.0 * Succeeded / Attempts"
     time_aggregation_method = "Minimum"
     metric_measure_column   = "SuccessPercent"
     operator                = "LessThan"

@@ -364,9 +364,9 @@ log search rule cannot read, so no alert counts them yet.
 
 #### `sign-in-success` (severity 2)
 
-- **Condition:** of the web app's `sign_in_success` rows in `<prefix>-web-rum` over 1 hour (one per interactive sign-in: 1 for success, 0 for failure; silent renewals and a second redirect while one is under way are not counted, see `apps/web/src/auth/msal.ts`), the sum over the count is < `95`%. No sign-in in the hour, no judgement. Only where `browser_rum_enabled` is true.
+- **Condition:** of the web app's `sign_in_success` rows in `<prefix>-web-rum` over 1 hour (one per interactive sign-in: 1 for success, 0 for failure; silent renewals and a second redirect while one is under way are not counted, see `apps/web/src/auth/msal.ts`), the sum over the count is < `95`%. A User's own cancel (MSAL's `user_cancelled`) is left out, as `api-success` leaves out the 4xx a User caused. No sign-in in the hour, no judgement. Only where `browser_rum_enabled` is true.
 - **Do:** in `<prefix>-web-rum`, `customEvents | where name == "sign_in" and tostring(customDimensions.outcome) == "failure" | summarize count() by tostring(customDimensions.errorCode)` names MSAL's error. Then Entra's sign-in logs for the web app's registration, and the web build's `config.json` (client id, authority, redirect URI).
-- **Proof:** not yet shown on dev. The steps: in a private browser window, open <https://meatgeekv2-web.vercel.app>, sign in and cancel on Entra's page (MSAL records `user_cancelled` as a failure) once, with no other sign-in in the hour; within about 10 minutes the email arrives; sign in successfully 20 times, or wait an hour, and the resolved email follows.
+- **Proof:** the query, shown going red on dev's own rows (#599 review): over a day of `meatgeek-v2-dev-web-rum` it returned `Attempts 14, Succeeded 14, SuccessPercent 100`; with one of those rows' `valueSum` set to 0 it returned `14, 13, 92.86`, under the threshold. The rule firing on a real failure has not been seen: no sign-in in dev has failed yet.
 
 ### `role-assignment-write`, `user-assigned-identity-write`, `cosmos-sql-role-assignment-write` (activity log)
 

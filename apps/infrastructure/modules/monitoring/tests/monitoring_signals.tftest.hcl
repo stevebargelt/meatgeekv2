@@ -687,6 +687,10 @@ run "sign_in_success_objective_alert" {
     error_message = "sign_in_success must divide the successes (the sum of the 1s) by the attempts"
   }
   assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).query, "tostring(customDimensions[\"errorCode\"]) != \"user_cancelled\"")
+    error_message = "sign_in_success must leave out a User's own cancel (user_cancelled), as api_success leaves out the 4xx a User caused"
+  }
+  assert {
     condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).metric_measure_column == "SuccessPercent" && one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).operator == "LessThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success[0].criteria).threshold == 95
     error_message = "sign_in_success must fire when under 95% of sign-ins succeed"
   }
