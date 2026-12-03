@@ -71,21 +71,27 @@ type Collector struct {
 	pollInterval time.Duration
 	httpClient   *http.Client
 	tracer       trace.Tracer
+	metrics      *telemetry.Metrics
 	samples      chan Sample
 }
 
 // New constructs a Collector. The samples buffer is small (16) so a slow
 // downstream queue runner backpressures the poll loop rather than buffering
-// arbitrarily many readings in memory.
-func New(deviceURL string, pollInterval time.Duration, tracer trace.Tracer) (*Collector, error) {
+// arbitrarily many readings in memory. Each poll is counted and timed on
+// metrics as a telemetry.OpPoll.
+func New(deviceURL string, pollInterval time.Duration, tracer trace.Tracer, metrics *telemetry.Metrics) (*Collector, error) {
 	if deviceURL == "" {
 		return nil, fmt.Errorf("device URL is required")
+	}
+	if metrics == nil {
+		return nil, fmt.Errorf("metrics are required")
 	}
 	return &Collector{
 		deviceURL:    deviceURL,
 		pollInterval: pollInterval,
 		httpClient:   &http.Client{Timeout: 10 * time.Second},
 		tracer:       tracer,
+		metrics:      metrics,
 		samples:      make(chan Sample, 16),
 	}, nil
 }
@@ -136,7 +142,9 @@ func (c *Collector) pollOnce(ctx context.Context, level logrus.Level, failMsg st
 }
 
 func (c *Collector) poll(ctx context.Context) error {
+	done := c.metrics.Start(telemetry.OpPoll)
 	status, err := c.fetchDeviceStatus(ctx)
+	done(err)
 	if err != nil {
 		return fmt.Errorf("failed to fetch device status: %w", err)
 	}

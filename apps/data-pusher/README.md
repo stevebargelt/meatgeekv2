@@ -197,7 +197,7 @@ exits, and its `MEATGEEK_STATE_DIR` keeps the code between runs.
 | `MOCK_DEVICE_ID`               | Device id used with `MOCK_IOT` (otherwise it is `MEATGEEK_DEVICE_ID`) | `meatgeek-mock`        |
 | `QUEUE_DIR`                    | Directory for the disk-backed outbound queue (falls back to `~/.meatgeek-pusher/queue` if not writable) | `/var/lib/meatgeek-pusher/queue` |
 | `COOKSESSION_STATE_PATH`       | Persisted cook-session state file (falls back to `~/.meatgeek-pusher/cooksession.json` if not writable) | `/var/lib/meatgeek-pusher/cooksession.json` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`  | OTLP endpoint of the OTel Collector; when set, spans export via OTLP/HTTP — no-op exporter when unset | (none)                 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`  | OTLP endpoint of the OTel Collector; when set, spans and [RED metrics](../../docs/monitoring/observability.md#data-pusher-metrics) export via OTLP/HTTP — no-op when unset | (none)                 |
 
 All variables can be overridden as CLI flags (`--device-url`, `--poll-interval`,
 `--queue-dir`, `--cooksession-state-path`, etc.).
