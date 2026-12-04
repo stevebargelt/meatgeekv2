@@ -180,7 +180,7 @@ export class FakeClock implements Clock {
 }
 
 export let fakeClock: FakeClock;
-export let restoreClock: (() => void) | undefined;
+let restoreClock: (() => void) | undefined;
 
 /** Let every callback already queued run (no time passes on any clock). */
 export const drainEvents = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -200,7 +200,7 @@ export const OLDER_READINGS = [
   '2026-11-19T16:41:00.000Z',
   '2026-11-19T16:42:00.000Z',
 ];
-export const SIM_HISTORY_PAGE = 2;
+const SIM_HISTORY_PAGE = 2;
 /** HAR-75: the fake simdevice stamps top-up readings from here, 50 ms apart:
  *  after every other reading the stub serves, as live top-ups are the newest. */
 export const TOPUP_EPOCH = Date.UTC(2026, 10, 20);
@@ -266,7 +266,7 @@ export const TWIN_FAILURE_REASON = 'iothub_patch_twin_status_500';
 /** HAR-67: the active cook an earlier run left on the simulated device. */
 export const STALE_COOK_ID = '0b7c1d52-9e1f-4c3a-8d2e-5f6a7b8c9d0e';
 /** The SignalR JSON protocol's record separator. */
-export const RS = '\u001e';
+const RS = '\u001e';
 
 export interface StubOptions {
   /**
@@ -483,7 +483,7 @@ export interface StubOptions {
   readonly holdRoute?: StubRoute;
 }
 
-export interface StubCook {
+interface StubCook {
   id: string;
   userId: string;
   deviceId: string;
@@ -502,7 +502,7 @@ export interface StubCook {
   cuts?: StubCut[];
 }
 
-export interface StubAlarm {
+interface StubAlarm {
   id: string;
   kind: 'smokerOutOfRange' | 'foodProbeLost';
   raisedAt: string;
@@ -516,16 +516,16 @@ export interface StubAlarm {
 
 /** #296: the fake simdevice's `--interval 30s` readings are stamped from here,
  *  30 s apart, after the Smoker Ready readings. */
-export const ALARM_READINGS_FROM = Date.parse('2026-11-19T16:46:00.000Z');
+const ALARM_READINGS_FROM = Date.parse('2026-11-19T16:46:00.000Z');
 /** #298: those on a cook with Cuts (the milestone-reached group) from here. */
-export const FOOD_ALARM_READINGS_FROM = Date.parse('2026-11-19T17:16:00.000Z');
+const FOOD_ALARM_READINGS_FROM = Date.parse('2026-11-19T17:16:00.000Z');
 
 /** ±°F: the Owner's default Smoker Range in the stub. Wide (as an Owner may
  *  set it, up to 200), so a proof that relies on a narrower range must set it. */
 export const STUB_DEFAULT_SMOKER_RANGE = 100;
 
 /** #370: a cook started without a Smoker Target, as toCook returns it. */
-export const noSmokerTarget = (): Pick<StubCook, 'smokerTargets' | 'smokerRange' | 'smokerReady'> => ({
+const noSmokerTarget = (): Pick<StubCook, 'smokerTargets' | 'smokerRange' | 'smokerReady'> => ({
   smokerTargets: [],
   smokerRange: STUB_DEFAULT_SMOKER_RANGE,
   smokerReady: { state: 'pending' },
@@ -534,7 +534,7 @@ export const noSmokerTarget = (): Pick<StubCook, 'smokerTargets' | 'smokerRange'
 /** #370: the Owner sets the cook's Smoker Target (active-cook.ts
  *  smokerTargetChange): the value joins the history at the server's clock and
  *  makes Smoker Ready pending again. The value already current changes nothing. */
-export function setStubSmokerTarget(
+function setStubSmokerTarget(
   cook: StubCook,
   temperature: number,
   at: string,
@@ -548,7 +548,7 @@ export function setStubSmokerTarget(
 }
 
 /** #362: a Cut as the Cook schema returns it. */
-export interface StubCut {
+interface StubCut {
   id: string;
   name: string;
   meatType: string;
@@ -566,10 +566,10 @@ export interface StubCut {
 }
 
 /** HAR-142: the userIds the stub stores for the owner and the peer. */
-export const STUB_OWNER_USER = 'stub-tenant:stub-user';
-export const STUB_PEER_USER = 'stub-tenant:stub-peer';
+const STUB_OWNER_USER = 'stub-tenant:stub-user';
+const STUB_PEER_USER = 'stub-tenant:stub-peer';
 
-export interface StubDevice {
+interface StubDevice {
   id: string;
   userId: string;
   name: string;
@@ -672,10 +672,10 @@ export interface Stub {
 }
 
 /** #688: the history cookId group's two runs, as the runner hands them over. */
-export const WINDOW_UNTAGGED_ARGS = `--count ${WINDOW.untaggedCount} --interval 1s`;
-export const WINDOW_TAGGED_ARGS = `--twin --count ${WINDOW.taggedCount} --interval 1s --timeout 60s`;
+const WINDOW_UNTAGGED_ARGS = `--count ${WINDOW.untaggedCount} --interval 1s`;
+const WINDOW_TAGGED_ARGS = `--twin --count ${WINDOW.taggedCount} --interval 1s --timeout 60s`;
 /** #688: how far the fake time moves between the Cook's start and its stop. */
-export const WINDOW_COOK_RUN_MS = 50_000;
+const WINDOW_COOK_RUN_MS = 50_000;
 
 export const simReading = (timestamp: string) => ({
   deviceId: SIM_DEVICE,
@@ -710,11 +710,11 @@ export const RU: Record<Exclude<StubRoute, SignalRRoute>, string> = {
 };
 
 /** What a route's charge header carries, or `undefined` for none. */
-export function chargeOf(route: StubRoute): string | undefined {
+function chargeOf(route: StubRoute): string | undefined {
   return route === 'POST /negotiate' ? undefined : RU[route];
 }
 
-export async function readJson(request: IncomingMessage): Promise<unknown> {
+async function readJson(request: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
     chunks.push(chunk as Buffer);
@@ -2546,7 +2546,7 @@ export let fakeDir: string;
  * `topup-exit1` sends the round trip's reading but fails a top-up; `hang`
  * never exits.
  */
-export function writeFakeSimdevice(mode: FakeMode): string {
+function writeFakeSimdevice(mode: FakeMode): string {
   const path = join(fakeDir, `simdevice-${mode}`);
   const notifyUrl = stub ? `${stub.baseUrl}/__simdevice/sent` : '';
   const script = `#!${process.execPath}
@@ -2796,22 +2796,22 @@ fetch(${JSON.stringify(stub ? `${stub.baseUrl}/__scripts/run` : '')}, {
 
 /** HAR-140: fake device-script dirs with a script that never exits. Those
  *  always run as real children, so the runner's kill is what ends them. */
-export const hangingScriptDirs = new Set<string>();
+const hangingScriptDirs = new Set<string>();
 
 /**
  * HAR-140: when false, every child the runner starts is a real process.
  * {@link inProcessSpawn} is the default; a test of the hand-over itself sets
  * this to false.
  */
-export let inProcessChildren = true;
+let inProcessChildren = true;
 
-export const FAKE_PEM = '-----BEGIN CERTIFICATE-----\nZmFrZS1jZXJ0\n-----END CERTIFICATE-----\n';
+const FAKE_PEM = '-----BEGIN CERTIFICATE-----\nZmFrZS1jZXJ0\n-----END CERTIFICATE-----\n';
 
 /**
  * A child process that runs `work` in this process: what `work` writes goes to
  * its stdout and stderr, and the number it returns is its exit code.
  */
-export function inProcessChild(
+function inProcessChild(
   work: (out: (text: string) => void, err: (text: string) => void) => Promise<number>
 ): ChildProcess {
   const stdout = new PassThrough();
@@ -2853,7 +2853,7 @@ export function inProcessChild(
  * (sends, top-ups, twin reconnects, a hanging script, and a fresh device's
  * `--count 1` in a run whose revoked send hangs) is a real child.
  */
-export const inProcessSpawn: Spawn = (bin, args, env) => {
+const inProcessSpawn: Spawn = (bin, args, env) => {
   const hangingSend = stub?.revokedSendHangs === true && args.join(' ') === '--count 1';
   const fresh =
     inProcessChildren && stub && !hangingSend
@@ -2874,9 +2874,9 @@ export const inProcessSpawn: Spawn = (bin, args, env) => {
   return child;
 };
 
-export type ChildWork = (out: (text: string) => void, err: (text: string) => void) => Promise<number>;
+type ChildWork = (out: (text: string) => void, err: (text: string) => void) => Promise<number>;
 
-export function freshDeviceStep(
+function freshDeviceStep(
   bin: string,
   argv: readonly string[],
   env: NodeJS.ProcessEnv,
@@ -3112,8 +3112,8 @@ export async function runAgainstStub(
   );
 }
 
-export const realVolume = { ...VOLUME };
-export const realChart = { ...CHART };
+const realVolume = { ...VOLUME };
+const realChart = { ...CHART };
 
 /** Installs the fake clock, the in-process spawn and the stub cleanup around every test of the calling spec file. */
 export function installStubHarness(): void {
