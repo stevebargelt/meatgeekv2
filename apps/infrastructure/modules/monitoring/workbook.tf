@@ -95,7 +95,9 @@ locals {
         let CookReadings = traces
             | where message startswith "recordTargetsReached "
             | where toint(extract(@"\bcooks=(\d+)", 1, message)) > 0
-            | summarize by Minute = bin(timestamp, 1m);
+            | summarize by Minute = bin(timestamp, 1m)
+            // As the alert does: a minute is judged once its 3 min for an update have passed.
+            | where Minute < ago(5m);
         let Accepted = customMetrics
             | where name == "meatgeek.apns.pushes"
             | where tostring(customDimensions["delivery"]) == "broadcast" and tostring(customDimensions["push_type"]) == "liveactivity" and tostring(customDimensions["outcome"]) == "accepted" and valueSum > 0

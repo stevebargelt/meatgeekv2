@@ -102,6 +102,16 @@ run "dev_workbook_has_objectives_red_and_devices" {
     ])
     error_message = "Prometheus queries are queryType 16, log queries 0"
   }
+  assert {
+    # An update counts up to 3 min after its Reading, so the last minutes of an
+    # Active Cook would show as missed until that window closes. The alert skips
+    # them with ago(5m); so does the panel.
+    condition = alltrue([for i in jsondecode(azurerm_application_insights_workbook.main.data_json).items :
+      strcontains(i.content.query, "| where Minute < ago(5m)")
+      if i.name == "objective-lock-screen-activity-updates"
+    ])
+    error_message = "the lock-screen panel must not count a Reading minute whose update window is still open"
+  }
 }
 
 # Prod: no browser RUM and no Azure Monitor workspace. Nothing queries a
