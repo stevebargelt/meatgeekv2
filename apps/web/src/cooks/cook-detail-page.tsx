@@ -52,8 +52,9 @@ export function CookDetailPage() {
     };
   }, [api, id]);
 
-  // The cook ended elsewhere (a `cook_stopped` push): read it again. If that
-  // read fails, show the cook the push carried, which is the stored cook.
+  // The cook ended elsewhere (a `cook_stopped` push) or one of its Milestones
+  // changed on the server (a `cook_changed` push, #734): read it again. If
+  // that read fails, show the cook the push carried, which is the stored cook.
   const reread = useCallback(
     async (fallback: Cook) => {
       let cook = fallback;
@@ -174,6 +175,7 @@ function CookDetail({
         <LivePanel
           cook={cook}
           onCookStopped={message => onEnded(message.payload)}
+          onCookChanged={message => onEnded(message.payload)}
           onReading={onReading}
         />
       )}

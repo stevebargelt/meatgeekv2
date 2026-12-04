@@ -5,7 +5,7 @@ import type { Cook, Device } from '../api/client';
 import { currentTimeMs, formatDateTime, useNow } from '../cooks/time';
 import { READING_TO_SCREEN_METRIC, readingToScreenMs, trackMetric } from '../telemetry/telemetry';
 import { deviceUnit, formatDuration, formatTemperature } from './format';
-import type { CookStoppedMessage, TemperatureMessage } from './hub';
+import type { CookChangedMessage, CookStoppedMessage, TemperatureMessage } from './hub';
 import { useHubFactory } from './hub-context';
 import { openLiveConnection, type ConnectionStatus } from './live-connection';
 
@@ -36,15 +36,18 @@ export type PanelState = 'connecting' | 'waiting' | 'live' | 'stale';
  * message it accepts (the cook's device only) is also passed to `onReading`,
  * so the page can use this one connection for other views (the chart). On
  * `cook_stopped` for this cook it stops the connection and calls
- * `onCookStopped`.
+ * `onCookStopped`. On `cook_changed` for this cook (#734: a Milestone was
+ * reached or acknowledged) it calls `onCookChanged` and stays connected.
  */
 export function LivePanel({
   cook,
   onCookStopped,
+  onCookChanged,
   onReading,
 }: {
   cook: Cook;
   onCookStopped: (message: CookStoppedMessage) => void;
+  onCookChanged?: (message: CookChangedMessage) => void;
   onReading?: (message: TemperatureMessage) => void;
 }) {
   const api = useApi();
@@ -55,6 +58,8 @@ export function LivePanel({
   const now = useNow(true);
   const onCookStoppedRef = useRef(onCookStopped);
   onCookStoppedRef.current = onCookStopped;
+  const onCookChangedRef = useRef(onCookChanged);
+  onCookChangedRef.current = onCookChanged;
   const onReadingRef = useRef(onReading);
   onReadingRef.current = onReading;
   // The last pushed message, until it is on screen or a newer push replaces it.
@@ -116,6 +121,10 @@ export function LivePanel({
         if (message.payload.id !== cookId) return;
         stop();
         if (mounted) onCookStoppedRef.current(message);
+      },
+      onCookChanged: message => {
+        if (message.cookId !== cookId) return;
+        if (mounted) onCookChangedRef.current?.(message);
       },
     });
 

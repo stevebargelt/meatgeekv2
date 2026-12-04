@@ -14,8 +14,11 @@ import {
   logsOf,
   noopMeter,
   OWNER,
+  outputsOf,
+  phoneToken,
 } from './targets-harness.testing';
 import { storedCookRules } from './active-cook/active-cook';
+import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 
 /**
  * The target rule, driven the way the Functions host drives the Event Hub
@@ -362,6 +365,108 @@ describe('recordTargetsReachedHandler', () => {
     const logs = (context as unknown as { logs: string[] }).logs;
     expect(logs).toContain(`activity update failed cookId=${COOK} step=unit reason=error`);
     expect(logs.join('\n')).not.toContain('documents.azure.com');
+  });
+
+  describe("#734: cook_changed tells the owner's open Cook page a Milestone was reached", () => {
+    function startWithWrap(h: Harness): void {
+      h.startCookWithCuts([
+        {
+          id: 'cut-1',
+          name: 'Brisket',
+          meatType: 'beef',
+          foodPort: 1,
+          milestones: [{ id: 'wrap', temperature: 140, action: 'Wrap', state: 'pending' }],
+        },
+      ]);
+    }
+
+    it("sends cook_changed with the cook to the cook's owner when a Milestone is reached", async () => {
+      const h = new Harness();
+      startWithWrap(h);
+
+      const first = await h.send({ n: 1, food1Temp: 150 });
+      expect(outputsOf(first)).toEqual([]);
+      const second = await h.send({ n: 2, food1Temp: 151 });
+
+      const cook = await h.returnedCook();
+      expect(cook.cuts?.[0].milestones[0]).toMatchObject({ state: 'reached', reachedAt: at(2) });
+      expect(outputsOf(second)).toEqual([
+        {
+          binding: signalROutput,
+          value: [
+            {
+              target: COOK_CHANGED,
+              userId: OWNER,
+              arguments: [
+                expect.objectContaining({
+                  type: COOK_CHANGED,
+                  userId: OWNER,
+                  deviceId: DEVICE,
+                  cookId: COOK,
+                  correlation: { id: 'targets-inv' },
+                  payload: cook,
+                }),
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+
+    it('sends nothing while the Milestone stays reached, nor for Smoker Ready alone', async () => {
+      const h = new Harness();
+      startWithWrap(h);
+      await h.send({ n: 1, food1Temp: 150 }, { n: 2, food1Temp: 151 });
+
+      const later = await h.send({ n: 3, food1Temp: 152, smokerTemp: 226 });
+      expect(outputsOf(later)).toEqual([]);
+
+      const smoker = new Harness();
+      smoker.startCook({ grill: 225 });
+      const ready = await smoker.send(
+        { n: 1, smokerTemp: 226 },
+        { n: 2, smokerTemp: 227 }
+      );
+      expect(smokerReadyOf(smoker)).toMatchObject({ state: 'ready' });
+      expect(outputsOf(ready)).toEqual([]);
+    });
+
+    it('sets cook_changed before a batch throws for an unanswered alert; the retry sends it no second time', async () => {
+      const h = new Harness();
+      startWithWrap(h);
+      await h.registerPhone(phoneToken(1));
+      h.apple.answers.set(phoneToken(1), 'no-answer');
+      const batch = batchOf([
+        { n: 1, food1Temp: 150 },
+        { n: 2, food1Temp: 151 },
+      ]);
+      h.now = new Date(at(2));
+
+      await expect(recordTargetsReachedHandler(batch.events, batch.context, h.deps)).rejects.toThrow(
+        TargetsNotRecordedError
+      );
+      // Set on the binding before the throw; the retry does not set it again.
+      expect(outputsOf(batch.context)).toHaveLength(1);
+
+      // The host retries the same batch: the Milestone is already reached.
+      h.apple.answers.delete(phoneToken(1));
+      const retry = batchOf([
+        { n: 1, food1Temp: 150 },
+        { n: 2, food1Temp: 151 },
+      ]);
+      await recordTargetsReachedHandler(retry.events, retry.context, h.deps);
+      expect(outputsOf(retry.context)).toEqual([]);
+      expect(h.apple.alerts()).toHaveLength(2);
+    });
+
+    it('sends nothing for a reading after the cook stopped', async () => {
+      const h = new Harness();
+      startWithWrap(h);
+      await h.send({ n: 1, food1Temp: 150 });
+      await h.repository.stopCook(OWNER, COOK, at(2));
+
+      expect(outputsOf(await h.send({ n: 3, food1Temp: 151 }))).toEqual([]);
+    });
   });
 
   describe('when it fails', () => {

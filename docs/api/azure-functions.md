@@ -231,9 +231,11 @@ of each reading is written by IoT Hub's own `cosmos-storage` route.
 `temperature-data` event hub on its own consumer group,
 `%TARGETS_CONSUMER_GROUP%` (`api-targets`), and records on each running cook
 which channels have reached their target: a Cut's Milestone becomes `reached`
-(returned in the cook's `cuts`), and Smoker Ready (#368) is stored on the cook. It has
-no SignalR output and is a separate invocation from `broadcastTemperature`, so
-it can never delay or drop a live push. Each reach is sent as a notification through
+(returned in the cook's `cuts`), and Smoker Ready (#368) is stored on the cook. Its
+only SignalR output is `cook_changed` to the cook's owner when a batch reaches a
+Milestone (#734), so an open Cook page reads the cook again; the Milestone
+acknowledge route sends the same message. It is a separate invocation from
+`broadcastTemperature`, so it can never delay or drop a live push. Each reach is sent as a notification through
 APNs to every phone the cook's owner registered (#244). A batch whose cook
 write failed, or whose notification Apple gave no answer for, throws and is retried
 by the host. The rule, its state and its failure handling are in

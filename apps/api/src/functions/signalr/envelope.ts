@@ -19,8 +19,11 @@ export const SIGNALR_CONNECTION_SETTING = 'AzureSignalRConnectionString';
 // and the spec differ.
 export const COOK_STARTED = 'cook_started';
 export const COOK_STOPPED = 'cook_stopped';
+// #734: a running cook's Milestone was reached or acknowledged. Sent to the
+// owner so an open Cook page reads the cook again.
+export const COOK_CHANGED = 'cook_changed';
 
-export type CookEventType = typeof COOK_STARTED | typeof COOK_STOPPED;
+export type CookEventType = typeof COOK_STARTED | typeof COOK_STOPPED | typeof COOK_CHANGED;
 
 // Minimal shape buildCookEnvelope needs to stamp the envelope-level ids. The
 // full payload the producer hands in is preserved via the generic parameter so
@@ -35,7 +38,7 @@ export interface CorrelationContext {
   id: string;
 }
 
-// Described by CookStartedMessage and CookStoppedMessage in
+// Described by CookStartedMessage, CookStoppedMessage and CookChangedMessage in
 // libs/api-specs/spec/components/schemas/signalr-payloads.yaml. `payload`
 // carries the concrete cook the caller passed in.
 export interface CookEventEnvelope<T extends CookRef = CookRef> {

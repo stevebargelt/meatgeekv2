@@ -6,12 +6,14 @@ export type SignalRConnectionInfo = components['schemas']['SignalRConnectionInfo
 export type TemperatureMessage = components['schemas']['TemperatureMessage'];
 export type CookStartedMessage = components['schemas']['CookStartedMessage'];
 export type CookStoppedMessage = components['schemas']['CookStoppedMessage'];
+export type CookChangedMessage = components['schemas']['CookChangedMessage'];
 
 /** Each SignalR target the hub sends, and the type of its single argument. */
 export interface HubMessages {
   temperature: TemperatureMessage;
   cook_started: CookStartedMessage;
   cook_stopped: CookStoppedMessage;
+  cook_changed: CookChangedMessage;
 }
 
 /**

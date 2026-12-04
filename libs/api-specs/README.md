@@ -47,7 +47,7 @@ runs on every pull request. It fails when:
   or the 401 body's `reason` enum differs from what
   `apps/api/src/shared/auth/principal.ts` returns;
 - the spec does not validate (`@apidevtools/swagger-parser`);
-- a `temperature`, `cook_started` or `cook_stopped` message built by the real
+- a `temperature`, `cook_started`, `cook_stopped` or `cook_changed` message built by the real
   producers (`broadcast-temperature.ts`, `envelope.ts`) does not validate
   against its `x-signalr` schema;
 - the `ErrorCode` enum differs from `ERROR_CODES` in `libs/api-interfaces`, or
@@ -116,7 +116,7 @@ the top-level `x-signalr` extension, rather than in a separate AsyncAPI
 document: one file to validate, one drift check. `x-signalr` names the hub
 (`temperatureHub`), the route that negotiates a connection (`/negotiate`), and
 maps each SignalR target the API sends (`temperature`, `cook_started`,
-`cook_stopped`) to the schema of its single argument. Cook events carry a
+`cook_stopped`, `cook_changed`) to the schema of its single argument. Cook events carry a
 required `correlation.id` so a user action can be traced end to end.
 
 ### Decision: generated types on-demand

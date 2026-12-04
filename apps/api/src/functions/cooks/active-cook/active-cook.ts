@@ -529,6 +529,18 @@ export function hasMilestone(cook: StoredCookDocument, milestoneId: string): boo
   return milestoneStateOf(cook).cuts.some(cut => cut.milestones.some(m => m.id === milestoneId));
 }
 
+/**
+ * #734: whether a Milestone of the Cook is in another state in `after` than in
+ * `before` (reached, acknowledged, or one added or removed).
+ */
+export function milestonesChanged(before: StoredCookDocument, after: StoredCookDocument): boolean {
+  const states = (cook: StoredCookDocument) =>
+    JSON.stringify(
+      milestoneStateOf(cook).cuts.flatMap(cut => cut.milestones.map(m => [m.id, m.state]))
+    );
+  return states(before) !== states(after);
+}
+
 /** The Cook's alerts not yet sent: Smoker Ready first, then the reached Milestones in Cut order. */
 export function alertsDue(cook: StoredCookDocument): DueAlert[] {
   return dueAlerts(cook);

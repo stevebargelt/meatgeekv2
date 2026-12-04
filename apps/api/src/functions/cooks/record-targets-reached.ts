@@ -12,7 +12,9 @@ import {
   type PushTokensRepository,
 } from '../../shared/cosmos/push-tokens-repository';
 import { readingsOfBatch, resolveOwners } from '../signalr/broadcast-temperature';
-import { alertsDue, changeOn, readingsOfCook } from './active-cook/active-cook';
+import { alertsDue, changeOn, milestonesChanged, readingsOfCook } from './active-cook/active-cook';
+import { cookChangedMessage } from '../signalr/cook-changed';
+import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
 import { sendAlerts, type AlertOutcome, type TemperatureUnit } from './target-alerts';
 import { updateCookActivity, updateFailedMessage } from './cook-activity';
 
@@ -53,6 +55,14 @@ import { updateCookActivity, updateFailedMessage } from './cook-activity';
  * stored cook, not from what this batch changed, so a reach whose alert did
  * not go out is sent again by the retry or by the cook's next batch. A cook
  * that is not running (stopped before a late reading arrived) sends nothing.
+ *
+ * OPEN COOK PAGES (#734). When the write changed the state of one of the cook's
+ * Milestones (one was reached), `cook_changed` goes to the cook's owner over
+ * SignalR, so an open Cook page reads the cook again. It is set on this
+ * function's output binding once every cook of the batch is handled, before
+ * the batch throws for a failure. The host's retry finds the Milestone already
+ * reached and sets nothing, so a message the host did not deliver for a failed
+ * invocation is lost, and the page shows the Milestone on its next read.
  *
  * LOCK SCREEN (#250). After the alerts, the cook's lock-screen activity is
  * sent its update through the cook's broadcast channel (./cook-activity.ts):
@@ -325,6 +335,8 @@ export async function recordTargetsReachedHandler(
   }
 
   const repository = deps.getRepository();
+  // #734: one `cook_changed` per cook whose Milestones this batch changed.
+  const changed: SignalROutputMessage[] = [];
   const outcomes = await Promise.all(
     [...devices.values()].map(async device => {
       const none = { alerts: NO_ALERTS, activityUpdates: 0, tagMismatch: 0 };
@@ -335,18 +347,27 @@ export async function recordTargetsReachedHandler(
           return noCook;
         }
         // The Active Cook module builds the write (./active-cook/active-cook.ts).
-        const result = await repository.updateActiveCook(
-          device.userId,
-          cookId,
-          changeOn({
-            kind: 'readingsArrived',
-            deviceId: device.deviceId,
-            readings: device.readings,
-          })
-        );
+        const change = changeOn({
+          kind: 'readingsArrived',
+          deviceId: device.deviceId,
+          readings: device.readings,
+        });
+        // The version the write was made from: the last one `change` ran on.
+        let before: StoredCookDocument | undefined;
+        const result = await repository.updateActiveCook(device.userId, cookId, cook => {
+          before = cook;
+          return change(cook);
+        });
         // A stale lock (its cook not running), or a cook on another device, counts nothing.
         if (result.outcome === 'notActive' || result.stored.deviceId !== device.deviceId) {
           return noCook;
+        }
+        if (
+          result.outcome === 'updated' &&
+          before !== undefined &&
+          milestonesChanged(before, result.stored)
+        ) {
+          changed.push(cookChangedMessage(device.userId, result.cook, context.invocationId));
         }
         const counted = readingsOfCook(result.stored, device.readings);
         if (counted.length === 0) {
@@ -373,6 +394,10 @@ export async function recordTargetsReachedHandler(
       }
     })
   );
+
+  if (changed.length > 0) {
+    context.extraOutputs.set(signalROutput, changed);
+  }
 
   const count = (outcome: string) => outcomes.filter(o => o.outcome === outcome).length;
   const sum = (field: keyof CookAlerts) =>

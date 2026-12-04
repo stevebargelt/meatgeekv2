@@ -13,8 +13,8 @@ negotiate:
       60-minute client access token minted for that user id through the
       SignalR data-plane REST API, and makes no other call: it reads no
       devices and manages no groups (HAR-81). Every message is sent to a user
-      id: `temperature` to the reading's device owner, `cook_started` and
-      `cook_stopped` to the cook's owner.
+      id: `temperature` to the reading's device owner, `cook_started`,
+      `cook_stopped` and `cook_changed` to the cook's owner.
 
       A `deviceId` query parameter, which earlier versions required, is
       ignored. The response body is the bare connection info (NOT wrapped in

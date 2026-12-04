@@ -805,10 +805,11 @@ milestone-acknowledge:
         - A reached Milestone becomes `acknowledged` with `acknowledgedAt`
           (server clock). When it carries a `smokerTarget`, that becomes the
           cook's `smokerTarget` and joins `smokerTargets`, and `smokerReady`
-          is pending again when it changed.
+          is pending again when it changed. This acknowledge emits
+          `cook_changed` to the caller (#734).
         - Acknowledging a Milestone that is already acknowledged, or still
-          pending, changes nothing and returns the cook (200), so a retried
-          notification action is safe.
+          pending, changes nothing, emits nothing and returns the cook (200),
+          so a retried notification action is safe.
         - The request has no body. The cook is point-read in the caller's
           partition: absent there is 404 NOT_FOUND, and so is a Milestone
           the cook does not have. A cook that is not `active` is 409

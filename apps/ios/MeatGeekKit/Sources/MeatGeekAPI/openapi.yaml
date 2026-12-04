@@ -1013,10 +1013,11 @@ paths:
           - A reached Milestone becomes `acknowledged` with `acknowledgedAt`
             (server clock). When it carries a `smokerTarget`, that becomes the
             cook's `smokerTarget` and joins `smokerTargets`, and `smokerReady`
-            is pending again when it changed.
+            is pending again when it changed. This acknowledge emits
+            `cook_changed` to the caller (#734).
           - Acknowledging a Milestone that is already acknowledged, or still
-            pending, changes nothing and returns the cook (200), so a retried
-            notification action is safe.
+            pending, changes nothing, emits nothing and returns the cook (200),
+            so a retried notification action is safe.
           - The request has no body. The cook is point-read in the caller's
             partition: absent there is 404 NOT_FOUND, and so is a Milestone
             the cook does not have. A cook that is not `active` is 409
@@ -1242,8 +1243,8 @@ paths:
         60-minute client access token minted for that user id through the
         SignalR data-plane REST API, and makes no other call: it reads no
         devices and manages no groups (HAR-81). Every message is sent to a user
-        id: `temperature` to the reading's device owner, `cook_started` and
-        `cook_stopped` to the cook's owner.
+        id: `temperature` to the reading's device owner, `cook_started`,
+        `cook_stopped` and `cook_changed` to the cook's owner.
 
         A `deviceId` query parameter, which earlier versions required, is
         ignored. The response body is the bare connection info (NOT wrapped in
@@ -2554,6 +2555,8 @@ x-signalr:
       $ref: '#/components/schemas/CookStartedMessage'
     cook_stopped:
       $ref: '#/components/schemas/CookStoppedMessage'
+    cook_changed:
+      $ref: '#/components/schemas/CookChangedMessage'
 components:
   securitySchemes:
     bearerAuth:
@@ -4559,6 +4562,53 @@ components:
         userId:
           type: string
           description: The cook's owner.
+        correlation:
+          $ref: '#/components/schemas/CorrelationContext'
+        payload:
+          $ref: '#/components/schemas/Cook'
+    CookChangedMessage:
+      type: object
+      description: |
+        SignalR target `cook_changed` (#734). Sent to the owner of a running cook
+        when one of its Milestones changes state on the server: the Milestone rule
+        on the reading stream reached it, or POST
+        /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledged it. A
+        reading or an acknowledge that changes no Milestone sends nothing. An open
+        Cook page reads the cook again on it; `payload` is the cook as stored
+        after the change, in status `active`. When the reading stream sent it,
+        `correlation.id` is that invocation's id.
+      required:
+        - type
+        - timestamp
+        - messageId
+        - deviceId
+        - userId
+        - cookId
+        - correlation
+        - payload
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum:
+            - cook_changed
+        timestamp:
+          type: string
+          format: date-time
+          description: When the message was built.
+        messageId:
+          type: string
+          format: uuid
+          description: Random UUID per message, for client-side de-duplication.
+        deviceId:
+          type: string
+          description: The cook's device.
+        userId:
+          type: string
+          description: The cook's owner.
+        cookId:
+          type: string
+          description: The cook that changed, which is `payload.id`.
         correlation:
           $ref: '#/components/schemas/CorrelationContext'
         payload:

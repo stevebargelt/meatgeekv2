@@ -817,6 +817,93 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     expect(within(region).queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
   });
 
+  it('#734: a cook_changed push shows a Milestone Reached, with Acknowledge, without a reload', async () => {
+    const pending: Cook = {
+      ...CUT_COOK,
+      cuts: [
+        {
+          ...FLAT,
+          milestones: [
+            { id: 'm-wrap', temperature: 165, action: 'wrap', smokerTarget: 275, state: 'pending' },
+            FLAT.milestones[1],
+          ],
+        },
+      ],
+    };
+    let stored: Cook = pending;
+    const { requests } = withRoute(pending, 'GET', '/cooks/cook-1', () =>
+      jsonResponse(200, stored)
+    );
+    const hubs = createFakeHubs();
+    renderPages('/cooks/cook-1', { createHub: hubs.createHub });
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    await waitFor(() => expect(field('Device')).toBe('Brisket Box'));
+    const region = screen.getByRole('region', { name: 'Cuts' });
+    await waitFor(() => expect(hubs.hubs).toHaveLength(1));
+    expect(within(region).queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
+    const envelope = {
+      type: 'cook_changed' as const,
+      timestamp: REACHED_AT,
+      messageId: '0b5d8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11',
+      deviceId: BRISKET_BOX.id,
+      userId: COOK.userId,
+      correlation: { id: 'targets-inv' },
+    };
+
+    // Another cook's change reads nothing.
+    act(() =>
+      hubs.latest().emit('cook_changed', {
+        ...envelope,
+        cookId: 'cook-2',
+        payload: { ...CUT_COOK, id: 'cook-2' },
+      })
+    );
+    expect(requests()).toHaveLength(1);
+
+    // The Milestone rule reached Wrap: the page reads the cook again.
+    stored = CUT_COOK;
+    act(() =>
+      hubs.latest().emit('cook_changed', { ...envelope, cookId: 'cook-1', payload: CUT_COOK })
+    );
+
+    expect(
+      await within(region).findByRole('button', { name: 'Acknowledge wrap' })
+    ).toBeTruthy();
+    expect(within(region).getByText(`Reached ${formatDateTime(REACHED_AT)}`)).toBeTruthy();
+    expect(region.querySelector('li.milestone[data-state="reached"]')).not.toBeNull();
+    expect(requests()).toHaveLength(2);
+    // The same connection carries on: the page was not reloaded.
+    expect(hubs.createHub).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('cook-live-panel')).toBeTruthy();
+  });
+
+  it('#734: when the read after cook_changed fails, shows the cook the push carried', async () => {
+    let fail = false;
+    withRoute({ ...CUT_COOK, cuts: [] }, 'GET', '/cooks/cook-1', () =>
+      fail ? jsonResponse(500, {}) : jsonResponse(200, { ...CUT_COOK, cuts: [] })
+    );
+    const hubs = createFakeHubs();
+    renderPages('/cooks/cook-1', { createHub: hubs.createHub });
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    await waitFor(() => expect(hubs.hubs).toHaveLength(1));
+
+    fail = true;
+    act(() =>
+      hubs.latest().emit('cook_changed', {
+        type: 'cook_changed',
+        timestamp: REACHED_AT,
+        messageId: '0b5d8a43-8d9b-4f4f-9d3e-2b1d7a1f0c12',
+        deviceId: BRISKET_BOX.id,
+        userId: COOK.userId,
+        cookId: 'cook-1',
+        correlation: { id: 'targets-inv' },
+        payload: CUT_COOK,
+      })
+    );
+
+    expect(await screen.findByRole('button', { name: 'Acknowledge wrap' })).toBeTruthy();
+  });
+
   it('shows the problem when acknowledging fails, keeps the button, and disables it while sending', async () => {
     const late = deferred<Response>();
     withRoute(CUT_COOK, 'POST', ackPath, () => late.promise);

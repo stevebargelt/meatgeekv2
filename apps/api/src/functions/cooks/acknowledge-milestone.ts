@@ -13,6 +13,8 @@ import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
 import { changeOn, hasMilestone } from './active-cook/active-cook';
 import { deviceNotOwnedBody } from './device-ownership';
+import { cookChangedMessage } from '../signalr/cook-changed';
+import { signalROutput } from '../signalr/envelope';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
 /**
@@ -29,6 +31,10 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  *
  * Order of checks and the conditional write are those of
  * ./update-cook-targets.ts.
+ *
+ * #734: the acknowledge that changed the Milestone sends `cook_changed` to the
+ * caller, the cook's owner, so their open Cook pages read the cook again. One
+ * that changed nothing sends nothing.
  */
 
 export type AcknowledgeMilestoneRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
@@ -112,6 +118,11 @@ export async function acknowledgeMilestoneHandler(
     }
     if (!known) {
       return notFound('Milestone not found', spent);
+    }
+    if (result.outcome === 'updated') {
+      context.extraOutputs.set(signalROutput, [
+        cookChangedMessage(userId, result.cook, correlationId),
+      ]);
     }
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {

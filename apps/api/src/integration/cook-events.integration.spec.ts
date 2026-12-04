@@ -265,6 +265,12 @@ describe('main.ts SignalR producer registrations', () => {
     expect(reg.extraOutputs).toContain(signalROutput);
   });
 
+  it('#734: registers acknowledgeMilestone with the shared signalR output binding', () => {
+    const reg = mockRegistrations['acknowledgeMilestone'];
+    expect(reg.route).toBe('cooks/{cookId}/milestones/{milestoneId}/acknowledge');
+    expect(reg.extraOutputs).toContain(signalROutput);
+  });
+
   it('registers negotiate as POST /negotiate with no SignalR input binding (HAR-57)', () => {
     const reg = mockRegistrations['negotiate'];
     expect(reg).toBeDefined();
