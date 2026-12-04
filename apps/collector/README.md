@@ -6,12 +6,12 @@ logs to Azure Monitor's OTLP ingestion, signed in as the `meatgeek-v2-<env>-devi
 Device's own RSA certificate. Why: [#433](https://github.com/stevebargelt/meatgeekv2/issues/433), decision 4.
 Onboarding installs it (#433 ticket 6b). Not an Nx project.
 
-| File | What it is |
-|---|---|
-| `manifest.yaml` | The OCB manifest: exactly the seven components below, all at one collector version (its confmap providers are on the matching v1.x release) |
-| `build.sh` | Builds `build/meatgeek-otelcol_<version>_linux_arm64`, `..._linux_armv7`, a binary for this machine, and `build/SHA256SUMS` |
-| `config.sample.yaml` | The configuration onboarding installs, with the per-Device values as environment variables |
-| `check.sh` | Lints (`.eslintrc.json`) and runs the tests in `tests/`, a build for this machine, its component list, and `validate` on the sample configuration |
+| File                 | What it is                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manifest.yaml`      | The OCB manifest: exactly the seven components below, all at one collector version (its confmap providers are on the matching v1.x release)       |
+| `build.sh`           | Builds `build/meatgeek-otelcol_<version>_linux_arm64`, `..._linux_armv7`, a binary for this machine, and `build/SHA256SUMS`                       |
+| `config.sample.yaml` | The configuration onboarding installs, with the per-Device values as environment variables                                                        |
+| `check.sh`           | Lints (`.eslintrc.json`) and runs the tests in `tests/`, a build for this machine, its component list, and `validate` on the sample configuration |
 
 Components: the `otlp` and `journald` receivers, the `memory_limiter` and `batch` processors, the `otlp_http`
 exporter, and the `file_storage` and `azure_auth` extensions.
@@ -46,11 +46,11 @@ least 0.148).
 Measured on 2026-12-02 for collector 0.166.0, with `config.sample.yaml`, after 60 s idle with no data flowing
 (`VmRSS` from `/proc/<pid>/status`):
 
-| Build | Binary size | Idle RSS |
-|---|---|---|
-| linux arm64 | 41.3 MiB (43,319,422 bytes) | 85.5 MiB under qemu-user emulation on x86-64, the emulator's own memory included; the CI `measure` job gives the native figure |
-| linux armv7 | 41.5 MiB (43,516,030 bytes) | 75.6 MiB under qemu-user emulation |
-| linux amd64, native | 45.8 MiB (47,992,958 bytes) | 40.1 MiB |
+| Build               | Binary size                 | Idle RSS                                                                                                                       |
+| ------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| linux arm64         | 41.3 MiB (43,319,422 bytes) | 85.5 MiB under qemu-user emulation on x86-64, the emulator's own memory included; the CI `measure` job gives the native figure |
+| linux armv7         | 41.5 MiB (43,516,030 bytes) | 75.6 MiB under qemu-user emulation                                                                                             |
+| linux amd64, native | 45.8 MiB (47,992,958 bytes) | 40.1 MiB                                                                                                                       |
 
 In `config.sample.yaml`, `memory_limiter` refuses new data while the collector's memory is above 64 MiB
 (`limit_mib`).

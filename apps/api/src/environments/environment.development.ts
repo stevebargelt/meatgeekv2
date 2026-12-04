@@ -31,10 +31,14 @@ export const environment = {
     databaseName: requiredFromInfrastructure('COSMOSDB_DATABASE_NAME'),
   },
   iotHub: {
-    connectionString: process.env['IOTHUB_CONNECTION_STRING'] || 'HostName=meatgeek-dev-iothub.azure-devices.net;SharedAccessKeyName=service;SharedAccessKey=fake-key',
+    connectionString:
+      process.env['IOTHUB_CONNECTION_STRING'] ||
+      'HostName=meatgeek-dev-iothub.azure-devices.net;SharedAccessKeyName=service;SharedAccessKey=fake-key',
   },
   signalR: {
-    connectionString: process.env['SIGNALR_CONNECTION_STRING'] || 'Endpoint=https://meatgeek-dev-signalr.service.signalr.net;AccessKey=fake-key;Version=1.0;',
+    connectionString:
+      process.env['SIGNALR_CONNECTION_STRING'] ||
+      'Endpoint=https://meatgeek-dev-signalr.service.signalr.net;AccessKey=fake-key;Version=1.0;',
   },
   appInsights: {
     connectionString: process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] || '',

@@ -56,10 +56,7 @@ const OID_CLAIM_TYPES = [
 ] as const;
 
 /** Entra claim types for the tenant id (the object id's namespace). */
-const TID_CLAIM_TYPES = [
-  'http://schemas.microsoft.com/identity/claims/tenantid',
-  'tid',
-] as const;
+const TID_CLAIM_TYPES = ['http://schemas.microsoft.com/identity/claims/tenantid', 'tid'] as const;
 
 /**
  * The only failure vocabulary this helper speaks. Each code names the STEP that
@@ -120,9 +117,7 @@ function claimValue(
  * unauthenticated result with a fixed reason code. NEVER throws on bad input and
  * NEVER puts header/claim text in its output.
  */
-export function principalFromHeaderValue(
-  headerValue: string | null | undefined
-): PrincipalResult {
+export function principalFromHeaderValue(headerValue: string | null | undefined): PrincipalResult {
   if (typeof headerValue !== 'string' || headerValue.trim().length === 0) {
     return { authenticated: false, reason: 'principal_header_missing' };
   }

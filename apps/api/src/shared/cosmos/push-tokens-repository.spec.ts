@@ -5,11 +5,7 @@
  * on the token patterns. The HTTP behaviour is in
  * functions/users/push-tokens.spec.ts.
  */
-import {
-  FakeDevicesContainer,
-  READ_CHARGE,
-  WRITE_CHARGE,
-} from './fake-devices-container.testing';
+import { FakeDevicesContainer, READ_CHARGE, WRITE_CHARGE } from './fake-devices-container.testing';
 import {
   PUSH_TOKENS_MAX_ATTEMPTS,
   pushTokenId,

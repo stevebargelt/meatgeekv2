@@ -118,7 +118,10 @@ async function readBody(request: HttpRequest): Promise<ReadBody> {
     return { ok: true, bytes: gunzipSync(sent, { maxOutputLength: OTLP_MAX_BODY_BYTES }) };
   } catch (error) {
     const tooLarge =
-      typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE';
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'ERR_BUFFER_TOO_LARGE';
     return { ok: false, status: tooLarge ? 413 : 400 };
   }
 }

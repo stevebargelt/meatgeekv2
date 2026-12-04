@@ -133,7 +133,11 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
       stored.set(cook.id, { ...cook });
       deviceHolder.set(cook.deviceId, cook.id);
       // As CooksRepository.startCook: projected by toCook.
-      return { outcome: 'created', cook: toCook(echoResource ? { ...cook } : cook), requestCharge: 7.42 };
+      return {
+        outcome: 'created',
+        cook: toCook(echoResource ? { ...cook } : cook),
+        requestCharge: 7.42,
+      };
     },
   };
 }
@@ -246,7 +250,11 @@ describe('startCookHandler: Smoker Target, Smoker Range and Smoker Ready (#368)'
   it('starts the history with the Smoker Target and Smoker Ready pending', async () => {
     const { deps, writes } = authedDeps();
 
-    await startCookHandler(mockRequest({ ...validBody, smokerTarget: 225 }), mockContext().ctx, deps);
+    await startCookHandler(
+      mockRequest({ ...validBody, smokerTarget: 225 }),
+      mockContext().ctx,
+      deps
+    );
 
     const stored = writes[0] as Stored;
     expect(stored['smokerTargets']).toEqual([{ temperature: 225, setAt: stored.startTime }]);
@@ -254,7 +262,7 @@ describe('startCookHandler: Smoker Target, Smoker Range and Smoker Ready (#368)'
     expect(stored['smokerRange']).toBe(25);
   });
 
-  it('applies the Owner\'s default Smoker Range at start', async () => {
+  it("applies the Owner's default Smoker Range at start", async () => {
     const { deps, writes } = authedDeps();
     const asked: string[] = [];
 
@@ -374,10 +382,14 @@ describe('startCookHandler', () => {
     });
 
     it('#329: a refused or unanswered create is one warning, and the cook still starts', async () => {
-      const { ApnsClient } = require('../../shared/apns/apns-client') as typeof import('../../shared/apns/apns-client');
+      const { ApnsClient } =
+        require('../../shared/apns/apns-client') as typeof import('../../shared/apns/apns-client');
       const { activityChannelCreator } = require('./start-cook') as typeof import('./start-cook');
       const answers: Array<() => Promise<{ status: number; body: string }>> = [
-        async () => ({ status: 400, body: JSON.stringify({ reason: 'BroadcastFeatureNotEnabled' }) }),
+        async () => ({
+          status: 400,
+          body: JSON.stringify({ reason: 'BroadcastFeatureNotEnabled' }),
+        }),
         async () => {
           throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
         },
@@ -413,7 +425,8 @@ describe('startCookHandler', () => {
       /** An ApnsClient on a fake transport: creates answer `channel-<n>`,
        *  deletes answer `deleteStatus`. `calls` records each in order. */
       function fakeApns(deleteStatus = 204) {
-        const { ApnsClient } = require('../../shared/apns/apns-client') as typeof import('../../shared/apns/apns-client');
+        const { ApnsClient } =
+          require('../../shared/apns/apns-client') as typeof import('../../shared/apns/apns-client');
         const { activityChannelCreator, activityChannelDeleter } =
           require('./start-cook') as typeof import('./start-cook');
         const calls: string[] = [];
@@ -489,7 +502,7 @@ describe('startCookHandler', () => {
         ]);
       });
 
-      it('a replay keeps the stored cook\'s channel and deletes the one it made', async () => {
+      it("a replay keeps the stored cook's channel and deletes the one it made", async () => {
         const repo = fakeRepository();
         const { deps } = authedDeps(repo);
         const apns = fakeApns();
@@ -598,7 +611,7 @@ describe('startCookHandler', () => {
     });
   });
 
-  describe('#251: the cook is started on the lock screen of the owner\'s phones', () => {
+  describe("#251: the cook is started on the lock screen of the owner's phones", () => {
     const ORIGIN = 'a'.repeat(64);
 
     function recordingStarts() {
@@ -1603,7 +1616,6 @@ describe('startCookHandler', () => {
         ],
         notes: body.notes,
       });
-
     });
 
     it('accepts an empty notes string and an empty cuts list', async () => {

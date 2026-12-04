@@ -43,7 +43,11 @@ describe('startRum', () => {
 
   it("sends the app's events and metrics to the SDK once it has started", async () => {
     const { sdk, events, metrics } = fakeSdk();
-    await startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, async () => sdk, async () => undefined);
+    await startRum(
+      { ...TEST_CONFIG, rumConnectionString: RUM },
+      async () => sdk,
+      async () => undefined
+    );
 
     trackMetric('reading_to_screen_ms', 900);
     trackEvent('sign_in', { outcome: 'success' });
@@ -64,8 +68,10 @@ describe('startRum', () => {
     const { sdk } = fakeSdk();
     const failed = new Error('vitals chunk failed');
     await expect(
-      startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, async () => sdk, () =>
-        Promise.reject(failed)
+      startRum(
+        { ...TEST_CONFIG, rumConnectionString: RUM },
+        async () => sdk,
+        () => Promise.reject(failed)
       )
     ).resolves.toBe(true);
     await Promise.resolve();
@@ -87,8 +93,7 @@ describe('startRum', () => {
 describe('rumSdkConfig', () => {
   // Built inside each test, not at collection time, so a mutant in
   // rumSdkConfig is live while the test that checks it runs.
-  const sdkConfig = () =>
-    rumSdkConfig(RUM, 'https://meatgeek-v2-dev-func-1.azurewebsites.net/api');
+  const sdkConfig = () => rumSdkConfig(RUM, 'https://meatgeek-v2-dev-func-1.azurewebsites.net/api');
 
   it('sends to the connection string, tracking routes, fetches and unhandled rejections', () => {
     expect(sdkConfig()).toMatchObject({
@@ -119,7 +124,9 @@ describe('rumSdkConfig', () => {
     ['https://other-func.azurewebsites.net/api/devices', false],
   ])('puts trace headers on %s: %s', (url, included) => {
     // The AJAX plugin falls back to these root fields; the helper's type marks them required.
-    const correlation = sdkConfig() as Parameters<typeof correlationIdCanIncludeCorrelationHeader>[0];
+    const correlation = sdkConfig() as Parameters<
+      typeof correlationIdCanIncludeCorrelationHeader
+    >[0];
     expect(correlationIdCanIncludeCorrelationHeader(correlation, url, appHost)).toBe(included);
   });
 });

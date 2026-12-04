@@ -162,7 +162,9 @@ describe('KeyVaultSigner', () => {
     });
 
   it('reports the vault status, and nothing from its body, when the sign is refused', async () => {
-    const signer = failing(() => new Response('{"error":{"message":"secret-ish text"}}', { status: 403 }));
+    const signer = failing(
+      () => new Response('{"error":{"message":"secret-ish text"}}', { status: 403 })
+    );
     const error = await signer.signEs256('m').catch((e: KeyVaultSignError) => e);
     expect(error).toBeInstanceOf(KeyVaultSignError);
     expect(error).toMatchObject({ code: 'key_vault_sign_failed', status: 403 });
@@ -428,12 +430,12 @@ describe('Http2ApnsTransport', () => {
         stream.end('{"reason":"BadDeviceToken"}');
       });
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     authority = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
   afterAll(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
   });
 
   it('posts to /3/device/<token> over HTTP/2 and returns status, apns-id and body', async () => {
@@ -456,7 +458,7 @@ describe('Http2ApnsTransport', () => {
 
   // #510: Node ends a DELETE stream with its headers, so writing a body
   // after them failed every channel delete as `apns_unreachable`.
-  it('sends a DELETE with no body and returns Apple\'s answer', async () => {
+  it("sends a DELETE with no body and returns Apple's answer", async () => {
     const response = await new Http2ApnsTransport().send({
       authority,
       deviceToken: '',
@@ -485,11 +487,20 @@ describe('Http2ApnsTransport', () => {
     });
 
     expect(response.status).toBe(400);
-    expect(seen[seen.length - 1]).toMatchObject({ ':method': 'POST', body: '', endedWithHeaders: true });
+    expect(seen[seen.length - 1]).toMatchObject({
+      ':method': 'POST',
+      body: '',
+      endedWithHeaders: true,
+    });
   });
 
   it('sends a body after the headers', async () => {
-    await new Http2ApnsTransport().send({ authority, deviceToken: 'abc123', headers: {}, body: '{}' });
+    await new Http2ApnsTransport().send({
+      authority,
+      deviceToken: 'abc123',
+      headers: {},
+      body: '{}',
+    });
 
     expect(seen[seen.length - 1]).toMatchObject({ body: '{}', endedWithHeaders: false });
   });
@@ -527,7 +538,7 @@ describe('readApnsConfig', () => {
     });
   });
 
-  it.each(Object.keys(full))('names %s when it is missing, not its value', (name) => {
+  it.each(Object.keys(full))('names %s when it is missing, not its value', name => {
     const env: Record<string, string | undefined> = { ...full, [name]: '  ' };
     const error = (() => {
       try {

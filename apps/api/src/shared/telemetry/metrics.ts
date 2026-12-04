@@ -25,7 +25,6 @@ import { metrics, ValueType, type Attributes, type Meter } from '@opentelemetry/
  * recording stays with the code that measures them.
  */
 
-
 export interface MetricDefinition {
   readonly name: string;
   readonly instrument: 'counter' | 'histogram';

@@ -64,12 +64,12 @@ individual enrollment in the Azure IoT Hub Device Provisioning Service (DPS);
 and the device registers with DPS and connects to the hub DPS assigns,
 authenticating with the certificate.
 
-| Variable                | Purpose                                                                 | Default |
-| ----------------------- | ----------------------------------------------------------------------- | ------- |
-| `MEATGEEK_DPS_ID_SCOPE` | The DPS ID scope. Required unless `--mock-iot`.                         | (none)  |
-| `MEATGEEK_DEVICE_ID`    | The device id: the certificate's CN, the DPS registration id and the IoT Hub device id (letters, digits, `-` `.` `_` `:`, at most 128). Required unless `--mock-iot`. | (none) |
-| `MEATGEEK_DPS_ENDPOINT` | The DPS device endpoint                                                 | `global.azure-devices-provisioning.net` |
-| `MEATGEEK_STATE_DIR`    | Where the identity and the cached assignment live                      | `/var/lib/meatgeek-pusher` (the unit's `WorkingDirectory`) |
+| Variable                | Purpose                                                                                                                                                               | Default                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `MEATGEEK_DPS_ID_SCOPE` | The DPS ID scope. Required unless `--mock-iot`.                                                                                                                       | (none)                                                     |
+| `MEATGEEK_DEVICE_ID`    | The device id: the certificate's CN, the DPS registration id and the IoT Hub device id (letters, digits, `-` `.` `_` `:`, at most 128). Required unless `--mock-iot`. | (none)                                                     |
+| `MEATGEEK_DPS_ENDPOINT` | The DPS device endpoint                                                                                                                                               | `global.azure-devices-provisioning.net`                    |
+| `MEATGEEK_STATE_DIR`    | Where the identity and the cached assignment live                                                                                                                     | `/var/lib/meatgeek-pusher` (the unit's `WorkingDirectory`) |
 
 Without `MEATGEEK_DPS_ID_SCOPE` (and no `--mock-iot`) the pusher refuses to
 start, naming the variable and pointing to the
@@ -77,11 +77,11 @@ start, naming the variable and pointing to the
 
 **Files** under `<state dir>/identity/` (the directory is mode `0700`):
 
-| File              | Mode   | What it is |
-| ----------------- | ------ | ---------- |
+| File              | Mode   | What it is                                                                                                                                           |
+| ----------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `device.key`      | `0600` | ECDSA P-256 private key, PKCS#8 PEM. Generated on the device; never logged, printed or sent anywhere. A key file with wider permissions is an error. |
-| `device.crt`      | `0644` | Self-signed certificate: CN = device id, `ClientAuth`, valid from 5 minutes before creation for 5 years. This is what is enrolled. |
-| `assignment.json` | `0644` | The cached DPS assignment, `{"assignedHub","deviceId","registeredAt"}`. |
+| `device.crt`      | `0644` | Self-signed certificate: CN = device id, `ClientAuth`, valid from 5 minutes before creation for 5 years. This is what is enrolled.                   |
+| `assignment.json` | `0644` | The cached DPS assignment, `{"assignedHub","deviceId","registeredAt"}`.                                                                              |
 
 Each file is written to a temporary file in the same directory and renamed (the
 key and certificate are linked, so they are never replaced), so a crash never
@@ -187,17 +187,17 @@ exits, and its `MEATGEEK_STATE_DIR` keeps the code between runs.
 
 ### Environment variables
 
-| Variable                       | Purpose                                                          | Default                |
-| ------------------------------ | ---------------------------------------------------------------- | ---------------------- |
-| `MEATGEEK_DPS_ID_SCOPE`, `MEATGEEK_DEVICE_ID`, `MEATGEEK_DPS_ENDPOINT`, `MEATGEEK_STATE_DIR` | [DPS mode](#dps-mode-the-devices-own-x509-identity) | (see above) |
-| `DEVICE_URL`                   | Device controller URL                                            | `http://localhost:3000`|
-| `POLL_INTERVAL`                | Polling interval for the device controller (Go duration)         | `5s`                   |
-| `DEBUG`                        | Enable debug logging                                             | `false`                |
-| `MOCK_IOT`                     | Use mock IoT Hub (development only; no device twin, so the cook session keeps its persisted state) | `false`                |
-| `MOCK_DEVICE_ID`               | Device id used with `MOCK_IOT` (otherwise it is `MEATGEEK_DEVICE_ID`) | `meatgeek-mock`        |
-| `QUEUE_DIR`                    | Directory for the disk-backed outbound queue (falls back to `~/.meatgeek-pusher/queue` if not writable) | `/var/lib/meatgeek-pusher/queue` |
-| `COOKSESSION_STATE_PATH`       | Persisted cook-session state file (falls back to `~/.meatgeek-pusher/cooksession.json` if not writable) | `/var/lib/meatgeek-pusher/cooksession.json` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`  | OTLP endpoint of the OTel Collector; when set, spans and [RED metrics](../../docs/monitoring/observability.md#data-pusher-metrics) export via OTLP/HTTP — no-op when unset | (none)                 |
+| Variable                                                                                     | Purpose                                                                                                                                                                    | Default                                     |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `MEATGEEK_DPS_ID_SCOPE`, `MEATGEEK_DEVICE_ID`, `MEATGEEK_DPS_ENDPOINT`, `MEATGEEK_STATE_DIR` | [DPS mode](#dps-mode-the-devices-own-x509-identity)                                                                                                                        | (see above)                                 |
+| `DEVICE_URL`                                                                                 | Device controller URL                                                                                                                                                      | `http://localhost:3000`                     |
+| `POLL_INTERVAL`                                                                              | Polling interval for the device controller (Go duration)                                                                                                                   | `5s`                                        |
+| `DEBUG`                                                                                      | Enable debug logging                                                                                                                                                       | `false`                                     |
+| `MOCK_IOT`                                                                                   | Use mock IoT Hub (development only; no device twin, so the cook session keeps its persisted state)                                                                         | `false`                                     |
+| `MOCK_DEVICE_ID`                                                                             | Device id used with `MOCK_IOT` (otherwise it is `MEATGEEK_DEVICE_ID`)                                                                                                      | `meatgeek-mock`                             |
+| `QUEUE_DIR`                                                                                  | Directory for the disk-backed outbound queue (falls back to `~/.meatgeek-pusher/queue` if not writable)                                                                    | `/var/lib/meatgeek-pusher/queue`            |
+| `COOKSESSION_STATE_PATH`                                                                     | Persisted cook-session state file (falls back to `~/.meatgeek-pusher/cooksession.json` if not writable)                                                                    | `/var/lib/meatgeek-pusher/cooksession.json` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                                                | OTLP endpoint of the OTel Collector; when set, spans and [RED metrics](../../docs/monitoring/observability.md#data-pusher-metrics) export via OTLP/HTTP — no-op when unset | (none)                                      |
 
 All variables can be overridden as CLI flags (`--device-url`, `--poll-interval`,
 `--queue-dir`, `--cooksession-state-path`, etc.).
@@ -209,9 +209,9 @@ The active cook is device state, so it travels in the IoT Hub device twin
 Hub allows one connection per device id, so a second one would knock the
 telemetry connection off.
 
-| Section  | Written by | Properties |
-| -------- | ---------- | ---------- |
-| desired  | the API    | `activeCookId`: string, or absent/`null` for no cook. `correlationId`: string, or absent/`null`. Plus IoT Hub's `$version`. |
+| Section  | Written by | Properties                                                                                                                               |
+| -------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| desired  | the API    | `activeCookId`: string, or absent/`null` for no cook. `correlationId`: string, or absent/`null`. Plus IoT Hub's `$version`.              |
 | reported | the device | `activeCookId`: string or `null`. `correlationId`: string or `null`. `appliedDesiredVersion`: the desired `$version` the device applied. |
 
 - **On every connect** (startup and a dropped connection): subscribe to `$iothub/twin/res/#` and
@@ -237,12 +237,12 @@ telemetry connection off.
 The disk-backed queue (`internal/queue`) protects against IoT Hub disconnects.
 Defaults are sized for the ARM64 Pi flash budget:
 
-| Option              | Default | Notes                                                      |
-| ------------------- | ------- | ---------------------------------------------------------- |
-| `MaxBytes`          | 100 MB  | Soft cap. Exceeding it drops the oldest segment and logs a warning. |
-| `MaxSegmentBytes`   | 4 MB    | Rotation threshold for a single segment file.              |
-| `FlushInterval`     | 2s      | Background fsync cadence.                                  |
-| `FlushEveryN`       | 64      | Force fsync after N enqueues since the last sync.          |
+| Option            | Default | Notes                                                               |
+| ----------------- | ------- | ------------------------------------------------------------------- |
+| `MaxBytes`        | 100 MB  | Soft cap. Exceeding it drops the oldest segment and logs a warning. |
+| `MaxSegmentBytes` | 4 MB    | Rotation threshold for a single segment file.                       |
+| `FlushInterval`   | 2s      | Background fsync cadence.                                           |
+| `FlushEveryN`     | 64      | Force fsync after N enqueues since the last sync.                   |
 
 Tune via the queue's `Options` struct in `cmd/main.go`. For long-disconnect
 scenarios on devices with ample storage, raising `MaxBytes` lowers eviction
@@ -262,6 +262,7 @@ Every published message carries:
 ## Development
 
 ### Prerequisites
+
 - Go 1.21+
 - Make
 - Running device controller (for integration testing)
@@ -308,19 +309,19 @@ dist/simdevice --count 3 --interval 2s
 dist/simdevice --twin --count 3      # read the twin first; readings carry its cook
 ```
 
-| Input | Meaning | Default |
-| ----- | ------- | ------- |
-| `MEATGEEK_DPS_ID_SCOPE`, `MEATGEEK_DEVICE_ID`, `MEATGEEK_DPS_ENDPOINT`, `MEATGEEK_STATE_DIR` (env) | [DPS mode](#dps-mode-the-devices-own-x509-identity), exactly as the pusher: the device's own identity under the state dir, registered with DPS. The ID scope and device id are required (without them simdevice exits `2`). CI sets `MEATGEEK_STATE_DIR` to a writable directory. | (required) |
-| `--count N` | Readings to send | `1` |
-| `--interval D` | Go duration between sends (`500ms`, `2s`). With `--inflight` above 1, between send **starts**, so it caps the rate at one send per `D` whatever the acknowledgement latency. | `0s` |
-| `--inflight N` | How many sends may await IoT Hub's QoS 1 acknowledgement at once. `1` is the pusher's own send: publish, wait for the ack, wait `--interval`, repeat. Above 1, sends are pipelined over the one MQTT connection. | `1` |
-| `--twin` | Device twin mode, run through the pusher's own twin code (`iothub.WithCookTwin`) on an in-memory cook session: connect, GET the twin, apply its desired cook and report it, GET the twin again and print it (below), then send `--count` readings carrying the applied `cookId` and `correlation.id`. `--count 0` only reads the twin. | off |
-| `--timeout D` | With `--twin`, how long to wait for the twin (both GETs and the report). No twin response in time exits `1`. | `30s` |
-| `--start T` | With `--step`: stamp reading _i_ (0-based) `T + i × step` instead of the wall clock. `T` is RFC 3339 (`2026-11-01T06:00:07.250Z`), cut to milliseconds. Pacing is unchanged: `--interval` and `--inflight` still decide when each reading is sent. One of `--start`/`--step` without the other exits `2`. | (wall clock) |
-| `--step D` | With `--start`: the gap between consecutive readings' timestamps, at least `1ms` (`5s`). | (none) |
-| `--smoker F` | Send smoker temperature `F` (°F) on every reading in place of the synthetic curve, so a reader can tell this run's readings from older ones (the live browser proof, HAR-99). Must be a finite number; otherwise exits `2`. | (synthetic, near 225) |
-| `--no-food N` | Send no temperature for Food Port `N` (1 to 4) on every reading, as an unplugged probe: the field is absent, as the controller sends it (the Food Probe Lost proof, #298). Otherwise exits `2`. | (Food Ports 1 and 2 read, 3 and 4 do not) |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` (env) | Export spans, as for the pusher | (no-op) |
+| Input                                                                                              | Meaning                                                                                                                                                                                                                                                                                                                                | Default                                   |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `MEATGEEK_DPS_ID_SCOPE`, `MEATGEEK_DEVICE_ID`, `MEATGEEK_DPS_ENDPOINT`, `MEATGEEK_STATE_DIR` (env) | [DPS mode](#dps-mode-the-devices-own-x509-identity), exactly as the pusher: the device's own identity under the state dir, registered with DPS. The ID scope and device id are required (without them simdevice exits `2`). CI sets `MEATGEEK_STATE_DIR` to a writable directory.                                                      | (required)                                |
+| `--count N`                                                                                        | Readings to send                                                                                                                                                                                                                                                                                                                       | `1`                                       |
+| `--interval D`                                                                                     | Go duration between sends (`500ms`, `2s`). With `--inflight` above 1, between send **starts**, so it caps the rate at one send per `D` whatever the acknowledgement latency.                                                                                                                                                           | `0s`                                      |
+| `--inflight N`                                                                                     | How many sends may await IoT Hub's QoS 1 acknowledgement at once. `1` is the pusher's own send: publish, wait for the ack, wait `--interval`, repeat. Above 1, sends are pipelined over the one MQTT connection.                                                                                                                       | `1`                                       |
+| `--twin`                                                                                           | Device twin mode, run through the pusher's own twin code (`iothub.WithCookTwin`) on an in-memory cook session: connect, GET the twin, apply its desired cook and report it, GET the twin again and print it (below), then send `--count` readings carrying the applied `cookId` and `correlation.id`. `--count 0` only reads the twin. | off                                       |
+| `--timeout D`                                                                                      | With `--twin`, how long to wait for the twin (both GETs and the report). No twin response in time exits `1`.                                                                                                                                                                                                                           | `30s`                                     |
+| `--start T`                                                                                        | With `--step`: stamp reading _i_ (0-based) `T + i × step` instead of the wall clock. `T` is RFC 3339 (`2026-11-01T06:00:07.250Z`), cut to milliseconds. Pacing is unchanged: `--interval` and `--inflight` still decide when each reading is sent. One of `--start`/`--step` without the other exits `2`.                              | (wall clock)                              |
+| `--step D`                                                                                         | With `--start`: the gap between consecutive readings' timestamps, at least `1ms` (`5s`).                                                                                                                                                                                                                                               | (none)                                    |
+| `--smoker F`                                                                                       | Send smoker temperature `F` (°F) on every reading in place of the synthetic curve, so a reader can tell this run's readings from older ones (the live browser proof, HAR-99). Must be a finite number; otherwise exits `2`.                                                                                                            | (synthetic, near 225)                     |
+| `--no-food N`                                                                                      | Send no temperature for Food Port `N` (1 to 4) on every reading, as an unplugged probe: the field is absent, as the controller sends it (the Food Probe Lost proof, #298). Otherwise exits `2`.                                                                                                                                        | (Food Ports 1 and 2 read, 3 and 4 do not) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (env)                                                                | Export spans, as for the pusher                                                                                                                                                                                                                                                                                                        | (no-op)                                   |
 
 `simdevice identity init --device-id <id> [--state-dir <dir>]` is the
 pusher's `identity init`: it prints only the certificate PEM, the same bytes on
@@ -329,13 +330,22 @@ every run.
 **Stdout** carries nothing but one JSON line per message IoT Hub accepted:
 
 ```json
-{"messageId":"<64 hex>","deviceId":"sim-device-1","timestamp":"2026-11-19T16:47:33.120Z","sentAt":"2026-11-19T16:47:33.402Z"}
+{
+  "messageId": "<64 hex>",
+  "deviceId": "sim-device-1",
+  "timestamp": "2026-11-19T16:47:33.120Z",
+  "sentAt": "2026-11-19T16:47:33.402Z"
+}
 ```
 
 With `--twin`, one line comes first, the twin as read back after the report:
 
 ```json
-{"event":"twin","desired":{"activeCookId":"c1","correlationId":"r1","$version":2},"reported":{"activeCookId":"c1","correlationId":"r1","appliedDesiredVersion":2}}
+{
+  "event": "twin",
+  "desired": { "activeCookId": "c1", "correlationId": "r1", "$version": 2 },
+  "reported": { "activeCookId": "c1", "correlationId": "r1", "appliedDesiredVersion": 2 }
+}
 ```
 
 Ids with no value are `null`. A cook started through the API while simdevice
@@ -398,12 +408,12 @@ Install a Pi with `deploy/onboard-pi.sh`, from the owner's laptop. The
 [device runbook](../../docs/devices/runbook.md) has the steps. It installs
 these files from `deploy/`:
 
-| File                          | Installed as                                      |
-| ----------------------------- | ------------------------------------------------- |
-| `meatgeek-controller.service` | `/etc/systemd/system/meatgeek-controller.service` |
-| `meatgeek-pusher.service`     | `/etc/systemd/system/meatgeek-pusher.service`     |
-| `99-meatgeek.rules`           | `/etc/udev/rules.d/99-meatgeek.rules`             |
-| `meatgeek-wifi-watchdog.sh`   | `/usr/local/sbin/meatgeek-wifi-watchdog`          |
+| File                             | Installed as                                         |
+| -------------------------------- | ---------------------------------------------------- |
+| `meatgeek-controller.service`    | `/etc/systemd/system/meatgeek-controller.service`    |
+| `meatgeek-pusher.service`        | `/etc/systemd/system/meatgeek-pusher.service`        |
+| `99-meatgeek.rules`              | `/etc/udev/rules.d/99-meatgeek.rules`                |
+| `meatgeek-wifi-watchdog.sh`      | `/usr/local/sbin/meatgeek-wifi-watchdog`             |
 | `meatgeek-wifi-watchdog.service` | `/etc/systemd/system/meatgeek-wifi-watchdog.service` |
 | `meatgeek-wifi-watchdog.timer`   | `/etc/systemd/system/meatgeek-wifi-watchdog.timer`   |
 

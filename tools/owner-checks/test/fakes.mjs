@@ -10,16 +10,28 @@ import { createApi } from '../lib/api.mjs';
  * as libs/api-specs/spec/paths/ describes them.
  */
 export function fakeApi({ owned = false, claimStatus = 201, tokens = ['t1', 't2'] } = {}) {
-  const state = { owned, cooks: new Map(), calls: [], tokensIssued: 0, claimStatus, expireToken: null };
+  const state = {
+    owned,
+    cooks: new Map(),
+    calls: [],
+    tokensIssued: 0,
+    claimStatus,
+    expireToken: null,
+  };
   let n = 0;
-  const reply = (status, body) => ({ status, text: async () => (body === undefined ? '' : JSON.stringify(body)) });
+  const reply = (status, body) => ({
+    status,
+    text: async () => (body === undefined ? '' : JSON.stringify(body)),
+  });
   async function fetch(url, init) {
     const u = new URL(url);
     const p = u.pathname.replace(/^\/api/, '');
     const body = init.body ? JSON.parse(init.body) : undefined;
     state.calls.push(`${init.method} ${p}${u.search}`);
-    if (init.headers.authorization === `Bearer ${state.expireToken}`) return reply(401, { error: 'expired' });
-    if (init.method === 'GET' && p === '/devices/owner-sim-1') return state.owned ? reply(200, { id: 'owner-sim-1' }) : reply(404, {});
+    if (init.headers.authorization === `Bearer ${state.expireToken}`)
+      return reply(401, { error: 'expired' });
+    if (init.method === 'GET' && p === '/devices/owner-sim-1')
+      return state.owned ? reply(200, { id: 'owner-sim-1' }) : reply(404, {});
     if (init.method === 'POST' && p === '/devices/claim') {
       state.claims = [...(state.claims ?? []), body];
       if (state.claimStatus === 201) state.owned = true;
@@ -28,14 +40,23 @@ export function fakeApi({ owned = false, claimStatus = 201, tokens = ['t1', 't2'
     if (init.method === 'GET' && p === '/cooks') {
       // Like the route: filters on deviceId and status, pages by continuationToken.
       const q = u.searchParams;
-      const all = [...state.cooks.values()].filter(c => c.status === q.get('status') && c.deviceId === q.get('deviceId'));
+      const all = [...state.cooks.values()].filter(
+        c => c.status === q.get('status') && c.deviceId === q.get('deviceId')
+      );
       const from = Number(q.get('continuationToken') ?? 0);
       const size = Math.min(Number(q.get('limit')), state.pageSize ?? 100);
       const hasMore = from + size < all.length;
-      return reply(200, { cooks: all.slice(from, from + size), limit: size, hasMore, ...(hasMore && { continuationToken: String(from + size) }) });
+      return reply(200, {
+        cooks: all.slice(from, from + size),
+        limit: size,
+        hasMore,
+        ...(hasMore && { continuationToken: String(from + size) }),
+      });
     }
     if (init.method === 'POST' && p === '/cooks') {
-      const active = [...state.cooks.values()].find(c => c.status === 'active' && c.deviceId === body.deviceId);
+      const active = [...state.cooks.values()].find(
+        c => c.status === 'active' && c.deviceId === body.deviceId
+      );
       if (active) return reply(409, { error: 'COOK_ALREADY_ACTIVE', activeCookId: active.id });
       const cook = { ...body, status: 'active', n: ++n };
       state.cooks.set(body.id, cook);
@@ -73,15 +94,29 @@ export function fakeShell({ apiState, missing = [], fail = {}, files = {} } = {}
     if (missing.includes(name)) return { code: 127, stdout: '', stderr: 'not found' };
     if (fail[key]) return fail[key];
     if (name === 'az' && args[0] === 'iot') return { code: 0, stdout: '0ne00TEST\n', stderr: '' };
-    if (name === 'simdevice' && args[0] === 'identity') return { code: 0, stdout: '-----BEGIN CERTIFICATE-----\n', stderr: '' };
+    if (name === 'simdevice' && args[0] === 'identity')
+      return { code: 0, stdout: '-----BEGIN CERTIFICATE-----\n', stderr: '' };
     if (name === 'simdevice' && args[0] === 'claim-code') {
-      return { code: 0, stdout: '{"deviceId":"owner-sim-1","state":"unclaimed","claimCode":"7K3M-9QXR-2HTV","expiresAt":"x"}\n', stderr: '' };
+      return {
+        code: 0,
+        stdout:
+          '{"deviceId":"owner-sim-1","state":"unclaimed","claimCode":"7K3M-9QXR-2HTV","expiresAt":"x"}\n',
+        stderr: '',
+      };
     }
-    if (name === 'go' && args[0] === 'build') fsState['/repo/apps/data-pusher/dist/simdevice'] = 100;
-    if (name === 'gh' && args[0] === 'issue') return { code: 0, stdout: 'https://github.com/o/r/issues/999\n', stderr: '' };
+    if (name === 'go' && args[0] === 'build')
+      fsState['/repo/apps/data-pusher/dist/simdevice'] = 100;
+    if (name === 'gh' && args[0] === 'issue')
+      return { code: 0, stdout: 'https://github.com/o/r/issues/999\n', stderr: '' };
     if (name === 'simdevice') {
-      const active = apiState ? [...apiState.cooks.values()].find(c => c.status === 'active') : undefined;
-      return { code: 0, stdout: `{"event":"twin","desired":{"activeCookId":${JSON.stringify(active?.id ?? null)}}}\n`, stderr: '' };
+      const active = apiState
+        ? [...apiState.cooks.values()].find(c => c.status === 'active')
+        : undefined;
+      return {
+        code: 0,
+        stdout: `{"event":"twin","desired":{"activeCookId":${JSON.stringify(active?.id ?? null)}}}\n`,
+        stderr: '',
+      };
     }
     return { code: 0, stdout: '', stderr: '' };
   }

@@ -10,14 +10,16 @@ The device layer consists of two Go applications running on Raspberry Pi:
 ## Device Controller (Enhanced)
 
 ### **Purpose**
+
 - Hardware interface for RTD temperature sensors
 - Local temperature averaging and display
 - HTTP API for temperature data access
 - Maintains existing functionality while integrating with new architecture
 
 ### **Key Features**
+
 - **5 RTD Sensors**: Smoker Probe + 4 food probe temperatures
-- **MCP3008 ADC**: Analog-to-digital conversion  
+- **MCP3008 ADC**: Analog-to-digital conversion
 - **Temperature Averaging**: 100-sample queues for stability
 - **LCD Display**: Real-time local temperature display
 - **HTTP API**: Provides temperature data to Data Pusher
@@ -30,7 +32,7 @@ apps/device-controller/
 │   └── main.go                 # Application entry point
 ├── internal/
 │   ├── sensors/
-│   │   ├── rtd.go             # RTD sensor interface  
+│   │   ├── rtd.go             # RTD sensor interface
 │   │   ├── mcp3008.go         # ADC communication
 │   │   └── averaging.go       # Temperature averaging queues
 │   ├── display/
@@ -71,11 +73,11 @@ func (s *APIServer) GetTemps(w http.ResponseWriter, r *http.Request) {
         Food3Temp: s.rtds[3].temp,
         Food4Temp: s.rtds[4].temp,
     }
-    
+
     json.NewEncoder(w).Encode(temps)
 }
 
-// GET /api/robots/MeatGeekBot/commands/get_status  
+// GET /api/robots/MeatGeekBot/commands/get_status
 // Returns complete device status
 func (s *APIServer) GetStatus(w http.ResponseWriter, r *http.Request) {
     status := Status{
@@ -84,7 +86,7 @@ func (s *APIServer) GetStatus(w http.ResponseWriter, r *http.Request) {
         CurrentTime: time.Now(),
         // ... other status fields
     }
-    
+
     json.NewEncoder(w).Encode(status)
 }
 ```
@@ -158,12 +160,14 @@ clean:
 ## Data Pusher Service (New)
 
 ### **Purpose**
+
 - **Cook session management**: Maintains active cook state
 - **Temperature enrichment**: Adds cookId to temperature data
 - **IoT Hub communication**: Sends enriched telemetry to Azure
 - **SignalR integration**: Receives cook notifications from cloud
 
 ### **Key Features**
+
 - **Cook state management**: Tracks active cook sessions locally
 - **Temperature polling**: Polls Device Controller every 5 seconds
 - **Data enrichment**: Adds cookId and metadata to temperature readings
@@ -182,7 +186,7 @@ apps/data-pusher/
 │   │   └── client.go          # Device Controller HTTP client
 │   ├── cook/
 │   │   ├── session.go         # Cook session management
-│   │   ├── state.go           # Local state persistence  
+│   │   ├── state.go           # Local state persistence
 │   │   └── recovery.go        # State recovery on startup
 │   ├── iothub/
 │   │   ├── client.go          # IoT Hub communication
@@ -230,7 +234,7 @@ type ActiveCook struct {
 func (cm *CookManager) StartCook(cookId, deviceId, name string) error {
     cm.mutex.Lock()
     defer cm.mutex.Unlock()
-    
+
     cm.activeCook = &ActiveCook{
         CookID:    cookId,
         DeviceID:  deviceId,
@@ -238,7 +242,7 @@ func (cm *CookManager) StartCook(cookId, deviceId, name string) error {
         StartTime: time.Now(),
         Status:    "active",
     }
-    
+
     // Persist state to file for recovery
     return cm.saveState()
 }
@@ -247,7 +251,7 @@ func (cm *CookManager) StartCook(cookId, deviceId, name string) error {
 func (cm *CookManager) StopCook() error {
     cm.mutex.Lock()
     defer cm.mutex.Unlock()
-    
+
     cm.activeCook = nil
     return cm.saveState()
 }
@@ -256,7 +260,7 @@ func (cm *CookManager) StopCook() error {
 func (cm *CookManager) GetActiveCook() *ActiveCook {
     cm.mutex.RLock()
     defer cm.mutex.RUnlock()
-    
+
     if cm.activeCook != nil {
         // Return copy to prevent modification
         cook := *cm.activeCook
@@ -296,12 +300,12 @@ func (tc *TemperatureCollector) CollectTemperatures() (*EnrichedTemperatureReadi
         return nil, fmt.Errorf("failed to get temperatures: %w", err)
     }
     defer resp.Body.Close()
-    
+
     var temps Temps
     if err := json.NewDecoder(resp.Body).Decode(&temps); err != nil {
         return nil, fmt.Errorf("failed to decode temperatures: %w", err)
     }
-    
+
     // Enrich with cook session data
     enriched := &EnrichedTemperatureReading{
         MessageType: "temperature",
@@ -313,12 +317,12 @@ func (tc *TemperatureCollector) CollectTemperatures() (*EnrichedTemperatureReadi
         Food3Temp:  &temps.Food3Temp,
         Food4Temp:  &temps.Food4Temp,
     }
-    
+
     // Add cook ID if there's an active cook
     if activeCook := tc.cookManager.GetActiveCook(); activeCook != nil {
         enriched.CookID = &activeCook.CookID
     }
-    
+
     return enriched, nil
 }
 ```
@@ -335,24 +339,24 @@ type SignalRHandler struct {
 // Handle cook started event from cloud
 func (sh *SignalRHandler) OnCookStarted(cookId, deviceId, name string) {
     log.Printf("Received cook started event: cookId=%s, name=%s", cookId, name)
-    
+
     if err := sh.cookManager.StartCook(cookId, deviceId, name); err != nil {
         log.Printf("Failed to start cook: %v", err)
         return
     }
-    
+
     log.Printf("Cook started successfully: %s", name)
 }
 
 // Handle cook stopped event from cloud
 func (sh *SignalRHandler) OnCookStopped(cookId string) {
     log.Printf("Received cook stopped event: cookId=%s", cookId)
-    
+
     if err := sh.cookManager.StopCook(); err != nil {
         log.Printf("Failed to stop cook: %v", err)
         return
     }
-    
+
     log.Printf("Cook stopped successfully")
 }
 
@@ -373,21 +377,21 @@ func main() {
     tempCollector := NewTemperatureCollector("http://localhost:3000", cookManager)
     iotClient := NewIoTHubClient(config.IoTHubConnectionString)
     signalrHandler := NewSignalRHandler(cookManager)
-    
+
     // Recover cook state on startup
     if err := cookManager.RecoverState(); err != nil {
         log.Printf("Failed to recover cook state: %v", err)
     }
-    
+
     // Connect to SignalR
     if err := signalrHandler.Connect(); err != nil {
         log.Fatalf("Failed to connect to SignalR: %v", err)
     }
-    
+
     // Main collection loop
     ticker := time.NewTicker(5 * time.Second)
     defer ticker.Stop()
-    
+
     for {
         select {
         case <-ticker.C:
@@ -397,13 +401,13 @@ func main() {
                 log.Printf("Failed to collect temperatures: %v", err)
                 continue
             }
-            
+
             // Send to IoT Hub
             if err := iotClient.SendTemperature(temps); err != nil {
                 log.Printf("Failed to send temperature: %v", err)
                 // Could implement local buffering here
             }
-            
+
         case <-ctx.Done():
             log.Println("Shutting down data pusher")
             return

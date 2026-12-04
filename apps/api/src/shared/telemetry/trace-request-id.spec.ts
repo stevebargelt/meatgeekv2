@@ -43,7 +43,9 @@ function postInvocation(result: unknown, trigger = 'httpTrigger', traceParent?: 
 }
 
 function headerOf(result: unknown, name: string): string | null {
-  return new fns.HttpResponse(result as ConstructorParameters<typeof fns.HttpResponse>[0]).headers.get(name);
+  return new fns.HttpResponse(
+    result as ConstructorParameters<typeof fns.HttpResponse>[0]
+  ).headers.get(name);
 }
 
 function requestIdOf(result: unknown): string | null {
@@ -73,7 +75,7 @@ describe('traceIdOf', () => {
     `00-a-00f067aa0ba902b7-01`,
     `00-${TRACE_ID}-a-01`,
     `00-${TRACE_ID}-00f067aa0ba902b7-1`,
-  ])('returns undefined for %p', (value) => {
+  ])('returns undefined for %p', value => {
     expect(subject.traceIdOf(value)).toBeUndefined();
   });
 });
@@ -81,7 +83,10 @@ describe('traceIdOf', () => {
 describe('stampTraceRequestId', () => {
   it("replaces the handler's X-Request-ID with the trace id of the request's traceparent", () => {
     const hook = postInvocation(
-      { status: 200, headers: { 'X-Request-ID': 'caller-req-1', 'Content-Type': 'application/json' } },
+      {
+        status: 200,
+        headers: { 'X-Request-ID': 'caller-req-1', 'Content-Type': 'application/json' },
+      },
       'httpTrigger',
       TRACEPARENT
     );
@@ -123,7 +128,9 @@ describe('stampTraceRequestId', () => {
     subject.stampTraceRequestId(hook);
 
     expect(hook.result).toBeInstanceOf(fns.HttpResponse);
-    expect((hook.result as InstanceType<typeof fns.HttpResponse>).headers.get('X-Request-ID')).toBe(TRACE_ID);
+    expect((hook.result as InstanceType<typeof fns.HttpResponse>).headers.get('X-Request-ID')).toBe(
+      TRACE_ID
+    );
   });
 
   it('stamps a handler that returned nothing', () => {
@@ -147,7 +154,11 @@ describe('stampTraceRequestId', () => {
 describe('withRequestId', () => {
   it('keeps the body and every other header', () => {
     const result = subject.withRequestId(
-      { status: 409, jsonBody: { error: 'CONFLICT' }, headers: [['x-meatgeek-request-charge', '1.5']] },
+      {
+        status: 409,
+        jsonBody: { error: 'CONFLICT' },
+        headers: [['x-meatgeek-request-charge', '1.5']],
+      },
       TRACE_ID
     ) as { status: number; jsonBody: unknown };
 
@@ -163,9 +174,9 @@ describe('withRequestId', () => {
     ['a plain result', () => ({ status: 500 })],
     ['an HttpResponse', () => new fns.HttpResponse({ status: 500 })],
   ])('exposes X-Request-ID to a cross-origin caller on %s', (_name, result) => {
-    expect(headerOf(subject.withRequestId(result(), TRACE_ID), 'Access-Control-Expose-Headers')).toBe(
-      'X-Request-ID'
-    );
+    expect(
+      headerOf(subject.withRequestId(result(), TRACE_ID), 'Access-Control-Expose-Headers')
+    ).toBe('X-Request-ID');
   });
 
   it('keeps headers the handler already exposed', () => {

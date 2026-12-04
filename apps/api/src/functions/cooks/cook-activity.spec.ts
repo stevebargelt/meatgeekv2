@@ -292,7 +292,12 @@ describe('#371: the Smoker Range on the lock screen', () => {
   });
 
   it('carries the default ± 25 °F for a cook stored before #368', () => {
-    const state = activityContentState(cook({ targetTemps: { grill: 225 } }), undefined, 'fahrenheit', now);
+    const state = activityContentState(
+      cook({ targetTemps: { grill: 225 } }),
+      undefined,
+      'fahrenheit',
+      now
+    );
     expect(state.smokerRange).toBe(25);
   });
 

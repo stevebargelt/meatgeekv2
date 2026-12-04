@@ -66,9 +66,13 @@ describe('otlp-scrub (#595)', () => {
 
   it('labels every batch meatgeek-ios', () => {
     expect(subject.CLIENT_SERVICE_NAME).toBe('meatgeek-ios');
-    const request = { resourceSpans: [{ resource: { attributes: [str('service.name', 'evil')] } }] };
+    const request = {
+      resourceSpans: [{ resource: { attributes: [str('service.name', 'evil')] } }],
+    };
     scrubTraces(request);
-    expect(request.resourceSpans[0].resource.attributes).toEqual([str('service.name', 'meatgeek-ios')]);
+    expect(request.resourceSpans[0].resource.attributes).toEqual([
+      str('service.name', 'meatgeek-ios'),
+    ]);
   });
 
   it('removes an allowed key whose value nests a key-value list, at any depth', () => {
@@ -77,8 +81,14 @@ describe('otlp-scrub (#595)', () => {
       str('meatgeek.screen', 'cook'),
       { key: 'meatgeek.context', value: nested },
       { key: 'meatgeek.list', value: { arrayValue: { values: [nested] } } },
-      { key: 'meatgeek.deep', value: { arrayValue: { values: [{ arrayValue: { values: [nested] } }] } } },
-      { key: 'meatgeek.tags', value: { arrayValue: { values: [{ stringValue: 'a' }, { stringValue: 'b' }] } } },
+      {
+        key: 'meatgeek.deep',
+        value: { arrayValue: { values: [{ arrayValue: { values: [nested] } }] } },
+      },
+      {
+        key: 'meatgeek.tags',
+        value: { arrayValue: { values: [{ stringValue: 'a' }, { stringValue: 'b' }] } },
+      },
     ];
     const span = {
       attributes,

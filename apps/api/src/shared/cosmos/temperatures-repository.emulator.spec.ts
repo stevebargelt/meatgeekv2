@@ -81,9 +81,7 @@ function terraformTemperaturesContainer(): {
     .slice(1)
     .map(chunk =>
       [
-        ...chunk.matchAll(
-          /path\s*=\s*"((?:[^"\\]|\\.)*)"\s*order\s*=\s*"(ascending|descending)"/g
-        ),
+        ...chunk.matchAll(/path\s*=\s*"((?:[^"\\]|\\.)*)"\s*order\s*=\s*"(ascending|descending)"/g),
       ].map(match => ({
         path: match[1].replace(/\\(.)/g, '$1'),
         order: match[2] as CompositePath['order'],
@@ -438,7 +436,12 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
           routed({
             partitionDeviceId: neighbour,
             enqueuedTime: at(seconds),
-            body: { deviceId: neighbour, timestamp: at(seconds), smokerTemp: 300, cookId: 'cook-a' },
+            body: {
+              deviceId: neighbour,
+              timestamp: at(seconds),
+              smokerTemp: 300,
+              cookId: 'cook-a',
+            },
           })
         ),
       ];
@@ -448,10 +451,7 @@ describe('HAR-28 temperatures repository against the Cosmos emulator', () => {
     });
 
     /** Every page of a filter, walked by continuation token. */
-    async function history(
-      filter: { startTime?: string; endTime?: string },
-      limit = 100
-    ) {
+    async function history(filter: { startTime?: string; endTime?: string }, limit = 100) {
       const full = { deviceId, ...filter };
       const pages: number[][] = [];
       let continuationToken: string | undefined;

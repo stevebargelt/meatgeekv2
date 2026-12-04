@@ -16,7 +16,8 @@ const forwardOtlp = (endpoint: string, body: Uint8Array, deps: ForwarderDeps) =>
   subject.forwardOtlp(endpoint, body, deps);
 const MONITOR_INGESTION_SCOPE = 'https://monitor.azure.com/.default';
 
-const URL = 'https://dce.example/dataCollectionRules/dcr/streams/Microsoft-OTLP-Traces/otlp/v1/traces';
+const URL =
+  'https://dce.example/dataCollectionRules/dcr/streams/Microsoft-OTLP-Traces/otlp/v1/traces';
 const BODY = new Uint8Array([1, 2, 3]);
 
 function credential(getToken: TokenCredential['getToken']): TokenCredential {
@@ -80,13 +81,20 @@ describe('forwardOtlp (#595)', () => {
     expect(result).toEqual({ ok: false, kind: 'rejected', status });
   });
 
-  it.each([199, 300, 401, 403, 429, 500, 503])('reports %i as unavailable, worth a retry', async status => {
-    const result = await forwardOtlp(URL, BODY, {
-      credential: credential(tokenFor),
-      fetch: async () => ({ status }),
-    });
-    expect(result).toEqual({ ok: false, kind: 'unavailable', reason: `ingestion_status_${status}` });
-  });
+  it.each([199, 300, 401, 403, 429, 500, 503])(
+    'reports %i as unavailable, worth a retry',
+    async status => {
+      const result = await forwardOtlp(URL, BODY, {
+        credential: credential(tokenFor),
+        fetch: async () => ({ status }),
+      });
+      expect(result).toEqual({
+        ok: false,
+        kind: 'unavailable',
+        reason: `ingestion_status_${status}`,
+      });
+    }
+  );
 
   it('reports a failed or missing token with a fixed code and never calls ingestion', async () => {
     let called = false;
@@ -107,26 +115,32 @@ describe('forwardOtlp (#595)', () => {
     expect(called).toBe(false);
   });
 
-  it.each([204, 400, 503])('releases the ingestion response body after a %i, so no connection is held', async status => {
-    let cancelled = 0;
-    await forwardOtlp(URL, BODY, {
-      credential: credential(tokenFor),
-      fetch: async () => ({
-        status,
-        body: {
-          cancel: async () => {
-            cancelled += 1;
+  it.each([204, 400, 503])(
+    'releases the ingestion response body after a %i, so no connection is held',
+    async status => {
+      let cancelled = 0;
+      await forwardOtlp(URL, BODY, {
+        credential: credential(tokenFor),
+        fetch: async () => ({
+          status,
+          body: {
+            cancel: async () => {
+              cancelled += 1;
+            },
           },
-        },
-      }),
-    });
-    expect(cancelled).toBe(1);
-  });
+        }),
+      });
+      expect(cancelled).toBe(1);
+    }
+  );
 
   it('still reports the status when releasing the body fails', async () => {
     const result = await forwardOtlp(URL, BODY, {
       credential: credential(tokenFor),
-      fetch: async () => ({ status: 204, body: { cancel: () => Promise.reject(new Error('already closed')) } }),
+      fetch: async () => ({
+        status: 204,
+        body: { cancel: () => Promise.reject(new Error('already closed')) },
+      }),
     });
     expect(result).toEqual({ ok: true });
   });

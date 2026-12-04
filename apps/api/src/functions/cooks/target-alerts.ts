@@ -219,7 +219,11 @@ export async function sendAlerts(
       reachedAt: alert.reachedAt,
       now: deps.now(),
     });
-    const payload = alertPayload(cook.id, text, alert.kind === 'milestone' ? alert.milestoneId : undefined);
+    const payload = alertPayload(
+      cook.id,
+      text,
+      alert.kind === 'milestone' ? alert.milestoneId : undefined
+    );
     let final = true;
     for (const token of tokens) {
       if (dead.has(token.id)) {

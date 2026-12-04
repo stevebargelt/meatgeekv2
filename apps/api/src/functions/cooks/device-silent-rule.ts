@@ -97,10 +97,7 @@ export function checkDeviceSilent(
  * timestamp: records it as heard and clears the open Alarm. An arrival no
  * later than the one recorded changes nothing.
  */
-export function deviceSilentReadingArrived(
-  state: DeviceSilentState,
-  at: Date
-): DeviceSilentState {
+export function deviceSilentReadingArrived(state: DeviceSilentState, at: Date): DeviceSilentState {
   if (state.heardAt !== undefined && at.getTime() <= Date.parse(state.heardAt)) return state;
   const heardAt = at.toISOString();
   return {

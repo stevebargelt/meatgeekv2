@@ -47,15 +47,19 @@ describe('Device state Live / Online / Offline (#297)', () => {
   });
 
   it("uses the Device's own reading interval", () => {
-    const input = { connection: 'connected' as const, latestReadingAt: at(0), readingIntervalS: 60 };
+    const input = {
+      connection: 'connected' as const,
+      latestReadingAt: at(0),
+      readingIntervalS: 60,
+    };
     expect(deviceState({ ...input, now: clock(180) })).toBe('live');
     expect(deviceState({ ...input, now: clock(181) })).toBe('online');
   });
 
   it('is Online when connected with no Reading at all', () => {
-    expect(deviceState({ connection: 'connected', latestReadingAt: undefined, now: clock(0) })).toBe(
-      'online'
-    );
+    expect(
+      deviceState({ connection: 'connected', latestReadingAt: undefined, now: clock(0) })
+    ).toBe('online');
   });
 
   it('is Offline when not connected with no Reading at all', () => {
@@ -74,9 +78,9 @@ describe('Device state Live / Online / Offline (#297)', () => {
   });
 
   it('counts a Reading stamped ahead of the server clock as fresh', () => {
-    expect(deviceState({ connection: 'disconnected', latestReadingAt: at(600), now: clock(0) })).toBe(
-      'live'
-    );
+    expect(
+      deviceState({ connection: 'disconnected', latestReadingAt: at(600), now: clock(0) })
+    ).toBe('live');
   });
 
   it('ignores a Reading time it cannot parse', () => {

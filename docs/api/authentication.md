@@ -6,9 +6,10 @@ enforced by the **platform**, in front of the Azure Functions host: every reques
 is validated against the Entra identity provider **before any function runs**.
 There is **no** Supabase, **no** application-layer JWT middleware, and **no**
 external auth provider in the V2 stack — the shipped model is bearer-token
-*validation* at the platform layer, with no client secret and no sign-in flow.
+_validation_ at the platform layer, with no client secret and no sign-in flow.
 
 Ground truth for everything below:
+
 - `apps/infrastructure/modules/functions/main.tf` — the `auth_settings_v2` /
   `active_directory_v2` block on the Function App.
 - `apps/infrastructure/bootstrap/bootstrap.sh` — the dev Entra API registration
@@ -38,7 +39,7 @@ regardless of a function's own level.
 - **Platform-enforced before any function runs**: `require_authentication = true`
   with `unauthenticated_action = "Return401"` means a missing/invalid bearer token
   is rejected with **401** independent of a function's `authLevel`.
-- **No long-lived secret**: Easy Auth only *validates* bearer tokens — **no client
+- **No long-lived secret**: Easy Auth only _validates_ bearer tokens — **no client
   secret** is set, and no token is stored at rest (`token_store_enabled = false`).
 - **Calling-client restricted**: `allowed_applications` validates the calling
   client's `appid`/`azp` claim, so only pre-authorized clients are accepted.
@@ -61,6 +62,7 @@ regardless of a function's own level.
 ```
 
 **Key points:**
+
 - The caller acquires an Entra bearer token for the API's delegated
   `access_as_user` scope (`api://<dev-api-app-id>/access_as_user`) and presents it
   as an `Authorization: Bearer <token>` header.
@@ -125,7 +127,7 @@ auth_settings_v2 {
 ```
 
 > `allowed_applications` binds the **calling client**, not the API registration —
-> the API is never the caller. Azure Easy Auth treats an *empty*
+> the API is never the caller. Azure Easy Auth treats an _empty_
 > `allowed_applications` as "no calling-client restriction", so a module
 > precondition also requires `auth_allowed_client_app_ids` to be non-empty once
 > auth is enabled.
@@ -164,12 +166,12 @@ Present the acquired token as a standard bearer header on every API request:
 Authorization: Bearer <token>
 ```
 
-| Condition | Result |
-| --- | --- |
-| Valid token: correct issuer, unexpired, `aud` in `allowed_audiences`, calling `appid`/`azp` in `allowed_applications` | Request is forwarded to the Functions host and the target function runs |
-| No `Authorization` header, or a malformed/expired token | **401** (`unauthenticated_action = Return401`) — no `WWW-Authenticate` challenge, function never runs |
-| Wrong audience (token `aud` not in `allowed_audiences`) | **401** — rejected at the platform |
-| Wrong calling client (`appid`/`azp` not pre-authorized) | **401** — rejected at the platform |
+| Condition                                                                                                             | Result                                                                                                |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Valid token: correct issuer, unexpired, `aud` in `allowed_audiences`, calling `appid`/`azp` in `allowed_applications` | Request is forwarded to the Functions host and the target function runs                               |
+| No `Authorization` header, or a malformed/expired token                                                               | **401** (`unauthenticated_action = Return401`) — no `WWW-Authenticate` challenge, function never runs |
+| Wrong audience (token `aud` not in `allowed_audiences`)                                                               | **401** — rejected at the platform                                                                    |
+| Wrong calling client (`appid`/`azp` not pre-authorized)                                                               | **401** — rejected at the platform                                                                    |
 
 Because the check happens ahead of the Functions host, a 401 here is produced by
 the platform, not by any application code — there is no application 401 path to
@@ -179,7 +181,7 @@ maintain.
 
 Easy Auth validates the bearer token and, on success, injects the validated
 principal into the request as a base64-encoded JSON header,
-**`X-MS-CLIENT-PRINCIPAL`**, before the function runs. This is still *platform*
+**`X-MS-CLIENT-PRINCIPAL`**, before the function runs. This is still _platform_
 validation, not application code re-verifying anything — the cooks handlers
 (`apps/api/src/functions/cooks/*.ts`, via
 `apps/api/src/shared/auth/principal.ts`) only **read** that already-trusted
@@ -189,12 +191,12 @@ an arbitrary `userId` to read or orphan another tenant's cooks.
 
 The identifier is the Entra **object id** (`oid` claim), namespaced by the
 **tenant id** (`tid` claim) as `"<tid>:<oid>"` — an `oid` is only guaranteed
-unique *within* its tenant, so the namespace travels with the key and is used
+unique _within_ its tenant, so the namespace travels with the key and is used
 as-is as the Cosmos partition value for the `cooks` container. A missing,
 unparseable, or claim-incomplete header is **UNAUTHENTICATED** — there is no
 fallback identity and no default `userId`.
 
-## What Is *Not* Implemented
+## What Is _Not_ Implemented
 
 To be explicit, the following do **not** exist in the V2 stack:
 
@@ -203,7 +205,7 @@ To be explicit, the following do **not** exist in the V2 stack:
   `jsonwebtoken` verification in `apps/`/`libs/`. Validation is entirely
   platform-layer.
 - **No client secret.** Neither the Easy Auth provider nor the dev API
-  registration holds a client secret — the model is token *validation* only.
+  registration holds a client secret — the model is token _validation_ only.
 - **No Supabase.** No `SUPABASE_URL` / `SUPABASE_ANON_KEY` (or any other
   auth-provider) app settings exist on the Function App; there is no Supabase SDK
   in the client or mobile apps.

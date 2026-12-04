@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 
 const config = yaml.load(
-  readFileSync(fileURLToPath(new URL('../config.sample.yaml', import.meta.url)), 'utf8'),
+  readFileSync(fileURLToPath(new URL('../config.sample.yaml', import.meta.url)), 'utf8')
 );
 
 // Every `auth.authenticator` under a subtree, with where it was found.
@@ -17,10 +17,10 @@ function authenticators(node, path = []) {
   return Object.entries(node).flatMap(([key, value]) =>
     key === 'auth' && value && typeof value === 'object' && 'authenticator' in value
       ? [{ path: [...path, key].join('.'), name: value.authenticator }]
-      : authenticators(value, [...path, key]),
+      : authenticators(value, [...path, key])
   );
 }
-const isAzureAuth = (name) => name === 'azure_auth' || String(name).startsWith('azure_auth/');
+const isAzureAuth = name => name === 'azure_auth' || String(name).startsWith('azure_auth/');
 
 test('no receiver authenticates callers with azure_auth', () => {
   // The search can fail: it finds the exporter's azure_auth, so an empty result below means none is there.
@@ -28,8 +28,8 @@ test('no receiver authenticates callers with azure_auth', () => {
     { path: 'exporters.otlp_http/azuremonitor.auth', name: 'azure_auth' },
   ]);
   assert.deepEqual(
-    authenticators(config.receivers, ['receivers']).filter((a) => isAzureAuth(a.name)),
-    [],
+    authenticators(config.receivers, ['receivers']).filter(a => isAzureAuth(a.name)),
+    []
   );
 });
 
@@ -37,7 +37,7 @@ test('azure_auth has no server block, so it never validates inbound tokens', () 
   const azureAuths = Object.entries(config.extensions).filter(([id]) => isAzureAuth(id));
   assert.deepEqual(
     azureAuths.map(([id]) => id),
-    ['azure_auth'],
+    ['azure_auth']
   );
   for (const [id, ext] of azureAuths) {
     assert.equal(ext?.server, undefined, `${id} has a server block`);

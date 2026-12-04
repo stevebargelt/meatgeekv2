@@ -1,7 +1,11 @@
 import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
-import { type CookActivityContentState, activityContentState, watchChannels } from './cook-activity';
+import {
+  type CookActivityContentState,
+  activityContentState,
+  watchChannels,
+} from './cook-activity';
 import { startCookActivities } from './cook-activity-start';
 import type { TemperatureUnit } from './target-alerts';
 
@@ -129,7 +133,12 @@ export interface ActivityRestartOutcome {
   readonly write?: ActivityRestartWrite;
 }
 
-const NOTHING: ActivityRestartOutcome = { started: 0, accepted: 0, endedOld: false, recorded: false };
+const NOTHING: ActivityRestartOutcome = {
+  started: 0,
+  accepted: 0,
+  endedOld: false,
+  recorded: false,
+};
 
 /** Restarts the cook's lock-screen activity on every phone. Never throws. */
 export async function restartCookActivity(

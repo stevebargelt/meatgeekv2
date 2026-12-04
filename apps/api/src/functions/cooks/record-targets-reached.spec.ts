@@ -423,10 +423,7 @@ describe('recordTargetsReachedHandler', () => {
 
       const smoker = new Harness();
       smoker.startCook({ grill: 225 });
-      const ready = await smoker.send(
-        { n: 1, smokerTemp: 226 },
-        { n: 2, smokerTemp: 227 }
-      );
+      const ready = await smoker.send({ n: 1, smokerTemp: 226 }, { n: 2, smokerTemp: 227 });
       expect(smokerReadyOf(smoker)).toMatchObject({ state: 'ready' });
       expect(outputsOf(ready)).toEqual([]);
     });
@@ -442,9 +439,9 @@ describe('recordTargetsReachedHandler', () => {
       ]);
       h.now = new Date(at(2));
 
-      await expect(recordTargetsReachedHandler(batch.events, batch.context, h.deps)).rejects.toThrow(
-        TargetsNotRecordedError
-      );
+      await expect(
+        recordTargetsReachedHandler(batch.events, batch.context, h.deps)
+      ).rejects.toThrow(TargetsNotRecordedError);
       // The host drops the output of an invocation that throws.
       expect(outputsOf(batch.context)).toHaveLength(1);
 

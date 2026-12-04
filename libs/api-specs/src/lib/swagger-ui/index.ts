@@ -14,7 +14,7 @@ const swaggerUi: {
     customCss?: string,
     customfavIcon?: string,
     swaggerUrl?: string,
-    customSiteTitle?: string,
+    customSiteTitle?: string
   ) => Handler;
 } = require('swagger-ui-express');
 
@@ -32,17 +32,13 @@ export interface MountSwaggerUiOptions {
 export function mountSwaggerUi(
   app: Application,
   spec: OpenAPIV3.Document,
-  options: MountSwaggerUiOptions = {},
+  options: MountSwaggerUiOptions = {}
 ): void {
   const mountPath = options.path ?? '/docs';
   const title = options.title ?? 'MeatGeek V2 API — Swagger UI';
-  app.use(mountPath, swaggerUi.serve, swaggerUi.setup(
-    spec,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    title,
-  ));
+  app.use(
+    mountPath,
+    swaggerUi.serve,
+    swaggerUi.setup(spec, undefined, undefined, undefined, undefined, undefined, title)
+  );
 }

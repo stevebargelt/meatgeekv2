@@ -140,12 +140,23 @@ describe('startCookActivities', () => {
     const current: StoredPushToken = { ...phone(2), activityStartToken: shared };
 
     const fromWeb = world();
-    const outcome = await startCookActivities(cook, [old, current, phone(3)], 'fahrenheit', fromWeb.deps);
+    const outcome = await startCookActivities(
+      cook,
+      [old, current, phone(3)],
+      'fahrenheit',
+      fromWeb.deps
+    );
     expect(outcome.attempted).toBe(2);
     expect(fromWeb.pushes().map(p => p.token)).toEqual([shared, phoneToken(103)]);
 
     const fromPhone = world();
-    await startCookActivities(cook, [old, current, phone(3)], 'fahrenheit', fromPhone.deps, current.id);
+    await startCookActivities(
+      cook,
+      [old, current, phone(3)],
+      'fahrenheit',
+      fromPhone.deps,
+      current.id
+    );
     expect(fromPhone.pushes().map(p => p.token)).toEqual([phoneToken(103)]);
   });
 

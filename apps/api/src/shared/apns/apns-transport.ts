@@ -73,7 +73,7 @@ export class Http2ApnsTransport implements ApnsTransport {
       let apnsId: string | undefined;
       let channelId: string | undefined;
       const chunks: Buffer[] = [];
-      stream.on('response', (headers) => {
+      stream.on('response', headers => {
         status = Number(headers[':status']);
         const id = headers['apns-id'];
         apnsId = typeof id === 'string' ? id : undefined;

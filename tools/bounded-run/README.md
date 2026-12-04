@@ -16,12 +16,12 @@ node tools/bounded-run/bounded-run.mjs --limit-seconds 180 --attempts 2 -- npx n
 node tools/bounded-run/run-tests.mjs   # its own tests (CI's no-real-time-guard job)
 ```
 
-| Exit code | Meaning |
-|---|---|
-| the command's | It exited within the limit (128 + n when signal n ended it) |
-| 124 | Every attempt passed the limit, or a timed-out run's processes outlived `SIGKILL` (it is not retried then). A command that exits 124 by itself also gives 124. Only a timeout writes a `::error::bounded-run:` line. |
-| 127 | The command could not be started (not found, not executable); a `::error::bounded-run: could not start` line says why |
-| 2 | A usage error |
+| Exit code     | Meaning                                                                                                                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the command's | It exited within the limit (128 + n when signal n ended it)                                                                                                                                                          |
+| 124           | Every attempt passed the limit, or a timed-out run's processes outlived `SIGKILL` (it is not retried then). A command that exits 124 by itself also gives 124. Only a timeout writes a `::error::bounded-run:` line. |
+| 127           | The command could not be started (not found, not executable); a `::error::bounded-run: could not start` line says why                                                                                                |
+| 2             | A usage error                                                                                                                                                                                                        |
 
 On a timeout it writes a `::warning::` annotation, or `::error::` on the last attempt, then one line per process
 in the group and one line per thread:
@@ -42,9 +42,9 @@ The command runs in its own process group, so the kill reaches everything it sta
 
 ## Files
 
-| File | What it is |
-|---|---|
-| `bounded-run.mjs` | The CLI |
-| `lib.mjs` | `parseArgs`, `boundedRun`, `describeProcessGroup` |
-| `run-tests.mjs` | Runs `test/*.test.mjs` with file and test-count floors |
-| `test/` | Its tests: real processes, a fake timer for the limit |
+| File              | What it is                                             |
+| ----------------- | ------------------------------------------------------ |
+| `bounded-run.mjs` | The CLI                                                |
+| `lib.mjs`         | `parseArgs`, `boundedRun`, `describeProcessGroup`      |
+| `run-tests.mjs`   | Runs `test/*.test.mjs` with file and test-count floors |
+| `test/`           | Its tests: real processes, a fake timer for the limit  |

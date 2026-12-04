@@ -32,6 +32,7 @@ each display profile:
   column, so it reaches 5 mm into the lid, past the 4 mm insert. Four 1 mm recesses in the bottom
   take 10 mm silicone feet. Nothing in the stack touches the base but the bosses, which hold the Pi 4
   on its keep-out pads.
+
 - The **back-wall test piece** (#535): a section of the base, from 7.5 mm in front of H3 and H4 to
   the back, across its whole width: the back wall, the bosses and countersunk M2.5 holes for H3 and
   H4, the ends of the side walls and the two back lid-screw lugs. The Pi 4 and HAT stack screws onto
@@ -47,6 +48,7 @@ each display profile:
 
 Because the test pieces are sections of the base, what they show on the printer is what the base
 will be; the tests check each piece is exactly the base within its bounds.
+
 - The **button cap** (#536): a Ø3.8 mm shaft in the wall's Ø4.2 mm hole on SW1's plunger axis (y 20.0,
   4.05 mm above the HAT's top), and a Ø6.4 × 1 mm flange inside the wall. At rest the flange lies on
   the wall's inner face, the cap's outer face 1 mm below the wall's outer surface and its inner face
@@ -95,11 +97,11 @@ lid's opening, rebate and room inside are sized for the largest profile, and the
 for every one, `plate-<name>`. Adding a display means adding a profile; the tests run for every
 profile.
 
-| Profile | Board | Holes | Viewing / active area | Depth behind the board | Cable to | Confirmed |
-|---|---|---|---|---|---|---|
-| `lcd-2004`: TC2004A-01 with a PCF8574 backpack | 98.0 × 60.0 | 4× Ø3.0, 93.0 × 55.0 apart | 76.0 × 26.0 / 70.4 × 20.8, centred | 2.0 of rear parts; 12.0 at the backpack | J8, straight 4-wire | Yes (#534's numbers) |
-| `oled-242`: 2.42″ SSD1309 OLED, I2C, Waveshare SKU 25742; clips, mounted upside down | 61.5 × 39.5, R1.25 | 4× M2.5, 55.5 × 32.5 apart, 3.0 from the sides and 3.5 from the top | 57.01 × 29.49 / 55.01 × 27.49, 1.75 / 1.08 and 2.75 / 2.08 in from the 60.5 × 37.0 glass's top-left | 3.0 at the right-angle header (4.0 in front, 8.6 in all) | J8, SDA and SCL crossed | No: [Waveshare's drawing](https://files.waveshare.com/wiki/2.42inch%20OLED%20Module/2_42inch_oled_module-sku25742.pdf), not yet checked on a print |
-| `eink-213`: Waveshare 2.13″ e-Paper HAT V4; clips | 65.0 × 30.2 | assumed 4× M2.5 in the Pi Zero pattern, 58 × 23 apart; Waveshare doesn't publish them | active area 1 mm round / 48.55 × 23.71, centred on the 59.2 × 29.2 panel | 8.5 at the 40-pin socket on its back | J9, by label | No: [Waveshare's wiki](https://www.waveshare.com/wiki/2.13inch_e-Paper_HAT_Manual), not yet checked on a print |
+| Profile                                                                              | Board              | Holes                                                                                 | Viewing / active area                                                                               | Depth behind the board                                   | Cable to                | Confirmed                                                                                                                                          |
+| ------------------------------------------------------------------------------------ | ------------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lcd-2004`: TC2004A-01 with a PCF8574 backpack                                       | 98.0 × 60.0        | 4× Ø3.0, 93.0 × 55.0 apart                                                            | 76.0 × 26.0 / 70.4 × 20.8, centred                                                                  | 2.0 of rear parts; 12.0 at the backpack                  | J8, straight 4-wire     | Yes (#534's numbers)                                                                                                                               |
+| `oled-242`: 2.42″ SSD1309 OLED, I2C, Waveshare SKU 25742; clips, mounted upside down | 61.5 × 39.5, R1.25 | 4× M2.5, 55.5 × 32.5 apart, 3.0 from the sides and 3.5 from the top                   | 57.01 × 29.49 / 55.01 × 27.49, 1.75 / 1.08 and 2.75 / 2.08 in from the 60.5 × 37.0 glass's top-left | 3.0 at the right-angle header (4.0 in front, 8.6 in all) | J8, SDA and SCL crossed | No: [Waveshare's drawing](https://files.waveshare.com/wiki/2.42inch%20OLED%20Module/2_42inch_oled_module-sku25742.pdf), not yet checked on a print |
+| `eink-213`: Waveshare 2.13″ e-Paper HAT V4; clips                                    | 65.0 × 30.2        | assumed 4× M2.5 in the Pi Zero pattern, 58 × 23 apart; Waveshare doesn't publish them | active area 1 mm round / 48.55 × 23.71, centred on the 59.2 × 29.2 panel                            | 8.5 at the 40-pin socket on its back                     | J9, by label            | No: [Waveshare's wiki](https://www.waveshare.com/wiki/2.13inch_e-Paper_HAT_Manual), not yet checked on a print                                     |
 
 A profile is confirmed once a test print of its plate has been checked against the real panel:
 then correct its numbers in `case/displays.py` and set `confirmed=True`.
@@ -112,11 +114,11 @@ that a straight path from the plug to its header (J8 or J9) is clear.
 
 ### Which plate, and its cable
 
-| Display | Plate | Clips | Cable |
-|---|---|---|---|
-| 20×4 LCD with a PCF8574 backpack | `plate-lcd-2004` | none | A straight 10 cm 4-wire female-to-female Dupont cable to J8, GND to GND through to SCL to SCL |
-| 2.42″ SSD1309 OLED | `plate-oled-242` | four `clip-oled-242` | A 10 cm 4-wire female-to-female Dupont cable to J8 with SDA and SCL crossed over: the module's order is GND VCC SCL SDA and J8's is GND VCC SDA SCL, so GND and VCC run straight and the module's SCL goes to J8's SCL, its SDA to J8's SDA |
-| Waveshare 2.13″ e-Paper HAT V4 | `plate-eink-213` | four `clip-eink-213` | The PH2.0 8-pin cable Waveshare ships with it, into the HAT's PH2.0 socket; its Dupont ends onto J9 by label (VCC, GND, DIN, CLK, CS, DC, RST, BUSY), each to the pin of the same name on J9's silkscreen |
+| Display                          | Plate            | Clips                | Cable                                                                                                                                                                                                                                       |
+| -------------------------------- | ---------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 20×4 LCD with a PCF8574 backpack | `plate-lcd-2004` | none                 | A straight 10 cm 4-wire female-to-female Dupont cable to J8, GND to GND through to SCL to SCL                                                                                                                                               |
+| 2.42″ SSD1309 OLED               | `plate-oled-242` | four `clip-oled-242` | A 10 cm 4-wire female-to-female Dupont cable to J8 with SDA and SCL crossed over: the module's order is GND VCC SCL SDA and J8's is GND VCC SDA SCL, so GND and VCC run straight and the module's SCL goes to J8's SCL, its SDA to J8's SDA |
+| Waveshare 2.13″ e-Paper HAT V4   | `plate-eink-213` | four `clip-eink-213` | The PH2.0 8-pin cable Waveshare ships with it, into the HAT's PH2.0 socket; its Dupont ends onto J9 by label (VCC, GND, DIN, CLK, CS, DC, RST, BUSY), each to the pin of the same name on J9's silkscreen                                   |
 
 Wire every cable by its labels, not by position, and check them against J8's or J9's silkscreen
 before power: Waveshare's wiki lists the OLED's pins as VCC GND DIN CLK CS DC RES, which may not be
@@ -173,13 +175,13 @@ To change the pinned CadQuery or ruff: edit `requirements.in`, then run
 
 For every part, on a Prusa MK3S+. The tests check that each part fits its 250 × 210 × 210 mm bed.
 
-| Setting | Value |
-|---|---|
-| Material | Red PETG |
-| Layer height | 0.2 mm |
-| Walls | 2.4 mm: six 0.4 mm perimeters |
-| Orientation | As exported: the flat face on the bed. For the base and the test pieces, the floor down; for the button cap, its flange; for the lid, its top (the face then rises at 40° from vertical, inside a 45° overhang); for a plate, its front; for a clip, flat |
-| Supports | None |
+| Setting      | Value                                                                                                                                                                                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Material     | Red PETG                                                                                                                                                                                                                                                  |
+| Layer height | 0.2 mm                                                                                                                                                                                                                                                    |
+| Walls        | 2.4 mm: six 0.4 mm perimeters                                                                                                                                                                                                                             |
+| Orientation  | As exported: the flat face on the bed. For the base and the test pieces, the floor down; for the button cap, its flange; for the lid, its top (the face then rises at 40° from vertical, inside a 45° overhang); for a plate, its front; for a clip, flat |
+| Supports     | None                                                                                                                                                                                                                                                      |
 
 ## Buy list
 
@@ -202,7 +204,6 @@ For five **Devices**; the counts per **Device** are in brackets.
 - 10 mm stick-on silicone feet, about 2.5 mm thick (4).
 - A Pi 4 heatsink no taller than 7 mm (1, on the processor): it has to fit under the HAT.
 - Red PETG filament.
-
 
 ## Assemble the base
 
@@ -322,24 +323,24 @@ is not the 0.45 mm worst case assumed.
 
 ## Layout
 
-| Path | What it is |
-|---|---|
-| `case/board.py` | Reads the HAT's board file with the HAT's own s-expression reader (`apps/hat/hat/sexpr.py`; no KiCad needed): the outline, H1–H4, J1–J6, SW1, J8, J9 and D6, in the HAT board frame |
-| `case/parts.py` | Every number the board file doesn't hold, each with its source (a datasheet, a standard, or #534 where it names none): the jack nose, the button plunger, the Pi 4's ports, the stack heights, the screws, inserts and feet. Numbers no official source gives are named `*_ESTIMATE` |
-| `case/design.py` | The case's own defaults: 2.4 mm walls, 0.3 mm clearance, 0.6 mm lettering, 45° overhangs, the front room, the lid screws' columns, the feet's recesses, the print bed |
-| `case/base.py` | The base, built in its assembled position from the back wall's and the left wall's features, and the two test pieces as sections of it |
-| `case/backwall.py` | The back wall: where it sits, its jack half-holes, USB-C opening and pockets, and the bosses |
-| `case/buttonwall.py` | The left wall's button hole and microSD pocket, and the button cap, in their assembled positions |
-| `case/lid.py` | The lid, each display's front plate, and the display module as solids, in their assembled positions; the face's own frame (u along x, v up the slope, n out of the face) |
-| `case/displays.py` | The display profiles: each display module as one data entry, with its source, how it mounts (screws or clips) and whether it's confirmed |
-| `case/finish.py` | The finishing details: the vent slots in the base's side walls and the lid's back wall, the Port labels and the wordmark, each laid out to read the right way round on the real part |
-| `case/stack.py` | The **Device**'s stack as boxes, for collision tests: the Pi 4 and its ports, the standoffs, the HAT and its jacks, headers and SW1, a 7 mm heatsink and a Dupont plug on J8. Grown by the clearance, it overlaps no case part |
-| `case/build.py` | Lays each part on the bed and writes its STL and 3MF |
-| `case/stl.py` | Reads an STL and finds its open edges, for the watertight test |
-| `tests/` | `unittest`, against the board file as committed, like the HAT's board tests |
-| `venv.sh` | Makes `.venv/` with uv; `check.sh` and `build.sh` run it first |
-| `requirements.in`, `requirements.txt` | The pinned CadQuery and ruff, and every package they pull in, locked for macOS and Linux |
-| `ruff.toml` | The lint rules `check.sh` runs |
+| Path                                  | What it is                                                                                                                                                                                                                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `case/board.py`                       | Reads the HAT's board file with the HAT's own s-expression reader (`apps/hat/hat/sexpr.py`; no KiCad needed): the outline, H1–H4, J1–J6, SW1, J8, J9 and D6, in the HAT board frame                                                                                                  |
+| `case/parts.py`                       | Every number the board file doesn't hold, each with its source (a datasheet, a standard, or #534 where it names none): the jack nose, the button plunger, the Pi 4's ports, the stack heights, the screws, inserts and feet. Numbers no official source gives are named `*_ESTIMATE` |
+| `case/design.py`                      | The case's own defaults: 2.4 mm walls, 0.3 mm clearance, 0.6 mm lettering, 45° overhangs, the front room, the lid screws' columns, the feet's recesses, the print bed                                                                                                                |
+| `case/base.py`                        | The base, built in its assembled position from the back wall's and the left wall's features, and the two test pieces as sections of it                                                                                                                                               |
+| `case/backwall.py`                    | The back wall: where it sits, its jack half-holes, USB-C opening and pockets, and the bosses                                                                                                                                                                                         |
+| `case/buttonwall.py`                  | The left wall's button hole and microSD pocket, and the button cap, in their assembled positions                                                                                                                                                                                     |
+| `case/lid.py`                         | The lid, each display's front plate, and the display module as solids, in their assembled positions; the face's own frame (u along x, v up the slope, n out of the face)                                                                                                             |
+| `case/displays.py`                    | The display profiles: each display module as one data entry, with its source, how it mounts (screws or clips) and whether it's confirmed                                                                                                                                             |
+| `case/finish.py`                      | The finishing details: the vent slots in the base's side walls and the lid's back wall, the Port labels and the wordmark, each laid out to read the right way round on the real part                                                                                                 |
+| `case/stack.py`                       | The **Device**'s stack as boxes, for collision tests: the Pi 4 and its ports, the standoffs, the HAT and its jacks, headers and SW1, a 7 mm heatsink and a Dupont plug on J8. Grown by the clearance, it overlaps no case part                                                       |
+| `case/build.py`                       | Lays each part on the bed and writes its STL and 3MF                                                                                                                                                                                                                                 |
+| `case/stl.py`                         | Reads an STL and finds its open edges, for the watertight test                                                                                                                                                                                                                       |
+| `tests/`                              | `unittest`, against the board file as committed, like the HAT's board tests                                                                                                                                                                                                          |
+| `venv.sh`                             | Makes `.venv/` with uv; `check.sh` and `build.sh` run it first                                                                                                                                                                                                                       |
+| `requirements.in`, `requirements.txt` | The pinned CadQuery and ruff, and every package they pull in, locked for macOS and Linux                                                                                                                                                                                             |
+| `ruff.toml`                           | The lint rules `check.sh` runs                                                                                                                                                                                                                                                       |
 
 ## The frame
 

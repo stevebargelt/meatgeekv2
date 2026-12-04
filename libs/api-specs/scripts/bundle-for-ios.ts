@@ -19,7 +19,8 @@
 const fs = require('fs') as typeof import('fs');
 const path = require('path') as typeof import('path');
 // swagger-parser ships with `export =`.
-const SwaggerParser = require('@apidevtools/swagger-parser') as typeof import('@apidevtools/swagger-parser');
+const SwaggerParser =
+  require('@apidevtools/swagger-parser') as typeof import('@apidevtools/swagger-parser');
 const yaml = require('js-yaml') as typeof import('js-yaml');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
@@ -34,7 +35,7 @@ const IOS_BUNDLE_PATH = path.join(
   'MeatGeekKit',
   'Sources',
   'MeatGeekAPI',
-  'openapi.yaml',
+  'openapi.yaml'
 );
 const RUN_COMMAND = 'npx nx run api-specs:bundle-ios';
 
@@ -46,7 +47,7 @@ const HEADER = [
   `# libs/api-specs/spec/ and run \`${RUN_COMMAND}\`.`,
   '# `npx nx test api-specs` fails when this file is out of date.',
   '#',
-  '# swift-openapi-generator (the MeatGeekAPI target\'s build plugin) generates',
+  "# swift-openapi-generator (the MeatGeekAPI target's build plugin) generates",
   '# the iOS API client from it on every build. Two things the generator cannot',
   '# read are rewritten: $refs that do not point at #/components/<kind>/<name>',
   '# are inlined, and `not: {enum: [0]}` (a "greater than 0" bound) is dropped.',
@@ -145,7 +146,8 @@ function isDataKey(key: string): boolean {
 
 function stripUnsupportedNot(document: Json): Json {
   const visit = (node: Json, where: string, keysAreNames: boolean): Json => {
-    if (Array.isArray(node)) return node.map((item, index) => visit(item, `${where}/${index}`, false));
+    if (Array.isArray(node))
+      return node.map((item, index) => visit(item, `${where}/${index}`, false));
     if (node === null || typeof node !== 'object') return node;
     const out: Record<string, Json> = {};
     for (const [key, value] of Object.entries(node)) {
@@ -158,7 +160,7 @@ function stripUnsupportedNot(document: Json): Json {
         if (!isNumberNotZero(node)) {
           throw new Error(
             `bundle-for-ios: unsupported \`not\` at ${at}: swift-openapi-generator drops it; ` +
-              'see stripUnsupportedNot in libs/api-specs/scripts/bundle-for-ios.ts',
+              'see stripUnsupportedNot in libs/api-specs/scripts/bundle-for-ios.ts'
           );
         }
         continue;

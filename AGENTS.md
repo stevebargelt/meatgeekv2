@@ -10,23 +10,23 @@ deploy is switched off.
 An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `package.json` pins npm 10.9.8 in
 `packageManager`; `corepack npm <args>` runs that version (plain `corepack enable` does not shim npm).
 
-| Path | What it is | Toolchain |
-|---|---|---|
-| `apps/api` | Azure Functions API (Node v4 programming model) | TypeScript, webpack, Jest |
-| `apps/web` | Web client; Vercel serves it, `web-deploy-prod.yml` deploys it | React 18, Vite, Jest |
-| `apps/web-e2e` | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`) | Playwright; Jest for helpers |
-| `apps/ios` | Native iPhone client. Not an Nx project | Swift, Xcode 26, SwiftPM |
-| `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 10 |
-| `apps/case` | The Device's 3D-printed case, as code: parts placed from the HAT's board file, tests, STL and 3MF. Not an Nx project; `apps/case/check.sh`, `apps/case/build.sh` (need `uv`) | Python 3.13, CadQuery |
-| `apps/collector` | The Device's slim OpenTelemetry Collector: OCB manifest, sample config, release build for arm64 and armv7. Not an Nx project; `apps/collector/check.sh`, `apps/collector/build.sh` | OCB, Go, Node test runner |
-| `apps/data-pusher` | Device service that sends readings to IoT Hub; `cmd/simdevice` is the dev device | Go, Make |
-| `apps/device-controller` | Raspberry Pi temperature controller | Go, Make |
-| `apps/infrastructure` | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures | Terraform ~1.9, bash, Node |
-| `libs/api-specs` | OpenAPI 3.0 contract: the only thing API, web and iOS share | YAML, TypeScript |
-| `libs/api-interfaces` | Shared TypeScript types (`@meatgeekv2/api-interfaces`) | TypeScript |
-| `docs/architecture/likec4` | Architecture model; its own npm package, outside the workspaces | LikeC4 |
-| `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step | Node |
-| `tools/owner-checks` | The owner's phone checks as one command: `tools/owner-checks/run <id>` sets up simdevice and a Cook in dev, then asks y/n ([owner checks](docs/development/owner-checks.md)) | Node |
+| Path                                                           | What it is                                                                                                                                                                         | Toolchain                    |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `apps/api`                                                     | Azure Functions API (Node v4 programming model)                                                                                                                                    | TypeScript, webpack, Jest    |
+| `apps/web`                                                     | Web client; Vercel serves it, `web-deploy-prod.yml` deploys it                                                                                                                     | React 18, Vite, Jest         |
+| `apps/web-e2e`                                                 | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`)                                                                                                    | Playwright; Jest for helpers |
+| `apps/ios`                                                     | Native iPhone client. Not an Nx project                                                                                                                                            | Swift, Xcode 26, SwiftPM     |
+| `apps/hat`                                                     | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh`                                                        | Python, KiCad 10             |
+| `apps/case`                                                    | The Device's 3D-printed case, as code: parts placed from the HAT's board file, tests, STL and 3MF. Not an Nx project; `apps/case/check.sh`, `apps/case/build.sh` (need `uv`)       | Python 3.13, CadQuery        |
+| `apps/collector`                                               | The Device's slim OpenTelemetry Collector: OCB manifest, sample config, release build for arm64 and armv7. Not an Nx project; `apps/collector/check.sh`, `apps/collector/build.sh` | OCB, Go, Node test runner    |
+| `apps/data-pusher`                                             | Device service that sends readings to IoT Hub; `cmd/simdevice` is the dev device                                                                                                   | Go, Make                     |
+| `apps/device-controller`                                       | Raspberry Pi temperature controller                                                                                                                                                | Go, Make                     |
+| `apps/infrastructure`                                          | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures                                                                                                   | Terraform ~1.9, bash, Node   |
+| `libs/api-specs`                                               | OpenAPI 3.0 contract: the only thing API, web and iOS share                                                                                                                        | YAML, TypeScript             |
+| `libs/api-interfaces`                                          | Shared TypeScript types (`@meatgeekv2/api-interfaces`)                                                                                                                             | TypeScript                   |
+| `docs/architecture/likec4`                                     | Architecture model; its own npm package, outside the workspaces                                                                                                                    | LikeC4                       |
+| `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step                                                                                   | Node                         |
+| `tools/owner-checks`                                           | The owner's phone checks as one command: `tools/owner-checks/run <id>` sets up simdevice and a Cook in dev, then asks y/n ([owner checks](docs/development/owner-checks.md))       | Node                         |
 
 ## Commands
 

@@ -17,7 +17,7 @@ export interface TelemetryDeps {
 const defaultDeps: TelemetryDeps = {
   // ManagedIdentityCredential, never DefaultAzureCredential, matching the
   // Cosmos, SignalR and IoT Hub adapters.
-  credentialFactory: (clientId) =>
+  credentialFactory: clientId =>
     clientId ? new ManagedIdentityCredential(clientId) : new ManagedIdentityCredential(),
 };
 
@@ -105,7 +105,9 @@ export function initializeTelemetry(deps: TelemetryDeps = defaultDeps): void {
 
   const aad = parseAuthenticationString(process.env['APPLICATIONINSIGHTS_AUTHENTICATION_STRING']);
   const azureMonitorExporterOptions: AzureMonitorOpenTelemetryOptions['azureMonitorExporterOptions'] =
-    aad ? { connectionString, credential: deps.credentialFactory(aad.clientId) } : { connectionString };
+    aad
+      ? { connectionString, credential: deps.credentialFactory(aad.clientId) }
+      : { connectionString };
 
   const samplingRatio = applyTraceSampler();
 

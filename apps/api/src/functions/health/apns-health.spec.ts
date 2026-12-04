@@ -33,7 +33,11 @@ describe('checkApnsHealth', () => {
   });
 
   it('is unhealthy, with Apple’s reason, when Apple refuses the provider token', async () => {
-    const { factory } = clientAnswering({ accepted: false, status: 403, reason: 'InvalidProviderToken' });
+    const { factory } = clientAnswering({
+      accepted: false,
+      status: 403,
+      reason: 'InvalidProviderToken',
+    });
     expect(await checkApnsHealth(factory, clock)).toEqual({
       status: 'unhealthy',
       responseTime: 0,
@@ -87,7 +91,11 @@ describe('apnsHealthHandler', () => {
   });
 
   it('answers 503 and logs only fixed codes when unhealthy', async () => {
-    const { factory } = clientAnswering({ accepted: false, status: 403, reason: 'ExpiredProviderToken' });
+    const { factory } = clientAnswering({
+      accepted: false,
+      status: 403,
+      reason: 'ExpiredProviderToken',
+    });
     const ctx = context();
     const response = await apnsHealthHandler({} as never, ctx, factory);
     expect(response.status).toBe(503);

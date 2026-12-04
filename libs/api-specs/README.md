@@ -10,10 +10,10 @@ contract is kept true by a drift check that runs on every pull request
 
 ## Consumers
 
-| Consumer | How it reads the spec | What fails when they part |
-|---|---|---|
-| `apps/api` | Not generated; the drift check compares it with the spec | `nx test api` (below) |
-| `apps/web` | `openapi-typescript` types, built on demand (`nx generate-types api-specs`) | `web:typecheck` / `web:build` |
+| Consumer   | How it reads the spec                                                                                                                                                                                      | What fails when they part                                                    |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `apps/api` | Not generated; the drift check compares it with the spec                                                                                                                                                   | `nx test api` (below)                                                        |
+| `apps/web` | `openapi-typescript` types, built on demand (`nx generate-types api-specs`)                                                                                                                                | `web:typecheck` / `web:build`                                                |
 | `apps/ios` | One-file bundle committed at `apps/ios/MeatGeekKit/Sources/MeatGeekAPI/openapi.yaml`, written by `nx run api-specs:bundle-ios`; `swift-openapi-generator` generates the Swift client from it on each build | `nx test api-specs` while the bundle is stale; the iOS build once re-bundled |
 
 After any change under `spec/`, run `npx nx run api-specs:bundle-ios` and
@@ -71,13 +71,13 @@ app code that no longer fits fails to compile in CI's `ios` job (HAR-161).
 
 ## NX targets
 
-| Target | What it does |
-|---|---|
-| `nx build api-specs` | `tsc` library compile + copy `spec/` assets into `dist/libs/api-specs/spec` |
-| `nx lint api-specs` | ESLint over `src/**` (excludes `src/generated/**`) |
-| `nx test api-specs` | Jest: `contract-tests/*.spec.ts` (spec validation, TS round-trip). Run in CI. |
-| `nx validate-spec api-specs` | Validates `spec/openapi.yaml` with `@apidevtools/swagger-parser` |
-| `nx generate-types api-specs` | Emits `src/generated/types.d.ts` from the spec via `openapi-typescript` |
+| Target                        | What it does                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `nx build api-specs`          | `tsc` library compile + copy `spec/` assets into `dist/libs/api-specs/spec`                                                     |
+| `nx lint api-specs`           | ESLint over `src/**` (excludes `src/generated/**`)                                                                              |
+| `nx test api-specs`           | Jest: `contract-tests/*.spec.ts` (spec validation, TS round-trip). Run in CI.                                                   |
+| `nx validate-spec api-specs`  | Validates `spec/openapi.yaml` with `@apidevtools/swagger-parser`                                                                |
+| `nx generate-types api-specs` | Emits `src/generated/types.d.ts` from the spec via `openapi-typescript`                                                         |
 | `nx run api-specs:bundle-ios` | Bundles the spec into one file for the iOS client (`scripts/bundle-for-ios.ts`); deterministic, so a second run changes nothing |
 
 `@apidevtools/swagger-parser` is a library with no command-line tool, so
@@ -103,6 +103,7 @@ re-exporting them would make every consumer run `nx generate-types api-specs`
 first.
 
 The two are kept in line by hand, with these checks:
+
 - the drift check compares `ErrorCode` with `api-interfaces`' `ERROR_CODES`
   and validates real SignalR messages, built from `api-interfaces` types,
   against the spec;

@@ -35,9 +35,7 @@ describe('parseConfig', () => {
     });
 
     it("asks for the API's delegated scope", () => {
-      expect(committed.apiScope).toBe(
-        'api://348570b2-44e5-41a6-ad15-2a7032366130/access_as_user'
-      );
+      expect(committed.apiScope).toBe('api://348570b2-44e5-41a6-ad15-2a7032366130/access_as_user');
     });
 
     it('parses as ready, so sign-in is switched on', () => {
@@ -70,10 +68,7 @@ describe('parseConfig', () => {
         'IngestionEndpoint=https://westus2-0.in.applicationinsights.azure.com/',
         '"rumConnectionString" has no InstrumentationKey.',
       ],
-      [
-        'InstrumentationKey=abc',
-        '"rumConnectionString" has no https IngestionEndpoint.',
-      ],
+      ['InstrumentationKey=abc', '"rumConnectionString" has no https IngestionEndpoint.'],
       [
         'InstrumentationKey=abc;IngestionEndpoint=http://insecure.example/',
         '"rumConnectionString" has no https IngestionEndpoint.',

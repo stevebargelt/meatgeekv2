@@ -165,7 +165,7 @@ GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
 - **A full Go toolchain:** Gremlins first runs `go test -cover`, which needs
   the `covdata` tool. A toolchain Go auto-downloads for a newer `go.mod` line
   (`GOTOOLCHAIN=auto`) has none, and the run fails with `go: no such tool
-  "covdata"`. The workflow installs Go with setup-go and sets
+"covdata"`. The workflow installs Go with setup-go and sets
   `GOTOOLCHAIN=local`; locally, use an installed Go at least as new as
   `device-controller`'s `go.mod` (1.25).
 - **No diff, whole module:** Gremlins mutates the whole module when its diff
@@ -178,14 +178,14 @@ and shows the source line as the original and the same line with the token
 at that column swapped (Gremlins' own table, `internal/engine/mappings.go`) as
 the mutant. Its statuses, under StrykerJS's names in findings:
 
-| Gremlins status | Counted as  | A finding?           |
-| --------------- | ----------- | -------------------- |
-| `NOT COVERED`   | uncovered   | yes, as `NoCoverage` |
-| `LIVED`         | survived    | yes, as `Survived`   |
-| `KILLED`        | killed      | no                   |
-| `TIMED OUT`     | timed out   | no                   |
-| `NOT VIABLE`    | invalid     | no                   |
-| `SKIPPED`       | an error on a planned line | no    |
+| Gremlins status | Counted as                 | A finding?           |
+| --------------- | -------------------------- | -------------------- |
+| `NOT COVERED`   | uncovered                  | yes, as `NoCoverage` |
+| `LIVED`         | survived                   | yes, as `Survived`   |
+| `KILLED`        | killed                     | no                   |
+| `TIMED OUT`     | timed out                  | no                   |
+| `NOT VIABLE`    | invalid                    | no                   |
+| `SKIPPED`       | an error on a planned line | no                   |
 
 Gremlins has no suppression comment. An equivalent Go mutant is named, with
 the reason, in the review.
@@ -266,13 +266,13 @@ quotes the marker is left alone.
 
 ## Files
 
-| File                    | What it is                                                       |
-| ----------------------- | ---------------------------------------------------------------- |
-| `mutation.mjs`          | The CLI.                                                         |
-| `lib.mjs`               | The covered projects, the diff parser and planner, the reporter. |
-| `ci.mjs`                | The workflow's pull-request steps: run, then comment.            |
-| `workflow/mutation.yml` | The workflow's next version, until it moves to `.github/workflows/`. |
-| `run-tests.mjs`         | Runs `test/*.test.mjs` with file and test-count floors.          |
+| File                    | What it is                                                                |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `mutation.mjs`          | The CLI.                                                                  |
+| `lib.mjs`               | The covered projects, the diff parser and planner, the reporter.          |
+| `ci.mjs`                | The workflow's pull-request steps: run, then comment.                     |
+| `workflow/mutation.yml` | The workflow's next version, until it moves to `.github/workflows/`.      |
+| `run-tests.mjs`         | Runs `test/*.test.mjs` with file and test-count floors.                   |
 | `test/`                 | The tool's tests and their fixture diffs, StrykerJS and Gremlins reports. |
 
 ## Tests

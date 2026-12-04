@@ -59,7 +59,7 @@ const SPEC_PATH = path.resolve(__dirname, '..', 'spec', 'openapi.yaml');
 const OPENAPI_TYPESCRIPT_CLI = path.join(
   path.dirname(require.resolve('openapi-typescript/package.json')),
   'bin',
-  'cli.js',
+  'cli.js'
 );
 
 /**
@@ -86,11 +86,15 @@ async function generateTypes(specPath: string, signal: AbortSignal): Promise<str
         { cwd: REPO_ROOT, signal },
         (error, _stdout, stderr) => {
           if (error) {
-            reject(new Error(`openapi-typescript did not generate ${tmpOut}: ${error.message}\n${stderr}`));
+            reject(
+              new Error(
+                `openapi-typescript did not generate ${tmpOut}: ${error.message}\n${stderr}`
+              )
+            );
           } else {
             resolve();
           }
-        },
+        }
       );
     });
     return fs.readFileSync(tmpOut, 'utf8');
@@ -140,14 +144,11 @@ function compileCheck(checkSource: string): readonly ts.Diagnostic[] {
 }
 
 function formatDiagnostics(diagnostics: readonly ts.Diagnostic[]): string {
-  return ts.formatDiagnosticsWithColorAndContext(
-    diagnostics as ts.Diagnostic[],
-    {
-      getCurrentDirectory: () => process.cwd(),
-      getCanonicalFileName: (f) => f,
-      getNewLine: () => '\n',
-    },
-  );
+  return ts.formatDiagnosticsWithColorAndContext(diagnostics as ts.Diagnostic[], {
+    getCurrentDirectory: () => process.cwd(),
+    getCanonicalFileName: f => f,
+    getNewLine: () => '\n',
+  });
 }
 
 describe('round-trip — spec → openapi-typescript → fixture conformance', () => {
@@ -207,7 +208,7 @@ export { fixture };
     const diagnostics = compileCheck(checkSource);
     if (diagnostics.length > 0) {
       throw new Error(
-        `StartCookRequest fixture failed to compile against generated TS:\n${formatDiagnostics(diagnostics)}`,
+        `StartCookRequest fixture failed to compile against generated TS:\n${formatDiagnostics(diagnostics)}`
       );
     }
     expect(diagnostics).toHaveLength(0);
@@ -228,7 +229,7 @@ export { fixture };
     const diagnostics = compileCheck(checkSource);
     if (diagnostics.length > 0) {
       throw new Error(
-        `Device fixture failed to compile against generated TS:\n${formatDiagnostics(diagnostics)}`,
+        `Device fixture failed to compile against generated TS:\n${formatDiagnostics(diagnostics)}`
       );
     }
     expect(diagnostics).toHaveLength(0);
@@ -249,7 +250,7 @@ export { fixture };
     const diagnostics = compileCheck(checkSource);
     if (diagnostics.length > 0) {
       throw new Error(
-        `Cook fixture failed to compile against generated TS:\n${formatDiagnostics(diagnostics)}`,
+        `Cook fixture failed to compile against generated TS:\n${formatDiagnostics(diagnostics)}`
       );
     }
     expect(diagnostics).toHaveLength(0);

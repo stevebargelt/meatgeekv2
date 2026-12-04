@@ -1,5 +1,10 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
-import type { Cook, CookChart, CookChartProbeLine, CookChartPoint } from '@meatgeekv2/api-interfaces';
+import type {
+  Cook,
+  CookChart,
+  CookChartProbeLine,
+  CookChartPoint,
+} from '@meatgeekv2/api-interfaces';
 
 import {
   principalFromRequest,
