@@ -102,7 +102,7 @@ apps/ios/
 | `MeatGeekKitTests` | Swift package test target | |
 | `MeatGeekLiveTests` | Swift package test target: `MeatGeekLive`'s decoding | |
 | `MeatGeekActivityTests` | Swift package test target: renders the lock-screen view | |
-| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599) | |
+| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599; each metric reaches `/otlp/v1/metrics`, #763) | |
 
 ## Prerequisites
 

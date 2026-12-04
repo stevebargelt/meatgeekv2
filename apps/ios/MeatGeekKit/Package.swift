@@ -124,7 +124,9 @@ let package = Package(
             name: "MeatGeekTelemetryTests",
             dependencies: [
                 "MeatGeekTelemetry",
+                "MeatGeekKit",
                 .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift"),
+                .product(name: "OpenTelemetryProtocolExporterHTTP", package: "opentelemetry-swift"),
             ]
         ),
         // Renders the lock-screen view from its presentation value.
