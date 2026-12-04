@@ -67,6 +67,7 @@ export {
   foodProbeLostText,
   type Alarm,
 } from './alarm-rule';
+export { DEVICE_SILENT_MS } from './device-silent-rule';
 export { invalidCuts, type CutInput, type MilestoneInput } from './milestone-rule';
 export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
 

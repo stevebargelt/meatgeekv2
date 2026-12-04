@@ -17,6 +17,7 @@ import {
   itFailsOnItsOwnRoutes,
   runAgainstStub,
 } from '../lib/stub-harness.testing';
+import { DEVICE_SILENT_MS as RULE_DEVICE_SILENT_MS } from '../../src/functions/cooks/active-cook/active-cook';
 
 installStubHarness();
 
@@ -56,7 +57,8 @@ describe('device silent (#297, against the stub and a fake simdevice)', () => {
     currentStub().requests.filter(r => r.method === 'GET' && /^\/api\/cooks\/[^/?]+$/.test(r.path));
 
   it("waits for the rule's 2 minutes (device-silent-rule.ts), and its raise poll outlasts a 60 s reading interval's Live window and the 30 s timer", () => {
-    expect(DEVICE_SILENT_MS).toBe(2 * 60 * 1000);
+    // The proof runs live and keeps its own copy; this fails when the rule changes.
+    expect(DEVICE_SILENT_MS).toBe(RULE_DEVICE_SILENT_MS);
     expect(RAISE_POLL.capMs).toBeGreaterThanOrEqual(3 * 60_000 + DEVICE_SILENT_MS + 30_000);
     expect(SILENT_SIMDEVICE_ARGS).toEqual([
       '--twin',
