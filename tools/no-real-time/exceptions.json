@@ -10,7 +10,7 @@
     },
     {
       "path": "apps/api/acceptance/lib/**",
-      "reason": "The live API suite's library; lib/clock.ts is the real clock that the acceptance self-test (acceptance-runner.spec.ts, in scope) replaces with FakeClock."
+      "reason": "The live API suite's library; lib/clock.ts is the real clock that the acceptance self-test (lib/stub-harness.testing.ts and its *.spec.ts files, in scope) replaces with FakeClock."
     },
     {
       "path": "apps/web-e2e/live/**",

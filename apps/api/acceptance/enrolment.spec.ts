@@ -34,7 +34,7 @@ import { ProofFailure } from './lib/proof';
  * filesystem (setEnrolmentFs). Nothing is spawned and nothing waits: each fake
  * call answers at once from the test's script, so the order of the calls is
  * the thing under test. The real runner, the real child processes and a stub
- * API are covered by acceptance-runner.spec.ts.
+ * API are covered by the stub self-test (lib/stub-harness.testing.ts and its specs).
  */
 
 const RUN_ID = '20261122235959-a1b2c3';
