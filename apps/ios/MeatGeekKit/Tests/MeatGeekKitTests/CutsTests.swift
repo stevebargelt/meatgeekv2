@@ -416,6 +416,19 @@ struct AlarmAcknowledgeTests {
         #expect(AlarmText.title(lost, cook: cook, unit: .fahrenheit) == "Food Probe Lost on Food Port 2")
     }
 
+    @Test("#297: a Device Silent Alarm parses without a temperature and says no Reading came for 2 minutes")
+    func deviceSilentText() throws {
+        let json = Data(#"""
+        {"id":"deviceSilent:2026-01-01T00:00:00Z","kind":"deviceSilent","raisedAt":"2026-01-01T00:00:00Z"}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let alarm = try decoder.decode(Components.Schemas.Alarm.self, from: json)
+        #expect(alarm.kind == .deviceSilent)
+        #expect(alarm.temperature == nil)
+        #expect(AlarmText.title(alarm, cook: Self.open, unit: .fahrenheit) == "Device Silent: not Live for 2 minutes")
+    }
+
     @Test("#298: the cook screen shows an open Food Probe Lost Alarm, and Acknowledge sends it as any Alarm")
     func foodProbeLostFromScreen() async throws {
         let lostID = "foodProbeLost:2:2026-01-01T00:00:00Z"

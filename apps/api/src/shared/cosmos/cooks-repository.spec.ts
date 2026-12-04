@@ -3,8 +3,9 @@
  * credentials. The container is a fake that records exactly how it was
  * addressed, so these tests hold the throughput- and tenancy-critical
  * properties: every operation here is single-partition on `/userId`, no
- * cross-partition scan is issued (the one cross-partition read, #231's
- * `listActiveCookDevices`, is pinned in active-cook-devices.spec.ts), pagination is continuation-token (never
+ * cross-partition scan is issued but the timers' lists of running cooks (#231's
+ * `listActiveCookDevices`, pinned in active-cook-devices.spec.ts, and the
+ * Alarm timers' lists below), pagination is continuation-token (never
  * offset), the stop transition mutates the correctly-addressed document, and the
  * RU charge is read from the response for measurement.
  *
@@ -769,6 +770,25 @@ describe('MG-59 cooks repository', () => {
               "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)" +
               ' AND EXISTS(SELECT VALUE a FROM a IN c.alarms' +
               ' WHERE NOT IS_DEFINED(a.clearedAt) AND NOT IS_DEFINED(a.acknowledgedAt))',
+          },
+          options: { maxItemCount: 25 },
+        },
+      ]);
+    });
+
+    it('#297 listActiveCooks asks for every running cook, not lock documents, ids only', async () => {
+      const { container, queries, fetches } = pagedContainer([[listed(1)], [listed(2)]]);
+
+      await expect(
+        new mod.CooksRepository(container, storedCookRules).listActiveCooks(25)
+      ).resolves.toEqual([listed(1), listed(2)]);
+
+      expect(fetches()).toBe(2);
+      expect(queries).toEqual([
+        {
+          spec: {
+            query:
+              "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)",
           },
           options: { maxItemCount: 25 },
         },

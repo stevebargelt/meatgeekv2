@@ -36,6 +36,10 @@ import {
   alarmNotificationsHandler,
 } from './functions/cooks/alarm-notifications';
 import {
+  DEVICE_SILENT_ALARMS_SCHEDULE,
+  deviceSilentAlarmsHandler,
+} from './functions/cooks/device-silent-alarms';
+import {
   updateSmokerRangeHandler,
   updateSmokerTargetHandler,
 } from './functions/cooks/update-cook-smoker';
@@ -456,6 +460,13 @@ app.timer('restartCookActivities', {
 app.timer('alarmNotifications', {
   schedule: ALARM_NOTIFICATIONS_SCHEDULE,
   handler: withTriggerMetrics('alarmNotifications', alarmNotificationsHandler),
+});
+
+// #297: raises the Device Silent Alarm on a running cook whose Device has not
+// been Live for 2 minutes, on a timer because a silent Device sends nothing.
+app.timer('deviceSilentAlarms', {
+  schedule: DEVICE_SILENT_ALARMS_SCHEDULE,
+  handler: withTriggerMetrics('deviceSilentAlarms', deviceSilentAlarmsHandler),
 });
 
 console.log('MeatGeek V2 API Functions registered successfully');

@@ -29,6 +29,8 @@ import {
 
 const DEVICE = 'smoker-a';
 const START_MS = Date.UTC(2026, 10, 25, 18, 0, 0);
+/** #297: when every batch in these specs reaches the API (server clock). */
+const ARRIVED = new Date(START_MS + 60_000);
 
 /** Reading n is stamped 5 s after reading n-1, as the device sends them. */
 function at(n: number): string {
@@ -76,6 +78,7 @@ function afterBatches(
       kind: 'readingsArrived',
       deviceId: batch[0]?.deviceId ?? DEVICE,
       readings: readingsOf(batch),
+      arrivedAt: ARRIVED,
     })(current);
     if (fields === undefined) continue;
     writes += 1;
@@ -385,7 +388,7 @@ describe('Active Cook: Readings arrived', () => {
       batches: [[{ n: 1, smokerTemp: 226 }]],
       expected: {
         smokerReady: { state: 'pending' },
-        alarmsStored: { seen: at(5), foodSeen: at(5) },
+        alarmsStored: { seen: at(5), foodSeen: at(5), deviceHeardAt: ARRIVED.toISOString() },
       },
       writes: 1,
     },
@@ -399,11 +402,12 @@ describe('Active Cook: Readings arrived', () => {
       },
     },
     {
-      name: 'writes nothing for Readings that change no rule',
+      name: 'writes only when the Device was heard (#297) for Readings that change no rule',
       cook: { targetTemps: { probe1: 203 }, milestonesSeen: { probe1: at(5) }, cuts: [] },
-      batches: [[{ n: 1, food1Temp: 150 }]],
-      expected: {},
-      writes: 0,
+      batches: [[{ n: 1, food1Temp: 150 }], [{ n: 2, food1Temp: 150 }]],
+      // The second batch arrives at the same time: nothing new to record.
+      expected: { alarms: undefined, alarmsStored: { deviceHeardAt: ARRIVED.toISOString() } },
+      writes: 1,
     },
     {
       name: 'writes nothing for a Cook on another Device',
@@ -493,7 +497,8 @@ describe('Active Cook: Readings arrived', () => {
         ],
       ],
       expected: { targetsReached: { probe1: { reachedAt: at(4) } }, targetsSeen: undefined },
-      writes: 1,
+      // The first batch writes only that the Device was heard (#297).
+      writes: 2,
     },
     {
       name: "carries a pre-Cuts cook's pending probe (#355), but not one already reached",
@@ -533,7 +538,12 @@ type Step = ActiveCookEvent | { readonly check: Record<string, unknown> };
 
 /** One batch of Readings from the Cook's Device. */
 function readings(...batch: Batch): ActiveCookEvent {
-  return { kind: 'readingsArrived', deviceId: DEVICE, readings: readingsOf(batch) };
+  return {
+    kind: 'readingsArrived',
+    deviceId: DEVICE,
+    readings: readingsOf(batch),
+    arrivedAt: ARRIVED,
+  };
 }
 
 const FOOD_PORT_IDS: readonly Cut['foodPort'][] = [1, 2, 3, 4];
@@ -1659,5 +1669,132 @@ describe('Active Cook: the timer questions', () => {
     },
   ])('Live Activity restart: $name', ({ cook, now, due }) => {
     expect(activityRestartDue(stored(cook), now, AFTER)).toBe(due);
+  });
+});
+
+describe('Active Cook: Device Silent (#297)', () => {
+  /** Live for 15 s after a Reading arrives (a 5 s reading interval). */
+  const LIVE_MS = 15_000;
+  const second = (s: number): Date => new Date(START_MS + s * 1000);
+
+  function check(
+    cook: StoredCookDocument,
+    s: number,
+    latestReadingAt?: string
+  ): Partial<StoredCookDocument> | undefined {
+    return changeOn({
+      kind: 'deviceSilenceChecked',
+      at: second(s),
+      liveWindowMs: LIVE_MS,
+      latestReadingAt,
+    })(cook);
+  }
+
+  function arrived(
+    cook: StoredCookDocument,
+    s: number,
+    n: number
+  ): Partial<StoredCookDocument> | undefined {
+    return changeOn({
+      kind: 'readingsArrived',
+      deviceId: DEVICE,
+      readings: readingsOf([{ n, smokerTemp: 225 }]),
+      arrivedAt: second(s),
+    })(cook);
+  }
+
+  it('writes nothing at 1:59 after the Device stopped being Live', () => {
+    const cook = stored({ alarmsStored: { deviceHeardAt: second(0).toISOString() } });
+    expect(check(cook, 15 + 119)).toBeUndefined();
+  });
+
+  it('raises the Alarm at 2:00 on the server clock, kept with the other Alarms', () => {
+    const smoker = {
+      id: `smokerOutOfRange:${at(3)}`,
+      kind: 'smokerOutOfRange' as const,
+      raisedAt: at(3),
+      temperature: 300,
+    };
+    const cook = stored({
+      alarms: [smoker],
+      alarmsStored: { seen: at(3), deviceHeardAt: second(0).toISOString() },
+    });
+    const raisedAt = second(135).toISOString();
+    expect(check(cook, 135)).toEqual({
+      alarms: [smoker, { id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt }],
+      alarmsStored: { seen: at(3), deviceHeardAt: second(0).toISOString() },
+    });
+  });
+
+  it('counts from the start when no Reading has arrived during the Cook', () => {
+    expect(check(stored(), 119)).toBeUndefined();
+    expect(check(stored(), 120)?.alarms).toEqual([
+      expect.objectContaining({ kind: 'deviceSilent', raisedAt: second(120).toISOString() }),
+    ]);
+  });
+
+  it("counts from the Device's newest Reading on a cook running when #297 deployed", () => {
+    // Started an hour ago, nothing arrived since the deploy; the newest
+    // Reading was taken at 3600 s.
+    const running = stored({ startTime: new Date(START_MS - 3_600_000).toISOString() });
+    const newest = second(3600).toISOString();
+    expect(check(running, 3600 + 15 + 119, newest)).toBeUndefined();
+    const raisedAt = second(3600 + 15 + 120).toISOString();
+    expect(check(running, 3600 + 15 + 120, newest)).toEqual({
+      alarms: [{ id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt }],
+      alarmsStored: { deviceHeardAt: newest },
+    });
+    // A stored arrival wins over the newest Reading's own time.
+    const heard = stored({ alarmsStored: { deviceHeardAt: second(0).toISOString() } });
+    expect(check(heard, 135, second(100).toISOString())?.alarms).toHaveLength(1);
+  });
+
+  it('raises it once: an open Alarm writes nothing on the next check', () => {
+    const cook = stored(check(stored(), 120));
+    expect(check(cook, 600)).toBeUndefined();
+  });
+
+  it('clears it when a Reading arrives, a buffered one stamped before the Alarm included', () => {
+    const raised = stored(check(stored(), 120));
+    // Reading 2 was taken at 10 s and arrives at 200 s, sent on reconnect.
+    const fields = arrived(raised, 200, 2);
+    expect(fields?.alarms).toEqual([
+      expect.objectContaining({ kind: 'deviceSilent', clearedAt: second(200).toISOString() }),
+    ]);
+    expect(fields?.alarmsStored?.deviceHeardAt).toBe(second(200).toISOString());
+    // The count starts over from that arrival.
+    const cleared = stored({ ...raised, ...fields });
+    expect(check(cleared, 200 + 15 + 119)).toBeUndefined();
+    expect(check(cleared, 200 + 15 + 120)?.alarms).toHaveLength(2);
+  });
+
+  it('is not heard on Readings that belong to no Cook of this Device', () => {
+    // The Cook started at 50 s (Reading 10), so the Alarm is raised at 170 s.
+    const late = stored({ startTime: at(10) });
+    const raised = stored({ ...late, ...check(late, 170) });
+    expect(raised.alarms).toHaveLength(1);
+    // Reading 1 was taken before the Cook started.
+    expect(arrived(raised, 200, 1)).toBeUndefined();
+  });
+
+  it("keeps the Device's arrival when another Alarm write rewrites the rule's record", () => {
+    const raised = stored(check(stored({ alarmsStored: { deviceHeardAt: at(0) } }), 15 + 120));
+    const id = `deviceSilent:${second(135).toISOString()}`;
+    const notified = changeOn({ kind: 'alarmNotified', alarmIds: [id], at: second(140) })(raised);
+    expect(notified?.alarmsStored).toEqual({
+      deviceHeardAt: at(0),
+      notifiedAt: { [id]: second(140).toISOString() },
+    });
+  });
+
+  it('is acknowledged, notified and cleared on stop as any Alarm', () => {
+    const raised = stored(check(stored(), 120));
+    const id = `deviceSilent:${second(120).toISOString()}`;
+    expect(alarmsDueToRepeat(raised, second(121)).map(a => a.id)).toEqual([id]);
+    const acknowledged = changeOn({ kind: 'alarmAcknowledged', alarmId: id, at: at(30) })(raised);
+    expect(acknowledged?.alarms).toEqual([expect.objectContaining({ id, acknowledgedAt: at(30) })]);
+    expect(storedCookRules.stopped(raised, at(40))?.alarms).toEqual([
+      expect.objectContaining({ id, clearedAt: at(40) }),
+    ]);
   });
 });

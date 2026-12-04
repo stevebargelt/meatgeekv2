@@ -58,6 +58,8 @@ export interface AlarmRuleStored {
   readonly foodSeen?: string;
   /** Alarm id → when its last Notification was sent (server clock). */
   readonly notifiedAt?: Readonly<Record<string, string>>;
+  /** #297: when a Reading of the Cook last arrived (server clock), for Device Silent. */
+  readonly deviceHeardAt?: string;
 }
 
 /** The rules' stored-only fields of a cook document. */
