@@ -28,7 +28,7 @@ The docs that describe the running system, each with the source it must agree wi
   It would list the spec's operationIds, the web's `api.<METHOD>('<path>')` calls and the
   iOS `api.<operationId>(` calls, and fail on any not named in `model.c4`; it joins
   `npm --prefix docs/architecture/likec4 run check` beside `check-complete.mjs`.
-- **Last verified:** 2026-12-04 (weekly pass), changed in this PR (controller window, Easy Auth clients, client routes, GET /health/apns)
+- **Last verified:** 2026-12-04 (weekly pass), changed in #777 (controller window, Easy Auth clients, client routes, GET /health/apns)
 
 ## Observability
 
@@ -49,7 +49,7 @@ The docs that describe the running system, each with the source it must agree wi
   `apps/device-controller/**`, `apps/web/src/**`, `apps/ios/**`
 - **Enforced by:** none yet. Candidate: alert names and severities in Terraform against the
   doc's `###` headings.
-- **Last verified:** 2026-12-04 (weekly pass), changed in this PR (the `claimDevice` span)
+- **Last verified:** 2026-12-04 (weekly pass), changed in #777 (the `claimDevice` span)
 
 ## Device runbook
 
