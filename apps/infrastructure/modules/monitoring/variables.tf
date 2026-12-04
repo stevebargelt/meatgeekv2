@@ -106,3 +106,24 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+# Browser RUM (#433 decision 10, #599): the web app's Application Insights
+# resource, where its sign_in_success and reading_to_screen_ms land. A bool
+# beside the id because a count must be known at plan, and a web-rum resource
+# created in the same apply has no id until it is applied.
+variable "browser_rum_enabled" {
+  description = "When true, the Sign-in success alert is created and the Reading to screen alert reads the web app's reading_to_screen_ms from browser_rum_application_insights_id. When false, there is no Sign-in success alert and Reading to screen reads the API's meatgeek.reading.push_lag_ms."
+  type        = bool
+  default     = false
+}
+
+variable "browser_rum_application_insights_id" {
+  description = "Resource id of the browser-only Application Insights resource (<prefix>-web-rum). Required when browser_rum_enabled is true."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = !var.browser_rum_enabled || var.browser_rum_application_insights_id != null
+    error_message = "browser_rum_application_insights_id is required when browser_rum_enabled is true."
+  }
+}
