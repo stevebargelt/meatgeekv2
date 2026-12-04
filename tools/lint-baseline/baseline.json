@@ -1,10 +1,13 @@
 {
-  "apps/api/acceptance/acceptance-runner.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 46,
-    "@typescript-eslint/no-non-null-assertion": 167
-  },
   "apps/api/acceptance/claim-refusal.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 2
+  },
+  "apps/api/acceptance/contract.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 1,
+    "@typescript-eslint/no-non-null-assertion": 2
+  },
+  "apps/api/acceptance/dps-mode.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 4
   },
   "apps/api/acceptance/enrolment.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 8
@@ -29,6 +32,10 @@
   },
   "apps/api/acceptance/lib/signalr.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
+  },
+  "apps/api/acceptance/lib/stub-harness.testing.ts": {
+    "@typescript-eslint/consistent-type-assertions": 30,
+    "@typescript-eslint/no-non-null-assertion": 10
   },
   "apps/api/acceptance/lib/telemetry.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
@@ -64,11 +71,17 @@
   "apps/api/acceptance/proofs/smoker-ready.proof.ts": {
     "@typescript-eslint/no-non-null-assertion": 9
   },
+  "apps/api/acceptance/proofs/smoker-ready.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 8
+  },
   "apps/api/acceptance/proofs/telemetry-roundtrip.proof.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
   },
   "apps/api/acceptance/proofs/telemetry-volume.proof.ts": {
     "@typescript-eslint/consistent-type-assertions": 2
+  },
+  "apps/api/acceptance/proofs/telemetry-volume.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 1
   },
   "apps/api/acceptance/proofs/temperatures.proof.ts": {
     "@typescript-eslint/consistent-type-assertions": 2
@@ -78,6 +91,13 @@
   },
   "apps/api/acceptance/proofs/volume-cook-chart.proof.ts": {
     "@typescript-eslint/consistent-type-assertions": 3
+  },
+  "apps/api/acceptance/proofs/volume-cook-chart.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 1,
+    "@typescript-eslint/no-non-null-assertion": 1
+  },
+  "apps/api/acceptance/runner-waits.spec.ts": {
+    "@typescript-eslint/consistent-type-assertions": 1
   },
   "apps/api/src/contract/contract-drift.testing.ts": {
     "@typescript-eslint/consistent-type-assertions": 1

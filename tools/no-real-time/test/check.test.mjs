@@ -130,15 +130,18 @@ test('the live paths are skipped; the non-live *.test.ts beside the live proof i
     assert.deepEqual(
       hits.map(l => l.split(':').slice(0, 3).join(':')),
       [
+        'apps/api/acceptance/proofs/devices.spec.ts:2: js-timer',
         'apps/ios/MeatGeekUITests/helpers.test.sh:3: sh-sleep',
         'apps/web-e2e/live/helpers.test.ts:3: js-timer',
       ]
     );
-    // devices.spec.ts, clock.test.ts, browser-proof.spec.ts, global-setup.test.mjs,
-    // and (HAR-169) the live iOS target's live-proof.test.sh. live.acceptance.ts
+    // clock.test.ts, browser-proof.spec.ts, global-setup.test.mjs, and
+    // (HAR-169) the live iOS target's live-proof.test.sh. live.acceptance.ts
     // is not a test file by name, so it was never in scope. The iOS UI tests
-    // beside the live target stay in scope: their sleep is a hit.
-    assert.match(r.stdout, /5 out of scope by path$/m);
+    // beside the live target stay in scope: their sleep is a hit. So is the
+    // sleep in proofs/devices.spec.ts (#749): a group's self-test spec sits
+    // beside its proof and runs on the fake clock.
+    assert.match(r.stdout, /4 out of scope by path$/m);
   });
 });
 
