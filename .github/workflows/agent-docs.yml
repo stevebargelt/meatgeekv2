@@ -1,0 +1,309 @@
+name: Agent docs pass
+
+# Each week, an agent walks the repository's doc map (docs/doc-map.md) with the maintain-docs
+# skill from StevieB skills: it checks every mapped doc against its source of truth and opens
+# one draft pull request that fixes the drift it proved. That pull request goes through
+# agent-review like any other, with the same holds. No drift: no pull request, only a run
+# summary. Runs only where the repository variable AGENT_DOCS is true and the map exists.
+# "Run workflow" runs it by hand.
+# Installed by the home repo's bin/install-agent-action; change the template there.
+on:
+  schedule:
+    - cron: '17 10 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  docs:
+    if: vars.AGENT_DOCS == 'true' && vars.AGENT_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+      actions: read
+    concurrency:
+      group: agent-docs
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - id: map
+        run: |
+          if [[ -f docs/doc-map.md ]]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "No docs/doc-map.md: run /create-doc-map first." | tee -a "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_26.6.app/Contents/Developer"
+          xcodebuild -version
+
+      - name: Resolve Swift packages
+        if: runner.os == 'macOS'
+        run: xcodebuild -resolvePackageDependencies -project apps/ios/MeatGeek.xcodeproj -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -skipPackagePluginValidation
+
+      - name: Build for testing
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: xcodebuild build-for-testing -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/data-pusher/go.mod
+          cache: false
+
+      # What the agent is told about its runner, which is picked per issue or pull request.
+      - id: notes
+        env:
+          MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
+        run: |
+          q='\"'
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            t="Swift packages are resolved and the app is built for testing in $RUNNER_TEMP/DerivedData. Pass -clonedSourcePackagesDirPath ${q}$RUNNER_TEMP/SourcePackages${q} -derivedDataPath ${q}$RUNNER_TEMP/DerivedData${q} -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation to every xcodebuild call; use test-without-building when no Swift file changed, and -only-testing: to run one target. Leave git config and package resolution as they are. This runner is macOS: there is no timeout command, and sed is BSD sed."
+          else
+            paths=$(sed 's/\^//g; s/|/, /g; s/\\//g' <<<"$MACOS_PATHS")
+            t="This runner is Linux, picked because this work does not look like it touches $paths. It cannot build or test the iOS app: there is no Xcode here. If your change does touch those paths, say in the pull request that the iOS build was not checked in this run; the app's iOS CI checks it on the pull request."
+          fi
+          echo "text=$t" >> "$GITHUB_OUTPUT"
+
+
+      - name: Read-only Azure for the agent
+        continue-on-error: true
+        env:
+          CLIENT_ID: ${{ vars.AZURE_READER_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_READER_TENANT_ID }}
+        run: |
+          d="$RUNNER_TEMP/azure-reader"; mkdir -p "$d" "$RUNNER_TEMP/bin"
+          printf 'OIDC_URL=%q\nOIDC_TOKEN=%q\nCLIENT_ID=%q\nTENANT_ID=%q\n' \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$CLIENT_ID" "$TENANT_ID" > "$d/oidc.env"
+          cat > "$d/azread" <<'AZREAD'
+          #!/usr/bin/env bash
+          # azread — read-only Azure CLI for the agents.
+          #
+          # Runs `az` as the read-only identity (paperclip-agents-reader), never as the
+          # owner: here through its certificate, in a GitHub Actions agent run through
+          # the run's OIDC token (see AZREAD_CI_DIR below). That identity holds only
+          # `Monitoring Reader`, and only on the resource groups the owner granted with
+          # `azure-reader grant`, so it can read metrics, logs and resource settings there
+          # and can change nothing anywhere.
+          #
+          #   azread monitor metrics list --resource <id> --metric MessageCount --interval PT1H
+          #   azread monitor app-insights query -g <rg> --app <name> --offset 24h --analytics-query "<kusto>"
+          #     (without --offset it searches only the last hour, whatever the query says)
+          #   azread resource list -g <rg> -o table
+          #   azread signalr show -g <rg> -n <name>
+          #   azread --granted            # which resource groups this identity can read
+          #
+          # The identity cannot write, but this wrapper still refuses anything that is not
+          # a read, so a mistake fails here with a clear message instead of at Azure.
+
+          set -uo pipefail
+          export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+          export AZURE_CORE_COLLECT_TELEMETRY=no
+          refuse() { echo "azread: $*" >&2; exit 2; }
+
+          if [ -n "${AZREAD_CI_DIR:-}" ]; then
+            # In a GitHub Actions agent run. bin/install-agent-action copies this file into the
+            # workflow, which writes the run's OIDC request URL and token, the identity's client
+            # id and its tenant to $AZREAD_CI_DIR/oidc.env (bin/azure-reader trust lets the repo
+            # sign in). A GitHub OIDC token lasts minutes and az cannot renew a federated
+            # sign-in, so this signs in again with a fresh token when the last is 4 minutes old.
+            READER_DIR="$AZREAD_CI_DIR"
+            export AZURE_CONFIG_DIR="$READER_DIR"
+            export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
+            # shellcheck disable=SC1091
+            . "$READER_DIR/oidc.env" 2>/dev/null || refuse "this run has no Azure access. Say so and carry on without Azure data."
+            if [ -z "$(find "$READER_DIR/signed-in" -mmin -4 2>/dev/null)" ]; then
+              tok="$(curl -fsS -H "Authorization: bearer $OIDC_TOKEN" "$OIDC_URL&audience=api://AzureADTokenExchange" | jq -r .value)" \
+                && az login --service-principal -u "$CLIENT_ID" --tenant "$TENANT_ID" --federated-token "$tok" \
+                     --allow-no-subscriptions --only-show-errors -o none \
+                || refuse "could not sign in as the read-only identity. Say so and carry on without Azure data."
+              touch "$READER_DIR/signed-in"
+            fi
+          else
+            READER_DIR="$HOME/.config/home/azure-reader"
+            export AZURE_CONFIG_DIR="$READER_DIR"
+            export AZURE_EXTENSION_DIR="$HOME/.azure/cliextensions"   # reuse the installed extensions; no credentials live there
+            [ -f "$READER_DIR/reader.env" ] \
+              || refuse "the read-only identity is not set up on this machine. The owner runs: bin/azure-reader setup. Say so in your comment and carry on without Azure data."
+          fi
+
+          if [ "${1:-}" = "--granted" ]; then
+            # The identity sees only the resource groups it holds a role on.
+            exec az group list --query '[].name' -o tsv
+          fi
+
+          [ $# -gt 0 ] || refuse "usage: azread <az arguments>   (reads only; see the header of this file)"
+
+          # The command is the leading words before the first flag: `monitor metrics list`.
+          WORDS=()
+          for a in "$@"; do
+            case "$a" in -*) break ;; *) WORDS+=("$a") ;; esac
+          done
+          [ "${#WORDS[@]}" -gt 0 ] || refuse "no command given"
+          CMD="${WORDS[*]}"
+          VERB="${WORDS[$((${#WORDS[@]} - 1))]}"
+
+          case "${WORDS[0]}" in
+            login|logout|account|ad|role|rest|config|configure|extension|deployment|policy|lock|tag|feedback|upgrade|interactive|init|bicep)
+              refuse "'${WORDS[0]}' is not available here. This tool reads metrics, logs and resource settings." ;;
+          esac
+          for w in "${WORDS[@]}"; do
+            case "$w" in
+              *key*|*secret*|*credential*|*connection-string*|*token*|*sas*|*password*|*publish-profile*|*appsetting*)
+                refuse "'$CMD' would read a credential. Credentials are not available to agents." ;;
+            esac
+          done
+          case "$VERB" in
+            list|show|query|list-definitions|list-namespaces|list-metrics|list-categories) ;;
+            *) refuse "'$CMD' is not a read (allowed verbs: list, show, query, list-definitions). Changing cloud resources is not yours." ;;
+          esac
+
+          exec az "$@"
+          AZREAD
+          printf '#!/usr/bin/env bash\nexport AZREAD_CI_DIR=%q\nexec bash %q "$@"\n' "$d" "$d/azread" > "$RUNNER_TEMP/bin/azread"
+          chmod +x "$RUNNER_TEMP/bin/azread"
+          echo "Resource groups the agent can read:"; "$RUNNER_TEMP/bin/azread" --granted
+
+      - name: Agent verify identity
+        continue-on-error: true
+        env:
+          CLIENT_ID: ${{ vars.AZURE_AGENT_VERIFY_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_AGENT_VERIFY_TENANT_ID }}
+          SCOPE: ${{ vars.AZURE_AGENT_VERIFY_SCOPE }}
+          KIT: ${{ secrets.AGENT_VERIFY_KIT }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/agent-verify"; mkdir -p "$d/kit" "$RUNNER_TEMP/bin"; chmod 700 "$d"
+          printf 'OIDC_URL=%q\nOIDC_TOKEN=%q\nCLIENT_ID=%q\nTENANT_ID=%q\nSCOPE=%q\n' \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$CLIENT_ID" "$TENANT_ID" "$SCOPE" > "$d/oidc.env"
+          cat > "$d/agent-verify-token" <<'AVT'
+          #!/usr/bin/env bash
+          # agent-verify-token — print a fresh access token for an app's own API, as that app's
+          # zero-role "agent verify" identity, inside a GitHub Actions agent run.
+          #
+          # bin/install-agent-action copies this file into agent.yml for a repository that holds the
+          # variables AZURE_AGENT_VERIFY_CLIENT_ID, AZURE_AGENT_VERIFY_TENANT_ID and
+          # AZURE_AGENT_VERIFY_SCOPE (the app's bootstrap sets them). The workflow writes the run's
+          # OIDC request URL and token, and those three values, to $AGENT_VERIFY_DIR/oidc.env; this
+          # signs in with a fresh GitHub OIDC token (federated credential) and prints an access token
+          # for the scope on stdout. Nothing else is printed there, so `$(agent-verify-token)` is the
+          # token. Never echo it, log it, or write it to a file the run uploads.
+          #
+          # The identity holds no Azure role: the token only calls the app's API, as its own user.
+          # A token is cached in the private az config dir and reused until 5 minutes before expiry.
+
+          set -uo pipefail
+          export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+          export AZURE_CORE_COLLECT_TELEMETRY=no
+
+          die() { echo "agent-verify-token: $*" >&2; exit 1; }
+
+          dir="${AGENT_VERIFY_DIR:-}"
+          [ -n "$dir" ] && [ -f "$dir/oidc.env" ] || die "no \$AGENT_VERIFY_DIR/oidc.env: this runs only in an agent run whose workflow set it up"
+          # shellcheck disable=SC1091
+          . "$dir/oidc.env"
+          [ -n "${CLIENT_ID:-}" ] && [ -n "${TENANT_ID:-}" ] && [ -n "${SCOPE:-}" ] || die "oidc.env lacks CLIENT_ID, TENANT_ID or SCOPE"
+
+          export AZURE_CONFIG_DIR="$dir/az"
+          mkdir -p "$AZURE_CONFIG_DIR"
+          cache="$dir/token.json"
+
+          now=$(date +%s)
+          if [ -f "$cache" ]; then
+            exp=$(jq -r '.expires_on // 0' "$cache" 2>/dev/null || echo 0)
+            if [ "$exp" -gt $((now + 300)) ] 2>/dev/null; then
+              jq -r .accessToken "$cache"; exit 0
+            fi
+          fi
+
+          oidc="$(curl -fsS -H "Authorization: bearer $OIDC_TOKEN" "$OIDC_URL&audience=api://AzureADTokenExchange" | jq -r '.value // empty')" \
+            || die "GitHub gave no OIDC token (the job needs id-token: write)"
+          [ -n "$oidc" ] || die "GitHub gave an empty OIDC token"
+          az login --service-principal -u "$CLIENT_ID" --tenant "$TENANT_ID" --federated-token "$oidc" \
+            --allow-no-subscriptions -o none >/dev/null 2>&1 || die "az login as $CLIENT_ID failed (is the repository's federated credential on it?)"
+          out="$(az account get-access-token --scope "$SCOPE" --query '{accessToken: accessToken, expires_on: expires_on}' -o json 2>/dev/null)" \
+            || die "no token for $SCOPE"
+          umask 077
+          printf '%s' "$out" > "$cache"
+          jq -r .accessToken <<<"$out"
+          AVT
+          printf '#!/usr/bin/env bash\nexport AGENT_VERIFY_DIR=%q\nexec bash %q "$@"\n' "$d" "$d/agent-verify-token" > "$RUNNER_TEMP/bin/agent-verify-token"
+          chmod +x "$RUNNER_TEMP/bin/agent-verify-token"
+          if [ -n "$KIT" ]; then base64 -d <<<"$KIT" | tar -xz -C "$d/kit"; echo "kit: $(ls "$d/kit" | paste -sd' ' -)"; fi
+          { echo "VERIFY_TOKEN_COMMAND=$RUNNER_TEMP/bin/agent-verify-token"; echo "AGENT_VERIFY_KIT_DIR=$d/kit"; } >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/bin/agent-verify-token" >/dev/null && echo "agent verify identity: token OK"
+
+      - id: start
+        if: steps.map.outputs.present == 'true'
+        run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
+
+      - id: claude
+        if: steps.map.outputs.present == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          plugin_marketplaces: |
+            https://github.com/anthropics/claude-plugins-official.git
+            https://github.com/stevebargelt/stevieb-skills.git
+          plugins: |
+            mattpocock-skills@claude-plugins-official
+            stevieb-skills@stevieb-skills
+          settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
+          claude_args: |
+            --model claude-opus-5-5
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. The label moves it into .github/workflows/ and turns on auto-merge; until then the staged file has not run, so the pull request's Checks after merge say the change first runs once it is installed. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
+          prompt: |
+            You are the weekly docs pass of ${{ github.repository }}. No one is here to answer questions: make
+            the call. Load the stevieb-skills:maintain-docs skill and follow it on docs/doc-map.md, walking every
+            entry. Never run `az` itself, `terraform apply` or `supabase`, and never deploy.
+
+            - When the outcome is **changed**: commit on a new branch `docs/maintain-<date>` following AGENTS.md's
+              conventions (`docs: <what drifted>`), push, and run
+              `gh pr create --draft --base ${{ github.event.repository.default_branch }} --title "<the commit subject>" --body-file <file>`.
+              The body starts with "## 🙋 Owner: do this before merging" and the line "Nothing, merges itself when
+              green.", then "## Summary" (each fix with the source line that proves it), "## Evidence" (the
+              enforcers' output), "## Merge Danger" (`**Door:** two-way` for docs), and any product gaps found.
+            - When the outcome is **clean**: open nothing; the run summary is the record.
+            - When **blocked**: open nothing; say what blocked it.
+
+            Write the outcome and one line per map entry to "$GITHUB_STEP_SUMMARY" (a file path in the
+            environment), and say the same in your reply.
+
+      # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
+      - name: Save the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          KEY: ${{ vars.AGENT_LOG_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -f "$EXECUTION_FILE" ]] || { echo "no transcript"; exit 0; }
+          [[ -n "$KEY" ]] || { echo "::warning::AGENT_LOG_KEY is not set, so the transcript is not saved"; exit 0; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) p=linux-amd64 ;; Linux-ARM64) p=linux-arm64 ;; macOS-ARM64) p=darwin-arm64 ;; *) p=darwin-amd64 ;;
+          esac
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: agent-transcript-${{ github.run_number }}-docs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.json.age
+          retention-days: 30
+          if-no-files-found: ignore
