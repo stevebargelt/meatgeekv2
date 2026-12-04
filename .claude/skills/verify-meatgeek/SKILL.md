@@ -83,10 +83,12 @@ The feature map, `features/README.md`, lists each feature, its entry points and 
 
 ## Evidence
 
-Everything lands in `$VERIFY_EVIDENCE_DIR` (`dist/.verify/<run>/evidence/`, git-ignored):
-`NN-<name>.png` and `NN-<name>.aria.yml` per `shot`, `steps.log`, `api-calls.log` (every
-call the page made to the API: method, status, path), `console-errors.log`, and `api.log`
-from `verify.sh api`. No token, password or claim code is written.
+Everything lands in `$VERIFY_EVIDENCE_DIR` (`dist/.verify/<run>/evidence/`, git-ignored),
+one folder per journey (`claim-device/`, `start-stop-cook/`, `ios-<journey>/`, …), so
+several journeys in one run keep all their evidence: `NN-<name>.png` and
+`NN-<name>.aria.yml` per `shot`, `steps.log`, `api-calls.log` (every call the page made to
+the API: method, status, path) and `console-errors.log`. `api.log` from `verify.sh api` sits
+at the top of the evidence dir. No token, password or claim code is written.
 
 A proof:
 

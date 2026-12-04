@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const repo = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
@@ -38,7 +38,10 @@ if (!journeyPath) {
   process.exit(2);
 }
 const base = option('--base', 'http://localhost:4200').replace(/\/+$/, '');
-const evidenceDir = process.env.VERIFY_EVIDENCE_DIR;
+// Each journey writes to its own folder, so several journeys in one run keep all their evidence.
+const evidenceDir = process.env.VERIFY_EVIDENCE_DIR
+  ? resolve(process.env.VERIFY_EVIDENCE_DIR, basename(journeyPath, '.mjs'))
+  : undefined;
 if (!evidenceDir) {
   console.error(
     'VERIFY_EVIDENCE_DIR is not set: run `verify.sh run-dir` and export what it prints.'
