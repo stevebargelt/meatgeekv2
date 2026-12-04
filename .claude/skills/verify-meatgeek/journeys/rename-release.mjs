@@ -38,6 +38,19 @@ export default async function ({ page, shot, step, api }) {
     step(`renamed "${from}" → "${to}"; GET /devices/${DEVICE} reads "${stored.name}"`);
   };
 
+  // The Status cell: its wording, and that it says what GET /devices says (liveness, #744).
+  const status = page.getByRole('row').filter({ hasText: DEVICE }).getByTestId('device-connection');
+  await expect(status).toHaveText(
+    /^(Live|Online|Offline) · (last Reading .+ ago|no Readings yet)$|^Status unknown$/
+  );
+  const shown = (await status.textContent()).trim();
+  const state = device.liveness?.state;
+  const expected = state ? state[0].toUpperCase() + state.slice(1) : 'Status unknown';
+  if (!shown.startsWith(expected))
+    throw new Error(`Status cell reads "${shown}", but GET /devices says liveness ${state}`);
+  step(`Status cell "${shown}" agrees with GET /devices (liveness ${state})`);
+  await shot('status');
+
   await rename(original, renamed);
   await shot('renamed');
   await rename(renamed, original);

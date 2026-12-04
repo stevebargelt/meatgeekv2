@@ -38,6 +38,8 @@ Preconditions:
 - **Proven by** `journeys/start-stop-cook.mjs` (start from the Device row, twin names the
   Cook, live Reading 231 °F, stop, read-back). It spawns simdevice itself and stops the
   Cook through the API if anything fails between start and stop.
+- **Fails when** the live panel stops showing Readings (`live-panel.tsx` renders no value): `231` never appears. Shown on dev 2026-12-04 by a local break, then PASS once reverted
+  (`dist/.verify/20261204T173613Z-9686`).
 
 ## Gotchas
 

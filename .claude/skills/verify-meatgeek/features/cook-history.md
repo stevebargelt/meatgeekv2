@@ -30,6 +30,8 @@ Preconditions:
 - **Open a finished Cook.** Choose the Cook's name link. URL ends `/cooks/<id>`; `heading "<name>"` level 1; the term `Status` has definition `completed`; `region "Cuts"`; `getByTestId('cook-chart')` has `data-state="loaded"` (and `.chart-frame[data-rows]` when the Cook has Readings); no `button "Stop cook"`.
 - **Proof.** `shot('cooks-list')` after the list renders and `shot('cook-detail')` on the Cook page; `api-calls.log` shows `GET 200 /cooks/<id>`, `GET 200 /devices` and `GET 200 /cooks/<id>/chart`.
 - **Proven by** `journeys/cook-history.mjs` (list, match, open, detail with no Stop cook). It does not drive the filter, **Load more**, Cuts or the chart; those steps are recipes.
+- **Fails when** a completed Cook shows **Stop cook** (`cook-detail-page.tsx`): it fails at the read-only check. Shown on dev 2026-12-04 by a local break, then PASS once reverted
+  (`dist/.verify/20261204T173613Z-9686`).
 
 ## Gotchas
 

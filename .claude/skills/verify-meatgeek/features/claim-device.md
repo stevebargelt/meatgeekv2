@@ -31,6 +31,8 @@ Preconditions:
 - **Proven by** `journeys/claim-device.mjs` (wrong code, right code, read-back). It
   claims the Verification Device as `Verify smoker`; to run it again, release the Device
   first (devices.md) and run `simdevice --twin --count 0` for a fresh code.
+- **Fails when** the wrong-code refusal loses its text (`claim-device-page.tsx`): it fails at the alert check. Shown on dev 2026-12-04 by a local break, then PASS once reverted
+  (`dist/.verify/20261204T173613Z-9686`).
 
 ## Gotchas
 
