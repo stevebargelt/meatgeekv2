@@ -313,7 +313,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       log(`Started cook ${cookId} (${cookName})`);
       await expect(page.getByRole('heading', { name: cookName })).toBeVisible();
       // A standing device keeps the last run's reading, so a connected panel
-      // can open stale. Step 6 proves a fresh reading arrives.
+      // can open not Live. Step 6 proves a fresh reading arrives.
       await expectLivePanelConnected(panel, APP_TIMEOUT_MS);
     });
 

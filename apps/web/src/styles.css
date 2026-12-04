@@ -281,7 +281,9 @@ ul.plain {
   border-color: #1a7f37;
 }
 
-.badge-stale {
+.badge-offline,
+.badge-reconnecting,
+.badge-signed-out {
   color: var(--danger);
   border-color: var(--danger);
 }

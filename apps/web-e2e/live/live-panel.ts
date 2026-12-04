@@ -7,7 +7,7 @@ const POLL_MS = 250;
 /**
  * Step 5's check: the cook page's live panel is connected to the hub. A
  * standing device keeps the last run's reading, so a connected panel can open
- * stale ("No reading for …"); that passes. "Connecting…" and "Reconnecting…"
+ * Online or Offline with an old Reading; that passes. "Connecting…" and "Reconnecting…"
  * are read again until the panel connects; "Sign in again" fails at once,
  * since the app tries nothing more after it. Shared with the mocked browser
  * test (src/live-panel-connected.spec.ts), which seeds an old reading.

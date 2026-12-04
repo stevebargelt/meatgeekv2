@@ -61,8 +61,11 @@ the session ("Your session ended. Sign in again."). The live panel negotiates,
 opens one hub connection with automatic reconnect, and when that gives up
 negotiates again after 2, 5, 10, then every 30 s. It backfills from
 `GET /temperatures/current/{deviceId}` after every start and reconnect, shows
-`waiting`, `live` or `stale` (no reading for 3 × the device's
-`pollingInterval`), and is connected only while the cook screen is on screen
+the Device's state (Live while its Reading is at most 3 × the device's
+`pollingInterval` old, else Online, Offline or Status unknown from
+`GET /devices`, read again every 30 s while not Live, keeping the list it has
+when a read fails) with "last Reading
+<age> ago", or the app's own Connecting… / Reconnecting… / Sign in again, and is connected only while the cook screen is on screen
 and the app is in the foreground. `cook_stopped` for the cook ends it on
 screen. The architecture model shows these components and their connections in
 the [`system`](https://stevebargelt.github.io/meatgeekv2/#/view/system/) and

@@ -82,10 +82,12 @@ public enum LiveChannel: String, CaseIterable, Sendable {
     }
 }
 
-/// `waiting`, `live` and `stale` are the panel's states; `connecting` is only
-/// the first connect (`PanelState`).
+/// The panel's state (`PanelState`, #297). `live`, `online` and `offline` are
+/// the Device's states (GLOSSARY.md); `unknown` is "Status unknown" (MeatGeek
+/// could not tell), not a Device state. `connecting`, `reconnecting` and
+/// `signedOut` are the app's own connection, UI only.
 public enum LivePanelState: String, Equatable, Sendable {
-    case connecting, waiting, live, stale
+    case connecting, reconnecting, signedOut, live, online, offline, unknown
 }
 
 /// What the panel shows at one moment.
@@ -96,8 +98,8 @@ public struct LivePanelDisplay: Equatable, Sendable {
     public let channels: [Channel]
     /// "Reading at <time> (<age> ago)", or "No reading yet".
     public let readingTime: String
-    /// Waiting for the first reading.
-    public let showsWaitingNote: Bool
+    /// Connected, and no reading yet.
+    public let showsFirstReadingNote: Bool
     /// Negotiate answered 401.
     public let showsSignedOutNote: Bool
 
@@ -143,10 +145,14 @@ public struct LivePanelDisplay: Equatable, Sendable {
 public final class LivePanelModel {
     /// A device with no `pollingInterval` is polled every 30 s (the API's default).
     public nonisolated static let defaultPollingInterval = 30
-    /// A reading older than this many polling intervals is stale.
-    public nonisolated static let staleAfterIntervals = 3
+    /// A Device is Live while its latest reading is at most this many polling
+    /// intervals old (the API's `LIVE_AFTER_INTERVALS`).
+    public nonisolated static let liveAfterIntervals = 3
+    /// While connected and not Live, the Device is re-read this often for its
+    /// Online or Offline (#297).
+    public nonisolated static let deviceRereadInterval: Duration = .seconds(30)
 
-    public nonisolated static let waitingNote =
+    public nonisolated static let firstReadingNote =
         "Waiting for the first reading… After a quiet period the first one can take up to about 20 s."
     public nonisolated static let signedOutNote = "Your sign-in has expired. Sign out and sign in again."
 
@@ -162,6 +168,8 @@ public final class LivePanelModel {
 
     @ObservationIgnored private let session: SessionModel
     @ObservationIgnored private let device: @MainActor () -> Device?
+    @ObservationIgnored private let rereadDevice: (@MainActor () async -> Void)?
+    @ObservationIgnored private var rereadTask: Task<Void, Never>?
     @ObservationIgnored private let services: LiveServices
     /// The clock a reading's age is measured on.
     @ObservationIgnored public let now: @Sendable () -> Date
@@ -179,6 +187,10 @@ public final class LivePanelModel {
     ///   - cook: the active cook.
     ///   - device: the cook's device, for its unit and polling interval; nil
     ///     until the devices are read.
+    ///   - rereadDevice: re-reads the devices, so `device` returns the
+    ///     Device's current `liveness` (#297). Called every
+    ///     `deviceRereadInterval` on `services.deviceRereadSleep` while the
+    ///     panel is connected and not Live; nil never re-reads.
     ///   - onCookStopped: called once with the stopped cook.
     ///   - onReading: called with each pushed `temperature` message the
     ///     panel accepts (the cook's device's), as the web's `onReading`:
@@ -189,6 +201,7 @@ public final class LivePanelModel {
         device: @escaping @MainActor () -> Device?,
         services: LiveServices,
         now: @escaping @Sendable () -> Date,
+        rereadDevice: (@MainActor () async -> Void)? = nil,
         onCookStopped: @escaping @MainActor (Cook) -> Void = { _ in },
         onReading: @escaping @MainActor (TemperatureMessage) -> Void = { _ in }
     ) {
@@ -197,6 +210,7 @@ public final class LivePanelModel {
         self.smokerTarget = cook.smokerTarget
         self.session = session
         self.device = device
+        self.rereadDevice = rereadDevice
         self.services = services
         self.now = now
         self.onCookStopped = onCookStopped
@@ -256,6 +270,27 @@ public final class LivePanelModel {
         } else if !wanted, let connection {
             connection.stop()
             self.connection = nil
+            rereadTask?.cancel()
+            rereadTask = nil
+        }
+    }
+
+    /// Device re-reads that have answered, for tests.
+    @ObservationIgnored public private(set) var deviceRereads = 0
+
+    /// #297: every `deviceRereadInterval` while open, re-reads the Device when
+    /// the panel is connected and not Live, for its Online or Offline.
+    private func startRereads() {
+        guard let rereadDevice, let sleep = services.deviceRereadSleep else { return }
+        rereadTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await sleep(Self.deviceRereadInterval) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                if self.status == .connected, !self.isLive(at: self.now()) {
+                    await rereadDevice()
+                    self.deviceRereads += 1
+                }
+            }
         }
     }
 
@@ -290,6 +325,7 @@ public final class LivePanelModel {
         )
         self.connection = connection
         connection.start()
+        startRereads()
     }
 
     /// Keeps whichever reading is newer: a backfill can race a push. True
@@ -336,11 +372,18 @@ public final class LivePanelModel {
     /// The device's polling interval in seconds, or the default.
     public var pollingInterval: Int { device()?.configuration?.pollingInterval ?? Self.defaultPollingInterval }
 
-    /// A reading older than this is stale: 3 × the polling interval.
-    public var staleAfter: TimeInterval { TimeInterval(Self.staleAfterIntervals * pollingInterval) }
+    /// How old the reading may be for the Device to be Live: 3 × the polling
+    /// interval.
+    public var liveWindow: TimeInterval { TimeInterval(Self.liveAfterIntervals * pollingInterval) }
 
-    /// The panel at `now()`. The view re-reads it every second, so "No reading
-    /// for …" advances without a new message.
+    /// The shown reading is at most `liveWindow` old at `now`.
+    private func isLive(at now: Date) -> Bool {
+        guard let at = reading?.date else { return false }
+        return max(0, now.timeIntervalSince(at)) <= liveWindow
+    }
+
+    /// The panel at `now()`. The view re-reads it every second, so the
+    /// reading's age advances without a new message.
     public func display() -> LivePanelDisplay {
         display(at: now())
     }
@@ -348,7 +391,10 @@ public final class LivePanelModel {
     public func display(at now: Date) -> LivePanelDisplay {
         let unit = self.unit
         let age = reading?.date.map { max(0, now.timeIntervalSince($0)) }
-        let (state, badge) = Self.panelState(status: status, hasReading: reading != nil, age: age, staleAfter: staleAfter)
+        let (state, badge) = Self.panelState(
+            status: status, readingAt: reading?.date, now: now, liveWindow: liveWindow,
+            deviceState: device()?.liveness?.state
+        )
         let channels = LiveChannel.allCases.map { channel in
             let value = reading?.value(channel)
             // Only the smoker has a target; with no reading it shows none.
@@ -368,25 +414,44 @@ public final class LivePanelModel {
         }
         return LivePanelDisplay(
             state: state, badge: badge, channels: channels, readingTime: readingTime,
-            showsWaitingNote: state == .waiting, showsSignedOutNote: status == .signedOut
+            showsFirstReadingNote: status == .connected && reading == nil, showsSignedOutNote: status == .signedOut
         )
     }
 
-    /// The state and badge (`panelState`).
+    /// The state and badge (`panelState`, #297). Connected, the Device is
+    /// Live while the shown reading is at most `liveWindow` old; otherwise it
+    /// is what `GET /devices` last said, Online or Offline, and "Status
+    /// unknown" when that said Live (no longer true here), nothing, or the
+    /// Device is not read yet. The badge is the Devices list's text
+    /// (`ConnectionText`): "Online · last Reading 2 min 0 s ago".
     public nonisolated static func panelState(
-        status: LiveConnectionStatus, hasReading: Bool, age: TimeInterval?, staleAfter: TimeInterval
+        status: LiveConnectionStatus, readingAt: Date?, now: Date, liveWindow: TimeInterval,
+        deviceState: Components.Schemas.DeviceState?
     ) -> (LivePanelState, String) {
         switch status {
         case .connecting: return (.connecting, "Connecting…")
-        case .reconnecting: return (.stale, "Reconnecting…")
-        case .signedOut: return (.stale, "Sign in again")
+        case .reconnecting: return (.reconnecting, "Reconnecting…")
+        case .signedOut: return (.signedOut, "Sign in again")
         case .connected: break
         }
-        guard hasReading else { return (.waiting, "Waiting") }
-        if let age, age > staleAfter {
-            return (.stale, "No reading for \(DurationText.text(age))")
+        let state: Components.Schemas.DeviceState?
+        if let readingAt, max(0, now.timeIntervalSince(readingAt)) <= liveWindow {
+            state = .live
+        } else {
+            switch deviceState {
+            case .online: state = .online
+            case .offline: state = .offline
+            case .live, nil: state = nil
+            }
         }
-        return (.live, "Live")
+        let badge = ConnectionText.text(.init(state: state, latestReadingAt: readingAt), now: now)
+        let panel: LivePanelState = switch state {
+        case .live: .live
+        case .online: .online
+        case .offline: .offline
+        case nil: .unknown
+        }
+        return (panel, badge)
     }
 }
 
