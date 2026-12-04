@@ -128,8 +128,8 @@ public final class StubLive {
         for hub in open { hub.emit(message) }
     }
 
-    /// Moves UI test mode's clock on: with no new reading, the panel goes
-    /// stale ("No reading for …").
+    /// Moves UI test mode's clock on: with no new reading, the Device is no
+    /// longer Live ("… · last Reading 3 min 0 s ago").
     public func advanceClock(by seconds: TimeInterval) {
         clock.advance(by: seconds)
     }

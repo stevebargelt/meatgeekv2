@@ -748,15 +748,31 @@ struct LiveTextTests {
         #expect(LiveText.displayValue(0.25, unit: .fahrenheit) == 0.3)
     }
 
-    @Test("the state and badge for each status and age")
+    @Test("#297: the state and badge for each connection status, Device state and reading age")
     func panelState() {
-        typealias M = LivePanelModel
-        #expect(M.panelState(status: .connecting, hasReading: true, age: 0, staleAfter: 90) == (.connecting, "Connecting…"))
-        #expect(M.panelState(status: .reconnecting, hasReading: true, age: 0, staleAfter: 90) == (.stale, "Reconnecting…"))
-        #expect(M.panelState(status: .signedOut, hasReading: false, age: nil, staleAfter: 90) == (.stale, "Sign in again"))
-        #expect(M.panelState(status: .connected, hasReading: false, age: nil, staleAfter: 90) == (.waiting, "Waiting"))
-        #expect(M.panelState(status: .connected, hasReading: true, age: 90, staleAfter: 90) == (.live, "Live"))
-        #expect(M.panelState(status: .connected, hasReading: true, age: 91, staleAfter: 90) == (.stale, "No reading for 1 min 31 s"))
+        func state(
+            _ status: LiveConnectionStatus, age: TimeInterval?, device: Components.Schemas.DeviceState? = nil
+        ) -> (LivePanelState, String) {
+            LivePanelModel.panelState(
+                status: status, readingAt: age.map { fixedNow.addingTimeInterval(-$0) }, now: fixedNow,
+                liveWindow: 90, deviceState: device
+            )
+        }
+        #expect(state(.connecting, age: 0) == (.connecting, "Connecting…"))
+        #expect(state(.reconnecting, age: 0, device: .live) == (.reconnecting, "Reconnecting…"))
+        #expect(state(.signedOut, age: nil) == (.signedOut, "Sign in again"))
+        // Live on the reading alone, up to 3 × the interval, whatever the list said.
+        #expect(state(.connected, age: 90, device: .offline) == (.live, "Live · last Reading 1 min 30 s ago"))
+        #expect(state(.connected, age: 0) == (.live, "Live · last Reading 0 s ago"))
+        // Older: what GET /devices said, Online or Offline.
+        #expect(state(.connected, age: 91, device: .online) == (.online, "Online · last Reading 1 min 31 s ago"))
+        #expect(state(.connected, age: 91, device: .offline) == (.offline, "Offline · last Reading 1 min 31 s ago"))
+        #expect(state(.connected, age: nil, device: .online) == (.online, "Online · no Readings yet"))
+        #expect(state(.connected, age: nil, device: .offline) == (.offline, "Offline · no Readings yet"))
+        // The list said Live (no longer true here) or nothing: Status unknown.
+        #expect(state(.connected, age: 91, device: .live) == (.unknown, "Status unknown · last Reading 1 min 31 s ago"))
+        #expect(state(.connected, age: 91) == (.unknown, "Status unknown · last Reading 1 min 31 s ago"))
+        #expect(state(.connected, age: nil) == (.unknown, "Status unknown"))
     }
 }
 
@@ -779,6 +795,8 @@ final class PanelHarness {
     private(set) var stoppedCooks: [Cook] = []
     private(set) var session: SessionModel!
     private(set) var model: LivePanelModel!
+    /// #297: re-reads the Device; nil, the panel never re-reads.
+    var rereadDevice: (@MainActor () async -> Void)?
     /// #401: the connection log the services carry; nil, as in the real app.
     var log: LiveConnectionLog?
     /// #597: what the panel records.
@@ -834,8 +852,11 @@ final class PanelHarness {
             cook: cook,
             session: session,
             device: { [unowned self] in self.device },
-            services: LiveServices(createHub: hubs.factory, sleep: clock.sleep, log: log, metrics: metrics),
+            services: LiveServices(
+                createHub: hubs.factory, sleep: clock.sleep, deviceRereadSleep: clock.sleep, log: log, metrics: metrics
+            ),
             now: { now.value },
+            rereadDevice: rereadDevice,
             onCookStopped: { [unowned self] in self.stoppedCooks.append($0) }
         )
     }
@@ -851,14 +872,15 @@ final class PanelHarness {
 @Suite("LivePanelModel")
 @MainActor
 struct LivePanelModelTests {
-    @Test("waiting until the first reading, then live with the pushed values of the cook's device only")
-    func waitingThenLive() async {
+    @Test("the first-reading note until the first reading, then live with the pushed values of the cook's device only")
+    func firstReadingThenLive() async {
         let p = PanelHarness()
+        p.device.liveness = .init(state: .online, latestReadingAt: nil)
         await p.open()
-        #expect(p.display.state == .waiting)
-        #expect(p.display.badge == "Waiting")
-        #expect(p.display.showsWaitingNote)
-        #expect(LivePanelModel.waitingNote.contains("up to about 20 s"))
+        #expect(p.display.state == .online)
+        #expect(p.display.badge == "Online · no Readings yet")
+        #expect(p.display.showsFirstReadingNote)
+        #expect(LivePanelModel.firstReadingNote.contains("up to about 20 s"))
         #expect(p.channel(.smoker) == "—")
         #expect(p.display.readingTime == "No reading yet")
         #expect(p.negotiations.value == 1)
@@ -866,15 +888,15 @@ struct LivePanelModelTests {
         #expect(p.hub.info.accessToken == "tok-1")
 
         p.hub.emit(LiveFixtures.temperature(device: "kettle", smoker: 999))
-        #expect(p.display.state == .waiting)
+        #expect(p.display.state == .online)
         #expect(p.channel(.smoker) == "—")
 
         p.hub.emit(LiveFixtures.temperature(smoker: 225.04, food1: 150, food3: 98.6))
         #expect(p.display.state == .live)
-        #expect(p.display.badge == "Live")
+        #expect(p.display.badge == "Live · last Reading 0 s ago")
         #expect(p.display.channels.map(\.label) == ["Smoker", "Food 1", "Food 2", "Food 3", "Food 4"])
         #expect(p.display.channels.map(\.text) == ["225 °F", "150 °F", "—", "98.6 °F", "—"])
-        #expect(!p.display.showsWaitingNote)
+        #expect(!p.display.showsFirstReadingNote)
 
         p.hub.emit(LiveFixtures.temperature(at: 1, smoker: 231, food1: nil))
         #expect(p.channel(.smoker) == "231 °F")
@@ -952,36 +974,76 @@ struct LivePanelModelTests {
         p.model.disappear()
     }
 
-    @Test("live, stale once older than 3 × pollingInterval, live again on a new reading")
-    func stale() async {
+    @Test("live, the Device's Online or Offline once older than 3 × pollingInterval, live again on a new reading")
+    func notLive() async {
         let p = PanelHarness(configuration: .init(pollingInterval: 10))
+        p.device.liveness = .init(state: .live, latestReadingAt: fixedNow)
         await p.open()
-        #expect(p.model.staleAfter == 30)
+        #expect(p.model.liveWindow == 30)
         p.hub.emit(LiveFixtures.temperature())
         #expect(p.display.state == .live)
 
         p.now.value = fixedNow.addingTimeInterval(30)
         #expect(p.display.state == .live)
         p.now.value = fixedNow.addingTimeInterval(31)
-        #expect(p.display.state == .stale)
-        #expect(p.display.badge == "No reading for 31 s")
+        // The list read said Live, no longer true here.
+        #expect(p.display.state == .unknown)
+        #expect(p.display.badge == "Status unknown · last Reading 31 s ago")
+        p.device.liveness = .init(state: .offline, latestReadingAt: fixedNow)
+        #expect(p.display.state == .offline)
+        #expect(p.display.badge == "Offline · last Reading 31 s ago")
+        #expect(!p.display.showsFirstReadingNote)
 
         p.hub.emit(LiveFixtures.temperature(at: 31))
         #expect(p.display.state == .live)
-        #expect(p.display.badge == "Live")
+        #expect(p.display.badge == "Live · last Reading 0 s ago")
         p.model.disappear()
+    }
+
+    @Test("#297: while connected and not Live, re-reads the Device every 30 s; never while Live")
+    func rereadsDevice() async {
+        let p = PanelHarness(configuration: .init(pollingInterval: 10))
+        let rereads = Box(0)
+        p.rereadDevice = { [unowned p] in
+            rereads.value += 1
+            p.device.liveness = .init(state: .online, latestReadingAt: nil)
+        }
+        p.current.value = TemperatureReading(deviceId: "box", timestamp: LiveFixtures.iso(), smokerTemp: 225)
+        await p.open()
+        await until("the backfill shown") { p.display.state == .live }
+        await until("the re-read wait") { p.clock.pending == [.seconds(30)] }
+
+        // Live at 30 s: no re-read, and the next wait begins.
+        p.now.value = fixedNow.addingTimeInterval(30)
+        p.clock.advance(by: .seconds(30))
+        await until("the next wait") { p.clock.pending == [.seconds(30)] }
+        #expect(rereads.value == 0)
+
+        // Not Live at 60 s: re-read, and the badge says what it answered.
+        p.now.value = fixedNow.addingTimeInterval(60)
+        #expect(p.display.state == .unknown)
+        p.clock.advance(by: .seconds(30))
+        await until("the re-read") { p.model.deviceRereads == 1 }
+        #expect(rereads.value == 1)
+        #expect(p.display.state == .online)
+        #expect(p.display.badge == "Online · last Reading 1 min 0 s ago")
+        await until("the next wait") { p.clock.pending == [.seconds(30)] }
+
+        p.model.disappear()
+        await until("no wait left") { p.clock.pending.isEmpty }
+        #expect(rereads.value == 1)
     }
 
     @Test("a 30 s polling interval (90 s stale threshold) when the device sets none, or is not read yet")
     func defaultInterval() async {
         let p = PanelHarness()
         await p.open()
-        #expect(p.model.staleAfter == 90)
+        #expect(p.model.liveWindow == 90)
         p.hub.emit(LiveFixtures.temperature())
         p.now.value = fixedNow.addingTimeInterval(90)
         #expect(p.display.state == .live)
         p.now.value = fixedNow.addingTimeInterval(100)
-        #expect(p.display.badge == "No reading for 1 min 40 s")
+        #expect(p.display.badge == "Status unknown · last Reading 1 min 40 s ago")
         p.model.disappear()
     }
 
@@ -993,7 +1055,7 @@ struct LivePanelModelTests {
         #expect(p.display.state == .live)
 
         p.hub.reconnecting()
-        #expect(p.display.state == .stale)
+        #expect(p.display.state == .reconnecting)
         #expect(p.display.badge == "Reconnecting…")
         #expect(p.channel(.smoker) == "225 °F")
 
@@ -1039,7 +1101,8 @@ struct LivePanelModelTests {
         #expect(p.negotiations.value == 2)
         #expect(p.hub.info.accessToken == "tok-2")
         await until("connected") { p.model.status == .connected }
-        #expect(p.display.state == .waiting)
+        #expect(p.display.state == .unknown)
+        #expect(p.display.showsFirstReadingNote)
         p.model.disappear()
     }
 
@@ -1061,7 +1124,7 @@ struct LivePanelModelTests {
         p.clock.advance(by: .seconds(2))
         await until("signed out") { model.status == .signedOut }
         #expect(model.display().badge == "Sign in again")
-        #expect(model.display().state == .stale)
+        #expect(model.display().state == .signedOut)
         #expect(model.display().showsSignedOutNote)
         #expect(session.state == DeviceFixtures.ended)
         #expect(p.clock.pending.isEmpty)
@@ -1501,8 +1564,8 @@ struct StubLiveTests {
         #expect(live.openConnections == 1)
 
         live.advanceClock(by: 180)
-        #expect(panel.display().badge.hasPrefix("No reading for 2 min 59 s"))
-        #expect(panel.display().state == .stale)
+        #expect(panel.display().badge.hasSuffix(" · last Reading 2 min 59 s ago"))
+        #expect(panel.display().state != .live)
 
         await live.sendCookStopped(cookID: cook.id)
         #expect(detail.cook?.status == .completed)
