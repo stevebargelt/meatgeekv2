@@ -52,8 +52,8 @@ model {
         #live
         technology 'Go / Gobot, local HTTP API on :3000'
         description '''
-          Reads the five RTD sensors (the Smoker Probe and four food probes) every 10 ms, averages each over
-          5 s, and serves the current status on a local HTTP API. At startup it writes a fixed
+          Reads the five RTD sensors (the Smoker Probe and four food probes) every 10 ms; every 5 s it
+          averages the latest 100 samples of each (about 1 s), and serves the current status on a local HTTP API. At startup it writes a fixed
           banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the Smoker Probe,
           and the time. Its OpenTelemetry Go
           SDK samples every span (AlwaysSample) and exports only when
@@ -62,7 +62,7 @@ model {
           GET works, and turns any handler panic into a 500 instead of a dropped connection; a
           contract test checks the real gobot API against
           libs/api-interfaces/test-vectors/controller-get-status.json, which the pusher also
-          parses. RTD validity (internal/rtd, HAR-151): a 5 s window yields a temperature only
+          parses. RTD validity (internal/rtd, HAR-151): a window (the latest 100 samples) yields a temperature only
           if every sample is non-zero and inside the Pt1000 range for -40 to 800 °F (about 842.7
           to 2,562.4 Ω); otherwise the probe has no reading (null, and unplg on the LCD), and a
           previous value is never kept.
@@ -268,10 +268,11 @@ model {
             requireAuthentication with Return401: validates the Entra token at the platform edge
             before any function runs, and injects X-MS-CLIENT-PRINCIPAL. Every function is anonymous
             at the Functions runtime on purpose. It accepts tokens only from the client applications
-            in `functions_auth_allowed_client_app_ids`; dev has five: the Azure CLI public client,
+            in `functions_auth_allowed_client_app_ids`; dev has six: the Azure CLI public client,
             the app-publish identity, the acceptance peer identity, the web SPA
-            `meatgeek-v2-dev-web` (HAR-82) and the iOS public client `meatgeek-v2-dev-ios`
-            (HAR-159, HAR-163).
+            `meatgeek-v2-dev-web` (HAR-82), the iOS public client `meatgeek-v2-dev-ios`
+            (HAR-159, HAR-163) and the agent-verify identity `meatgeek-v2-dev-agent-verify`
+            (app-only, zero Azure roles, for pipeline agents' verify runs; #723).
           '''
         }
         principal = component 'principal' {
@@ -302,7 +303,7 @@ model {
           description 'POST /negotiate: hands the caller a SignalR client token for temperatureHub, minted for its userId (<tid>:<oid>) (MG-30). Its only SignalR call: every message is sent to a userId, so it reads no devices and manages no groups (HAR-81). A deviceId query parameter is ignored.'
         }
         health = component 'health' {
-          description 'GET /health/cosmos, and the storageHeartbeat timer that proves host storage authenticates.'
+          description 'GET /health/cosmos, GET /health/apns (#243), and the storageHeartbeat timer that proves host storage authenticates.'
         }
         ownership = component 'ownership check' {
           technology 'getDeviceOwnership'
@@ -637,7 +638,7 @@ model {
         description 'Devices tab (`DevicesModel`): GET /devices with one GET /cooks?status=active for the list, rename (PATCH /devices/{id}) and release (DELETE /devices/{id}). A device is added only by claim (`ClaimDeviceModel`, POST /devices/claim) with the code it shows.'
       }
       cooks = component 'cooks' {
-        description 'Cooks tab: the list (`CooksModel`, GET /cooks with deviceId and status filters, "Load more" by continuation token), the start sheet (`StartCookModel`, POST /cooks with an id made once per form, so a retry is idempotent), the cook screen (`CookDetailModel`, GET /cooks/{cookId}), stop (POST /cooks/{cookId}/stop) and, on a running cook, Edit targets (`EditTargetsModel`, PUT /cooks/{cookId}/targets).'
+        description 'Cooks tab: the list (`CooksModel`, GET /cooks with deviceId and status filters, "Load more" by continuation token), the start sheet (`StartCookModel`, POST /cooks with an id made once per form, so a retry is idempotent), the cook screen (`CookDetailModel`, GET /cooks/{cookId}), stop (POST /cooks/{cookId}/stop) and, on a running cook, Edit targets (`EditTargetsModel`, PUT /cooks/{cookId}/targets), the Smoker target and Smoker Range, and acknowledging a Milestone or an Alarm.'
       }
       livePanel = component 'live panel' {
         technology 'SignalR-Client-Swift 1.2.1 (MeatGeekLive)'
@@ -708,7 +709,7 @@ model {
         description 'Devices page: GET /devices with one GET /cooks?status=active for the page, rename (PATCH /devices/{id}) and release (DELETE /devices/{id}). A device is added only on the claim page, with the code it shows (POST /devices/claim).'
       }
       cooks = component 'cooks' {
-        description 'Cooks list (GET /cooks, "Load more" by continuation token), the start form (POST /cooks with a client-generated id, one per intent, so a retry is idempotent), the cook detail page (GET /cooks/{cookId}) and stop (POST /cooks/{cookId}/stop).'
+        description 'Cooks list (GET /cooks, "Load more" by continuation token), the start form (POST /cooks with a client-generated id, one per intent, so a retry is idempotent), the cook detail page (GET /cooks/{cookId}), stop (POST /cooks/{cookId}/stop), editing the targets of a running cook (PUT /cooks/{cookId}/targets) and acknowledging a Milestone or an Alarm.'
       }
       livePanel = component 'live panel' {
         technology '@microsoft/signalr 8.0.17'
@@ -917,6 +918,7 @@ model {
       technology 'WebSockets, @microsoft/signalr, withAutomaticReconnect'
     }
     web.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)'
+    web.livePanel -> cloud.api.devices 'GET /devices/{id} (unit and polling interval)'
     web.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart'
 
     // iOS app: live against dev, run from Xcode, not distributed (goal HAR-157).
@@ -934,6 +936,9 @@ model {
     mobile.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)'
     mobile.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart'
     mobile.notifications -> cloud.api.users 'POST /users/me/push-tokens; DELETE /users/me/push-tokens/{tokenId}'
+    mobile -> cloud.api.users 'GET /users/me (account name); PUT /users/me (default Smoker Range)'
+    mobile.lockScreen -> cloud.api.cooks 'GET /cooks?status=active; GET /cooks/{cookId}'
+    mobile -> cloud.api 'its API calls\' spans and its metrics (POST /otlp/v1/traces, /otlp/v1/metrics; #596, #597)'
   }
 
   delivery = system 'Delivery pipeline' {
