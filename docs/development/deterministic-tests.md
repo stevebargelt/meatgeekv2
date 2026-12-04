@@ -107,7 +107,7 @@ that would otherwise never finish, so it cannot turn a slow pass into a failure.
   wait that can never succeed still fails with RTL's own message. Never pass a
   `timeout` option.
 - **A fake clock for code that sleeps.** The API acceptance self-test
-  (`apps/api/acceptance/acceptance-runner.spec.ts`) replaces the live suite's
+  (`apps/api/acceptance/**/*.spec.ts`, through `lib/stub-harness.testing.ts`) replaces the live suite's
   clock with `FakeClock`: `sleep(ms)` resolves when the test advances the clock,
   and `sleepUntilWoken` (`lib/clock.ts`) returns at the wake event or at the
   fake deadline, whichever the test makes happen first.

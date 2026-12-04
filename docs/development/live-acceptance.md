@@ -715,7 +715,8 @@ The rules (HAR-106, HAR-120):
 
 - Every wait in `proofs/` and `lib/` goes through the one clock in
   `lib/clock.ts`. Live it is the real one (`Date.now`, `performance.now`,
-  `setTimeout`). The self-test (`acceptance-runner.spec.ts`) installs a fake
+  `setTimeout`). The self-test (the `*.spec.ts` files, through
+  `lib/stub-harness.testing.ts`) installs a fake
   one, so each wait below runs there with its **live** value: a `sleep` ends
   once the stub has answered and every SignalR client has taken what was
   pushed to it, then moves the fake time on by exactly that long; a deadline
@@ -1667,13 +1668,18 @@ apps/api/acceptance/
 │   ├── telemetry-volume.proof.ts
 │   ├── temperatures.proof.ts
 │   ├── users.proof.ts
-│   └── volume-cook-chart.proof.ts
-└── acceptance-runner.spec.ts   # self-test, runs under `nx test api`
+│   ├── volume-cook-chart.proof.ts
+│   └── <group>.spec.ts          # each group's own self-test, beside its proof; device-claim.spec.ts
+│                                #   also covers device-release and device-revoke, and apns-health has
+│                                #   none (whole-suite.spec.ts runs it)
+├── lib/stub-harness.testing.ts  # the self-test's stub, fake simdevice and fake clock
+└── *.spec.ts                    # self-tests of the runner and the whole suite
 ```
 
 - `npx nx test api` never calls a live system. The api unit-test config does not
-  match `live.acceptance.ts`. It does run `acceptance-runner.spec.ts`, which
-  starts an in-process stub HTTP server imitating the cooks, devices, recipes,
+  match `live.acceptance.ts`. It does run the self-test, the `*.spec.ts` files
+  in `acceptance/` and `acceptance/proofs/`. Through `lib/stub-harness.testing.ts` they
+  start an in-process stub HTTP server imitating the cooks, devices, recipes,
   temperatures and users routes and drives the real runner and the real proof
   files against it: a passing stub, a wrong status on each route, a missing RU
   header on each route, missing environment variables, and a server that echoes
@@ -1780,8 +1786,14 @@ apps/api/acceptance/
      `api.runSimDevice(args, { timeoutMs })`.
    - `api.metric('roundtrip-ms', 2140)` prints `METRIC roundtrip-ms 2140`.
 
-3. **Make the stub serve it.** The self-test runs every proof file against the
-   stub in `acceptance-runner.spec.ts`. If your proof calls a route the stub does
+3. **Make the stub serve it, and give the group its own spec.** The self-test
+   runs every proof file against the stub in `lib/stub-harness.testing.ts`
+   (`whole-suite.spec.ts` checks the whole suite passes). Add
+   `proofs/<group>.spec.ts` beside the proof: it calls `installStubHarness()`
+   and checks only its own group, running it alone (`runAgainstStub(options,
+   'ok', [group])`); `itFailsOnItsOwnRoutes(group, prefix, rows)` checks how
+   many of its steps each broken route fails. No other spec counts your
+   group's requests or failures, so you edit no other spec. If your proof calls a route the stub does
    not implement, add that route to the stub, so `nx test api` keeps proving the
    proof passes against a correct server and fails against a broken one. The
    stub's answers must conform to openapi.yaml, or the self-test fails on the
