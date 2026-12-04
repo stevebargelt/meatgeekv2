@@ -74,6 +74,7 @@ export function LivePanel({
   const now = useNow(true);
   const [deviceRead, setDeviceRead] = useState<{ at: number; live: boolean }>({
     at: now,
+    // Stryker disable next-line BooleanLiteral: equivalent. With `true`, the first effect takes the "just stopped being Live" branch and sets `at` to the same `now`, so useDevice does not read again.
     live: false,
   });
   const onCookStoppedRef = useRef(onCookStopped);
@@ -268,9 +269,8 @@ function useDevice(deviceId: string, readAt: number): DeviceRead {
   });
   useEffect(() => {
     let current = true;
-    setDevice(previous =>
-      previous.deviceId === deviceId ? previous : { status: 'loading', deviceId }
-    );
+    // A new deviceId reads as loading until it answers: the return below
+    // hides a Device read for another id.
     const failed = () =>
       setDevice(previous =>
         previous.deviceId === deviceId && previous.status === 'loaded'

@@ -661,7 +661,7 @@ public final class CookDetailModel {
                 device: { devices.device(id: deviceID) },
                 services: services,
                 now: cooks.now,
-                rereadDevice: { await devices.loadList() },
+                rereadDevice: { await devices.rereadForLiveness() },
                 onCookStopped: { [weak self] stopped in self?.cookStopped(stopped) },
                 onReading: { [weak self] message in
                     self?.chart?.append(message)

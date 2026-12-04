@@ -268,6 +268,27 @@ public final class DevicesModel {
 
     // MARK: Reads
 
+    /// #297: the live panel's re-read of each Device's `liveness`. Replaces
+    /// the list only when `GET /devices` answers 200: a failed re-read keeps
+    /// the Devices the panel has, so a cook's temperatures stay in the
+    /// Device's unit (the web panel keeps its Device the same way). A 401
+    /// signs the session out, as `loadList` does.
+    func rereadForLiveness() async {
+        do {
+            let output = try await session.perform { api in try await api.getDevices() }
+            switch output {
+            case .ok(let ok):
+                list = .loaded(devices: try ok.body.json.devices, readAt: now())
+            case .unauthorized:
+                session.endSession()
+            case .internalServerError, .undocumented:
+                break
+            }
+        } catch {
+            // Signed out, cancelled or unreachable: the list stays as it is.
+        }
+    }
+
     /// `GET /devices`. A re-read keeps the current list on screen until the
     /// answer arrives. A cancelled request changes nothing and returns false
     /// (#492).

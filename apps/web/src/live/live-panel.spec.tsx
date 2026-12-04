@@ -431,6 +431,66 @@ describe('live cook panel', () => {
     expect(screen.queryByText(/could not be read/)).toBeNull();
   });
 
+  it('reads the Device again as soon as it stops being Live, even within 30 s of the last read (#297)', async () => {
+    fakeTimers();
+    const { hubs, gets } = await openCook({
+      cook: COOK,
+      device: { ...device({ pollingInterval: 5 }), liveness: ONLINE },
+    });
+    await waitFor(() => expect(gets('/devices/{id}')).toHaveLength(1));
+
+    push(hubs, { timestamp: nowIso() });
+    act(() => jest.advanceTimersByTime(15_000));
+    expect(state()).toBe('live');
+    expect(gets('/devices/{id}')).toHaveLength(1);
+
+    // At 16 s the Reading is older than 3 × 5 s, 16 s after the first read.
+    act(() => jest.advanceTimersByTime(1_000));
+    expect(gets('/devices/{id}')).toHaveLength(2);
+  });
+
+  it("moving to another cook's Device shows no temperature until it is read, and says so when that read fails", async () => {
+    const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
+    const other = deferred<Response>();
+    installFetch(req => {
+      const path = apiPath(req);
+      if (path === `/devices/${BRISKET_BOX.id}`) return jsonResponse(200, device());
+      if (path === `/devices/${OFFSET.id}`) return other.promise;
+      if (path.startsWith('/temperatures/current/')) {
+        return jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
+      }
+      if (req.method === 'POST' && path === '/negotiate') {
+        return jsonResponse(200, { url: 'https://mg.service.signalr.net/client/', accessToken: 't' });
+      }
+      return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
+    });
+    const hubs = createFakeHubs();
+    const client = createTestClient();
+    const panelFor = (cook: Cook) => (
+      <ApiProvider client={client}>
+        <HubFactoryProvider createHub={hubs.createHub}>
+          <LivePanel cook={cook} onCookStopped={jest.fn()} onCookChanged={jest.fn()} />
+        </HubFactoryProvider>
+      </ApiProvider>
+    );
+    const view = render(panelFor(COOK));
+    await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
+    push(hubs, { timestamp: nowIso(), smokerTemp: 225 });
+    await waitFor(() => expect(channel('smoker')).toBe('225 °F'));
+
+    view.rerender(panelFor(OTHER));
+    await waitFor(() => expect(hubs.hubs.length).toBe(2));
+    expect(channel('smoker')).toBe('—');
+
+    await act(async () => {
+      other.reject(new TypeError('Failed to fetch'));
+      await other.promise.catch(() => undefined);
+    });
+    expect(
+      await screen.findByText("Readings are not shown: this cook's Device could not be read.")
+    ).toBeTruthy();
+  });
+
   it('shows "Reconnecting…" during an automatic reconnect, then live again after a backfill', async () => {
     const reading = { timestamp: nowIso(), smokerTemp: 225 };
     let current: TemperatureReading | undefined;
@@ -571,6 +631,8 @@ describe('live cook panel', () => {
     await waitFor(() => expect(badge()).toBe('Sign in again'));
     expect(state()).toBe('signed-out');
     expect(panel().textContent).toContain('Sign out and sign in again');
+    // The first-reading note is only for a connected panel.
+    expect(panel().textContent).not.toContain('Waiting for the first reading');
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(120_000);
