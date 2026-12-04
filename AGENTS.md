@@ -46,7 +46,8 @@ npx nx run-many -t lint test -p api web web-e2e api-interfaces api-specs
 ```
 
 - `nx lint` runs `tools/lint-baseline/check.mjs` for the project: ESLint plus the type-aware rules held to
-  `tools/lint-baseline/baseline.json`, which only shrinks. See [lint baseline](tools/lint-baseline/README.md).
+  `tools/lint-baseline/baseline.json`, which only shrinks. In `api`, `web`, `api-interfaces` and `api-specs` it then
+  runs knip (`knip.json`), which fails on an unused export. See [lint baseline](tools/lint-baseline/README.md).
 - Build: `npx nx build api` and `npx nx build web` (CI's `build-typescript` job builds these two).
 - Type-check: `npx nx typecheck web` and `npx nx typecheck web-e2e`. `web:build` and `web:test` depend on
   `web:typecheck`. The other projects have no `typecheck` target; their build and ts-jest catch type errors.

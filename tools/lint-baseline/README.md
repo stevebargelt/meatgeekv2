@@ -30,3 +30,8 @@ Each TypeScript project's `lint` target in `project.json` is `node tools/lint-ba
 target. Type information comes from `parserOptions.projectService`, which finds each file's nearest `tsconfig.json`;
 a file outside every tsconfig goes in `allowDefaultProject` in `.eslintrc.type-aware.json` (or, like `web-e2e`, the
 project lists its tsconfigs in `parserOptions.project`).
+
+In `api`, `web`, `api-interfaces` and `api-specs` the `lint` target then runs knip on the project's workspace in
+`knip.json` (`npx knip --no-config-hints --workspace <root>`; `api-specs` has no `package.json`, so it is the root
+workspace `.`), which fails on an export no other file imports. See
+[CODING_STANDARDS.md](../../CODING_STANDARDS.md#enforced-by-lint).
