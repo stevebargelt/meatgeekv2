@@ -338,7 +338,7 @@ These are the alerts live in dev today. All of them except the subscription budg
 ### User-journey objectives (severity 2)
 
 Alerts on what a User sees, not on internal errors ([#433](https://github.com/stevebargelt/meatgeekv2/issues/433)
-decision 10, #598, #599). Each is a log search rule on Application Insights, in its classic tables, evaluated every 5
+decision 10, #598, #599). Each, except `ios-rum` below, is a log search rule on Application Insights, in its classic tables, evaluated every 5
 minutes over 30 minutes (sign-in success: 1 hour), stateful (one email when the objective breaks, one when it holds
 again). Sign-in success and Reading to screen read the web app's RUM (`<prefix>-web-rum`) where `browser_rum_enabled`
 is true (dev). The iOS app's `sign_in_success` and `reading_to_screen_ms` go to the Azure Monitor workspace, which a
@@ -381,8 +381,8 @@ delta samples are summed over the window (`sum_over_time`), not `rate()`.
 
 - **Condition, `ios-sign-in-success`:** `100 * sum(histogram_sum(sum_over_time({"sign_in_success"}[1h]))) / sum(histogram_count(sum_over_time({"sign_in_success"}[1h]))) < 95`: the 1s over all interactive sign-ins in the hour. A cancel records nothing, so it is not counted. No sign-in in the hour, no result, no judgement.
 - **Condition, `ios-reading-to-screen`:** `histogram_quantile(0.95, sum by (le) (sum_over_time({"reading_to_screen_ms"}[30m]))) > 10000`. 10 000 ms is one of the app's buckets, so the 95th percentile is over it exactly when under 95% of the Readings the live panel showed were on screen within 10 s.
-- **Do:** sign-in: the iOS app's spans in the Log Analytics workspace (`service.name` `meatgeek-ios`) and Entra's sign-in logs for the iOS app's registration. Reading to screen: as for `reading-to-screen` above, with the phone in place of the browser.
-- **Proof:** not yet shown on dev. Until #599 the app exported cumulative metrics, where Azure's OTLP ingestion requires delta, and the workspace held at most one active series over the week before (its `ActiveTimeSeries` metric), so the queries have not been run on iOS data. The steps, once a build with delta export is on a phone signed in to dev: in the portal, `meatgeek-v2-dev-amw` → Metrics (PromQL), `histogram_count(sum_over_time({"sign_in_success"}[1h]))` returns the hour's sign-ins; with a Cook's live panel open while `simdevice` runs on a host whose clock is 30 s behind, `histogram_quantile(0.95, sum by (le) (sum_over_time({"reading_to_screen_ms"}[30m])))` is over 10 000 and within about 10 minutes the `ios-reading-to-screen` email arrives.
+- **Do:** sign-in: the app records no span for a sign-in, so Entra's sign-in logs for the iOS app's registration name the error, and the app shows it after "Sign-in failed.". Reading to screen: as for `reading-to-screen` above, with the phone in place of the browser.
+- **Proof:** not yet shown on dev. Until #599 the app exported cumulative metrics, where Azure's OTLP ingestion requires delta, and the workspace held at most one active series over the week before (its `ActiveTimeSeries` metric), so neither query has run on iOS data, and neither has been shown going red. Microsoft's page also says a non-histogram function on a histogram metric reads only its sum; if `sum_over_time` is one of those on Azure, `histogram_count` and `histogram_quantile` over it return nothing and the rules stay silent. What shows it: once a build with delta export is on a phone signed in to dev, `histogram_count(sum_over_time({"sign_in_success"}[1h]))` and `histogram_count(sum_over_time({"reading_to_screen_ms"}[30m]))` on `meatgeek-v2-dev-amw` return at least 1 after a sign-in and a live panel, and each rule's query, run on those rows with its threshold flipped (`> 95`, `< 10000`), returns a value.
 
 ### `role-assignment-write`, `user-assigned-identity-write`, `cosmos-sql-role-assignment-write` (activity log)
 

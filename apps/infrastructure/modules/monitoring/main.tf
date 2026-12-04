@@ -563,7 +563,7 @@ resource "azurerm_monitor_alert_prometheus_rule_group" "ios_rum" {
     for        = "PT0M"
     severity   = 2
     annotations = {
-      description = "Under 95% of the iOS app's sign-ins succeeded over the last hour (sign_in_success): Users cannot get in on iPhone. The iOS app's sign-in spans in the Log Analytics workspace (OTelSpans, service.name meatgeek-ios) and Entra's sign-in logs for the iOS app's registration name the error."
+      description = "Under 95% of the iOS app's sign-ins succeeded over the last hour (sign_in_success): Users cannot get in on iPhone. The app records no span for a sign-in: Entra's sign-in logs for the iOS app's registration name the error, and the app shows it after \"Sign-in failed.\"."
     }
     action {
       action_group_id = azurerm_monitor_action_group.main.id
