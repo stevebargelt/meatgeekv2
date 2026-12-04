@@ -170,7 +170,7 @@ export class FakeApnsTransport implements ApnsTransport {
   }
 }
 
-export class RecordingMeter {
+class RecordingMeter {
   readonly records: Array<{ name: string; value: number; attributes: unknown }> = [];
   asMeter(): Meter {
     return {

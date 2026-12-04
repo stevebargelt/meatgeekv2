@@ -89,7 +89,7 @@ export const WINDOW = {
 
 /** Step 6: the first Reading's `timestamp` may be this far before or after the
  *  Cook's `startTime` (see the file comment for why before). */
-export const START_BOUND = { beforeMs: 1_000, afterMs: 2_000 };
+const START_BOUND = { beforeMs: 1_000, afterMs: 2_000 };
 
 /** Step 6: every Reading the group sent stamped at least this far inside
  *  `[startTime, endTime)` must be in the page. The margin covers the gap
@@ -98,7 +98,7 @@ const INSIDE_MARGIN_MS = 2_000;
 
 /** Step 7: the `cookId` page may cost this many RU more than the same window
  *  without `cookId` (the Cook's point read is about 1). */
-export const COST_SLACK_RU = 2;
+const COST_SLACK_RU = 2;
 
 const SIMDEVICE_SLACK_MS = 120_000;
 
@@ -125,7 +125,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /** The cook a `simdevice --twin` run's first line (`{ event: 'twin', … }`)
  *  says it applied, or undefined when the line is not a twin line. */
-export function appliedCookOf(line: unknown): unknown {
+function appliedCookOf(line: unknown): unknown {
   if (typeof line !== 'object' || line === null || !('event' in line) || line.event !== 'twin') {
     return undefined;
   }

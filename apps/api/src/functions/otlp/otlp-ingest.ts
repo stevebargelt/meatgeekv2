@@ -41,7 +41,10 @@ export const OTLP_MAX_BODY_BYTES = 512 * 1024;
 export const OTLP_RATE_LIMIT = 30;
 export const OTLP_RATE_WINDOW_MS = 60_000;
 
-/** The app settings the ingestion URLs arrive in (modules/functions). */
+/**
+ * The app settings the ingestion URLs arrive in (modules/functions).
+ * @public Its spec loads this module with require(), which knip does not follow.
+ */
 export const OTLP_ENDPOINT_SETTINGS: Record<OtlpSignal, string> = {
   traces: 'MEATGEEK_OTLP_TRACES_ENDPOINT',
   metrics: 'MEATGEEK_OTLP_METRICS_ENDPOINT',

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "include": ["exports", "types", "nsExports", "nsTypes", "enumMembers", "duplicates"],
+  "ignoreWorkspaces": [
+    "apps/web-e2e",
+    "apps/collector",
+    "apps/ios",
+    "apps/hat",
+    "apps/case",
+    "apps/data-pusher",
+    "apps/device-controller",
+    "apps/infrastructure"
+  ],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "libs/api-specs/src/index.ts",
+        "libs/api-specs/**/*.spec.ts",
+        "libs/api-specs/scripts/*.ts"
+      ],
+      "project": [
+        "libs/api-specs/{src,scripts,contract-tests}/**/*.ts",
+        "!libs/api-specs/src/generated/**"
+      ]
+    },
+    "apps/api": {
+      "entry": ["src/main.ts", "src/**/*.spec.ts", "acceptance/**/*.spec.ts"],
+      "project": ["src/**/*.ts", "acceptance/**/*.ts"]
+    },
+    "apps/web": {
+      "entry": ["src/silent-renew/main.ts", "src/**/*.spec.{ts,tsx}"],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
+    "libs/api-interfaces": {
+      "entry": ["src/**/*.spec.ts"],
+      "project": ["src/**/*.ts"]
+    }
+  },
+  "webpack": false
+}

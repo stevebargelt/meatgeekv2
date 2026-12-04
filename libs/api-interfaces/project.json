@@ -15,7 +15,7 @@
     },
     "lint": {
       "executor": "nx:run-commands",
-      "options": { "command": "node tools/lint-baseline/check.mjs libs/api-interfaces" }
+      "options": { "command": "node tools/lint-baseline/check.mjs libs/api-interfaces && npx knip --no-config-hints --workspace libs/api-interfaces" }
     },
     "test": {
       "executor": "@nx/jest:jest",

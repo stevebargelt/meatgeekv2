@@ -18,7 +18,7 @@ import type { Device } from '@meatgeekv2/api-interfaces';
 
 /** A stored `claimedAt` that does not parse. Data the API never writes; the
  *  route fails closed (a sanitized 500) rather than return unbounded readings. */
-export class UnparseableClaimedAtError extends Error {
+class UnparseableClaimedAtError extends Error {
   constructor() {
     super('device_claimed_at_unparseable');
     this.name = 'UnparseableClaimedAtError';

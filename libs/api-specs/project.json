@@ -22,7 +22,7 @@
     },
     "lint": {
       "executor": "nx:run-commands",
-      "options": { "command": "node tools/lint-baseline/check.mjs libs/api-specs" }
+      "options": { "command": "node tools/lint-baseline/check.mjs libs/api-specs && npx knip --no-config-hints --workspace ." }
     },
     "test": {
       "executor": "@nx/jest:jest",

@@ -93,7 +93,7 @@ export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from '.
  */
 
 /** Readings from a Device reached the API for the Cook its lock names (#586). */
-export interface ReadingsArrived {
+interface ReadingsArrived {
   readonly kind: 'readingsArrived';
   readonly deviceId: string;
   readonly readings: readonly TemperatureReading[];
@@ -104,7 +104,7 @@ export interface ReadingsArrived {
  * Smoker Target history, Smoker Ready is pending again and the open Alarms
  * clear (#296). The Smoker Target already current: no write.
  */
-export interface SmokerTargetSet {
+interface SmokerTargetSet {
   readonly kind: 'smokerTargetSet';
   readonly smokerTarget: number;
   readonly at: string;
@@ -114,7 +114,7 @@ export interface SmokerTargetSet {
  * #369: the Owner sets the Smoker Range. Smoker Ready, the history and the
  * Alarms are kept. The range already set: no write.
  */
-export interface SmokerRangeSet {
+interface SmokerRangeSet {
   readonly kind: 'smokerRangeSet';
   readonly smokerRange: number;
 }
@@ -127,7 +127,7 @@ export interface SmokerRangeSet {
  * Smoker Range and Smoker Ready are kept and its open Alarms clear. A save
  * that changes nothing: no write.
  */
-export interface CutsEdited {
+interface CutsEdited {
   readonly kind: 'cutsEdited';
   readonly cuts: readonly CutInput[];
   readonly smokerTarget: number | undefined;
@@ -139,7 +139,7 @@ export interface CutsEdited {
  * carries a Smoker Target applies it as {@link SmokerTargetSet} does (#368). A
  * Milestone pending, already acknowledged or unknown: no write.
  */
-export interface MilestoneAcknowledged {
+interface MilestoneAcknowledged {
   readonly kind: 'milestoneAcknowledged';
   readonly milestoneId: string;
   readonly at: string;
@@ -149,7 +149,7 @@ export interface MilestoneAcknowledged {
  * #296: the Owner acknowledges an Alarm at `at`, which stops its Notification
  * repeating. An Alarm already acknowledged, cleared or unknown: no write.
  */
-export interface AlarmAcknowledged {
+interface AlarmAcknowledged {
   readonly kind: 'alarmAcknowledged';
   readonly alarmId: string;
   readonly at: string;
@@ -160,7 +160,7 @@ export interface AlarmAcknowledged {
  * by every phone. Each is recorded only while the Cook still holds the
  * `reachedAt` it was sent for. Nothing new to record: no write.
  */
-export interface AlertsNotified {
+interface AlertsNotified {
   readonly kind: 'alertsNotified';
   readonly sent: readonly DueAlert[];
 }
@@ -170,14 +170,14 @@ export interface AlertsNotified {
  * clock), so each repeats only after the interval. An Alarm cleared since is
  * not recorded; none still open: no write.
  */
-export interface AlarmNotified {
+interface AlarmNotified {
   readonly kind: 'alarmNotified';
   readonly alarmIds: readonly string[];
   readonly at: Date;
 }
 
 /** The Live Activity fields an update or a restart stores (#250, #252). */
-export type ActivityFields = Pick<
+type ActivityFields = Pick<
   StoredCookDocument,
   | 'liveActivityChannelId'
   | 'activityStartedAt'
@@ -191,7 +191,7 @@ export type ActivityFields = Pick<
  * held when it was read) is recorded as `fields`. Another channel stored
  * since: no write, so the newer channel is kept.
  */
-export interface ActivityUpdated {
+interface ActivityUpdated {
   readonly kind: 'activityUpdated';
   readonly channelId: string | undefined;
   readonly fields: ActivityFields;
@@ -202,7 +202,7 @@ export interface ActivityUpdated {
  * held when it was read) is recorded as `fields`. Another channel stored
  * since: no write.
  */
-export interface ActivityRestarted {
+interface ActivityRestarted {
   readonly kind: 'activityRestarted';
   readonly channelId: string | undefined;
   readonly fields: ActivityFields;

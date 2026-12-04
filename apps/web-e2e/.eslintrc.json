@@ -9,6 +9,12 @@
         "project": ["apps/web-e2e/tsconfig.json", "apps/web-e2e/tsconfig.spec.json"]
       },
       "rules": {}
+    },
+    {
+      "files": ["src/fakes/api.ts", "src/fakes/entra.ts"],
+      "rules": {
+        "@typescript-eslint/no-restricted-imports": "off"
+      }
     }
   ]
 }

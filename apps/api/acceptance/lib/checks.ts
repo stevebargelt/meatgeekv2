@@ -6,7 +6,7 @@ import type { AcceptanceApi, AcceptanceResponse } from './proof';
  */
 
 /** Every key at any depth that starts with `_` (a Cosmos system property). */
-export function underscoreKeys(value: unknown, at = ''): string[] {
+function underscoreKeys(value: unknown, at = ''): string[] {
   if (Array.isArray(value)) {
     return value.flatMap((item, i) => underscoreKeys(item, `${at}[${i}]`));
   }

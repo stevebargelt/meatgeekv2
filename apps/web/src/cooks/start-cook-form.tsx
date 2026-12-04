@@ -29,10 +29,10 @@ const FIELDS: { key: CookField; label: string; optional?: boolean; numeric?: boo
 ];
 
 /** What a picker option says after an Offline device's name. */
-export const OFFLINE_MARK = ' (Offline)';
+const OFFLINE_MARK = ' (Offline)';
 
 /** The picker's error when no device is chosen. */
-export const CHOOSE_DEVICE = 'Choose a Device.';
+const CHOOSE_DEVICE = 'Choose a Device.';
 
 /**
  * Where the cook starts: one fixed device (its row on the Devices page), or a

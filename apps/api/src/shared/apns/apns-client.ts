@@ -71,7 +71,7 @@ export interface BroadcastRequest {
  * `api.sandbox.push.apple.com`, production's otherwise (Apple's "Sending
  * channel management requests to APNs").
  */
-export function channelManagementAuthority(host: string): string {
+function channelManagementAuthority(host: string): string {
   return host.includes('sandbox')
     ? 'https://api-manage-broadcast.sandbox.push.apple.com:2195'
     : 'https://api-manage-broadcast.push.apple.com:2196';

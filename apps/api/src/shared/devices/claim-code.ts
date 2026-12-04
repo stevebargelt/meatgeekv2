@@ -16,7 +16,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 export const CLAIM_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 /** Symbols in a code. Shown as three groups of four: `XXXX-XXXX-XXXX`. */
-export const CLAIM_CODE_LENGTH = 12;
+const CLAIM_CODE_LENGTH = 12;
 
 const CLAIM_CODE_PATTERN = new RegExp(`^[${CLAIM_CODE_ALPHABET}]{${CLAIM_CODE_LENGTH}}$`);
 

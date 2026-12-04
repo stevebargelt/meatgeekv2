@@ -23,17 +23,17 @@ import { isPlainObject } from '../../shared/cosmos/users-repository';
  * server.
  */
 
-export const RECIPE_NAME_MAX_LENGTH = 200;
-export const RECIPE_DESCRIPTION_MAX_LENGTH = 2000;
-export const RECIPE_MAX_INSTRUCTIONS = 100;
-export const RECIPE_INSTRUCTION_MAX_LENGTH = 2000;
-export const RECIPE_MAX_TAGS = 20;
-export const RECIPE_TAG_MAX_LENGTH = 50;
+const RECIPE_NAME_MAX_LENGTH = 200;
+const RECIPE_DESCRIPTION_MAX_LENGTH = 2000;
+const RECIPE_MAX_INSTRUCTIONS = 100;
+const RECIPE_INSTRUCTION_MAX_LENGTH = 2000;
+const RECIPE_MAX_TAGS = 20;
+const RECIPE_TAG_MAX_LENGTH = 50;
 /** The TargetTemperatures bounds from cook.yaml, degrees F. */
-export const TARGET_TEMP_MIN = -50;
-export const TARGET_TEMP_MAX = 1000;
+const TARGET_TEMP_MIN = -50;
+const TARGET_TEMP_MAX = 1000;
 
-export const RECIPE_MEAT_TYPES: readonly RecipeMeatType[] = [
+const RECIPE_MEAT_TYPES: readonly RecipeMeatType[] = [
   'beef',
   'pork',
   'chicken',
@@ -41,7 +41,7 @@ export const RECIPE_MEAT_TYPES: readonly RecipeMeatType[] = [
   'vegetarian',
   'other',
 ];
-export const RECIPE_COOK_METHODS: readonly RecipeCookMethod[] = [
+const RECIPE_COOK_METHODS: readonly RecipeCookMethod[] = [
   'smoke',
   'grill',
   'roast',

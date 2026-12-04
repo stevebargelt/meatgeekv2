@@ -66,7 +66,7 @@ export interface DeviceSilenceDeps {
   now(): Date;
 }
 
-export const defaultDeviceSilenceDeps: DeviceSilenceDeps = {
+const defaultDeviceSilenceDeps: DeviceSilenceDeps = {
   listActiveCookDevices: async () => (await getCooksRepository().listActiveCookDevices()).deviceIds,
   getTemperatures: () => getTemperaturesRepository(),
   now: () => new Date(),

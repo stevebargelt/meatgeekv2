@@ -82,6 +82,7 @@
     "eslint-config-prettier": "^9.0.0",
     "jest": "^29.4.1",
     "jest-environment-jsdom": "^30.0.5",
+    "knip": "^6.51.0",
     "nx": "19.8.0",
     "openapi-typescript": "^7.4.4",
     "otplib": "13.6.0",

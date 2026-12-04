@@ -42,7 +42,7 @@ import { getCosmosAdapter } from './cosmos-adapter';
 
 /** The chart Probe Lines, in response order. */
 export const PROBE_LINES = ['smoker', 'food1', 'food2', 'food3', 'food4'] as const;
-export type ProbeLine = (typeof PROBE_LINES)[number];
+type ProbeLine = (typeof PROBE_LINES)[number];
 
 /** The reading field each Probe Line is folded from. */
 const PROBE_LINE_FIELD: Record<ProbeLine, keyof TemperatureReading> = {

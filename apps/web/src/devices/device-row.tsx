@@ -24,7 +24,7 @@ interface DeviceRowProps {
 }
 
 /** Columns in the device table; the start-cook and release rows span them all. */
-export const DEVICE_COLUMNS = 6;
+const DEVICE_COLUMNS = 6;
 
 /** What a refused DELETE /devices/{id} says, by status. */
 export const RELEASE_MESSAGES = {

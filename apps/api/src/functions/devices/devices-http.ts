@@ -28,7 +28,7 @@ import type { LatestReadingPort } from './device-liveness';
  */
 
 /** The repository surface the handlers use. */
-export type DevicesRepositoryPort = Pick<
+type DevicesRepositoryPort = Pick<
   DevicesRepository,
   'listDevicesByOwner' | 'getDeviceOwnership' | 'updateDevice' | 'deleteDevice'
 >;

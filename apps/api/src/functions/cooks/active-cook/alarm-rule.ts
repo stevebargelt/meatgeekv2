@@ -90,7 +90,7 @@ export const ALARM_CATEGORY = 'ALARM_RAISED';
 export type { Alarm, AlarmKind };
 
 /** A Food Port as a stored record key. */
-export type FoodPortKey = `${FoodPort}`;
+type FoodPortKey = `${FoodPort}`;
 
 /** What the Food Probe Lost rule needs of a Cut. */
 export type FoodPortCut = Pick<Cut, 'id' | 'foodPort'>;

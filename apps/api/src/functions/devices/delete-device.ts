@@ -56,7 +56,7 @@ import {
 export const COOK_ACTIVE_MESSAGE = 'Stop the active cook before releasing this device';
 
 /** Twin reads per release: the first, and one more after a 412 on the patch. */
-export const RELEASE_TWIN_MAX_READS = 2;
+const RELEASE_TWIN_MAX_READS = 2;
 
 /** Injection seam: the devices seam (which carries the device twin) plus the
  *  cook lock. Tests pass fake containers and a fake twin hub. */
@@ -64,7 +64,7 @@ export interface DeleteDeviceDeps extends DevicesHandlerDeps {
   getCooksRepository(): Pick<CooksRepository, 'getActiveCookIdForDevice'>;
 }
 
-export const defaultDeleteDeviceDeps: DeleteDeviceDeps = {
+const defaultDeleteDeviceDeps: DeleteDeviceDeps = {
   ...defaultDevicesDeps,
   getCooksRepository,
 };

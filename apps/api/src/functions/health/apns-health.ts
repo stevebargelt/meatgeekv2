@@ -22,7 +22,7 @@ import { getSharedApnsClient } from '../../shared/apns/shared-client';
 /** Not a device: 64 hex characters, the shape Apple expects, that no phone owns. */
 export const MADE_UP_DEVICE_TOKEN = '0'.repeat(64);
 
-export type ApnsHealthFailure =
+type ApnsHealthFailure =
   | ApnsConfigError['code']
   | KeyVaultSignFailure
   | 'apns_unreachable'

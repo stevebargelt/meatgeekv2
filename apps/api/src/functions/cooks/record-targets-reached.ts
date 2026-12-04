@@ -123,7 +123,7 @@ export interface RecordTargetsReachedDeps {
   readonly meter: Meter;
 }
 
-export const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
+const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
   ownerOf: async deviceId => (await getDevicesRepository().getDeviceOwner(deviceId)).userId,
   getRepository: getCooksRepository,
   getPushTokens: getPushTokensRepository,
