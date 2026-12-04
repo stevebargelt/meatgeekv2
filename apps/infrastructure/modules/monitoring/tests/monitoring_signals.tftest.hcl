@@ -756,11 +756,11 @@ run "ios_rum_alerts_from_the_workspace" {
     error_message = "each iOS rule must be severity 2, on, resolve itself, and notify the one action group"
   }
   assert {
-    # Azure rejects a Prometheus rule whose for is under one minute (400
-    # "Rules[0].For ... must be greater than or equal to '1'"), and neither
-    # validate nor plan catches it (#762).
-    condition     = alltrue([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : r.for == "PT1M"])
-    error_message = "each iOS rule's for must be PT1M: Azure rejects anything under one minute, anything up to the PT5M interval adds the same one-evaluation delay, and longer delays the alert by more evaluations"
+    # Azure refuses a rule whose for is under 1 minute (400 "Rules[0].For ...
+    # must be greater than or equal to '1'"; the dev apply of #742 failed so),
+    # and neither validate nor plan catches it (#762).
+    condition     = alltrue([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : r.for == "PT5M"])
+    error_message = "each iOS rule's for must be PT5M: Azure requires at least 1 minute, and 5 is one evaluation interval, so the condition holds on two evaluations in a row"
   }
   assert {
     condition     = alltrue([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : strcontains(r.annotations["description"], "iOS")])
