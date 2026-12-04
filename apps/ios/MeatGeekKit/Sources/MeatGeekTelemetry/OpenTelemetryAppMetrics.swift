@@ -42,17 +42,36 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
     /// Starts exporting to `apiBaseURL`'s `/otlp/v1/metrics`. `resource` goes
     /// on every metric (`TelemetryResource.attributes`). `accessToken` is
     /// asked before each export; a signed-out export is dropped.
-    public init(
+    public convenience init(
         apiBaseURL: URL,
         resource: [String: String],
         accessToken: @escaping AccessTokenProvider
     ) {
-        let reader = PeriodicMetricReaderBuilder(exporter: Self.exporter(apiBaseURL: apiBaseURL, accessToken: accessToken))
+        self.init(
+            apiBaseURL: apiBaseURL,
+            resource: resource,
+            httpClient: BearerHTTPClient(accessToken: accessToken)
+        )
+    }
+
+    /// As above, with the exporter's requests going to `httpClient`.
+    init(apiBaseURL: URL, resource: [String: String], httpClient: any HTTPClient) {
+        let reader = PeriodicMetricReaderBuilder(exporter: Self.exporter(apiBaseURL: apiBaseURL, httpClient: httpClient))
             .setInterval(timeInterval: Self.exportInterval)
             .build()
         provider = MeterProviderSdk.builder()
             .setResource(resource: Resource(attributes: resource.mapValues { AttributeValue.string($0) }))
             .registerMetricReader(reader: reader)
+            // #763: OpenTelemetry Swift 3.0.0's ViewRegistry.findViews never
+            // falls back to its default view, so with no view registered no
+            // instrument gets any storage: everything recorded is dropped and
+            // the reader never has anything to export. This view matches
+            // every instrument and keeps the default aggregation (a sum for
+            // the counter, the bucket advice below for each histogram).
+            .registerView(
+                selector: InstrumentSelector.builder().setInstrument(name: ".*").build(),
+                view: View.builder().build()
+            )
             .build()
         let meter = provider.get(name: "meatgeek-ios")
         func milliseconds(_ name: String) -> DoubleHistogramMeterSdk {
@@ -71,7 +90,7 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
     }
 
     /// The OTLP/HTTP exporter to `apiBaseURL`'s `/otlp/v1/metrics`.
-    static func exporter(apiBaseURL: URL, accessToken: @escaping AccessTokenProvider) -> OtlpHttpMetricExporter {
+    static func exporter(apiBaseURL: URL, httpClient: any HTTPClient) -> OtlpHttpMetricExporter {
         OtlpHttpMetricExporter(
             endpoint: TelemetryEndpoints.metrics(apiBaseURL: apiBaseURL),
             // The API takes protobuf only (JSON is a 415).
@@ -80,12 +99,18 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
             // temporality, and the workspace's alert rules (PromQL) sum each
             // export's own counts. The SDK's default is cumulative.
             aggregationTemporalitySelector: AggregationTemporality.alwaysDelta(),
-            httpClient: BearerHTTPClient(accessToken: accessToken),
+            httpClient: httpClient,
             // Never headers from the process environment.
             envVarHeaders: nil,
             // A refused export (signed out, 4xx) is dropped, not queued forever.
             requeueOnFailure: false
         )
+    }
+
+    /// Collects and exports what was recorded now, without waiting for the
+    /// reader's next tick.
+    func forceFlush() -> ExportResult {
+        provider.forceFlush()
     }
 
     public func record(_ metric: AppMetric) {

@@ -88,21 +88,21 @@ apps/ios/
   `MeatGeekKit/Package.swift`; every resolved version is in the committed
   `MeatGeek.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 
-| Target                   | Kind                                                                                                                                          | Bundle id                      |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `MeatGeek`               | iOS app, display name "MeatGeek", portrait and landscape                                                                                      | `com.meatgeek.ios`             |
-| `MeatGeekUITests`        | UI tests                                                                                                                                      | `com.meatgeek.ios.uitests`     |
-| `MeatGeekLiveUITests`    | UI tests: the live iOS proof, in `Live.xctestplan` only                                                                                       | `com.meatgeek.ios.liveuitests` |
-| `MeatGeekWidgets`        | Widget extension, embedded in the app: the lock-screen activity                                                                               | `com.meatgeek.ios.widgets`     |
-| `MeatGeekKit`            | Swift package library, `platforms: [.iOS(.v18)]`, Swift 6 mode                                                                                |                                |
-| `MeatGeekAPI`            | Swift package target in MeatGeekKit: the generated API client                                                                                 |                                |
-| `MeatGeekMSAL`           | Swift package library in MeatGeekKit: `MSALTokenProvider`; the app links it, the tests do not                                                 |                                |
-| `MeatGeekLive`           | Swift package library in MeatGeekKit: `SignalRLiveHub`; the app links it, `MeatGeekKitTests` does not                                         |                                |
-| `MeatGeekActivity`       | Swift package library in MeatGeekKit: the lock-screen activity's ActivityKit adapter, views and widget; the app and `MeatGeekWidgets` link it |                                |
-| `MeatGeekKitTests`       | Swift package test target                                                                                                                     |                                |
-| `MeatGeekLiveTests`      | Swift package test target: `MeatGeekLive`'s decoding                                                                                          |                                |
-| `MeatGeekActivityTests`  | Swift package test target: renders the lock-screen view                                                                                       |                                |
-| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599)                                                    |                                |
+| Target                   | Kind                                                                                                                                                                             | Bundle id                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `MeatGeek`               | iOS app, display name "MeatGeek", portrait and landscape                                                                                                                         | `com.meatgeek.ios`             |
+| `MeatGeekUITests`        | UI tests                                                                                                                                                                         | `com.meatgeek.ios.uitests`     |
+| `MeatGeekLiveUITests`    | UI tests: the live iOS proof, in `Live.xctestplan` only                                                                                                                          | `com.meatgeek.ios.liveuitests` |
+| `MeatGeekWidgets`        | Widget extension, embedded in the app: the lock-screen activity                                                                                                                  | `com.meatgeek.ios.widgets`     |
+| `MeatGeekKit`            | Swift package library, `platforms: [.iOS(.v18)]`, Swift 6 mode                                                                                                                   |                                |
+| `MeatGeekAPI`            | Swift package target in MeatGeekKit: the generated API client                                                                                                                    |                                |
+| `MeatGeekMSAL`           | Swift package library in MeatGeekKit: `MSALTokenProvider`; the app links it, the tests do not                                                                                    |                                |
+| `MeatGeekLive`           | Swift package library in MeatGeekKit: `SignalRLiveHub`; the app links it, `MeatGeekKitTests` does not                                                                            |                                |
+| `MeatGeekActivity`       | Swift package library in MeatGeekKit: the lock-screen activity's ActivityKit adapter, views and widget; the app and `MeatGeekWidgets` link it                                    |                                |
+| `MeatGeekKitTests`       | Swift package test target                                                                                                                                                        |                                |
+| `MeatGeekLiveTests`      | Swift package test target: `MeatGeekLive`'s decoding                                                                                                                             |                                |
+| `MeatGeekActivityTests`  | Swift package test target: renders the lock-screen view                                                                                                                          |                                |
+| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599; each metric reaches `/otlp/v1/metrics` with its name, delta points and buckets, #763) |                                |
 
 ## Prerequisites
 
