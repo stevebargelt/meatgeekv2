@@ -5,14 +5,14 @@ a wrong code is refused with a message and nothing is claimed.
 
 ## Sub-features
 
-- `claim-form` the Claim page's form: Device ID, Claim code, Name.
+- `claim-form` the Claim page's form: Device ID, Claim code (upper-cased and grouped `XXXX-XXXX-XXXX` as typed), Name, Location (optional). Empty or too-long fields are refused inline before anything is sent.
 - `claim-prefill` `/devices/claim?deviceId=<id>` fills the Device ID.
-- `claim-wrong-code` a wrong code shows `That code doesn't match this device` in an alert.
+- `claim-wrong-code` a wrong code shows `That code doesn't match this device, or it has expired or been used. Run the setup command on the device again to get a fresh code.` in an alert. Every 403 shows this text: expired, used, unenrolled and another User's Device included.
 - `claim-ok` a right code claims the Device, returns to Devices, and lists it.
 
 ## How to get to it (user POV)
 
-- `link "Claim a device"` on the Devices page when the User has no Devices.
+- `link "Claim a device"` on the Devices page (always shown).
 - `/devices/claim`, or `/devices/claim?deviceId=<id>` (what a Device's QR code opens).
 
 ## Driving it with web.mjs
@@ -37,4 +37,4 @@ Preconditions:
 - The claim code is a secret: it is in the form field while typing. Never shoot or snapshot between typing it and submitting.
 - The Device must have read its twin since its last release, or it has no current code (`simdevice claim-code` exits 3: no claim yet). Run `simdevice --twin --count 0` first.
 - Claim codes expire (`expiresAt` in `claim-code`'s JSON); read a fresh one per run.
-- A Device claimed by another User is refused with its own message; that is a different proof.
+- A Device claimed by another User gets the same 403 text as a wrong code; the UI cannot tell the two apart. Other answers: 409 `You already have a device with that name.`, 503 `The device service is busy — try again.`
