@@ -2026,7 +2026,7 @@ dev_api_scope_id() {
 # The API step and the web step both write api.preAuthorizedApplications, and
 # Graph replaces the whole array on PATCH. So this reads what is there, adds each
 # id (or the scope to its existing entry), and PATCHes only on a change
-# (CODING_STANDARDS.md "Concurrent and duplicate writes"). It never removes an
+# (CODING_STANDARDS.md "Shared data: concurrent writes, every page"). It never removes an
 # entry: dropping a caller is a deliberate manual edit.
 ensure_api_preauthorized() {
   local api_app_id="$1" scope_id="$2"; shift 2
