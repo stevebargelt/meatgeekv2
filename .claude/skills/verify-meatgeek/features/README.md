@@ -71,5 +71,5 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
   **Proven** by `journeys/cook-history.mjs` (also against the deployed app with
   `--base https://meatgeekv2-web.vercel.app`); iOS by `ios.sh drive cook-history`.
 - [Cuts and Milestones](./cuts-milestones.md): Cuts on the start form, a Milestone reached by
-  Readings, Acknowledge, Change cuts. `journeys/cuts-milestones.mjs` **fails** at the live
-  Reached step until #734.
+  Readings, Acknowledge, Change cuts. **Proven** by `journeys/cuts-milestones.mjs` (dev,
+  2026-12-04, after #734).
