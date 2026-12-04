@@ -817,23 +817,7 @@ jobs:
   # red instead of skipped. A needed job that was skipped counts as passing.
   # libs/api-interfaces/src/lib/ci-check-job.spec.ts fails when a job is
   # missing from `needs`.
-  check:
-    if: always()
-    needs:
-      - setup
-      - lint-and-test
-      - api-cosmos-emulator
-      - web-e2e
-      - build-typescript
-      - build-go
-      - validate-infrastructure
-      - security-scan
-      - architecture-model
-      - no-real-time-guard
-      - shellcheck
-      - workflow-lint
-      - shell-changes
-      - shell-portability
+  staged-workflows:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -859,6 +843,28 @@ jobs:
           echo "agent-install-workflows.yml moves them into .github/workflows/ and this check passes on the new commit."
           exit 1
 
+  check:
+    if: always()
+    needs:
+      - setup
+      - lint-and-test
+      - api-cosmos-emulator
+      - web-e2e
+      - build-typescript
+      - build-go
+      - validate-infrastructure
+      - security-scan
+      - architecture-model
+      - no-real-time-guard
+      - shellcheck
+      - workflow-lint
+      - shell-changes
+      - shell-portability
+      - staged-workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
       - name: Result of each needed job
         env:
           NEEDS: ${{ toJSON(needs) }}
