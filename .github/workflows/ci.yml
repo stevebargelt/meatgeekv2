@@ -15,7 +15,7 @@ env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
   # No Nx daemon in CI (#403). It did not stop the `nx lint api-specs` hangs
   # (#405); lint-and-test's Lint step bounds those with tools/bounded-run,
-  # which also bounds web-e2e's Chromium install (#730).
+  # which also bounds web-e2e's Chromium download (#730).
   NX_DAEMON: 'false'
 
 jobs:
@@ -225,27 +225,37 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
 
-      # Two steps, each under tools/bounded-run, because the apt download has
-      # hung (14 minutes on run 47227902666) or crawled (10 to 12 minutes,
-      # twice in 40 main runs) and a re-run passes (#730). See
+      # No apt: the ubuntu-latest image already has every library Chromium
+      # links against (#741). `playwright install-deps` hung on a stalled
+      # Ubuntu mirror (#730, #741). See
       # docs/development/ci-cd.md#a-hung-chromium-install-730.
-      - name: Install Chromium's system dependencies
-        # Runs on a cache hit too: the cache holds the browser binary only, and
-        # the apt packages Chromium links against are not cached.
-        # Limit and attempts: across the 39 web-e2e runs on main that finished
-        # before 2026-12-03 23:30 UTC, the whole install took 8 to 55 s in 37
-        # (the apt part 9 to 43 s in the 5 logs sampled). 120 s is over twice
-        # the slowest, and 3 attempts of it leave the job inside its 15 minutes.
-        # bounded-run itself runs as root: as the runner user, it cannot kill
-        # the apt processes Playwright starts with sudo, and would give up, not
-        # retry. `dpkg --configure -a` first, because a limit that kills dpkg
-        # mid-install leaves it interrupted, and apt then refuses every retry.
-        run: sudo env "PATH=$PATH" node tools/bounded-run/bounded-run.mjs --limit-seconds 120 --attempts 3 -- sh -c 'dpkg --configure -a && exec npx playwright install-deps chromium'
-
       - name: Install Chromium
         # Next to nothing on a cache hit (2 to 12 s in the 5 logs sampled); a
-        # cold download of both builds took 9 s on a runner. 90 s, 2 attempts.
+        # cold download of both builds took 7 to 9 s on a runner. 90 s, 2 attempts.
         run: node tools/bounded-run/bounded-run.mjs --limit-seconds 90 --attempts 2 -- npx playwright install chromium
+
+      - name: Check Chromium's libraries are on the runner
+        # Fails here, naming each library, if a runner image update drops one
+        # Chromium links against. ldd does not see libraries Chromium dlopens
+        # at run time; a missing one of those fails the browser test instead.
+        # The fix is to install it, or to bring back
+        # `npx playwright install-deps chromium` (see the doc above).
+        run: |
+          set -eu
+          cache="$HOME/.cache/ms-playwright"
+          files=$(find "$cache"/chromium-* "$cache"/chromium_headless_shell-* -type f \( -name chrome -o -name chrome-headless-shell -o -name '*.so' -o -name '*.so.*' \))
+          browsers=$(printf '%s\n' "$files" | grep -c -E '/(chrome|chrome-headless-shell)$' || true)
+          if [ "$browsers" -lt 2 ]; then
+            echo "::error::Expected both chrome and chrome-headless-shell under $cache; found $browsers."
+            exit 1
+          fi
+          missing=$(printf '%s\n' "$files" | while IFS= read -r f; do ldd "$f" | sed -n "s|^[[:space:]]*\(.*not found\)\$|$f: \1|p"; done)
+          if [ -n "$missing" ]; then
+            printf '%s\n' "$missing"
+            echo "::error::Chromium needs libraries this runner image does not have (listed above)."
+            exit 1
+          fi
+          echo "Every library of $(printf '%s\n' "$files" | wc -l) Chromium files resolves."
 
       - name: Web main-path browser test
         run: npx nx e2e web-e2e
