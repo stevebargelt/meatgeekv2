@@ -331,7 +331,7 @@ describe('#296 Alarm Notifications on a timer', () => {
     await w.tick(0);
     expect(w.sent[0].payload).toMatchObject({
       aps: {
-        alert: { title: 'Sunday brisket: Device Silent, no Reading for 2 minutes' },
+        alert: { title: 'Sunday brisket: Device Silent, not Live for 2 minutes' },
         category: ALARM_CATEGORY,
       },
       alarmId: silent.id,

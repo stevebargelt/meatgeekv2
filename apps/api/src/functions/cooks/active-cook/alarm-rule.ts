@@ -452,9 +452,13 @@ export function foodProbeLostText(input: {
     : `${input.cookName}: Food Probe Lost for ${cut.name} on ${port}`;
 }
 
-/** #297: "Sunday cook: Device Silent, no Reading for 2 minutes". */
+/**
+ * #297: "Sunday cook: Device Silent, not Live for 2 minutes". Not Live, not
+ * "no Reading": the last Reading came one Live window (3 reading intervals)
+ * before those 2 minutes began.
+ */
 export function deviceSilentText(input: { readonly cookName: string }): string {
-  return `${input.cookName}: Device Silent, no Reading for 2 minutes`;
+  return `${input.cookName}: Device Silent, not Live for 2 minutes`;
 }
 
 /** The APNs payload of an Alarm's Notification. No token, no user id. */

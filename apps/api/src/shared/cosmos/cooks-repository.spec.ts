@@ -3,8 +3,9 @@
  * credentials. The container is a fake that records exactly how it was
  * addressed, so these tests hold the throughput- and tenancy-critical
  * properties: every operation here is single-partition on `/userId`, no
- * cross-partition scan is issued (the one cross-partition read, #231's
- * `listActiveCookDevices`, is pinned in active-cook-devices.spec.ts), pagination is continuation-token (never
+ * cross-partition scan is issued but the timers' lists of running cooks (#231's
+ * `listActiveCookDevices`, pinned in active-cook-devices.spec.ts, and the
+ * Alarm timers' lists below), pagination is continuation-token (never
  * offset), the stop transition mutates the correctly-addressed document, and the
  * RU charge is read from the response for measurement.
  *

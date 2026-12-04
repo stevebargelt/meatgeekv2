@@ -14,7 +14,7 @@ import { formatDateTime } from './time';
  * Temperatures are °F in the contract; they show in the device's unit.
  * A Food Probe Lost Alarm (#298) names its Cut and Food Port, or the Food
  * Port alone once the Cut is gone from the Cook. A Device Silent Alarm (#297)
- * says no Reading has come for 2 minutes.
+ * says the Device has not been Live for 2 minutes.
  */
 export function CookAlarms({
   cook,
@@ -86,7 +86,7 @@ function OpenAlarm({
     <div className="notice alarm" role="alert" aria-label="Alarm" data-kind={alarm.kind}>
       {alarm.kind === 'deviceSilent' ? (
         <p>
-          <strong>Device Silent</strong>: no Reading for 2 minutes, since{' '}
+          <strong>Device Silent</strong>: not Live for 2 minutes, since{' '}
           {formatDateTime(alarm.raisedAt)}
         </p>
       ) : alarm.kind === 'foodProbeLost' ? (

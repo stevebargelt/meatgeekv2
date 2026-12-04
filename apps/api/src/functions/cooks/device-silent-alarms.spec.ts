@@ -105,18 +105,32 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
     expect(w.cook()?.alarms).toHaveLength(1);
   });
 
-  it('uses the default reading interval when the Device has none or it cannot be read', async () => {
+  it('uses the default reading interval when the Device has none', async () => {
     // The default 30 s interval: Live for 90 s.
-    const w = world([cook(), cook({ id: 'cook-2', deviceId: 'smoker-b' })]);
-    w.deps.readingIntervalOf = async (_userId, deviceId) => {
-      if (deviceId === 'smoker-b') throw new Error('devices unavailable');
-      return undefined;
-    };
+    const w = world([cook()]);
 
     w.setNow(90 + 119);
     await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 0 });
     w.setNow(90 + 120);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 2 });
+    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 1 });
+  });
+
+  it("checks no cook whose Device's interval cannot be read, and the others still", async () => {
+    // smoker-a sends every 120 s: the default window would call it silent.
+    const w = world([cook(), cook({ id: 'cook-2', deviceId: 'smoker-b' })]);
+    w.deps.readingIntervalOf = async (_userId, deviceId) => {
+      if (deviceId === 'smoker-a') throw new Error('devices unavailable');
+      return undefined;
+    };
+
+    w.setNow(90 + 120);
+    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toEqual({
+      cooks: 2,
+      raised: 1,
+      failed: 1,
+    });
+    expect(w.cook()?.alarms).toBeUndefined();
+    expect(w.cook('cook-2')?.alarms).toHaveLength(1);
   });
 
   it("counts a cook with no arrival stored from the Device's newest Reading", async () => {

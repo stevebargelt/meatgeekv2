@@ -864,8 +864,8 @@ public enum AlarmAcknowledgement {
 public enum AlarmText {
     /// "Smoker out of Range at 300 °F (target 225 °F)"; "Food Probe Lost:
     /// Brisket on Food Port 2", or "Food Probe Lost on Food Port 2" once that
-    /// Cut is no longer on the cook; "Device Silent: no Reading for 2
-    /// minutes" (#297).
+    /// Cut is no longer on the cook; "Device Silent: not Live for 2
+    /// minutes" (#297: its last Reading came a Live window before that).
     public static func title(_ alarm: Components.Schemas.Alarm, cook: Cook, unit: TemperatureUnit) -> String {
         switch alarm.kind {
         case .smokerOutOfRange:
@@ -878,7 +878,7 @@ public enum AlarmText {
             }
             return "Food Probe Lost: \(cut.name)\(port)"
         case .deviceSilent:
-            return "Device Silent: no Reading for 2 minutes"
+            return "Device Silent: not Live for 2 minutes"
         }
     }
 }

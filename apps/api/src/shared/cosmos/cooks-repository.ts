@@ -181,9 +181,12 @@ export function projectCook(document: StoredCook, rules: StoredCookRules): Cook 
  * cross-partition scan — or offset pagination, which re-charges every skipped
  * document — could exhaust that shared pool. So `userId` is the partition axis,
  * never a caller-supplied filter, and no user-facing path reads across
- * partitions. The one exception is `listActiveCookDevices` (#231), run only by
- * the device-silence timer every 5 minutes: it projects `deviceId` from the
- * `active` cooks alone, which number at most a few, so its charge stays small.
+ * partitions. The exceptions are timers' lists of the `active` cooks alone,
+ * which number at most a few, so their charge stays small:
+ * `listActiveCookDevices` (#231, the device-silence timer, every 5 minutes),
+ * `listCooksWithUnacknowledgedAlarms` (the Alarm Notifications timer, every
+ * 30 seconds) and `listActiveCooks` (#297, the Device Silent Alarm timer,
+ * every 30 seconds).
  *
  * `userId` is supplied by the caller (the handlers derive it from the
  * authenticated Easy Auth principal — MG-59 step 3); the repository never reads
@@ -910,9 +913,9 @@ export class CooksRepository {
   }
 
   /**
-   * #231 — the device of every `active` cook, across ALL users: the one
-   * cross-partition query in this repository, run only by the device-silence
-   * timer. It projects `deviceId` alone and excludes the MG-84 lock documents.
+   * #231 — the device of every `active` cook, across ALL users: a
+   * cross-partition query (see the class comment), run only by the
+   * device-silence timer. It projects `deviceId` alone and excludes the MG-84 lock documents.
    * Active cooks are few (normally one per device), so it reads them all.
    * A device with two active cooks appears twice; the caller dedupes.
    */

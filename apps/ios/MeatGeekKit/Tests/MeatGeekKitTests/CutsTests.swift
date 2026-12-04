@@ -426,7 +426,7 @@ struct AlarmAcknowledgeTests {
         let alarm = try decoder.decode(Components.Schemas.Alarm.self, from: json)
         #expect(alarm.kind == .deviceSilent)
         #expect(alarm.temperature == nil)
-        #expect(AlarmText.title(alarm, cook: Self.open, unit: .fahrenheit) == "Device Silent: no Reading for 2 minutes")
+        #expect(AlarmText.title(alarm, cook: Self.open, unit: .fahrenheit) == "Device Silent: not Live for 2 minutes")
     }
 
     @Test("#298: the cook screen shows an open Food Probe Lost Alarm, and Acknowledge sends it as any Alarm")

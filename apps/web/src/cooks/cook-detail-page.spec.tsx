@@ -1087,7 +1087,7 @@ describe('cook detail: Alarms (#296)', () => {
 
     const alarm = await screen.findByRole('alert', { name: 'Alarm' });
     expect(alarm.textContent).toContain(
-      `Device Silent: no Reading for 2 minutes, since ${formatDateTime(RAISED_AT)}`
+      `Device Silent: not Live for 2 minutes, since ${formatDateTime(RAISED_AT)}`
     );
     expect(alarm.textContent).not.toMatch(/°|Smoker/);
     expect(within(alarm).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();

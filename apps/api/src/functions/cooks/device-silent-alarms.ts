@@ -17,7 +17,10 @@ import { getCooksRepository } from './get-cooks-repository';
  *
  * The Live window is the Device's own reading interval
  * (`configuration.pollingInterval`, ../devices/device-state.ts `liveWindowMs`),
- * the same one `GET /devices` uses; the default when it cannot be read.
+ * the same one `GET /devices` uses; the default when the Device has none set.
+ * When it cannot be read the cook is not checked on this tick (`failed`): the
+ * default 90 s window would raise a false Alarm on a Device set to send less
+ * often than every 70 s.
  *
  * It also reads the Device's newest Reading (one single-partition query): a
  * cook running when #297 deployed has no arrival stored until its next batch,
@@ -78,9 +81,7 @@ export async function raiseDeviceSilentAlarms(
   const sweep: DeviceSilentSweep = { cooks: listed.length, raised: 0, failed: 0 };
   for (const { id, userId, deviceId } of listed) {
     try {
-      const interval = await deps
-        .readingIntervalOf(userId, deviceId)
-        .catch((): number | undefined => undefined);
+      const interval = await deps.readingIntervalOf(userId, deviceId);
       const latestReadingAt = await deps.latestReadingAt(deviceId);
       const result = await repository.updateActiveCook(
         userId,
