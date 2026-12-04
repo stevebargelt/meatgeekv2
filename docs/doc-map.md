@@ -2,7 +2,7 @@
 
 The docs that describe the running system, each with the source it must agree with.
 `/maintain-docs` walks this map and `/create-doc-map` writes it (both from the
-[StevieB skills](https://github.com/stevebargelt/stevieb-skills)).
+[Kit](https://github.com/stevebargelt/stevieb-kit)).
 
 ## Architecture model
 
