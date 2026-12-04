@@ -45,6 +45,7 @@ rules:
       - agent-update-branch.yml
       - agent-checks.yml
       - agent-architecture.yml
+      - agent-docs.yml
 
   excessive-permissions:
     ignore:
