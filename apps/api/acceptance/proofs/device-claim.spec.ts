@@ -6,6 +6,7 @@ import releaseGroup, { RELEASE_WAIT } from './device-release.proof';
 import revokeGroup, { REVOKED_SEND_KILL_MS } from './device-revoke.proof';
 import {
   CHART_DEVICE,
+  PEER_TOKEN,
   RU,
   SIGNALR_CLIENT_TOKEN,
   SIM_DEVICE,
@@ -62,6 +63,36 @@ describe('device claim, release and revoke (HAR-142, against the stub and a fake
     expect(refusals).toHaveLength(6);
     expect(refusals.filter(line => line.includes('(peer)'))).toHaveLength(2);
     expect(refusals.every(line => / RU -$/.test(line))).toBe(true);
+
+    // #749, from the old suite-wide delete list: the claim group's cleanup; the
+    // release group's release by the owner, the peer's after it re-claimed, and
+    // the control's cleanup; the revoke group's cleanup.
+    const deletes = currentStub()
+      .requests.filter(r => r.method === 'DELETE' && r.path.startsWith('/api/devices/'))
+      .map(r => ({
+        id: decodeURIComponent(r.path.slice('/api/devices/'.length)),
+        as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
+      }));
+    const released = expect.stringMatching(/^acceptance-release-\d/);
+    expect(deletes).toEqual([
+      { id: expect.stringMatching(/^acceptance-claim-\d/), as: 'owner' },
+      { id: released, as: 'owner' },
+      { id: released, as: 'peer' },
+      { id: expect.stringMatching(/^acceptance-control-\d/), as: 'owner' },
+      { id: expect.stringMatching(/^acceptance-revoke-\d/), as: 'owner' },
+    ]);
+    expect(deletes[2].id).toBe(deletes[1].id);
+    // The peer's re-claim of the released device is its own line.
+    expect(
+      result.lines.filter(line => /^\s+POST\s+\/devices\/claim\s+\(peer\)\s+201\s/.test(line))
+    ).toHaveLength(1);
+    // HAR-142: the revoked device is revoked twice before it is deleted.
+    const revoked = deletes[4].id;
+    expect(
+      currentStub()
+        .scriptRuns.filter(r => r.args[r.args.indexOf('--device-id') + 1] === revoked)
+        .map(r => r.script)
+    ).toEqual(['enrol-device.sh', 'revoke-device.sh', 'revoke-device.sh', 'delete-device.sh']);
 
     // The released device's first reading went to the owner, its next to no
     // one; the control's to the owner; the revoked device's was refused.

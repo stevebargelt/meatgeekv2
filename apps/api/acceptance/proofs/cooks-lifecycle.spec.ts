@@ -18,7 +18,7 @@ installStubHarness();
 
 describe('live acceptance runner (against an in-process stub)', () => {
   it('(a) HAR-75: reads the cook by id as the owner (twice), the peer, an unknown id and the lock', async () => {
-    const result = await runAgainstStub();
+    const result = await runAgainstStub({}, 'ok', [cooksLifecycleGroup]);
 
     expect(result.failures).toEqual([]);
     const reads = currentStub().requests
@@ -27,7 +27,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
         id: decodeURIComponent(r.path.slice('/api/cooks/'.length)),
         as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
       }));
-    expect(reads).toHaveLength(11);
+    // #749: this group run alone; the milestone-reached and smoker-ready
+    // groups' reads of their own cooks are in their own specs.
     const cookId = reads[0].id;
     expect(reads).toEqual([
       { id: cookId, as: 'owner' },
@@ -35,21 +36,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
       { id: expect.stringMatching(/^active-device:acceptance-cook-/), as: 'owner' },
       { id: cookId, as: 'owner' },
-      // The milestone-reached group reads its own cook until its Milestone is reached,
-      // #298: then until its Food Probe Lost Alarm is raised, and until it clears.
-      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
-      { id: reads[5].id, as: 'owner' },
-      { id: reads[5].id, as: 'owner' },
-      // #370: the smoker-ready group reads its own cook until Smoker Ready fires,
-      // #296: then until its Alarm is raised, and until it clears.
-      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), as: 'owner' },
-      { id: reads[8].id, as: 'owner' },
-      { id: reads[8].id, as: 'owner' },
     ]);
     expect(reads[2].id).not.toBe(cookId);
-    expect(reads[5].id).not.toBe(cookId);
-    expect(reads[8].id).not.toBe(cookId);
-    expect(reads[8].id).not.toBe(reads[5].id);
     for (const step of [
       'GET /cooks/{cookId} as the owner returns the started cook',
       'GET /cooks/{cookId} as the peer is 404 NOT_FOUND',

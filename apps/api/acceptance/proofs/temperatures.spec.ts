@@ -109,7 +109,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
   });
 
   it('(a) HAR-75: the temperatures proof sends offset=0 and expects no RU on its 400', async () => {
-    const result = await runAgainstStub();
+    const result = await runAgainstStub({}, 'ok', [temperaturesGroup]);
 
     expect(result.failures).toEqual([]);
     expect(

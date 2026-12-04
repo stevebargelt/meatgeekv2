@@ -6,6 +6,7 @@ import {
   FakeMode,
   Run,
   StubOptions,
+  TOKEN,
   TWIN_SECOND_TIMESTAMP,
   TWIN_TIMESTAMP,
   fakeClock,
@@ -249,4 +250,26 @@ describe('milestone reached: its own failures on a broken route (#749)', () => {
   ['POST /cooks/{cookId}/stop', 2, 1],
   ['POST /devices/claim', 1, 1],
   ]);
+});
+
+/** #749: moved from the cooks lifecycle spec's suite-wide list of cook reads. */
+describe('milestone-reached: its own cook reads (#749)', () => {
+  it('(a) reads its own cook by id three times, as the owner', async () => {
+    const result = await runAgainstStub({}, 'ok', [milestoneGroup]);
+
+    expect(result.failures).toEqual([]);
+    const reads = currentStub()
+      .requests.filter(r => r.method === 'GET' && /^\/api\/cooks\/[^/?]+$/.test(r.path))
+      .map(r => ({
+        id: decodeURIComponent(r.path.slice('/api/cooks/'.length)),
+        owner: r.authorization === `Bearer ${TOKEN}`,
+      }));
+    // Until its Milestone is reached; #298: then until its Food Probe Lost
+    // Alarm is raised, and until it clears.
+    expect(reads).toEqual([
+      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), owner: true },
+      { id: reads[0]?.id, owner: true },
+      { id: reads[0]?.id, owner: true },
+    ]);
+  });
 });

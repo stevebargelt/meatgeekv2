@@ -14,7 +14,7 @@ installStubHarness();
 
 describe('live acceptance runner (against an in-process stub)', () => {
   it('(a) runs the recipes proof in order and deletes the recipe it created', async () => {
-    const result = await runAgainstStub();
+    const result = await runAgainstStub({}, 'ok', [recipesGroup]);
 
     expect(result.exitCode).toBe(0);
     const recipeCalls = currentStub().requests

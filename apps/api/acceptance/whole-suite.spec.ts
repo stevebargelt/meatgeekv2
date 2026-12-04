@@ -1,25 +1,21 @@
 /** #749: split from the acceptance self-test; the stub, fakes and fake clock are in lib/stub-harness.testing.ts. */
-import { once } from 'events';
 import { REQUEST_CHARGE_HEADER } from '../src/shared/cosmos/request-charge';
 import {
+  CHART_DEVICE,
   COOK_CHART_ROUTE,
   COOK_ITEM_ROUTE,
-  CookRoute,
   DEVICE_ROUTES,
-  DeviceRoute,
   PEER_TOKEN,
   RECIPE_ROUTES,
   ROUTES,
   RU,
+  SIM_DEVICE,
   TEMPERATURE_ROUTES,
-  TOKEN,
   USER_ROUTES,
   escape,
   currentStub,
   installStubHarness,
-  run,
   runAgainstStub,
-  stub,
   summaryRow,
 } from './lib/stub-harness.testing';
 
@@ -65,6 +61,68 @@ describe('live acceptance runner (against an in-process stub)', () => {
     expect(negotiateLines.every(line => /(RU -|\s-\s+-)$/.test(line))).toBe(true);
     // #749: how many requests each group sends, and how many of its steps a
     // broken route fails, are in that group's own spec (itFailsOnItsOwnRoutes).
+  });
+
+  // #749: what every group that registers a device must do, with no count of
+  // groups or devices, so a new group's device is checked without an edit here.
+  // Each group's own sequence (peer refusals, re-claims, revokes) is in its spec.
+  it('(a) HAR-85, HAR-140: every fresh device is enrolled, claimed, released by its owner and deleted; nothing is left and no secret is printed', async () => {
+    const result = await runAgainstStub();
+
+    expect(result.failures).toEqual([]);
+    const idOf = (args: string[]) => args[args.indexOf('--device-id') + 1];
+    const fresh = [
+      ...new Set(
+        currentStub().scriptRuns.filter(r => r.script === 'enrol-device.sh').map(r => idOf(r.args))
+      ),
+    ];
+    expect(fresh.length).toBeGreaterThan(0);
+    const ownerDeletes = currentStub()
+      .requests.filter(
+        r =>
+          r.method === 'DELETE' &&
+          r.path.startsWith('/api/devices/') &&
+          r.authorization !== `Bearer ${PEER_TOKEN}`
+      )
+      .map(r => decodeURIComponent(r.path.slice('/api/devices/'.length)));
+    for (const id of fresh) {
+      expect(id).toMatch(/^acceptance-[a-z]+-\d/);
+      const runs = currentStub().scriptRuns.filter(r => idOf(r.args) === id);
+      expect(runs[0].script).toBe('enrol-device.sh');
+      expect(runs[runs.length - 1].script).toBe('delete-device.sh');
+      expect(runs[runs.length - 1].args).toEqual(
+        expect.arrayContaining(['--only-prefix', 'acceptance-'])
+      );
+      expect(ownerDeletes).toContain(id);
+    }
+    // Only the standing simulated and chart devices are left.
+    expect(currentStub().deviceIds()).toEqual([SIM_DEVICE, CHART_DEVICE].sort());
+    expect(currentStub().enrolledIds()).toEqual([]);
+    expect(currentStub().revokedIds()).toEqual([]);
+    // One fresh claim by the owner, and one delete-device.sh, per fresh device.
+    expect(
+      result.lines.filter(line => /^\s+POST\s+\/devices\/claim\s+201\s/.test(line))
+    ).toHaveLength(fresh.length);
+    expect(
+      result.lines.filter(line => /delete-device\.sh .* exit 0 .*  deleted acceptance-/.test(line))
+    ).toHaveLength(fresh.length);
+    // Every device DELETE line carries its RU.
+    const deleteLines = result.lines.filter(line =>
+      /^\s+DELETE\s+\/devices\/\{id\}(\s+\(peer\))?\s+\d{3}\s/.test(line)
+    );
+    expect(deleteLines.length).toBeGreaterThan(0);
+    expect(deleteLines.filter(line => !line.endsWith(`RU ${RU['DELETE /devices/{id}']}`))).toEqual(
+      []
+    );
+    expect(currentStub().mintedCodes.length).toBeGreaterThan(0);
+    for (const code of currentStub().mintedCodes) expect(result.output).not.toContain(code);
+    expect(result.output).not.toContain('BEGIN CERTIFICATE');
+    expect(result.output).not.toContain('PRIVATE KEY');
+    expect(result.output).not.toContain('"claimCode"');
+    // The standing simulated and chart devices are there from the start, and
+    // are not swept.
+    expect(result.output).toMatch(/^METRIC acceptance-devices-before 2$/m);
+    expect(result.output).toMatch(/^METRIC acceptance-devices-swept 0$/m);
   });
 
   // #749: the whole suite against each broken route. Every failure names the

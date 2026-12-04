@@ -53,30 +53,15 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
     );
 
   it('(a) walks twice without a top-up when the volume is already at the target', async () => {
-    const result = await runAgainstStub();
+    const result = await runAgainstStub({}, 'ok', [volumeGroup]);
 
     expect(result.failures).toEqual([]);
     expect(result.exitCode).toBe(0);
     STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
-    // No simdevice top-up: the only sends are the isolation proof's (HAR-67),
-    // the live push's (HAR-63) and the round trip's, one reading each, besides
-    // the twin group's two reconnects (HAR-68), the milestone-reached and
-    // smoker-ready groups' one each (#370), the smoker-ready group's excursion
-    // and return (#296), the milestone-reached group's Food Probe lost and
-    // back runs (#298) and the run's one claim of the device (HAR-140: a twin
-    // sync, then its claim code).
+    // No simdevice top-up. #749: run alone, so no other group's sends are
+    // counted here: the group runs simdevice not at all.
     expect(currentStub().topups).toEqual([]);
-    // HAR-140: the simulated device's runs only; fresh devices run as themselves.
-    const execs = result.lines.filter(line => /^\s+EXEC\s+simdevice\s(?!\()/.test(line));
-    // #688: the history cookId group's two runs, 1 s apart, one of them --twin.
-    const windowRuns = execs.filter(line => /\s--interval 1s\s/.test(line));
-    expect(windowRuns).toHaveLength(2);
-    const sends = execs.filter(
-      line => !/^\s+EXEC\s+simdevice (--twin|claim-code)\s/.test(line) && !windowRuns.includes(line)
-    );
-    expect(execs).toHaveLength(sends.length + 1 + 11);
-    expect(sends).toHaveLength(3);
-    sends.forEach(line => expect(line).toMatch(/^\s+EXEC\s+simdevice --count 1\s/));
+    expect(result.lines.filter(line => /^\s+EXEC\s+simdevice\s/.test(line))).toEqual([]);
     // Two walks, page by page by continuation token: never an offset, never a total.
     const pages = walk(VOLUME.target);
     expect(pages.length).toBeGreaterThan(1);

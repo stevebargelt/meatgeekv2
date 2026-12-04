@@ -1669,7 +1669,9 @@ apps/api/acceptance/
 │   ├── temperatures.proof.ts
 │   ├── users.proof.ts
 │   ├── volume-cook-chart.proof.ts
-│   └── <group>.spec.ts          # each group's own self-test, beside its proof
+│   └── <group>.spec.ts          # each group's own self-test, beside its proof; device-claim.spec.ts
+│                                #   also covers device-release and device-revoke, and apns-health has
+│                                #   none (whole-suite.spec.ts runs it)
 ├── lib/stub-harness.testing.ts  # the self-test's stub, fake simdevice and fake clock
 └── *.spec.ts                    # self-tests of the runner and the whole suite
 ```

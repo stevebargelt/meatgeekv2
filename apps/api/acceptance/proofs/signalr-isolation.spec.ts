@@ -64,15 +64,15 @@ describe('signalr isolation (HAR-67, against the stub and a fake simdevice)', ()
   };
 
   it('(a) passes: the owner gets the reading and both cook events, the peer nothing; prints both metrics', async () => {
-    const result = await runAgainstStub();
+    const result = await runAgainstStub({}, 'ok', [isolationGroup]);
 
     expect(result.failures).toEqual([]);
     expect(result.exitCode).toBe(0);
     STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
     expect(metric(result, 'isolation-peer-messages')).toEqual(['METRIC isolation-peer-messages 0']);
-    // HAR-120: both grace windows ran their live 15 s on the fake clock
-    // (HAR-142: and the device release group's window, a third).
-    expect(fakeClock.slept.filter(ms => ms === 15_000)).toHaveLength(3);
+    // HAR-120: both grace windows ran their live 15 s on the fake clock. #749:
+    // run alone; the device release group's window is in its own spec.
+    expect(fakeClock.slept.filter(ms => ms === 15_000)).toHaveLength(2);
     const cookMetric = metric(result, 'signalr-cook-event-ms');
     expect(cookMetric).toHaveLength(1);
     expect(cookMetric[0]).toMatch(/^METRIC signalr-cook-event-ms \d+$/);
