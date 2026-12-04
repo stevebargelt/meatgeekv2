@@ -451,6 +451,14 @@ jobs:
           if [[ "$auto" == true ]]; then gh pr merge "$PR" --repo "$REPO" --disable-auto; note=" (Auto-merge turned back off.)"; fi
           [[ "$draft" == false ]] || exit 0
           gh pr edit "$PR" --repo "$REPO" --add-label needs-owner
+          # The implementing agent wrote its Owner section before any hold, so a held pull
+          # request can still say it merges itself. Say what is true instead.
+          body=$(gh pr view "$PR" --repo "$REPO" --json body --jq '.body // ""')
+          fixed=$(REASON="$reason" perl -pe 's/^Nothing, merges itself when green\.?.*$/Held for the owner: $ENV{REASON}. Read it, then merge it yourself./' <<<"$body")
+          if [[ "$fixed" != "$body" ]]; then
+            printf '%s\n' "$fixed" > "$RUNNER_TEMP/body.md"
+            gh pr edit "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"
+          fi
           {
             echo "## 🙋 Needs the owner before merging"; echo
             echo "Why: $reason.$note"
