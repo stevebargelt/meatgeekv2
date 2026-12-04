@@ -123,6 +123,18 @@ describe('device silent (#297, against the stub and a fake simdevice)', () => {
     expect(currentStub().twinRuns).toEqual([SILENT_SIMDEVICE_ARGS, SILENT_SIMDEVICE_ARGS]);
   });
 
+  it('(b) fails when the Alarm is raised less than 2 minutes after the last reading', async () => {
+    const result = await runDeviceSilent({ deviceSilentFault: 'early' });
+
+    expectFailedAt(result, 4, 'less than 2 minutes after the last reading at');
+  });
+
+  it('(b) fails when the Alarm is cleared before it was raised', async () => {
+    const result = await runDeviceSilent({ deviceSilentFault: 'cleared-early' });
+
+    expectFailedAt(result, 5, 'before it was raised at');
+  });
+
   it('(b) fails when simdevice exits 1, and still stops the cook', async () => {
     const result = await runDeviceSilent({}, 'exit1');
 

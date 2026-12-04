@@ -426,8 +426,9 @@ export interface StubOptions {
    *  Device Silent Alarm raised at the stub's clock once
    *  {@link STUB_DEVICE_SILENT_AFTER_MS} has passed since that run, and the next
    *  such run clears it at the stub's clock. `never`: no Alarm is raised;
-   *  `not-cleared`: it never clears. */
-  readonly deviceSilentFault?: 'never' | 'not-cleared';
+   *  `not-cleared`: it never clears; `early`: it is raised 1 minute after the
+   *  reading; `cleared-early`: it is cleared a second before it was raised. */
+  readonly deviceSilentFault?: 'never' | 'not-cleared' | 'early' | 'cleared-early';
   /** #686: how X-Request-ID follows an inbound `traceparent`. By default it is
    *  the traceparent's trace id, else {@link STUB_TRACE_ID}. `ignored`: always
    *  STUB_TRACE_ID; `unsampled-ignored`: a traceparent with flags `00` is
@@ -1365,7 +1366,11 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
             a => a.clearedAt === undefined && a.kind === 'deviceSilent'
           );
           if (silent && options.deviceSilentFault !== 'not-cleared') {
-            silent.clearedAt = new Date(arrivedAt).toISOString();
+            silent.clearedAt = new Date(
+              options.deviceSilentFault === 'cleared-early'
+                ? Date.parse(silent.raisedAt) - 1_000
+                : arrivedAt
+            ).toISOString();
           }
         }
         if (
@@ -2315,7 +2320,12 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
           !cook.alarms?.some(a => a.clearedAt === undefined && a.kind === 'deviceSilent') &&
           options.deviceSilentFault !== 'never'
         ) {
-          const raisedAt = new Date(fakeClock.now()).toISOString();
+          // `early`: 1 minute after the reading the fake simdevice stamps.
+          const raisedAt = new Date(
+            options.deviceSilentFault === 'early'
+              ? Date.parse(TWIN_TIMESTAMP) + 60_000
+              : fakeClock.now()
+          ).toISOString();
           cook.alarms = [
             ...(cook.alarms ?? []),
             { id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt },
