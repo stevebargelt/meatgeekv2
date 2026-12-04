@@ -167,9 +167,9 @@ The command runs these steps in order:
 3. **Install.** This is the first sudo prompt. It creates the `meatgeek`
    user and installs the binaries. It installs a udev rule that gives group
    `meatgeek` the SPI and I2C device nodes. It turns I2C on and installs the
-   units. It creates the device's key and certificate. It installs the
-   collector, its config and its unit, and creates the telemetry key and
-   certificate (an existing one is kept). It starts the controller. It sets every NetworkManager Wi-Fi connection to retry
+   units, the collector's binary, config and unit among them. It creates the
+   device's key and certificate, then the telemetry key and certificate (an
+   existing one is kept). It starts the controller. It sets every NetworkManager Wi-Fi connection to retry
    forever (`connection.autoconnect-retries 0`), so a short Wi-Fi drop never
    leaves the Device offline; a Pi without NetworkManager or without a Wi-Fi
    connection is left alone, and the output says so. It installs and starts
@@ -280,8 +280,10 @@ to change that app, as for onboarding. Nothing in DPS or IoT Hub is deleted,
 and running it again changes nothing (`already revoked`). Then release the
 device in the web app. The script does not change who owns it.
 
-**Release keeps the certificate.** Releasing a device changes only its owner,
-so its collector keeps sending telemetry. Only revoke removes it.
+**Release keeps the certificate.** Release deletes only the device document and bumps
+the twin's claim generation, so the old claim code never works again and the device
+mints a new one. Its cooks stay in the owner's history. Nothing in DPS, IoT Hub or the
+telemetry app changes, so its collector keeps sending telemetry. Only revoke removes it.
 
 The onboarding command refuses a revoked device with exit 4:
 
@@ -382,9 +384,10 @@ readings together; run it while only the Pi is cooking.
 On the Pi:
 
 ```sh
-systemctl status meatgeek-controller meatgeek-pusher
+systemctl status meatgeek-controller meatgeek-pusher meatgeek-otelcol
 journalctl -u meatgeek-pusher -n 100 --no-pager     # registration, twin, publishing
 journalctl -u meatgeek-controller -n 100 --no-pager # sensors, LCD, the local API
+journalctl -u meatgeek-otelcol -n 100 --no-pager    # the collector: what it sends to Azure Monitor
 curl -s http://localhost:3000/api/robots/MeatGeekBot/commands/get_status   # the controller's local API (sudo apt install curl)
 sudo -u meatgeek meatgeek-pusher claim-code --state-dir /var/lib/meatgeek-pusher
 ```
@@ -442,8 +445,8 @@ long`, then no more attempts, means NetworkManager gave up after its few
   after a rejection, so every retry fails until the chip is reset. On 1 Dec
   2026 meatgeek-proto1 failed 155 attempts over 70 minutes, then connected at
   once after a reboot (#554). Onboarding installs a Wi-Fi watchdog for this
-  (`meatgeek-wifi-watchdog.timer`, once a minute). While the default
-  gateway does not answer a ping it restarts NetworkManager after 3 minutes,
+  (`meatgeek-wifi-watchdog.timer`, once a minute). While the Pi has no
+  default route, or its gateway does not answer a ping, it restarts NetworkManager after 3 minutes,
   reloads the Wi-Fi driver (`brcmfmac`) after 6, and reboots after 15, at
   most once an hour. Read what it did:
 
@@ -452,8 +455,8 @@ long`, then no more attempts, means NetworkManager gave up after its few
   systemctl status meatgeek-wifi-watchdog.timer
   ```
 
-  `offline: gateway … does not answer` starts an outage; `restarting
-NetworkManager`, `reloading the Wi-Fi driver` and `rebooting` are its
+  `offline: gateway … does not answer` or `offline: no default route` starts an outage; `restarting
+  NetworkManager`, `reloading the Wi-Fi driver` and `rebooting` are its
   steps; `online again: … after 7m 0s offline` ends it. The step before
   `online again` is the last one the watchdog took, which may or may not be
   what fixed it: the access point can come back on its own. A reboot starts

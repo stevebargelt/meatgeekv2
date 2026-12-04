@@ -52,7 +52,7 @@ output "log_alert_ids" {
 }
 
 output "workbook_id" {
-  description = "ID of the observability workbook stub (content lands in #6)"
+  description = "ID of the MeatGeek health workbook (workbook.tf)"
   value       = azurerm_application_insights_workbook.main.id
 }
 
