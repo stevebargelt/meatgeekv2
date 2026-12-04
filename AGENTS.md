@@ -181,6 +181,7 @@ with a check in the same change.
 | A delete or forced replace in Terraform is named and authorised | `infra-apply-dev.yml` destroy guard, plus a `needs-owner` issue when it refuses; review rule in CODING_STANDARDS.md | #720, MG-76 |
 | No unused export; `crypto` only in its owner modules | `nx lint` (knip) | #754 found 2; #756 added 2 |
 | The review agent's own code changes over 40 lines wait for the owner | home `agent-review.yml` hold | #739 |
+| Every API timer or trigger, and every SignalR message, is named in the LikeC4 model | `architecture-model` job (`check-complete.mjs`) | #756, #296, #252 timers missing |
 | A pull request doing part of an issue never puts a close word before its number | review (agent.yml reads `Part of`) | #354 |
 
 ## What a merge to `main` starts

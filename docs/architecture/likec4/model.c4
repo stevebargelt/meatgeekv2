@@ -354,12 +354,45 @@ model {
             cook sends nothing. Histogram
             meatgeek.alert.accept_lag_ms: from the reach to Apple accepting the notification (aim: under
             30 s).
+
+            The Alarm rule (#296, #298, #297; GLOSSARY.md): on the same readings it raises Smoker out
+            of Range (the Smoker Probe outside the Smoker Range for 2 minutes, checked only after
+            Smoker Ready) and Food Probe Lost (a Food Port with a Cut sends nothing for 30 s), and a
+            reading arriving clears the cook's open Device Silent Alarm. Alarms are kept on the cook
+            as history; stopping the cook clears every open one. alarmNotifications sends them.
+          '''
+        }
+        silentAlarms = component 'Device Silent Alarm' {
+          technology 'Timer trigger, every 30 s'
+          description '''
+            deviceSilentAlarms (#297): lists the running cooks and raises the Device Silent Alarm on a
+            cook whose Device has not been Live for 2 minutes (Live: a Reading within 3 of the
+            Device's reading intervals). A timer, because a silent Device sends nothing to react to.
+            It only raises; recordTargetsReached clears it when a Reading arrives, and
+            alarmNotifications sends it. No SignalR push: an open Cook page shows it on its next read.
+          '''
+        }
+        alarmNotify = component 'Alarm Notifications' {
+          technology 'Timer trigger, every 30 s'
+          description '''
+            alarmNotifications (#296): reads the running cooks with an open, unacknowledged Alarm and
+            sends each one whose Notification is due (when raised, then every 2 minutes) to every
+            phone of the cook's Owner, with the iPhone app's Acknowledge action (category
+            ALARM_RAISED). A timer, so the repeat goes out with no Reading arriving. Dead tokens are
+            deleted as for target notifications.
+          '''
+        }
+        silenceLog = component 'device silence log' {
+          technology 'Timer trigger'
+          description '''
+            deviceSilence (#231, #427): logs, for the device-silent-during-cook log alert, how many
+            devices hold an active cook and have sent no Reading for 10 minutes. It writes nothing.
           '''
         }
         activityRestart = component 'lock-screen restart' {
           technology 'Timer trigger, every minute'
           description '''
-            Keeps a long cook on the lock screen (#252). iOS ends a Live Activity after 8 hours, so
+            restartCookActivities keeps a long cook on the lock screen (#252). iOS ends a Live Activity after 8 hours, so
             7.5 hours after a cook's activity started (its last restart, else the cook's start) the
             timer makes a new broadcast channel, sends every phone a push-to-start on it (the cook's
             start time, the last temperatures, a silent "Still cooking: <name>" banner), ends the old
@@ -738,6 +771,12 @@ model {
       technology 'HTTP/2, channel management API; apns-push-type liveactivity, event start'
       description 'Subscribed to the cook\'s channel; the banner "Cook started: <name>" makes no sound (#251).'
     }
+    cloud.api.silentAlarms -> cloud.api.repos "running cooks, their Devices' newest Reading; the Alarm, If-Match replace"
+    cloud.api.alarmNotify -> cloud.api.repos "running cooks with an open, unacknowledged Alarm; the owner's phones"
+    cloud.api.alarmNotify -> apns 'an Alarm Notification when raised, then every 2 minutes until acknowledged' {
+      technology 'HTTP/2, apns-push-type alert, interruption-level time-sensitive, category ALARM_RAISED'
+    }
+    cloud.api.silenceLog -> cloud.api.repos 'running cooks and their Devices\' newest Reading'
     cloud.api.activityRestart -> cloud.api.repos "running cooks due a restart; the new channel, If-Match replace; the owner's phones"
     cloud.api.activityRestart -> apns 'past 7.5 hours: new channel, push-to-start on it, end the old one' {
       technology 'HTTP/2, apns-push-type liveactivity'
@@ -746,6 +785,7 @@ model {
     apns -> mobile.lockScreen 'start, update, end of the lock-screen activity' {
       description 'Arrives with the app closed. Delivery is proven on the owner\'s iPhone by the steps in apps/ios/README.md.'
     }
+    apns -> mobile.notifications 'Time Sensitive Alarm Notification, with an Acknowledge action'
     apns -> mobile.notifications 'Time Sensitive target notification' {
       description "The app registers its token with POST /users/me/push-tokens (#245). Proven on dev without a phone: a made-up token is deleted when Apple answers its notification BadDeviceToken. Delivery to a phone is not proven yet: the owner's iPhone check (the steps in apps/ios/README.md) proves it."
     }
