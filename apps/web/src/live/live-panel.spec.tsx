@@ -10,6 +10,7 @@ import {
   installFetch,
   jsonResponse,
   makeCook,
+  makeCookChanged,
   makeTemperature,
   recordingSink,
   trackGets,
@@ -264,7 +265,7 @@ describe('live cook panel', () => {
       const panelFor = (cook: Cook) => (
         <ApiProvider client={client}>
           <HubFactoryProvider createHub={hubs.createHub}>
-            <LivePanel cook={cook} onCookStopped={jest.fn()} />
+            <LivePanel cook={cook} onCookStopped={jest.fn()} onCookChanged={jest.fn()} />
           </HubFactoryProvider>
         </ApiProvider>
       );
@@ -591,7 +592,12 @@ describe('live cook panel', () => {
     render(
       <ApiProvider client={createTestClient()}>
         <HubFactoryProvider createHub={hubs.createHub}>
-          <LivePanel cook={COOK} onCookStopped={jest.fn()} onReading={onReading} />
+          <LivePanel
+            cook={COOK}
+            onCookStopped={jest.fn()}
+            onCookChanged={jest.fn()}
+            onReading={onReading}
+          />
         </HubFactoryProvider>
       </ApiProvider>
     );
@@ -638,7 +644,7 @@ describe('live cook panel', () => {
     const panelFor = (cook: Cook) => (
       <ApiProvider client={client}>
         <HubFactoryProvider createHub={hubs.createHub}>
-          <LivePanel cook={cook} onCookStopped={jest.fn()} />
+          <LivePanel cook={cook} onCookStopped={jest.fn()} onCookChanged={jest.fn()} />
         </HubFactoryProvider>
       </ApiProvider>
     );
@@ -668,11 +674,17 @@ describe('live cook panel', () => {
     const hubs = createFakeHubs();
     const onReading = jest.fn();
     const onCookStopped = jest.fn();
+    const onCookChanged = jest.fn();
     const { client, gets } = trackGets(createTestClient());
     const view = render(
       <ApiProvider client={client}>
         <HubFactoryProvider createHub={hubs.createHub}>
-          <LivePanel cook={COOK} onCookStopped={onCookStopped} onReading={onReading} />
+          <LivePanel
+            cook={COOK}
+            onCookStopped={onCookStopped}
+            onCookChanged={onCookChanged}
+            onReading={onReading}
+          />
         </HubFactoryProvider>
       </ApiProvider>
     );
@@ -694,12 +706,14 @@ describe('live cook panel', () => {
         correlation: { id: 'req-1' },
         payload: COMPLETED,
       });
+      hub.emit('cook_changed', makeCookChanged(COOK));
       hub.reconnected();
       hub.close();
     });
 
     expect(onReading).not.toHaveBeenCalled();
     expect(onCookStopped).not.toHaveBeenCalled();
+    expect(onCookChanged).not.toHaveBeenCalled();
     expect(hub.stop).toHaveBeenCalledTimes(1);
     // reconnected would send a backfill GET at once, and close would set a
     // timer to negotiate again: neither happened, even after a minute.

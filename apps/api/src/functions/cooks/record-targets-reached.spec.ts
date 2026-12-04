@@ -431,7 +431,7 @@ describe('recordTargetsReachedHandler', () => {
       expect(outputsOf(ready)).toEqual([]);
     });
 
-    it('sets cook_changed before a batch throws for an unanswered alert; the retry sends it no second time', async () => {
+    it("the host's retry of a batch that threw sends cook_changed again, since the failed attempt's output is never delivered", async () => {
       const h = new Harness();
       startWithWrap(h);
       await h.registerPhone(phoneToken(1));
@@ -445,18 +445,41 @@ describe('recordTargetsReachedHandler', () => {
       await expect(recordTargetsReachedHandler(batch.events, batch.context, h.deps)).rejects.toThrow(
         TargetsNotRecordedError
       );
-      // Set on the binding before the throw; the retry does not set it again.
+      // The host drops the output of an invocation that throws.
       expect(outputsOf(batch.context)).toHaveLength(1);
 
-      // The host retries the same batch: the Milestone is already reached.
+      // The host retries the same batch: the Milestone is already reached, so
+      // nothing changes, and the retry sends the message the attempt lost.
       h.apple.answers.delete(phoneToken(1));
-      const retry = batchOf([
+      const retry = batchOf(
+        [
+          { n: 1, food1Temp: 150 },
+          { n: 2, food1Temp: 151 },
+        ],
+        1
+      );
+      await recordTargetsReachedHandler(retry.events, retry.context, h.deps);
+      expect(outputsOf(retry.context)).toEqual([
+        {
+          binding: signalROutput,
+          value: [
+            {
+              target: 'cook_changed',
+              userId: OWNER,
+              arguments: [expect.objectContaining({ type: 'cook_changed', cookId: COOK })],
+            },
+          ],
+        },
+      ]);
+      expect(h.apple.alerts()).toHaveLength(2);
+
+      // The same batch handed in as a first attempt changes nothing and sends nothing.
+      const again = batchOf([
         { n: 1, food1Temp: 150 },
         { n: 2, food1Temp: 151 },
       ]);
-      await recordTargetsReachedHandler(retry.events, retry.context, h.deps);
-      expect(outputsOf(retry.context)).toEqual([]);
-      expect(h.apple.alerts()).toHaveLength(2);
+      await recordTargetsReachedHandler(again.events, again.context, h.deps);
+      expect(outputsOf(again.context)).toEqual([]);
     });
 
     it('sends nothing for a reading after the cook stopped', async () => {

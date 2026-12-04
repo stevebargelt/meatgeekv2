@@ -13,6 +13,7 @@ import {
   type RecordTargetsReachedDeps,
 } from './record-targets-reached';
 import type { TemperatureUnit } from './target-alerts';
+import { TARGETS_RETRY } from './record-targets-reached';
 import { storedCookRules } from './active-cook/active-cook';
 
 /**
@@ -52,11 +53,19 @@ export interface Output {
 
 const outputsByContext = new WeakMap<InvocationContext, Output[]>();
 
-export function batchOf(readings: Reading[]): { events: unknown[]; context: InvocationContext } {
+/**
+ * The batch as the host hands it in. `retryCount` is the host's retry number
+ * (TARGETS_RETRY): 0 for the first attempt, as the host sets it.
+ */
+export function batchOf(
+  readings: Reading[],
+  retryCount = 0
+): { events: unknown[]; context: InvocationContext } {
   const logs: string[] = [];
   const outputs: Output[] = [];
   const context = {
     invocationId: 'targets-inv',
+    retryContext: { retryCount, maxRetryCount: TARGETS_RETRY.maxRetryCount },
     triggerMetadata: {
       systemPropertiesArray: readings.map(r => ({
         'iothub-connection-device-id': r.deviceId ?? DEVICE,

@@ -47,7 +47,7 @@ export function LivePanel({
 }: {
   cook: Cook;
   onCookStopped: (message: CookStoppedMessage) => void;
-  onCookChanged?: (message: CookChangedMessage) => void;
+  onCookChanged: (message: CookChangedMessage) => void;
   onReading?: (message: TemperatureMessage) => void;
 }) {
   const api = useApi();
@@ -123,8 +123,9 @@ export function LivePanel({
         if (mounted) onCookStoppedRef.current(message);
       },
       onCookChanged: message => {
-        if (message.cookId !== cookId) return;
-        if (mounted) onCookChangedRef.current?.(message);
+        // Unmounting stops the connection first, and a stopped connection
+        // calls nothing, so no `mounted` check is needed here.
+        if (message.cookId === cookId) onCookChangedRef.current(message);
       },
     });
 

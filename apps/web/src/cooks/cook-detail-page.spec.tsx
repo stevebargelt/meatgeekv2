@@ -904,6 +904,49 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     expect(await screen.findByRole('button', { name: 'Acknowledge wrap' })).toBeTruthy();
   });
 
+  it("#734: a cook_changed read that answers after cook_stopped's does not bring the stopped cook back", async () => {
+    const completed: Cook = { ...CUT_COOK, status: 'completed', endTime: REACHED_AT };
+    const slow = deferred<Response>();
+    const answers: (() => Response | Promise<Response>)[] = [
+      () => jsonResponse(200, CUT_COOK),
+      () => slow.promise,
+      () => jsonResponse(200, completed),
+    ];
+    withRoute(CUT_COOK, 'GET', '/cooks/cook-1', () =>
+      (answers.shift() ?? (() => jsonResponse(500, {})))()
+    );
+    const hubs = createFakeHubs();
+    renderPages('/cooks/cook-1', { createHub: hubs.createHub });
+    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    await waitFor(() => expect(hubs.hubs).toHaveLength(1));
+    const hub = hubs.latest();
+    const envelope = {
+      timestamp: REACHED_AT,
+      messageId: '0b5d8a43-8d9b-4f4f-9d3e-2b1d7a1f0c13',
+      deviceId: BRISKET_BOX.id,
+      userId: COOK.userId,
+      correlation: { id: 'targets-inv' },
+    };
+
+    act(() =>
+      hub.emit('cook_changed', {
+        ...envelope,
+        type: 'cook_changed',
+        cookId: 'cook-1',
+        payload: CUT_COOK,
+      })
+    );
+    act(() => hub.emit('cook_stopped', { ...envelope, type: 'cook_stopped', payload: completed }));
+    await waitFor(() => expect(field('Status')).toBe('completed'));
+
+    await act(async () => {
+      slow.resolve(jsonResponse(200, CUT_COOK));
+      await slow.promise;
+    });
+    expect(field('Status')).toBe('completed');
+    expect(answers).toHaveLength(0);
+  });
+
   it('shows the problem when acknowledging fails, keeps the button, and disables it while sending', async () => {
     const late = deferred<Response>();
     withRoute(CUT_COOK, 'POST', ackPath, () => late.promise);

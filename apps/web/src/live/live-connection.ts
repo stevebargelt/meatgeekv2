@@ -30,7 +30,7 @@ export interface LiveConnectionOptions {
   onTemperature: (message: TemperatureMessage) => void;
   onCookStopped: (message: CookStoppedMessage) => void;
   /** #734: a Milestone of one of the owner's running cooks was reached or acknowledged. */
-  onCookChanged?: (message: CookChangedMessage) => void;
+  onCookChanged: (message: CookChangedMessage) => void;
 }
 
 /** Waits before each new negotiate after a failure or a close; the last repeats forever. */
@@ -96,7 +96,7 @@ export function openLiveConnection(options: LiveConnectionOptions): () => void {
       if (isCurrent()) options.onCookStopped(message);
     });
     current.on('cook_changed', message => {
-      if (isCurrent()) options.onCookChanged?.(message);
+      if (isCurrent()) options.onCookChanged(message);
     });
     current.onReconnecting(() => {
       if (isCurrent()) options.onStatus('reconnecting');

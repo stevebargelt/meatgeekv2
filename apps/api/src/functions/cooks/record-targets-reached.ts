@@ -59,10 +59,12 @@ import { updateCookActivity, updateFailedMessage } from './cook-activity';
  * OPEN COOK PAGES (#734). When the write changed the state of one of the cook's
  * Milestones (one was reached), `cook_changed` goes to the cook's owner over
  * SignalR, so an open Cook page reads the cook again. It is set on this
- * function's output binding once every cook of the batch is handled, before
- * the batch throws for a failure. The host's retry finds the Milestone already
- * reached and sets nothing, so a message the host did not deliver for a failed
- * invocation is lost, and the page shows the Milestone on its next read.
+ * function's output binding once every cook of the batch is handled. The host
+ * delivers no output of an invocation that throws, and its retry finds the
+ * Milestone already reached, so a retry (`retryContext.retryCount` above 0)
+ * sends `cook_changed` for every running cook of the batch instead. Only a
+ * batch whose last retry fails too loses it; the page then shows the Milestone
+ * on its next read.
  *
  * LOCK SCREEN (#250). After the alerts, the cook's lock-screen activity is
  * sent its update through the cook's broadcast channel (./cook-activity.ts):
@@ -335,8 +337,11 @@ export async function recordTargetsReachedHandler(
   }
 
   const repository = deps.getRepository();
-  // #734: one `cook_changed` per cook whose Milestones this batch changed.
+  // #734: one `cook_changed` per cook whose Milestones this batch changed, and
+  // on the host's retry one per running cook of the batch: the failed attempt's
+  // message was never delivered, and the retry cannot tell which cooks it named.
   const changed: SignalROutputMessage[] = [];
+  const resend = (context.retryContext?.retryCount ?? 0) > 0;
   const outcomes = await Promise.all(
     [...devices.values()].map(async device => {
       const none = { alerts: NO_ALERTS, activityUpdates: 0, tagMismatch: 0 };
@@ -362,11 +367,8 @@ export async function recordTargetsReachedHandler(
         if (result.outcome === 'notActive' || result.stored.deviceId !== device.deviceId) {
           return noCook;
         }
-        if (
-          result.outcome === 'updated' &&
-          before !== undefined &&
-          milestonesChanged(before, result.stored)
-        ) {
+        // `before` is unset only when the write ran no change; then nothing changed.
+        if (resend || milestonesChanged(before ?? result.stored, result.stored)) {
           changed.push(cookChangedMessage(device.userId, result.cook, context.invocationId));
         }
         const counted = readingsOfCook(result.stored, device.readings);

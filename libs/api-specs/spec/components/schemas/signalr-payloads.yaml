@@ -182,7 +182,10 @@ CookChangedMessage:
     when one of its Milestones changes state on the server: the Milestone rule
     on the reading stream reached it, or POST
     /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledged it. A
-    reading or an acknowledge that changes no Milestone sends nothing. An open
+    reading or an acknowledge that changes no Milestone sends nothing, except
+    the host's retry of a reading batch that failed: no message of the failed
+    attempt was delivered, so the retry sends it for each running cook of the
+    batch, whether or not it changed. A client reads the cook again either way. An open
     Cook page reads the cook again on it; `payload` is the cook as stored
     after the change, in status `active`. When the reading stream sent it,
     `correlation.id` is that invocation's id.

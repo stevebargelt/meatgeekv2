@@ -780,7 +780,7 @@ model {
     // Cook lifecycle.
     cloud.api.cooks -[event]-> cloud.realtime 'cook_started, cook_stopped, cook_changed to the owning userId' {
       technology 'SignalR output binding, hub temperatureHub'
-      description 'Emitted only after the Cosmos write succeeds. cook_changed (#734) is sent when a Milestone acknowledge, or the target rule on the reading stream, changed a Milestone of a running cook. The envelope carries CorrelationContext { id }: the correlation.id the Pi stamps on every reading for the rest of the cook.'
+      description 'Emitted only after the Cosmos write succeeds. cook_changed (#734) is sent when a Milestone acknowledge, or the target rule on the reading stream, changed a Milestone of a running cook. The envelope carries CorrelationContext { id }: for cook_started and cook_stopped, the correlation.id the Pi stamps on every reading for the rest of the cook; for cook_changed, the correlation id of the acknowledge request, or the invocation id of the target rule.'
     }
 
     // Chart read model (HAR-86): the change feed folds readings into hourly rollups.
