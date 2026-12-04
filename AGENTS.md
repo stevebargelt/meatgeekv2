@@ -169,6 +169,20 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   staged `tools/mutation/workflow/mutation.yml`). `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
+### Rules that past mistakes made, and what enforces each
+
+Each row is a mistake agents made here. When a correction repeats a rule that only review enforces, replace review
+with a check in the same change.
+
+| Rule | Enforced by | Broke on |
+|---|---|---|
+| A staged workflow is installed before its pull request merges | CI job `staged-workflows` | #731, #712, #743, #742 |
+| A Prometheus alert rule's `for` is `PT1M` or more (Azure rejects less, at apply only) | `tf-static-checks.sh` check 22 | #742 (fixed in #753) |
+| A delete or forced replace in Terraform is named and authorised | `infra-apply-dev.yml` destroy guard, plus a `needs-owner` issue when it refuses; review rule in CODING_STANDARDS.md | #720, MG-76 |
+| No unused export; `crypto` only in its owner modules | `nx lint` (knip) | #754 found 2; #756 added 2 |
+| The review agent's own code changes over 40 lines wait for the owner | home `agent-review.yml` hold | #739 |
+| A pull request doing part of an issue never puts a close word before its number | review (agent.yml reads `Part of`) | #354 |
+
 ## What a merge to `main` starts
 
 1. `ci.yml` (CI/CD Pipeline) runs on the push.
