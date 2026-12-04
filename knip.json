@@ -2,7 +2,6 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "include": ["exports", "types", "nsExports", "nsTypes", "enumMembers", "duplicates"],
   "ignoreWorkspaces": [
-    "apps/web-e2e",
     "apps/collector",
     "apps/ios",
     "apps/hat",
@@ -13,6 +12,7 @@
   ],
   "workspaces": {
     ".": {
+      "includeEntryExports": true,
       "entry": [
         "libs/api-specs/src/index.ts",
         "libs/api-specs/**/*.spec.ts",
@@ -32,8 +32,13 @@
       "project": ["src/**/*.{ts,tsx}"]
     },
     "libs/api-interfaces": {
-      "entry": ["src/**/*.spec.ts"],
+      "includeEntryExports": true,
+      "entry": ["src/index.ts", "src/**/*.spec.ts"],
       "project": ["src/**/*.ts"]
+    },
+    "apps/web-e2e": {
+      "entry": ["**/*.ts"],
+      "project": ["**/*.ts"]
     }
   },
   "webpack": false

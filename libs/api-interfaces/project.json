@@ -15,7 +15,17 @@
     },
     "lint": {
       "executor": "nx:run-commands",
-      "options": { "command": "node tools/lint-baseline/check.mjs libs/api-interfaces && npx knip --no-config-hints --workspace libs/api-interfaces" }
+      "inputs": [
+        "default",
+        "^production",
+        "{workspaceRoot}/.eslintrc.json",
+        "{workspaceRoot}/.eslintrc.type-aware.json",
+        "{workspaceRoot}/eslint.config.js",
+        "{workspaceRoot}/tools/lint-baseline/**/*",
+        "{workspaceRoot}/knip.json",
+        { "projects": ["api", "web", "web-e2e", "api-interfaces", "api-specs"], "input": "default" }
+      ],
+      "options": { "command": "node tools/lint-baseline/check.mjs libs/api-interfaces && npx knip --no-config-hints" }
     },
     "test": {
       "executor": "@nx/jest:jest",

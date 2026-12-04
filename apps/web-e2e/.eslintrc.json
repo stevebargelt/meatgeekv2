@@ -13,7 +13,8 @@
     {
       "files": ["src/fakes/api.ts", "src/fakes/entra.ts"],
       "rules": {
-        "@typescript-eslint/no-restricted-imports": "off"
+        "@typescript-eslint/no-restricted-imports": "off",
+        "no-restricted-syntax": "off"
       }
     }
   ]

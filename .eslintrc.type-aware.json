@@ -44,6 +44,17 @@
               }
             ]
           }
+        ],
+        "no-restricted-syntax": [
+          "error",
+          {
+            "selector": "CallExpression[callee.name='require'][arguments.0.value=/^(node:)?crypto$/]",
+            "message": "Global APIs have one owner (docs/agents/coding-standards.md): take hashes and random ids from the module that owns them, or add a new owner to the list in the project's .eslintrc.json."
+          },
+          {
+            "selector": "ImportExpression[source.value=/^(node:)?crypto$/]",
+            "message": "Global APIs have one owner (docs/agents/coding-standards.md): take hashes and random ids from the module that owns them, or add a new owner to the list in the project's .eslintrc.json."
+          }
         ]
       }
     }

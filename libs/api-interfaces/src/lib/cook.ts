@@ -19,7 +19,7 @@ export type TemperatureChannel = keyof TargetTemperatures;
  * device's clock), so a reading that arrives late still says when the target
  * was reached.
  */
-export interface TargetReached {
+interface TargetReached {
   reachedAt: string;
 }
 
@@ -37,7 +37,7 @@ export type FoodPort = 1 | 2 | 3 | 4;
  * above it on two Readings in a row, then reached, then acknowledged by the
  * Owner.
  */
-export type MilestoneState = 'pending' | 'reached' | 'acknowledged';
+type MilestoneState ='pending' | 'reached' | 'acknowledged';
 
 /**
  * A Food Probe temperature for one Cut that calls for an action (GLOSSARY.md).
@@ -177,17 +177,11 @@ export interface StartCookRequest {
 }
 
 /** A Milestone as the Owner writes it: the server sets its state. */
-export type MilestoneRequest = Pick<Milestone, 'id' | 'temperature' | 'action' | 'smokerTarget'>;
+type MilestoneRequest =Pick<Milestone, 'id' | 'temperature' | 'action' | 'smokerTarget'>;
 
 /** A Cut as the Owner writes it, on start and on PUT /cooks/{cookId}/targets. */
 export interface CutRequest extends Omit<Cut, 'milestones'> {
   milestones: MilestoneRequest[];
-}
-
-/** Body of PUT /cooks/{cookId}/targets (#294): the whole set after the save. */
-export interface UpdateCookTargetsRequest {
-  smokerTarget?: number;
-  cuts: CutRequest[];
 }
 
 /** Body of PUT /cooks/{cookId}/smoker-target (#369): the new Smoker Target, °F. */
@@ -198,17 +192,6 @@ export interface UpdateSmokerTargetRequest {
 /** Body of PUT /cooks/{cookId}/smoker-range (#369): the new Smoker Range, ±°F. */
 export interface UpdateSmokerRangeRequest {
   smokerRange: number;
-}
-
-/**
- * Request to update a cook session
- */
-export interface UpdateCookRequest {
-  name?: string;
-  status?: CookStatus;
-  notes?: string;
-  rating?: number;
-  endTime?: string;
 }
 
 export interface ListCooksRequest {
@@ -244,14 +227,6 @@ export interface CookListResponse {
   hasMore: boolean;
   /** Opaque cursor for the next page; absent when `hasMore` is false. */
   continuationToken?: string;
-}
-
-export interface CookSummary {
-  cookId: string;
-  totalDuration: number; // minutes
-  averageSmokerTemp: number;
-  peakSmokerTemp: number;
-  temperatureStability: number; // percentage
 }
 
 /**
