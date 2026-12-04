@@ -71,7 +71,8 @@ The span carries six attributes, from `getStandardDimensions` in `correlation.ts
 | `component` | `function` |
 | `environment` | `ENVIRONMENT`, default `dev` |
 
-No other API span or log carries them. The storage path (IoT Hub routing Readings into Cosmos DB) runs no Function,
+No other API span or log carries all six; the one other API span that carries `device.id` is `claimDevice`, below.
+The storage path (IoT Hub routing Readings into Cosmos DB) runs no Function,
 so it records nothing of its own.
 
 The span lands as one `requests` row. The Azure Monitor exporter names a CONSUMER span's row after its
@@ -87,6 +88,20 @@ requests
 
 When the message had a `traceparent`, `operation_Id` is the Device's trace id; `customDimensions` holds the six
 attributes above.
+
+### One span per claim: `claimDevice`
+
+`POST /devices/claim` (`apps/api/src/functions/devices/claim-device.ts`) wraps each request in one span,
+`claimDevice`, from the `meatgeek-api` tracer. It carries:
+
+| Attribute | Value |
+| --- | --- |
+| `meatgeek.claim.outcome` | `unauthenticated`, `invalid`, `refused`, `twin_failed`, `created`, `retried`, `name_conflict` or `store_failed` |
+| `meatgeek.claim.refusal` | on a refusal only: `no_twin`, `no_code`, `wrong_code`, `generation_mismatch`, `expired`, `consumed` or `owned_by_other` |
+| `device.id` | the Device id from the request body, once the body is valid |
+
+The refusal reason is never returned to the caller (it gets 403 `CLAIM_REFUSED`); the span and the log line
+`claimDevice refused: <reason>` are where it shows.
 
 ### Metrics
 
