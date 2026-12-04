@@ -54,6 +54,19 @@ function world() {
   return { apple, deps, pushes };
 }
 
+// The attributes type and the banner body are module-level constants. The two
+// tests that name them load a fresh copy of the module inside the test so that
+// StrykerJS, which switches mutants per test, runs them against each mutant of
+// those constants; the copy imported at file load keeps the values it loaded with.
+function freshStartCookActivities(): typeof startCookActivities {
+  let start!: typeof startCookActivities;
+  jest.isolateModules(() => {
+    const module: typeof import('./cook-activity-start') = require('./cook-activity-start');
+    start = module.startCookActivities;
+  });
+  return start;
+}
+
 describe('startCookActivities', () => {
   it('starts the activity on each phone with a push-to-start token', async () => {
     const { deps, pushes } = world();
@@ -77,7 +90,7 @@ describe('startCookActivities', () => {
   it('every start push carries alert.title AND alert.body, and no sound (iOS drops one without a body)', async () => {
     const { deps, pushes } = world();
 
-    await startCookActivities(cook, [phone(1), phone(2)], 'celsius', deps);
+    await freshStartCookActivities()(cook, [phone(1), phone(2)], 'celsius', deps);
 
     expect(pushes()).toHaveLength(2);
     for (const { aps } of pushes()) {
@@ -91,7 +104,7 @@ describe('startCookActivities', () => {
   it('the activity is the cook, subscribed to its broadcast channel', async () => {
     const { deps, pushes } = world();
 
-    await startCookActivities(cook, [phone(1)], 'celsius', deps);
+    await freshStartCookActivities()(cook, [phone(1)], 'celsius', deps);
 
     const [{ aps }] = pushes();
     expect(aps).toMatchObject({

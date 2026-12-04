@@ -568,21 +568,28 @@ describe('POST /recipes', () => {
 // the cook methods) as covered only by the tests that load its module; loaded
 // at file load, they would count as covered only by suites that load main.ts in
 // a test, and no test here would run against their mutants.
+// A beforeEach is outside the test too: StrykerJS switches mutants per test, so
+// each test calls freshHandlers() itself.
 describe('recipe values the contract allows', () => {
-  let create: typeof createRecipeHandler;
-  let list: typeof listRecipesHandler;
-  beforeEach(() => {
+  function freshHandlers(): {
+    create: typeof createRecipeHandler;
+    list: typeof listRecipesHandler;
+  } {
+    let create!: typeof createRecipeHandler;
+    let list!: typeof listRecipesHandler;
     jest.isolateModules(() => {
       const createModule: typeof import('./create-recipe') = require('./create-recipe');
       const listModule: typeof import('./list-recipes') = require('./list-recipes');
       create = createModule.createRecipeHandler;
       list = listModule.listRecipesHandler;
     });
-  });
+    return { create, list };
+  }
 
   it.each(['beef', 'pork', 'chicken', 'fish', 'vegetarian', 'other'])(
     'POST accepts meatType %s, and GET filters by it',
     async meatType => {
+      const { create, list } = freshHandlers();
       const { deps } = setup();
       const { ctx } = context();
 
@@ -597,6 +604,7 @@ describe('recipe values the contract allows', () => {
   );
 
   it.each(['smoke', 'grill', 'roast', 'braise'])('POST accepts cookMethod %s', async cookMethod => {
+    const { create } = freshHandlers();
     const { deps } = setup();
     const { ctx } = context();
 
@@ -611,6 +619,7 @@ describe('recipe values the contract allows', () => {
   });
 
   it.each([-50, 0, 49, 1000])('POST accepts a target of %d°F', async temp => {
+    const { create } = freshHandlers();
     const { deps } = setup();
     const { ctx } = context();
 
@@ -625,6 +634,7 @@ describe('recipe values the contract allows', () => {
   });
 
   it('POST refuses a target below -50°F, naming the range', async () => {
+    const { create } = freshHandlers();
     const { fake, deps } = setup();
     const { ctx } = context();
 

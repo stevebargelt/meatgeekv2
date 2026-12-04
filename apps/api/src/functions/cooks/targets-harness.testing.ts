@@ -199,6 +199,8 @@ export class Harness {
   readonly lockScreen = new FakeApnsTransport();
   readonly meter = new RecordingMeter();
   unit: TemperatureUnit = 'fahrenheit';
+  /** The handler each batch goes to; a test may swap in a freshly loaded one. */
+  handler: typeof recordTargetsReachedHandler = recordTargetsReachedHandler;
   readonly deps: RecordTargetsReachedDeps = {
     ownerOf: async deviceId => (deviceId === DEVICE ? OWNER : undefined),
     getRepository: () => this.repository,
@@ -274,7 +276,7 @@ export class Harness {
   /** One batch, with the clock left where the test put it. */
   async sendAsIs(...readings: Reading[]): Promise<InvocationContext> {
     const { events, context } = batchOf(readings);
-    await recordTargetsReachedHandler(events, context, this.deps);
+    await this.handler(events, context, this.deps);
     return context;
   }
 
