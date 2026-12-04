@@ -435,7 +435,7 @@ Cost data reaches budgets several hours late, and Azure evaluates them a few tim
 ## Planned
 
 [#433](https://github.com/stevebargelt/meatgeekv2/issues/433) specifies the rest and splits it into tickets. In
-short, none of this exists yet:
+short, the pieces are built but no Device has been seen sending through them yet:
 
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi
   ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)). In dev, `modules/native-otlp`
