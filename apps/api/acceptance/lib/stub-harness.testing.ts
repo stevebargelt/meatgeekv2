@@ -421,6 +421,14 @@ export interface StubOptions {
    *  `first-reading`: it is raised at the first; `not-cleared`: it never clears;
    *  `cleared-first`: it clears at the first reading back, not the second. */
   readonly foodProbeFault?: 'never' | 'first-reading' | 'not-cleared' | 'cleared-first';
+  /** #297: the Device Silent rule after the device-silent group's `simdevice
+   *  --twin --count 1 --interval 2s`. By default, `GET /cooks/{cookId}` shows a
+   *  Device Silent Alarm raised at the stub's clock once
+   *  {@link STUB_DEVICE_SILENT_AFTER_MS} has passed since that run, and the next
+   *  such run clears it at the stub's clock. `never`: no Alarm is raised;
+   *  `not-cleared`: it never clears; `early`: it is raised 1 minute after the
+   *  reading; `cleared-early`: it is cleared a second before it was raised. */
+  readonly deviceSilentFault?: 'never' | 'not-cleared' | 'early' | 'cleared-early';
   /** #686: how X-Request-ID follows an inbound `traceparent`. By default it is
    *  the traceparent's trace id, else {@link STUB_TRACE_ID}. `ignored`: always
    *  STUB_TRACE_ID; `unsampled-ignored`: a traceparent with flags `00` is
@@ -511,7 +519,7 @@ interface StubCook {
 
 interface StubAlarm {
   id: string;
-  kind: 'smokerOutOfRange' | 'foodProbeLost';
+  kind: 'smokerOutOfRange' | 'foodProbeLost' | 'deviceSilent';
   raisedAt: string;
   temperature?: number;
   /** #298: foodProbeLost only. */
@@ -530,6 +538,13 @@ const FOOD_ALARM_READINGS_FROM = Date.parse('2026-11-19T17:16:00.000Z');
 /** ±°F: the Owner's default Smoker Range in the stub. Wide (as an Owner may
  *  set it, up to 200), so a proof that relies on a narrower range must set it. */
 export const STUB_DEFAULT_SMOKER_RANGE = 100;
+
+/** #297: the device-silent group's simdevice run, which the stub's Device
+ *  Silent rule hears. */
+const DEVICE_SILENT_RUN = '--twin --count 1 --interval 2s --timeout 60s';
+/** #297: a Live window at the default 30 s reading interval (90 s) plus the
+ *  rule's 2 minutes: how long after that run the stub raises the Alarm. */
+export const STUB_DEVICE_SILENT_AFTER_MS = 90_000 + 120_000;
 
 /** #370: a cook started without a Smoker Target, as toCook returns it. */
 const noSmokerTarget = (): Pick<StubCook, 'smokerTargets' | 'smokerRange' | 'smokerReady'> => ({
@@ -891,6 +906,10 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
    *  the simulated device's current reading until another send replaces it. */
   let twinReading: { timestamp: string; cookId: string | null } | undefined;
   let alarmReadingsAt = ALARM_READINGS_FROM;
+  /** #297: cook id → the stub's clock when the device-silent group's run last
+   *  sent it a reading. Only those cooks fall silent, so no other group's
+   *  cook gets a Device Silent Alarm however long its fake time runs. */
+  const deviceSilentHeard = new Map<string, number>();
   let foodAlarmReadingsAt = FOOD_ALARM_READINGS_FROM;
   let simPolls = 0;
   const simVisibleFromPoll = options.simVisibleFromPoll ?? 3;
@@ -1338,6 +1357,22 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
         // #296: an --interval 30s run is the smoker-ready group's excursion or
         // return; the stub stamps its readings and runs only the Alarm rule.
         const alarmRun = args.includes('30s');
+        // #297: the device-silent group's reading arrives: the Device is
+        // heard, and an open Device Silent Alarm clears at its arrival.
+        if (tagged && args.join(' ') === DEVICE_SILENT_RUN) {
+          const arrivedAt = fakeClock.now();
+          deviceSilentHeard.set(tagged.id, arrivedAt);
+          const silent = tagged.alarms?.find(
+            a => a.clearedAt === undefined && a.kind === 'deviceSilent'
+          );
+          if (silent && options.deviceSilentFault !== 'not-cleared') {
+            silent.clearedAt = new Date(
+              options.deviceSilentFault === 'cleared-early'
+                ? Date.parse(silent.raisedAt) - 1_000
+                : arrivedAt
+            ).toISOString();
+          }
+        }
         if (
           args.join(' ').includes('--count 2') &&
           !alarmRun &&
@@ -2275,6 +2310,27 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
             candidate.id === id &&
             (candidate.userId === userId || options.cookItemFault === 'peer-reads')
         );
+        // #297: stands in for the Device Silent timer (device-silent-alarms.ts).
+        const heard = cook ? deviceSilentHeard.get(cook.id) : undefined;
+        if (
+          cook &&
+          heard !== undefined &&
+          cook.status === 'active' &&
+          fakeClock.now() - heard >= STUB_DEVICE_SILENT_AFTER_MS &&
+          !cook.alarms?.some(a => a.clearedAt === undefined && a.kind === 'deviceSilent') &&
+          options.deviceSilentFault !== 'never'
+        ) {
+          // `early`: 1 minute after the reading the fake simdevice stamps.
+          const raisedAt = new Date(
+            options.deviceSilentFault === 'early'
+              ? Date.parse(TWIN_TIMESTAMP) + 60_000
+              : fakeClock.now()
+          ).toISOString();
+          cook.alarms = [
+            ...(cook.alarms ?? []),
+            { id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt },
+          ];
+        }
         if (cook) {
           send(200, cook, route);
         } else if (id.startsWith('active-device:') && options.cookItemFault === 'lock-reads') {

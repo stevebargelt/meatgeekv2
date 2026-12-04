@@ -145,9 +145,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
       .map(line => /\s(\d{3})\s/.exec(line)?.[1]);
     // In file order: the three fresh devices are new (201: cooks lifecycle,
     // devices, temperatures); the owner already held the simulated device
-    // (200, device twin), and its later groups claim it again with the same
-    // code (200: history cookId, milestone reached, isolation, live
-    // temperature, smoker ready, round trip); the
+    // (200, device silent), and its later groups claim it again with the same
+    // code (200: device twin, history cookId, milestone reached, isolation,
+    // live temperature, smoker ready, round trip); the
     // chart device was held too (200). HAR-142: between them, the owner's claims in the
     // claim group (three refusals, the claim, its retry), the release group
     // (both devices, then the old code after the release) and the revoke
@@ -157,7 +157,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
       ...['403', '403', '403', '201', '200'],
       ...['201', '201', '403'],
       '201',
-      ...['200', '201', '200', '200', '200', '200', '200', '200', '201', '200'],
+      ...['200', '200', '201', '200', '200', '200', '200', '200', '200', '201', '200'],
     ]);
     // HAR-145: one POST /devices, the devices group's proof that the removed
     // route is not served; it registers nothing.

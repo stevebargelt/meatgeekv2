@@ -1,4 +1,5 @@
 /** #749: split from the acceptance self-test; the stub, fakes and fake clock are in lib/stub-harness.testing.ts. */
+import { RAISE_POLL } from './proofs/device-silent.proof';
 import { START_RETRY, startConnection } from './lib/signalr';
 import {
   SIGNALR_CLIENT_TOKEN,
@@ -49,8 +50,10 @@ describe('SignalR start() retries a throttled service (HAR-77, against the stub)
     }
     expect(negotiates()).toBe(SIGNALR_GROUPS.length * 5);
     // HAR-120: each of them slept the live 1, 2, 4 and 8 s between its five
-    // attempts, on the fake clock.
-    expect(fakeClock.slept.slice(0, 4 * SIGNALR_GROUPS.length)).toEqual(
+    // attempts, on the fake clock; the device-silent group's 10 s polls,
+    // which sort among them, left out.
+    const retries = fakeClock.slept.filter(ms => ms !== RAISE_POLL.intervalMs);
+    expect(retries.slice(0, 4 * SIGNALR_GROUPS.length)).toEqual(
       SIGNALR_GROUPS.flatMap(() => START_RETRY.delaysMs)
     );
     expect(START_RETRY.delaysMs).toEqual([1_000, 2_000, 4_000, 8_000]);
