@@ -55,6 +55,13 @@ the first that exits `1`:
    relationship to an element that does not exist);
 2. `scripts/check-honesty.mjs`, which enforces the honesty convention below and
    names every offender.
+3. `scripts/selftest-complete.mjs`, the completeness check's own tests;
+4. `scripts/check-complete.mjs`, which fails when something the API runs on its own
+   (each non-HTTP function `apps/api/src/main.ts` registers: timers, Event Hub and
+   Cosmos change-feed triggers) or a SignalR message in `libs/api-specs/spec/openapi.yaml`
+   (`x-signalr.messages`) is named nowhere in the model. Name it on the element that
+   runs or carries it. Something that does not belong in the model goes in
+   `scripts/complete-allowlist.json` with the reason as its value.
 
 Run it before you push; CI's `architecture-model` job runs the same script.
 Further checks will be appended to `check` over time, so always call the script

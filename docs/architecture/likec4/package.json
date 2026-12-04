@@ -5,8 +5,8 @@
   "description": "MeatGeek V2 architecture model (LikeC4). Source of truth for architecture diagrams.",
   "license": "MIT",
   "scripts": {
-    "check": "likec4 validate . && node scripts/check-honesty.mjs",
-    "check:selftest": "node scripts/selftest-honesty.mjs",
+    "check": "likec4 validate . && node scripts/check-honesty.mjs && node scripts/selftest-complete.mjs && node scripts/check-complete.mjs",
+    "check:selftest": "node scripts/selftest-honesty.mjs && node scripts/selftest-complete.mjs",
     "start": "likec4 start .",
     "build": "likec4 build . -o dist"
   },
