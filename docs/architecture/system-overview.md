@@ -125,7 +125,7 @@ The Event Hub → Functions → SignalR broadcast path is **live end to end**: I
 - **Dual-path telemetry processing** for resilience and performance
 - **Direct IoT Hub routing** to CosmosDB for guaranteed storage
 - **Event Hub triggers** for lightweight real-time processing (on `main` since HAR-60: `broadcastTemperature` in the API app)
-- **SignalR broadcasts** for immediate client updates (the API sends cook lifecycle events to the owner and, since HAR-60, `temperature` readings to the device owner; the web app's live panel receives `temperature` and `cook_stopped`)
+- **SignalR broadcasts** for immediate client updates (the API sends cook lifecycle events to the owner and, since HAR-60, `temperature` readings to the device owner; the web app's live panel receives `temperature`, `cook_stopped` and `cook_changed`)
 - **Cook session events** for business logic coordination
 
 #### Device Cook Session Management

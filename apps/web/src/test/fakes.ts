@@ -2,6 +2,7 @@ import type { AccountInfo } from '@azure/msal-browser';
 import type { ApiClient, Cook, Device } from '../api/client';
 import type { AppConfig } from '../config/config';
 import type {
+  CookChangedMessage,
   HubFactory,
   HubMessages,
   LiveHub,
@@ -247,6 +248,20 @@ export function makeTemperature(overrides: Partial<TemperatureMessage> = {}): Te
     smokerTemp: 225,
     food1Temp: 150,
     ...overrides,
+  };
+}
+
+/** A `cook_changed` message (#734) carrying `cook`, as the hub sends it. */
+export function makeCookChanged(cook: Cook): CookChangedMessage {
+  return {
+    type: 'cook_changed',
+    timestamp: '2026-11-20T15:00:00.000Z',
+    messageId: '0b5d8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11',
+    deviceId: cook.deviceId,
+    userId: cook.userId,
+    cookId: cook.id,
+    correlation: { id: 'targets-inv' },
+    payload: cook,
   };
 }
 

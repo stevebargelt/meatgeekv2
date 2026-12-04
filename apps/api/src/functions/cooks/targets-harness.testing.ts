@@ -13,6 +13,7 @@ import {
   type RecordTargetsReachedDeps,
 } from './record-targets-reached';
 import type { TemperatureUnit } from './target-alerts';
+import { TARGETS_RETRY } from './record-targets-reached';
 import { storedCookRules } from './active-cook/active-cook';
 
 /**
@@ -44,10 +45,27 @@ export interface Reading {
   deviceId?: string;
 }
 
-export function batchOf(readings: Reading[]): { events: unknown[]; context: InvocationContext } {
+/** One value an invocation set on an output binding. */
+export interface Output {
+  readonly binding: unknown;
+  readonly value: unknown;
+}
+
+const outputsByContext = new WeakMap<InvocationContext, Output[]>();
+
+/**
+ * The batch as the host hands it in. `retryCount` is the host's retry number
+ * (TARGETS_RETRY): 0 for the first attempt, as the host sets it.
+ */
+export function batchOf(
+  readings: Reading[],
+  retryCount = 0
+): { events: unknown[]; context: InvocationContext } {
   const logs: string[] = [];
+  const outputs: Output[] = [];
   const context = {
     invocationId: 'targets-inv',
+    retryContext: { retryCount, maxRetryCount: TARGETS_RETRY.maxRetryCount },
     triggerMetadata: {
       systemPropertiesArray: readings.map(r => ({
         'iothub-connection-device-id': r.deviceId ?? DEVICE,
@@ -58,9 +76,10 @@ export function batchOf(readings: Reading[]): { events: unknown[]; context: Invo
     log: (...args: unknown[]) => logs.push(args.map(String).join(' ')),
     warn: (...args: unknown[]) => logs.push(args.map(String).join(' ')),
     error: (...args: unknown[]) => logs.push(args.map(String).join(' ')),
-    extraOutputs: { set: () => undefined },
+    extraOutputs: { set: (binding: unknown, value: unknown) => outputs.push({ binding, value }) },
     logs,
   } as unknown as InvocationContext;
+  outputsByContext.set(context, outputs);
   const events = readings.map(({ n, cookId, deviceId: _deviceId, ...temps }) => ({
     timestamp: at(n),
     cookId: cookId === undefined ? COOK : cookId,
@@ -71,6 +90,11 @@ export function batchOf(readings: Reading[]): { events: unknown[]; context: Invo
 
 export function logsOf(context: InvocationContext): string[] {
   return (context as unknown as { logs: string[] }).logs;
+}
+
+/** What the invocation set on its output bindings, in order (#734). */
+export function outputsOf(context: InvocationContext): Output[] {
+  return outputsByContext.get(context) ?? [];
 }
 
 /** Apple's answer to one push, or `'no-answer'` for a network failure. */

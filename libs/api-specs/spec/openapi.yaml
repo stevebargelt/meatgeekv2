@@ -129,6 +129,8 @@ x-signalr:
       $ref: '#/components/schemas/CookStartedMessage'
     cook_stopped:
       $ref: '#/components/schemas/CookStoppedMessage'
+    cook_changed:
+      $ref: '#/components/schemas/CookChangedMessage'
 
 components:
   securitySchemes:
@@ -318,6 +320,8 @@ components:
       $ref: './components/schemas/signalr-payloads.yaml#/CookStartedMessage'
     CookStoppedMessage:
       $ref: './components/schemas/signalr-payloads.yaml#/CookStoppedMessage'
+    CookChangedMessage:
+      $ref: './components/schemas/signalr-payloads.yaml#/CookChangedMessage'
 
     # The iOS lock-screen activity's attributes and content state (#271).
     CookActivityAttributes:

@@ -10,6 +10,7 @@
 #   - temperature  : broadcastTemperatureHandler in apps/api/src/functions/signalr/broadcast-temperature.ts
 #   - cook_started : buildCookEnvelope in apps/api/src/functions/signalr/envelope.ts
 #   - cook_stopped : buildCookEnvelope in apps/api/src/functions/signalr/envelope.ts
+#   - cook_changed : buildCookEnvelope in apps/api/src/functions/signalr/envelope.ts
 # apps/api/src/contract/contract.spec.ts builds one of each with that code and
 # validates it against these schemas.
 #
@@ -169,6 +170,57 @@ CookStoppedMessage:
     userId:
       type: string
       description: The cook's owner.
+    correlation:
+      $ref: '#/CorrelationContext'
+    payload:
+      $ref: './cook.yaml#/Cook'
+
+CookChangedMessage:
+  type: object
+  description: |
+    SignalR target `cook_changed` (#734). Sent to the owner of a running cook
+    when one of its Milestones changes state on the server: the Milestone rule
+    on the reading stream reached it, or POST
+    /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledged it. A
+    reading or an acknowledge that changes no Milestone sends nothing, except
+    the host's retry of a reading batch that failed: no message of the failed
+    attempt was delivered, so the retry sends it for each running cook of the
+    batch, whether or not it changed. A client reads the cook again either way. An open
+    Cook page reads the cook again on it; `payload` is the cook as stored
+    after the change, in status `active`. When the reading stream sent it,
+    `correlation.id` is that invocation's id.
+  required:
+    - type
+    - timestamp
+    - messageId
+    - deviceId
+    - userId
+    - cookId
+    - correlation
+    - payload
+  additionalProperties: false
+  properties:
+    type:
+      type: string
+      enum:
+        - cook_changed
+    timestamp:
+      type: string
+      format: date-time
+      description: When the message was built.
+    messageId:
+      type: string
+      format: uuid
+      description: Random UUID per message, for client-side de-duplication.
+    deviceId:
+      type: string
+      description: The cook's device.
+    userId:
+      type: string
+      description: The cook's owner.
+    cookId:
+      type: string
+      description: The cook that changed, which is `payload.id`.
     correlation:
       $ref: '#/CorrelationContext'
     payload:

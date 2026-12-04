@@ -1,4 +1,11 @@
-import { createFakeHubs, makeTemperature, type FakeHub, type FakeHubs } from '../test/fakes';
+import {
+  createFakeHubs,
+  makeCook,
+  makeCookChanged,
+  makeTemperature,
+  type FakeHub,
+  type FakeHubs,
+} from '../test/fakes';
 import { openLiveConnection, type ConnectionStatus, type NegotiateResult } from './live-connection';
 
 function info(n: number) {
@@ -20,6 +27,7 @@ function open(answers: NegotiateResult[] = []) {
   const onConnected = jest.fn();
   const onTemperature = jest.fn();
   const onCookStopped = jest.fn();
+  const onCookChanged = jest.fn();
   const stop = openLiveConnection({
     negotiate,
     createHub: fakes.createHub,
@@ -27,8 +35,18 @@ function open(answers: NegotiateResult[] = []) {
     onConnected,
     onTemperature,
     onCookStopped,
+    onCookChanged,
   });
-  return { fakes, statuses, negotiate, onConnected, onTemperature, onCookStopped, stop };
+  return {
+    fakes,
+    statuses,
+    negotiate,
+    onConnected,
+    onTemperature,
+    onCookStopped,
+    onCookChanged,
+    stop,
+  };
 }
 
 /** Runs due timers and settles the promises they start. */
@@ -217,8 +235,15 @@ describe('openLiveConnection', () => {
     await advance(2_000);
 
     first.emit('temperature', makeTemperature());
+    first.emit('cook_changed', makeCookChanged(makeCook()));
     first.reconnecting();
     expect(c.onTemperature).not.toHaveBeenCalled();
+    expect(c.onCookChanged).not.toHaveBeenCalled();
+
+    // #734: the current connection passes cook_changed on.
+    const changed = makeCookChanged(makeCook());
+    c.fakes.latest().emit('cook_changed', changed);
+    expect(c.onCookChanged).toHaveBeenCalledWith(changed);
     expect(last(c.statuses)).toBe('connected');
     c.stop();
   });

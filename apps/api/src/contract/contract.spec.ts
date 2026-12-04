@@ -32,6 +32,7 @@ import { at, COOK, Harness, OWNER } from '../functions/cooks/targets-harness.tes
 import { broadcastTemperatureHandler } from '../functions/signalr/broadcast-temperature';
 import {
   buildCookEnvelope,
+  COOK_CHANGED,
   COOK_STARTED,
   COOK_STOPPED,
   HUB_NAME,
@@ -471,7 +472,7 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     const extension = signalR();
     expect(extension.hub).toBe(HUB_NAME);
     expect(Object.keys(extension.messages).sort()).toEqual(
-      [TEMPERATURE, COOK_STARTED, COOK_STOPPED].sort()
+      [TEMPERATURE, COOK_STARTED, COOK_STOPPED, COOK_CHANGED].sort()
     );
     expect(validated.paths[extension.negotiate]?.post).toBeDefined();
     expect(
@@ -540,6 +541,15 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     expectValid(compile(signalR().messages[COOK_STOPPED]), envelope);
   });
 
+  it('#734 cook_changed: buildCookEnvelope matches the schema', () => {
+    const envelope = buildCookEnvelope(COOK_CHANGED, cook(), 'correlation-1');
+    expect(envelope.cookId).toBe(envelope.payload.id);
+    expectValid(compile(signalR().messages[COOK_CHANGED]), envelope);
+    expect(compile(signalR().messages[COOK_CHANGED])({ ...envelope, type: COOK_STARTED })).toBe(
+      false
+    );
+  });
+
   it('a cook with reached and acknowledged Milestones matches Cook and both cook events', () => {
     const base = cook();
     const reached = cook({
@@ -564,6 +574,10 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
     expectValid(
       compile(signalR().messages[COOK_STOPPED]),
       buildCookEnvelope(COOK_STOPPED, { ...reached, status: 'completed' }, 'c')
+    );
+    expectValid(
+      compile(signalR().messages[COOK_CHANGED]),
+      buildCookEnvelope(COOK_CHANGED, reached, 'c')
     );
 
     const cookSchema = compile(schemaAt('Cook'));

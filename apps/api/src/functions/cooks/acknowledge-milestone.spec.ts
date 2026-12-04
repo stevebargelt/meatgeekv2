@@ -16,6 +16,7 @@ import {
   type AcknowledgeMilestoneDeps,
 } from './acknowledge-milestone';
 import { storedCookRules } from './active-cook/active-cook';
+import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -44,13 +45,19 @@ function request(milestoneId: string, principal: string | null = encodedPrincipa
   } as unknown as HttpRequest;
 }
 
-function context(): InvocationContext {
+function context(outputs: unknown[] = []): InvocationContext {
   const noop = () => undefined;
   return {
     invocationId: 'inv-362',
     log: noop,
     warn: noop,
     error: noop,
+    extraOutputs: {
+      set: (binding: unknown, value: unknown) => {
+        expect(binding).toBe(signalROutput);
+        outputs.push(value);
+      },
+    },
   } as unknown as InvocationContext;
 }
 
@@ -100,8 +107,15 @@ class Harness {
     });
   }
 
+  /** What each call set on the SignalR output binding. */
+  readonly sent: unknown[] = [];
+
   ack(milestoneId: string, principal?: string | null): Promise<HttpResponseInit> {
-    return acknowledgeMilestoneHandler(request(milestoneId, principal), context(), this.deps);
+    return acknowledgeMilestoneHandler(
+      request(milestoneId, principal),
+      context(this.sent),
+      this.deps
+    );
   }
 
   stored(): Record<string, unknown> {
@@ -127,6 +141,47 @@ describe('POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge', () => {
     });
     expect(cook.cuts?.[0].milestones[1].state).toBe('pending');
     expect(h.stored()['targetTemps']).toEqual({ grill: 250 });
+  });
+
+  it("#734: sends cook_changed with the acknowledged cook to the cook's owner", async () => {
+    const h = new Harness();
+    h.seed();
+
+    const response = await h.ack('wrap');
+
+    expect(h.sent).toEqual([
+      [
+        {
+          target: COOK_CHANGED,
+          userId: USER_ID,
+          arguments: [
+            expect.objectContaining({
+              type: COOK_CHANGED,
+              userId: USER_ID,
+              deviceId: DEVICE,
+              cookId: COOK_ID,
+              correlation: { id: 'inv-362' },
+              payload: response.jsonBody,
+            }),
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('#734: sends nothing when the acknowledge changes nothing', async () => {
+    const h = new Harness();
+    h.seed();
+    await h.ack('wrap');
+    h.sent.length = 0;
+
+    expect((await h.ack('wrap')).status).toBe(200);
+    expect((await h.ack('pull')).status).toBe(200);
+    expect((await h.ack('nope')).status).toBe(404);
+    h.seed({ status: 'completed', endTime: NOW });
+    expect((await h.ack('wrap')).status).toBe(409);
+
+    expect(h.sent).toEqual([]);
   });
 
   it('is 404 for a Milestone the cook does not have', async () => {

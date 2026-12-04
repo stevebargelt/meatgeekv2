@@ -84,7 +84,7 @@ describe('broadcastTemperature registration (main.ts)', () => {
     ]);
   });
 
-  it('runs the target rule beside the push, never inside it: its own consumer group, no SignalR output, host retries', () => {
+  it('runs the target rule beside the push, never inside it: its own consumer group, only cook_changed as SignalR output (#734), host retries', () => {
     const push = mockEventHubRegistrations['broadcastTemperature'];
     const rule = mockEventHubRegistrations['recordTargetsReached'];
     expect(rule.eventHubName).toBe(push.eventHubName);
@@ -92,7 +92,7 @@ describe('broadcastTemperature registration (main.ts)', () => {
     expect(rule.consumerGroup).toBe('%TARGETS_CONSUMER_GROUP%');
     expect(rule.consumerGroup).not.toBe(push.consumerGroup);
     expect(rule.cardinality).toBe('many');
-    expect(rule.extraOutputs ?? []).toEqual([]);
+    expect(rule.extraOutputs).toEqual([signalROutput]);
     expect(triggerMetricsOf(rule.handler)).toEqual({
       trigger: 'recordTargetsReached',
       handler: recordTargetsReachedHandler,

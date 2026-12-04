@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Cook } from '../api/client';
@@ -52,10 +52,17 @@ export function CookDetailPage() {
     };
   }, [api, id]);
 
-  // The cook ended elsewhere (a `cook_stopped` push): read it again. If that
-  // read fails, show the cook the push carried, which is the stored cook.
+  // The cook changed on the server: it ended elsewhere (a `cook_stopped` push)
+  // or one of its Milestones was reached or acknowledged (a `cook_changed`
+  // push, #734). Read it again. If that read fails, show the cook the push
+  // carried, which is the stored cook. Only the latest read is shown: an older
+  // one that answers last (a `cook_changed` read overtaken by `cook_stopped`'s)
+  // would show a stale cook.
+  const latestRead = useRef<object>({});
   const reread = useCallback(
     async (fallback: Cook) => {
+      const read = {};
+      latestRead.current = read;
       let cook = fallback;
       try {
         const { data } = await api.GET('/cooks/{cookId}', { params: { path: { cookId: id } } });
@@ -63,6 +70,7 @@ export function CookDetailPage() {
       } catch {
         // keep the fallback
       }
+      if (read !== latestRead.current) return;
       setState({ status: 'loaded', cook });
     },
     [api, id]
@@ -95,7 +103,7 @@ export function CookDetailPage() {
     <CookDetail
       cook={state.cook}
       onChanged={cook => setState({ status: 'loaded', cook })}
-      onEnded={reread}
+      onServerChange={reread}
     />
   );
 }
@@ -103,11 +111,12 @@ export function CookDetailPage() {
 function CookDetail({
   cook,
   onChanged,
-  onEnded,
+  onServerChange,
 }: {
   cook: Cook;
   onChanged: (cook: Cook) => void;
-  onEnded: (fallback: Cook) => void;
+  /** Reads the cook again after a push; `fallback` is the cook the push carried. */
+  onServerChange: (fallback: Cook) => void;
 }) {
   const deviceList = useDeviceList();
   const devices = devicesForLabels(deviceList);
@@ -173,7 +182,8 @@ function CookDetail({
       {active && (
         <LivePanel
           cook={cook}
-          onCookStopped={message => onEnded(message.payload)}
+          onCookStopped={message => onServerChange(message.payload)}
+          onCookChanged={message => onServerChange(message.payload)}
           onReading={onReading}
         />
       )}

@@ -130,11 +130,12 @@ app.http('updateCookTargets', {
 });
 
 // #294: the Owner acknowledges a reached Milestone; one carrying a Smoker
-// Target applies it. No SignalR output, as for updateCookTargets.
+// Target applies it. #734: the acknowledge that changed it sends cook_changed.
 app.http('acknowledgeMilestone', {
   methods: ['POST'],
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/milestones/{milestoneId}/acknowledge',
+  extraOutputs: [signalROutput],
   handler: acknowledgeMilestoneHandler,
 });
 
@@ -206,8 +207,8 @@ app.eventHub('broadcastTemperature', {
 // their target, and (#244) sends an alert for each reach to every phone the
 // cook's owner registered, through APNs. It reads the same readings on its OWN consumer group
 // (TARGETS_CONSUMER_GROUP, `api-targets`), so it is a separate invocation from
-// broadcastTemperature and can never delay or drop a live push. It has no
-// SignalR output. A batch whose cook write failed throws and is retried by the
+// broadcastTemperature and can never delay or drop a live push. Its only
+// SignalR output is cook_changed (#734). A batch whose cook write failed throws and is retried by the
 // host (TARGETS_RETRY); the rule ignores readings it has already counted.
 app.eventHub('recordTargetsReached', {
   connection: 'IOTHUB_EVENTS',
@@ -215,6 +216,8 @@ app.eventHub('recordTargetsReached', {
   consumerGroup: '%TARGETS_CONSUMER_GROUP%',
   cardinality: 'many',
   retry: TARGETS_RETRY,
+  // #734: cook_changed when a batch reaches a Milestone.
+  extraOutputs: [signalROutput],
   handler: withTriggerMetrics('recordTargetsReached', recordTargetsReachedHandler),
 });
 

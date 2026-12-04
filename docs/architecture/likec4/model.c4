@@ -454,7 +454,7 @@ model {
         description '''
           Terraform sets `service_mode = "Serverless"`: no hub server, no upstream. Push to clients
           only, every message to a userId: `broadcastTemperature` sends each reading to the device
-          owner, and `cook_started` and `cook_stopped` go to the cook owner (HAR-81; before it,
+          owner, and `cook_started`, `cook_stopped` and `cook_changed` go to the cook owner (HAR-81; before it,
           readings went to `device-{id}` groups that negotiate filled, MG-30). Proven live by the acceptance proofs: `signalr negotiate` (a
           client connects with the token the API mints), `signalr live temperature` (a simulated
           reading reaches its owner by push, `METRIC signalr-delivery-ms` 18424 in run
@@ -746,7 +746,7 @@ model {
     apns -> mobile.notifications 'Time Sensitive target notification' {
       description "The app registers its token with POST /users/me/push-tokens (#245). Proven on dev without a phone: a made-up token is deleted when Apple answers its notification BadDeviceToken. Delivery to a phone is not proven yet: the owner's iPhone check (the steps in apps/ios/README.md) proves it."
     }
-    cloud.realtime -> web.livePanel 'temperature, cook_stopped' {
+    cloud.realtime -> web.livePanel 'temperature, cook_stopped, cook_changed' {
       technology 'WebSockets, @microsoft/signalr'
     }
     cloud.realtime -> mobile.livePanel 'temperature, cook_stopped' {
@@ -778,9 +778,9 @@ model {
     }
 
     // Cook lifecycle.
-    cloud.api.cooks -[event]-> cloud.realtime 'cook_started, cook_stopped to the owning userId' {
+    cloud.api.cooks -[event]-> cloud.realtime 'cook_started, cook_stopped, cook_changed to the owning userId' {
       technology 'SignalR output binding, hub temperatureHub'
-      description 'Emitted only after the Cosmos write succeeds. The envelope carries CorrelationContext { id }: the correlation.id the Pi stamps on every reading for the rest of the cook.'
+      description 'Emitted only after the Cosmos write succeeds. cook_changed (#734) is sent when a Milestone acknowledge, or the target rule on the reading stream, changed a Milestone of a running cook. The envelope carries CorrelationContext { id }: for cook_started and cook_stopped, the correlation.id the Pi stamps on every reading for the rest of the cook; for cook_changed, the correlation id of the acknowledge request, or the invocation id of the target rule.'
     }
 
     // Chart read model (HAR-86): the change feed folds readings into hourly rollups.

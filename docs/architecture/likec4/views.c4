@@ -318,8 +318,9 @@ views {
         `userId` ("<tid>:<oid>"), never to the deviceId (MG-30). The envelope carries
         `correlation: CorrelationContext { id }`, the same id the twin carries. The
         `signalr isolation` proof receives it as the owner. The web live panel listens for
-        `temperature` and `cook_stopped`: when the cook is stopped, `cook_stopped` reaches it the
-        same way and the page shows the cook as ended.
+        `temperature`, `cook_stopped` and `cook_changed`: when the cook is stopped, `cook_stopped`
+        reaches it the same way and the page shows the cook as ended; when a Milestone is reached
+        or acknowledged, `cook_changed` (#734) makes the page read the cook again.
       '''
     }
   }
