@@ -133,12 +133,13 @@ export interface ActivityRestartOutcome {
   readonly write?: ActivityRestartWrite;
 }
 
-const NOTHING: ActivityRestartOutcome = {
+// A function, not a module constant, so mutation testing can change it per test.
+const nothing = (): ActivityRestartOutcome => ({
   started: 0,
   accepted: 0,
   endedOld: false,
   recorded: false,
-};
+});
 
 /** Restarts the cook's lock-screen activity on every phone. Never throws. */
 export async function restartCookActivity(
@@ -155,10 +156,10 @@ export async function restartCookActivity(
     now = deps.now();
     channelId = (await channels.createChannel()).channelId;
   } catch {
-    return NOTHING;
+    return nothing();
   }
   if (channelId === undefined) {
-    return NOTHING;
+    return nothing();
   }
   const last = cook.activityState as CookActivityContentState | undefined;
   const base: CookActivityContentState = last ?? activityContentState(cook, undefined, unit, now);

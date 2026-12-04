@@ -209,7 +209,7 @@ describe('restartCookActivity', () => {
   it('sends nothing when no new channel can be made, so it is due again', async () => {
     const apple = fakeApple({ channel: undefined });
     const outcome = await restartCookActivity(cook(), [phone(1)], 'fahrenheit', deps(apple));
-    expect(outcome.write).toBeUndefined();
+    expect(outcome).toEqual({ started: 0, accepted: 0, endedOld: false, recorded: false });
     expect(apple.starts).toHaveLength(0);
     expect(apple.broadcasts).toHaveLength(0);
   });

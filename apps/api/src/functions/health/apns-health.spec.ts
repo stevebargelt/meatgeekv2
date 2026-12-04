@@ -63,6 +63,13 @@ describe('checkApnsHealth', () => {
     });
   });
 
+  it('reports no status when the Key Vault step failed before any answer', async () => {
+    const { factory } = clientAnswering(new KeyVaultSignError('key_vault_token_failed'));
+    const result = await checkApnsHealth(factory, clock);
+    expect(result).toMatchObject({ error: 'key_vault_token_failed' });
+    expect(result).not.toHaveProperty('probeStatusCode');
+  });
+
   it('reports an unreachable Apple without the error text', async () => {
     const { factory } = clientAnswering(new Error('ECONNRESET secret.host'));
     const result = await checkApnsHealth(factory, clock);
