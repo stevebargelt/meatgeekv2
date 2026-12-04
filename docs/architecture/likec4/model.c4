@@ -511,8 +511,8 @@ model {
           technology '2 GB/day ingestion cap'
           description 'Diagnostic settings from IoT Hub, Cosmos, SignalR and the Function App. The daily cap (ingestion_cap_gb = 2) is the guardrail against runaway monitoring cost.'
         }
-        workbook = service 'Workbook' {
-          description 'An Application Insights workbook over the same data.'
+        workbook = service 'MeatGeek health workbook' {
+          description 'One Terraform-managed workbook (monitoring/workbook.tf): the five User-journey objectives with their thresholds, RED per service, and a per-Device panel (last Reading, queue, collector health). KQL on App Insights, browser RUM and Log Analytics; PromQL on the Device metrics workspace.'
         }
         collector = service 'OTLP ingestion' {
           #scaffold
@@ -549,6 +549,9 @@ model {
         appinsights -> logs 'stores in'
         webRum -> logs 'stores in'
         workbook -> appinsights 'queries'
+        workbook -> webRum 'queries web objectives'
+        workbook -> logs 'queries Device Silent'
+        workbook -> deviceMetrics 'PromQL: iOS objectives, Device RED, queue, collector'
         appinsights -> metricAlerts 'function-failure-rate'
         logAlerts -> logs 'queries: ingestion-cap-reached, ingestion-near-cap, device-silent-during-cook'
         metricAlerts -> actionGroup 'three metric alerts'

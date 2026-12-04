@@ -1,7 +1,7 @@
 # Monitoring module: action group, budgets, diagnostic settings, platform-metric
-# alerts, daily-cap and Device Silent log search alerts, activity-log alerts, and
-# the workbook. No alert on a metric nothing emits: an alert that cannot fire is
-# worse than none.
+# alerts, daily-cap and Device Silent log search alerts and activity-log alerts.
+# The "MeatGeek health" workbook is in workbook.tf. No alert on a metric nothing
+# emits: an alert that cannot fire is worse than none.
 
 # Captured once at apply and kept in state, so the budget start date never moves
 # (wall-clock time would change on every plan).
@@ -702,34 +702,4 @@ resource "azurerm_monitor_activity_log_alert" "cosmos_sql_role_assignment_write"
   }
 
   tags = var.tags
-}
-
-# -----------------------------------------------------------------------------
-# Workbook stub — content lands in ticket #6.
-# -----------------------------------------------------------------------------
-resource "azurerm_application_insights_workbook" "main" {
-  name                = "5a3c1d2e-7b4f-4a0e-9c1a-000000000006"
-  resource_group_name = var.resource_group_name
-  location            = var.location
-  display_name        = "${var.resource_prefix}-observability"
-
-  data_json = jsonencode({
-    version = "Notebook/1.0"
-    items = [
-      {
-        type = 1
-        content = {
-          json = "Populated in ticket #6"
-        }
-      }
-    ]
-    isLocked = false
-    fallbackResourceIds = [
-      "Azure Monitor"
-    ]
-  })
-
-  tags = merge(var.tags, {
-    Service = "Monitoring"
-  })
 }
