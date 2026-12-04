@@ -44,6 +44,8 @@ Preconditions:
 - **Proven by** `journeys/device-silent-alarm.mjs` (about 5 minutes): PASS on dev 2026-12-04 at
   `0f7914fd`. Raised 3 min 33 s after the last Reading, acknowledged, cleared 16 s after the next one. It stops the Cook through
   the API if anything fails after the start.
+- **Fails when** the Cook page hides open Alarms (`cook-detail-page.tsx`): the API raises it but the page never shows it. Shown on dev 2026-12-04 by a local break, then PASS once reverted
+  (`dist/.verify/20261204T173613Z-9686`).
 
 ## Gotchas
 

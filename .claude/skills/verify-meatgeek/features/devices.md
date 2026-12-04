@@ -27,7 +27,9 @@ Preconditions:
 - **Rename.** In the Device's row choose `button "Rename"`; in `form "Rename <name>"` fill `textbox "New name"` and choose `button "Save"`. The row shows the new name; `api('GET', '/devices/<id>')` returns it. Rename it back the same way.
 - **Release.** Choose `button "Release"` in the row; `group "Confirm release of <name>"` says `You'll need a new code from the device`; choose `button "Yes, release"`. The row is gone and `api('GET', '/devices')` no longer lists it. Re-claim it (claim-device.md) to leave the baseline as found.
 - **Proof.** Shots before and after each change, plus the `api` read-back in `steps.log`.
-- **Proven by** `journeys/rename-release.mjs` (rename and back, each read back; release through the confirm step, row gone, `GET /devices` no longer lists it). It then claims the Device back through the API (a new claim code from its twin), also when a step failed after the release, so the baseline is left as found.
+- **Proven by** `journeys/rename-release.mjs` (the Status cell's wording, and that it agrees with `GET /devices`' `liveness`; rename and back, each read back; release through the confirm step, row gone, `GET /devices` no longer lists it). It then claims the Device back through the API (a new claim code from its twin), also when a step failed after the release, so the baseline is left as found.
+- **Fails when** the Status cell's words change (`connection.ts` made to say `Connected` for every state): it fails at the Status check, before it renames or releases anything. Shown on dev 2026-12-04 by a local break, then PASS once reverted
+  (`dist/.verify/20261204T173613Z-9686`).
 
 ## Gotchas
 

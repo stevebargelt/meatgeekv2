@@ -29,6 +29,8 @@ Preconditions:
 - **Acknowledge.** `button "Acknowledge <Action>"`; the item reads `Acknowledged …`; `api('GET', '/cooks/<id>')` has `cuts[0].milestones[0].state === 'acknowledged'` with `acknowledgedAt`.
 - **Change cuts.** `button "Change cuts"`; in `form "Change cuts"` → `group "Cut 1"` change `Name`; **Save cuts**; the region shows the new name and the read-back agrees.
 - **Proven by** `journeys/cuts-milestones.mjs`: PASS on dev 2026-12-04 (API `f806247e`). The open page shows Reached with no reload, about 5 s after the start, through the hub's `cook_changed` (#734); then acknowledge, change cuts and stop, each read back.
+- **Fails when** the page ignores `cook_changed` (`cook-detail-page.tsx`; the #734 bug): Reached never shows without a reload. Shown on dev 2026-12-04 by a local break, then PASS once reverted
+  (`dist/.verify/20261204T173613Z-9686`).
 
 ## Gotchas
 
