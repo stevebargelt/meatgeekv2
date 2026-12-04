@@ -254,7 +254,8 @@ model {
           identity's IoT Hub Twin Contributor grant is on in dev only. The one exception is the Application
           Insights connection string (`APPLICATIONINSIGHTS_CONNECTION_STRING`), with ingestion
           itself authenticated by Entra (`Authorization=AAD`) and sampled at
-          `APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE=50`. Apart from it, no connection string or
+          `APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE` (trace_sampling_percentage: 100 in dev, 50 by
+          default for prod). Apart from it, no connection string or
           key is an app setting or a Terraform output. The Flex deployment package lives in a
           `blobContainer` reached by the same identity (`SystemAssignedIdentity`); the storage
           account has shared keys disabled.
@@ -277,7 +278,7 @@ model {
           description 'The only source of the caller identity: tid:oid from the injected header. Fails closed (401, no default user).'
         }
         cooks = component 'cooks' {
-          description 'GET /cooks, POST /cooks, GET /cooks/{cookId}, GET /cooks/{cookId}/chart, POST /cooks/{cookId}/stop, PUT /cooks/{cookId}/targets (the targets of a running cook; a changed one re-arms)'
+          description 'GET /cooks, POST /cooks, GET /cooks/{cookId}, GET /cooks/{cookId}/chart, POST /cooks/{cookId}/stop, PUT /cooks/{cookId}/targets (the Cuts, Milestones and Smoker Target of a running cook; an edited Milestone goes back to pending), PUT /cooks/{cookId}/smoker-target, PUT /cooks/{cookId}/smoker-range, POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge, POST /cooks/{cookId}/alarms/{alarmId}/acknowledge'
         }
         devices = component 'devices' {
           description 'GET /devices, POST /devices/claim (the only way a device gets an owner; HAR-145 removed POST /devices), GET and PATCH /devices/{id}, and DELETE /devices/{id}, which is release (HAR-136: 409 COOK_ACTIVE while a cook is active; the next claim needs a fresh code)'
@@ -315,7 +316,7 @@ model {
           description 'One repository per container, over a shared adapter that uses the managed identity.'
         }
         otel = component 'telemetry' {
-          technology '@azure/monitor-opentelemetry, samplingRatio 0.5'
+          technology '@azure/monitor-opentelemetry, parent-based samplingRatio (dev 1.0, prod 0.5)'
         }
         broadcast = component 'realtime broadcast' {
           technology 'Event Hub trigger, cardinality many; SignalR output binding'
@@ -333,27 +334,32 @@ model {
           '''
         }
         targets = component 'target rule' {
-          technology 'Event Hub trigger, cardinality many, host retry; no output binding'
+          technology 'Event Hub trigger, cardinality many, host retry; SignalR output binding (cook_changed)'
           description '''
             recordTargetsReached: reads the same readings as broadcastTemperature on its own
-            consumer group, api-targets, so it never delays or drops a live push. For each reading
-            tagged with a running cook on its device, a channel that reads at or above its target
-            on two readings in a row is recorded on the cook as reached, at the second reading's
-            timestamp (a Cut's Milestone becomes `reached`). A reached probe 15 °F or more below its target re-arms;
-            the Smoker Probe never re-arms by falling. State is on the cook document, written by an
-            If-Match replace only when a channel's state changes. A failed write throws and the
-            host retries the batch; readings already counted are ignored.
+            consumer group, api-targets, so it never delays or drops a live push. Each reading
+            counts for the cook running on its device at the reading's time (#586). It runs the
+            Milestone rule (#294) and the Smoker rule (#368), assembled by active-cook (#666): a
+            pending Milestone is reached when its Cut's Food Port reads at or above the
+            Milestone's temperature on two readings in a row, at the second reading's timestamp,
+            and stays reached while the Cut cools (reassigning the Food Port, an edit, makes it
+            pending again); Smoker Ready is recorded once. State is on the cook document, written
+            by an If-Match replace only when something changes, and a changed Milestone sends
+            cook_changed (#734) to the owner. A failed write throws and the host retries the
+            batch; readings already counted are ignored.
 
-            Target notifications (#244): each reach not yet notified is sent to every phone the cook's owner
-            registered, as a Time Sensitive notification ("Food 1 reached 203 °F", body the cook's
-            name, in the device's unit; a late reading adds "40 minutes ago"), one thread per cook.
-            The reach is recorded as notified on the cook (`targetsAlerted`, never returned) only
-            once every phone answered: accepted, a dead token (410, BadDeviceToken), which is
-            deleted, or another refusal, which keeps the token. No answer from Apple throws, so
-            the host retries; missing APNs settings do not, and the reach stays due. A stopped
-            cook sends nothing. Histogram
-            meatgeek.alert.accept_lag_ms: from the reach to Apple accepting the notification (aim: under
-            30 s).
+            Target notifications (#244, #355): each Milestone reach and each Smoker Ready not yet
+            notified is sent to every phone the cook's owner registered, as a Time Sensitive
+            notification: "Brisket reached 165 °F" with body "Sunday brisket: Wrap" (category
+            MILESTONE_REACHED), or "Sunday brisket: Smoker ready at 228 °F", in the device's
+            unit; a late reading adds "40 minutes ago". One thread per cook. The reach is
+            recorded as notified on the cook (`milestonesAlerted`, `smokerReadyAlerted`, never
+            returned) only once every phone answered: accepted, a dead token (410,
+            BadDeviceToken), which is deleted, or another refusal, which keeps the token. No
+            answer from Apple throws, so the host retries; missing APNs settings do not, and the
+            reach stays due. A stopped cook sends nothing. Histogram
+            meatgeek.alert.accept_lag_ms: from the reach to Apple accepting the notification (aim:
+            under 30 s).
 
             The Alarm rule (#296, #298, #297; GLOSSARY.md): on the same readings it raises Smoker out
             of Range (the Smoker Probe outside the Smoker Range for 2 minutes, checked only after
@@ -537,7 +543,8 @@ model {
             device_metrics_otlp_endpoint output (stream Custom-Metrics-Otel) and answers PromQL.
             The Function App's identity and the device-telemetry app
             (device_telemetry_principal_object_id) hold Monitoring Metrics Publisher on the DCR.
-            Nothing sends to it yet.
+            The iOS app's metrics arrive through the API's POST /otlp/v1/metrics (#597); no Device
+            has been seen sending yet.
           '''
         }
         logs = service 'Log Analytics' {
@@ -563,7 +570,11 @@ model {
             24 hours passes 80% of the daily cap (1600 MB in dev), checked hourly. The cap rule
             was proven to fire on 2026-11-25 (HAR-179). device-silent-during-cook (#231) fires
             when the API's deviceSilence timer line in FunctionAppLogs shows silent= above 0 in
-            10 minutes, checked every 5 minutes; not yet shown to fire on dev.
+            10 minutes, checked every 5 minutes; not yet shown to fire on dev. The User-journey
+            objectives (#598): api-success, lock-screen-activity-updates, reading-to-screen and,
+            with browser RUM, sign-in-success. The iOS app's are a Prometheus rule group (ios-rum:
+            ios-sign-in-success, ios-reading-to-screen) on the Device metrics workspace, dev only. Each one's query, threshold and
+            window: docs/monitoring/observability.md.
           '''
         }
         activityAlerts = service 'Activity-log alerts' {
@@ -586,9 +597,9 @@ model {
         workbook -> logs 'queries Device Silent'
         workbook -> deviceMetrics 'PromQL: iOS objectives, Device RED, queue, collector'
         appinsights -> metricAlerts 'function-failure-rate'
-        logAlerts -> logs 'queries: ingestion-cap-reached, ingestion-near-cap, device-silent-during-cook'
+        logAlerts -> logs 'queries: ingestion-cap-reached, ingestion-near-cap, device-silent-during-cook, the User-journey objectives'
         metricAlerts -> actionGroup 'three metric alerts'
-        logAlerts -> actionGroup 'three log search alerts'
+        logAlerts -> actionGroup 'seven log search alerts'
         activityAlerts -> actionGroup 'three activity-log alerts'
       }
     }
@@ -821,6 +832,9 @@ model {
     }
 
     // Cook lifecycle.
+    cloud.api.targets -[event]-> cloud.realtime 'cook_changed to the owning userId, when the rule changed a Milestone' {
+      technology 'SignalR output binding, hub temperatureHub'
+    }
     cloud.api.cooks -[event]-> cloud.realtime 'cook_started, cook_stopped, cook_changed to the owning userId' {
       technology 'SignalR output binding, hub temperatureHub'
       description 'Emitted only after the Cosmos write succeeds. cook_changed (#734) is sent when a Milestone acknowledge, or the target rule on the reading stream, changed a Milestone of a running cook. The envelope carries CorrelationContext { id }: for cook_started and cook_stopped, the correlation.id the Pi stamps on every reading for the rest of the cook; for cook_changed, the correlation id of the acknowledge request, or the invocation id of the target rule.'
@@ -847,7 +861,7 @@ model {
     }
 
     // Observability.
-    cloud.api.otel -> cloud.observability.appinsights 'traces, logs (samplingRatio 0.5) and metrics (unsampled)' {
+    cloud.api.otel -> cloud.observability.appinsights 'traces, logs (sampled: dev 1.0, prod 0.5) and metrics (unsampled)' {
       description '''
         The Node worker's Azure Monitor exporter authenticates with the Function App's managed
         identity, because ingestion is AAD-only (HAR-150, #182).
@@ -862,11 +876,11 @@ model {
         #595: the API checks the caller's sign-in, caps the body (512 KiB) and the rate (30 a
         minute per User per instance), sets service.name to meatgeek-ios, keeps only
         allow-listed attributes, and forwards the protobuf under the Function App's managed
-        identity. No client sends to it yet (iOS, #433 ticket 13).
+        identity. The iOS app sends each API call as a span (#596).
       '''
     }
     cloud.api -> cloud.observability.deviceMetrics 'signed-in clients\' metrics (POST /otlp/v1/metrics)' {
-      description 'Checked and scrubbed as the spans are (#595). No client sends to it yet.'
+      description 'Checked and scrubbed as the spans are (#595). The iOS app sends its metrics here (#597).'
     }
     web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing, Reading-to-screen latency, sign-ins, web vitals (JS SDK)'
     cloud.ingest.iothub -> cloud.observability.logs 'diagnostic settings'
@@ -896,7 +910,7 @@ model {
       description 'Every call carries the user access token; Easy Auth validates it before any function runs.'
     }
     web.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}'
-    web.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop'
+    web.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId} and its chart; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets; acknowledge a Milestone or an Alarm'
     web.shell -> entra 'auth code + PKCE (MSAL), no secret'
     web.livePanel -> cloud.api.negotiate 'POST /negotiate'
     web.livePanel -> cloud.realtime 'connects as the signed-in user' {
@@ -911,7 +925,7 @@ model {
       description 'Every call carries the user access token; Easy Auth validates it before any function runs.'
     }
     mobile.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}'
-    mobile.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets'
+    mobile.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets, smoker-target, smoker-range; acknowledge a Milestone or an Alarm'
     mobile.shell -> entra 'auth code + PKCE (MSAL, system browser), no secret'
     mobile.livePanel -> cloud.api.negotiate 'POST /negotiate'
     mobile.livePanel -> cloud.realtime 'connects as the signed-in user' {
