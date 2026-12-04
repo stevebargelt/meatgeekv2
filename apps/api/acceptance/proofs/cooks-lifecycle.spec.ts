@@ -21,8 +21,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({}, 'ok', [cooksLifecycleGroup]);
 
     expect(result.failures).toEqual([]);
-    const reads = currentStub().requests
-      .filter(r => r.method === 'GET' && /^\/api\/cooks\/[^/?]+$/.test(r.path))
+    const reads = currentStub()
+      .requests.filter(r => r.method === 'GET' && /^\/api\/cooks\/[^/?]+$/.test(r.path))
       .map(r => ({
         id: decodeURIComponent(r.path.slice('/api/cooks/'.length)),
         as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
@@ -53,8 +53,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub();
 
     expect(result.failures).toEqual([]);
-    const reads = currentStub().requests
-      .filter(r => r.method === 'GET' && /^\/api\/cooks\/[^/?]+\/chart$/.test(r.path))
+    const reads = currentStub()
+      .requests.filter(r => r.method === 'GET' && /^\/api\/cooks\/[^/?]+\/chart$/.test(r.path))
       .map(r => ({
         id: decodeURIComponent(r.path.slice('/api/cooks/'.length, -'/chart'.length)),
         as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
@@ -126,15 +126,18 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ failRoute: { route: COOK_ITEM_ROUTE, status: 503 } });
 
     expect(result.exitCode).not.toBe(0);
-    // The milestone-reached and smoker-ready groups read their cooks by id too.
-    expect(result.failures).toHaveLength(3);
+    // The device-silent, milestone-reached and smoker-ready groups read their cooks by id too.
+    expect(result.failures).toHaveLength(4);
     expect(result.failures[0]).toContain(
       'FAIL cooks lifecycle › GET /cooks/{cookId} as the owner returns the started cook'
     );
     expect(result.failures[1]).toContain(
-      "FAIL milestone reached › GET /cooks/{cookId} shows the Cut's Milestone reached"
+      'FAIL device silent › GET /cooks/{cookId} shows a Device Silent Alarm'
     );
     expect(result.failures[2]).toContain(
+      "FAIL milestone reached › GET /cooks/{cookId} shows the Cut's Milestone reached"
+    );
+    expect(result.failures[3]).toContain(
       'FAIL smoker ready › GET /cooks/{cookId} shows Smoker Ready for 300 °F'
     );
     result.failures.forEach(failure => expect(failure).toContain('GET /cooks/{cookId} → 503'));
@@ -144,14 +147,13 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ omitChargeOn: COOK_ITEM_ROUTE });
 
     expect(result.exitCode).not.toBe(0);
-    // The cooks lifecycle, milestone-reached and smoker-ready groups.
-    expect(result.failures).toHaveLength(3);
+    // The cooks lifecycle, device-silent, milestone-reached and smoker-ready groups.
+    expect(result.failures).toHaveLength(4);
     for (const failure of result.failures) {
       expect(failure).toContain('GET /cooks/{cookId}');
       expect(failure).toContain(`missing ${REQUEST_CHARGE_HEADER} header`);
     }
   });
-
 
   it('(b) exits non-zero when POST /cooks on an unregistered device is not refused', async () => {
     // The pre-HAR-26 behaviour: a cook starts on any device.
@@ -172,11 +174,11 @@ describe('live acceptance runner (against an in-process stub)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('cooks lifecycle: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(cooksLifecycleGroup, 'cooks lifecycle', [
-  ['POST /cooks', 1, 1],
-  ['GET /cooks', 2, 2],
-  ['POST /cooks/{cookId}/stop', 2, 1],
-  ['POST /devices/claim', 1, 1],
-  ['DELETE /devices/{id}', 1, 1],
+    ['POST /cooks', 1, 1],
+    ['GET /cooks', 2, 2],
+    ['POST /cooks/{cookId}/stop', 2, 1],
+    ['POST /devices/claim', 1, 1],
+    ['DELETE /devices/{id}', 1, 1],
   ]);
 });
 
@@ -185,7 +187,9 @@ describe('cooks lifecycle: the cooks requests it sends (#749)', () => {
     const result = await runAgainstStub({}, 'ok', [cooksLifecycleGroup]);
 
     expect(result.failures).toEqual([]);
-    const posts = currentStub().requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
+    const posts = currentStub().requests.filter(
+      r => r.method === 'POST' && r.path === '/api/cooks'
+    );
     expect(posts.filter(r => r.authorization === `Bearer ${TOKEN}`)).toHaveLength(2);
     expect(posts.filter(r => r.authorization === `Bearer ${PEER_TOKEN}`)).toHaveLength(0);
     expect(

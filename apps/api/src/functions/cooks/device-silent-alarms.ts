@@ -49,7 +49,7 @@ export interface DeviceSilentAlarmsDeps {
   now(): Date;
 }
 
-export const defaultDeviceSilentAlarmsDeps: DeviceSilentAlarmsDeps = {
+const defaultDeviceSilentAlarmsDeps: DeviceSilentAlarmsDeps = {
   getRepository: getCooksRepository,
   readingIntervalOf: async (userId, deviceId) => {
     const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
