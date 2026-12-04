@@ -152,7 +152,7 @@ The Event Hub → Functions → SignalR broadcast path is **live end to end**: I
 - **Live readings** pushed to the cook's page, with a `stale` state when the device goes quiet
 - **A chart of the whole cook** from server-side rollups: at most 720 points, 6.19 RU for a 12-hour cook
 - **Cook history**: the cooks list, paged by continuation token, and each cook's chart
-- **Devices**: claim one with the device's code, rename, release, see whether each is connected and when it was last heard from, and which has an active cook
+- **Devices**: claim one with the device's code, rename, release, see whether each is Live, Online or Offline and how old its latest Reading is, and which has an active cook
 
 ### Device provisioning and ownership
 

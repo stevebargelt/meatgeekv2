@@ -128,7 +128,7 @@ struct DeviceRow: View {
                 .foregroundStyle(.secondary)
             Text(model.connectionText(for: device))
                 .font(.subheadline)
-                .foregroundStyle(device.connection?.state == .connected ? .green : .secondary)
+                .foregroundStyle(device.liveness?.state == .live ? .green : .secondary)
                 .accessibilityIdentifier(AccessibilityID.deviceConnection(device.id))
             if let cook = model.activeCook(for: device), let cooking = model.cookingText(for: device) {
                 // Borderless, so a tap opens the cook rather than the row's

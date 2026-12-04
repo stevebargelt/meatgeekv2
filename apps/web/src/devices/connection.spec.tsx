@@ -112,14 +112,21 @@ describe("the devices page shows each Device's state", () => {
       </ApiProvider>
     );
 
-    const statusOf = async (name: string) =>
+    const cellOf = async (name: string) =>
       within((await screen.findByText(name)).closest('tr') as HTMLElement).getByTestId(
         'device-connection'
-      ).textContent;
+      );
+    const statusOf = async (name: string) => (await cellOf(name)).textContent;
     expect(await statusOf('Live one')).toBe('Live · last Reading 3 s ago');
     expect(await statusOf('Off')).toBe('Offline · last Reading 3 min 4 s ago');
     expect(await statusOf('Quiet')).toBe('Online · no Readings yet');
     expect(await statusOf('Lost')).toBe(CONNECTION_TEXT.unknown);
+    // The class picks the colour: only a Live Device's row is green
+    // (styles.css), and one with no state is `connection-unknown`.
+    expect((await cellOf('Live one')).className).toBe('connection connection-live');
+    expect((await cellOf('Off')).className).toBe('connection connection-offline');
+    expect((await cellOf('Quiet')).className).toBe('connection connection-online');
+    expect((await cellOf('Lost')).className).toBe('connection connection-unknown');
     expect(screen.getByRole('columnheader', { name: 'Status' })).toBeTruthy();
     // The clock is read once, when the list answered; the list is read once.
     expect(clock).toHaveBeenCalledTimes(1);

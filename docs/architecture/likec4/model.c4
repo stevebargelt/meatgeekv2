@@ -563,7 +563,7 @@ model {
       description '''
         Sign in with Entra (MSAL in the system browser, tokens in MSAL's keychain cache, no
         secret; registration `meatgeek-v2-dev-ios`, HAR-159, HAR-162); a Devices tab (each
-        device's connection and last heard, claim with the code the device shows, rename,
+        device's state and latest Reading age, claim with the code the device shows, rename,
         release; HAR-165); a Cooks tab (list with device and status filters and paging, start
         from a device, open, stop; HAR-166); a cook screen with a live panel by push (HAR-167)
         and a chart of the whole cook (HAR-168). Built and tested in CI on `macos-26`, and
