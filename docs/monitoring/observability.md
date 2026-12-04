@@ -372,7 +372,8 @@ log search rule cannot read, so the same two objectives for iOS are Prometheus r
 
 #### `ios-rum` (severity 2)
 
-A Prometheus rule group on the Azure Monitor workspace `<prefix>-amw`, evaluated every 5 minutes, each rule resolving
+A Prometheus rule group on the Azure Monitor workspace `<prefix>-amw`, evaluated every 5 minutes. A rule fires when its
+condition holds for 5 minutes (`for` = `PT5M`, two evaluations in a row; Azure refuses less than 1 minute) and resolves
 itself 10 minutes after its condition stops holding. Only where `device_metrics_enabled` is true (dev): the workspace
 exists only there. The iOS app records both metrics as OTLP explicit histograms and exports them every 30 s with delta
 temporality (`OpenTelemetryAppMetrics.swift`); the API forwards them. Azure stores such a histogram under its base name
