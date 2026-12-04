@@ -28,10 +28,10 @@ Preconditions:
 - **Reach it.** simdevice's Food 1 starts at 150 °F and climbs (`SyntheticStatus`), so a Milestone at 140 °F on Food 1 is reached by its second Reading: `simdevice --twin --count 20 --interval 2s --smoker 226`.
 - **Acknowledge.** `button "Acknowledge <Action>"`; the item reads `Acknowledged …`; `api('GET', '/cooks/<id>')` has `cuts[0].milestones[0].state === 'acknowledged'` with `acknowledgedAt`.
 - **Change cuts.** `button "Change cuts"`; in `form "Change cuts"` → `group "Cut 1"` change `Name`; **Save cuts**; the region shows the new name and the read-back agrees.
-- **Proven by** `journeys/cuts-milestones.mjs` up to the Milestone reading Reached on the open page: that step **fails today** (#734). Run with a page reload after the API reports `reached`, the rest passed on 2026-12-04 (acknowledge, change cuts, stop, each read back).
+- **Proven by** `journeys/cuts-milestones.mjs`: PASS on dev 2026-12-04 (API `f806247e`). The open page shows Reached with no reload, about 5 s after the start, through the hub's `cook_changed` (#734); then acknowledge, change cuts and stop, each read back.
 
 ## Gotchas
 
-- **#734:** an open Cook page does not learn that a Milestone was reached. The hub sends only `temperature` and `cook_stopped`, so the item stays `Pending` until a reload or the Cook stops. Do not add a reload to the journey to make it pass; it is the User's experience.
+- An open Cook page learns of a reached or acknowledged Milestone from the hub's `cook_changed` (#734) and reads the Cook again. If Reached never shows but `GET /cooks/<id>` says `reached`, check that the deployed `recordTargetsReached` has a `signalR` output binding (`az functionapp function list`): a dev apply blocked by the destroy guard leaves the old API in place. Never add a reload to the journey; the User does not reload.
 - Reached needs **two** Readings in a row at or above the temperature; one spike never counts.
 - A completed Cook shows its Milestones but no Acknowledge or Change cuts.
