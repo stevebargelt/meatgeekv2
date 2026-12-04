@@ -60,10 +60,16 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
 ## Features
 
 - [Devices](./devices.md): the Devices page, connection state, rename and release.
+  **Proven** (rename, release) by `journeys/rename-release.mjs`.
 - [Claim a Device](./claim-device.md): claim by Device ID and claim code, wrong-code error.
-  **Proven** by `journeys/claim-device.mjs`. iOS: claimed inside `ios.sh drive start-stop` when unclaimed.
+  **Proven** by `journeys/claim-device.mjs`. iOS: claimed inside `ios.sh drive start-stop` when unclaimed (proven 2026-12-04: it names the
+  Device `iOS acceptance smoker`; rename it back with `verify.sh api PATCH`).
 - [Start and stop a Cook](./start-stop-cook.md): start from a Device or the Cooks page, live
   panel, stop. **Proven** (from the Device row) by `journeys/start-stop-cook.mjs`; iOS by
   `ios.sh drive start-stop`.
 - [Cook history](./cook-history.md): the Cooks list and a finished Cook's page and chart.
-  **Proven** by `journeys/cook-history.mjs`; iOS by `ios.sh drive cook-history`.
+  **Proven** by `journeys/cook-history.mjs` (also against the deployed app with
+  `--base https://meatgeekv2-web.vercel.app`); iOS by `ios.sh drive cook-history`.
+- [Cuts and Milestones](./cuts-milestones.md): Cuts on the start form, a Milestone reached by
+  Readings, Acknowledge, Change cuts. `journeys/cuts-milestones.mjs` **fails** at the live
+  Reached step until #734.
