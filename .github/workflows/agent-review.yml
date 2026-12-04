@@ -85,6 +85,9 @@ jobs:
       AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
       # Changes under these paths always wait for the owner.
       HOLD_PATHS: '^\.github/workflows/|^\.github/staged-workflows/|^apps/infrastructure/|(^|/)stryker\.|^tools/mutation/'
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      # The review's own code changes above this many lines wait for the owner.
+      REVIEW_FIX_LINES: 40
     steps:
       - uses: actions/checkout@v5
         with:
@@ -113,7 +116,16 @@ jobs:
           ! grep -qE '\w' "$RUNNER_TEMP/owner-steps.md" || { echo "the pull request has steps for the owner"; exit 0; }
           ! grep -qiE '^\**door:?\**:?[[:space:]]*`?one-way' <<<"$body" || { echo "its Merge Danger says one-way door"; exit 0; }
           held=$(gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' | grep -E "$HOLD_PATHS" | head -5 || true)
-          [[ -z "$held" ]] || echo "it changes $(echo "$held" | paste -sd, - | sed 's/,/, /g')"
+          [[ -z "$held" ]] || { echo "it changes $(echo "$held" | paste -sd, - | sed 's/,/, /g')"; exit 0; }
+          # The reviewer's own fixes get no second review, so a large one waits for the owner
+          # (meatgeekv2 #739 changed retry semantics; #758's fix hung the iOS UI test).
+          # Counts lines the review run's non-merge commits changed outside tests and docs.
+          if [[ -n "${REVIEW_START:-}" ]] && git fetch -q origin "$HEAD_REF" 2>/dev/null; then
+            fixed=$(git log --no-merges --numstat --format= "$REVIEW_START..FETCH_HEAD" \
+              | { grep -vE '(^|/)(tests?|__tests__|e2e|fixtures|[A-Za-z]*Tests)/|\.(spec|test|testing)\.[a-z]+$|_test\.go$|\.(md|snap)$' || true; } \
+              | awk '$1 ~ /^[0-9]+$/ {n += $1 + $2} END {print n + 0}')
+            (( fixed <= REVIEW_FIX_LINES )) || echo "the review's own fixes changed $fixed lines of code (over $REVIEW_FIX_LINES), and nothing reviewed them"
+          fi
           EOF
 
       - id: hold
@@ -123,7 +135,9 @@ jobs:
           body=$(gh pr view "$PR" --repo "$REPO" --json body --jq '.body // ""')
           issue=$(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' <<<"$body" | head -1 | grep -oE '[0-9]+' || true)
           echo "issue=${issue:-none}" >> "$GITHUB_OUTPUT"
+          # Where the review starts: the hold rules count the review's own commits after it.
           reason=$(bash "$RUNNER_TEMP/hold.sh")
+          echo "REVIEW_START=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "Auto-merge before review: ${reason:-allowed}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Select Xcode
