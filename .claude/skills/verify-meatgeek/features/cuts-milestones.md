@@ -1,0 +1,37 @@
+# Cuts and Milestones
+
+A Cook holds Cuts, each on a Food Port and each with Milestones (a temperature and an
+Action, optionally a new Smoker target). When the Cut's probe reads at or above a
+Milestone's temperature on two Readings in a row, the Milestone is **Reached**; the Owner
+**acknowledges** it. While the Cook is Active the Owner can change its Cuts.
+
+## Sub-features
+
+- `cuts-on-start` the start form's **Add cut** / **Add milestone** (start-stop-cook.md, `start-cuts`).
+- `cuts-read` the Cook page's `region "Cuts"`: one `listitem "Food N: <cut name>"` per Cut, its Milestones as `li.milestone` with `data-state` `pending`, `reached` or `acknowledged` and the text `Pending`, `Reached <time>` or `Acknowledged <time>`.
+- `milestone-reached` the API reaches the Milestone from the Device's Readings (`apps/api/src/functions/cooks/active-cook/milestone-rule.ts`).
+- `milestone-acknowledge` `button "Acknowledge <Action>"` on a reached Milestone of an Active Cook (`POST /cooks/{id}/milestones/{milestoneId}/acknowledge`).
+- `change-cuts` `button "Change cuts"` opens `form "Change cuts"` (the start form's Cuts editor) with **Save cuts** (`PUT /cooks/{id}/targets`). Only while the Cook is Active.
+
+## How to get to it (user POV)
+
+- Start a Cook with a Cut (Devices row **Start cook**, or the Cooks page), then its Cook page.
+- An Active Cook's row on the Cooks page.
+
+## Driving it with web.mjs
+
+Preconditions:
+
+- `verify.sh doctor` passes; the Verification Device (`scripts/device.sh`) is claimed by this User with no Active Cook.
+
+- **Start with a Cut.** In `form "Start a cook on <Device name>"`: **Add cut**; in `group "Cut 1"` fill `Name`, `Kind of meat`; `Food Port` defaults to the first free port (`1`). **Add milestone**; in `group "Milestone 1"` fill `Temperature (°F)` and `Action`.
+- **Reach it.** simdevice's Food 1 starts at 150 °F and climbs (`SyntheticStatus`), so a Milestone at 140 °F on Food 1 is reached by its second Reading: `simdevice --twin --count 20 --interval 2s --smoker 226`.
+- **Acknowledge.** `button "Acknowledge <Action>"`; the item reads `Acknowledged …`; `api('GET', '/cooks/<id>')` has `cuts[0].milestones[0].state === 'acknowledged'` with `acknowledgedAt`.
+- **Change cuts.** `button "Change cuts"`; in `form "Change cuts"` → `group "Cut 1"` change `Name`; **Save cuts**; the region shows the new name and the read-back agrees.
+- **Proven by** `journeys/cuts-milestones.mjs` up to the Milestone reading Reached on the open page: that step **fails today** (#734). Run with a page reload after the API reports `reached`, the rest passed on 2026-12-04 (acknowledge, change cuts, stop, each read back).
+
+## Gotchas
+
+- **#734:** an open Cook page does not learn that a Milestone was reached. The hub sends only `temperature` and `cook_stopped`, so the item stays `Pending` until a reload or the Cook stops. Do not add a reload to the journey to make it pass; it is the User's experience.
+- Reached needs **two** Readings in a row at or above the temperature; one spike never counts.
+- A completed Cook shows its Milestones but no Acknowledge or Change cuts.
