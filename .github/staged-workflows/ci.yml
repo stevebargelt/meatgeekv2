@@ -238,8 +238,9 @@ jobs:
         # the slowest, and 3 attempts of it leave the job inside its 15 minutes.
         # bounded-run itself runs as root: as the runner user, it cannot kill
         # the apt processes Playwright starts with sudo, and would give up, not
-        # retry.
-        run: sudo env "PATH=$PATH" node tools/bounded-run/bounded-run.mjs --limit-seconds 120 --attempts 3 -- npx playwright install-deps chromium
+        # retry. `dpkg --configure -a` first, because a limit that kills dpkg
+        # mid-install leaves it interrupted, and apt then refuses every retry.
+        run: sudo env "PATH=$PATH" node tools/bounded-run/bounded-run.mjs --limit-seconds 120 --attempts 3 -- sh -c 'dpkg --configure -a && exec npx playwright install-deps chromium'
 
       - name: Install Chromium
         # Next to nothing on a cache hit (2 to 12 s in the 5 logs sampled); a

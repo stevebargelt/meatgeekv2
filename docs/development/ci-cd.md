@@ -88,7 +88,9 @@ So it is two steps, each under `tools/bounded-run`:
 
 - **Install Chromium's system dependencies** (`npx playwright install-deps chromium`): 120 seconds, 3 attempts.
   bounded-run runs under `sudo`. Run as the runner user, it cannot signal the root apt processes Playwright starts
-  with `sudo`: they outlive `SIGKILL`, and bounded-run gives up instead of retrying.
+  with `sudo`: they outlive `SIGKILL`, and bounded-run gives up instead of retrying. Each attempt runs
+  `dpkg --configure -a` first: a kill during dpkg's install leaves it interrupted, and apt refuses to run until that
+  is finished.
 - **Install Chromium** (`npx playwright install chromium`, a no-op on a browser cache hit): 90 seconds, 2 attempts.
 
 Both limits used in full still leave the job inside its 15 minutes. A slow mirror now costs a retry where it used to
