@@ -66,8 +66,14 @@ function world(cooks: StoredCookDocument[], intervals: Record<string, number | u
 }
 
 describe('raiseDeviceSilentAlarms (#297)', () => {
-  it('runs every 30 seconds, off the Alarm Notifications tick', () => {
+  it('runs every 30 seconds, off the Alarm Notifications tick', async () => {
     expect(DEVICE_SILENT_ALARMS_SCHEDULE).toBe('15,45 * * * * *');
+    // A module constant: read it from a fresh load too, so the mutation run
+    // credits this test with it.
+    await jest.isolateModulesAsync(async () => {
+      const fresh = await import('./device-silent-alarms');
+      expect(fresh.DEVICE_SILENT_ALARMS_SCHEDULE).toBe('15,45 * * * * *');
+    });
   });
 
   it("raises nothing at 1:59 after the Device's Live window and the Alarm at 2:00", async () => {
@@ -197,6 +203,18 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
       await deviceSilentAlarmsHandler(TIMER, context, w.deps);
 
       expect(lines).toEqual([['information', 'device-silent-alarms: cooks=1 raised=1 failed=0']]);
+    });
+
+    it('logs the counts of a tick where a cook could not be checked', async () => {
+      const w = world([cook()]);
+      w.deps.latestReadingAt = async () => {
+        throw new Error('readings unavailable');
+      };
+      const { lines, context } = logs();
+
+      await deviceSilentAlarmsHandler(TIMER, context, w.deps);
+
+      expect(lines).toEqual([['information', 'device-silent-alarms: cooks=1 raised=0 failed=1']]);
     });
 
     it('logs nothing on a tick that raised nothing', async () => {

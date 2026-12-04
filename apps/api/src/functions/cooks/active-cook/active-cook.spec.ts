@@ -1777,6 +1777,16 @@ describe('Active Cook: Device Silent (#297)', () => {
     expect(arrived(raised, 200, 1)).toBeUndefined();
   });
 
+  it("keeps the Device's arrival when another Alarm write rewrites the rule's record", () => {
+    const raised = stored(check(stored({ alarmsStored: { deviceHeardAt: at(0) } }), 15 + 120));
+    const id = `deviceSilent:${second(135).toISOString()}`;
+    const notified = changeOn({ kind: 'alarmNotified', alarmIds: [id], at: second(140) })(raised);
+    expect(notified?.alarmsStored).toEqual({
+      deviceHeardAt: at(0),
+      notifiedAt: { [id]: second(140).toISOString() },
+    });
+  });
+
   it('is acknowledged, notified and cleared on stop as any Alarm', () => {
     const raised = stored(check(stored(), 120));
     const id = `deviceSilent:${second(120).toISOString()}`;

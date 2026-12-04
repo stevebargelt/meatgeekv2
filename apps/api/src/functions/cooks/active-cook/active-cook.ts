@@ -346,9 +346,7 @@ function afterDeviceSilenceChecked(
   const before = alarmStateOf(cook);
   const after = withDeviceSilence(before, silence => {
     const heard =
-      silence.heardAt === undefined && event.latestReadingAt !== undefined
-        ? { ...silence, heardAt: event.latestReadingAt }
-        : silence;
+      silence.heardAt === undefined ? { ...silence, heardAt: event.latestReadingAt } : silence;
     const checked = checkDeviceSilent(
       heard,
       { startedAt: cook.startTime, liveWindowMs: event.liveWindowMs },
