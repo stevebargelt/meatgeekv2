@@ -546,25 +546,25 @@ export function livePanelGaveUp(state: string | null, badge: string | null): boo
 }
 
 /**
- * HAR-143: a device row's connection text when IoT Hub has heard from the
- * device: "Connected · last heard <age> ago" or "Offline · last heard <age>
- * ago", the age in the app's duration style ("12 s", "3 min 4 s", "2 h 5 min";
- * apps/web/src/devices/connection.ts). "Connected" alone, "Offline · never
- * heard from" and "Status unknown" do not match.
+ * #297: a device row's text when the Device has sent a Reading and its state
+ * is known: "Live · last Reading <age> ago", "Online · …" or "Offline · …",
+ * the age in the app's duration style ("12 s", "3 min 4 s", "2 h 5 min";
+ * apps/web/src/devices/connection.ts). "Online · no Readings yet" and
+ * "Status unknown" (with or without an age) do not match.
  */
-export const LAST_HEARD_TEXT =
-  /^(Connected|Offline) · last heard (\d+ s|\d+ min \d+ s|\d+ h \d+ min) ago$/;
+export const LAST_READING_TEXT =
+  /^(Live|Online|Offline) · last Reading (\d+ s|\d+ min \d+ s|\d+ h \d+ min) ago$/;
 
-/** How far the hub's clock may be behind the runner's (HAR-143; the API proof's CLOCK_SKEW_MS). */
+/** How far the device's clock may be behind the runner's (the API proof's CLOCK_SKEW_MS). */
 export const LAST_HEARD_SKEW_MS = 5 * 60_000;
 
 /**
- * HAR-143: the age a {@link LAST_HEARD_TEXT} row text states, in ms; `null`
+ * #297: the age a {@link LAST_READING_TEXT} row text states, in ms; `null`
  * when the text does not match. The app floors the age to its unit, so this
  * is never more than the true age.
  */
-export function lastHeardAgeMs(text: string): number | null {
-  const age = LAST_HEARD_TEXT.exec(text.trim())?.[2];
+export function lastReadingAgeMs(text: string): number | null {
+  const age = LAST_READING_TEXT.exec(text.trim())?.[2];
   if (age === undefined) return null;
   const n = age.match(/\d+/g)!.map(Number);
   if (age.endsWith(' s') && n.length === 1) return n[0] * 1000;
@@ -573,10 +573,10 @@ export function lastHeardAgeMs(text: string): number | null {
 }
 
 /**
- * HAR-143: whether a row that says the device was last heard `ageMs` ago, read
- * at `readAt`, is about activity at or after `since` (both epoch ms on the
- * runner's clock), allowing {@link LAST_HEARD_SKEW_MS} for the hub's clock.
- * An age older than that is an earlier run's activity, not this run's.
+ * HAR-143, #297: whether a row that says the latest Reading is `ageMs` old,
+ * read at `readAt`, is about a Reading at or after `since` (both epoch ms on
+ * the runner's clock), allowing {@link LAST_HEARD_SKEW_MS} for the device's
+ * clock. An age older than that is an earlier run's Reading, not this run's.
  */
 export function heardSince(ageMs: number, readAt: number, since: number): boolean {
   return readAt - ageMs >= since - LAST_HEARD_SKEW_MS;

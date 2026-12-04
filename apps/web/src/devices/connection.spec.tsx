@@ -8,74 +8,88 @@ import { CONNECTION_TEXT, connectionText } from './connection';
 import { DevicesPage } from './devices-page';
 
 /**
- * HAR-143 — each device row says whether the device is connected and when IoT
- * Hub last heard from it. Every age here is measured on a fixed clock, NOW; no
- * test reads the wall clock.
+ * #297 — each device row says the Device's state (Live, Online or Offline) and
+ * how old its latest Reading is, from GET /devices' `liveness`; never IoT
+ * Hub's lagging "last heard". Every age here is measured on a fixed clock,
+ * NOW; no test reads the wall clock.
  */
 const NOW = Date.parse('2026-11-22T18:00:00.000Z');
-/** NOW less `ms`, as the API sends lastActivityAt. */
+/** NOW less `ms`, as the API sends latestReadingAt. */
 const before = (ms: number) => new Date(NOW - ms).toISOString();
 
 describe('connectionText', () => {
-  it('Connected, plus the age when the hub has heard from the device', () => {
-    expect(connectionText({ state: 'connected', lastActivityAt: before(12_000) }, NOW)).toBe(
-      'Connected · last heard 12 s ago'
+  it("Live, Online or Offline, plus the latest Reading's age", () => {
+    expect(connectionText({ state: 'live', latestReadingAt: before(3_000) }, NOW)).toBe(
+      'Live · last Reading 3 s ago'
     );
-    expect(connectionText({ state: 'connected', lastActivityAt: null }, NOW)).toBe('Connected');
-  });
-
-  it('Offline · last heard <age> ago', () => {
-    expect(connectionText({ state: 'disconnected', lastActivityAt: before(184_000) }, NOW)).toBe(
-      'Offline · last heard 3 min 4 s ago'
+    expect(connectionText({ state: 'online', latestReadingAt: before(184_000) }, NOW)).toBe(
+      'Online · last Reading 3 min 4 s ago'
     );
-    expect(
-      connectionText({ state: 'disconnected', lastActivityAt: before(26 * 3_600_000) }, NOW)
-    ).toBe('Offline · last heard 26 h 0 min ago');
-  });
-
-  it('Offline · never heard from', () => {
-    expect(connectionText({ state: 'disconnected', lastActivityAt: null }, NOW)).toBe(
-      'Offline · never heard from'
+    expect(connectionText({ state: 'offline', latestReadingAt: before(26 * 3_600_000) }, NOW)).toBe(
+      'Offline · last Reading 26 h 0 min ago'
     );
   });
 
-  it('Status unknown, for an unknown state or no connection at all', () => {
-    expect(connectionText({ state: 'unknown', lastActivityAt: null }, NOW)).toBe('Status unknown');
+  it('no Readings yet, when the Device has sent none since it was claimed', () => {
+    expect(connectionText({ state: 'online', latestReadingAt: null }, NOW)).toBe(
+      'Online · no Readings yet'
+    );
+    expect(connectionText({ state: 'offline', latestReadingAt: null }, NOW)).toBe(
+      'Offline · no Readings yet'
+    );
+  });
+
+  it('Status unknown when MeatGeek does not know the state, with the age when it has one', () => {
+    expect(connectionText({ latestReadingAt: null }, NOW)).toBe('Status unknown');
+    expect(connectionText({ latestReadingAt: before(600_000) }, NOW)).toBe(
+      'Status unknown · last Reading 10 min 0 s ago'
+    );
     expect(connectionText(undefined, NOW)).toBe('Status unknown');
   });
 
-  it('a hub clock ahead of ours reads as 0 s, never a negative age', () => {
-    expect(connectionText({ state: 'connected', lastActivityAt: before(-5_000) }, NOW)).toBe(
-      'Connected · last heard 0 s ago'
+  it('a device clock ahead of ours reads as 0 s, never a negative age', () => {
+    expect(connectionText({ state: 'live', latestReadingAt: before(-5_000) }, NOW)).toBe(
+      'Live · last Reading 0 s ago'
     );
+  });
+
+  it('an unreadable timestamp reads as no Readings, never "NaN"', () => {
+    expect(connectionText({ state: 'offline', latestReadingAt: 'not a time' }, NOW)).toBe(
+      'Offline · no Readings yet'
+    );
+  });
+
+  it('never says IoT Hub\'s "last heard", whatever the connection says', () => {
+    const text = connectionText({ state: 'online', latestReadingAt: before(12_000) }, NOW);
+    expect(text).not.toMatch(/heard|Connected/);
   });
 });
 
-describe('the devices page shows each device’s connection', () => {
+describe("the devices page shows each Device's state", () => {
   const devices: Device[] = [
     {
       ...BRISKET_BOX,
-      id: 'on',
-      name: 'On',
-      connection: { state: 'connected', lastActivityAt: before(12_000) },
+      id: 'live',
+      name: 'Live one',
+      liveness: { state: 'live', latestReadingAt: before(3_000) },
     },
     {
       ...BRISKET_BOX,
       id: 'off',
       name: 'Off',
-      connection: { state: 'disconnected', lastActivityAt: before(184_000) },
+      liveness: { state: 'offline', latestReadingAt: before(184_000) },
     },
     {
       ...BRISKET_BOX,
-      id: 'never',
-      name: 'Never',
-      connection: { state: 'disconnected', lastActivityAt: null },
+      id: 'quiet',
+      name: 'Quiet',
+      liveness: { state: 'online', latestReadingAt: null },
     },
     {
       ...BRISKET_BOX,
       id: 'lost',
       name: 'Lost',
-      connection: { state: 'unknown', lastActivityAt: null },
+      liveness: { latestReadingAt: null },
     },
   ];
 
@@ -98,14 +112,21 @@ describe('the devices page shows each device’s connection', () => {
       </ApiProvider>
     );
 
-    const statusOf = async (name: string) =>
+    const cellOf = async (name: string) =>
       within((await screen.findByText(name)).closest('tr') as HTMLElement).getByTestId(
         'device-connection'
-      ).textContent;
-    expect(await statusOf('On')).toBe('Connected · last heard 12 s ago');
-    expect(await statusOf('Off')).toBe('Offline · last heard 3 min 4 s ago');
-    expect(await statusOf('Never')).toBe(CONNECTION_TEXT.neverHeard);
+      );
+    const statusOf = async (name: string) => (await cellOf(name)).textContent;
+    expect(await statusOf('Live one')).toBe('Live · last Reading 3 s ago');
+    expect(await statusOf('Off')).toBe('Offline · last Reading 3 min 4 s ago');
+    expect(await statusOf('Quiet')).toBe('Online · no Readings yet');
     expect(await statusOf('Lost')).toBe(CONNECTION_TEXT.unknown);
+    // The class picks the colour: only a Live Device's row is green
+    // (styles.css), and one with no state is `connection-unknown`.
+    expect((await cellOf('Live one')).className).toBe('connection connection-live');
+    expect((await cellOf('Off')).className).toBe('connection connection-offline');
+    expect((await cellOf('Quiet')).className).toBe('connection connection-online');
+    expect((await cellOf('Lost')).className).toBe('connection connection-unknown');
     expect(screen.getByRole('columnheader', { name: 'Status' })).toBeTruthy();
     // The clock is read once, when the list answered; the list is read once.
     expect(clock).toHaveBeenCalledTimes(1);

@@ -376,13 +376,14 @@ final class MeatGeekUITests: XCTestCase {
         signIn(app)
         openTab(app, "Devices")
 
-        // The list, with "last heard" aged on UI test mode's fixed clock.
+        // The list, with each Device's state and latest Reading aged on UI
+        // test mode's fixed clock (#297).
         let connected = app.staticTexts[ID.deviceConnection(Stub.connectedID)]
         waitUntilExists(connected, "the connected device's status")
-        XCTAssertEqual(connected.label, "Connected · last heard 12 s ago")
+        XCTAssertEqual(connected.label, "Live · last Reading 12 s ago")
         XCTAssertEqual(app.staticTexts[ID.deviceName(Stub.connectedID)].label, Stub.connectedName)
         XCTAssertEqual(
-            app.staticTexts[ID.deviceConnection(Stub.neverHeardID)].label, "Offline · never heard from"
+            app.staticTexts[ID.deviceConnection(Stub.neverHeardID)].label, "Offline · no Readings yet"
         )
         XCTAssertEqual(app.staticTexts[ID.deviceName(Stub.neverHeardID)].label, Stub.neverHeardName)
         XCTAssertFalse(app.staticTexts[ID.deviceName(Stub.claimableID)].exists)
@@ -411,7 +412,7 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(claimed, "the claimed device in the list")
         XCTAssertEqual(claimed.label, "Brisket Box")
         XCTAssertEqual(
-            app.staticTexts[ID.deviceConnection(Stub.claimableID)].label, "Connected · last heard 3 s ago"
+            app.staticTexts[ID.deviceConnection(Stub.claimableID)].label, "Online · no Readings yet"
         )
 
         // Rename, from the device's detail screen.

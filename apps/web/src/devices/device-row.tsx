@@ -10,8 +10,8 @@ import { validateLabel } from './validation';
 
 interface DeviceRowProps {
   device: Device;
-  /** HAR-143: when the list was read (epoch ms, from the page's clock); the
-   *  connection's "last heard" age is relative to it. */
+  /** When the list was read (epoch ms, from the page's clock); the latest
+   *  Reading's age (#297) is relative to it. */
   now: number;
   /** The device's active cook, from the page's one GET /cooks?status=active. */
   activeCook?: Cook;
@@ -169,10 +169,10 @@ export function DeviceRow({
         <td>{device.location ?? <span className="muted">—</span>}</td>
         <td>
           <span
-            className={`connection connection-${device.connection?.state ?? 'unknown'}`}
+            className={`connection connection-${device.liveness?.state ?? 'unknown'}`}
             data-testid="device-connection"
           >
-            {connectionText(device.connection, now)}
+            {connectionText(device.liveness, now)}
           </span>
         </td>
         <td>

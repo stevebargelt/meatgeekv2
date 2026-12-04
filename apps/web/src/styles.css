@@ -347,13 +347,13 @@ ul.plain {
   vertical-align: middle;
 }
 
-/* HAR-143: a device's connection, read live from IoT Hub. */
+/* #297: a Device's state (Live, Online, Offline) and its latest Reading's age. */
 .connection {
   white-space: nowrap;
   color: var(--muted);
 }
 
-.connection-connected {
+.connection-live {
   color: #1a7f37;
 }
 

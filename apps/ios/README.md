@@ -407,18 +407,18 @@ devices in memory:
 
 | Device | State |
 |---|---|
-| `sim-device-1` "Backyard Smoker" | connected, last heard 12 s before the clock |
-| `sim-device-2` "Garage Kettle" | offline, never heard from |
+| `sim-device-1` "Backyard Smoker" | Live, latest Reading 12 s before the clock |
+| `sim-device-2` "Garage Kettle" | Offline, no Readings yet |
 
 Claiming `sim-device-3` with code `ABCD-EFGH-JKLM` (any case, spaces or
-hyphens) adds it, connected and last heard 3 s before the clock; any other
+hyphens) adds it, Online with no Readings yet; any other
 device or code is 403. The two seeded devices are in °F, polling every 30 s
 (the API's default configuration); a claimed device has no configuration
 unless the claim sends one, as in the API. A `PATCH` merges `configuration`
 field by field, filling a field neither side has from that default, and a
 polling interval outside 1-3600 s is a 400. Rename, a unit change and release change the list. The clock is
 injected: in UI test mode both the stubs and the screens read
-`UITestMode.fixedNow` (2026-11-22T18:00:00Z), so "last heard" and elapsed
+`UITestMode.fixedNow` (2026-11-22T18:00:00Z), so "last Reading" and elapsed
 text are the same on every run.
 
 The cook routes are served by `StubCooks`, an actor over the same devices:
@@ -462,13 +462,13 @@ operation, the compiler asks for its handler and method in `StubAPI`.
 The Devices tab (HAR-165) ports the web app's devices page
 (`apps/web/src/devices`): its behaviour and copy, not its layout.
 
-- **List**: one row per device with name, model, location, connection and
+- **List**: one row per device with name, model, location, Device state and
   "Cooking: <cook name>" when the device has an active cook. Pull to refresh
-  re-reads it. The connection text is the web's `connectionText`
-  (`ConnectionText` in MeatGeekKit): "Connected", "Connected · last heard
-  <age> ago", "Offline · last heard <age> ago", "Offline · never heard from"
-  or "Status unknown", aged against the moment the list was read, not a
-  ticking clock. Active cooks come from one `GET /cooks?status=active&limit=100`;
+  re-reads it. The state text is the web's `connectionText` (`ConnectionText`
+  in MeatGeekKit), from `GET /devices`' `liveness` (#297): "Live · last
+  Reading <age> ago", "Online · …" or "Offline · …", "… · no Readings yet",
+  or "Status unknown" (plus the Reading's age when there is one), aged
+  against the moment the list was read, not a ticking clock. Active cooks come from one `GET /cooks?status=active&limit=100`;
   if that fails the list still shows, under "Could not check which devices
   are cooking: …".
 - **Claim** (the + button): opens with the caret in Device ID (#560). Device
