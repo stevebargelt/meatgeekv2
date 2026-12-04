@@ -24,7 +24,7 @@ The docs that describe the running system, each with the source it must agree wi
   Check by hand what it does not: relationships, resources, figures.
   planned: each operation in `libs/api-specs/spec/openapi.yaml` named on a component, and
   each client's calls on its edge (the first pass found four cook routes missing; the
-  second found GET /health/apns off its component and six client calls off their edges).
+  second found GET /health/apns off its component and eight client calls off their edges).
   It would list the spec's operationIds, the web's `api.<METHOD>('<path>')` calls and the
   iOS `api.<operationId>(` calls, and fail on any not named in `model.c4`; it joins
   `npm --prefix docs/architecture/likec4 run check` beside `check-complete.mjs`.

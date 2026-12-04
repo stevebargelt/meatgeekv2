@@ -53,8 +53,8 @@ model {
         technology 'Go / Gobot, local HTTP API on :3000'
         description '''
           Reads the five RTD sensors (the Smoker Probe and four food probes) every 10 ms; every 5 s it
-          averages the latest 100 samples of each (about 1 s), and serves the current status on a local HTTP API. At startup it writes a fixed
-          banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the Smoker Probe,
+          averages the latest 100 samples of each (about 1 s), and serves the current status on a
+          local HTTP API. At startup it writes a fixed banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the Smoker Probe,
           and the time. Its OpenTelemetry Go
           SDK samples every span (AlwaysSample) and exports only when
           OTEL_EXPORTER_OTLP_ENDPOINT is set. The HTTP API (internal/deviceapi, HAR-148)
@@ -919,6 +919,7 @@ model {
     }
     web.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)'
     web.livePanel -> cloud.api.devices 'GET /devices/{id} (unit and polling interval)'
+    web.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)'
     web.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart'
 
     // iOS app: live against dev, run from Xcode, not distributed (goal HAR-157).
@@ -938,6 +939,7 @@ model {
     mobile.notifications -> cloud.api.users 'POST /users/me/push-tokens; DELETE /users/me/push-tokens/{tokenId}'
     mobile -> cloud.api.users 'GET /users/me (account name); PUT /users/me (default Smoker Range)'
     mobile.lockScreen -> cloud.api.cooks 'GET /cooks?status=active; GET /cooks/{cookId}'
+    mobile.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)'
     mobile -> cloud.api 'its API calls\' spans and its metrics (POST /otlp/v1/traces, /otlp/v1/metrics; #596, #597)'
   }
 
