@@ -29,6 +29,12 @@ import {
   type FoodPortCut,
 } from './alarm-rule';
 import {
+  checkDeviceSilent,
+  deviceSilentReadingArrived,
+  type DeviceSilentAlarm,
+  type DeviceSilentState,
+} from './device-silent-rule';
+import {
   acknowledgeMilestone,
   applyMilestoneReadings,
   editCuts,
@@ -57,6 +63,7 @@ export {
   ALARM_CATEGORY,
   alarmPayload,
   alarmText,
+  deviceSilentText,
   foodProbeLostText,
   type Alarm,
 } from './alarm-rule';
@@ -88,8 +95,10 @@ export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from '.
  * (#667): Alerts notified, Alarm notified, Activity updated and Activity
  * restarted. The bookkeeping events write only what they record: no legacy
  * cleanup, as before. Stop's fields come from {@link storedCookRules}, which
- * the repository asks instead of importing a rule (#667). Device Silent,
- * Start's initial fields and the Live Activity's content stay where they are.
+ * the repository asks instead of importing a rule (#667). #297: Device Silent
+ * (./device-silent-rule.ts) is heard on Readings arrived and raised on
+ * {@link DeviceSilenceChecked}. Start's initial fields and the Live
+ * Activity's content stay where they are.
  */
 
 /** Readings from a Device reached the API for the Cook its lock names (#586). */
@@ -97,6 +106,30 @@ interface ReadingsArrived {
   readonly kind: 'readingsArrived';
   readonly deviceId: string;
   readonly readings: readonly TemperatureReading[];
+  /**
+   * #297: when the batch reached the API (server clock). A batch with a
+   * Reading of the Cook clears its Device Silent Alarm, buffered ones
+   * included, and starts the count over from here.
+   */
+  readonly arrivedAt: Date;
+}
+
+/**
+ * #297: the timer looks at the Cook at `at` (server clock). The Device has
+ * not been Live (`liveWindowMs` after the last Reading arrived, or since the
+ * Cook's start) for 2 minutes: the Device Silent Alarm is raised. Already open,
+ * or not yet due: no write.
+ *
+ * A Cook with no arrival stored (one running when #297 deployed, before its
+ * next batch) counts from `latestReadingAt` instead, the Device's newest
+ * Reading's own timestamp, so the deploy raises no Alarm on a Device that is
+ * sending. Neither: from the Cook's start.
+ */
+export interface DeviceSilenceChecked {
+  readonly kind: 'deviceSilenceChecked';
+  readonly at: Date;
+  readonly liveWindowMs: number;
+  readonly latestReadingAt: string | undefined;
 }
 
 /**
@@ -210,6 +243,7 @@ interface ActivityRestarted {
 
 export type ActiveCookEvent =
   | ReadingsArrived
+  | DeviceSilenceChecked
   | SmokerTargetSet
   | SmokerRangeSet
   | CutsEdited
@@ -256,13 +290,20 @@ function afterReadings(
   // #296: Smoker out of Range, judged against the Smoker after these
   // Readings; #298: Food Probe Lost, for the Food Ports that have a Cut.
   const alarmsBefore = alarmStateOf(cook);
-  const alarmsAfter = alarmsAfterReadings(
+  const alarmsAfterRules = alarmsAfterReadings(
     alarmsBefore,
     smokerAfter,
     hasSmokerTarget(cook),
     milestonesAfter.cuts,
     counted
   );
+  // #297: a Reading of the Cook arrived, so the Device was heard.
+  const alarmsAfter =
+    counted.length === 0
+      ? alarmsAfterRules
+      : withDeviceSilence(alarmsAfterRules, silence =>
+          deviceSilentReadingArrived(silence, event.arrivedAt)
+        );
   // Unchanged means no write. A cook stored before #355 has no Cuts yet:
   // they are written with its first change.
   if (
@@ -296,6 +337,25 @@ function smokerTargetTo(
     ...smokerFields(smokerStateOf(cook)),
     ...alarmsOnSmokerTargetChange(cook, undefined, at),
   };
+}
+
+function afterDeviceSilenceChecked(
+  cook: StoredCookDocument,
+  event: DeviceSilenceChecked
+): Partial<StoredCookDocument> | undefined {
+  const before = alarmStateOf(cook);
+  const after = withDeviceSilence(before, silence => {
+    const heard =
+      silence.heardAt === undefined ? { ...silence, heardAt: event.latestReadingAt } : silence;
+    const checked = checkDeviceSilent(
+      heard,
+      { startedAt: cook.startTime, liveWindowMs: event.liveWindowMs },
+      event.at
+    );
+    // Not raised: nothing to write, the stand-in arrival included.
+    return checked === heard ? silence : checked;
+  });
+  return after === before ? undefined : alarmFields(after);
 }
 
 function afterSmokerRangeSet(
@@ -376,6 +436,8 @@ function fieldsOn(
   switch (event.kind) {
     case 'readingsArrived':
       return afterReadings(cook, event);
+    case 'deviceSilenceChecked':
+      return afterDeviceSilenceChecked(cook, event);
     case 'smokerTargetSet':
       return smokerTargetChange(cook, event.smokerTarget, event.at);
     case 'smokerRangeSet':
@@ -901,6 +963,31 @@ function milestoneFields(
 
 function alarmStateOf(cook: StoredCookDocument): AlarmRuleState {
   return { alarms: cook.alarms ?? [], stored: cook.alarmsStored ?? {} };
+}
+
+/**
+ * #297: `state` after `apply` runs the Device Silent rule on its Device
+ * Silent Alarms and `deviceHeardAt`. An Alarm it changed keeps its place in
+ * the history, a new one goes last. `state` itself when the rule changed
+ * nothing.
+ */
+function withDeviceSilence(
+  state: AlarmRuleState,
+  apply: (silence: DeviceSilentState) => DeviceSilentState
+): AlarmRuleState {
+  const before: DeviceSilentState = {
+    alarms: state.alarms.filter((a): a is DeviceSilentAlarm => a.kind === 'deviceSilent'),
+    heardAt: state.stored.deviceHeardAt,
+  };
+  const after = apply(before);
+  if (after === before) return state;
+  const changed = new Map<string, Alarm>(after.alarms.map(a => [a.id, a]));
+  const kept = state.alarms.map(a => changed.get(a.id) ?? a);
+  const added = after.alarms.filter(a => !state.alarms.some(b => b.id === a.id));
+  return {
+    alarms: [...kept, ...added],
+    stored: { ...state.stored, deviceHeardAt: after.heardAt },
+  };
 }
 
 /** The stored fields for `state`. An empty history or record is stored as absent. */

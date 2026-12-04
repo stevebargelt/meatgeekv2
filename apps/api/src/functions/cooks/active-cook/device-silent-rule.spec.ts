@@ -8,7 +8,7 @@ import {
   type DeviceSilentState,
   type DeviceSilentWatch,
 } from './device-silent-rule';
-import { liveWindowMs } from '../devices/device-state';
+import { liveWindowMs } from '../../devices/device-state';
 
 const T0 = Date.parse('2026-12-02T12:00:00.000Z');
 const at = (seconds: number): string => new Date(T0 + seconds * 1000).toISOString();

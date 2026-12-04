@@ -109,7 +109,7 @@ the host's request telemetry (`requests`, which the host never samples out) coun
 carries a device-token or channel attribute either.
 
 The non-HTTP triggers are `broadcastTemperature`, `recordTargetsReached`, `rollupTemperatures`, `deviceSilence`,
-`storageHeartbeat`, `restartCookActivities` and `alarmNotifications`. Rate, errors and duration per trigger and per
+`storageHeartbeat`, `restartCookActivities`, `alarmNotifications` and `deviceSilentAlarms`. Rate, errors and duration per trigger and per
 APNs outcome, in App Insights → Logs:
 
 ```kusto

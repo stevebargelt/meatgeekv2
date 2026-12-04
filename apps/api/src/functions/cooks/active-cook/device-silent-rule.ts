@@ -1,21 +1,23 @@
 /**
  * #297 — the Device Silent Alarm rule (GLOSSARY.md: an Alarm for a Device
  * that is not Live during an Active Cook), with an injected clock. Pure: no
- * store, no timer. Wiring it to the cook document, the contract and the
- * Alarm Notifications timer (./alarm-notifications.ts) is later work on #297.
+ * store, no timer. ./active-cook.ts stores it on the cook document (its
+ * Alarms join the Cook's `alarms`, `heardAt` is `alarmsStored.deviceHeardAt`),
+ * hears Readings arrived and checks it on ../device-silent-alarms.ts's timer;
+ * ../alarm-notifications.ts sends its Notifications as for any Alarm.
  *
  * HEARD. `heardAt` is the server's clock when a Reading for the Cook last
  * arrived ({@link deviceSilentReadingArrived}). Arrival time, not the
  * Reading's own timestamp, because a Device back from a drop sends the
  * Readings it buffered: they arrive now but are stamped in the past, and they
  * must clear the Alarm without raising it again on the next check. This is a
- * different clock from ../devices/device-state.ts, which ages the latest
+ * different clock from ../../devices/device-state.ts, which ages the latest
  * Reading by its own timestamp to show how old the data is. So just after a
  * reconnect the Alarm can be cleared while `deviceState` still says Online or
  * Offline. Keep the two apart.
  *
  * NOT LIVE SINCE. The Device stops being Live one Live window after it was
- * last heard (../devices/device-state.ts `liveWindowMs`: 3 reading intervals,
+ * last heard (../../devices/device-state.ts `liveWindowMs`: 3 reading intervals,
  * 90 s at the default 30 s), or at
  * the Cook's start when it was not heard during the Cook's first Live
  * window. Whichever is later.
@@ -97,10 +99,7 @@ export function checkDeviceSilent(
  * timestamp: records it as heard and clears the open Alarm. An arrival no
  * later than the one recorded changes nothing.
  */
-export function deviceSilentReadingArrived(
-  state: DeviceSilentState,
-  at: Date
-): DeviceSilentState {
+export function deviceSilentReadingArrived(state: DeviceSilentState, at: Date): DeviceSilentState {
   if (state.heardAt !== undefined && at.getTime() <= Date.parse(state.heardAt)) return state;
   const heardAt = at.toISOString();
   return {
