@@ -313,7 +313,7 @@ def parse_checks(body):
     """The items of a pull request body's "## Checks after merge" (or older "Check by hand later") section."""
     lines, on, items = body.splitlines(), False, []
     for line in lines:
-        if re.match(r"^#{1,6}\s*(checks after merge|check by hand later|checks by hand)\b", line, re.I):
+        if re.match(r"^#{1,6}\s*(checks? after merge|check by hand later|checks by hand)\b", line, re.I):
             on = True
             continue
         if not on:

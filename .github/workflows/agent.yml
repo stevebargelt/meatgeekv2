@@ -13,11 +13,16 @@ name: Agent
 #   through the same checks.
 # - While the agent works the issue carries the agent-working label and a comment
 #   linking the run; the label comes off when the run ends.
+# - A merged pull request that says "Part of #n" starts the agent on #n again, when #n is
+#   still open and ready-for-agent, and at most 3 partial pull requests have merged for it.
+#   Before this, the rest of a partly done issue waited for someone to notice (meatgeekv2 #599, #297).
 # - Setting the repository variable AGENT_PAUSED to true stops all of it.
 # Installed by the home repo's bin/install-agent-action; change the template there.
 on:
   issues:
     types: [labeled, closed]
+  pull_request:
+    types: [closed]
   workflow_dispatch:
     inputs:
       issue:
@@ -33,7 +38,7 @@ permissions:
 
 # One run per issue; a second start while one is going waits, then re-checks.
 concurrency:
-  group: agent-issue-${{ github.event.inputs.issue || github.event.issue.number }}
+  group: agent-issue-${{ github.event.inputs.issue || github.event.issue.number || format('pr-{0}', github.event.pull_request.number) }}
   cancel-in-progress: false
 
 jobs:
@@ -66,6 +71,36 @@ jobs:
             fi
           done
 
+  # A partial pull request merged: start the agent on the rest of its issue.
+  restart:
+    if: >-
+      vars.AGENT_PAUSED != 'true' && github.event_name == 'pull_request' &&
+      github.event.pull_request.merged && contains(github.event.pull_request.body, 'art of #')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BODY: ${{ github.event.pull_request.body }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - run: |
+          set -euo pipefail
+          for n in $(grep -oiE '\bpart of #[0-9]+' <<<"$BODY" | grep -oE '[0-9]+' | sort -un); do
+            labels=$(gh api "repos/$REPO/issues/$n" --jq 'select(.state=="open") | ",\([.labels[].name]|join(",")),"')
+            [[ "$labels" == *",ready-for-agent,"* && "$labels" != *",agent-working,"* && "$labels" != *",ready-for-human,"* ]] \
+              || { echo "#$PR merged; #$n is closed, not ready-for-agent, or already being worked"; continue; }
+            parts=$(gh pr list --repo "$REPO" --state merged --limit 200 --json body \
+              --jq "[.[] | select(.body // \"\" | test(\"(?i)\\\\bpart of #$n\\\\b\"))] | length")
+            if (( parts > 3 )); then
+              echo "#$n has $parts partial pull requests merged: leaving it for the owner" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            echo "#$PR merged as part of #$n: starting the agent on the rest" | tee -a "$GITHUB_STEP_SUMMARY"
+            gh workflow run agent.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f issue="$n"
+          done
+
   # Is this issue ready? Open, labelled ready-for-agent, not ready-for-human, no open
   # blocker, and no open pull request already closing it.
   gate:
@@ -85,7 +120,9 @@ jobs:
       # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (home repo docs/adr/0002).
       MACOS_RUNNER: 'macos-26'
       MACOS_PATHS: '^apps/ios/|^libs/api-specs/spec/'
-      MACOS_WORDS: '\b(ios|iphone|ipad|swift|swiftui|xcode|xcodebuild|testflight)\b'
+      # Swift work by name. Not a bare "ios": infra and CI issues name ios.yml or iOS alerts
+      # (meatgeekv2 #740, #718 got macOS for that). A miss is caught by the app's iOS CI.
+      MACOS_WORDS: '\.swift\b|\b(swiftui|xcodebuild|xcodeproj|xctest|testflight)\b'
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - id: check
@@ -121,13 +158,13 @@ jobs:
           [[ -z "$pr" ]] || skip "pull request #$pr already closes it"
           echo "#$ISSUE is ready" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
-          # The runner: macOS only when the issue (title, body, labels, comments) names the
-          # iOS app's paths or iOS words. A miss is caught by the app's iOS CI on the PR.
+          # The runner: macOS only when the issue (title, body, labels, comments) names a path
+          # inside the iOS app or Swift work (MACOS_WORDS). A miss is caught by the app's iOS CI.
           runner=ubuntu-latest
           if [[ -n "$MACOS_RUNNER" ]]; then
             text=$(gh api "repos/$REPO/issues/$ISSUE" --jq '[.title, (.body // ""), (.labels[].name)] | join("\n")')
             text+=$'\n'$(gh api "repos/$REPO/issues/$ISSUE/comments" --paginate --jq '.[].body')
-            grep -qiE "${MACOS_PATHS//^/}|$MACOS_WORDS" <<<"$text" && runner=$MACOS_RUNNER
+            grep -qiE "${MACOS_PATHS//^/}|$MACOS_WORDS" <<<"$text" && runner=$MACOS_RUNNER || true
           fi
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
           echo "Runner: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -378,7 +415,7 @@ jobs:
             --model claude-opus-5-5
             --permission-mode acceptEdits
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,WebSearch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then approve the pull request. The approval moves it into .github/workflows/ and turns on auto-merge. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. The label moves it into .github/workflows/ and turns on auto-merge; until then the staged file has not run, so the pull request's Checks after merge say the change first runs once it is installed. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
           prompt: |
             You are working on issue #${{ needs.gate.outputs.issue }} in ${{ github.repository }}, with no one watching.
             Nothing blocks it: every issue it was blocked by is closed as completed.
@@ -395,7 +432,9 @@ jobs:
                body laid out like this. A separate review agent reviews the draft next, so an open draft with its
                unfinished work listed is a good place to end. After each push, wait for its checks (see the rules
                on waiting) before you decide anything. A pull request that finishes only
-               part of the issue says `Part of #<n>` and never puts close, fix or resolve before an issue number:
+               part of the issue says `Part of #<n>`, never puts close, fix or resolve before an issue number, and
+               ends its body with a `## Left for the next run` list of what remains; comment the same list on the
+               issue. When it merges, the agent starts on the issue again from that list:
 
                Closes #${{ needs.gate.outputs.issue }}
 
