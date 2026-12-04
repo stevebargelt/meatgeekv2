@@ -3,6 +3,7 @@
 // env simdevice reads on process.env and returns { id, stateDir }. Throws "precondition unmet"
 // when there is none, and never names any other Device.
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,5 +28,12 @@ export function verificationDevice() {
   for (const [, key, value] of out.matchAll(/(MEATGEEK_[A-Z_]+)=(\S+)/g)) {
     process.env[key] = value.replace(/\\(.)/g, '$1');
   }
+  // Every journey with a Verification Device runs simdevice. Check before it changes anything:
+  // rename-release once released the Device and then could not claim it back.
+  const simdevice = resolve(here, '../../../../apps/data-pusher/dist/simdevice');
+  if (!existsSync(simdevice))
+    throw new Error(
+      `precondition unmet: ${simdevice} is not built (make -C apps/data-pusher build)`
+    );
   return { id: process.env.MEATGEEK_DEVICE_ID, stateDir: process.env.MEATGEEK_STATE_DIR };
 }

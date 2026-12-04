@@ -34,4 +34,6 @@ Preconditions:
 
 - An open Cook page learns of a reached or acknowledged Milestone from the hub's `cook_changed` (#734) and reads the Cook again. If Reached never shows but `GET /cooks/<id>` says `reached`, check that the deployed `recordTargetsReached` has a `signalR` output binding (`az functionapp function list`): a dev apply blocked by the destroy guard leaves the old API in place. Never add a reload to the journey; the User does not reload.
 - Reached needs **two** Readings in a row at or above the temperature; one spike never counts.
-- A completed Cook shows its Milestones but no Acknowledge or Change cuts.
+- A completed or cancelled Cook shows its Milestones but no Acknowledge or Change cuts.
+- Acknowledging a Milestone that has a Smoker target sets the Cook's Smoker target to it.
+- In Change cuts, changing a Milestone's temperature or its Cut's Food Port puts it back to Pending; changing only its action or Smoker target keeps its state. Save cuts reads the Cook again first, so a Smoker target changed elsewhere is kept.
