@@ -12,11 +12,23 @@ test('a fresh checkout: builds simdevice, creates and enrols the identity, claim
   const { ctx } = fakeCtx({ shell });
   await setUp(ctx, f.api);
   assert.ok(shell.calls.includes('go build -o dist/simdevice ./cmd/simdevice'));
-  assert.ok(shell.calls.includes('simdevice identity init --device-id owner-sim-1 --state-dir /home/o/.meatgeek/owner-sim-1'));
+  assert.ok(
+    shell.calls.includes(
+      'simdevice identity init --device-id owner-sim-1 --state-dir /home/o/.meatgeek/owner-sim-1'
+    )
+  );
   assert.equal(shell.files[PEM], '-----BEGIN CERTIFICATE-----\n');
-  assert.ok(shell.calls.some(c => c.startsWith(`bash /repo/apps/data-pusher/deploy/enrol-device.sh --device-id owner-sim-1 --certificate ${PEM}`)));
+  assert.ok(
+    shell.calls.some(c =>
+      c.startsWith(
+        `bash /repo/apps/data-pusher/deploy/enrol-device.sh --device-id owner-sim-1 --certificate ${PEM}`
+      )
+    )
+  );
   assert.ok(shell.calls.includes('simdevice --twin --count 0'));
-  assert.deepEqual(f.state.claims, [{ deviceId: 'owner-sim-1', claimCode: '7K3M-9QXR-2HTV', name: 'Sim smoker' }]);
+  assert.deepEqual(f.state.claims, [
+    { deviceId: 'owner-sim-1', claimCode: '7K3M-9QXR-2HTV', name: 'Sim smoker' },
+  ]);
   assert.equal(ctx.simEnv.MEATGEEK_DPS_ID_SCOPE, '0ne00TEST');
 });
 
@@ -50,9 +62,17 @@ test('a .pem left from an older key: the certificate of the key in the state dir
 test('claimed by another account (no claim code): stops with the fix, claims nothing', async () => {
   const f = fakeApi();
   const claimed = { code: 0, stdout: '{"deviceId":"owner-sim-1","state":"claimed"}\n', stderr: '' };
-  const shell = fakeShell({ apiState: f.state, files: { [SIM]: 60, [PEM]: 'pem' }, fail: { 'simdevice claim-code': claimed } });
+  const shell = fakeShell({
+    apiState: f.state,
+    files: { [SIM]: 60, [PEM]: 'pem' },
+    fail: { 'simdevice claim-code': claimed },
+  });
   const { ctx, asked } = fakeCtx({ shell });
-  await assert.rejects(setUp(ctx, f.api), e => e instanceof SetupError && /its state is "claimed"/.test(e.message) && /az login/.test(e.fix));
+  await assert.rejects(
+    setUp(ctx, f.api),
+    e =>
+      e instanceof SetupError && /its state is "claimed"/.test(e.message) && /az login/.test(e.fix)
+  );
   assert.equal(f.state.claims, undefined);
   assert.deepEqual(asked, []);
 });
@@ -72,13 +92,18 @@ test('a running Cook on the Device is stopped', async () => {
   const shell = fakeShell({ apiState: f.state, files: { [SIM]: 60, [PEM]: 'pem' } });
   const { ctx } = fakeCtx({ shell });
   await setUp(ctx, f.api);
-  assert.deepEqual(f.active().map(c => c.id), ['pi'], "only the simulated Device's Cook is stopped");
+  assert.deepEqual(
+    f.active().map(c => c.id),
+    ['pi'],
+    "only the simulated Device's Cook is stopped"
+  );
 });
 
 test('the running Cooks are read from every page', async () => {
   const f = fakeApi({ owned: true });
   f.state.pageSize = 1;
-  for (const id of ['a', 'b', 'c']) f.state.cooks.set(id, { id, deviceId: 'owner-sim-1', status: 'active' });
+  for (const id of ['a', 'b', 'c'])
+    f.state.cooks.set(id, { id, deviceId: 'owner-sim-1', status: 'active' });
   const shell = fakeShell({ apiState: f.state, files: { [SIM]: 60, [PEM]: 'pem' } });
   const { ctx } = fakeCtx({ shell });
   const stopped = await stopCooks(ctx, f.api);
@@ -100,7 +125,10 @@ test('a name the owner already uses: claims under the second name', async () => 
     return claim(req);
   };
   await setUp(ctx, f.api);
-  assert.deepEqual(f.state.claims.map(c => c.name), ['Sim smoker (owner-sim-1)']);
+  assert.deepEqual(
+    f.state.claims.map(c => c.name),
+    ['Sim smoker (owner-sim-1)']
+  );
 });
 
 test('the API refuses the claim: prints the one link and waits for the owner', async () => {
@@ -145,7 +173,10 @@ test('not signed in to az or gh: the fix is the sign-in', async () => {
 test('the wrong subscription (no DPS found): the fix sets the dev subscription', async () => {
   const shell = fakeShell({ fail: { 'az iot': { code: 0, stdout: '\n', stderr: '' } } });
   const { ctx } = fakeCtx({ shell });
-  await assert.rejects(setUp(ctx, fakeApi().api), e => e instanceof SetupError && e.fix.startsWith('az account set'));
+  await assert.rejects(
+    setUp(ctx, fakeApi().api),
+    e => e instanceof SetupError && e.fix.startsWith('az account set')
+  );
 });
 
 test('no azure-iot extension: installs it', async () => {

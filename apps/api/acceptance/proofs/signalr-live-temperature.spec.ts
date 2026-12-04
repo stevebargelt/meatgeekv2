@@ -131,6 +131,6 @@ describe('signalr live temperature (HAR-63, against the stub and a fake simdevic
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('signalr live temperature: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(signalrLiveTemperatureGroup, 'signalr live temperature', [
-  ['POST /devices/claim', 1, 1],
+    ['POST /devices/claim', 1, 1],
   ]);
 });

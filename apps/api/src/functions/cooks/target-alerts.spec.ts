@@ -177,10 +177,7 @@ describe('target alerts', () => {
 
     // (225 - 32) × 5/9 = 107.2̅ → 107.2; (203 - 32) × 5/9 = 95.
     // Smoker Ready names the Smoker Probe: (231 - 32) × 5/9 = 110.5̅ → 110.6.
-    expect(h.apple.titles()).toEqual([
-      'Brisket: Smoker ready at 110.6 °C',
-      'Food 1 reached 95 °C',
-    ]);
+    expect(h.apple.titles()).toEqual(['Brisket: Smoker ready at 110.6 °C', 'Food 1 reached 95 °C']);
   });
 
   it('sends each target reached as its own alert, in one thread for the cook', async () => {

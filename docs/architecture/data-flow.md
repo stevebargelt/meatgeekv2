@@ -17,22 +17,25 @@ The real-time leg (Event Hub → Function → SignalR) is **on `main` since HAR-
 The [`edge`](https://stevebargelt.github.io/meatgeekv2/#/view/edge/) view shows the device layer: 5 RTD readings, averaged in the Device Controller, enriched with the cookId by the Data Pusher, sent to IoT Hub.
 
 **Device Controller (Enhanced)**:
+
 - Reads 5 RTD sensors every 10ms
 - Maintains 100-sample averaging queues
 - Writes a startup banner to the 20x4 LCD, then every 5 s rewrites it with the four probes, the Smoker Probe, and the time
 - Provides HTTP API for Data Pusher
 
 **Data Pusher Service (New)**:
+
 - Polls Device Controller every 5 seconds
 - **Maintains active cook session state**
 - Enriches temperature data with cookId
 - Sends enriched telemetry to IoT Hub
 
 **Temperature Message Structure**:
+
 ```json
 {
   "messageType": "temperature",
-  "deviceId": "meatgeek3", 
+  "deviceId": "meatgeek3",
   "cookId": "cook-abc123",
   "timestamp": "2025-01-26T10:05:00Z",
   "smokerTemp": 225.5,
@@ -48,15 +51,17 @@ The [`edge`](https://stevebargelt.github.io/meatgeekv2/#/view/edge/) view shows 
 IoT Hub routes each message to **two destinations simultaneously**:
 
 #### **Route 1: Storage Path (Direct)**
+
 ```yaml
-route_name: "TemperatureStorage"
-source: "DeviceMessages"  
+route_name: 'TemperatureStorage'
+source: 'DeviceMessages'
 condition: "messageType = 'temperature'"
-endpoint_type: "cosmosdb"
-endpoint: "meatgeek-temperatures"
+endpoint_type: 'cosmosdb'
+endpoint: 'meatgeek-temperatures'
 ```
 
 **Benefits**:
+
 - ✅ **Guaranteed storage** - IoT Hub handles retries automatically
 - ✅ **No Function overhead** - Direct path, lowest latency
 - ✅ **Cost efficient** - No Function execution costs for storage
@@ -67,14 +72,15 @@ endpoint: "meatgeek-temperatures"
 **On `main` since HAR-60.** The `eventhub-realtime-route` and the `temperature-data` Event Hub are defined in `apps/infrastructure/modules/iot-hub/main.tf`; the API's `broadcastTemperature` consumes them (see [§4](#4-real-time-path-details)).
 
 ```yaml
-route_name: "eventhub-realtime-route"
-source: "DeviceMessages"
-condition: "true"
-endpoint_type: "eventhub"
-endpoint: "eventhub-realtime"   # -> temperature-data
+route_name: 'eventhub-realtime-route'
+source: 'DeviceMessages'
+condition: 'true'
+endpoint_type: 'eventhub'
+endpoint: 'eventhub-realtime' # -> temperature-data
 ```
 
 **Benefits**:
+
 - ✅ **Batch processing** - Function processes multiple messages
 - ✅ **Lightweight** - No database operations in Function
 - ✅ **Fast execution** - Only SignalR broadcasting
@@ -85,6 +91,7 @@ endpoint: "eventhub-realtime"   # -> temperature-data
 See the [`data`](https://stevebargelt.github.io/meatgeekv2/#/view/data/) view. IoT Hub's `cosmos-storage-route` writes into the `temperatures` container, partitioned on `/deviceId` with the value stamped from `{deviceid}`. Every reading expires 7 days after it is written, in a cook or not, as [ADR 0001](../adr/0001-readings-are-short-lived-charts-are-permanent.md) decides: the container's `default_ttl` is 604800 s in every environment (`readings_default_ttl_seconds` in the `cosmos-db` module). No reading carries its own `ttl`: the endpoint nests the device's message under `Body` (below), and Cosmos reads a per-item `ttl` only at the top level. Cosmos counts from the write (`_ts`), so a reading buffered offline and sent late expires 7 days after it arrives.
 
 **Data Organization**: IoT Hub stores its message envelope, not the bare device payload. The endpoint stamps a top-level `deviceId` from the authenticated device id (`partition_key_template = "{deviceid}"`):
+
 ```json
 {
   "id": "…",
@@ -116,6 +123,7 @@ The dev simulated device (`meatgeek-dev-simulated-smoker`, sent by `simdevice` f
 The API only reads this container. A reading's device is `SystemProperties["iothub-connection-device-id"]`, never `Body.deviceId`, because `Body` is whatever the device chose to send.
 
 **Partitioning Strategy**:
+
 - **Partition Key**: `/deviceId`
 - **Benefits**: All readings for one device are co-located, and the partition value comes from the hub, not the device payload
 - **Queries**: Per device, single-partition: the current reading is the newest by `iothub-enqueuedtime` (`GET /temperatures/current/{deviceId}`); history is one page per request ordered by `iothub-enqueuedtime`, paged by continuation token (no `COUNT`, no `OFFSET`), with an optional time window and `cookId` as a tag filter on `Body.cookId` (`GET /temperatures/history`)
@@ -130,6 +138,7 @@ The [`telemetry`](https://stevebargelt.github.io/meatgeekv2/#/view/telemetry/) v
 **Measured live delay** (single dev samples): reading to browser, `METRIC web-push-ms 510` (run 44837747351, the `web-acceptance` job); tap on Start to a pushed reading in the iOS app in a simulator, `METRIC ios-push-ms 10918` (run 45429145737, the live iOS proof's `ios-acceptance` job, then in Deploy Dev App, now the daily `ios-live-proof.yml`; it includes starting the cook); send to an acceptance-proof client on a cold start, `METRIC signalr-delivery-ms 18424` (run 44673261258).
 
 **What is sent** (`apps/api/src/functions/signalr/broadcast-temperature.ts`):
+
 - One message per event: target `temperature`, `userId` = the `userId` stored on the device, one argument — the `TemperatureReading` plus `enqueuedTimeUtc` (the Event Hub enqueued time, ISO 8601).
 - The owner is read once per distinct device per batch (a point read on `devices`, partition key = device id), so a change of owner takes effect at the next reading. A device with no stored owner is not pushed (`unowned`); a failed owner read drops that device's readings from the batch's push (`lookupFailed`). The readings are stored either way.
 - The device is the hub-stamped `iothub-connection-device-id` system property, never `Body.deviceId`.
@@ -182,10 +191,10 @@ The lock-screen activity (the iOS Live Activity of one running cook on one iPhon
 - **Shape.** Every `content-state` is the spec's `CookActivityContentState` (`libs/api-specs/spec/components/schemas/live-activity.yaml`), the same type the app's ActivityKit content state is generated from; the contract tests (`apps/api/src/contract/contract.spec.ts`) validate what the server sends against it.
 - **Never in the way.** The updates run after the notifications in the same invocation, on `api-targets`, so they never delay a notification or the live SignalR push on `api-broadcast`. A failure in them never throws and never makes the batch retry: it costs that update, which is due again with the next batch. A failure to end the activity never fails the stop; the activity then goes stale on its own. The batch log line adds `activityUpdates=<n>`.
 - **Which cooks appear, and when (#251).** Every running cook appears on every iPhone the Owner is signed in on, however it was started:
-  - *Started elsewhere* (the web, another phone): when `POST /cooks` creates the cook, the server sends a push-to-start (`apps/api/src/functions/cooks/cook-activity-start.ts`) to each of the owner's phones that registered an ActivityKit push-to-start token (`activityStartToken` on `POST /users/me/push-tokens`). The activity is subscribed to the cook's channel (`input-push-channel`), so the updates above reach it. The banner says "Cook started: <name>" and makes no sound. Every start push carries `alert.title` **and** `alert.body`: iOS drops a start whose alert has no body ("Received start without an alert configuration"), and APNs still answers `200`, so the server would never see the failure (#249's trials). A retried start (`200` replay) sends nothing again; a failed push never fails the start (the log line says `activityStarts=<n> accepted=<n>`).
-  - *Started in the app:* the phone starts its own activity, and names itself with `X-Push-Token-Id` (its push token's id), so the server sends it no second one.
-  - *Missing* (a push-to-start that did not arrive, a phone that had no push-to-start token yet, Live Activities turned on later): each time the app opens, it lists the running cooks (`GET /cooks?status=active`) and starts an activity for any that has none on this phone. One already shown, started by push or by the app, is taken over, never doubled; two running cooks on two devices are two activities.
-  - *Signing out* takes every activity off that phone's lock screen at once, and the phone's push token, with its push-to-start token, is removed from the server.
+  - _Started elsewhere_ (the web, another phone): when `POST /cooks` creates the cook, the server sends a push-to-start (`apps/api/src/functions/cooks/cook-activity-start.ts`) to each of the owner's phones that registered an ActivityKit push-to-start token (`activityStartToken` on `POST /users/me/push-tokens`). The activity is subscribed to the cook's channel (`input-push-channel`), so the updates above reach it. The banner says "Cook started: <name>" and makes no sound. Every start push carries `alert.title` **and** `alert.body`: iOS drops a start whose alert has no body ("Received start without an alert configuration"), and APNs still answers `200`, so the server would never see the failure (#249's trials). A retried start (`200` replay) sends nothing again; a failed push never fails the start (the log line says `activityStarts=<n> accepted=<n>`).
+  - _Started in the app:_ the phone starts its own activity, and names itself with `X-Push-Token-Id` (its push token's id), so the server sends it no second one.
+  - _Missing_ (a push-to-start that did not arrive, a phone that had no push-to-start token yet, Live Activities turned on later): each time the app opens, it lists the running cooks (`GET /cooks?status=active`) and starts an activity for any that has none on this phone. One already shown, started by push or by the app, is taken over, never doubled; two running cooks on two devices are two activities.
+  - _Signing out_ takes every activity off that phone's lock screen at once, and the phone's push token, with its push-to-start token, is removed from the server.
 - **A long cook stays on the lock screen (#252).** iOS ends a Live Activity 8 hours after it starts, so a 14-hour brisket would drop off. The timer `restartCookActivities` (`apps/api/src/functions/cooks/restart-cook-activities.ts`, every minute) restarts each running cook's activity 7.5 hours after it started (`activityStartedAt`, the last restart; the cook's `startTime` until then). A timer and not the readings, so it is on time when no readings arrive. For each due cook (`apps/api/src/functions/cooks/cook-activity-restart.ts`):
   1. A new broadcast channel is made, so the end in step 4 reaches only the old activities.
   2. A push-to-start goes to each of the owner's phones with a push-to-start token, subscribed to the new channel, with the same attributes (so the fresh activity shows the same cook, its elapsed time still counted from the cook's `startTime`), the last temperatures it was sent, and the banner "Still cooking: <name>" with no sound.
@@ -209,6 +218,7 @@ Before a device sends anything it is enrolled in the Device Provisioning Service
 The [`cookStart`](https://stevebargelt.github.io/meatgeekv2/#/view/cookStart/) view shows this sequence.
 
 **Sequence**:
+
 1. A client (the web app's start form, the iOS app's start sheet, or an acceptance proof) calls `POST /cooks` with a `deviceId`. Both apps send a client-generated cook id, one per intent, so a retried submit starts the cook once
 2. The API resolves the caller from the Easy Auth principal, `"<tid>:<oid>"`
 3. The API point-reads the device in the `devices` container. A device owned by someone else, or not claimed by anyone, gets **403 `DEVICE_NOT_OWNED`**: no write, no SignalR event
@@ -241,6 +251,7 @@ For an owned device the API marks the cook completed, clears the device twin's d
 ## Cook-Temperature Association Strategy
 
 ### Option 1: Device-Managed (Chosen Approach)
+
 - **Device tracks active cook** in Data Pusher service
 - **Includes cookId** in all temperature messages
 - **Benefits**: Simple, reliable, single source of truth
@@ -252,11 +263,13 @@ For an owned device the API marks the cook completed, clears the device twin's d
 ### Alternative Approaches (Not Chosen)
 
 #### Option 2: Server-Side Association
+
 - Store raw temps without cookId
 - Use Change Feed to enrich with cookId
 - More complex, eventual consistency
 
-#### Option 3: Client-Side Join  
+#### Option 3: Client-Side Join
+
 - Query temps and cooks separately
 - Join data in client applications
 - More client complexity, multiple queries
@@ -264,16 +277,19 @@ For an owned device the API marks the cook completed, clears the device twin's d
 ## Error Handling & Resilience
 
 ### Storage Path Resilience
+
 - **IoT Hub retries** failed deliveries automatically
 - **Dead letter queue** for permanent failures
 - **Monitoring** via IoT Hub metrics
 
-### Real-time Path Resilience  
+### Real-time Path Resilience
+
 - **Event Hub buffering** handles temporary Function outages
 - **Function retries** for transient failures
 - **Graceful degradation** - storage continues even if real-time fails
 
 ### Device Resilience
+
 - **Local buffering** in Data Pusher for network outages
 - **State recovery** on restart (`cooksession.json`, then the device twin on connect)
 - **Fallback behavior** if cook association fails
@@ -281,26 +297,30 @@ For an owned device the API marks the cook completed, clears the device twin's d
 ## Performance Characteristics
 
 ### Throughput
+
 - **Storage Path**: Direct routing, no processing overhead
 - **Real-time Path**: Batch processing in Functions
 - **Combined**: Parallel processing maximizes throughput
 
 ### Latency
+
 - **Storage**: ~1.2 s from send to readable through the API, measured in dev by `apps/api/acceptance/proofs/telemetry-roundtrip.proof.ts` (`METRIC roundtrip-ms`): 1211 ms (run 44603121177) and 1235 ms (run 44612029684). It times one `simdevice` reading from send, through IoT Hub's `cosmos-storage-route`, until `GET /temperatures/current/{deviceId}` returns it. Single dev samples, not targets; each `Deploy Dev App` run's summary carries the current value.
 - **Real-time push**: ~18.4 s from send to a SignalR client, measured in dev by `apps/api/acceptance/proofs/signalr-live-temperature.proof.ts` (`METRIC signalr-delivery-ms`): 18424 ms (run 44673261258). It times one `simdevice` reading from send, through the Event Hub and `broadcastTemperature`, until the owner's SignalR client receives it. A single dev sample, not a target, and a cold start. The apps receive the pushes too: `METRIC web-push-ms 510` in the browser and `METRIC ios-push-ms 10918` in the iOS app (measured from the tap on Start).
 
 ### History read cost
+
 Before HAR-75, history paged by `OFFSET` and every request also paid a `COUNT(1)` over the device's partition for `total`. Measured in dev by `apps/api/acceptance/proofs/telemetry-volume.proof.ts` (run 44612029684) on the simulated device holding 8700 readings:
 
-| Request (before HAR-75) | Request charge |
-|---|---|
-| `GET /temperatures/history`, limit 100, offset 0 | 11.95 RU |
-| `GET /temperatures/history`, limit 100, offset 8600 | 24.12 RU |
-| `GET /temperatures/history`, 12 h window, limit 5000, 5000 readings | 238.26 RU |
+| Request (before HAR-75)                                             | Request charge |
+| ------------------------------------------------------------------- | -------------- |
+| `GET /temperatures/history`, limit 100, offset 0                    | 11.95 RU       |
+| `GET /temperatures/history`, limit 100, offset 8600                 | 24.12 RU       |
+| `GET /temperatures/history`, 12 h window, limit 5000, 5000 readings | 238.26 RU      |
 
 `OFFSET` cost grows with the skip: the same 100-reading page cost twice as much at offset 8,600. Since HAR-75 history pages by continuation token (`maxItemCount` = `limit`, at most 1,000) with no `COUNT`, so a deep page costs what the first does. The volume proof walks the device 1,000 readings a page and fails unless the last page costs at most 1.5 × the first; each `Deploy Dev App` run's summary carries `history-ru-first-page`, `history-ru-last-page` and `history-pages`.
 
 ### Cost Optimization
+
 - **Reduced Function executions** (no storage operations)
 - **Consumption plan viable** for real-time Function
 - **Direct routing** eliminates compute costs for storage
@@ -308,12 +328,14 @@ Before HAR-75, history paged by `OFFSET` and every request also paid a `COUNT(1)
 ## Monitoring & Observability
 
 ### Key Metrics
+
 - **Storage success rate**: IoT Hub → CosmosDB delivery
-- **Real-time latency**: Event Hub → SignalR broadcast time  
+- **Real-time latency**: Event Hub → SignalR broadcast time
 - **Cook association rate**: Percentage of messages with cookId
 - **Function execution time**: Real-time processing performance
 
 ### Tracing Strategy
+
 - **End-to-end traces** from device to client
 - **Separate spans** for storage and real-time paths
 - **Cook correlation** in all telemetry

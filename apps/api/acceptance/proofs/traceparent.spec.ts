@@ -113,7 +113,5 @@ describe('traceparent (#686, against the stub)', () => {
 
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('traceparent: its own failures on a broken route (#749)', () => {
-  itFailsOnItsOwnRoutes(traceparentGroup, 'traceparent', [
-  ['GET /devices', 1, 1],
-  ]);
+  itFailsOnItsOwnRoutes(traceparentGroup, 'traceparent', [['GET /devices', 1, 1]]);
 });

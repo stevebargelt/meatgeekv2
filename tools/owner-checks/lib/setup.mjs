@@ -49,15 +49,33 @@ export async function checkTools(ctx) {
   if ((await ctx.exec('gh', ['auth', 'status'])).code !== 0) {
     throw new SetupError('The GitHub CLI is not signed in.', 'gh auth login');
   }
-  if ((await ctx.exec('az', ['extension', 'show', '--name', 'azure-iot', '-o', 'none'])).code !== 0) {
+  if (
+    (await ctx.exec('az', ['extension', 'show', '--name', 'azure-iot', '-o', 'none'])).code !== 0
+  ) {
     ctx.out('Installing the azure-iot extension for az…');
-    await must(ctx, 'az', ['extension', 'add', '--name', 'azure-iot', '-y'], 'az extension add', 'az extension add --name azure-iot');
+    await must(
+      ctx,
+      'az',
+      ['extension', 'add', '--name', 'azure-iot', '-y'],
+      'az extension add',
+      'az extension add --name azure-iot'
+    );
   }
   const scope = (
     await must(
       ctx,
       'az',
-      ['iot', 'dps', 'list', '-g', ctx.resourceGroup, '--query', '[0].properties.idScope', '-o', 'tsv'],
+      [
+        'iot',
+        'dps',
+        'list',
+        '-g',
+        ctx.resourceGroup,
+        '--query',
+        '[0].properties.idScope',
+        '-o',
+        'tsv',
+      ],
       'Reading the DPS ID scope',
       'az login'
     )
@@ -77,9 +95,16 @@ export async function buildSimdevice(ctx) {
   const built = ctx.fs.exists(p.simdevice) ? ctx.fs.mtimeMs(p.simdevice) : -1;
   if (built >= ctx.fs.newestSourceMtimeMs(p.pusher)) return false;
   ctx.out('Building simdevice…');
-  await must(ctx, 'go', ['build', '-o', 'dist/simdevice', './cmd/simdevice'], 'go build', 'cd apps/data-pusher && make build', {
-    cwd: p.pusher,
-  });
+  await must(
+    ctx,
+    'go',
+    ['build', '-o', 'dist/simdevice', './cmd/simdevice'],
+    'go build',
+    'cd apps/data-pusher && make build',
+    {
+      cwd: p.pusher,
+    }
+  );
   return true;
 }
 
@@ -116,15 +141,30 @@ export async function ensureIdentity(ctx) {
 export async function ensureClaimed(ctx, api) {
   const got = await api.getDevice(ctx.deviceId);
   if (got.status === 200) return false;
-  if (got.status !== 404) throw new SetupError(`GET /devices/${ctx.deviceId}: HTTP ${got.status}`, 'az login');
+  if (got.status !== 404)
+    throw new SetupError(`GET /devices/${ctx.deviceId}: HTTP ${got.status}`, 'az login');
   const p = devicePaths(ctx);
   ctx.out(`Claiming ${ctx.deviceId}…`);
-  await must(ctx, p.simdevice, ['--twin', '--count', '0'], 'simdevice --twin --count 0', 'see the output above', {
-    env: ctx.simEnv,
-  });
-  const out = await must(ctx, p.simdevice, ['claim-code'], 'simdevice claim-code', 'see the output above', {
-    env: ctx.simEnv,
-  });
+  await must(
+    ctx,
+    p.simdevice,
+    ['--twin', '--count', '0'],
+    'simdevice --twin --count 0',
+    'see the output above',
+    {
+      env: ctx.simEnv,
+    }
+  );
+  const out = await must(
+    ctx,
+    p.simdevice,
+    ['claim-code'],
+    'simdevice claim-code',
+    'see the output above',
+    {
+      env: ctx.simEnv,
+    }
+  );
   const { state, claimCode: code } = JSON.parse(out.trim().split('\n').pop());
   if (!code) {
     // `claimed` while GET /devices is 404: another account holds this Device.
@@ -139,11 +179,16 @@ export async function ensureClaimed(ctx, api) {
     if (r.status !== 409) break;
   }
   // The API refused (the code expired, or the device is someone else's): the web page is the way left.
-  ctx.out(`The API would not claim ${ctx.deviceId}. Open this link, enter the claim code ${code} and the name ${CLAIM_NAME}, and click Claim device:`);
+  ctx.out(
+    `The API would not claim ${ctx.deviceId}. Open this link, enter the claim code ${code} and the name ${CLAIM_NAME}, and click Claim device:`
+  );
   ctx.out(`  ${ctx.webUrl}/devices/claim?deviceId=${encodeURIComponent(ctx.deviceId)}`);
   await ctx.ask('Press Enter once Devices lists it. ', { signal: ctx.signal });
   if ((await api.getDevice(ctx.deviceId)).status !== 200) {
-    throw new SetupError(`${ctx.deviceId} is still not yours.`, `claim it at ${ctx.webUrl}/devices/claim?deviceId=${ctx.deviceId}`);
+    throw new SetupError(
+      `${ctx.deviceId} is still not yours.`,
+      `claim it at ${ctx.webUrl}/devices/claim?deviceId=${ctx.deviceId}`
+    );
   }
   return true;
 }

@@ -2,7 +2,18 @@
 import { randomUUID } from 'crypto';
 import { within } from '../lib/signalr';
 import { MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL } from '../lib/notification-steps';
-import smokerReadyGroup, { FIRST_SMOKER_TARGET, NEW_SMOKER_TARGET, SIMDEVICE_ARGS as SMOKER_READY_SIMDEVICE_ARGS, ALARM_POLL, EXCURSION_ARGS as SMOKER_EXCURSION_ARGS, OUT_OF_RANGE_MS, OUT_OF_RANGE_SMOKER, RETURN_ARGS as SMOKER_RETURN_ARGS, SMOKER_RANGE, SMOKER_READY_POLL } from './smoker-ready.proof';
+import smokerReadyGroup, {
+  FIRST_SMOKER_TARGET,
+  NEW_SMOKER_TARGET,
+  SIMDEVICE_ARGS as SMOKER_READY_SIMDEVICE_ARGS,
+  ALARM_POLL,
+  EXCURSION_ARGS as SMOKER_EXCURSION_ARGS,
+  OUT_OF_RANGE_MS,
+  OUT_OF_RANGE_SMOKER,
+  RETURN_ARGS as SMOKER_RETURN_ARGS,
+  SMOKER_RANGE,
+  SMOKER_READY_POLL,
+} from './smoker-ready.proof';
 import {
   FakeMode,
   PEER_TOKEN,
@@ -58,12 +69,16 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
       )
     );
     expect(result.lines).toContain(`PASS ${GROUP} ${CLEANUP}`);
-    expect(currentStub().simCooks().every(c => c.status === 'completed')).toBe(true);
+    expect(
+      currentStub()
+        .simCooks()
+        .every(c => c.status === 'completed')
+    ).toBe(true);
     expect(currentStub().phoneIds()).toEqual([]);
   };
   const smokerEdits = () =>
-    currentStub().requests
-      .filter(
+    currentStub()
+      .requests.filter(
         r => r.method === 'PUT' && /^\/api\/cooks\/[^/]+\/smoker-(target|range)$/.test(r.path)
       )
       .map(r => r.path.replace(/^\/api\/cooks\/[^/]+\//, ''));
@@ -121,16 +136,16 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
       ],
     ]);
     expect(
-      currentStub().requests
-        .filter(r => r.path.includes('/alarms/'))
+      currentStub()
+        .requests.filter(r => r.path.includes('/alarms/'))
         .map(r => `${r.method} ${r.path.replace(/^\/api\/cooks\/[^/]+\//, '')}`)
     ).toEqual([
       `POST alarms/${encodeURIComponent('smokerOutOfRange:2026-11-19T16:48:00.000Z')}/acknowledge`,
     ]);
     // The token goes in a POST body only; GET and DELETE name its id.
     expect(
-      currentStub().requests
-        .filter(r => r.path.startsWith('/api/users/me/push-tokens'))
+      currentStub()
+        .requests.filter(r => r.path.startsWith('/api/users/me/push-tokens'))
         .map(r => `${r.method} ${r.path}`)
     ).toEqual([
       'POST /api/users/me/push-tokens',
@@ -348,7 +363,9 @@ describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-ra
       ]).toEqual([route, 403, 'DEVICE_NOT_OWNED']);
     }
     const cook = (await (
-      await fetch(`${currentStub().baseUrl}/cooks/${id}`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+      await fetch(`${currentStub().baseUrl}/cooks/${id}`, {
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      })
     ).json()) as { smokerTarget: number; smokerRange: number };
     expect([cook.smokerTarget, cook.smokerRange]).toEqual([225, STUB_DEFAULT_SMOKER_RANGE]);
   });
@@ -382,10 +399,13 @@ describe('the stub stands in for PUT /cooks/{cookId}/smoker-target and smoker-ra
 
 describe('the stub stands in for POST /cooks/{cookId}/alarms/{alarmId}/acknowledge (#296)', () => {
   const acknowledge = (cookId: string, alarmId: string, token = TOKEN) =>
-    fetch(`${currentStub().baseUrl}/cooks/${cookId}/alarms/${encodeURIComponent(alarmId)}/acknowledge`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    fetch(
+      `${currentStub().baseUrl}/cooks/${cookId}/alarms/${encodeURIComponent(alarmId)}/acknowledge`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
   const startCook = async (deviceId = SIM_DEVICE) => {
     const id = randomUUID();
     const response = await fetch(`${currentStub().baseUrl}/cooks`, {
@@ -436,10 +456,10 @@ describe('the stub stands in for POST /cooks/{cookId}/alarms/{alarmId}/acknowled
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('smoker ready: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(smokerReadyGroup, 'smoker ready', [
-  ['POST /cooks', 1, 1],
-  ['GET /cooks', 2, 2],
-  ['POST /cooks/{cookId}/stop', 2, 1],
-  ['POST /devices/claim', 1, 1],
+    ['POST /cooks', 1, 1],
+    ['GET /cooks', 2, 2],
+    ['POST /cooks/{cookId}/stop', 2, 1],
+    ['POST /devices/claim', 1, 1],
   ]);
 });
 

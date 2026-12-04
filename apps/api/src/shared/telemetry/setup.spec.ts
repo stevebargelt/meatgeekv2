@@ -87,7 +87,7 @@ describe('initializeTelemetry', () => {
   });
 
   // '  ' is blank once trimmed; untrimmed, Number('  ') would read it as 0.
-  it.each(['abc', '', '  ', '1.5', '-0.1'])('falls back to 0.5 for an invalid ratio %p', (arg) => {
+  it.each(['abc', '', '  ', '1.5', '-0.1'])('falls back to 0.5 for an invalid ratio %p', arg => {
     process.env['APPLICATIONINSIGHTS_CONNECTION_STRING'] = 'InstrumentationKey=test-key';
     process.env['OTEL_TRACES_SAMPLER_ARG'] = arg;
 
@@ -124,7 +124,9 @@ describe('initializeTelemetry', () => {
 
     initializeTelemetry({ credentialFactory: () => ({ getToken: async () => null }) });
 
-    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/samplingRatio=0\.5, auth=aad\)$/));
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringMatching(/samplingRatio=0\.5, auth=aad\)$/)
+    );
   });
 
   it('carries a resource with the static standard dimensions: service.name, component, and environment', () => {
@@ -177,7 +179,9 @@ describe('initializeTelemetry', () => {
       expect(credentialFactory).toHaveBeenCalledWith(undefined);
       const options = mockUseAzureMonitor.mock.calls[0][0];
       expect(options.azureMonitorExporterOptions.credential).toBe(fakeCredential);
-      expect(options.azureMonitorExporterOptions.connectionString).toBe('InstrumentationKey=test-key');
+      expect(options.azureMonitorExporterOptions.connectionString).toBe(
+        'InstrumentationKey=test-key'
+      );
     });
 
     it('uses ManagedIdentityCredential by default', () => {
@@ -187,7 +191,9 @@ describe('initializeTelemetry', () => {
       initializeTelemetry();
 
       const options = mockUseAzureMonitor.mock.calls[0][0];
-      expect(options.azureMonitorExporterOptions.credential).toBeInstanceOf(ManagedIdentityCredential);
+      expect(options.azureMonitorExporterOptions.credential).toBeInstanceOf(
+        ManagedIdentityCredential
+      );
     });
 
     it('hands a user-assigned ClientId to the credential factory', () => {

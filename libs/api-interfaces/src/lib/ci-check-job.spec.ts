@@ -42,7 +42,8 @@ const file = [STAGED, INSTALLED].find(p => fs.existsSync(path.join(REPO_ROOT, p)
 const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
 const ci = yaml.load(text) as Workflow;
 const check = ci.jobs['check'];
-const needs = (j: Job | undefined) => (j?.needs === undefined ? [] : ([] as string[]).concat(j.needs));
+const needs = (j: Job | undefined) =>
+  j?.needs === undefined ? [] : ([] as string[]).concat(j.needs);
 const compact = (s: string | undefined) => (s ?? '').replace(/\s+/g, '');
 
 describe('#651: ci.yml check job', () => {
@@ -59,7 +60,10 @@ describe('#651: ci.yml check job', () => {
     const names = Object.keys(ci.jobs);
     expect(names[names.length - 1]).toBe('check');
     for (const [name, job] of Object.entries(ci.jobs)) {
-      expect({ name, needsCheck: needs(job).includes('check') }).toEqual({ name, needsCheck: false });
+      expect({ name, needsCheck: needs(job).includes('check') }).toEqual({
+        name,
+        needsCheck: false,
+      });
     }
   });
 
@@ -72,7 +76,7 @@ describe('#651: ci.yml check job', () => {
     const fail = steps.find(s => /exit 1/.test(s.run ?? ''));
     expect(fail).toBeDefined();
     expect(compact(fail?.if)).toBe(
-      "contains(needs.*.result,'failure')||contains(needs.*.result,'cancelled')",
+      "contains(needs.*.result,'failure')||contains(needs.*.result,'cancelled')"
     );
     // Only that step can fail the job: no other step exits non-zero by design.
     for (const s of steps.filter(s => s !== fail)) {
@@ -89,7 +93,7 @@ describe('#651: ci.yml check job', () => {
 
   it('carries the comment that says it is the required context', () => {
     expect(text).toContain(
-      "# `check` is the one context `main`'s branch rule requires. Do not rename it; a new job goes in its `needs`.",
+      "# `check` is the one context `main`'s branch rule requires. Do not rename it; a new job goes in its `needs`."
     );
   });
 });

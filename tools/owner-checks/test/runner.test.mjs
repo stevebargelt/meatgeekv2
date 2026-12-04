@@ -36,7 +36,10 @@ test('293.7: the Cook the check needs, the readings in order, then the two quest
   ]);
   assert.equal(w.ctx.slept, 120_000);
   assert.equal(w.asked[0], 'Press Enter when done. ');
-  assert.match(w.asked[1], /"Ready test: Smoker ready at <temp> °F" \(no body\), marked Time Sensitive\? \[y\/n\/\?\] $/);
+  assert.match(
+    w.asked[1],
+    /"Ready test: Smoker ready at <temp> °F" \(no body\), marked Time Sensitive\? \[y\/n\/\?\] $/
+  );
   assert.match(w.asked[2], /nothing new since the lid dip\? \[y\/n\/\?\] $/);
   assert.deepEqual(w.f.active(), [], 'the Cook is stopped at the end');
 });
@@ -85,7 +88,10 @@ test('no answer in time: stops the Cook and throws NoAnswer', async () => {
 test('a twin without the Cook stops the check (the device does not know it)', async () => {
   const w = world({ answers: ['y', 'y'] });
   const runSim = w.ctx.runSim;
-  w.ctx.runSim = async (cmd, args, o) => ({ ...(await runSim(cmd, args, o)), stdout: '{"event":"twin","desired":{"activeCookId":null}}' });
+  w.ctx.runSim = async (cmd, args, o) => ({
+    ...(await runSim(cmd, args, o)),
+    stdout: '{"event":"twin","desired":{"activeCookId":null}}',
+  });
   await assert.rejects(runScenario(w.ctx, w.f.api, SCENARIO), /does not know the Cook/);
   assert.deepEqual(w.f.active(), []);
 });
@@ -110,7 +116,10 @@ test('all yes: 293.7 is set done with the answers and time', async () => {
   const w = world({ answers: ['y', 'y'] });
   assert.equal(await main(['293.7'], w.ctx, w.f.api, SCENARIOS), 0);
   const set = w.shell.calls.find(c => c.startsWith('python3 /'));
-  assert.equal(set, `python3 ${SCRIPT} set 293.7 done --note owner-checks runner: y,y at 2026-12-02 18:30 UTC`);
+  assert.equal(
+    set,
+    `python3 ${SCRIPT} set 293.7 done --note owner-checks runner: y,y at 2026-12-02 18:30 UTC`
+  );
   assert.ok(!w.shell.calls.some(c => c.startsWith('gh issue')));
   assert.ok(w.out.includes('293.7 is done on the Owner checks issue.'));
   assert.equal(w.out.at(-1), '\nDone. 293.7: done');
@@ -122,7 +131,10 @@ test('a no: files a ready-for-agent bug with the step, expected text and answer,
   const gh = w.shell.calls.find(c => c.startsWith('gh issue create'));
   assert.match(gh, /--label ready-for-agent/);
   assert.match(gh, /\*\*Step:\*\* Is that first notification still the only one/);
-  assert.match(gh, /\*\*Expected:\*\* Since "Ready test: Smoker ready at …", no other MeatGeek notification arrived/);
+  assert.match(
+    gh,
+    /\*\*Expected:\*\* Since "Ready test: Smoker ready at …", no other MeatGeek notification arrived/
+  );
   assert.match(gh, /\*\*Owner's answer:\*\* no/);
   assert.ok(w.shell.calls.includes(`python3 ${SCRIPT} set 293.7 failed --note #999`));
   assert.ok(w.out.includes('293.7 is failed on the Owner checks issue.'));
@@ -164,10 +176,16 @@ test('--sitting phone runs every open phone check that has a scenario, after one
   const exec = w.ctx.exec;
   w.ctx.exec = async (cmd, args, o) =>
     args[1] === 'list'
-      ? { code: 0, stdout: '{"id":"293.5","kind":"phone"}\n{"id":"293.7","kind":"phone"}\n', stderr: '' }
+      ? {
+          code: 0,
+          stdout: '{"id":"293.5","kind":"phone"}\n{"id":"293.7","kind":"phone"}\n',
+          stderr: '',
+        }
       : exec(cmd, args, o);
   assert.equal(await main(['--sitting', 'phone'], w.ctx, w.f.api, SCENARIOS), 0);
-  assert.ok(w.out.includes('No scenario yet for 293.5; do it by hand from the Owner checks issue.'));
+  assert.ok(
+    w.out.includes('No scenario yet for 293.5; do it by hand from the Owner checks issue.')
+  );
   assert.equal(w.shell.calls.filter(c => c.includes('enrol-device.sh')).length, 1);
   assert.ok(w.shell.calls.some(c => c.includes('set 293.7 done')));
 });
@@ -180,7 +198,15 @@ test('an unknown id or no argument prints usage and exits 2', async () => {
 });
 
 test('simArgs and the bug body', () => {
-  assert.deepEqual(simArgs({ count: 2, smoker: 150 }), ['--twin', '--count', '2', '--interval', '10s', '--smoker', '150']);
+  assert.deepEqual(simArgs({ count: 2, smoker: 150 }), [
+    '--twin',
+    '--count',
+    '2',
+    '--interval',
+    '10s',
+    '--smoker',
+    '150',
+  ]);
   const body = bugBody(SCENARIO, { cookId: 'c1', failed: { ask: 'Q?', look: 'L', at: 'T' } });
   assert.match(body, /Cook: `c1` on the Device `owner-sim-1`/);
   assert.doesNotMatch(body, /\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #/i);
@@ -195,6 +221,9 @@ test('every scenario is well formed', () => {
       assert.equal(kinds.length, 1, `${id}: one kind per step: ${JSON.stringify(step)}`);
       if (step.ask) assert.ok(step.look, `${id}: every question says what to look for`);
     }
-    assert.ok(s.steps.some(st => st.ask), `${id} asks something`);
+    assert.ok(
+      s.steps.some(st => st.ask),
+      `${id} asks something`
+    );
   }
 });

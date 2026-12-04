@@ -29,7 +29,9 @@ import { restartCookActivity } from './cook-activity-restart';
 const PROVIDER_TOKEN = 'provider-token-secret';
 const NOW = new Date('2026-11-28T18:00:00.000Z');
 
-type Answer = { status: number; reason?: string; channelId?: string; apnsId?: string } | 'no-answer';
+type Answer =
+  | { status: number; reason?: string; channelId?: string; apnsId?: string }
+  | 'no-answer';
 
 /** Answers each kind of channel call from its own rule; 200/201/204 unless set. */
 class ScriptedApple implements ApnsTransport {
@@ -87,7 +89,7 @@ function warnings() {
   return { messages, warn: (message: string) => void messages.push(message) };
 }
 
-describe('ApnsClient channel calls answer Apple\'s status and reason', () => {
+describe("ApnsClient channel calls answer Apple's status and reason", () => {
   it('a refused create carries the status and reason, and no channel', async () => {
     const apple = new ScriptedApple();
     apple.create = { status: 400, reason: 'BroadcastFeatureNotEnabled' };
@@ -119,7 +121,7 @@ describe('ApnsClient channel calls answer Apple\'s status and reason', () => {
 });
 
 describe('a failed channel call is one warning', () => {
-  it('a 400 with a reason on the first reading\'s create', async () => {
+  it("a 400 with a reason on the first reading's create", async () => {
     const apple = new ScriptedApple();
     apple.create = { status: 400, reason: 'BroadcastFeatureNotEnabled' };
     const { messages, warn } = warnings();
@@ -154,7 +156,7 @@ describe('a failed channel call is one warning', () => {
     expect(messages.join('\n')).not.toContain(PROVIDER_TOKEN);
   });
 
-  it('the real transport\'s own failure is reason=apns_unreachable', async () => {
+  it("the real transport's own failure is reason=apns_unreachable", async () => {
     const { messages, warn } = warnings();
     const channels = watchChannels(
       new ApnsClient({
@@ -185,7 +187,9 @@ describe('a failed channel call is one warning', () => {
         transport: apple,
         tokens: {
           get: async () => {
-            throw Object.assign(new Error(`Key Vault refused ${PROVIDER_TOKEN}`), { code: 'Forbidden' });
+            throw Object.assign(new Error(`Key Vault refused ${PROVIDER_TOKEN}`), {
+              code: 'Forbidden',
+            });
           },
         },
         host: 'api.sandbox.push.apple.com',
@@ -269,12 +273,17 @@ describe('a failed channel call is one warning', () => {
     apple.create = { status: 429, reason: 'TooManyRequests' };
     const { messages, warn } = warnings();
 
-    const outcome = await restartCookActivity(cook({ liveActivityChannelId: 'channel-old' }), [], 'fahrenheit', {
-      getChannels: () => client(apple),
-      getApns: () => client(apple),
-      now: () => NOW,
-      warn,
-    });
+    const outcome = await restartCookActivity(
+      cook({ liveActivityChannelId: 'channel-old' }),
+      [],
+      'fahrenheit',
+      {
+        getChannels: () => client(apple),
+        getApns: () => client(apple),
+        now: () => NOW,
+        warn,
+      }
+    );
 
     expect(outcome.recorded).toBe(false);
     expect(messages).toEqual([
@@ -282,7 +291,7 @@ describe('a failed channel call is one warning', () => {
     ]);
   });
 
-  it('the 8-hour restart\'s create, end and delete are logged too', async () => {
+  it("the 8-hour restart's create, end and delete are logged too", async () => {
     const apple = new ScriptedApple();
     const lines: string[] = [];
 
@@ -305,7 +314,9 @@ describe('a failed channel call is one warning', () => {
     apple.create = { status: 500 };
     const { messages, warn } = warnings();
     await watchChannels(client(apple), 'cook-329', warn).createChannel();
-    expect(messages).toEqual([`${ACTIVITY_CHANNEL_FAILED} op=create cookId=cook-329 status=500 reason=none`]);
+    expect(messages).toEqual([
+      `${ACTIVITY_CHANNEL_FAILED} op=create cookId=cook-329 status=500 reason=none`,
+    ]);
 
     const down = () => {
       throw new Error('logger down');
@@ -326,7 +337,7 @@ describe('each channel call is one info line', () => {
     return { lines, log: (line: string) => void lines.push(line) };
   }
 
-  it('a first reading\'s create and its accepted update, with Apple\'s apns-id', async () => {
+  it("a first reading's create and its accepted update, with Apple's apns-id", async () => {
     const apple = new ScriptedApple();
     apple.broadcast = { status: 200, apnsId: '1F2E3D4C-0000-4000-8000-00000000A001' };
     const { lines, log } = logged();
@@ -350,25 +361,38 @@ describe('each channel call is one info line', () => {
   });
 
   it('the lines start with the words the App Insights queries match', () => {
-    expect(channelCallMessage('delete', 'c', 204, '')).toBe('activity channel call op=delete cookId=c status=204');
-    expect(updateFailedMessage('c', new Error('x'))).toBe('activity update failed cookId=c reason=error');
-    expect(updateFailedMessage('c', Object.assign(new Error('x'), { code: 'ECONNRESET' }), 'write')).toBe(
-      'activity update failed cookId=c step=write reason=ECONNRESET'
+    expect(channelCallMessage('delete', 'c', 204, '')).toBe(
+      'activity channel call op=delete cookId=c status=204'
     );
+    expect(updateFailedMessage('c', new Error('x'))).toBe(
+      'activity update failed cookId=c reason=error'
+    );
+    expect(
+      updateFailedMessage('c', Object.assign(new Error('x'), { code: 'ECONNRESET' }), 'write')
+    ).toBe('activity update failed cookId=c step=write reason=ECONNRESET');
   });
 
   it('a refused update is logged and warned', async () => {
     const apple = new ScriptedApple();
-    apple.broadcast = { status: 400, reason: 'BadPriority', apnsId: '1F2E3D4C-0000-4000-8000-00000000A002' };
+    apple.broadcast = {
+      status: 400,
+      reason: 'BadPriority',
+      apnsId: '1F2E3D4C-0000-4000-8000-00000000A002',
+    };
     const { lines, log } = logged();
     const { messages, warn } = warnings();
 
-    await updateCookActivity(cook({ liveActivityChannelId: 'channel-old' }), undefined, 'fahrenheit', {
-      getChannels: () => client(apple),
-      now: () => NOW,
-      warn,
-      log,
-    });
+    await updateCookActivity(
+      cook({ liveActivityChannelId: 'channel-old' }),
+      undefined,
+      'fahrenheit',
+      {
+        getChannels: () => client(apple),
+        now: () => NOW,
+        warn,
+        log,
+      }
+    );
 
     expect(lines).toEqual([
       `${ACTIVITY_CHANNEL_CALL} op=broadcast cookId=cook-329 status=400 event=update priority=5 apnsId=1F2E3D4C-0000-4000-8000-00000000A002`,
@@ -381,11 +405,16 @@ describe('each channel call is one info line', () => {
     apple.broadcast = 'no-answer';
     const { lines, log } = logged();
 
-    await updateCookActivity(cook({ liveActivityChannelId: 'channel-old' }), undefined, 'fahrenheit', {
-      getChannels: () => client(apple),
-      now: () => NOW,
-      log,
-    });
+    await updateCookActivity(
+      cook({ liveActivityChannelId: 'channel-old' }),
+      undefined,
+      'fahrenheit',
+      {
+        getChannels: () => client(apple),
+        now: () => NOW,
+        log,
+      }
+    );
 
     expect(lines).toEqual([
       `${ACTIVITY_CHANNEL_CALL} op=broadcast cookId=cook-329 status=none event=update priority=5 apnsId=none`,
@@ -423,10 +452,12 @@ describe('each channel call is one info line', () => {
 
     await watchChannels(client(apple), 'cook-329', undefined, log).createChannel();
 
-    expect(lines).toEqual([`${ACTIVITY_CHANNEL_CALL} op=create cookId=cook-329 status=400 channel=none`]);
+    expect(lines).toEqual([
+      `${ACTIVITY_CHANNEL_CALL} op=create cookId=cook-329 status=400 channel=none`,
+    ]);
   });
 
-  it('the stop\'s end at high priority, then the delete', async () => {
+  it("the stop's end at high priority, then the delete", async () => {
     const apple = new ScriptedApple();
     const { lines, log } = logged();
 

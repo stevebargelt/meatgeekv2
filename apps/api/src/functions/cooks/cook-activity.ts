@@ -176,10 +176,7 @@ function activityUpdatePayload(
 }
 
 /** The APNs payload of the end: "Cook ended", dismissed 15 minutes later. */
-function activityEndPayload(
-  state: CookActivityContentState,
-  now: Date
-): Record<string, unknown> {
+function activityEndPayload(state: CookActivityContentState, now: Date): Record<string, unknown> {
   return {
     aps: {
       timestamp: seconds(now.getTime()),
@@ -311,7 +308,11 @@ export function channelCallMessage(
  * the reading stream's `step` (`unit`, `write`) when it has one, and the
  * error as one word ({@link errorCode}), never its text.
  */
-export function updateFailedMessage(cookId: string, error: unknown, step?: 'unit' | 'write'): string {
+export function updateFailedMessage(
+  cookId: string,
+  error: unknown,
+  step?: 'unit' | 'write'
+): string {
   const where = step === undefined ? '' : ` step=${step}`;
   return `activity update failed cookId=${cookId}${where} reason=${errorCode(error)}`;
 }
@@ -352,9 +353,7 @@ export function watchChannels(
     quietly(log, () => channelCallMessage(operation, cookId, status(result), detail(result)));
     const failure = failed(result);
     if (failure) {
-      quietly(warn, () =>
-        channelFailureMessage(operation, cookId, failure.status, failure.reason)
-      );
+      quietly(warn, () => channelFailureMessage(operation, cookId, failure.status, failure.reason));
     }
     return result;
   };

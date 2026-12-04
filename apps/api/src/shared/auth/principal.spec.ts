@@ -25,8 +25,7 @@ function headerRequest(value: string | null): {
 } {
   return {
     headers: {
-      get: (name: string) =>
-        name.toLowerCase() === CLIENT_PRINCIPAL_HEADER ? value : null,
+      get: (name: string) => (name.toLowerCase() === CLIENT_PRINCIPAL_HEADER ? value : null),
     },
   };
 }
@@ -167,7 +166,13 @@ describe('(4) sanitization — no identity material leaks', () => {
       'principal_object_id_missing',
       'principal_tenant_id_missing',
     ];
-    const cases = [undefined, '', 'garbage@@', encodePrincipal([]), encodePrincipal([{ typ: OID_LONG, val: OID }])];
+    const cases = [
+      undefined,
+      '',
+      'garbage@@',
+      encodePrincipal([]),
+      encodePrincipal([{ typ: OID_LONG, val: OID }]),
+    ];
     for (const input of cases) {
       const result = principalFromHeaderValue(input as string | undefined);
       if (!result.authenticated) {
@@ -183,7 +188,12 @@ describe('(4) sanitization — no identity material leaks', () => {
       jest.spyOn(console, 'error').mockImplementation(() => undefined),
       jest.spyOn(console, 'warn').mockImplementation(() => undefined),
     ];
-    principalFromHeaderValue(encodePrincipal([{ typ: OID_LONG, val: OID }, { typ: TID_LONG, val: TID }]));
+    principalFromHeaderValue(
+      encodePrincipal([
+        { typ: OID_LONG, val: OID },
+        { typ: TID_LONG, val: TID },
+      ])
+    );
     principalFromHeaderValue('garbage@@@');
     for (const spy of spies) {
       expect(spy).not.toHaveBeenCalled();

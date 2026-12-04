@@ -36,7 +36,12 @@ function cook(overrides: Partial<StoredCookDocument> = {}): StoredCookDocument {
     targetTemps: { probe1: 203 },
     liveActivityChannelId: 'channel-old',
     activityUpdatedAt: at(7.4).toISOString(),
-    activityState: { temperatureUnit: 'fahrenheit', smokerTemp: 250, food1Temp: 180, updatedAt: at(7.4).toISOString() },
+    activityState: {
+      temperatureUnit: 'fahrenheit',
+      smokerTemp: 250,
+      food1Temp: 180,
+      updatedAt: at(7.4).toISOString(),
+    },
     ...overrides,
   };
 }
@@ -69,7 +74,10 @@ function fakeApple(options: { channel?: string | undefined; startAccepted?: bool
   const apns = {
     startActivity: async (token: string, payload: unknown): Promise<PushResult> => {
       starts.push({ token, payload: payload as { aps: Record<string, unknown> } });
-      return { accepted: options.startAccepted ?? true, status: options.startAccepted === false ? 400 : 200 } as PushResult;
+      return {
+        accepted: options.startAccepted ?? true,
+        status: options.startAccepted === false ? 400 : 200,
+      } as PushResult;
     },
   };
   return { channels, apns, broadcasts, deleted, starts };
@@ -107,7 +115,10 @@ describe('the dev-only interval setting', () => {
 
   it('is ignored outside dev', () => {
     expect(
-      activityRestartAfterMs({ MEATGEEK_ENVIRONMENT: 'prod', LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '5' })
+      activityRestartAfterMs({
+        MEATGEEK_ENVIRONMENT: 'prod',
+        LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '5',
+      })
     ).toBe(ACTIVITY_RESTART_AFTER_MS);
     expect(activityRestartAfterMs({ LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '5' })).toBe(
       ACTIVITY_RESTART_AFTER_MS
@@ -116,13 +127,19 @@ describe('the dev-only interval setting', () => {
 
   it.each(['', 'abc', '0', '-3'])('ignores %p', value => {
     expect(
-      activityRestartAfterMs({ MEATGEEK_ENVIRONMENT: 'dev', LIVE_ACTIVITY_RESTART_AFTER_MINUTES: value })
+      activityRestartAfterMs({
+        MEATGEEK_ENVIRONMENT: 'dev',
+        LIVE_ACTIVITY_RESTART_AFTER_MINUTES: value,
+      })
     ).toBe(ACTIVITY_RESTART_AFTER_MS);
   });
 
   it('never lengthens it past the default', () => {
     expect(
-      activityRestartAfterMs({ MEATGEEK_ENVIRONMENT: 'dev', LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '600' })
+      activityRestartAfterMs({
+        MEATGEEK_ENVIRONMENT: 'dev',
+        LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '600',
+      })
     ).toBe(ACTIVITY_RESTART_AFTER_MS);
   });
 });
@@ -137,13 +154,21 @@ describe('restartCookActivity', () => {
   it('starts a fresh activity on each phone on a new channel, with a silent "Still cooking" banner', async () => {
     const apple = fakeApple();
     const { restartCookActivity: fresh } = freshCookActivityRestart();
-    const outcome = await fresh(cook(), [phone(1), phone(2), phone(3, false)], 'fahrenheit', deps(apple));
+    const outcome = await fresh(
+      cook(),
+      [phone(1), phone(2), phone(3, false)],
+      'fahrenheit',
+      deps(apple)
+    );
 
     expect(outcome).toMatchObject({ started: 2, accepted: 2, endedOld: true });
     expect(apple.starts.map(s => s.token)).toEqual(['start-1', 'start-2']);
     const aps = apple.starts[0].payload.aps;
     expect(aps['event']).toBe('start');
-    expect(aps['alert']).toEqual({ title: 'Still cooking: Brisket', body: 'Still on the lock screen' });
+    expect(aps['alert']).toEqual({
+      title: 'Still cooking: Brisket',
+      body: 'Still on the lock screen',
+    });
     expect(aps).not.toHaveProperty('sound');
     expect(aps['input-push-channel']).toBe('channel-new');
   });
@@ -195,7 +220,7 @@ describe('restartCookActivity', () => {
   it('sends nothing when no new channel can be made, so it is due again', async () => {
     const apple = fakeApple({ channel: undefined });
     const outcome = await restartCookActivity(cook(), [phone(1)], 'fahrenheit', deps(apple));
-    expect(outcome.write).toBeUndefined();
+    expect(outcome).toEqual({ started: 0, accepted: 0, endedOld: false, recorded: false });
     expect(apple.starts).toHaveLength(0);
     expect(apple.broadcasts).toHaveLength(0);
   });
@@ -217,18 +242,24 @@ describe('restartCookActivity', () => {
   it.each([
     ['does not land', async () => false],
     ['fails', async () => Promise.reject(new Error('Cosmos down'))],
-  ])('when the record %s, ends the fresh activities at once and leaves the old channel alone', async (_name, record) => {
-    const apple = fakeApple();
-    const outcome = await restartCookActivity(cook(), [phone(1)], 'fahrenheit', { ...deps(apple), record });
-    expect(outcome).toMatchObject({ recorded: false, endedOld: false });
-    expect(apple.broadcasts).toHaveLength(1);
-    expect(apple.broadcasts[0].channelId).toBe('channel-new');
-    const aps = (apple.broadcasts[0].payload as { aps: Record<string, unknown> }).aps;
-    expect(aps['event']).toBe('end');
-    expect(aps['dismissal-date']).toBe(Math.floor(at(7.5).getTime() / 1000));
-    expect(aps['content-state']).toMatchObject({ ended: true });
-    expect(apple.deleted).toEqual(['channel-new']);
-  });
+  ])(
+    'when the record %s, ends the fresh activities at once and leaves the old channel alone',
+    async (_name, record) => {
+      const apple = fakeApple();
+      const outcome = await restartCookActivity(cook(), [phone(1)], 'fahrenheit', {
+        ...deps(apple),
+        record,
+      });
+      expect(outcome).toMatchObject({ recorded: false, endedOld: false });
+      expect(apple.broadcasts).toHaveLength(1);
+      expect(apple.broadcasts[0].channelId).toBe('channel-new');
+      const aps = (apple.broadcasts[0].payload as { aps: Record<string, unknown> }).aps;
+      expect(aps['event']).toBe('end');
+      expect(aps['dismissal-date']).toBe(Math.floor(at(7.5).getTime() / 1000));
+      expect(aps['content-state']).toMatchObject({ ended: true });
+      expect(apple.deleted).toEqual(['channel-new']);
+    }
+  );
 
   it('never throws', async () => {
     const outcome = await restartCookActivity(cook(), [phone(1)], 'fahrenheit', {
@@ -256,7 +287,11 @@ describe('restartDueCookActivities (the timer)', () => {
             : [];
         },
         getStoredCook: async () => current,
-        updateActiveCook: async (_u: string, _i: string, change: (c: StoredCookDocument) => Partial<StoredCookDocument> | undefined) => {
+        updateActiveCook: async (
+          _u: string,
+          _i: string,
+          change: (c: StoredCookDocument) => Partial<StoredCookDocument> | undefined
+        ) => {
           const fields = change(current);
           if (fields) current = { ...current, ...fields };
           return { outcome: fields ? 'updated' : 'unchanged', requestCharge: 0 } as never;
@@ -302,8 +337,11 @@ describe('restartDueCookActivities (the timer)', () => {
     const update = repository.updateActiveCook.bind(repository);
     w.deps.getRepository = () => ({
       ...repository,
-      updateActiveCook: (u: string, i: string, change: (c: StoredCookDocument) => Partial<StoredCookDocument> | undefined) =>
-        update(u, i, c => change({ ...c, liveActivityChannelId: 'channel-other' })),
+      updateActiveCook: (
+        u: string,
+        i: string,
+        change: (c: StoredCookDocument) => Partial<StoredCookDocument> | undefined
+      ) => update(u, i, c => change({ ...c, liveActivityChannelId: 'channel-other' })),
     });
     const sweep = await restartDueCookActivities(w.deps);
     expect(w.current().liveActivityChannelId).toBe('channel-old');
@@ -358,7 +396,9 @@ describe('restartDueCookActivities (the timer)', () => {
 
       await restartCookActivitiesHandler({} as Timer, context, w.deps);
 
-      expect(warnings).toEqual(['activity channel call failed op=create cookId=cook-1 status=500 reason=none']);
+      expect(warnings).toEqual([
+        'activity channel call failed op=create cookId=cook-1 status=500 reason=none',
+      ]);
     });
   });
 });

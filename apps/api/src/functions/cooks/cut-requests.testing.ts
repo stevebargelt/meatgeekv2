@@ -36,11 +36,31 @@ export const CUT_REJECTIONS: ReadonlyArray<readonly [string, unknown, string]> =
   ['a Cut that is a list', [[CUT]], 'cuts: each Cut must be an object'],
   ['a Cut that is a string', ['brisket'], 'cuts: each Cut must be an object'],
   ['a Cut with an unknown field', [{ ...CUT, colour: 'red' }], 'cuts: colour is not a Cut field'],
-  ['a Cut without a Milestone list', [without(CUT, 'milestones')], 'cuts: each Cut needs a list of Milestones'],
-  ['a Cut whose Milestones are not a list', [{ ...CUT, milestones: {} }], 'cuts: each Cut needs a list of Milestones'],
-  ['a Milestone that is null', [{ ...CUT, milestones: [null] }], 'cuts: each Milestone must be an object'],
-  ['a Milestone that is a list', [{ ...CUT, milestones: [[MILESTONE]] }], 'cuts: each Milestone must be an object'],
-  ['a Milestone with an unknown field', [withMilestone({ note: 'x' })], 'cuts: note is not a Milestone field'],
+  [
+    'a Cut without a Milestone list',
+    [without(CUT, 'milestones')],
+    'cuts: each Cut needs a list of Milestones',
+  ],
+  [
+    'a Cut whose Milestones are not a list',
+    [{ ...CUT, milestones: {} }],
+    'cuts: each Cut needs a list of Milestones',
+  ],
+  [
+    'a Milestone that is null',
+    [{ ...CUT, milestones: [null] }],
+    'cuts: each Milestone must be an object',
+  ],
+  [
+    'a Milestone that is a list',
+    [{ ...CUT, milestones: [[MILESTONE]] }],
+    'cuts: each Milestone must be an object',
+  ],
+  [
+    'a Milestone with an unknown field',
+    [withMilestone({ note: 'x' })],
+    'cuts: note is not a Milestone field',
+  ],
   [
     'a second Cut with an unknown field',
     [CUT, { ...CUT, id: 'cut-2', foodPort: 2, milestones: [], colour: 'red' }],
@@ -60,21 +80,57 @@ export const CUT_REJECTIONS: ReadonlyArray<readonly [string, unknown, string]> =
   ['a Cut without a name', [without(CUT, 'name')], 'cuts: Each Cut needs a name'],
   ['a Cut with a number name', [{ ...CUT, name: 7 }], 'cuts: Each Cut needs a name'],
   ['a Cut with a blank name', [{ ...CUT, name: '  ' }], 'cuts: Each Cut needs a name'],
-  ['a Cut without a kind of meat', [without(CUT, 'meatType')], 'cuts: Each Cut needs a kind of meat'],
-  ['a Cut with a number kind of meat', [{ ...CUT, meatType: 7 }], 'cuts: Each Cut needs a kind of meat'],
-  ['a Cut with a blank kind of meat', [{ ...CUT, meatType: ' ' }], 'cuts: Each Cut needs a kind of meat'],
+  [
+    'a Cut without a kind of meat',
+    [without(CUT, 'meatType')],
+    'cuts: Each Cut needs a kind of meat',
+  ],
+  [
+    'a Cut with a number kind of meat',
+    [{ ...CUT, meatType: 7 }],
+    'cuts: Each Cut needs a kind of meat',
+  ],
+  [
+    'a Cut with a blank kind of meat',
+    [{ ...CUT, meatType: ' ' }],
+    'cuts: Each Cut needs a kind of meat',
+  ],
   ['a Cut weight of 0', [{ ...CUT, weight: 0 }], 'cuts: A Cut weight must be a positive number'],
-  ['a Cut weight below 0', [{ ...CUT, weight: -1 }], 'cuts: A Cut weight must be a positive number'],
-  ['a Cut weight that is a string', [{ ...CUT, weight: '12' }], 'cuts: A Cut weight must be a positive number'],
+  [
+    'a Cut weight below 0',
+    [{ ...CUT, weight: -1 }],
+    'cuts: A Cut weight must be a positive number',
+  ],
+  [
+    'a Cut weight that is a string',
+    [{ ...CUT, weight: '12' }],
+    'cuts: A Cut weight must be a positive number',
+  ],
   // JSON has no Infinity or NaN: a client that sends one sends null.
-  ['a Cut weight that is null', [{ ...CUT, weight: null }], 'cuts: A Cut weight must be a positive number'],
-  ['a Cut without a Food Port', [without(CUT, 'foodPort')], 'cuts: A Cut Food Port must be 1, 2, 3 or 4'],
+  [
+    'a Cut weight that is null',
+    [{ ...CUT, weight: null }],
+    'cuts: A Cut weight must be a positive number',
+  ],
+  [
+    'a Cut without a Food Port',
+    [without(CUT, 'foodPort')],
+    'cuts: A Cut Food Port must be 1, 2, 3 or 4',
+  ],
   ['a Cut on Food Port 0', [{ ...CUT, foodPort: 0 }], 'cuts: A Cut Food Port must be 1, 2, 3 or 4'],
   ['a Cut on Food Port 5', [{ ...CUT, foodPort: 5 }], 'cuts: A Cut Food Port must be 1, 2, 3 or 4'],
   // A fraction, not a decimal literal: no-inline-fixtures.spec.ts reads every
   // non-spec file here and takes a decimal literal for canned telemetry.
-  ['a Cut on Food Port 1.5', [{ ...CUT, foodPort: 3 / 2 }], 'cuts: A Cut Food Port must be 1, 2, 3 or 4'],
-  ['a Cut on Food Port "1"', [{ ...CUT, foodPort: '1' }], 'cuts: A Cut Food Port must be 1, 2, 3 or 4'],
+  [
+    'a Cut on Food Port 1.5',
+    [{ ...CUT, foodPort: 3 / 2 }],
+    'cuts: A Cut Food Port must be 1, 2, 3 or 4',
+  ],
+  [
+    'a Cut on Food Port "1"',
+    [{ ...CUT, foodPort: '1' }],
+    'cuts: A Cut Food Port must be 1, 2, 3 or 4',
+  ],
   [
     'two Cuts on one Food Port',
     [CUT, { ...CUT, id: 'cut-2', milestones: [] }],
@@ -82,10 +138,26 @@ export const CUT_REJECTIONS: ReadonlyArray<readonly [string, unknown, string]> =
   ],
 
   // The Milestone rules (milestone-rule.ts invalidCuts).
-  ['a Milestone without an id', [{ ...CUT, milestones: [without(MILESTONE, 'id')] }], 'cuts: Each Milestone needs a unique id'],
-  ['a Milestone with a number id', [withMilestone({ id: 7 })], 'cuts: Each Milestone needs a unique id'],
-  ['a Milestone with an empty id', [withMilestone({ id: '' })], 'cuts: Each Milestone needs a unique id'],
-  ['a Milestone with a blank id', [withMilestone({ id: ' ' })], 'cuts: Each Milestone needs a unique id'],
+  [
+    'a Milestone without an id',
+    [{ ...CUT, milestones: [without(MILESTONE, 'id')] }],
+    'cuts: Each Milestone needs a unique id',
+  ],
+  [
+    'a Milestone with a number id',
+    [withMilestone({ id: 7 })],
+    'cuts: Each Milestone needs a unique id',
+  ],
+  [
+    'a Milestone with an empty id',
+    [withMilestone({ id: '' })],
+    'cuts: Each Milestone needs a unique id',
+  ],
+  [
+    'a Milestone with a blank id',
+    [withMilestone({ id: ' ' })],
+    'cuts: Each Milestone needs a unique id',
+  ],
   [
     'two Milestones with one id in a Cut',
     [{ ...CUT, milestones: [MILESTONE, { ...MILESTONE, temperature: 203 }] }],
@@ -101,15 +173,31 @@ export const CUT_REJECTIONS: ReadonlyArray<readonly [string, unknown, string]> =
     [{ ...CUT, milestones: [without(MILESTONE, 'temperature')] }],
     'cuts: Each Milestone needs a temperature',
   ],
-  ['a Milestone temperature that is a string', [withMilestone({ temperature: '165' })], 'cuts: Each Milestone needs a temperature'],
-  ['a Milestone temperature that is null', [withMilestone({ temperature: null })], 'cuts: Each Milestone needs a temperature'],
+  [
+    'a Milestone temperature that is a string',
+    [withMilestone({ temperature: '165' })],
+    'cuts: Each Milestone needs a temperature',
+  ],
+  [
+    'a Milestone temperature that is null',
+    [withMilestone({ temperature: null })],
+    'cuts: Each Milestone needs a temperature',
+  ],
   [
     'a Milestone without an action',
     [{ ...CUT, milestones: [without(MILESTONE, 'action')] }],
     'cuts: Each Milestone needs an action',
   ],
-  ['a Milestone with a number action', [withMilestone({ action: 7 })], 'cuts: Each Milestone needs an action'],
-  ['a Milestone with a blank action', [withMilestone({ action: ' ' })], 'cuts: Each Milestone needs an action'],
+  [
+    'a Milestone with a number action',
+    [withMilestone({ action: 7 })],
+    'cuts: Each Milestone needs an action',
+  ],
+  [
+    'a Milestone with a blank action',
+    [withMilestone({ action: ' ' })],
+    'cuts: Each Milestone needs an action',
+  ],
   [
     'a Milestone Smoker Target that is a string',
     [withMilestone({ smokerTarget: '250' })],
@@ -132,7 +220,11 @@ export const CUT_REJECTIONS: ReadonlyArray<readonly [string, unknown, string]> =
   ],
 
   // The lengths (cook-requests.ts), checked after the rules, on the trimmed text.
-  ['a Cut name of 101 characters', [{ ...CUT, name: 'n'.repeat(101) }], 'cuts: a Cut name must be at most 100 characters'],
+  [
+    'a Cut name of 101 characters',
+    [{ ...CUT, name: 'n'.repeat(101) }],
+    'cuts: a Cut name must be at most 100 characters',
+  ],
   [
     'a second Cut name of 101 characters',
     [CUT, { ...CUT, id: 'cut-2', foodPort: 2, milestones: [], name: 'n'.repeat(101) }],
@@ -151,7 +243,10 @@ export const CUT_ACCEPTED: ReadonlyArray<readonly [string, unknown]> = [
   ['no Cuts', []],
   ['a Cut without a weight', [without(CUT, 'weight')]],
   ['a Cut with no Milestones', [{ ...CUT, milestones: [] }]],
-  ['a Milestone without a Smoker Target', [{ ...CUT, milestones: [without(MILESTONE, 'smokerTarget')] }]],
+  [
+    'a Milestone without a Smoker Target',
+    [{ ...CUT, milestones: [without(MILESTONE, 'smokerTarget')] }],
+  ],
   ['a Milestone Smoker Target of 1000', [withMilestone({ smokerTarget: 1000 })]],
   ['a Milestone temperature of 0', [withMilestone({ temperature: 0 })]],
   ['a Cut weight of 1000', [{ ...CUT, weight: 1000 }]],

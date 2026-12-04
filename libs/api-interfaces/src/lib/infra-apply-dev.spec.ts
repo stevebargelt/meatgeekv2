@@ -2049,7 +2049,9 @@ describe('MG-23: infra-apply-dev.yml — automated dev GitOps reconciliation', (
     it('points at the ADR that records the CI apply after merge', () => {
       // The MG-23 / MG-24 process names were retired ticket ids; the decision
       // they named lives in the ADR.
-      expect(COMMENT_PROSE).toMatch(/docs\/adr\/0015-ci-applies-dev-infrastructure-after-merge\.md/);
+      expect(COMMENT_PROSE).toMatch(
+        /docs\/adr\/0015-ci-applies-dev-infrastructure-after-merge\.md/
+      );
     });
   });
 });

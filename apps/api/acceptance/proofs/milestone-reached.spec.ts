@@ -1,6 +1,15 @@
 /** #749: split from the acceptance self-test; the stub, fakes and fake clock are in lib/stub-harness.testing.ts. */
 import { within } from '../lib/signalr';
-import milestoneGroup, { CUT_FOOD_PORT, FOOD_BACK_ARGS, FOOD_PROBE_LOST_MS, FOOD_PROBE_POLL, MILESTONE_POLL, MILESTONE_SMOKER_TARGET, MILESTONE_TEMPERATURE, NO_FOOD_ARGS } from './milestone-reached.proof';
+import milestoneGroup, {
+  CUT_FOOD_PORT,
+  FOOD_BACK_ARGS,
+  FOOD_PROBE_LOST_MS,
+  FOOD_PROBE_POLL,
+  MILESTONE_POLL,
+  MILESTONE_SMOKER_TARGET,
+  MILESTONE_TEMPERATURE,
+  NO_FOOD_ARGS,
+} from './milestone-reached.proof';
 import { MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL } from '../lib/notification-steps';
 import {
   FakeMode,
@@ -52,7 +61,11 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
       )
     );
     expect(result.lines).toContain(`PASS ${GROUP} ${CLEANUP}`);
-    expect(currentStub().simCooks().every(c => c.status === 'completed')).toBe(true);
+    expect(
+      currentStub()
+        .simCooks()
+        .every(c => c.status === 'completed')
+    ).toBe(true);
     expect(currentStub().phoneIds()).toEqual([]);
   };
   const acknowledges = () =>
@@ -112,7 +125,9 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
         },
       ],
     ]);
-    const starts = currentStub().requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
+    const starts = currentStub().requests.filter(
+      r => r.method === 'POST' && r.path === '/api/cooks'
+    );
     expect(starts).toHaveLength(1);
     expect(currentStub().simCooks()).toEqual([expect.objectContaining({ status: 'completed' })]);
     // #362: one acknowledge, of the started cook's Milestone, before the stop.
@@ -245,10 +260,10 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('milestone reached: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(milestoneGroup, 'milestone reached', [
-  ['POST /cooks', 1, 1],
-  ['GET /cooks', 2, 2],
-  ['POST /cooks/{cookId}/stop', 2, 1],
-  ['POST /devices/claim', 1, 1],
+    ['POST /cooks', 1, 1],
+    ['GET /cooks', 2, 2],
+    ['POST /cooks/{cookId}/stop', 2, 1],
+    ['POST /devices/claim', 1, 1],
   ]);
 });
 

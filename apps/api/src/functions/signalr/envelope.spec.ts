@@ -1,12 +1,6 @@
-import {
-  buildCookEnvelope,
-  COOK_STARTED,
-  COOK_STOPPED,
-  CookRef,
-} from './envelope';
+import { buildCookEnvelope, COOK_STARTED, COOK_STOPPED, CookRef } from './envelope';
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const cook: CookRef & { status: string } = {
   id: 'cook-123',

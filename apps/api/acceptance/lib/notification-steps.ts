@@ -21,7 +21,9 @@ import type { AcceptanceApi, AcceptanceResponse } from './proof';
 export const MADE_UP_PHONE_TOKEN = '0'.repeat(64);
 
 /** The token's id as the API names it: its SHA-256 in hex. */
-export const MADE_UP_PHONE_TOKEN_ID = createHash('sha256').update(MADE_UP_PHONE_TOKEN).digest('hex');
+export const MADE_UP_PHONE_TOKEN_ID = createHash('sha256')
+  .update(MADE_UP_PHONE_TOKEN)
+  .digest('hex');
 
 /** Poll pacing for waiting on the made-up token to go, on the injected clock. */
 export const TOKEN_GONE_POLL: { readonly intervalMs: number; readonly capMs: number } = {
@@ -37,7 +39,10 @@ interface PushTokenList {
 export async function phoneIds(
   api: AcceptanceApi
 ): Promise<{ ids: string[]; response: AcceptanceResponse<PushTokenList> }> {
-  const response = await api.request<PushTokenList>({ method: 'GET', path: '/users/me/push-tokens' });
+  const response = await api.request<PushTokenList>({
+    method: 'GET',
+    path: '/users/me/push-tokens',
+  });
   api.expectStatus(response, 200);
   api.check(response, Array.isArray(response.body?.items), 'body.items is not an array');
   return { ids: response.body.items.map(t => t.id), response };

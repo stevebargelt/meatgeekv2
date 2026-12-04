@@ -56,6 +56,26 @@ describe('MG-51: the dev API refuses to guess its Cosmos database', () => {
     expect(migrated.cosmosDb.databaseName).toBe('some-other-db');
   });
 
+  it('uses the IoT Hub and SignalR settings when they are set', () => {
+    process.env['IOTHUB_CONNECTION_STRING'] = 'HostName=from-setting';
+    process.env['SIGNALR_CONNECTION_STRING'] = 'Endpoint=from-setting';
+    const { environment } = loadDevEnvironment('meatgeek-v2-dev-db');
+    expect(environment.iotHub.connectionString).toBe('HostName=from-setting');
+    expect(environment.signalR.connectionString).toBe('Endpoint=from-setting');
+  });
+
+  it('falls back to the local fake IoT Hub and SignalR strings when they are not set', () => {
+    delete process.env['IOTHUB_CONNECTION_STRING'];
+    delete process.env['SIGNALR_CONNECTION_STRING'];
+    const { environment } = loadDevEnvironment('meatgeek-v2-dev-db');
+    expect(environment.iotHub.connectionString).toBe(
+      'HostName=meatgeek-dev-iothub.azure-devices.net;SharedAccessKeyName=service;SharedAccessKey=fake-key'
+    );
+    expect(environment.signalR.connectionString).toBe(
+      'Endpoint=https://meatgeek-dev-signalr.service.signalr.net;AccessKey=fake-key;Version=1.0;'
+    );
+  });
+
   itOnSourceText('spells no database name of its own', () => {
     // Only the databaseName assignment is in question — the file legitimately
     // carries `meatgeek-dev-iothub` in an unrelated local fallback, and the

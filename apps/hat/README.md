@@ -18,25 +18,25 @@ pinned because `roundtrip.py` compares files byte for byte, and another 10.0.x m
 
 ## Layout
 
-| Path | What it is |
-|---|---|
-| `hat/circuit.py` | The schematic, as code: symbols, parts with LCSC numbers, and the net of every pin |
-| `hat/kicad.py` | Writes the circuit as a symbol library and schematic in KiCad 9's file format, which KiCad 10 opens as is |
-| `hat/sexpr.py` | Small S-expression reader the test uses on the netlist |
-| `generate.py` | Writes `kicad/` from `hat/circuit.py` |
-| `layout.py` | Wrote the starting board, `kicad/meatgeek-hat.kicad_pcb`, and the board rules in `kicad/meatgeek-hat.kicad_pro`. Run once; it refuses to overwrite the board without `--force` |
-| `hat/cpl.py` | Converts KiCad's placement CSV into JLCPCB's CPL columns and narrows the BOM to the parts it places |
-| `place.py` | Places every part `layout.py` left beside the board, and rings each M2.5 hole with a no-copper rule area |
-| `route.py`, `route.sh` | Place and route: `place.py`, Freerouting, then GND pours and the design rule check ([Route it](#route-it)) |
-| `render.sh` | Draws `images/`: top and bottom 3D renders and a plot of both copper layers |
-| `fab.sh` | The fab command (below) |
-| `kicad/` | The KiCad project. The board and project file are saved by KiCad 10 (board format `20260206`), which KiCad 9 cannot open; the schematic and symbol library are generated in KiCad 9's format. Do not edit the schematic by hand |
-| `roundtrip.py` | Checks that KiCad 10 saves the board and the project file byte for byte as committed, so opening the project leaves git clean ([Opening the project](#opening-the-project-in-kicad)) |
-| `tests/test_netlist.py` | Parses the netlist KiCad exports and asserts every connection in the spec |
-| `tests/test_board.py` | Asserts the board's outline, holes, header, jacks and labels, vent and keep-out, rules and net classes, that every schematic part is on it with its nets, and #388's placement rules (top side, Port blocks, 3 mm around the holes, headers by an edge) and the GND pours |
-| `tests/test_cpl.py` | Asserts the CPL columns and the narrowed BOM |
-| `bom/meatgeek-hat-bom.csv` | The JLCPCB BOM, exported from the schematic by `kicad-cli` |
-| `check.sh` | The one command (below) |
+| Path                       | What it is                                                                                                                                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hat/circuit.py`           | The schematic, as code: symbols, parts with LCSC numbers, and the net of every pin                                                                                                                                                                                        |
+| `hat/kicad.py`             | Writes the circuit as a symbol library and schematic in KiCad 9's file format, which KiCad 10 opens as is                                                                                                                                                                 |
+| `hat/sexpr.py`             | Small S-expression reader the test uses on the netlist                                                                                                                                                                                                                    |
+| `generate.py`              | Writes `kicad/` from `hat/circuit.py`                                                                                                                                                                                                                                     |
+| `layout.py`                | Wrote the starting board, `kicad/meatgeek-hat.kicad_pcb`, and the board rules in `kicad/meatgeek-hat.kicad_pro`. Run once; it refuses to overwrite the board without `--force`                                                                                            |
+| `hat/cpl.py`               | Converts KiCad's placement CSV into JLCPCB's CPL columns and narrows the BOM to the parts it places                                                                                                                                                                       |
+| `place.py`                 | Places every part `layout.py` left beside the board, and rings each M2.5 hole with a no-copper rule area                                                                                                                                                                  |
+| `route.py`, `route.sh`     | Place and route: `place.py`, Freerouting, then GND pours and the design rule check ([Route it](#route-it))                                                                                                                                                                |
+| `render.sh`                | Draws `images/`: top and bottom 3D renders and a plot of both copper layers                                                                                                                                                                                               |
+| `fab.sh`                   | The fab command (below)                                                                                                                                                                                                                                                   |
+| `kicad/`                   | The KiCad project. The board and project file are saved by KiCad 10 (board format `20260206`), which KiCad 9 cannot open; the schematic and symbol library are generated in KiCad 9's format. Do not edit the schematic by hand                                           |
+| `roundtrip.py`             | Checks that KiCad 10 saves the board and the project file byte for byte as committed, so opening the project leaves git clean ([Opening the project](#opening-the-project-in-kicad))                                                                                      |
+| `tests/test_netlist.py`    | Parses the netlist KiCad exports and asserts every connection in the spec                                                                                                                                                                                                 |
+| `tests/test_board.py`      | Asserts the board's outline, holes, header, jacks and labels, vent and keep-out, rules and net classes, that every schematic part is on it with its nets, and #388's placement rules (top side, Port blocks, 3 mm around the holes, headers by an edge) and the GND pours |
+| `tests/test_cpl.py`        | Asserts the CPL columns and the narrowed BOM                                                                                                                                                                                                                              |
+| `bom/meatgeek-hat-bom.csv` | The JLCPCB BOM, exported from the schematic by `kicad-cli`                                                                                                                                                                                                                |
+| `check.sh`                 | The one command (below)                                                                                                                                                                                                                                                   |
 
 The schematic joins each pin to its net with a label on the pin's end, so it reads as a list of
 labelled parts rather than a wired drawing. Connectivity is exactly what `hat/circuit.py` says.
@@ -207,24 +207,24 @@ and the next open warns that the file is open elsewhere; delete the lock if no K
 
 Pin map, as built (Pi 4 header, J1). The netlist test asserts every row.
 
-| Function | BCM GPIO | Physical pin | Goes to |
-|---|---|---|---|
-| SPI0 MOSI | 10 | 19 | MCP3008 DIN (U1 pin 11); e-ink DIN (J9 pin 3) |
-| SPI0 MISO | 9 | 21 | MCP3008 DOUT (U1 pin 12) |
-| SPI0 SCLK | 11 | 23 | MCP3008 CLK (U1 pin 13); e-ink CLK (J9 pin 4) |
-| SPI0 CE0 | 8 | 24 | MCP3008 CS/SHDN (U1 pin 10) |
-| SPI0 CE1 | 7 | 26 | e-ink CS (J9 pin 5) |
-| e-ink DC | 25 | 22 | J9 pin 6 |
-| e-ink RST | 17 | 11 | J9 pin 7 |
-| e-ink BUSY | 24 | 18 | J9 pin 8 |
-| I2C1 SDA | 2 | 3 | Q1 source; Q1 drain to display SDA (J8 pin 3) |
-| I2C1 SCL | 3 | 5 | Q2 source; Q2 drain to display SCL (J8 pin 4) |
-| Button | 5 | 29 | R17 (1 kΩ) to SW1 to GND; the Pi's internal pull-up, active low |
-| Status LED | 6 | 31 | R13 470Ω, D6 anode; D6 cathode to GND; active high |
-| ID_SD / ID_SC | 0 / 1 | 27 / 28 | U2 SDA / SCL (not populated) |
-| 3.3V | | 1, 17 | FB1 to the analog rail; BSS138 gates; jumper JP1 pin 3; e-ink VCC; EEPROM |
-| 5V | | 2, 4 | jumper JP1 pin 1 only |
-| GND | | 6, 9, 14, 20, 25, 30, 34, 39 | ground |
+| Function      | BCM GPIO | Physical pin                 | Goes to                                                                   |
+| ------------- | -------- | ---------------------------- | ------------------------------------------------------------------------- |
+| SPI0 MOSI     | 10       | 19                           | MCP3008 DIN (U1 pin 11); e-ink DIN (J9 pin 3)                             |
+| SPI0 MISO     | 9        | 21                           | MCP3008 DOUT (U1 pin 12)                                                  |
+| SPI0 SCLK     | 11       | 23                           | MCP3008 CLK (U1 pin 13); e-ink CLK (J9 pin 4)                             |
+| SPI0 CE0      | 8        | 24                           | MCP3008 CS/SHDN (U1 pin 10)                                               |
+| SPI0 CE1      | 7        | 26                           | e-ink CS (J9 pin 5)                                                       |
+| e-ink DC      | 25       | 22                           | J9 pin 6                                                                  |
+| e-ink RST     | 17       | 11                           | J9 pin 7                                                                  |
+| e-ink BUSY    | 24       | 18                           | J9 pin 8                                                                  |
+| I2C1 SDA      | 2        | 3                            | Q1 source; Q1 drain to display SDA (J8 pin 3)                             |
+| I2C1 SCL      | 3        | 5                            | Q2 source; Q2 drain to display SCL (J8 pin 4)                             |
+| Button        | 5        | 29                           | R17 (1 kΩ) to SW1 to GND; the Pi's internal pull-up, active low           |
+| Status LED    | 6        | 31                           | R13 470Ω, D6 anode; D6 cathode to GND; active high                        |
+| ID_SD / ID_SC | 0 / 1    | 27 / 28                      | U2 SDA / SCL (not populated)                                              |
+| 3.3V          |          | 1, 17                        | FB1 to the analog rail; BSS138 gates; jumper JP1 pin 3; e-ink VCC; EEPROM |
+| 5V            |          | 2, 4                         | jumper JP1 pin 1 only                                                     |
+| GND           |          | 6, 9, 14, 20, 25, 30, 34, 39 | ground                                                                    |
 
 Every other header pin (7, 8, 10, 12, 13, 15, 16, 32, 33, 35–38, 40) is no-connect.
 
@@ -236,13 +236,13 @@ Every other header pin (7, 8, 10, 12, 13, 15, 16, 32, 33, 35–38, 40) is no-con
   diode from the tip to ground. Ring and sleeve are on ground, so a mono plug works. The Pt1000 sits
   from tip to ground (ADR 0002).
 
-  | Port | Jack | Divider | Series | Filter cap | TVS | ADC |
-  |---|---|---|---|---|---|---|
-  | **Smoker Port** (SMOKER) | J2 | R1 | R2 | C5 | D1 | CH0 |
-  | **Food Port** 1 (FOOD 1) | J3 | R3 | R4 | C6 | D2 | CH1 |
-  | **Food Port** 2 (FOOD 2) | J4 | R5 | R6 | C7 | D3 | CH2 |
-  | **Food Port** 3 (FOOD 3) | J5 | R7 | R8 | C8 | D4 | CH3 |
-  | **Food Port** 4 (FOOD 4) | J6 | R9 | R10 | C9 | D5 | CH4 |
+  | Port                     | Jack | Divider | Series | Filter cap | TVS | ADC |
+  | ------------------------ | ---- | ------- | ------ | ---------- | --- | --- |
+  | **Smoker Port** (SMOKER) | J2   | R1      | R2     | C5         | D1  | CH0 |
+  | **Food Port** 1 (FOOD 1) | J3   | R3      | R4     | C6         | D2  | CH1 |
+  | **Food Port** 2 (FOOD 2) | J4   | R5      | R6     | C7         | D3  | CH2 |
+  | **Food Port** 3 (FOOD 3) | J5   | R7      | R8     | C8         | D4  | CH3 |
+  | **Food Port** 4 (FOOD 4) | J6   | R9      | R10    | C9         | D5  | CH4 |
 
 - Spare ADC header J7 (1x5): 1 CH5, 2 CH6, 3 CH7, 4 `+3V3A`, 5 GND. Nothing else touches CH5–CH7.
 - I2C display header J8 (1x4): 1 GND, 2 VCC, 3 SDA, 4 SCL, the common backpack order. VCC comes only
@@ -269,15 +269,15 @@ checked against JLCPCB's parts search on 2026-11-30. Basic parts: C1 (C15850), C
 (C1002), R2, R4, R6, R8, R10, R17 (C21190), R11, R12, R16 (C25804), R13 (C23179), R14, R15 (C23018) and
 D6 (C2286). Extended parts, and why:
 
-| Ref | Part | LCSC | Why Extended |
-|---|---|---|---|
-| U1 | Microchip MCP3008-I/SL, SOIC-16 | C1520159 | The ADC the spec and the controller use; JLCPCB lists it as Extended |
-| R1, R3, R5, R7, R9 | Fenghua TD03G1001BT, 1kΩ 0.1% 25ppm thin film, 0603 | C666921 | Basic resistors are 1%; the divider needs 0.1% so the **Ports** read alike |
-| D1–D5 | onsemi ESD5Z3.3T1G, SOD-523 | C61148 | JLCPCB's Basic library has no 3.3V ESD or TVS diode (searched for TVS, ESD, PESD and SMF on 2026-11-30). This is a common 3.3V unidirectional one with large stock |
-| Q1, Q2 | BSS138, SOT-23 | C78284 | The spec names the BSS138, and no BSS138 is Basic. The Basic 2N7002 has a gate threshold up to 2.5V, too close to the 3.3V gate drive |
-| J1 | BOOMELE 2.54-2*20P female socket, through-hole | C5124634 | Headers are never Basic. Its 8.5mm height suits a stacking spacer; the layout task confirms the 11mm standoff fit |
-| J7, J8, J9, JP1 | HX PZ2.54 1x5, 1x4, 1x8, 1x3 pin headers, through-hole | C32713271, C32713270, C32713274, C32713269 | Headers are never Basic. One family with large stock. JLCPCB does not place them (the CPL is surface-mount only), so they are under [Hand-soldered parts](#hand-soldered-parts) |
-| U2 (DNP) | Microchip AT24C32D-SSHM-T, SOIC-8 | C60583 | Not populated. The 24C32 the spec names; no EEPROM is Basic |
+| Ref                | Part                                                   | LCSC                                       | Why Extended                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U1                 | Microchip MCP3008-I/SL, SOIC-16                        | C1520159                                   | The ADC the spec and the controller use; JLCPCB lists it as Extended                                                                                                            |
+| R1, R3, R5, R7, R9 | Fenghua TD03G1001BT, 1kΩ 0.1% 25ppm thin film, 0603    | C666921                                    | Basic resistors are 1%; the divider needs 0.1% so the **Ports** read alike                                                                                                      |
+| D1–D5              | onsemi ESD5Z3.3T1G, SOD-523                            | C61148                                     | JLCPCB's Basic library has no 3.3V ESD or TVS diode (searched for TVS, ESD, PESD and SMF on 2026-11-30). This is a common 3.3V unidirectional one with large stock              |
+| Q1, Q2             | BSS138, SOT-23                                         | C78284                                     | The spec names the BSS138, and no BSS138 is Basic. The Basic 2N7002 has a gate threshold up to 2.5V, too close to the 3.3V gate drive                                           |
+| J1                 | BOOMELE 2.54-2\*20P female socket, through-hole        | C5124634                                   | Headers are never Basic. Its 8.5mm height suits a stacking spacer; the layout task confirms the 11mm standoff fit                                                               |
+| J7, J8, J9, JP1    | HX PZ2.54 1x5, 1x4, 1x8, 1x3 pin headers, through-hole | C32713271, C32713270, C32713274, C32713269 | Headers are never Basic. One family with large stock. JLCPCB does not place them (the CPL is surface-mount only), so they are under [Hand-soldered parts](#hand-soldered-parts) |
+| U2 (DNP)           | Microchip AT24C32D-SSHM-T, SOIC-8                      | C60583                                     | Not populated. The 24C32 the spec names; no EEPROM is Basic                                                                                                                     |
 
 ### Hand-soldered parts
 
@@ -286,14 +286,14 @@ below (#387, #457). J2–J6 and SW1 carry `MPN`, `Manufacturer` and `Source` fie
 number; J1, J7–J9 and JP1 have LCSC numbers in `bom/meatgeek-hat-bom.csv`, but the order's BOM drops
 them, since the CPL does not place them. Order all of them separately:
 
-| Ref | Part | Source | Why this part |
-|---|---|---|---|
-| J2–J6 | CUI Devices SJ1-3533NG, 3.5mm stereo right-angle through-hole jack | DigiKey or Mouser | An 8.2 mm body, so five fit the 65 mm edge clear of the Pi's corner holes |
-| SW1 | C&K PTS645VL31-2 LFS, 6 mm right-angle through-hole tactile switch | DigiKey or Mouser, or LCSC C2799147 | Its pegs are plated pads, so no copper sits near a bare hole. The Alps SKRTLAE010 before it put pads 0.10–0.15 mm from its locating holes, under JLCPCB's 0.2 mm |
-| J1 | Sullins PPTC202LFBN-RC, 2×20 2.54 mm female socket, through-hole, on the underside | DigiKey or Mouser, or LCSC C5124634 (the BOOMELE socket above) | Mates with the Pi 4's header; the standoffs set the gap |
-| J7, J8, J9, JP1 | Cut from one Sullins PRPC040SAAN-RC 1×40 2.54 mm breakaway header strip: 5, 4, 8 and 3 pins | DigiKey or Mouser, or LCSC C32713271, C32713270, C32713274, C32713269 | One 40-pin strip makes all four (20 pins) |
-| JP1's jumper cap | Sullins QPC02SXGN-RC, 2.54 mm shunt | DigiKey or Mouser, or LCSC C100114 | Sets the display supply: across pins 1–2 for 5V, 2–3 for 3V3 |
-| Standoffs | Four M2.5 × 11 mm standoffs and the M2.5 screws to hold them: female-female takes eight screws, male-female four screws and four nuts | Any | The Raspberry Pi HAT spec's 11 mm stack between the Pi and the HAT |
+| Ref              | Part                                                                                                                                  | Source                                                                | Why this part                                                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| J2–J6            | CUI Devices SJ1-3533NG, 3.5mm stereo right-angle through-hole jack                                                                    | DigiKey or Mouser                                                     | An 8.2 mm body, so five fit the 65 mm edge clear of the Pi's corner holes                                                                                        |
+| SW1              | C&K PTS645VL31-2 LFS, 6 mm right-angle through-hole tactile switch                                                                    | DigiKey or Mouser, or LCSC C2799147                                   | Its pegs are plated pads, so no copper sits near a bare hole. The Alps SKRTLAE010 before it put pads 0.10–0.15 mm from its locating holes, under JLCPCB's 0.2 mm |
+| J1               | Sullins PPTC202LFBN-RC, 2×20 2.54 mm female socket, through-hole, on the underside                                                    | DigiKey or Mouser, or LCSC C5124634 (the BOOMELE socket above)        | Mates with the Pi 4's header; the standoffs set the gap                                                                                                          |
+| J7, J8, J9, JP1  | Cut from one Sullins PRPC040SAAN-RC 1×40 2.54 mm breakaway header strip: 5, 4, 8 and 3 pins                                           | DigiKey or Mouser, or LCSC C32713271, C32713270, C32713274, C32713269 | One 40-pin strip makes all four (20 pins)                                                                                                                        |
+| JP1's jumper cap | Sullins QPC02SXGN-RC, 2.54 mm shunt                                                                                                   | DigiKey or Mouser, or LCSC C100114                                    | Sets the display supply: across pins 1–2 for 5V, 2–3 for 3V3                                                                                                     |
+| Standoffs        | Four M2.5 × 11 mm standoffs and the M2.5 screws to hold them: female-female takes eight screws, male-female four screws and four nuts | Any                                                                   | The Raspberry Pi HAT spec's 11 mm stack between the Pi and the HAT                                                                                               |
 
 The spec asks for a low-capacitance diode, and D1–D5's 105pF is not low. It matters little here: each
 diode sits on a tip node, and the 100nF filter behind that node is far larger.

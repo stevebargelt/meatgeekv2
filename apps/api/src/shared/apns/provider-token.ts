@@ -21,8 +21,7 @@ export interface ProviderTokenOptions {
   readonly now: () => number;
 }
 
-const b64url = (value: unknown): string =>
-  Buffer.from(JSON.stringify(value)).toString('base64url');
+const b64url = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 export class ProviderTokenCache {
   private cached: { token: string; issuedAtMs: number } | undefined;

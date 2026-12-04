@@ -62,8 +62,8 @@ describe('the Active Cook module is private (#669)', () => {
     expect(
       await restrictedImports(OUTSIDE, "import { changeOn } from './active-cook/active-cook';\n")
     ).toEqual([]);
-    expect(await restrictedImports(INSIDE, "import { editCuts } from './milestone-rule';\n")).toEqual(
-      []
-    );
+    expect(
+      await restrictedImports(INSIDE, "import { editCuts } from './milestone-rule';\n")
+    ).toEqual([]);
   });
 });

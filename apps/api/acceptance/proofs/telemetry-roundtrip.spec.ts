@@ -67,8 +67,8 @@ describe('telemetry round-trip (HAR-44, against the stub and a fake simdevice)',
     // sent reading turned up, from a window opening five minutes before the
     // send. (The volume group's reads carry no window; #718: the history
     // cookId group's carries an endTime.)
-    const history = currentStub().requests
-      .filter(r => r.path.startsWith(`/api/temperatures/history?deviceId=${SIM_DEVICE}&`))
+    const history = currentStub()
+      .requests.filter(r => r.path.startsWith(`/api/temperatures/history?deviceId=${SIM_DEVICE}&`))
       .map(r => new URL(r.path, 'http://stub').searchParams)
       .filter(params => params.has('startTime') && !params.has('endTime'));
     expect(history.map(params => params.get('continuationToken'))).toEqual([null, 'w-2']);
@@ -189,6 +189,6 @@ describe('telemetry round-trip (HAR-44, against the stub and a fake simdevice)',
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('telemetry round-trip: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(telemetryRoundtripGroup, 'telemetry round-trip', [
-  ['POST /devices/claim', 1, 1],
+    ['POST /devices/claim', 1, 1],
   ]);
 });

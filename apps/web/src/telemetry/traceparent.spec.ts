@@ -25,9 +25,7 @@ describe('newTraceparent', () => {
       Array.from({ length: 16 }, (_, i) => i + 0xa0),
       [0xff, 0, 1, 2, 3, 4, 5, 0x0b]
     );
-    expect(newTraceparent(random)).toBe(
-      '00-a0a1a2a3a4a5a6a7a8a9aaabacadaeaf-ff0001020304050b-01'
-    );
+    expect(newTraceparent(random)).toBe('00-a0a1a2a3a4a5a6a7a8a9aaabacadaeaf-ff0001020304050b-01');
   });
 
   it('draws again when the trace id or span id comes out all zeros, which W3C forbids', () => {

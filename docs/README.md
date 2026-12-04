@@ -12,6 +12,7 @@ A comprehensive BBQ temperature monitoring and cook management system built with
 ## 📋 Documentation Structure
 
 ### Architecture & Design
+
 - **[Architecture site](https://stevebargelt.github.io/meatgeekv2/)** - The architecture diagrams: the interactive LikeC4 model, published from the `.c4` files in [`architecture/likec4/`](architecture/likec4/) on every merge to `main`
 - **[Architecture model](architecture/likec4/README.md)** - How to preview the site locally and add an element, a view or a flow
 - **[System Overview](architecture/system-overview.md)** - High-level architecture, design decisions, and technology choices
@@ -20,19 +21,23 @@ A comprehensive BBQ temperature monitoring and cook management system built with
 - **[Security](architecture/security.md)** - Authentication, authorization, and data protection strategies
 
 ### Infrastructure & Deployment
+
 - **[Terraform Setup](infrastructure/terraform-setup.md)** - Infrastructure as Code with modular Terraform configuration
 - **[Azure Services](infrastructure/azure-services.md)** - Detailed Azure service configurations and dependencies
 - **[Deployment Guide](infrastructure/deployment.md)** - Device and cloud deployment procedures
 
 ### API & Integration
+
 - **[OpenAPI Specifications](api/openapi-specs.md)** - Complete API documentation with contract-first development
 - **[Azure Functions](api/azure-functions.md)** - Serverless function implementations and Event Hub processing
 - **[Shared Libraries](api/shared-libraries.md)** - TypeScript libraries for consistent API interfaces
 
 ### Monitoring & Observability
+
 - **[Observability](monitoring/observability.md)** - What is recorded today, the live alerts and what to do when one fires
 
 ### Applications
+
 - **[Device runbook](devices/runbook.md)** - Onboard a Raspberry Pi with one command, then claim, release or revoke it
 - **[Device Controller](applications/device-controller.md)** - Raspberry Pi Go application for temperature monitoring
 - **[Data Pusher](applications/data-pusher.md)** - IoT Hub integration service and local buffering
@@ -40,16 +45,19 @@ A comprehensive BBQ temperature monitoring and cook management system built with
 - **[Web App](applications/web-app.md)** - React web application
 
 ### Data Models & Business Logic
+
 - **[CosmosDB Collections](data-models/cosmos-collections.md)** - Database schemas and partitioning strategies
 - **[Cook Session Flow](data-models/cook-session-flow.md)** - Cook lifecycle and temperature data associations
 
 ### Development & Operations
+
 - **[NX Commands](development/nx-commands.md)** - Development workflow and build commands
 - **[CI/CD Pipeline](development/ci-cd.md)** - GitHub Actions workflows and deployment automation
 - **[Deterministic Tests](development/deterministic-tests.md)** - The no-real-time rule for every non-live test, how to wait without a clock in each language, and the guard that enforces it
 - **[Local Setup](development/local-setup.md)** - Environment configuration and getting started guide
 
 ### Planning & Strategy
+
 - **[Implementation Phases](planning/implementation-phases.md)** - Project timeline, milestones, and deliverables
 - **[Cost Estimation](planning/cost-estimation.md)** - Azure pricing analysis and scaling considerations
 - **[Future Enhancements](planning/future-enhancements.md)** - Roadmap and commercial opportunities
@@ -70,14 +78,14 @@ The device controller reads the RTD sensors, and the data pusher stamps each rea
 
 ## 📱 Applications
 
-| Application | Technology | Purpose | Status |
-|------------|------------|---------|---------|
-| Device Controller | Go | Temperature monitoring on Raspberry Pi | ✅ Existing |
-| Data Pusher | Go | IoT Hub integration service | 🔄 New |
-| Azure Functions | TypeScript | Serverless API and data processing | 🔄 New |
-| Web App | React | User interface | 🔄 New |
-| iOS App | Swift (native) | Mobile client in [`apps/ios`](../apps/ios/README.md); shares only the OpenAPI contract with the web app | ✅ Live (dev) |
-| Infrastructure | Terraform | Cloud resource management | 🔄 New |
+| Application       | Technology     | Purpose                                                                                                 | Status        |
+| ----------------- | -------------- | ------------------------------------------------------------------------------------------------------- | ------------- |
+| Device Controller | Go             | Temperature monitoring on Raspberry Pi                                                                  | ✅ Existing   |
+| Data Pusher       | Go             | IoT Hub integration service                                                                             | 🔄 New        |
+| Azure Functions   | TypeScript     | Serverless API and data processing                                                                      | 🔄 New        |
+| Web App           | React          | User interface                                                                                          | 🔄 New        |
+| iOS App           | Swift (native) | Mobile client in [`apps/ios`](../apps/ios/README.md); shares only the OpenAPI contract with the web app | ✅ Live (dev) |
+| Infrastructure    | Terraform      | Cloud resource management                                                                               | 🔄 New        |
 
 ## 🚀 Getting Started
 

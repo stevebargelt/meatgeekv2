@@ -17,12 +17,19 @@ import { SCENARIOS } from './scenarios/index.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DEVICE_ID = 'owner-sim-1';
-const webConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/web/public/config.json'), 'utf8'));
+const webConfig = JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'apps/web/public/config.json'), 'utf8')
+);
 
 /** Runs a command; with `tee`, its output also goes to the terminal as it comes. */
 function exec(cmd, args, { cwd, env, signal, tee = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, signal, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, {
+      cwd,
+      env: { ...process.env, ...env },
+      signal,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', d => {
@@ -102,14 +109,30 @@ const ctx = {
 };
 
 async function getToken() {
-  const r = await exec('az', ['account', 'get-access-token', '--scope', webConfig.apiScope, '--query', 'accessToken', '-o', 'tsv']);
+  const r = await exec('az', [
+    'account',
+    'get-access-token',
+    '--scope',
+    webConfig.apiScope,
+    '--query',
+    'accessToken',
+    '-o',
+    'tsv',
+  ]);
   if (r.code !== 0 || !r.stdout.trim()) {
-    throw new SetupError(`az could not get a token for the dev API:\n${r.stderr.trim()}`, `az login --scope ${webConfig.apiScope}`);
+    throw new SetupError(
+      `az could not get a token for the dev API:\n${r.stderr.trim()}`,
+      `az login --scope ${webConfig.apiScope}`
+    );
   }
   return r.stdout.trim();
 }
 
-const api = createApi({ baseUrl: process.env.MEATGEEK_API_BASE_URL || webConfig.apiBaseUrl, getToken, fetch });
+const api = createApi({
+  baseUrl: process.env.MEATGEEK_API_BASE_URL || webConfig.apiBaseUrl,
+  getToken,
+  fetch,
+});
 
 let code;
 try {
@@ -117,7 +140,10 @@ try {
 } catch (e) {
   if (interrupted) console.log('Stopped. Nothing was recorded.');
   else if (e instanceof SetupError) console.error(`\nSetup stopped: ${e.message}`);
-  else if (e instanceof NoAnswer) console.error(`\n${e.message}\nNothing was recorded; run it again when you can watch the phone.`);
+  else if (e instanceof NoAnswer)
+    console.error(
+      `\n${e.message}\nNothing was recorded; run it again when you can watch the phone.`
+    );
   else console.error(`\nThe check stopped: ${e.message}`);
   code = interrupted ? 130 : 1;
 } finally {

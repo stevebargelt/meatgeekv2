@@ -31,8 +31,9 @@ meatgeekv2/
 ### Core Applications (`apps/`)
 
 #### 1. Azure Functions API (`apps/api/`)
+
 **Purpose**: Serverless API and telemetry processing  
-**Technology**: TypeScript + Azure Functions  
+**Technology**: TypeScript + Azure Functions
 
 ```
 apps/api/
@@ -53,14 +54,16 @@ apps/api/
 ```
 
 #### 2. Mobile Application (`apps/ios/`, live against dev)
+
 **Purpose**: Mobile interface for BBQ monitoring  
-**Technology**: Native iOS app in Swift  
+**Technology**: Native iOS app in Swift
 
 The mobile client is a native iOS (Swift) app in `apps/ios` (HAR-158), live against dev and run from Xcode (not distributed): Entra sign-in through MSAL (HAR-162), a Devices tab that lists, claims, renames and releases devices (HAR-165), a Cooks tab that lists, starts, opens and stops cooks (HAR-166), a live panel by push (HAR-167) and a chart of the whole cook (HAR-168). It is not an Nx project in this workspace: it builds with Xcode, from `MeatGeek.xcodeproj` and the local Swift package `MeatGeekKit`, which holds its logic. The iOS workflow (`ios.yml`) builds it and runs its tests on a macOS runner when a pull request or push touches the app or the API spec, with the UI tests on `main` only (HAR-160, see [CI/CD](../development/ci-cd.md#ios-workflow-har-160)), and the daily iOS Live Proof workflow (`ios-live-proof.yml`) proves it against dev, outside the deploy path (HAR-169, HAR-170). See [iOS app](../applications/ios-app.md) and [`apps/ios/README.md`](../../apps/ios/README.md). Because it is Swift, it shares no TypeScript code with the web app: the only thing the two clients share is the OpenAPI contract in `libs/api-specs/spec`.
 
 #### 3. Web Application (`apps/web/`)
+
 **Purpose**: The live client: sign in, devices, cooks, a live panel by push and a chart of the whole cook  
-**Technology**: React 18, Vite, TypeScript; MSAL, openapi-fetch, `@microsoft/signalr`, recharts  
+**Technology**: React 18, Vite, TypeScript; MSAL, openapi-fetch, `@microsoft/signalr`, recharts
 
 Served by Vercel production at `https://meatgeekv2-web.vercel.app`, deployed by `web-deploy-prod.yml` from each `main` merge that changes the web.
 
@@ -80,8 +83,9 @@ apps/web/
 ```
 
 #### 4. Web Browser Tests (`apps/web-e2e/`)
+
 **Purpose**: Playwright tests of the web app  
-**Technology**: Playwright, TypeScript  
+**Technology**: Playwright, TypeScript
 
 ```
 apps/web-e2e/
@@ -96,15 +100,16 @@ apps/web-e2e/
 `nx e2e web-e2e` runs in CI's `web-e2e` job on every pull request and push: it needs no secret and no network beyond the installs. `nx e2e-live web-e2e` runs only in Deploy Dev App's `web-acceptance` job: it signs in on Microsoft's real pages as the TOTP acceptance user, starts a cook on `<simulated_device_id>-web` and waits for a reading pushed by `simdevice` (see `docs/development/live-acceptance.md`).
 
 #### 5. Device Controller (`apps/device-controller/`)
+
 **Purpose**: Enhanced version of existing Raspberry Pi controller  
-**Technology**: Go with hardware integration  
+**Technology**: Go with hardware integration
 
 ```
 apps/device-controller/
 ├── cmd/                        # Application entry points
 ├── internal/                   # Private application code
 │   ├── sensors/                # RTD sensor reading logic
-│   ├── display/                # LCD display management  
+│   ├── display/                # LCD display management
 │   ├── api/                    # Local HTTP API server
 │   └── config/                 # Configuration management
 ├── pkg/                        # Public/reusable packages
@@ -116,8 +121,9 @@ apps/device-controller/
 ```
 
 #### 6. Data Pusher (`apps/data-pusher/`)
+
 **Purpose**: Reliable IoT Hub communication service  
-**Technology**: Go service  
+**Technology**: Go service
 
 ```
 apps/data-pusher/
@@ -135,8 +141,9 @@ apps/data-pusher/
 ```
 
 #### 7. Infrastructure (`apps/infrastructure/`)
+
 **Purpose**: Terraform Infrastructure as Code  
-**Technology**: Terraform with NX integration  
+**Technology**: Terraform with NX integration
 
 ```
 apps/infrastructure/
@@ -167,6 +174,7 @@ apps/infrastructure/
 Each Go project (`device-controller` and `data-pusher`) uses a standard Makefile:
 
 **Example Makefile** (`apps/device-controller/Makefile`):
+
 ```makefile
 # Variables
 BINARY_NAME=meatgeek-controller
@@ -213,12 +221,13 @@ dev:
 ```
 
 **Similar Makefile for Data Pusher** (`apps/data-pusher/Makefile`):
+
 ```makefile
 # Variables
 BINARY_NAME=meatgeek-pusher
 SERVICE_NAME=meatgeek-pusher
 
-# Build commands  
+# Build commands
 .PHONY: build build-arm test lint format clean dev deploy-to-pi
 
 build:
@@ -258,6 +267,7 @@ deploy-to-pi:
 NX orchestrates by calling Make targets, not managing Go directly:
 
 **Example project.json** (`apps/device-controller/project.json`):
+
 ```json
 {
   "name": "device-controller",
@@ -314,7 +324,7 @@ NX orchestrates by calling Make targets, not managing Go directly:
 #### Benefits of This Approach
 
 1. **Idiomatic Go Development**: Developers can use standard Go tools and workflows
-2. **Flexibility**: Easy to add complex Go-specific build steps in Makefiles  
+2. **Flexibility**: Easy to add complex Go-specific build steps in Makefiles
 3. **Cross-compilation Simplicity**: Make handles GOARCH/GOOS settings cleanly
 4. **Debugging**: Can run `make build` directly when troubleshooting
 5. **CI/CD Compatibility**: Standard Make targets work in any CI system
@@ -325,7 +335,7 @@ NX orchestrates by calling Make targets, not managing Go directly:
 ```bash
 # NX commands (recommended for consistency)
 nx build device-controller      # Calls: make build
-nx build-arm device-controller  # Calls: make build-arm  
+nx build-arm device-controller  # Calls: make build-arm
 nx test device-controller       # Calls: make test
 nx serve device-controller      # Calls: make dev
 
@@ -343,7 +353,8 @@ This approach maintains the monorepo benefits while respecting Go's ecosystem an
 ### Core Libraries
 
 #### 1. API Interfaces (`libs/api-interfaces/`)
-**Purpose**: Shared TypeScript types ensuring consistency  
+
+**Purpose**: Shared TypeScript types ensuring consistency
 
 ```typescript
 // Example interfaces
@@ -371,6 +382,7 @@ export interface Cook {
 ```
 
 #### 2. OpenAPI Specifications (`libs/api-specs/`)
+
 **Purpose**: The API contract the clients share: every HTTP route `apps/api` serves and every SignalR message it sends. `npx nx test api` fails when the spec and `apps/api/src/main.ts` disagree (see `libs/api-specs/README.md`).
 
 ```
@@ -407,24 +419,28 @@ When you add a new buildable library, give it a `package.json` whose `name` is i
 ## NX Workspace Benefits
 
 ### 1. Code Reuse and Consistency
+
 - **Shared interfaces** ensure type safety across applications
 - **Common components** reduce duplication across web screens
 - **Business logic libraries** prevent logic drift
 - **Unified coding standards** with shared ESLint/Prettier configs
 
 ### 2. Efficient Development Workflow
+
 - **Single installation**: `npm install` for entire workspace
 - **Parallel execution**: Build, test, lint multiple projects simultaneously
 - **Incremental builds**: Only rebuild affected projects after changes
 - **Dependency visualization**: `nx dep-graph` shows project relationships
 
 ### 3. Build Optimization
+
 - **Affected commands**: `nx affected:build` only builds changed projects
 - **Distributed caching**: NX Cloud caches build artifacts
 - **Smart rebuilding**: Detects file changes and dependencies
 - **Optimized CI/CD**: Pipeline runs only necessary jobs
 
 ### 4. Developer Experience
+
 - **IntelliSense**: Auto-completion across project boundaries
 - **Refactoring**: Safe renames and moves across all projects
 - **Unified debugging**: Single development environment
@@ -470,6 +486,7 @@ libs/api-specs (generated types) ──→ apps/web
 ```
 
 This structure ensures that:
+
 - Applications depend on libraries, not other applications
 - Shared logic lives in libraries for maximum reuse
 - Type safety is maintained across all boundaries
