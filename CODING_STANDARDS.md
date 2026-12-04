@@ -84,13 +84,17 @@ State that must outlive a relaunch, a sign-out or the app going to the backgroun
 a running activity) is stored, not held in memory. Sign-out ends everything the session started, and a stopped
 component stays stopped. A test relaunches, signs out and backgrounds.
 
-## Concurrent and duplicate writes
+## Shared data: concurrent writes, every page
 
 A read-modify-write assumes another writer: it writes against what it read (ETag, If-Match) or merges, never replaces
 the whole document blind. A value that must be unique is enforced where it is stored, not assumed. A security-bearing
-write is read back and compared.
+write is read back and compared. Anything that lists (Cosmos queries, GitHub API, Graph, `az` lists) follows the
+continuation until it ends, or says why the first page is enough; an empty page is not the end while more is reported.
 
-## Read every page
+## A Terraform change names what it replaces
 
-Anything that lists (Cosmos queries, GitHub API, Graph, `az` lists) follows the continuation until it ends, or says
-why the first page is enough. An empty page does not mean the end while more is reported.
+Every changed argument the provider documents as "Changing this forces a new resource" (an alert's `scopes`, a
+resource's `name` or `location`) is a delete and a create: the Merge Danger lists each such resource and calls the
+door one-way, and so does any removed resource. No pull request sees a plan against dev state (ADR 0015), so the
+provider docs for each changed argument are the evidence. Missed, the post-merge destroy guard blocks every dev apply
+until the owner authorizes the change by hand (#720).
