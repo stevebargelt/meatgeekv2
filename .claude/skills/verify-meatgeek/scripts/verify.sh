@@ -58,7 +58,12 @@ case "${1:-}" in
     echo $! >"$VERIFY_RUN_DIR/state/server.pid"
     for _ in $(seq 1 60); do
       got=$(curl -fsS "http://localhost:$PORT/version.json" 2>/dev/null | jq -r .sha 2>/dev/null || true)
-      [ "$got" = "$sha" ] && { echo "ready: http://localhost:$PORT serves $sha (pid $(cat "$VERIFY_RUN_DIR/state/server.pid"))"; exit 0; }
+      if [ "$got" = "$sha" ]; then
+        # Record the listener itself: npx may exit and leave vite running under pid 1 (an
+        # agent run's Bash tool does that), and stop kills what server.pid names.
+        lsof -nP -t -iTCP:$PORT -sTCP:LISTEN | head -1 >"$VERIFY_RUN_DIR/state/server.pid"
+        echo "ready: http://localhost:$PORT serves $sha (pid $(cat "$VERIFY_RUN_DIR/state/server.pid"))"; exit 0
+      fi
       sleep 1
     done
     echo "server did not answer with build $sha: see $VERIFY_RUN_DIR/state/server.log" >&2; exit 1
