@@ -60,7 +60,7 @@ import { API_METRICS } from '../../shared/telemetry/metrics';
 export type TemperatureUnit = DeviceConfiguration['temperatureUnit'];
 
 /** A reading this much older than the time its alert is sent is late. */
-export const LATE_READING_MS = 2 * 60 * 1000;
+const LATE_READING_MS = 2 * 60 * 1000;
 
 /** The time from a reach to Apple accepting its alert. Source-fixed name. */
 export const ALERT_ACCEPT_LAG_METRIC = API_METRICS.alertAcceptLag.name;
@@ -85,7 +85,7 @@ function plural(n: number, word: string): string {
 }
 
 /** "40 minutes ago", "1 hour ago", "2 hours 5 minutes ago". Whole minutes, rounded down. */
-export function agoText(ms: number): string {
+function agoText(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
   if (minutes < 60) {
     return `${plural(minutes, 'minute')} ago`;
@@ -102,7 +102,7 @@ export interface AlertText {
   readonly body: string;
 }
 
-export function alertText(input: {
+function alertText(input: {
   readonly alert: DueAlert;
   readonly targetF: number;
   readonly unit: TemperatureUnit;

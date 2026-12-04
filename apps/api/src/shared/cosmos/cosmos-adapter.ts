@@ -111,6 +111,7 @@ function requireSetting(env: NodeJS.ProcessEnv, settingName: string): string {
  * Reads the Terraform-owned settings from process.env directly and throws
  * on the first missing/blank one. Exported so the fail-loud contract can be
  * exercised in a unit test without touching Azure.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export function resolveCosmosConfig(env: NodeJS.ProcessEnv = process.env): CosmosConfig {
   return {
@@ -149,6 +150,7 @@ export interface CosmosAdapterSeams {
  * so no environment or developer credential in the chain can be selected around
  * the workload's managed identity. Constructing it does no I/O; the token is
  * fetched lazily on first use and cached thereafter.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export const productionSeams: CosmosAdapterSeams = {
   credentialFactory: () => new ManagedIdentityCredential(),
@@ -294,6 +296,7 @@ export function getCosmosAdapter(): CosmosAdapter {
  * Test seam only. Lets a unit test install an adapter built with fake seams (no
  * Azure, no credentials) or clear the singleton between cases. Never called by
  * production code.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export function __setSharedAdapterForTesting(adapter: CosmosAdapter | undefined): void {
   sharedAdapter = adapter;

@@ -96,7 +96,7 @@ export const CHART = {
 };
 
 /** The span the chart cook's readings fill: `readings × step` (12 h live). */
-export function chartSpanMs(): number {
+function chartSpanMs(): number {
   return CHART.readings * CHART.stepSeconds * 1000;
 }
 
@@ -105,7 +105,7 @@ export function chartSpanMs(): number {
  * else the newest completed one that ran at least {@link chartSpanMs}
  * (`endTime − startTime`), else none (a new one is started).
  */
-export function chartCookOf(cooks: readonly Cook[], deviceId: string): Cook | undefined {
+function chartCookOf(cooks: readonly Cook[], deviceId: string): Cook | undefined {
   const mine = cooks.filter(c => c.deviceId === deviceId);
   const active = mine.find(c => c.status === 'active');
   if (active) {

@@ -21,6 +21,16 @@ These are errors in every TypeScript project (`api`, `web`, `web-e2e`, `api-inte
 - No `any`, no `!`, and no `as` except `as const`: each switches the type checker off. Enforced by
   `@typescript-eslint/no-explicit-any`, `@typescript-eslint/no-non-null-assertion` and
   `@typescript-eslint/consistent-type-assertions`.
+- `crypto` and `node:crypto` are imported only by the modules that own hashes and random ids (Global APIs have one
+  owner, [docs/agents/coding-standards.md](docs/agents/coding-standards.md)). Enforced by
+  `@typescript-eslint/no-restricted-imports`, and `require()` or `import()` of them by `no-restricted-syntax`; the owners are listed, file by file, in an override at the end of
+  `apps/api/.eslintrc.json` and `apps/web-e2e/.eslintrc.json`. A new owner is added there, in the same pull request.
+
+Also enforced by `nx lint` in `api`, `web`, `api-interfaces` and `api-specs`: nothing is exported that no other file
+imports. [knip](https://knip.dev) (`knip.json`) reports each such export, and the fix is to drop `export` or the
+code. In `api-interfaces` and `api-specs` that includes what `src/index.ts` exports: a library type no app imports
+is reported too. An export that only a spec reads through `require()` (jest module isolation), which knip does not follow, keeps
+`export` and says so with a `@public` tag in its doc comment. Run it alone with `npx knip`.
 
 The violations that existed when these were turned on are recorded per file and rule in
 `tools/lint-baseline/baseline.json`, and the baseline only shrinks. Enforced by `tools/lint-baseline/check.mjs`, which

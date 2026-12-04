@@ -9,7 +9,7 @@
  */
 export const DEVICE_NOT_OWNED = 'DEVICE_NOT_OWNED';
 
-export const DEVICE_NOT_OWNED_MESSAGE = 'The device is not registered to the caller.';
+const DEVICE_NOT_OWNED_MESSAGE = 'The device is not registered to the caller.';
 
 /** The 403 body for a cook on a device the caller does not own. */
 export function deviceNotOwnedBody(requestId: string): {

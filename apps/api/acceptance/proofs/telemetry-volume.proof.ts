@@ -80,7 +80,7 @@ export const VOLUME = {
 };
 
 /** The last page of the measuring walk may cost at most this × the first. */
-export const DEEP_PAGE_RU_RATIO = 1.5;
+const DEEP_PAGE_RU_RATIO = 1.5;
 
 /** A walk that has not ended after this many pages is a paging bug, not volume. */
 const MAX_WALK_PAGES = 100;

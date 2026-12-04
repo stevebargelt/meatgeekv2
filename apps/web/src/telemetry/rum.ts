@@ -50,7 +50,7 @@ export function rumSdkConfig(connectionString: string, apiBaseUrl: string): RumS
 }
 
 /** Loads the SDK only when RUM is on, so a build without it never fetches the chunk. */
-export const loadApplicationInsights: LoadRumSdk = async config => {
+const loadApplicationInsights: LoadRumSdk = async config => {
   const { ApplicationInsights } = await import('@microsoft/applicationinsights-web');
   return new ApplicationInsights({ config });
 };

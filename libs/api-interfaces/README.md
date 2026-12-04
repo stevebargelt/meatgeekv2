@@ -20,29 +20,24 @@ This library contains all the shared TypeScript interfaces used throughout the M
 
 ### Cook Management (`cook.ts`)
 - `Cook` - Cook session data model
-- `StartCookRequest/UpdateCookRequest` - Cook management operations
+- `StartCookRequest` - Cook management operations
 - `ListCooksRequest/CookListResponse` - Cook querying and pagination
-- `CookSummary` - Cook analytics and statistics
 - `CookStatusUpdate` - Real-time cook status updates
 
 ### Device Management (`device.ts`)
 - `Device` - BBQ device information and configuration
 - `DeviceConfiguration` - Device settings
-- `DeviceStatus` - Hardware status from device controller
 - `DeviceCommand/DeviceCommandResponse` - Remote device control
-- `DeviceTelemetryBatch` - Efficient telemetry batching
 
 ### User Management (`user.ts`)
 - `User` - User account and profile information
 - `UserPreferences` - User settings and preferences
 - `AuthResponse` - Authentication and authorization
-- `NotificationPreferences` - Notification settings
 
 ### Common Types (`common.ts`)
 - `ApiResponse<T>` - Standard API response wrapper
 - `PaginatedResponse<T>` - Paginated data responses
-- `ErrorResponse` - The flat error body the API returns, `{ error, message, requestId }`, with its variants (`CookAlreadyActiveError`, `DeviceTwinUpdateFailedError`, `SignalRUnavailableError`, `UnauthenticatedError`)
-- `ERROR_CODES` / `ErrorCode` - Every error code the API emits; equal to the OpenAPI `ErrorCode` enum (checked by `nx test api`)
+- `ERROR_CODES` - Every error code the API emits; equal to the OpenAPI `ErrorCode` enum (checked by `nx test api`)
 - `HealthCheck` - System health monitoring
 - `WebSocketMessage<T>` - Real-time messaging structure
 

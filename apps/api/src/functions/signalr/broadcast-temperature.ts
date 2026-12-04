@@ -235,7 +235,7 @@ export interface BroadcastTemperatureDeps {
   readonly tracer?: Tracer;
 }
 
-export const defaultBroadcastTemperatureDeps: BroadcastTemperatureDeps = {
+const defaultBroadcastTemperatureDeps: BroadcastTemperatureDeps = {
   ownerOf: async deviceId => (await getDevicesRepository().getDeviceOwner(deviceId)).userId,
   now: () => new Date(),
   // Read at call time, not at import: the metrics API has no proxy provider, so

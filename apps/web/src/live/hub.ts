@@ -4,7 +4,7 @@ import type { components } from '@meatgeekv2/api-specs/types';
 /** The hub messages, typed from the spec's `x-signalr` schemas. */
 export type SignalRConnectionInfo = components['schemas']['SignalRConnectionInfo'];
 export type TemperatureMessage = components['schemas']['TemperatureMessage'];
-export type CookStartedMessage = components['schemas']['CookStartedMessage'];
+type CookStartedMessage = components['schemas']['CookStartedMessage'];
 export type CookStoppedMessage = components['schemas']['CookStoppedMessage'];
 export type CookChangedMessage = components['schemas']['CookChangedMessage'];
 

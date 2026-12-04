@@ -8,7 +8,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
  * for a user-assigned identity (`ClientId=` in the authentication string); the
  * Function App uses its system-assigned identity, so it is normally undefined.
  */
-export type TelemetryCredentialFactory = (clientId: string | undefined) => TokenCredential;
+type TelemetryCredentialFactory = (clientId: string | undefined) => TokenCredential;
 
 export interface TelemetryDeps {
   readonly credentialFactory: TelemetryCredentialFactory;
@@ -72,7 +72,7 @@ export function parseAuthenticationString(
  * without a live Application Insights resource.
  */
 /** The ratio used when the app sets none or an invalid one: prod's 50% (MG-6). */
-export const DEFAULT_TRACE_SAMPLING_RATIO = 0.5;
+const DEFAULT_TRACE_SAMPLING_RATIO = 0.5;
 
 /**
  * Makes the distro's sampler parent-based at the environment's ratio: sets
@@ -80,7 +80,7 @@ export const DEFAULT_TRACE_SAMPLING_RATIO = 0.5;
  * `OTEL_TRACES_SAMPLER_ARG` when it is a number in [0, 1], else writes
  * {@link DEFAULT_TRACE_SAMPLING_RATIO}. Returns the ratio.
  */
-export function applyTraceSampler(env: NodeJS.ProcessEnv = process.env): number {
+function applyTraceSampler(env: NodeJS.ProcessEnv = process.env): number {
   const arg = env['OTEL_TRACES_SAMPLER_ARG']?.trim();
   const parsed = arg ? Number(arg) : NaN;
   const ratio = parsed >= 0 && parsed <= 1 ? parsed : DEFAULT_TRACE_SAMPLING_RATIO;

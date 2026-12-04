@@ -2,7 +2,7 @@ import type { IPublicClientApplication } from '@azure/msal-browser';
 import { MsalProvider } from '@azure/msal-react';
 import type { ReactElement } from 'react';
 import { BrowserRouter } from 'react-router-dom';
-import App from './app/app';
+import { App } from './app/app';
 import { ConfigErrorPage, NotConfiguredPage } from './app/status-pages';
 import { createMsalInstance, restoreActiveAccount } from './auth/msal';
 import { loadConfig, type AppConfig } from './config/config';

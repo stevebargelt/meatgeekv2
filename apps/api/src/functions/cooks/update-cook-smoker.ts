@@ -48,7 +48,7 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  * and no device twin change.
  */
 
-export type UpdateCookSmokerRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
+type UpdateCookSmokerRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
 
 export interface UpdateCookSmokerDeps {
   resolvePrincipal: (request: HeaderReader) => PrincipalResult;

@@ -109,7 +109,7 @@ export interface TemperatureHistoryFilter {
  * is on the hub-stamped enqueued time, never the device-supplied
  * `Body.timestamp`.
  */
-export function historyPredicate(filter: TemperatureHistoryFilter): {
+function historyPredicate(filter: TemperatureHistoryFilter): {
   readonly where: string;
   readonly parameters: SqlParameter[];
 } {

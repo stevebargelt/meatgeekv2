@@ -43,7 +43,7 @@ export interface RestartCookActivitiesDeps {
   now(): Date;
 }
 
-export const defaultRestartCookActivitiesDeps: RestartCookActivitiesDeps = {
+const defaultRestartCookActivitiesDeps: RestartCookActivitiesDeps = {
   getRepository: getCooksRepository,
   getPushTokens: getPushTokensRepository,
   getChannels: getSharedApnsClient,

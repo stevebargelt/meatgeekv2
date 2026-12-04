@@ -30,3 +30,13 @@ Each TypeScript project's `lint` target in `project.json` is `node tools/lint-ba
 target. Type information comes from `parserOptions.projectService`, which finds each file's nearest `tsconfig.json`;
 a file outside every tsconfig goes in `allowDefaultProject` in `.eslintrc.type-aware.json` (or, like `web-e2e`, the
 project lists its tsconfigs in `parserOptions.project`).
+
+In `api` and `web` the `lint` target then runs knip on the project's workspace in `knip.json`
+(`npx knip --no-config-hints --workspace <root>`), which fails on an export no other file imports. In
+`api-interfaces` and `api-specs` it runs knip over the whole repository (`npx knip --no-config-hints`), because the
+apps import the libraries through tsconfig paths, not a `package.json` dependency, and a `--workspace` run does not
+see those imports. Their `src/index.ts` exports count (`includeEntryExports`), so a library type no app, spec or
+`web-e2e` file imports fails. `web-e2e` is in `knip.json` only as a consumer: every file is an entry, so its own
+exports are not checked. Because the libraries' result depends on the apps, their `lint` inputs include the other
+TypeScript projects' files, and a change in an app reruns it. See
+[CODING_STANDARDS.md](../../CODING_STANDARDS.md#enforced-by-lint).

@@ -15,14 +15,47 @@
       "rules": {
         "@typescript-eslint/switch-exhaustiveness-check": [
           "error",
-          { "considerDefaultExhaustiveForUnions": false }
+          {
+            "considerDefaultExhaustiveForUnions": false
+          }
         ],
         "@typescript-eslint/no-floating-promises": "error",
         "@typescript-eslint/no-misused-promises": "error",
         "@typescript-eslint/only-throw-error": "error",
         "@typescript-eslint/no-explicit-any": "error",
         "@typescript-eslint/no-non-null-assertion": "error",
-        "@typescript-eslint/consistent-type-assertions": ["error", { "assertionStyle": "never" }]
+        "@typescript-eslint/consistent-type-assertions": [
+          "error",
+          {
+            "assertionStyle": "never"
+          }
+        ],
+        "@typescript-eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "crypto",
+                "message": "Global APIs have one owner (docs/agents/coding-standards.md): take hashes and random ids from the module that owns them, or add a new owner to the list in the project's .eslintrc.json."
+              },
+              {
+                "name": "node:crypto",
+                "message": "Global APIs have one owner (docs/agents/coding-standards.md): take hashes and random ids from the module that owns them, or add a new owner to the list in the project's .eslintrc.json."
+              }
+            ]
+          }
+        ],
+        "no-restricted-syntax": [
+          "error",
+          {
+            "selector": "CallExpression[callee.name='require'][arguments.0.value=/^(node:)?crypto$/]",
+            "message": "Global APIs have one owner (docs/agents/coding-standards.md): take hashes and random ids from the module that owns them, or add a new owner to the list in the project's .eslintrc.json."
+          },
+          {
+            "selector": "ImportExpression[source.value=/^(node:)?crypto$/]",
+            "message": "Global APIs have one owner (docs/agents/coding-standards.md): take hashes and random ids from the module that owns them, or add a new owner to the list in the project's .eslintrc.json."
+          }
+        ]
       }
     }
   ]

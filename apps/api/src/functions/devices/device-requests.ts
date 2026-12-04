@@ -17,11 +17,11 @@ import {
  * is never stored (HAR-143).
  */
 
-export const DEVICE_NAME_MAX_LENGTH = 100;
-export const DEVICE_MODEL_MAX_LENGTH = 100;
-export const DEVICE_LOCATION_MAX_LENGTH = 200;
-export const POLLING_INTERVAL_MIN_SECONDS = 1;
-export const POLLING_INTERVAL_MAX_SECONDS = 3600;
+const DEVICE_NAME_MAX_LENGTH = 100;
+const DEVICE_MODEL_MAX_LENGTH = 100;
+const DEVICE_LOCATION_MAX_LENGTH = 200;
+const POLLING_INTERVAL_MIN_SECONDS = 1;
+const POLLING_INTERVAL_MAX_SECONDS = 3600;
 
 export type Validated<T> =
   | { readonly ok: true; readonly value: T }
@@ -41,7 +41,7 @@ export interface ValidClaimDevice {
 }
 
 /** The model a claimed device is stored with when the request names none. */
-export const DEFAULT_CLAIMED_DEVICE_MODEL = 'MeatGeek';
+const DEFAULT_CLAIMED_DEVICE_MODEL = 'MeatGeek';
 
 const CLAIM_KEYS = ['deviceId', 'claimCode', 'name', 'model', 'location', 'configuration'];
 const UPDATE_KEYS = ['name', 'location', 'configuration'];

@@ -37,7 +37,7 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  * that changed nothing sends nothing.
  */
 
-export type AcknowledgeMilestoneRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
+type AcknowledgeMilestoneRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
 
 export interface AcknowledgeMilestoneDeps {
   resolvePrincipal: (request: HeaderReader) => PrincipalResult;

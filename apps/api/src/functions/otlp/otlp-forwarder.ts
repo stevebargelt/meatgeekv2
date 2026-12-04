@@ -8,7 +8,7 @@ import type { TokenCredential } from '@azure/identity';
  */
 
 /** The audience Azure Monitor's OTLP ingestion accepts. */
-export const MONITOR_INGESTION_SCOPE = 'https://monitor.azure.com/.default';
+const MONITOR_INGESTION_SCOPE = 'https://monitor.azure.com/.default';
 
 export type ForwardResult =
   | { ok: true }

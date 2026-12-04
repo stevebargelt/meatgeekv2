@@ -161,7 +161,7 @@ export function startTimer(deps: MetricsDeps): StartedAt {
   }
 }
 
-export type TriggerOutcome = 'success' | 'error';
+type TriggerOutcome = 'success' | 'error';
 
 /**
  * Wraps a non-HTTP trigger's handler so each invocation is counted and timed,

@@ -13,9 +13,9 @@ import { invalidSmokerRange } from '../cooks/active-cook/active-cook';
  * or `lastLogin`.
  */
 
-export const USER_NAME_MAX_LENGTH = 100;
-export const USER_EMAIL_MAX_LENGTH = 254;
-export const USER_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USER_NAME_MAX_LENGTH = 100;
+const USER_EMAIL_MAX_LENGTH = 254;
+const USER_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type Validated<T> =
   | { readonly ok: true; readonly value: T }

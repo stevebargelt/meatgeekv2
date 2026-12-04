@@ -46,7 +46,7 @@ export function devicesForLabels(list: DeviceList): Device[] | undefined {
 }
 
 /** The caller's devices, for labels: see devicesForLabels. */
-export function useDevices(): Device[] | undefined {
+function useDevices(): Device[] | undefined {
   return devicesForLabels(useDeviceList());
 }
 

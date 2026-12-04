@@ -23,7 +23,7 @@ import {
 export const CONNECTION_READ_CONCURRENCY = 8;
 
 /** What a device whose twin could not be read reports. */
-export const UNKNOWN_CONNECTION: DeviceConnection = Object.freeze({
+const UNKNOWN_CONNECTION: DeviceConnection = Object.freeze({
   state: 'unknown',
   lastActivityAt: null,
 }) as DeviceConnection;
@@ -92,7 +92,7 @@ function latest(a: string | null, b: string | null): string | null {
 }
 
 /** How one device's twin read went; logged as counts only. */
-export type ConnectionReadOutcome = 'connected' | 'disconnected' | 'unknown' | 'no_twin' | 'failed';
+type ConnectionReadOutcome = 'connected' | 'disconnected' | 'unknown' | 'no_twin' | 'failed';
 
 export type ConnectionReadCounts = Record<ConnectionReadOutcome, number>;
 
@@ -134,7 +134,7 @@ export async function mapWithConcurrency<T, R>(
  * Each device id's connection and read outcome, in input order. `getTwins` is
  * called once; if it throws every device is `unknown` (`failed`). Never rejects.
  */
-export async function readConnections(
+async function readConnections(
   deviceIds: readonly string[],
   getTwins: () => DeviceTwinPort,
   limit = CONNECTION_READ_CONCURRENCY

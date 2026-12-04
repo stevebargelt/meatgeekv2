@@ -63,7 +63,7 @@ export interface AlarmNotificationsDeps {
   now(): Date;
 }
 
-export const defaultAlarmNotificationsDeps: AlarmNotificationsDeps = {
+const defaultAlarmNotificationsDeps: AlarmNotificationsDeps = {
   getRepository: getCooksRepository,
   getPushTokens: getPushTokensRepository,
   getApns: getSharedApnsClient,

@@ -74,10 +74,10 @@ import {
 export const CLAIM_REFUSED_MESSAGE = 'Device could not be claimed with that code';
 
 /** Twin reads per request: the first, and one more after a 412 on the patch. */
-export const CLAIM_TWIN_MAX_READS = 2;
+const CLAIM_TWIN_MAX_READS = 2;
 
 /** Why a claim was refused. Logged and traced; never returned. */
-export type ClaimRefusal =
+type ClaimRefusal =
   | 'no_twin'
   | 'no_code'
   | 'wrong_code'
@@ -97,7 +97,7 @@ export interface ClaimDeviceDeps {
   readonly tracer: Tracer;
 }
 
-export const defaultClaimDeviceDeps: ClaimDeviceDeps = {
+const defaultClaimDeviceDeps: ClaimDeviceDeps = {
   resolvePrincipal: principalFromRequest,
   getRepository: getDevicesRepository,
   getDeviceTwin: getDeviceTwinClient,

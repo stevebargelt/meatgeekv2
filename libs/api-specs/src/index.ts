@@ -1,3 +1,4 @@
-// Swagger UI mount helper for arbitrary Express apps. The OpenAPI document
-// itself lives in ../spec/openapi.yaml.
-export * from './lib/swagger-ui';
+// The contract is ../spec/openapi.yaml. Its TypeScript types are imported from
+// `@meatgeekv2/api-specs/types` (src/generated, written by
+// `nx generate-types api-specs`); this entry point exports nothing.
+export {};

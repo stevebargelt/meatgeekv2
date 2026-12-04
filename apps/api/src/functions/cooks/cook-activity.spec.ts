@@ -1,5 +1,6 @@
 import type { ApnsRequest } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import type { recordTargetsReachedHandler } from './record-targets-reached';
 import { activityContentState, endCookActivity, updatePriority } from './cook-activity';
 import { at, COOK, Harness, logsOf, OWNER, phoneToken } from './targets-harness.testing';
 
@@ -7,6 +8,28 @@ import { at, COOK, Harness, logsOf, OWNER, phoneToken } from './targets-harness.
  * #250 — the lock-screen activity's updates, through the reading-batch
  * handler with the fake APNs transport and the harness's fake clock.
  */
+
+// The update interval and dismissal delay are module-level constants, set when
+// the module loads. The tests that time them load a fresh copy inside the test
+// so that StrykerJS, which switches mutants per test, runs them against each
+// mutant of it; the copy loaded with this file keeps the values it was loaded with.
+function freshEndCookActivity(): typeof endCookActivity {
+  let end!: typeof endCookActivity;
+  jest.isolateModules(() => {
+    const module: typeof import('./cook-activity') = require('./cook-activity');
+    end = module.endCookActivity;
+  });
+  return end;
+}
+
+function freshRecordTargetsReachedHandler(): typeof recordTargetsReachedHandler {
+  let handler!: typeof recordTargetsReachedHandler;
+  jest.isolateModules(() => {
+    const module: typeof import('./record-targets-reached') = require('./record-targets-reached');
+    handler = module.recordTargetsReachedHandler;
+  });
+  return handler;
+}
 
 interface Broadcast {
   channel: string;
@@ -71,6 +94,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
 
   it('sends about one update a minute at low priority, not one per reading', async () => {
     const h = new Harness();
+    h.handler = freshRecordTargetsReachedHandler();
     h.startCook({ probe1: 203 });
 
     // Readings every 5 s for two and a half minutes: 30 batches.
@@ -202,7 +226,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     h.now = new Date(at(20));
 
     const stored = await h.repository.getStoredCook(OWNER, COOK);
-    const result = await endCookActivity(
+    const result = await freshEndCookActivity()(
       { ...stored!, status: 'completed', endTime: at(20) },
       { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
     );

@@ -73,7 +73,7 @@ type ListCooksQuery = Pick<ListCooksRequest, 'limit' | 'continuationToken' | 'de
 
 /** Longest `deviceId` filter accepted. Device ids are opaque; this only bounds
  *  what a caller can make the query carry. */
-export const MAX_DEVICE_ID_LENGTH = 128;
+const MAX_DEVICE_ID_LENGTH = 128;
 
 /** Every CookStatus. A Record so the compiler fails if the union gains or loses
  *  a member and this list is not updated with it. */

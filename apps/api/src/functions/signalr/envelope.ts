@@ -34,7 +34,7 @@ export interface CookRef {
   userId: string;
 }
 
-export interface CorrelationContext {
+interface CorrelationContext {
   id: string;
 }
 

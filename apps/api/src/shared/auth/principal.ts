@@ -73,7 +73,7 @@ export type PrincipalFailure =
   | 'principal_tenant_id_missing';
 
 /** The authenticated identity a cooks handler is allowed to act on. */
-export interface AuthenticatedPrincipal {
+interface AuthenticatedPrincipal {
   /**
    * The cooks partition value: the tenant-namespaced Entra object id,
    * `"<tenantId>:<objectId>"`. Stable, tenant-scoped, and safe as a Cosmos

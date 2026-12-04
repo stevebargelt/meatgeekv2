@@ -8,14 +8,14 @@ import type { FoodPort, TemperatureChannel } from '@meatgeekv2/api-interfaces';
  */
 
 /** Per channel, the timestamp of a first reading at or above its target, waiting for a second one. */
-export type TargetsPending = { [C in TemperatureChannel]?: string };
+type TargetsPending = { [C in TemperatureChannel]?: string };
 
 /**
  * Per channel, the `reachedAt` of the reach whose alert Apple accepted for
  * every phone (#244). A channel whose `targetsReached` time differs is still
  * to be alerted.
  */
-export type TargetsAlerted = { [C in TemperatureChannel]?: string };
+type TargetsAlerted = { [C in TemperatureChannel]?: string };
 
 /**
  * Keyed by Milestone id: the timestamp of a first Reading at or above a

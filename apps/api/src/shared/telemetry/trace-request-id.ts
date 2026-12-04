@@ -9,6 +9,7 @@ import { HttpResponse, type HttpResponseInit, type PostInvocationContext } from 
  * so its trace id is the request's. The handlers still set their own
  * `X-Request-ID` (the caller's, else the invocation id) and use it in error
  * bodies and logs; this post-invocation hook overwrites only the header.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export const REQUEST_ID_HEADER = 'X-Request-ID';
 
@@ -38,6 +39,7 @@ const EXPOSE_HEADERS = 'Access-Control-Expose-Headers';
  * cross-origin caller (the web app), everything else kept. A browser hides
  * every response header that is not CORS-safelisted or listed in
  * `Access-Control-Expose-Headers`, and App Service CORS sets no such list.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export function withRequestId(result: unknown, traceId: string): unknown {
   if (result instanceof HttpResponse) {
