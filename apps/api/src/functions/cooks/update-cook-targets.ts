@@ -54,7 +54,7 @@ import { deviceNotOwnedBody } from './device-ownership';
 
 export const COOK_NOT_ACTIVE = 'COOK_NOT_ACTIVE';
 
-export type UpdateCookTargetsRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
+type UpdateCookTargetsRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
 
 export interface UpdateCookTargetsDeps {
   resolvePrincipal: (request: HeaderReader) => PrincipalResult;

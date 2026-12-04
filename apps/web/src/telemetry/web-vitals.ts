@@ -8,7 +8,7 @@ export type WebVitals = Pick<
 >;
 
 /** Loads `web-vitals` only when RUM is on, as a lazy chunk like the SDK. */
-export const loadWebVitals = (): Promise<WebVitals> => import('web-vitals');
+const loadWebVitals = (): Promise<WebVitals> => import('web-vitals');
 
 /**
  * Reports the Core Web Vitals (LCP, INP, CLS) and FCP and TTFB, each as a

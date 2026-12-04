@@ -43,7 +43,7 @@ interface TargetTemps {
   meat: number;
 }
 
-export interface NotificationPreferences {
+interface NotificationPreferences {
   tempAlerts: boolean;
   pushNotifications: {
     enabled: boolean;
@@ -63,16 +63,6 @@ export interface NotificationPreferences {
     enabled: boolean;
     phoneNumber?: string;
   };
-}
-
-/**
- * User registration request
- */
-export interface RegisterUserRequest {
-  email: string;
-  password: string;
-  name: string;
-  preferences?: Partial<UserPreferences>;
 }
 
 /**

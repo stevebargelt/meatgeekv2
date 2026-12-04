@@ -61,7 +61,7 @@ export interface TemperaturesHandlerDeps {
   getTemperaturesRepository(): Pick<TemperaturesRepository, 'getLatestReading'>;
 }
 
-export const defaultTemperaturesDeps: TemperaturesHandlerDeps = {
+const defaultTemperaturesDeps: TemperaturesHandlerDeps = {
   resolvePrincipal: principalFromRequest,
   getDevicesRepository,
   getTemperaturesRepository,

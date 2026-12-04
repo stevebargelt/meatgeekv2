@@ -14,7 +14,7 @@ export const CONNECTION_TEXT = {
 } as const;
 
 /** "last Reading 3 min 4 s ago", in the live panel's duration style. */
-export function lastReading(latestReadingAt: string, now: number): string {
+function lastReading(latestReadingAt: string, now: number): string {
   return `last Reading ${formatDuration(now - Date.parse(latestReadingAt))} ago`;
 }
 

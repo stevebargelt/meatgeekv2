@@ -32,7 +32,8 @@
         "{workspaceRoot}/.eslintrc.json",
         "{workspaceRoot}/.eslintrc.type-aware.json",
         "{workspaceRoot}/eslint.config.js",
-        "{workspaceRoot}/tools/lint-baseline/**/*"
+        "{workspaceRoot}/tools/lint-baseline/**/*",
+        "{workspaceRoot}/knip.json"
       ],
       "cache": true
     },

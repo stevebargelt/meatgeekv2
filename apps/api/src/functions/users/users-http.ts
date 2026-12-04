@@ -15,7 +15,7 @@ import { getUsersRepository, type UsersRepository } from '../../shared/cosmos/us
  */
 
 /** The repository surface the handlers use. */
-export type UsersRepositoryPort = Pick<UsersRepository, 'getUser' | 'putUser'>;
+type UsersRepositoryPort = Pick<UsersRepository, 'getUser' | 'putUser'>;
 
 /** Production wires Easy Auth and the adapter-backed repository; tests pass
  *  fakes. `getRepository` runs inside the invocation, so a missing setting fails

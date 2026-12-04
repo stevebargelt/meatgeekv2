@@ -23,10 +23,10 @@ import {
  * device side constant `CorrelationIDPropertyName = "correlation.id"` in
  * apps/data-pusher/internal/iothub/client.go.
  */
-export const CORRELATION_ID_PROPERTY = 'correlation.id';
+const CORRELATION_ID_PROPERTY = 'correlation.id';
 
 /** IoT Hub message property carrying the W3C traceparent header. */
-export const TRACEPARENT_PROPERTY = 'traceparent';
+const TRACEPARENT_PROPERTY = 'traceparent';
 
 /**
  * W3C Trace Context `traceparent` shape: version-traceId-parentId-flags, e.g.
@@ -103,10 +103,10 @@ export function remoteParentContext(
 }
 
 /** Processing paths an API span may name. Only `realtime` is set today. */
-export type ProcessingPath = 'storage' | 'realtime' | 'api';
+type ProcessingPath = 'storage' | 'realtime' | 'api';
 
 /** Components a span may name. Only `function` is set today. */
-export type Component = 'device' | 'iot-hub' | 'function' | 'client';
+type Component = 'device' | 'iot-hub' | 'function' | 'client';
 
 /** Inputs for building the six standard custom dimensions. */
 export interface StandardDimensionsContext {

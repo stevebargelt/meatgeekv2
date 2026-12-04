@@ -893,6 +893,66 @@ describe('startCookHandler', () => {
       expect(messages()).toBeUndefined();
     });
 
+    // The id rule is a module-level regex, evaluated once when start-cook's
+    // modules load. These tests load a fresh copy inside the test so that
+    // StrykerJS, which switches mutants per test, runs them against each mutant
+    // of it; the handler loaded in beforeAll keeps the regex it was loaded with.
+    function freshStartCookHandler(): typeof startCookHandler {
+      let handler!: typeof startCookHandler;
+      jest.isolateModules(() => {
+        const module: typeof import('./start-cook') = require('./start-cook');
+        handler = module.startCookHandler;
+      });
+      return handler;
+    }
+
+    // Each id is one change away from a valid UUID: text around it, one group
+    // a character short or long, or one group holding a non-hex character.
+    it.each([
+      ['a UUID with text before it', `x${COOK_ID}`],
+      ['a UUID with text after it', `${COOK_ID}x`],
+      ['a UUID whose 1st group is 7 characters', '6f1c2b8-3d4a-4f6b-9c7d-0e1f2a3b4c5d'],
+      ['a UUID whose 1st group is 9 characters', '6f1c2b8e0-3d4a-4f6b-9c7d-0e1f2a3b4c5d'],
+      ['a UUID whose 2nd group is 3 characters', '6f1c2b8e-3d4-4f6b-9c7d-0e1f2a3b4c5d'],
+      ['a UUID whose 3rd group is 5 characters', '6f1c2b8e-3d4a-4f6b0-9c7d-0e1f2a3b4c5d'],
+      ['a UUID whose 4th group is 3 characters', '6f1c2b8e-3d4a-4f6b-9c7-0e1f2a3b4c5d'],
+      ['a UUID whose 5th group is 11 characters', '6f1c2b8e-3d4a-4f6b-9c7d-0e1f2a3b4c5'],
+      ['a UUID whose 5th group is 13 characters', '6f1c2b8e-3d4a-4f6b-9c7d-0e1f2a3b4c5d0'],
+      ['a UUID with a non-hex 1st group', '6f1c2b8g-3d4a-4f6b-9c7d-0e1f2a3b4c5d'],
+      ['a UUID with a non-hex 2nd group', '6f1c2b8e-3d4z-4f6b-9c7d-0e1f2a3b4c5d'],
+      ['a UUID with a non-hex 3rd group', '6f1c2b8e-3d4a-4f6x-9c7d-0e1f2a3b4c5d'],
+      ['a UUID with a non-hex 4th group', '6f1c2b8e-3d4a-4f6b-9c7q-0e1f2a3b4c5d'],
+      ['a UUID with a non-hex 5th group', '6f1c2b8e-3d4a-4f6b-9c7d-0e1f2a3b4c5k'],
+    ])('returns 400 with no write when id is %s', async (_label, id) => {
+      const { ctx, messages } = mockContext();
+      const { deps, writes } = authedDeps();
+
+      const res = await freshStartCookHandler()(mockRequest({ ...validBody, id }), ctx, deps);
+
+      expect(res.status).toBe(400);
+      expect(res.jsonBody).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        message: expect.stringMatching(/^id /),
+      });
+      expect(writes).toHaveLength(0);
+      expect(messages()).toBeUndefined();
+    });
+
+    it.each([
+      ['lowercase', '0123abcd-4567-89ef-abcd-0123456789ef'],
+      ['uppercase', '0123ABCD-4567-89EF-ABCD-0123456789EF'],
+    ])('accepts and stores a %s UUID id', async (_label, id) => {
+      const { ctx } = mockContext();
+      const { deps, writes } = authedDeps();
+
+      const res = await freshStartCookHandler()(mockRequest({ ...validBody, id }), ctx, deps);
+
+      expect(res.status).toBe(201);
+      expect(res.jsonBody).toMatchObject({ id });
+      expect(writes).toHaveLength(1);
+      expect(writes[0].id).toBe(id);
+    });
+
     it('a retry after success returns 200 with the original cook and emits no second COOK_STARTED', async () => {
       const repo = fakeRepository();
       const { deps } = authedDeps(repo);
@@ -1077,6 +1137,27 @@ describe('startCookHandler', () => {
         expect(messages()).toBeUndefined();
       }
     );
+
+    // The handler is loaded inside this test, not in beforeAll. StrykerJS counts
+    // a module-level constant (the refusal message) as covered only by the tests
+    // that load its module; loaded outside a test, it would count as covered only
+    // by suites that load main.ts in a test, and no test here would run against
+    // its mutants.
+    it('names the refusal: "The device is not registered to the caller."', async () => {
+      let handler!: typeof startCookHandler;
+      jest.isolateModules(() => {
+        const module: typeof import('./start-cook') = require('./start-cook');
+        handler = module.startCookHandler;
+      });
+      const { deps } = authedDeps(fakeRepository(), fakeOwnership({ meatgeek3: 'foreign' }));
+
+      const res = await handler(mockRequest(validBody), mockContext().ctx, deps);
+
+      expect(res.status).toBe(403);
+      expect(res.jsonBody).toMatchObject({
+        message: 'The device is not registered to the caller.',
+      });
+    });
 
     it('foreign and unknown devices get byte-identical responses', async () => {
       const foreign = await startCookHandler(

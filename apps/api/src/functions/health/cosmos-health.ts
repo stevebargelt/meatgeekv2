@@ -87,9 +87,9 @@ const sharedAdapterProbe: CosmosHealthProbeFactory = () => {
  * identity header, internal URLs or the account host, and this endpoint must
  * put none of that in a response body or a log line.
  */
-export type CosmosHealthFailure = CosmosConfigFailure | 'cosmos_probe_failed';
+type CosmosHealthFailure = CosmosConfigFailure | 'cosmos_probe_failed';
 
-export interface CosmosHealthResult extends HealthStatus {
+interface CosmosHealthResult extends HealthStatus {
   error?: CosmosHealthFailure;
   /**
    * The numeric HTTP status the dependency reported, when it reported one. This
@@ -106,6 +106,7 @@ export interface CosmosHealthResult extends HealthStatus {
  * the handlers hit — its `.code` (a fixed vocabulary that names only the setting,
  * never its value) becomes the health failure code. A dependency failure becomes
  * `cosmos_probe_failed` plus a numeric status and nothing else.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export async function checkCosmosHealth(
   probeFactory: CosmosHealthProbeFactory = sharedAdapterProbe

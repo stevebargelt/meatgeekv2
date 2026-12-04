@@ -29,6 +29,7 @@ export const CLIENT_SERVICE_NAME = 'meatgeek-ios';
  * Left out on purpose: anything that can carry a query string or a person
  * (`url.full`, `http.url`, `http.target`, `url.query`, `enduser.*`,
  * `user.*`, `device.id`, `client.address`, `net.sock.*`).
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   // Resource: the app and the phone.
@@ -69,10 +70,11 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /** The app's own attributes (`meatgeek.reading.lag_ms` and the like). */
-export const ALLOWED_ATTRIBUTE_PREFIX = 'meatgeek.';
+const ALLOWED_ATTRIBUTE_PREFIX = 'meatgeek.';
 
 const SERVICE_NAME = 'service.name';
 
+/** @public Its spec loads this module with require(), which knip does not follow. */
 export function isAllowedAttributeKey(key: string): boolean {
   return ALLOWED_ATTRIBUTE_KEYS.has(key) || key.startsWith(ALLOWED_ATTRIBUTE_PREFIX);
 }

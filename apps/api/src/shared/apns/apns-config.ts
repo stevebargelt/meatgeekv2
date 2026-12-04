@@ -4,7 +4,7 @@
  * itself never reaches the app, only Key Vault's answer to "sign this".
  */
 
-export const APNS_SETTINGS = [
+const APNS_SETTINGS = [
   'APNS_KEY_VAULT_URI',
   'APNS_KEY_NAME',
   'APNS_KEY_ID',

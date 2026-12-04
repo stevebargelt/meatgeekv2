@@ -68,12 +68,12 @@ import type { TemperaturesHandlerDeps } from './get-current';
  * and paging stays right. A Cook whose stored times do not parse is a 500.
  */
 
-export const HISTORY_DEFAULT_LIMIT = 100;
-export const HISTORY_MAX_LIMIT = 1000;
-export const COOK_ID_MAX_LENGTH = 128;
+const HISTORY_DEFAULT_LIMIT = 100;
+const HISTORY_MAX_LIMIT = 1000;
+const COOK_ID_MAX_LENGTH = 128;
 
 /** The repository surface this handler uses. */
-export type TemperatureHistoryRepositoryPort = Pick<TemperaturesRepository, 'getReadingsPage'>;
+type TemperatureHistoryRepositoryPort = Pick<TemperaturesRepository, 'getReadingsPage'>;
 
 /** Injection seam: the shared temperatures seam, with the history queries and,
  *  for `?cookId`, the Cook point read. */
@@ -83,7 +83,7 @@ export interface TemperatureHistoryHandlerDeps
   getCooksRepository(): Pick<CooksRepository, 'getCook'>;
 }
 
-export const defaultTemperatureHistoryDeps: TemperatureHistoryHandlerDeps = {
+const defaultTemperatureHistoryDeps: TemperatureHistoryHandlerDeps = {
   resolvePrincipal: principalFromRequest,
   getDevicesRepository,
   getTemperaturesRepository,

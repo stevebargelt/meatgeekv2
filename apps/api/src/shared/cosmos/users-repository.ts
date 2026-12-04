@@ -213,7 +213,7 @@ function chargeOf(error: unknown): number {
  * (the reads before it included) and the numeric status. It carries no Cosmos
  * error text.
  */
-export class UsersStoreError extends Error {
+class UsersStoreError extends Error {
   constructor(
     readonly statusCode: number | undefined,
     readonly requestCharge: number

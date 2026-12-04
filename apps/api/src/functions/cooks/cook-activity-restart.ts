@@ -68,7 +68,7 @@ export const ACTIVITY_RESTART_SCHEDULE = '0 * * * * *';
  * so a restart can be watched (`MEATGEEK_ENVIRONMENT=dev`). Ignored anywhere
  * else, and when it is not a positive number.
  */
-export const ACTIVITY_RESTART_MINUTES_SETTING = 'LIVE_ACTIVITY_RESTART_AFTER_MINUTES';
+const ACTIVITY_RESTART_MINUTES_SETTING = 'LIVE_ACTIVITY_RESTART_AFTER_MINUTES';
 
 export function activityRestartAfterMs(env: Readonly<Record<string, string | undefined>>): number {
   if (env['MEATGEEK_ENVIRONMENT'] !== 'dev') {
@@ -82,9 +82,9 @@ export function activityRestartAfterMs(env: Readonly<Record<string, string | und
   return Math.min(minutes * 60 * 1000, ACTIVITY_RESTART_AFTER_MS);
 }
 
-export const RESTART_ALERT_BODY = 'Still on the lock screen';
+const RESTART_ALERT_BODY = 'Still on the lock screen';
 
-export function activityRestartAlert(cook: Pick<StoredCookDocument, 'name'>): {
+function activityRestartAlert(cook: Pick<StoredCookDocument, 'name'>): {
   title: string;
   body: string;
 } {
@@ -113,7 +113,7 @@ export interface ActivityRestartDeps {
 }
 
 /** What the restart wants written on the cook; undefined for nothing. */
-export type ActivityRestartWrite = Pick<
+type ActivityRestartWrite = Pick<
   StoredCookDocument,
   | 'liveActivityChannelId'
   | 'activityStartedAt'

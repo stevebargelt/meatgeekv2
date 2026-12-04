@@ -7,7 +7,7 @@
  */
 
 /** One valid Cut with one valid Milestone; each case changes one thing. */
-export const CUT = {
+const CUT = {
   id: 'cut-1',
   name: 'Brisket',
   meatType: 'brisket',

@@ -28,9 +28,8 @@ libs/api-specs/
 │   ├── paths/                    One file per route group
 │   └── components/               Schemas, responses, headers, parameters
 ├── src/
-│   ├── index.ts                  Re-export hub
-│   ├── generated/                Build-on-demand TS types (NOT checked in)
-│   └── lib/swagger-ui/           Swagger UI mount helper for an Express app
+│   ├── index.ts                  Exports nothing; types come from `@meatgeekv2/api-specs/types`
+│   └── generated/                Build-on-demand TS types (NOT checked in)
 └── contract-tests/               Spec-only checks run by `nx test api-specs`
 ```
 

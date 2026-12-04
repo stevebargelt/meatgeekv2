@@ -37,14 +37,14 @@ import {
  * principal only.
  */
 
-export type PushTokensPort = Pick<PushTokensRepository, 'listSummaries' | 'register' | 'remove'>;
+type PushTokensPort = Pick<PushTokensRepository, 'listSummaries' | 'register' | 'remove'>;
 
 export interface PushTokensHandlerDeps {
   resolvePrincipal(request: HeaderReader): PrincipalResult;
   getRepository(): PushTokensPort;
 }
 
-export const defaultPushTokensDeps: PushTokensHandlerDeps = {
+const defaultPushTokensDeps: PushTokensHandlerDeps = {
   resolvePrincipal: principalFromRequest,
   getRepository: getPushTokensRepository,
 };

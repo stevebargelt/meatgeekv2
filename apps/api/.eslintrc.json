@@ -63,6 +63,38 @@
         "jest": true
       },
       "rules": {}
+    },
+    {
+      "files": [
+        "src/shared/devices/claim-code.ts",
+        "src/shared/telemetry/trace-request-id.ts",
+        "src/shared/cosmos/push-tokens-repository.ts",
+        "src/shared/cosmos/recipes-repository.ts",
+        "src/shared/apns/key-vault-signer.ts",
+        "src/functions/signalr/envelope.ts",
+        "src/shared/apns/apns.spec.ts",
+        "src/functions/users/push-tokens.spec.ts",
+        "src/shared/cosmos/*.emulator.spec.ts",
+        "acceptance/runner.spec.ts",
+        "acceptance/lib/runner.ts",
+        "acceptance/lib/stub-harness.testing.ts",
+        "acceptance/proofs/smoker-ready.spec.ts",
+        "acceptance/proofs/users.spec.ts",
+        "acceptance/lib/claim-refusal.ts",
+        "acceptance/lib/notification-steps.ts",
+        "acceptance/proofs/cooks-lifecycle.proof.ts",
+        "acceptance/proofs/devices.proof.ts",
+        "acceptance/proofs/device-twin.proof.ts",
+        "acceptance/proofs/history-cookid.proof.ts",
+        "acceptance/proofs/milestone-reached.proof.ts",
+        "acceptance/proofs/signalr-isolation.proof.ts",
+        "acceptance/proofs/smoker-ready.proof.ts",
+        "acceptance/proofs/volume-cook-chart.proof.ts"
+      ],
+      "rules": {
+        "@typescript-eslint/no-restricted-imports": "off",
+        "no-restricted-syntax": "off"
+      }
     }
   ]
 }

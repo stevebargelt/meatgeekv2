@@ -42,11 +42,3 @@ export interface CreateRecipeRequest {
   instructions?: string[];
   tags?: string[];
 }
-
-/** Body for PATCH /recipes/{id}: any of the create fields, at least one. */
-export type UpdateRecipeRequest = Partial<CreateRecipeRequest>;
-
-/** Response for GET /recipes. */
-export interface RecipeListResponse {
-  recipes: Recipe[];
-}

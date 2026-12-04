@@ -31,7 +31,7 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  * ./acknowledge-milestone.ts.
  */
 
-export type AcknowledgeAlarmRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
+type AcknowledgeAlarmRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
 
 export interface AcknowledgeAlarmDeps {
   resolvePrincipal: (request: HeaderReader) => PrincipalResult;

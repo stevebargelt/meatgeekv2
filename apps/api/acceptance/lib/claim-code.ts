@@ -14,7 +14,7 @@ import { spawnProcess } from './spawn';
 
 /** simdevice's exit code when the device has not minted a claim code yet
  *  (dpsmode.ExitNoClaim). */
-export const EXIT_NO_CLAIM = 3;
+const EXIT_NO_CLAIM = 3;
 
 /** A `claim-code` run longer than this is killed. It only reads a file. */
 const CLAIM_CODE_TIMEOUT_MS = 30_000;
@@ -22,7 +22,7 @@ const CLAIM_CODE_TIMEOUT_MS = 30_000;
 /** How much of stderr an error carries. */
 const STDERR_LIMIT = 500;
 
-export type ClaimState = 'unclaimed' | 'claimed' | 'expired';
+type ClaimState = 'unclaimed' | 'claimed' | 'expired';
 
 /** The line `simdevice claim-code` prints. `claimCode` and `expiresAt` only
  *  while the code is `unclaimed`. */

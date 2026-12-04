@@ -21,7 +21,7 @@ export type Alarm = components['schemas']['Alarm'];
 export type CookStatus = components['schemas']['CookStatus'];
 export type StartCookRequest = components['schemas']['StartCookRequest'];
 export type UpdateCookTargetsRequest = components['schemas']['UpdateCookTargetsRequest'];
-export type CookListResponse = components['schemas']['CookListResponse'];
+type CookListResponse = components['schemas']['CookListResponse'];
 
 export interface ApiClientOptions {
   baseUrl: string;
@@ -46,7 +46,7 @@ export function createApiClient({ baseUrl, getToken }: ApiClientOptions): ApiCli
  * page view's trace id and a new span id. So the browser dependency and the
  * API request share one trace id, and every call in one page view shares it.
  */
-export function authAndTraceMiddleware(getToken: TokenGetter): Middleware {
+function authAndTraceMiddleware(getToken: TokenGetter): Middleware {
   return {
     async onRequest({ request }) {
       const token = await getToken();

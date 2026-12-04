@@ -34,7 +34,7 @@ export interface LiveConnectionOptions {
 }
 
 /** Waits before each new negotiate after a failure or a close; the last repeats forever. */
-export const RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 30_000] as const;
+const RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 30_000] as const;
 
 /**
  * Keeps one hub connection open until the returned function is called.

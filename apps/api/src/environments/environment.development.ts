@@ -24,6 +24,7 @@ function requiredFromInfrastructure(name: string): string {
   return value;
 }
 
+/** @public Its spec reads it through `require`, which knip does not follow. */
 export const environment = {
   production: false,
   cosmosDb: {

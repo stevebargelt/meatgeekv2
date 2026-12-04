@@ -12,9 +12,9 @@ import { openLiveConnection, type ConnectionStatus } from './live-connection';
 type TemperatureReading = components['schemas']['TemperatureReading'];
 
 /** A device with no `pollingInterval` is polled every 30 s (the API's default). */
-export const DEFAULT_POLLING_INTERVAL_S = 30;
+const DEFAULT_POLLING_INTERVAL_S = 30;
 /** A reading older than this many polling intervals is stale. */
-export const STALE_AFTER_INTERVALS = 3;
+const STALE_AFTER_INTERVALS = 3;
 
 const CHANNELS = [
   { key: 'smokerTemp', channel: 'smoker', label: 'Smoker' },

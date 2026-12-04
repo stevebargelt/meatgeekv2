@@ -89,7 +89,7 @@ import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-ste
  * which imports `Cook` from here. Safe to delete once nothing imports Cook from
  * this module.
  */
-export type { Cook, StartCookRequest } from '@meatgeekv2/api-interfaces';
+export type { Cook } from '@meatgeekv2/api-interfaces';
 
 /**
  * Injection seam. Production wires the real Easy Auth principal reader, the

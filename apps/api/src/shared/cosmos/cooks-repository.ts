@@ -104,7 +104,7 @@ export interface StoredCookDocument extends Cook, ActiveCookStoredFields {
 }
 
 /** What {@link CooksRepository.updateActiveCook} did. */
-export type ActiveCookUpdate = 'updated' | 'unchanged' | 'notActive';
+type ActiveCookUpdate = 'updated' | 'unchanged' | 'notActive';
 
 /** What {@link CooksRepository.updateActiveCook} answers: the cook as it is
  *  after the call, unless it was not active. */
@@ -122,7 +122,7 @@ export type ActiveCookUpdateResult =
 
 /** Read-then-replace attempts {@link CooksRepository.updateActiveCook} makes
  *  when another writer keeps changing the cook between its read and its write. */
-export const UPDATE_ACTIVE_COOK_MAX_ATTEMPTS = 3;
+const UPDATE_ACTIVE_COOK_MAX_ATTEMPTS = 3;
 
 /**
  * #667: what the repository asks the Cook's rules, so it imports none of them.
@@ -204,6 +204,7 @@ export const DEFAULT_PAGE_SIZE = 20;
  * spinning against the shared 400 RU/s pool; the idempotent completed-guard means
  * the common two-concurrent-stops race resolves on the FIRST retry, not by
  * exhausting attempts.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export const STOP_COOK_MAX_ATTEMPTS = 3;
 
@@ -234,7 +235,7 @@ export function activeDeviceLockId(deviceId: string): string {
 }
 
 /** The stored lock document. Never returned to a caller. */
-export interface ActiveDeviceLock {
+interface ActiveDeviceLock {
   readonly id: string;
   readonly userId: string;
   readonly docType: typeof ACTIVE_DEVICE_LOCK_DOC_TYPE;
@@ -248,6 +249,7 @@ export interface ActiveDeviceLock {
  * retry happens only when the lock changed under us (a stale lock was taken
  * over or released between our read and our batch), so the common case is one
  * batch and the cap only bounds a pathological race on the shared RU pool.
+ * @public Its spec loads this module with require(), which knip does not follow.
  */
 export const START_COOK_MAX_ATTEMPTS = 3;
 

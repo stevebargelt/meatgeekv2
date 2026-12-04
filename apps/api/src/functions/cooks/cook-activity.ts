@@ -50,9 +50,9 @@ import { activityCutsOf, openSmokerAlarm, smokerRangeOf } from './active-cook/ac
  * or channel id is logged.
  */
 
-export const ACTIVITY_UPDATE_INTERVAL_MS = 60 * 1000;
+const ACTIVITY_UPDATE_INTERVAL_MS = 60 * 1000;
 export const ACTIVITY_STALE_AFTER_MS = 3 * 60 * 1000;
-export const ACTIVITY_DISMISS_AFTER_MS = 15 * 60 * 1000;
+const ACTIVITY_DISMISS_AFTER_MS = 15 * 60 * 1000;
 
 /** The spec's `CookActivityContentState`. */
 export interface CookActivityContentState {
@@ -79,7 +79,7 @@ export interface CookActivityContentState {
 }
 
 /** The spec's `CookActivityAlarm`: an open Alarm without its id. */
-export interface CookActivityAlarm {
+interface CookActivityAlarm {
   kind: AlarmKind;
   raisedAt: string;
   temperature: number;
@@ -161,7 +161,7 @@ export function activityContentState(
 const seconds = (ms: number) => Math.floor(ms / 1000);
 
 /** The APNs payload of an update. */
-export function activityUpdatePayload(
+function activityUpdatePayload(
   state: CookActivityContentState,
   now: Date
 ): Record<string, unknown> {
@@ -176,10 +176,7 @@ export function activityUpdatePayload(
 }
 
 /** The APNs payload of the end: "Cook ended", dismissed 15 minutes later. */
-export function activityEndPayload(
-  state: CookActivityContentState,
-  now: Date
-): Record<string, unknown> {
+function activityEndPayload(state: CookActivityContentState, now: Date): Record<string, unknown> {
   return {
     aps: {
       timestamp: seconds(now.getTime()),
@@ -197,7 +194,7 @@ export function activityEndPayload(
  * time and arrives late, so a time comparison with the server's send time
  * would miss a fresh reach. The smoker is never marked.
  */
-export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
+function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
   const sent = (cook.activityState as CookActivityContentState | undefined)?.targetsReached;
   const probesReached = activityCutsOf(cook).reached;
   return PROBES.some(probe => {
@@ -211,7 +208,7 @@ export function reachedSinceLastUpdate(cook: StoredCookDocument): boolean {
  * Alarm's `raisedAt` differs from the one that update carried (none on
  * either side included). An acknowledgement alone is not one.
  */
-export function alarmChangedSinceLastUpdate(cook: StoredCookDocument): boolean {
+function alarmChangedSinceLastUpdate(cook: StoredCookDocument): boolean {
   const sent = (cook.activityState as CookActivityContentState | undefined)?.alarm?.raisedAt;
   return openSmokerAlarm(cook)?.raisedAt !== sent;
 }
@@ -231,7 +228,7 @@ export function updatePriority(cook: StoredCookDocument, now: Date): 5 | 10 | un
 }
 
 /** A channel Apple no longer has: it is forgotten, and a new one is made. */
-export function isDeadChannel(result: PushResult): boolean {
+function isDeadChannel(result: PushResult): boolean {
   return result.status === 410 || (result.status === 400 && result.reason === 'BadChannelId');
 }
 
@@ -255,7 +252,7 @@ export type ChannelOperation = 'create' | 'broadcast' | 'delete';
  * code (e.g. `ECONNRESET`) when it is a bare code word, and `error` for
  * anything else, such as a provider token that could not be signed.
  */
-export function errorCode(error: unknown): string {
+function errorCode(error: unknown): string {
   if (error instanceof ApnsTransportError) {
     return 'apns_unreachable';
   }
@@ -268,7 +265,7 @@ export function errorCode(error: unknown): string {
 }
 
 /** #329: the one warning for a failed channel call. */
-export function channelFailureMessage(
+function channelFailureMessage(
   operation: ChannelOperation,
   cookId: string,
   status: number | 'none',
@@ -396,7 +393,7 @@ export function watchChannels(
 }
 
 /** What the update step wants written on the cook; undefined for nothing. */
-export type ActivityWrite = Pick<
+type ActivityWrite = Pick<
   StoredCookDocument,
   'liveActivityChannelId' | 'activityUpdatedAt' | 'activityState' | 'activityResubscribe'
 >;

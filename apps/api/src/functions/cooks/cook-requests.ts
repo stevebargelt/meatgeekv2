@@ -12,21 +12,21 @@ import { invalidCuts, type CutInput, type MilestoneInput } from './active-cook/a
  * any other server-owned field towards a document.
  */
 
-export const COOK_NAME_MAX_LENGTH = 100;
-export const COOK_MEAT_TYPE_MAX_LENGTH = 100;
-export const COOK_NOTES_MAX_LENGTH = 2000;
+const COOK_NAME_MAX_LENGTH = 100;
+const COOK_MEAT_TYPE_MAX_LENGTH = 100;
+const COOK_NOTES_MAX_LENGTH = 2000;
 /** Pounds. Above this is a typo, not a cook. */
-export const COOK_WEIGHT_MAX = 1000;
+const COOK_WEIGHT_MAX = 1000;
 /** Degrees F, inclusive, for every target temperature. */
-export const TARGET_TEMP_MIN = 0;
-export const TARGET_TEMP_MAX = 1000;
+const TARGET_TEMP_MIN = 0;
+const TARGET_TEMP_MAX = 1000;
 
 /**
  * MG-84: the cook id is supplied by the client — generated once per start intent
  * and reused on every retry — and must be a UUID. The UUID shape also keeps
  * client ids out of the server's own document ids (`active-device:<deviceId>`).
  */
-export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const START_COOK_KEYS = ['id', 'name', 'deviceId', 'smokerTarget', 'cuts', 'notes'] as const;
 

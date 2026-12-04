@@ -53,7 +53,7 @@ import { defineProofs, ProofFailure } from '../lib/proof';
  */
 
 /** The prefix every run-unique device a proof enrols starts with. */
-export const SWEPT_PREFIX = FRESH_DEVICE_PREFIX;
+const SWEPT_PREFIX = FRESH_DEVICE_PREFIX;
 
 async function listDevices(api: AcceptanceApi): Promise<{
   devices: Device[];

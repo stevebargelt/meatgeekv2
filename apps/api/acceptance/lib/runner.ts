@@ -90,7 +90,7 @@ import { spawnProcess } from './spawn';
  * by host with ACCEPTANCE_DPS_HOST and ACCEPTANCE_IOT_HUB_HOST.
  */
 
-export const REQUIRED_ENV = [
+const REQUIRED_ENV = [
   'ACCEPTANCE_BASE_URL',
   'ACCEPTANCE_BEARER_TOKEN',
   'ACCEPTANCE_PEER_BEARER_TOKEN',
@@ -102,15 +102,12 @@ export const REQUIRED_ENV = [
 
 /** HAR-84: the chart device's id and state dir. Optional, but set both or
  *  neither: one without the other stops the run before anything is sent. */
-export const CHART_DEVICE_ENV = [
-  'ACCEPTANCE_CHART_DEVICE_ID',
-  'ACCEPTANCE_CHART_STATE_DIR',
-] as const;
+const CHART_DEVICE_ENV = ['ACCEPTANCE_CHART_DEVICE_ID', 'ACCEPTANCE_CHART_STATE_DIR'] as const;
 
-export const PROOFS_DIR = join(__dirname, '..', 'proofs');
+const PROOFS_DIR = join(__dirname, '..', 'proofs');
 
 /** HAR-140: enrol-device.sh and delete-device.sh. HAR-142: revoke-device.sh. */
-export const DEVICE_SCRIPTS_DIR = join(__dirname, '..', '..', '..', 'data-pusher', 'deploy');
+const DEVICE_SCRIPTS_DIR = join(__dirname, '..', '..', '..', 'data-pusher', 'deploy');
 
 /** How long one request may take, response body included, before it fails.
  *  A cold start of the dev Function App answers its first request in ~9.5 s
@@ -160,7 +157,7 @@ interface RouteTotals {
 }
 
 /** Load every proof file in `dir`, in file-name order. */
-export function loadProofGroups(dir: string = PROOFS_DIR): ProofGroup[] {
+function loadProofGroups(dir: string = PROOFS_DIR): ProofGroup[] {
   return readdirSync(dir)
     .filter(file => /\.proof\.[jt]s$/.test(file) && !file.endsWith('.d.ts'))
     .sort()

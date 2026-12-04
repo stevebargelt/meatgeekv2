@@ -93,14 +93,24 @@ describe('when a restart is due', () => {
   });
 });
 
+// The setting name and the banner body are module-level constants. The tests
+// that name them load a fresh copy of the module inside the test so that
+// StrykerJS, which switches mutants per test, runs them against each mutant of
+// those constants; the copy imported at file load keeps the values it loaded with.
+function freshCookActivityRestart(): typeof import('./cook-activity-restart') {
+  let module!: typeof import('./cook-activity-restart');
+  jest.isolateModules(() => {
+    module = require('./cook-activity-restart');
+  });
+  return module;
+}
+
 describe('the dev-only interval setting', () => {
   it('shortens the interval in dev', () => {
-    expect(
-      activityRestartAfterMs({
-        MEATGEEK_ENVIRONMENT: 'dev',
-        LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '5',
-      })
-    ).toBe(5 * 60 * 1000);
+    const { activityRestartAfterMs: fresh } = freshCookActivityRestart();
+    expect(fresh({ MEATGEEK_ENVIRONMENT: 'dev', LIVE_ACTIVITY_RESTART_AFTER_MINUTES: '5' })).toBe(
+      5 * 60 * 1000
+    );
   });
 
   it('is ignored outside dev', () => {
@@ -143,7 +153,8 @@ describe('restartCookActivity', () => {
 
   it('starts a fresh activity on each phone on a new channel, with a silent "Still cooking" banner', async () => {
     const apple = fakeApple();
-    const outcome = await restartCookActivity(
+    const { restartCookActivity: fresh } = freshCookActivityRestart();
+    const outcome = await fresh(
       cook(),
       [phone(1), phone(2), phone(3, false)],
       'fahrenheit',

@@ -22,6 +22,20 @@ import {
  * phones are still registered.
  */
 
+// The delay below which an alert says nothing of it is a module-level constant,
+// set when target-alerts loads. The test that times it loads a fresh copy of the
+// handler, and so of target-alerts, inside the test so that StrykerJS, which
+// switches mutants per test, runs it against each mutant of it; the copy loaded
+// with this file keeps the value it was loaded with.
+function freshRecordTargetsReachedHandler(): typeof recordTargetsReachedHandler {
+  let handler!: typeof recordTargetsReachedHandler;
+  jest.isolateModules(() => {
+    const module: typeof import('./record-targets-reached') = require('./record-targets-reached');
+    handler = module.recordTargetsReachedHandler;
+  });
+  return handler;
+}
+
 const PHONE_1 = phoneToken(1);
 const PHONE_2 = phoneToken(2);
 
@@ -197,12 +211,14 @@ describe('target alerts', () => {
 
   it('counts hours in a long delay, and adds nothing up to 2 minutes', async () => {
     const late = new Harness();
+    late.handler = freshRecordTargetsReachedHandler();
     late.startCook({ probe1: 203 });
     await late.registerPhone(PHONE_1);
     late.now = new Date(Date.parse(at(2)) + 125 * 60_000);
     await late.sendAsIs({ n: 1, food1Temp: 204 }, { n: 2, food1Temp: 205 });
 
     const onTime = new Harness();
+    onTime.handler = freshRecordTargetsReachedHandler();
     onTime.startCook({ probe1: 203 });
     await onTime.registerPhone(PHONE_1);
     onTime.now = new Date(Date.parse(at(2)) + 2 * 60_000);

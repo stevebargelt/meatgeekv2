@@ -32,12 +32,12 @@ import type { TemperatureUnit } from './target-alerts';
  */
 
 /** The attributes' Swift type name (`CookActivityAttributes` in MeatGeekKit). */
-export const ACTIVITY_ATTRIBUTES_TYPE = 'CookActivityAttributes';
+const ACTIVITY_ATTRIBUTES_TYPE = 'CookActivityAttributes';
 
 /** The start banner's body. iOS needs one; see the file comment. */
-export const ACTIVITY_START_ALERT_BODY = 'On the lock screen';
+const ACTIVITY_START_ALERT_BODY = 'On the lock screen';
 
-export function activityStartAlert(cook: Pick<Cook, 'name'>): { title: string; body: string } {
+function activityStartAlert(cook: Pick<Cook, 'name'>): { title: string; body: string } {
   return { title: `Cook started: ${cook.name}`, body: ACTIVITY_START_ALERT_BODY };
 }
 

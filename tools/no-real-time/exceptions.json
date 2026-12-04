@@ -6,11 +6,13 @@
     },
     {
       "path": "apps/api/acceptance/proofs/**",
-      "reason": "The live API proofs: they wait on a real cloud by design (docs/development/live-acceptance.md, 'Real-time waits')."
+      "except": ["apps/api/acceptance/proofs/*.spec.ts"],
+      "reason": "The live API proofs: they wait on a real cloud by design (docs/development/live-acceptance.md, 'Real-time waits'). Each group's *.spec.ts beside them is the self-test on a fake clock and stays in scope."
     },
     {
       "path": "apps/api/acceptance/lib/**",
-      "reason": "The live API suite's library; lib/clock.ts is the real clock that the acceptance self-test (acceptance-runner.spec.ts, in scope) replaces with FakeClock."
+      "except": ["apps/api/acceptance/lib/*.testing.ts"],
+      "reason": "The live API suite's library; lib/clock.ts is the real clock that the acceptance self-test (lib/stub-harness.testing.ts and the *.spec.ts files, in scope) replaces with FakeClock."
     },
     {
       "path": "apps/web-e2e/live/**",

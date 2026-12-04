@@ -48,8 +48,8 @@ import type { SmokerReadyStored } from './stored-types';
 /** ±°F: the Smoker Range when the Owner has not set a default. */
 export const DEFAULT_SMOKER_RANGE = 25;
 
-export const SMOKER_TARGET_MAX = 1000;
-export const SMOKER_RANGE_MAX = 200;
+const SMOKER_TARGET_MAX = 1000;
+const SMOKER_RANGE_MAX = 200;
 
 export interface SmokerRuleState {
   readonly smokerTargets: readonly SmokerTargetChange[];

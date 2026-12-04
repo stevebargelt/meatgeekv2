@@ -66,7 +66,7 @@ export const DEVICE_TWIN_SYNC_MAX_ATTEMPTS = 3;
 /** The Cosmos read the sync needs. */
 export type ActiveCookReader = Pick<CooksRepository, 'getActiveCookIdForDevice'>;
 
-export type DeviceTwinSyncOutcome = 'patched' | 'unchanged' | 'noTwin';
+type DeviceTwinSyncOutcome = 'patched' | 'unchanged' | 'noTwin';
 
 export interface DeviceTwinSyncResult {
   readonly outcome: DeviceTwinSyncOutcome;

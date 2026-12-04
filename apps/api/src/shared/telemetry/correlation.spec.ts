@@ -52,6 +52,41 @@ describe('extractCorrelation', () => {
   });
 });
 
+// The module is loaded inside each test here, not when this file loads.
+// StrykerJS counts a module-level constant (the two property names) as covered
+// only by the tests that load its module; loaded at file load, they would count
+// as covered only by suites that load main.ts in a test, and the tests above
+// would never run against their mutants.
+describe('extractCorrelation reads the IoT Hub property names the device sends', () => {
+  let subject: typeof import('./correlation');
+  beforeEach(() => {
+    jest.isolateModules(() => {
+      subject = require('./correlation');
+    });
+  });
+
+  it('reads the correlation id from the "correlation.id" property', () => {
+    expect(subject.extractCorrelation({ 'correlation.id': 'corr-abc' }, 'inv-1')).toEqual({
+      correlationId: 'corr-abc',
+      traceparent: undefined,
+    });
+  });
+
+  it('reads the W3C trace context from the "traceparent" property', () => {
+    expect(subject.extractCorrelation({ traceparent: VALID_TRACEPARENT }, 'inv-1')).toEqual({
+      correlationId: 'inv-1',
+      traceparent: VALID_TRACEPARENT,
+    });
+  });
+
+  it('reads neither from a property with an empty name', () => {
+    expect(subject.extractCorrelation({ '': VALID_TRACEPARENT }, 'inv-1')).toEqual({
+      correlationId: 'inv-1',
+      traceparent: undefined,
+    });
+  });
+});
+
 describe('getStandardDimensions', () => {
   afterEach(() => {
     delete process.env['ENVIRONMENT'];

@@ -65,7 +65,7 @@ import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-ste
  * so unit tests exercise the read-then-update path against a fake with no Azure and
  * no credentials.
  */
-export type StopCookRepository = Pick<CooksRepository, 'getCook' | 'stopCook'>;
+type StopCookRepository = Pick<CooksRepository, 'getCook' | 'stopCook'>;
 
 /**
  * The seams stop-cook resolves the request through: the authenticated principal,

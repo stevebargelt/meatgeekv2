@@ -563,6 +563,95 @@ describe('POST /recipes', () => {
   });
 });
 
+// The handlers are loaded inside each test here, not when this file loads.
+// StrykerJS counts a module-level constant (the target bounds, the meat types,
+// the cook methods) as covered only by the tests that load its module; loaded
+// at file load, they would count as covered only by suites that load main.ts in
+// a test, and no test here would run against their mutants.
+// A beforeEach is outside the test too: StrykerJS switches mutants per test, so
+// each test calls freshHandlers() itself.
+describe('recipe values the contract allows', () => {
+  function freshHandlers(): {
+    create: typeof createRecipeHandler;
+    list: typeof listRecipesHandler;
+  } {
+    let create!: typeof createRecipeHandler;
+    let list!: typeof listRecipesHandler;
+    jest.isolateModules(() => {
+      const createModule: typeof import('./create-recipe') = require('./create-recipe');
+      const listModule: typeof import('./list-recipes') = require('./list-recipes');
+      create = createModule.createRecipeHandler;
+      list = listModule.listRecipesHandler;
+    });
+    return { create, list };
+  }
+
+  it.each(['beef', 'pork', 'chicken', 'fish', 'vegetarian', 'other'])(
+    'POST accepts meatType %s, and GET filters by it',
+    async meatType => {
+      const { create, list } = freshHandlers();
+      const { deps } = setup();
+      const { ctx } = context();
+
+      const created = await create(request({ body: { name: 'R', meatType } }), ctx, deps);
+      const listed = await list(request({ query: { meatType } }), ctx, deps);
+
+      expect(created.status).toBe(201);
+      expect(created.jsonBody).toMatchObject({ meatType });
+      expect(listed.status).toBe(200);
+      expect(listed.jsonBody).toMatchObject({ recipes: [{ meatType }] });
+    }
+  );
+
+  it.each(['smoke', 'grill', 'roast', 'braise'])('POST accepts cookMethod %s', async cookMethod => {
+    const { create } = freshHandlers();
+    const { deps } = setup();
+    const { ctx } = context();
+
+    const response = await create(
+      request({ body: { name: 'R', meatType: 'pork', cookMethod } }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(201);
+    expect(response.jsonBody).toMatchObject({ cookMethod });
+  });
+
+  it.each([-50, 0, 49, 1000])('POST accepts a target of %d°F', async temp => {
+    const { create } = freshHandlers();
+    const { deps } = setup();
+    const { ctx } = context();
+
+    const response = await create(
+      request({ body: { name: 'R', meatType: 'pork', targetTemps: { probe1: temp } } }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(201);
+    expect(response.jsonBody).toMatchObject({ targetTemps: { probe1: temp } });
+  });
+
+  it('POST refuses a target below -50°F, naming the range', async () => {
+    const { create } = freshHandlers();
+    const { fake, deps } = setup();
+    const { ctx } = context();
+
+    const response = await create(
+      request({ body: { name: 'R', meatType: 'pork', targetTemps: { probe1: -50.5 } } }),
+      ctx,
+      deps
+    );
+
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({
+      message: 'targetTemps.probe1 must be a number from -50 to 1000',
+    });
+    expect(fake.calls).toEqual([]);
+  });
+});
+
 describe('GET /recipes/{id}', () => {
   it('returns 200 with the caller’s Recipe from one point read', async () => {
     const { fake, deps } = setup();

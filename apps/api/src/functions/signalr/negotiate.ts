@@ -50,7 +50,7 @@ export interface NegotiateDeps {
   getSignalR(): SignalRManagementPort;
 }
 
-export const defaultNegotiateDeps: NegotiateDeps = {
+const defaultNegotiateDeps: NegotiateDeps = {
   resolvePrincipal: principalFromRequest,
   getSignalR: getSignalRManagementClient,
 };

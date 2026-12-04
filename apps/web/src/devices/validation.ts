@@ -3,7 +3,7 @@
  * UpdateDeviceRequest in libs/api-specs/spec/components/schemas/device.yaml).
  * The server stays authoritative; these only save a round trip.
  */
-export const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
 export interface ClaimDeviceInput {
   deviceId: string;
@@ -14,7 +14,7 @@ export interface ClaimDeviceInput {
 
 export type FieldErrors = Partial<Record<keyof ClaimDeviceInput, string>>;
 
-export function validateDeviceId(deviceId: string): string | undefined {
+function validateDeviceId(deviceId: string): string | undefined {
   return DEVICE_ID_PATTERN.test(deviceId)
     ? undefined
     : 'Device ID must be 1-128 characters: letters, digits, and . _ : -';
@@ -28,7 +28,7 @@ export function validateLabel(label: string, value: string): string | undefined 
   return undefined;
 }
 
-export function validateLocation(value: string): string | undefined {
+function validateLocation(value: string): string | undefined {
   return value.trim().length > 200 ? 'Location must be at most 200 characters.' : undefined;
 }
 
@@ -36,7 +36,7 @@ export function validateLocation(value: string): string | undefined {
  * Only that a code was typed. What makes a code well formed (12 Crockford
  * base32 symbols, `O` read as `0`, ...) is the API's to say, in its 400.
  */
-export function validateClaimCode(value: string): string | undefined {
+function validateClaimCode(value: string): string | undefined {
   return formatClaimCode(value).value === '' ? 'Claim code is required.' : undefined;
 }
 

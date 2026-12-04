@@ -22,7 +22,7 @@ export const DPS_HOST_ENV = 'ACCEPTANCE_DPS_HOST';
 export const IOT_HUB_HOST_ENV = 'ACCEPTANCE_IOT_HUB_HOST';
 
 /** The four variables simdevice reads. */
-export const MEATGEEK_DPS_ENV = [
+const MEATGEEK_DPS_ENV = [
   'MEATGEEK_DPS_ID_SCOPE',
   'MEATGEEK_DPS_ENDPOINT',
   'MEATGEEK_DEVICE_ID',

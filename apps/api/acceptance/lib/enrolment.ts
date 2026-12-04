@@ -44,14 +44,14 @@ import { ProofFailure } from './proof';
 export const FRESH_DEVICE_PREFIX = 'acceptance-';
 
 /** The device id rule (apps/api's DEVICE_ID_PATTERN, the same as the device's own). */
-export const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
 /** simdevice's own limit on registering and syncing its twin. */
-export const TWIN_SYNC_TIMEOUT = '2m';
+const TWIN_SYNC_TIMEOUT = '2m';
 
 /** The runner kills the twin sync this long after it starts: simdevice's own
  *  2 min, plus 30 s for it to give up and exit. */
-export const TWIN_SYNC_KILL_MS = 150_000;
+const TWIN_SYNC_KILL_MS = 150_000;
 
 /**
  * Where `simdevice identity init` writes the device's certificate, relative to

@@ -22,7 +22,7 @@ import { errorBody, jsonResponse } from '../devices/devices-http';
  */
 
 /** The repository surface the handlers use. */
-export type RecipesRepositoryPort = Pick<
+type RecipesRepositoryPort = Pick<
   RecipesRepository,
   'listRecipes' | 'createRecipe' | 'getRecipe' | 'updateRecipe' | 'deleteRecipe'
 >;

@@ -78,7 +78,7 @@ import { COOK_ID_MAX_LENGTH } from './get-cook';
  */
 
 /** The bucket widths the chart may use, narrowest first. */
-export const BUCKET_SECONDS = [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600] as const;
+const BUCKET_SECONDS = [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600] as const;
 
 export const MAX_CHART_POINTS = 720;
 
@@ -130,10 +130,7 @@ export function chartWindowOf(cook: Pick<Cook, 'startTime' | 'endTime'>): ChartW
  * minute slot that may hold a reading from before the claim is never shown.
  * `undefined` (no claim bound) leaves the window as it is.
  */
-export function clampWindowToClaim(
-  window: ChartWindow,
-  claimedAtMs: number | undefined
-): ChartWindow {
+function clampWindowToClaim(window: ChartWindow, claimedAtMs: number | undefined): ChartWindow {
   if (claimedAtMs === undefined) {
     return window;
   }

@@ -20,7 +20,7 @@ export const PROBE_LINES = [
 export type ProbeLine = (typeof PROBE_LINES)[number]['line'];
 
 /** One Probe Line at one time, in the display unit. */
-export interface ProbeLineValue {
+interface ProbeLineValue {
   avg: number;
   lo: number;
   hi: number;
