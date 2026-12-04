@@ -7,9 +7,9 @@ import {
   ClaimCodeError,
   DEFAULT_WEB_BASE_URL,
   LAST_HEARD_SKEW_MS,
-  LAST_HEARD_TEXT,
+  LAST_READING_TEXT,
   heardSince,
-  lastHeardAgeMs,
+  lastReadingAgeMs,
   LiveEnvError,
   REQUIRED_VARIABLES,
   checkDeployedSha,
@@ -814,42 +814,43 @@ describe('livePanelConnection (step 5)', () => {
   });
 });
 
-describe('LAST_HEARD_TEXT (HAR-143, step 8)', () => {
+describe('LAST_READING_TEXT (#297, step 8)', () => {
   it.each([
-    'Connected · last heard 0 s ago',
-    'Connected · last heard 12 s ago',
-    'Offline · last heard 3 min 4 s ago',
-    'Offline · last heard 26 h 0 min ago',
+    'Live · last Reading 0 s ago',
+    'Live · last Reading 12 s ago',
+    'Online · last Reading 3 min 4 s ago',
+    'Offline · last Reading 26 h 0 min ago',
   ])('matches %s', text => {
-    expect(text).toMatch(LAST_HEARD_TEXT);
+    expect(text).toMatch(LAST_READING_TEXT);
   });
 
   it.each([
-    'Connected',
-    'Offline · never heard from',
+    'Live',
+    'Online · no Readings yet',
     'Status unknown',
-    'Offline · last heard ago',
-    'Online · last heard 12 s ago',
+    'Status unknown · last Reading 12 s ago',
+    'Offline · last Reading ago',
+    'Connected · last heard 12 s ago',
   ])('does not match %s', text => {
-    expect(text).not.toMatch(LAST_HEARD_TEXT);
+    expect(text).not.toMatch(LAST_READING_TEXT);
   });
 });
 
-describe('lastHeardAgeMs (HAR-143, step 8)', () => {
+describe('lastReadingAgeMs (#297, step 8)', () => {
   it.each([
-    ['Connected · last heard 0 s ago', 0],
-    ['Connected · last heard 12 s ago', 12_000],
-    ['Offline · last heard 3 min 4 s ago', 184_000],
-    ['Offline · last heard 1 h 39 min ago', 99 * 60_000],
-    ['  Offline · last heard 26 h 0 min ago ', 26 * 3_600_000],
+    ['Live · last Reading 0 s ago', 0],
+    ['Live · last Reading 12 s ago', 12_000],
+    ['Online · last Reading 3 min 4 s ago', 184_000],
+    ['Offline · last Reading 1 h 39 min ago', 99 * 60_000],
+    ['  Offline · last Reading 26 h 0 min ago ', 26 * 3_600_000],
   ])('reads %s as %i ms', (text, ms) => {
-    expect(lastHeardAgeMs(text)).toBe(ms);
+    expect(lastReadingAgeMs(text)).toBe(ms);
   });
 
-  it.each(['Connected', 'Offline · never heard from', 'Status unknown', ''])(
+  it.each(['Live', 'Offline · no Readings yet', 'Status unknown', ''])(
     'is null for %s',
     text => {
-      expect(lastHeardAgeMs(text)).toBeNull();
+      expect(lastReadingAgeMs(text)).toBeNull();
     }
   );
 });

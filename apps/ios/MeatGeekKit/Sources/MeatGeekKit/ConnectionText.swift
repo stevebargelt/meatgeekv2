@@ -1,39 +1,42 @@
 import Foundation
 public import MeatGeekAPI
 
-/// What a device row says about its connection (HAR-143). Mirrors
-/// apps/web/src/devices/connection.ts.
+/// What a device row says about its Device (#297): its state and its latest
+/// Reading's age. Mirrors apps/web/src/devices/connection.ts.
 public enum ConnectionText {
-    public static let connected = "Connected"
+    public static let live = "Live"
+    public static let online = "Online"
     public static let offline = "Offline"
-    public static let neverHeard = "Offline · never heard from"
     public static let unknown = "Status unknown"
+    public static let noReadings = "no Readings yet"
 
-    /// The connection as `GET /devices` reported it, aged against `now`: the
-    /// moment the list was read, not a ticking clock.
+    /// The Device's `liveness` as `GET /devices` reported it, aged against
+    /// `now`: the moment the list was read, not a ticking clock.
     ///
-    /// - "Connected", plus " · last heard <age> ago" when the hub has heard
-    ///   from the device;
-    /// - "Offline · last heard <age> ago";
-    /// - "Offline · never heard from";
-    /// - "Status unknown": the twin could not be read, or no connection was sent.
-    public static func text(_ connection: Components.Schemas.DeviceConnection?, now: Date) -> String {
-        let heard = connection?.lastActivityAt
-        switch connection?.state {
-        case .connected:
-            guard let heard else { return connected }
-            return "\(connected) · \(lastHeard(heard, now: now))"
-        case .disconnected:
-            guard let heard else { return neverHeard }
-            return "\(offline) · \(lastHeard(heard, now: now))"
-        case .unknown, nil:
-            return unknown
+    /// - "Live · last Reading <age> ago", "Online · …" or "Offline · …";
+    /// - "Online · no Readings yet" and "Offline · no Readings yet";
+    /// - "Status unknown", plus " · last Reading <age> ago" when there is one
+    ///   (MeatGeek could not ask IoT Hub; it is not a Device state).
+    ///
+    /// The age is the latest Reading's, never IoT Hub's `lastActivityAt`,
+    /// which lags by minutes.
+    public static func text(_ liveness: Components.Schemas.DeviceLiveness?, now: Date) -> String {
+        let age = liveness?.latestReadingAt.map { lastReading($0, now: now) }
+        let word: String
+        switch liveness?.state {
+        case .live: word = live
+        case .online: word = online
+        case .offline: word = offline
+        case nil:
+            guard let age else { return unknown }
+            return "\(unknown) · \(age)"
         }
+        return "\(word) · \(age ?? noReadings)"
     }
 
-    /// "last heard 3 min 4 s ago".
-    public static func lastHeard(_ at: Date, now: Date) -> String {
-        "last heard \(DurationText.text(now.timeIntervalSince(at))) ago"
+    /// "last Reading 3 min 4 s ago".
+    public static func lastReading(_ at: Date, now: Date) -> String {
+        "last Reading \(DurationText.text(now.timeIntervalSince(at))) ago"
     }
 }
 

@@ -5,8 +5,8 @@ import {
   heardSince,
   isAncestorCommit,
   LAST_HEARD_SKEW_MS,
-  LAST_HEARD_TEXT,
-  lastHeardAgeMs,
+  LAST_READING_TEXT,
+  lastReadingAgeMs,
   newestWebCommit,
   readLiveEnv,
   waitForBuild,
@@ -21,7 +21,7 @@ import { readClaimCode, startSimDevice, type SimDeviceRun } from './simdevice';
  * user signs in through Microsoft's real pages with a TOTP code, claims the
  * web device with the code it reports (HAR-141), starts a cook on it, sees a
  * reading simdevice pushes through IoT Hub and SignalR, stops the cook, sees
- * on the devices page when IoT Hub last heard from the device (HAR-143) and
+ * on the devices page the Device's state and latest Reading's age (#297) and
  * releases the device. See "Live browser proof" in
  * docs/development/live-acceptance.md.
  *
@@ -378,22 +378,22 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       await expect(panel, 'the live panel is still on screen after the stop').toHaveCount(0);
     });
 
-    await test.step('8. the devices page says when the device was last heard from', async () => {
-      // HAR-143: a fresh GET /devices, which reads the device's IoT Hub twin.
-      // The device reported to its twin in step 4 and sent in step 6, so the
-      // row must say it was heard from since step 4 began, not an earlier
-      // run's time, "never heard from" (no activity) or "Status unknown" (the
-      // twin could not be read).
+    await test.step('8. the devices page says the Device state and its latest Reading age', async () => {
+      // #297: a fresh GET /devices, which reads the device's IoT Hub twin and
+      // its latest Reading. The device sent Readings in step 6, so the row
+      // must say Live, Online or Offline with a Reading since step 4 began,
+      // not an earlier run's Reading, "no Readings yet" or "Status unknown"
+      // (the twin could not be read).
       await openDevicesPage(page);
       const status = row.getByTestId('device-connection');
       await expect(
         status,
-        `${env.deviceId}'s row did not say when it was last heard from within ${APP_TIMEOUT_S} s`
-      ).toHaveText(LAST_HEARD_TEXT, { timeout: APP_TIMEOUT_MS });
+        `${env.deviceId}'s row did not say its state and latest Reading within ${APP_TIMEOUT_S} s`
+      ).toHaveText(LAST_READING_TEXT, { timeout: APP_TIMEOUT_MS });
       const text = (await status.textContent()) ?? '';
       const readAt = Date.now();
       log(`The devices page says ${env.deviceId} is: ${text}`);
-      const age = lastHeardAgeMs(text) as number;
+      const age = lastReadingAgeMs(text) as number;
       expect(
         heardSince(age, readAt, syncedFrom as number),
         `${env.deviceId}'s row says "${text}": that is before step 4's twin sync began ` +

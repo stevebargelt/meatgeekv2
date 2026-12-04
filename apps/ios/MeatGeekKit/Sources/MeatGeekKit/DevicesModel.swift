@@ -17,7 +17,7 @@ public final class DevicesModel {
     public enum ListState: Equatable, Sendable {
         case loading
         /// `readAt`: when the list answered, on the injected clock. Each
-        /// device's "last heard" age is measured against it (HAR-143).
+        /// device's latest Reading age is measured against it (#297).
         case loaded(devices: [Device], readAt: Date)
         case failed(APIProblem)
     }
@@ -59,7 +59,7 @@ public final class DevicesModel {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let firstLoad = FirstLoad()
 
-    /// - Parameter now: the clock "last heard" ages are measured on, read once
+    /// - Parameter now: the clock latest Reading ages are measured on, read once
     ///   each time the list answers. Nothing ticks.
     public init(session: SessionModel, now: @escaping @Sendable () -> Date = { Date() }) {
         self.session = session
@@ -96,10 +96,11 @@ public final class DevicesModel {
         devices.first { $0.id == id }
     }
 
-    /// The device's connection, aged against when the list was read.
+    /// The Device's state and latest Reading's age (#297), aged against when
+    /// the list was read.
     public func connectionText(for device: Device) -> String {
         guard case .loaded(_, let readAt) = list else { return ConnectionText.unknown }
-        return ConnectionText.text(device.connection, now: readAt)
+        return ConnectionText.text(device.liveness, now: readAt)
     }
 
     /// The device's active cook, when the lookup found one.
@@ -171,8 +172,8 @@ public final class DevicesModel {
     /// `PATCH /devices/{id}` with only `configuration.temperatureUnit` (#547):
     /// the API merges it over the stored configuration, so the rest is kept.
     /// On success the device on the list takes the saved configuration from
-    /// the answer, keeping the connection the list read (the answer has
-    /// none); every screen reading the device's unit follows.
+    /// the answer, keeping the connection and state the list read (the
+    /// answer has neither); every screen reading the device's unit follows.
     public func setTemperatureUnit(deviceID: String, to unit: TemperatureUnit) async -> Outcome {
         let output: Operations.UpdateDevice.Output
         do {

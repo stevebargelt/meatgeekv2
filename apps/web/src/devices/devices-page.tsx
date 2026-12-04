@@ -17,9 +17,9 @@ type ActiveCooks = Map<string, Cook> | { problem: ApiProblem } | undefined;
 
 interface DevicesPageProps {
   /**
-   * HAR-143: the clock each device's "last heard" age is measured on (epoch
+   * The clock each Device's latest Reading age (#297) is measured on (epoch
    * ms). It is read once per load of the list, so the age is as of the same
-   * moment as the connection it describes; nothing polls.
+   * moment as the state it sits beside; nothing polls.
    */
   clock?: () => number;
 }

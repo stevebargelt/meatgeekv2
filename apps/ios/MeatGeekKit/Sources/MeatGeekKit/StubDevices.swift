@@ -6,14 +6,14 @@ public import MeatGeekAPI
 /// rename and release that change the list. Behaves like the API's device
 /// routes for the cases the UI tests drive (apps/api/src/functions/devices).
 ///
-/// Every timestamp comes from `now`, so the list's "last heard" text is the
+/// Every timestamp comes from `now`, so the list's "last Reading" text is the
 /// same on every run when the app measures ages on the same clock
 /// (`UITestMode.fixedNow`).
 public actor StubDevices {
-    /// The seeded device the hub heard from 12 s before `now`.
+    /// The seeded device that is Live, its latest Reading 12 s before `now`.
     public static let connectedID = "sim-device-1"
     public static let connectedName = "Backyard Smoker"
-    /// The seeded device the hub has never heard from.
+    /// The seeded device that is Offline and has sent no Readings.
     public static let neverHeardID = "sim-device-2"
     public static let neverHeardName = "Garage Kettle"
     /// The one device id and code a claim succeeds with; any other code is 403.
@@ -33,13 +33,15 @@ public actor StubDevices {
                 id: Self.connectedID, userId: Self.userID, name: Self.connectedName, model: "MeatGeek V1",
                 location: "Patio", isActive: true, configuration: Self.defaultConfiguration,
                 claimedAt: at.addingTimeInterval(-7 * 86_400),
-                connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-12))
+                connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-12)),
+                liveness: .init(state: .live, latestReadingAt: at.addingTimeInterval(-12))
             ),
             Device(
                 id: Self.neverHeardID, userId: Self.userID, name: Self.neverHeardName, model: "MeatGeek V1",
                 isActive: true, configuration: Self.defaultConfiguration,
                 claimedAt: at.addingTimeInterval(-86_400),
-                connection: .init(state: .disconnected, lastActivityAt: nil)
+                connection: .init(state: .disconnected, lastActivityAt: nil),
+                liveness: .init(state: .offline, latestReadingAt: nil)
             ),
         ]
     }
@@ -73,7 +75,8 @@ public actor StubDevices {
             id: request.deviceId, userId: Self.userID, name: name, model: request.model ?? "MeatGeek",
             location: request.location, isActive: true,
             configuration: request.configuration.map { Self.merged(nil, $0) }, claimedAt: at,
-            connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-3))
+            connection: .init(state: .connected, lastActivityAt: at.addingTimeInterval(-3)),
+            liveness: .init(state: .online, latestReadingAt: nil)
         )
         devices.append(device)
         return .created(.init(body: .json(device)))

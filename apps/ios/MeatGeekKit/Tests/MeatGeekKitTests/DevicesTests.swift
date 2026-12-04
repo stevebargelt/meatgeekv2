@@ -10,47 +10,43 @@ import Testing
 /// 2026-11-22T18:00:00Z, the web specs' NOW.
 let fixedNow = Date(timeIntervalSince1970: 1_795_370_400)
 
-/// `fixedNow` less `seconds`, as the API sends `lastActivityAt`.
+/// `fixedNow` less `seconds`, as the API sends `latestReadingAt` and `lastActivityAt`.
 func before(_ seconds: TimeInterval) -> Date { fixedNow.addingTimeInterval(-seconds) }
 
-@Suite("Connection text")
+@Suite("Device state text")
 struct ConnectionTextTests {
-    typealias Connection = Components.Schemas.DeviceConnection
+    typealias Liveness = Components.Schemas.DeviceLiveness
 
-    @Test("Connected, plus the age when the hub has heard from the device")
-    func connected() {
-        #expect(ConnectionText.text(Connection(state: .connected, lastActivityAt: before(12)), now: fixedNow)
-            == "Connected · last heard 12 s ago")
-        #expect(ConnectionText.text(Connection(state: .connected, lastActivityAt: nil), now: fixedNow)
-            == "Connected")
+    @Test("Live, Online or Offline, plus the latest Reading's age")
+    func states() {
+        #expect(ConnectionText.text(Liveness(state: .live, latestReadingAt: before(3)), now: fixedNow)
+            == "Live · last Reading 3 s ago")
+        #expect(ConnectionText.text(Liveness(state: .online, latestReadingAt: before(184)), now: fixedNow)
+            == "Online · last Reading 3 min 4 s ago")
+        #expect(ConnectionText.text(Liveness(state: .offline, latestReadingAt: before(26 * 3600)), now: fixedNow)
+            == "Offline · last Reading 26 h 0 min ago")
     }
 
-    @Test("Offline · last heard <age> ago")
-    func offlineHeard() {
-        #expect(ConnectionText.text(Connection(state: .disconnected, lastActivityAt: before(184)), now: fixedNow)
-            == "Offline · last heard 3 min 4 s ago")
-        #expect(ConnectionText.text(
-            Connection(state: .disconnected, lastActivityAt: before(26 * 3600)), now: fixedNow
-        ) == "Offline · last heard 26 h 0 min ago")
+    @Test("no Readings yet, when the Device has sent none since it was claimed")
+    func noReadings() {
+        #expect(ConnectionText.text(Liveness(state: .online, latestReadingAt: nil), now: fixedNow)
+            == "Online · no Readings yet")
+        #expect(ConnectionText.text(Liveness(state: .offline, latestReadingAt: nil), now: fixedNow)
+            == "Offline · no Readings yet")
     }
 
-    @Test("Offline · never heard from")
-    func neverHeard() {
-        #expect(ConnectionText.text(Connection(state: .disconnected, lastActivityAt: nil), now: fixedNow)
-            == "Offline · never heard from")
-    }
-
-    @Test("Status unknown, for an unknown state or no connection at all")
+    @Test("Status unknown when MeatGeek does not know the state, with the age when it has one")
     func unknown() {
-        #expect(ConnectionText.text(Connection(state: .unknown, lastActivityAt: nil), now: fixedNow)
-            == "Status unknown")
+        #expect(ConnectionText.text(Liveness(state: nil, latestReadingAt: nil), now: fixedNow) == "Status unknown")
+        #expect(ConnectionText.text(Liveness(state: nil, latestReadingAt: before(600)), now: fixedNow)
+            == "Status unknown · last Reading 10 min 0 s ago")
         #expect(ConnectionText.text(nil, now: fixedNow) == "Status unknown")
     }
 
-    @Test("a hub clock ahead of ours reads as 0 s, never a negative age")
+    @Test("a device clock ahead of ours reads as 0 s, never a negative age")
     func clockAhead() {
-        #expect(ConnectionText.text(Connection(state: .connected, lastActivityAt: before(-5)), now: fixedNow)
-            == "Connected · last heard 0 s ago")
+        #expect(ConnectionText.text(Liveness(state: .live, latestReadingAt: before(-5)), now: fixedNow)
+            == "Live · last Reading 0 s ago")
     }
 
     @Test("durations: seconds, minutes and seconds, hours and minutes", arguments: [
@@ -65,9 +61,9 @@ struct ConnectionTextTests {
     @Test("an age of exactly 12 s on millisecond dates is 12 s, not 11")
     func millisecondDates() throws {
         let decoder = APIClientFactory.makeJSONDecoder()
-        let heard = try decoder.decode(Date.self, from: Data(#""2026-11-22T17:59:48.123Z""#.utf8))
+        let reading = try decoder.decode(Date.self, from: Data(#""2026-11-22T17:59:48.123Z""#.utf8))
         let now = try decoder.decode(Date.self, from: Data(#""2026-11-22T18:00:00.123Z""#.utf8))
-        #expect(ConnectionText.lastHeard(heard, now: now) == "last heard 12 s ago")
+        #expect(ConnectionText.lastReading(reading, now: now) == "last Reading 12 s ago")
     }
 }
 
@@ -181,13 +177,20 @@ enum DeviceFixtures {
 
     static func device(
         _ id: String, _ name: String,
-        connection: Components.Schemas.DeviceConnection? = .init(state: .connected, lastActivityAt: before(12))
+        connection: Components.Schemas.DeviceConnection? = .init(state: .connected, lastActivityAt: before(12)),
+        liveness: Components.Schemas.DeviceLiveness? = .init(state: .live, latestReadingAt: before(12))
     ) -> Device {
-        Device(id: id, userId: "tid:oid", name: name, model: "MeatGeek V1", isActive: true, connection: connection)
+        Device(
+            id: id, userId: "tid:oid", name: name, model: "MeatGeek V1", isActive: true,
+            connection: connection, liveness: liveness
+        )
     }
 
     static let box = device("box", "Brisket Box")
-    static let kettle = device("kettle", "Kettle", connection: .init(state: .disconnected, lastActivityAt: nil))
+    static let kettle = device(
+        "kettle", "Kettle", connection: .init(state: .disconnected, lastActivityAt: nil),
+        liveness: .init(state: .offline, latestReadingAt: nil)
+    )
 
     static func error(
         _ code: Components.Schemas.ErrorCode, _ message: String, _ requestID: String = "req-1"
@@ -244,15 +247,15 @@ final class DeviceList: @unchecked Sendable {
 struct DevicesModelTests {
     typealias F = DeviceFixtures
 
-    @Test("lists the devices, ages each connection on the clock read once when the list answered")
+    @Test("lists the devices, ages each latest Reading on the clock read once when the list answered")
     func list() async {
         let calls = Calls()
         let clock = FixedClock()
         let (_, model) = await F.loaded(F.api(calls: calls), clock: clock)
 
         #expect(model.list == .loaded(devices: [F.box, F.kettle], readAt: fixedNow))
-        #expect(model.connectionText(for: F.box) == "Connected · last heard 12 s ago")
-        #expect(model.connectionText(for: F.kettle) == "Offline · never heard from")
+        #expect(model.connectionText(for: F.box) == "Live · last Reading 12 s ago")
+        #expect(model.connectionText(for: F.kettle) == "Offline · no Readings yet")
         #expect(clock.readCount == 1)
         #expect(calls.count("getDevices") == 1)
         #expect(model.activeCooksProblem == nil)
@@ -702,8 +705,8 @@ struct TemperatureUnitModelTests {
         // read; nothing is re-read.
         let device = try #require(model.device(id: "box"))
         #expect(device.configuration == .init(temperatureUnit: .celsius, pollingInterval: 30))
-        #expect(device.connection == F.box.connection)
-        #expect(model.connectionText(for: device) == "Connected · last heard 12 s ago")
+        #expect(device.liveness == F.box.liveness)
+        #expect(model.connectionText(for: device) == "Live · last Reading 12 s ago")
         #expect(calls.count("getDevices") == 1)
     }
 
@@ -1053,7 +1056,7 @@ struct ClaimDeviceModelTests {
 @Suite("UI test mode's devices")
 @MainActor
 struct StubDevicesTests {
-    @Test("two seeded devices, claim with the one code, rename, release; last heard on the fixed clock")
+    @Test("two seeded devices, claim with the one code, rename, release; Reading ages on the fixed clock")
     func flow() async throws {
         let session = UITestMode.makeSession(environment: ["MEATGEEK_UI_TEST": "1"])
         await session.restore()
@@ -1064,8 +1067,8 @@ struct StubDevicesTests {
         #expect(model.devices.map(\.id) == [StubDevices.connectedID, StubDevices.neverHeardID])
         let connected = try #require(model.device(id: StubDevices.connectedID))
         let neverHeard = try #require(model.device(id: StubDevices.neverHeardID))
-        #expect(model.connectionText(for: connected) == "Connected · last heard 12 s ago")
-        #expect(model.connectionText(for: neverHeard) == "Offline · never heard from")
+        #expect(model.connectionText(for: connected) == "Live · last Reading 12 s ago")
+        #expect(model.connectionText(for: neverHeard) == "Offline · no Readings yet")
         #expect(model.activeCooksProblem == nil)
 
         let wrong = ClaimDeviceModel(devices: model, deviceID: StubDevices.claimableID)
@@ -1079,7 +1082,7 @@ struct StubDevicesTests {
         claim.name = "Brisket Box"
         let device = try #require(await claim.submit())
         #expect(model.device(id: StubDevices.claimableID)?.name == "Brisket Box")
-        #expect(model.connectionText(for: device) == "Connected · last heard 3 s ago")
+        #expect(model.connectionText(for: device) == "Online · no Readings yet")
 
         let rename = RenameDeviceModel(device: device, devices: model)
         rename.name = "Pork Shed"

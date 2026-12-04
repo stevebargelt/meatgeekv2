@@ -23,7 +23,7 @@ public enum UITestMode {
     static let account = SignedInAccount(displayName: accountName, email: accountEmail)
 
     /// The clock in UI test mode: always 2026-11-22T18:00:00Z. The stub's
-    /// device timestamps and the devices list's "last heard" ages are both
+    /// device timestamps and the devices list's "last Reading" ages are both
     /// measured on it, so the text is the same on every run.
     public static let fixedNow = Date(timeIntervalSince1970: 1_795_370_400)
 

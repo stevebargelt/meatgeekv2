@@ -533,9 +533,6 @@
   "apps/web/src/devices/connection.spec.tsx": {
     "@typescript-eslint/consistent-type-assertions": 1
   },
-  "apps/web/src/devices/connection.ts": {
-    "@typescript-eslint/switch-exhaustiveness-check": 1
-  },
   "apps/web/src/devices/device-row.tsx": {
     "@typescript-eslint/no-misused-promises": 1
   },

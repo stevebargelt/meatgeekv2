@@ -21,9 +21,10 @@ const DEVICE: Device = {
   model: 'MeatGeek',
   location: 'Patio',
   isActive: true,
-  // HAR-143: the fake API lists it as the real one does, with the connection
-  // it read from IoT Hub: connected, heard from 12 s before the frozen now.
+  // The fake API lists it as the real one does: connected to IoT Hub (HAR-143)
+  // and Live (#297), its latest Reading 12 s before the frozen now.
   connection: { state: 'connected', lastActivityAt: frozenIso(-12_000) },
+  liveness: { state: 'live', latestReadingAt: frozenIso(-12_000) },
   configuration: { temperatureUnit: 'fahrenheit', pollingInterval: 30 },
 };
 
@@ -151,7 +152,7 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
   await expect(page).toHaveURL(/\/$/);
   const row = page.getByRole('row').filter({ hasText: DEVICE.name });
   await expect(row).toContainText(DEVICE.id);
-  await expect(row.getByTestId('device-connection')).toHaveText('Connected · last heard 12 s ago');
+  await expect(row.getByTestId('device-connection')).toHaveText('Live · last Reading 12 s ago');
   await row.getByRole('button', { name: 'Start cook' }).click();
   const form = page.getByRole('form', { name: `Start a cook on ${DEVICE.name}` });
   await form.getByLabel('Name', { exact: true }).fill('Saturday brisket');
