@@ -33,8 +33,10 @@ An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `pa
 Run from the repository root. Install: `corepack npm ci`.
 
 Before every push: `bash tools/agent-precheck.sh` (lint, test, typecheck and build for each Nx project the branch
-changes, the lint baseline over every TypeScript project, and the no-real-time guard). Go, Terraform and iOS checks
-are below.
+changes, the lint baseline over every TypeScript project, the no-real-time guard, and `prettier --check` on the files
+the branch changes). Go, Terraform and iOS checks are below. Fix formatting with `npx prettier --write <file>`;
+`.prettierignore` lists what Prettier skips. CI's `lint-and-test` (its `api` leg) runs the same Prettier check:
+`bash tools/format-check/check-changed.sh <base>`.
 
 TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`). CI's
 `lint-and-test` job runs these two per project; the third line runs them for all five:
