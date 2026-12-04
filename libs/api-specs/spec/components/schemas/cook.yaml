@@ -251,10 +251,12 @@ AlarmKind:
     Smoker Probe stayed outside Smoker Target ± Smoker Range for 2 minutes
     after Smoker Ready. `foodProbeLost` (#298): a Food Port that has a Cut
     sent no temperature (unplugged or open circuit) on every Reading for 30
-    seconds.
+    seconds. `deviceSilent` (#297): during the Cook the Device has not been
+    Live (no Reading for 3 reading intervals) for 2 minutes.
   enum:
     - smokerOutOfRange
     - foodProbeLost
+    - deviceSilent
 
 Alarm:
   type: object
@@ -277,7 +279,9 @@ Alarm:
     raisedAt:
       type: string
       format: date-time
-      description: Timestamp of the Reading that raised it (device clock).
+      description: |
+        Timestamp of the Reading that raised it (device clock); for
+        `deviceSilent`, when the server found the Device silent (server clock).
     temperature:
       type: number
       format: double
@@ -302,8 +306,9 @@ Alarm:
         When it cleared: the second Reading back inside the Smoker Range,
         or the second Reading in a row with a temperature for the Food Port,
         or the first Reading after the Food Port lost its Cut (device clock);
-        or a Smoker Target change (`smokerOutOfRange` only) or the Cook's
-        stop (server clock).
+        or a Smoker Target change (`smokerOutOfRange` only), a Reading
+        arriving (`deviceSilent`: buffered Readings sent on reconnect count)
+        or the Cook's stop (server clock).
 
 UpdateSmokerTargetRequest:
   type: object

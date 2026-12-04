@@ -342,6 +342,8 @@ export async function recordTargetsReachedHandler(
   // message was never delivered, and the retry cannot tell which cooks it named.
   const changed: SignalROutputMessage[] = [];
   const resend = (context.retryContext?.retryCount ?? 0) > 0;
+  // #297: when this batch reached the API, for the Device Silent Alarm.
+  const arrivedAt = deps.now();
   const outcomes = await Promise.all(
     [...devices.values()].map(async device => {
       const none = { alerts: NO_ALERTS, activityUpdates: 0, tagMismatch: 0 };
@@ -356,6 +358,7 @@ export async function recordTargetsReachedHandler(
           kind: 'readingsArrived',
           deviceId: device.deviceId,
           readings: device.readings,
+          arrivedAt,
         });
         // The version the write was made from: the last one `change` ran on.
         let before: StoredCookDocument | undefined;

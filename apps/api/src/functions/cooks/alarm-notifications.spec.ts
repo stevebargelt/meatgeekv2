@@ -325,6 +325,19 @@ describe('#296 Alarm Notifications on a timer', () => {
     });
   });
 
+  it('says the Device is silent for a Device Silent Alarm (#297)', async () => {
+    const silent: Alarm = { id: `deviceSilent:${RAISED}`, kind: 'deviceSilent', raisedAt: RAISED };
+    const w = world(cook({ alarms: [silent] }));
+    await w.tick(0);
+    expect(w.sent[0].payload).toMatchObject({
+      aps: {
+        alert: { title: 'Sunday brisket: Device Silent, no Reading for 2 minutes' },
+        category: ALARM_CATEGORY,
+      },
+      alarmId: silent.id,
+    });
+  });
+
   it('sends nothing for a cook that stopped after it was listed', async () => {
     const w = world(cook());
     const repository = w.deps.getRepository();

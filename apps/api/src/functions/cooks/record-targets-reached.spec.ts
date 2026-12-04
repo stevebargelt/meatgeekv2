@@ -263,19 +263,23 @@ describe('recordTargetsReachedHandler', () => {
     expect((await h.cook()).targetsReached).toEqual({ probe1: { reachedAt: at(2) } });
   });
 
-  it('writes the cook only when its state changes', async () => {
+  it('writes the cook only when its state changes or its Device is heard (#297)', async () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     // No lock-screen channel, so only the rule and the alerts write (#250).
     h.lockScreen.createsChannels = false;
 
+    // #297: each batch records when the Device was heard, so a batch that
+    // changes no rule writes that alone.
     await h.send({ n: 1, food1Temp: 150 }, { n: 2, food1Temp: 160 });
-    expect(h.container.replaces).toHaveLength(0);
+    expect(h.container.replaces).toHaveLength(1);
 
-    // The reach is written, then its alert is recorded: two writes, once.
+    // The reach is written with the batch's arrival, then its alert is
+    // recorded: two writes, once. The next batch writes its arrival only.
     await h.send({ n: 3, food1Temp: 204 }, { n: 4, food1Temp: 205 });
+    expect(h.container.replaces).toHaveLength(3);
     await h.send({ n: 5, food1Temp: 205 }, { n: 6, food1Temp: 206 });
-    expect(h.container.replaces).toHaveLength(2);
+    expect(h.container.replaces).toHaveLength(4);
   });
 
   it('never returns the pending reading: the cook carries reached channels only', async () => {
@@ -423,10 +427,7 @@ describe('recordTargetsReachedHandler', () => {
 
       const smoker = new Harness();
       smoker.startCook({ grill: 225 });
-      const ready = await smoker.send(
-        { n: 1, smokerTemp: 226 },
-        { n: 2, smokerTemp: 227 }
-      );
+      const ready = await smoker.send({ n: 1, smokerTemp: 226 }, { n: 2, smokerTemp: 227 });
       expect(smokerReadyOf(smoker)).toMatchObject({ state: 'ready' });
       expect(outputsOf(ready)).toEqual([]);
     });
@@ -442,9 +443,9 @@ describe('recordTargetsReachedHandler', () => {
       ]);
       h.now = new Date(at(2));
 
-      await expect(recordTargetsReachedHandler(batch.events, batch.context, h.deps)).rejects.toThrow(
-        TargetsNotRecordedError
-      );
+      await expect(
+        recordTargetsReachedHandler(batch.events, batch.context, h.deps)
+      ).rejects.toThrow(TargetsNotRecordedError);
       // The host drops the output of an invocation that throws.
       expect(outputsOf(batch.context)).toHaveLength(1);
 

@@ -179,10 +179,12 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
     it('registers the heartbeat timer, pointing at this handler on this schedule', () => {
       // The heartbeat's evidence is its own marker line (STORAGE_HEARTBEAT_MARKER),
       // so the other timers (#252 restartCookActivities, #231 deviceSilence, #296
-      // alarmNotifications) do not make it ambiguous. Any further timer is added here on purpose.
+      // alarmNotifications, #297 deviceSilentAlarms) do not make it ambiguous. Any
+      // further timer is added here on purpose.
       expect(Object.keys(timerRegistrations).sort()).toEqual([
         'alarmNotifications',
         'deviceSilence',
+        'deviceSilentAlarms',
         'restartCookActivities',
         'storageHeartbeat',
       ]);

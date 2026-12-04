@@ -779,14 +779,36 @@ export class CooksRepository {
   async listCooksWithUnacknowledgedAlarms(
     maxItemCount = MAX_PAGE_SIZE
   ): Promise<Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>> {
+    return this.listRunningCooks(
+      ' AND EXISTS(SELECT VALUE a FROM a IN c.alarms' +
+        ' WHERE NOT IS_DEFINED(a.clearedAt) AND NOT IS_DEFINED(a.acknowledgedAt))',
+      maxItemCount
+    );
+  }
+
+  /**
+   * #297: every running cook, across every owner, for the Device Silent
+   * timer: ids, owners and devices only, every page up to `maxItemCount`.
+   * Running cooks are few (one per device at most).
+   */
+  async listActiveCooks(
+    maxItemCount = MAX_PAGE_SIZE
+  ): Promise<Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>> {
+    return this.listRunningCooks('', maxItemCount);
+  }
+
+  /** The running cooks (not lock documents) matching `and`, ids only, to the cap. */
+  private async listRunningCooks(
+    and: string,
+    maxItemCount: number
+  ): Promise<Array<Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>>> {
     const iterator = this.container.items.query<
       Pick<StoredCookDocument, 'id' | 'userId' | 'deviceId'>
     >(
       {
         query:
           "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)" +
-          ' AND EXISTS(SELECT VALUE a FROM a IN c.alarms' +
-          ' WHERE NOT IS_DEFINED(a.clearedAt) AND NOT IS_DEFINED(a.acknowledgedAt))',
+          and,
       },
       { maxItemCount }
     );

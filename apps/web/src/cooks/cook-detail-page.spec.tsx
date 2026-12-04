@@ -1076,6 +1076,23 @@ describe('cook detail: Alarms (#296)', () => {
     expect(within(first).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();
   });
 
+  it('says the Device is silent on a Device Silent Alarm (#297)', async () => {
+    const silent = {
+      id: `deviceSilent:${RAISED_AT}`,
+      kind: 'deviceSilent' as const,
+      raisedAt: RAISED_AT,
+    };
+    alarmApi({ ...COOK, alarms: [silent] }, () => jsonResponse(500, {}));
+    renderPages('/cooks/cook-1');
+
+    const alarm = await screen.findByRole('alert', { name: 'Alarm' });
+    expect(alarm.textContent).toContain(
+      `Device Silent: no Reading for 2 minutes, since ${formatDateTime(RAISED_AT)}`
+    );
+    expect(alarm.textContent).not.toMatch(/°|Smoker/);
+    expect(within(alarm).getByRole('button', { name: 'Acknowledge' })).toBeTruthy();
+  });
+
   it('shows the problem when acknowledging fails, and keeps the button', async () => {
     alarmApi({ ...COOK, alarms: [OPEN] }, () =>
       jsonResponse(409, { error: 'COOK_NOT_ACTIVE', message: 'not running', requestId: 'r' })

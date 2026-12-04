@@ -731,7 +731,11 @@ describe('MG-59 cooks repository', () => {
 
   describe('#296 listCooksWithUnacknowledgedAlarms — cross-partition, every page to the cap', () => {
     type Listed = { id: string; userId: string; deviceId: string };
-    const listed = (n: number): Listed => ({ id: `cook-${n}`, userId: `owner-${n}`, deviceId: `d-${n}` });
+    const listed = (n: number): Listed => ({
+      id: `cook-${n}`,
+      userId: `owner-${n}`,
+      deviceId: `d-${n}`,
+    });
 
     /** A container whose query answers `pages` one per fetchNext. */
     function pagedContainer(pages: Listed[][]) {
@@ -771,6 +775,25 @@ describe('MG-59 cooks repository', () => {
       ]);
     });
 
+    it('#297 listActiveCooks asks for every running cook, not lock documents, ids only', async () => {
+      const { container, queries, fetches } = pagedContainer([[listed(1)], [listed(2)]]);
+
+      await expect(
+        new mod.CooksRepository(container, storedCookRules).listActiveCooks(25)
+      ).resolves.toEqual([listed(1), listed(2)]);
+
+      expect(fetches()).toBe(2);
+      expect(queries).toEqual([
+        {
+          spec: {
+            query:
+              "SELECT c.id, c.userId, c.deviceId FROM c WHERE c.status = 'active' AND NOT IS_DEFINED(c.docType)",
+          },
+          options: { maxItemCount: 25 },
+        },
+      ]);
+    });
+
     it('reads every page while more are reported', async () => {
       const { container, fetches } = pagedContainer([[listed(1)], [], [listed(2), listed(3)]]);
 
@@ -783,13 +806,20 @@ describe('MG-59 cooks repository', () => {
     it('stops reading at the cap, and returns no more than it', async () => {
       const full = pagedContainer([[listed(1), listed(2)], [listed(3)]]);
       await expect(
-        new mod.CooksRepository(full.container, storedCookRules).listCooksWithUnacknowledgedAlarms(2)
+        new mod.CooksRepository(full.container, storedCookRules).listCooksWithUnacknowledgedAlarms(
+          2
+        )
       ).resolves.toEqual([listed(1), listed(2)]);
       expect(full.fetches()).toBe(1);
 
-      const over = pagedContainer([[listed(1), listed(2)], [listed(3), listed(4)]]);
+      const over = pagedContainer([
+        [listed(1), listed(2)],
+        [listed(3), listed(4)],
+      ]);
       await expect(
-        new mod.CooksRepository(over.container, storedCookRules).listCooksWithUnacknowledgedAlarms(3)
+        new mod.CooksRepository(over.container, storedCookRules).listCooksWithUnacknowledgedAlarms(
+          3
+        )
       ).resolves.toEqual([listed(1), listed(2), listed(3)]);
     });
   });
@@ -1020,7 +1050,9 @@ describe('MG-59 cooks repository', () => {
         smokerReady: { state: 'ready', readyAt: '2026-08-24T07:10:05Z', temperature: 240 },
       });
       // Absent optional fields stay absent — no undefined keys are introduced.
-      expect(Object.keys(mod.projectCook(sampleCook(), storedCookRules))).toEqual(Object.keys(sampleCook()));
+      expect(Object.keys(mod.projectCook(sampleCook(), storedCookRules))).toEqual(
+        Object.keys(sampleCook())
+      );
     });
 
     it('startCook returns the projected cook, created or replayed', async () => {

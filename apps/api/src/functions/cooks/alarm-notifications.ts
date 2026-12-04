@@ -16,6 +16,7 @@ import {
   alarmText,
   changeOn,
   cutsOf,
+  deviceSilentText,
   foodProbeLostText,
   type Alarm,
 } from './active-cook/active-cook';
@@ -158,16 +159,18 @@ export async function sendDueAlarmNotifications(
         for (const alarm of due) {
           const temperature = alarm.temperature;
           const title =
-            alarm.kind === 'foodProbeLost'
-              ? foodProbeLostText({ alarm, cookName: cook.name, cuts: cutsOf(cook) })
-              : target === undefined || temperature === undefined
-                ? `${cook.name}: Smoker out of Range`
-                : alarmText({
-                    alarm: { ...alarm, temperature },
-                    cookName: cook.name,
-                    target,
-                    unit,
-                  });
+            alarm.kind === 'deviceSilent'
+              ? deviceSilentText({ cookName: cook.name })
+              : alarm.kind === 'foodProbeLost'
+                ? foodProbeLostText({ alarm, cookName: cook.name, cuts: cutsOf(cook) })
+                : target === undefined || temperature === undefined
+                  ? `${cook.name}: Smoker out of Range`
+                  : alarmText({
+                      alarm: { ...alarm, temperature },
+                      cookName: cook.name,
+                      target,
+                      unit,
+                    });
           const outcome = await sendToPhones(
             alarmPayload(cook.id, alarm, title),
             tokens,

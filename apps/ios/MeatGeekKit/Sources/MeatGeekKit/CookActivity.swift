@@ -356,8 +356,8 @@ public enum CookActivityPresenter {
         let what: String
         switch alarm.kind {
         case .smokerOutOfRange: what = "Smoker out of Range"
-        // #298: the server puts only a Smoker out of Range Alarm here.
-        case .foodProbeLost: return nil
+        // #297, #298: the server puts only a Smoker out of Range Alarm here.
+        case .foodProbeLost, .deviceSilent: return nil
         }
         let unit = state.temperatureUnit
         let target = state.targetTemps?.grill.map { " (target \(degrees($0, unit: unit)))" } ?? ""

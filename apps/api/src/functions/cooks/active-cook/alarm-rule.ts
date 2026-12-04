@@ -154,6 +154,7 @@ function withStored(stored: AlarmRuleStored): AlarmRuleStored {
   if (stored.notifiedAt !== undefined && Object.keys(stored.notifiedAt).length > 0) {
     out.notifiedAt = stored.notifiedAt;
   }
+  if (stored.deviceHeardAt !== undefined) out.deviceHeardAt = stored.deviceHeardAt;
   return out;
 }
 
@@ -449,6 +450,11 @@ export function foodProbeLostText(input: {
   return cut === undefined
     ? `${input.cookName}: Food Probe Lost on ${port}`
     : `${input.cookName}: Food Probe Lost for ${cut.name} on ${port}`;
+}
+
+/** #297: "Sunday cook: Device Silent, no Reading for 2 minutes". */
+export function deviceSilentText(input: { readonly cookName: string }): string {
+  return `${input.cookName}: Device Silent, no Reading for 2 minutes`;
 }
 
 /** The APNs payload of an Alarm's Notification. No token, no user id. */
