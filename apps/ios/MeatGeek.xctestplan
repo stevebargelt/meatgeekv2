@@ -47,6 +47,13 @@
     },
     {
       "target" : {
+        "containerPath" : "container:MeatGeekKit",
+        "identifier" : "MeatGeekTelemetryTests",
+        "name" : "MeatGeekTelemetryTests"
+      }
+    },
+    {
+      "target" : {
         "containerPath" : "container:MeatGeek.xcodeproj",
         "identifier" : "A10000000000000000000039",
         "name" : "MeatGeekMSALTests"

@@ -557,15 +557,18 @@ module "monitoring" {
   # Sign-in success and Reading to screen from the web app's RUM (#599).
   browser_rum_enabled                 = var.browser_rum_enabled
   browser_rum_application_insights_id = one(azurerm_application_insights.browser_rum[*].id)
-  iot_hub_id                          = module.iot_hub.iot_hub_id
-  cosmos_db_id                        = module.cosmos_db.cosmos_account_id
-  function_app_id                     = module.azure_functions.function_app_id
-  signalr_id                          = module.signalr.signalr_service_id
-  subscription_id                     = data.azurerm_client_config.current.subscription_id
-  ingestion_cap_gb                    = var.ingestion_cap_gb
-  secondary_budget_limit              = var.secondary_budget_limit
-  admin_email                         = var.admin_email
-  budget_limit                        = var.budget_limit
+  # Sign-in success and Reading to screen from the iOS app, in the workspace (#599).
+  client_metrics_enabled      = var.device_metrics_enabled
+  client_metrics_workspace_id = one(module.device_metrics[*].monitor_workspace_id)
+  iot_hub_id                  = module.iot_hub.iot_hub_id
+  cosmos_db_id                = module.cosmos_db.cosmos_account_id
+  function_app_id             = module.azure_functions.function_app_id
+  signalr_id                  = module.signalr.signalr_service_id
+  subscription_id             = data.azurerm_client_config.current.subscription_id
+  ingestion_cap_gb            = var.ingestion_cap_gb
+  secondary_budget_limit      = var.secondary_budget_limit
+  admin_email                 = var.admin_email
+  budget_limit                = var.budget_limit
 
   tags = local.common_tags
 

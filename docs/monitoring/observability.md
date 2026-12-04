@@ -13,7 +13,7 @@ alert updates this page in the same pull request.
 | Azure resources | Diagnostic logs and metrics from IoT Hub, Cosmos DB, the Function App and SignalR (`modules/monitoring/main.tf`) | the same Log Analytics workspace |
 | `data-pusher`, `device-controller` (the Device) | OpenTelemetry spans and RED metrics: data-pusher's ([below](#data-pusher-metrics), #590) and device-controller's ([below](#device-controller-red-metrics), #591). Dropped on a Device with no `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector on the Pi (`meatgeek-otelcol`, #584), which sends them, and the two units' journald lines as logs, to Azure Monitor; no Pi has been seen sending yet ([The Device](#the-device)) |
 | `web` | Sessions, page views, unhandled exceptions, fetch dependencies, Reading-to-screen latency, sign-in outcomes and web vitals, through the Application Insights JavaScript SDK, when `config.json` has a `rumConnectionString` ([web app: Telemetry](../applications/web-app.md#telemetry)); every API call and `POST /negotiate` carries a `traceparent` | Application Insights `<prefix>-web-rum` (`meatgeek-v2-dev-web-rum`), browser only, local auth on, in the same workspace ([ADR 0005](../adr/0005-data-service-keys-in-state-are-inert.md)); its connection string is the Terraform output `browser_rum_connection_string` |
-| iOS app | A client span for every API call and `POST /negotiate` (OpenTelemetry Swift, `OpenTelemetryRequestTracer`), exported as OTLP/HTTP protobuf to the API's `/otlp/v1/traces` with the User's token; each call carries that span's `traceparent` ([iOS app: API client](../../apps/ios/README.md#api-client)), so the API's request joins the app's trace under the trace id it returns as `X-Request-ID`, which the app's problem messages show as "Trace ID". Metrics (`OpenTelemetryAppMetrics`, #597), exported every 30 s to `/otlp/v1/metrics`: `app_launch_ms`, `app_foreground_ms`, `app_errors` (`meatgeek.operation_id`, `error.type`), `sign_in_success` (1 or 0) and `reading_to_screen_ms` ([iOS app: API client](../../apps/ios/README.md#api-client)). The API's `POST /otlp/v1/traces` and `POST /otlp/v1/metrics` (#595) take a signed-in client's OTLP/HTTP protobuf, cap it at 512 KiB and 30 requests a minute per User (per API instance), set `service.name` to `meatgeek-ios`, keep only the attribute keys allow-listed in `apps/api/src/functions/otlp/otlp-scrub.ts`, and forward it under the Function App's identity; there is no logs route | spans: the native-OTLP DCR into the Log Analytics workspace (OTel tables); metrics: the Azure Monitor workspace `<prefix>-amw`. Only where the Function App has `MEATGEEK_OTLP_TRACES_ENDPOINT` / `MEATGEEK_OTLP_METRICS_ENDPOINT` (dev); elsewhere the routes answer 503 `TELEMETRY_UNAVAILABLE` |
+| iOS app | A client span for every API call and `POST /negotiate` (OpenTelemetry Swift, `OpenTelemetryRequestTracer`), exported as OTLP/HTTP protobuf to the API's `/otlp/v1/traces` with the User's token; each call carries that span's `traceparent` ([iOS app: API client](../../apps/ios/README.md#api-client)), so the API's request joins the app's trace under the trace id it returns as `X-Request-ID`, which the app's problem messages show as "Trace ID". Metrics (`OpenTelemetryAppMetrics`, #597), exported every 30 s with delta temporality (#599) to `/otlp/v1/metrics`: `app_launch_ms`, `app_foreground_ms`, `app_errors` (`meatgeek.operation_id`, `error.type`), `sign_in_success` (1 or 0) and `reading_to_screen_ms` ([iOS app: API client](../../apps/ios/README.md#api-client)). The API's `POST /otlp/v1/traces` and `POST /otlp/v1/metrics` (#595) take a signed-in client's OTLP/HTTP protobuf, cap it at 512 KiB and 30 requests a minute per User (per API instance), set `service.name` to `meatgeek-ios`, keep only the attribute keys allow-listed in `apps/api/src/functions/otlp/otlp-scrub.ts`, and forward it under the Function App's identity; there is no logs route | spans: the native-OTLP DCR into the Log Analytics workspace (OTel tables); metrics: the Azure Monitor workspace `<prefix>-amw`. Only where the Function App has `MEATGEEK_OTLP_TRACES_ENDPOINT` / `MEATGEEK_OTLP_METRICS_ENDPOINT` (dev); elsewhere the routes answer 503 `TELEMETRY_UNAVAILABLE` |
 
 The workspace has a daily ingestion cap (`ingestion_cap_gb`, 2 GB in dev). The two [ingestion alerts](#ingestion-cap-reached-severity-1)
 watch it.
@@ -281,6 +281,7 @@ These are the alerts live in dev today. All of them except the subscription budg
 | `lock-screen-activity-updates` | `azurerm_monitor_scheduled_query_rules_alert_v2.lock_screen_activity_updates` | log search, App Insights | 2 |
 | `reading-to-screen` | `azurerm_monitor_scheduled_query_rules_alert_v2.reading_to_screen` | log search, App Insights (`<prefix>-web-rum`; the API's without browser RUM) | 2 |
 | `sign-in-success` | `azurerm_monitor_scheduled_query_rules_alert_v2.sign_in_success` (only with `browser_rum_enabled`) | log search, App Insights `<prefix>-web-rum` | 2 |
+| `ios-rum` (rules `ios-sign-in-success`, `ios-reading-to-screen`) | `azurerm_monitor_alert_prometheus_rule_group.ios_rum` (only with `device_metrics_enabled`) | Prometheus rule group, Azure Monitor workspace `<prefix>-amw` | 2 |
 | `role-assignment-write` | `azurerm_monitor_activity_log_alert.role_assignment_write` | activity log | — |
 | `user-assigned-identity-write` | `azurerm_monitor_activity_log_alert.user_assigned_identity_write` | activity log | — |
 | `cosmos-sql-role-assignment-write` | `azurerm_monitor_activity_log_alert.cosmos_sql_role_assignment_write` | activity log | — |
@@ -337,11 +338,12 @@ These are the alerts live in dev today. All of them except the subscription budg
 ### User-journey objectives (severity 2)
 
 Alerts on what a User sees, not on internal errors ([#433](https://github.com/stevebargelt/meatgeekv2/issues/433)
-decision 10, #598, #599). Each is a log search rule on Application Insights, in its classic tables, evaluated every 5
+decision 10, #598, #599). Each, except `ios-rum` below, is a log search rule on Application Insights, in its classic tables, evaluated every 5
 minutes over 30 minutes (sign-in success: 1 hour), stateful (one email when the objective breaks, one when it holds
 again). Sign-in success and Reading to screen read the web app's RUM (`<prefix>-web-rum`) where `browser_rum_enabled`
 is true (dev). The iOS app's `sign_in_success` and `reading_to_screen_ms` go to the Azure Monitor workspace, which a
-log search rule cannot read, so no alert counts them yet.
+log search rule cannot read, so the same two objectives for iOS are Prometheus rules there
+([`ios-rum`](#ios-rum-severity-2)).
 
 #### `api-success` (severity 2)
 
@@ -367,6 +369,20 @@ log search rule cannot read, so no alert counts them yet.
 - **Condition:** of the web app's `sign_in_success` rows in `<prefix>-web-rum` over 1 hour (one per interactive sign-in: 1 for success, 0 for failure; silent renewals and a second redirect while one is under way are not counted, see `apps/web/src/auth/msal.ts`), the sum over the count is < `95`%. A User's own cancel (MSAL's `user_cancelled`) is left out, as `api-success` leaves out the 4xx a User caused. No sign-in in the hour, no judgement. Only where `browser_rum_enabled` is true.
 - **Do:** in `<prefix>-web-rum`, `customEvents | where name == "sign_in" and tostring(customDimensions.outcome) == "failure" | summarize count() by tostring(customDimensions.errorCode)` names MSAL's error. Then Entra's sign-in logs for the web app's registration, and the web build's `config.json` (client id, authority, redirect URI).
 - **Proof:** the query, shown going red on dev's own rows (#599 review): over a day of `meatgeek-v2-dev-web-rum` it returned `Attempts 14, Succeeded 14, SuccessPercent 100`; with one of those rows' `valueSum` set to 0 it returned `14, 13, 92.86`, under the threshold. The rule firing on a real failure has not been seen: no sign-in in dev has failed yet.
+
+#### `ios-rum` (severity 2)
+
+A Prometheus rule group on the Azure Monitor workspace `<prefix>-amw`, evaluated every 5 minutes, each rule resolving
+itself 10 minutes after its condition stops holding. Only where `device_metrics_enabled` is true (dev): the workspace
+exists only there. The iOS app records both metrics as OTLP explicit histograms and exports them every 30 s with delta
+temporality (`OpenTelemetryAppMetrics.swift`); the API forwards them. Azure stores such a histogram under its base name
+(no `_count`, `_sum` or `_bucket` series) and reads it with `histogram_count`, `histogram_sum` and `histogram_quantile`;
+delta samples are summed over the window (`sum_over_time`), not `rate()`.
+
+- **Condition, `ios-sign-in-success`:** `100 * sum(histogram_sum(sum_over_time({"sign_in_success"}[1h]))) / sum(histogram_count(sum_over_time({"sign_in_success"}[1h]))) < 95`: the 1s over all interactive sign-ins in the hour. A cancel records nothing, so it is not counted. No sign-in in the hour, no result, no judgement.
+- **Condition, `ios-reading-to-screen`:** `histogram_quantile(0.95, sum by (le) (sum_over_time({"reading_to_screen_ms"}[30m]))) > 10000`. 10 000 ms is one of the app's buckets, so the 95th percentile is over it exactly when under 95% of the Readings the live panel showed were on screen within 10 s.
+- **Do:** sign-in: the app records no span for a sign-in, so Entra's sign-in logs for the iOS app's registration name the error, and the app shows it after "Sign-in failed.". Reading to screen: as for `reading-to-screen` above, with the phone in place of the browser.
+- **Proof:** not yet shown on dev. Until #599 the app exported cumulative metrics, where Azure's OTLP ingestion requires delta, and the workspace held at most one active series over the week before (its `ActiveTimeSeries` metric), so neither query has run on iOS data, and neither has been shown going red. Microsoft's page also says a non-histogram function on a histogram metric reads only its sum; if `sum_over_time` is one of those on Azure, `histogram_count` and `histogram_quantile` over it return nothing and the rules stay silent. What shows it: once a build with delta export is on a phone signed in to dev, `histogram_count(sum_over_time({"sign_in_success"}[1h]))` and `histogram_count(sum_over_time({"reading_to_screen_ms"}[30m]))` on `meatgeek-v2-dev-amw` return at least 1 after a sign-in and a live panel, and each rule's query, run on those rows with its threshold flipped (`> 95`, `< 10000`), returns a value.
 
 ### `role-assignment-write`, `user-assigned-identity-write`, `cosmos-sql-role-assignment-write` (activity log)
 
@@ -408,8 +424,6 @@ short, none of this exists yet:
   and the Function App only. Onboarding installs the collector on the Pi (#584), but no Pi has been seen sending to
   them yet. `apps/infrastructure/otel-collector/` holds the config of an
   earlier, Container App design that Terraform no longer deploys.
-- Alerts that count the iOS app's `sign_in_success` and `reading_to_screen_ms` (in the Azure Monitor workspace, read
-  with PromQL). The web app's are live ([User-journey objectives](#user-journey-objectives-severity-2)).
 - One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,
   `<prefix>-observability`, whose one text item reads "Populated in ticket #6".
 

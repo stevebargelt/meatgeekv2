@@ -119,6 +119,14 @@ let package = Package(
                 .product(name: "SignalRClient", package: "SignalR-Client-Swift"),
             ]
         ),
+        // MeatGeekTelemetry's exporters, against the real OpenTelemetry SDK.
+        .testTarget(
+            name: "MeatGeekTelemetryTests",
+            dependencies: [
+                "MeatGeekTelemetry",
+                .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift"),
+            ]
+        ),
         // Renders the lock-screen view from its presentation value.
         .testTarget(
             name: "MeatGeekActivityTests",

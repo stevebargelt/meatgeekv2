@@ -723,3 +723,63 @@ run "browser_rum_needs_its_id" {
 
   expect_failures = [var.browser_rum_application_insights_id]
 }
+
+# The iOS app's sign_in_success and reading_to_screen_ms (#599) go through the
+# API's /otlp/v1/metrics to the Azure Monitor workspace, which only PromQL
+# reads: a Prometheus rule group there, beside the web app's log search rules.
+run "ios_rum_alerts_from_the_workspace" {
+  command = plan
+
+  variables {
+    client_metrics_enabled      = true
+    client_metrics_workspace_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Monitor/accounts/meatgeek-v2-dev-amw"
+  }
+
+  assert {
+    condition     = azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].name == "meatgeek-v2-dev-ios-rum" && azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].scopes == tolist([var.client_metrics_workspace_id])
+    error_message = "ios_rum must be <prefix>-ios-rum, scoped to the Azure Monitor workspace"
+  }
+  assert {
+    condition     = azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule_group_enabled == true && azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].interval == "PT5M"
+    error_message = "ios_rum must be on and evaluated every 5 minutes, as the log search rules are"
+  }
+  assert {
+    condition     = length([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : r if r.alert == "ios-sign-in-success" && r.expression == "100 * sum(histogram_sum(sum_over_time({\"sign_in_success\"}[1h]))) / sum(histogram_count(sum_over_time({\"sign_in_success\"}[1h]))) < 95"]) == 1
+    error_message = "ios-sign-in-success must divide the successes (the sum of the 1s) by the sign-ins over 1 hour of delta exports, and fire under 95%"
+  }
+  assert {
+    condition     = length([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : r if r.alert == "ios-reading-to-screen" && r.expression == "histogram_quantile(0.95, sum by (le) (sum_over_time({\"reading_to_screen_ms\"}[30m]))) > 10000"]) == 1
+    error_message = "ios-reading-to-screen must fire when the 95th percentile over 30 minutes is over 10 000 ms (a bucket boundary, so that is under 95% on time)"
+  }
+  assert {
+    condition     = alltrue([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : r.severity == 2 && r.enabled == true && one(r.alert_resolution).auto_resolved == true && length(r.action) == 1])
+    error_message = "each iOS rule must be severity 2, on, resolve itself, and notify the one action group"
+  }
+  assert {
+    condition     = alltrue([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : strcontains(r.annotations["description"], "iOS")])
+    error_message = "each iOS rule must say what it means in its description annotation"
+  }
+  assert {
+    condition     = contains(keys(output.prometheus_rule_group_ids), "ios_rum")
+    error_message = "prometheus_rule_group_ids must include ios_rum"
+  }
+}
+
+run "no_ios_rum_alerts_without_the_workspace" {
+  command = plan
+
+  assert {
+    condition     = length(azurerm_monitor_alert_prometheus_rule_group.ios_rum) == 0 && length(output.prometheus_rule_group_ids) == 0
+    error_message = "without client metrics (prod) there is nothing to read, so no ios_rum rule group"
+  }
+}
+
+run "client_metrics_needs_its_workspace_id" {
+  command = plan
+
+  variables {
+    client_metrics_enabled = true
+  }
+
+  expect_failures = [var.client_metrics_workspace_id]
+}

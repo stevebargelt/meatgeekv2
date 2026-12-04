@@ -47,17 +47,7 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
         resource: [String: String],
         accessToken: @escaping AccessTokenProvider
     ) {
-        let exporter = OtlpHttpMetricExporter(
-            endpoint: TelemetryEndpoints.metrics(apiBaseURL: apiBaseURL),
-            // The API takes protobuf only (JSON is a 415).
-            config: OtlpConfiguration(exportAsJson: false),
-            httpClient: BearerHTTPClient(accessToken: accessToken),
-            // Never headers from the process environment.
-            envVarHeaders: nil,
-            // A refused export (signed out, 4xx) is dropped, not queued forever.
-            requeueOnFailure: false
-        )
-        let reader = PeriodicMetricReaderBuilder(exporter: exporter)
+        let reader = PeriodicMetricReaderBuilder(exporter: Self.exporter(apiBaseURL: apiBaseURL, accessToken: accessToken))
             .setInterval(timeInterval: Self.exportInterval)
             .build()
         provider = MeterProviderSdk.builder()
@@ -78,6 +68,24 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
         signIn = meter.histogramBuilder(name: "sign_in_success")
             .setExplicitBucketBoundariesAdvice([0.5])
             .build()
+    }
+
+    /// The OTLP/HTTP exporter to `apiBaseURL`'s `/otlp/v1/metrics`.
+    static func exporter(apiBaseURL: URL, accessToken: @escaping AccessTokenProvider) -> OtlpHttpMetricExporter {
+        OtlpHttpMetricExporter(
+            endpoint: TelemetryEndpoints.metrics(apiBaseURL: apiBaseURL),
+            // The API takes protobuf only (JSON is a 415).
+            config: OtlpConfiguration(exportAsJson: false),
+            // #599: Azure Monitor's OTLP metrics ingestion wants delta
+            // temporality, and the workspace's alert rules (PromQL) sum each
+            // export's own counts. The SDK's default is cumulative.
+            aggregationTemporalitySelector: AggregationTemporality.alwaysDelta(),
+            httpClient: BearerHTTPClient(accessToken: accessToken),
+            // Never headers from the process environment.
+            envVarHeaders: nil,
+            // A refused export (signed out, 4xx) is dropped, not queued forever.
+            requeueOnFailure: false
+        )
     }
 
     public func record(_ metric: AppMetric) {

@@ -27,7 +27,7 @@ This is not an Nx project. `nx` does not build or test it; use Xcode or
 ```
 apps/ios/
 ├── MeatGeek.xcodeproj        # The app project (shared scheme: MeatGeek)
-├── MeatGeek.xctestplan       # Test plan: MeatGeekKitTests, MeatGeekLiveTests, MeatGeekActivityTests, MeatGeekMSALTests, MeatGeekUITests
+├── MeatGeek.xctestplan       # Test plan: MeatGeekKitTests, MeatGeekLiveTests, MeatGeekActivityTests, MeatGeekTelemetryTests, MeatGeekMSALTests, MeatGeekUITests
 ├── Live.xctestplan           # Test plan: MeatGeekLiveUITests, the live proof against dev
 ├── Config/                   # Build settings (xcconfig), see Signing below
 │   ├── Base.xcconfig         # Shared by every target and configuration
@@ -52,7 +52,8 @@ apps/ios/
     ├── Sources/MeatGeekActivity/ # The lock-screen activity: ActivityKit adapter, views, widget
     ├── Tests/MeatGeekKitTests/   # Unit tests (Swift Testing)
     ├── Tests/MeatGeekLiveTests/  # Hub message decoding through the SignalR client (Swift Testing)
-    └── Tests/MeatGeekActivityTests/ # Renders the lock-screen view (Swift Testing)
+    ├── Tests/MeatGeekActivityTests/ # Renders the lock-screen view (Swift Testing)
+    └── Tests/MeatGeekTelemetryTests/ # MeatGeekTelemetry's exporters against the OpenTelemetry SDK (Swift Testing)
 ```
 
 - **All logic goes in MeatGeekKit.** Models, formatting, the API client and
@@ -101,6 +102,7 @@ apps/ios/
 | `MeatGeekKitTests` | Swift package test target | |
 | `MeatGeekLiveTests` | Swift package test target: `MeatGeekLive`'s decoding | |
 | `MeatGeekActivityTests` | Swift package test target: renders the lock-screen view | |
+| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599) | |
 
 ## Prerequisites
 
@@ -149,8 +151,8 @@ xcodebuild test -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek \
 ```
 
 The `MeatGeek` scheme's test action runs the `MeatGeek` test plan, which runs
-the five test targets: `MeatGeekKitTests`, `MeatGeekLiveTests` and
-`MeatGeekActivityTests` (Swift Testing, each reported as `✔ Test run with N tests … passed`),
+the six test targets: `MeatGeekKitTests`, `MeatGeekLiveTests`,
+`MeatGeekActivityTests` and `MeatGeekTelemetryTests` (Swift Testing, each reported as `✔ Test run with N tests … passed`),
 `MeatGeekMSALTests` and `MeatGeekUITests` (XCTest, reported as
 `Executed N tests, with 0 failures`). The command exits 0 only if all pass.
 Do not add `CODE_SIGNING_ALLOWED=NO`: `MeatGeekMSALTests` runs inside the app
