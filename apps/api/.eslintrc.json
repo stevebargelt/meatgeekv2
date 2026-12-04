@@ -83,6 +83,7 @@
         "acceptance/lib/claim-refusal.ts",
         "acceptance/lib/notification-steps.ts",
         "acceptance/proofs/cooks-lifecycle.proof.ts",
+        "acceptance/proofs/device-silent.proof.ts",
         "acceptance/proofs/devices.proof.ts",
         "acceptance/proofs/device-twin.proof.ts",
         "acceptance/proofs/history-cookid.proof.ts",

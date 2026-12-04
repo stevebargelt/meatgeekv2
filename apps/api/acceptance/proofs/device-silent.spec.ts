@@ -5,7 +5,6 @@ import deviceSilentGroup, {
   RAISE_POLL,
   SILENT_SIMDEVICE_ARGS,
 } from './device-silent.proof';
-import { DEVICE_SILENT_MS as RULE_DEVICE_SILENT_MS } from '../../src/functions/cooks/active-cook/device-silent-rule';
 import {
   FakeMode,
   Run,
@@ -56,9 +55,9 @@ describe('device silent (#297, against the stub and a fake simdevice)', () => {
   const cookReads = () =>
     currentStub().requests.filter(r => r.method === 'GET' && /^\/api\/cooks\/[^/?]+$/.test(r.path));
 
-  it("waits for the API rule's 2 minutes, and its raise poll outlasts a 60 s reading interval's Live window and the 30 s timer", () => {
-    expect(DEVICE_SILENT_MS).toBe(RULE_DEVICE_SILENT_MS);
-    expect(RAISE_POLL.capMs).toBeGreaterThanOrEqual(3 * 60_000 + RULE_DEVICE_SILENT_MS + 30_000);
+  it("waits for the rule's 2 minutes (device-silent-rule.ts), and its raise poll outlasts a 60 s reading interval's Live window and the 30 s timer", () => {
+    expect(DEVICE_SILENT_MS).toBe(2 * 60 * 1000);
+    expect(RAISE_POLL.capMs).toBeGreaterThanOrEqual(3 * 60_000 + DEVICE_SILENT_MS + 30_000);
     expect(SILENT_SIMDEVICE_ARGS).toEqual([
       '--twin',
       '--count',

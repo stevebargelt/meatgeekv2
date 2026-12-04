@@ -99,14 +99,14 @@ async function sendTaggedReading(api: AcceptanceApi, id: string): Promise<SentRe
   return parseSentReading(api, readings[0]);
 }
 
-/** Polls `GET /cooks/{cookId}` until `done` holds for it, at most `pace.capMs`. */
+/** Polls `GET /cooks/{cookId}` until `find` finds the Alarm in it, at most `pace.capMs`. */
 async function pollCook(
   api: AcceptanceApi,
   id: string,
   pace: { readonly intervalMs: number; readonly capMs: number },
-  done: (response: AcceptanceResponse<Cook>) => boolean,
+  find: (response: AcceptanceResponse<Cook>) => Alarm | undefined,
   what: string
-): Promise<AcceptanceResponse<Cook>> {
+): Promise<{ response: AcceptanceResponse<Cook>; alarm: Alarm }> {
   const deadline = clock().now() + pace.capMs;
   for (;;) {
     const response = await api.request<Cook>({
@@ -115,8 +115,9 @@ async function pollCook(
       route: '/cooks/{cookId}',
     });
     api.expectStatus(response, 200);
-    if (done(response)) {
-      return response;
+    const alarm = find(response);
+    if (alarm !== undefined) {
+      return { response, alarm };
     }
     if (clock().now() + pace.intervalMs > deadline) {
       throw new ProofFailure(
@@ -222,14 +223,13 @@ export default defineProofs('device silent', () => {
         if (!heard || silentFrom === undefined) {
           throw new Error('no reading was sent by an earlier proof');
         }
-        const response = await pollCook(
+        const { response, alarm } = await pollCook(
           api,
           id,
           RAISE_POLL,
-          r => onlyDeviceSilent(api, r) !== undefined,
+          r => onlyDeviceSilent(api, r),
           'no Device Silent Alarm was raised'
         );
-        const alarm = onlyDeviceSilent(api, response)!;
         api.check(
           response,
           alarm.acknowledgedAt === undefined && alarm.clearedAt === undefined,
@@ -254,14 +254,16 @@ export default defineProofs('device silent', () => {
         }
         await sendTaggedReading(api, id);
         const backAt = clock().now();
-        const response = await pollCook(
+        const { response, alarm } = await pollCook(
           api,
           id,
           CLEAR_POLL,
-          r => onlyDeviceSilent(api, r)?.clearedAt !== undefined,
+          r => {
+            const found = onlyDeviceSilent(api, r);
+            return found?.clearedAt === undefined ? undefined : found;
+          },
           'the Device Silent Alarm was not cleared'
         );
-        const alarm = onlyDeviceSilent(api, response)!;
         api.check(
           response,
           alarm.id === raised.id && alarm.raisedAt === raised.raisedAt,
@@ -269,7 +271,7 @@ export default defineProofs('device silent', () => {
         );
         api.check(
           response,
-          Date.parse(alarm.clearedAt!) >= Date.parse(raised.raisedAt),
+          Date.parse(alarm.clearedAt ?? '') >= Date.parse(raised.raisedAt),
           `the Alarm was cleared at ${show(alarm.clearedAt)}, before it was raised at ${raised.raisedAt}`
         );
         api.metric('device-silent-cleared-ms', clock().now() - backAt);

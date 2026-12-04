@@ -125,7 +125,7 @@ interface ReadingsArrived {
  * Reading's own timestamp, so the deploy raises no Alarm on a Device that is
  * sending. Neither: from the Cook's start.
  */
-export interface DeviceSilenceChecked {
+interface DeviceSilenceChecked {
   readonly kind: 'deviceSilenceChecked';
   readonly at: Date;
   readonly liveWindowMs: number;
