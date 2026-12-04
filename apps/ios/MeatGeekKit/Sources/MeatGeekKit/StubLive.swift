@@ -129,7 +129,8 @@ public final class StubLive {
     }
 
     /// Moves UI test mode's clock on: with no new reading, the Device is no
-    /// longer Live ("… · last Reading 3 min 0 s ago").
+    /// longer Live. A push is stamped a millisecond or two after the clock,
+    /// so 180 s on reads "… · last Reading 2 min 59 s ago".
     public func advanceClock(by seconds: TimeInterval) {
         clock.advance(by: seconds)
     }

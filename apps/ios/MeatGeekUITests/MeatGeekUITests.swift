@@ -594,12 +594,12 @@ final class MeatGeekUITests: XCTestCase {
         screenshot(app, "7-chart-active-cook")
 
         // Three minutes with no reading: no longer Live (#297), with the
-        // latest Reading's age.
+        // latest Reading's age. The stub stamps its second push 2 ms after
+        // the clock, so 3 min on reads 2 min 59.998 s: "2 min 59 s". The stub
+        // Device list last said Live, which the old Reading contradicts, so
+        // the panel says "Status unknown".
         liveTestHook(app, ID.liveTestAdvanceClock)
-        let stale = app.staticTexts.matching(
-            NSPredicate(format: "identifier == %@ AND label CONTAINS ' · last Reading 3 min '", ID.liveBadge)
-        ).firstMatch
-        waitUntilExists(stale, "the not-Live badge")
+        waitUntilLabel(badge, "Status unknown · last Reading 2 min 59 s ago", "the not-Live badge")
         screenshot(app, "6-live-panel-not-live")
 
         // Below the live panel and the chart: the cook's fields and its Cut.
