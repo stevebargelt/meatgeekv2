@@ -760,7 +760,7 @@ run "ios_rum_alerts_from_the_workspace" {
     # "Rules[0].For ... must be greater than or equal to '1'"), and neither
     # validate nor plan catches it (#762).
     condition     = alltrue([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : r.for == "PT1M"])
-    error_message = "each iOS rule's for must be PT1M: Azure rejects anything under one minute, and the 1 h and 30 min windows already smooth the signal"
+    error_message = "each iOS rule's for must be PT1M: Azure rejects anything under one minute, anything up to the PT5M interval adds the same one-evaluation delay, and longer delays the alert by more evaluations"
   }
   assert {
     condition     = alltrue([for r in azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].rule : strcontains(r.annotations["description"], "iOS")])

@@ -372,10 +372,11 @@ log search rule cannot read, so the same two objectives for iOS are Prometheus r
 
 #### `ios-rum` (severity 2)
 
-A Prometheus rule group on the Azure Monitor workspace `<prefix>-amw`, evaluated every 5 minutes, each rule firing once
-its condition has held for 1 minute (`for = "PT1M"`, the least Azure accepts; the 1-hour and 30-minute windows already
-smooth the signal) and resolving itself 10 minutes after its condition stops holding. Only where `device_metrics_enabled` is true (dev): the workspace
-exists only there. The iOS app records both metrics as OTLP explicit histograms and exports them every 30 s with delta
+A Prometheus rule group on the Azure Monitor workspace `<prefix>-amw`, evaluated every 5 minutes. Each rule fires at
+the second evaluation in a row that finds its condition true, 5 minutes after the first (`for = "PT1M"`, the least
+Azure accepts: the first true evaluation only makes the alert pending; the 1-hour and 30-minute windows already smooth
+the signal), and resolves itself 10 minutes after its condition stops holding. Only where `device_metrics_enabled` is
+true (dev): the workspace exists only there. The iOS app records both metrics as OTLP explicit histograms and exports them every 30 s with delta
 temporality (`OpenTelemetryAppMetrics.swift`); the API forwards them. Azure stores such a histogram under its base name
 (no `_count`, `_sum` or `_bucket` series) and reads it with `histogram_count`, `histogram_sum` and `histogram_quantile`;
 delta samples are summed over the window (`sum_over_time`), not `rate()`.
