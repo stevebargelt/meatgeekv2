@@ -1,0 +1,849 @@
+name: CI/CD Pipeline
+
+# main only. A green run on a push to main triggers the dev infrastructure apply
+# (infra-apply-dev.yml), so adding a push branch widens what reaches that apply.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  NODE_VERSION: '24'
+  GO_VERSION: '1.21'
+  # Let corepack download the packageManager-pinned npm without an interactive prompt.
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+  # No Nx daemon in CI (#403). It did not stop the `nx lint api-specs` hangs
+  # (#405); lint-and-test's Lint step bounds those with tools/bounded-run,
+  # which also bounds web-e2e's Chromium download (#730).
+  NX_DAEMON: 'false'
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      affected-apps: ${{ steps.affected.outputs.apps }}
+      affected-libs: ${{ steps.affected.outputs.libs }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Derive affected base/head SHAs
+        uses: nrwl/nx-set-shas@3e9ad7370203c1e93d109be57f3b72eb0eb511b1 # v4.4.0
+        with:
+          main-branch-name: main
+
+      - name: Get affected projects
+        id: affected
+        run: |
+          echo "apps=$(npx nx show projects --affected --type app --json)" >> $GITHUB_OUTPUT
+          echo "libs=$(npx nx show projects --affected --type lib --json)" >> $GITHUB_OUTPUT
+
+  lint-and-test:
+    runs-on: ubuntu-latest
+    needs: setup
+    # A leg takes under 4 minutes; a hang fails at 20 instead of after 6 hours.
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        # Every Jest project in the repo is linted and tested here, web-e2e's
+        # Jest tier (apps/web-e2e/live/*.test.ts) included.
+        project: ['api', 'web', 'api-interfaces', 'api-specs', 'web-e2e']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint ${{ matrix.project }}
+        # A Lint step takes seconds, but `nx lint api-specs` stops making
+        # progress in about 1 run in 20 (#405). Past 3 minutes bounded-run prints
+        # every thread of the stuck processes, kills them and lints once more.
+        # See docs/development/ci-cd.md#a-hung-lint-step-405.
+        run: node tools/bounded-run/bounded-run.mjs --limit-seconds 180 --attempts 2 -- npx nx lint ${{ matrix.project }}
+
+      - name: Test ${{ matrix.project }}
+        run: npx nx test ${{ matrix.project }} --coverage
+
+      - name: Upload coverage reports
+        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457 # v3.1.6
+        with:
+          directory: ./coverage/${{ matrix.project }}
+          flags: ${{ matrix.project }}
+
+  # The API's Cosmos code against a real emulator: partitioning, create
+  # conflicts, transactional batches, If-Match, ORDER BY paging, requestCharge.
+  # No credential: the emulator key is a public constant in the spec file.
+  # Not the `vnext-preview` image: it ignores the page size on a single-partition
+  # ORDER BY and reports requestCharge 0 inside a batch, both of which
+  # cooks-repository.ts relies on. Its certificate is trusted through
+  # NODE_EXTRA_CA_CERTS, never by turning TLS off.
+  api-cosmos-emulator:
+    # The Windows-native emulator on windows-2025, started by
+    # .github/scripts/cosmos-emulator.ps1, as test-repeat.yml's repeat-emulator
+    # job does; keep the two in step.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Keep LF line endings
+        # The specs parse Terraform and JSON fixtures from the working tree.
+        run: git config --global core.autocrlf false
+
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test the emulator script (Pester)
+        # HAR-190: pins which localhost certificates the start step removes
+        # and what counts as the gateway's SetCertificateAcl crash.
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 5.0
+          $result = Invoke-Pester -Path ./.github/scripts/cosmos-emulator.Tests.ps1 -PassThru -Output Detailed
+          if ($result.FailedCount -gt 0 -or $result.PassedCount -eq 0) { exit 1 }
+
+      - name: Start the Cosmos emulator (bounded)
+        # Checks the image's emulator is the pinned version, removes the runner
+        # image's localhost certificates that crash its gateway, starts it with
+        # the tier's partition count, waits (at most 5 minutes) for TLS, and
+        # writes the certificate for NODE_EXTRA_CA_CERTS.
+        shell: pwsh
+        run: |
+          $cert = Join-Path $env:RUNNER_TEMP 'cosmos-emulator.pem'
+          ./.github/scripts/cosmos-emulator.ps1 start $cert
+          "NODE_EXTRA_CA_CERTS=$cert" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: API Cosmos emulator tier
+        shell: pwsh
+        env:
+          COSMOS_EMULATOR_ENDPOINT: https://localhost:8081
+        run: |
+          $sampler = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList @(
+            '-NoProfile', '-File', './.github/scripts/cosmos-emulator.ps1',
+            'sample', (Join-Path $env:RUNNER_TEMP 'cosmos-emulator/stats.log'))
+          try {
+            npx nx run api:test-emulator
+            $code = $LASTEXITCODE
+          } finally {
+            Stop-Process -Id $sampler.Id -ErrorAction SilentlyContinue
+          }
+          exit $code
+
+      - name: Cosmos emulator diagnostics
+        # HAR-113: what the emulator itself says when the tier fails: its
+        # status, processes, the error events Windows logged (a crash lands
+        # there), its own log files, and the resource samples from the run.
+        if: failure()
+        shell: pwsh
+        run: ./.github/scripts/cosmos-emulator.ps1 diagnose (Join-Path $env:RUNNER_TEMP 'cosmos-emulator')
+
+      - name: Upload Cosmos emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cosmos-emulator-diagnostics
+          path: ${{ runner.temp }}/cosmos-emulator/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The web app's browser test of the main path. Entra, the API and the SignalR
+  # hub are faked at the network edge, so it needs no secret and no environment
+  # and runs on fork pull requests: keep it that way. No path filter: a skipped
+  # job would look green.
+  web-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve the installed @playwright/test version
+        # The browser build Playwright downloads is tied to this exact version,
+        # so it is the cache key. Read from the lockfile, not package.json, so a
+        # range in package.json can never key two different installs alike.
+        id: playwright
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+
+      # No apt: the ubuntu-latest image already has every library Chromium
+      # links against (#741). `playwright install-deps` hung on a stalled
+      # Ubuntu mirror (#730, #741). See
+      # docs/development/ci-cd.md#a-hung-chromium-install-730.
+      - name: Install Chromium
+        # Next to nothing on a cache hit (2 to 12 s in the 5 logs sampled); a
+        # cold download of both builds took 7 to 9 s on a runner. 90 s, 2 attempts.
+        run: node tools/bounded-run/bounded-run.mjs --limit-seconds 90 --attempts 2 -- npx playwright install chromium
+
+      - name: Check Chromium's libraries are on the runner
+        # Fails here, naming each library, if a runner image update drops one
+        # Chromium needs. The fix is to install it, or to bring back
+        # `npx playwright install-deps chromium` (see the doc above).
+        run: |
+          set -eu
+          cache="$HOME/.cache/ms-playwright"
+          files=$(find "$cache"/chromium-* "$cache"/chromium_headless_shell-* -type f \( -name chrome -o -name chrome-headless-shell -o -name '*.so' -o -name '*.so.*' \))
+          browsers=$(printf '%s\n' "$files" | grep -c -E '/(chrome|chrome-headless-shell)$' || true)
+          if [ "$browsers" -lt 2 ]; then
+            echo "::error::Expected both chrome and chrome-headless-shell under $cache; found $browsers."
+            exit 1
+          fi
+          missing=$(printf '%s\n' "$files" | while IFS= read -r f; do ldd "$f" | sed -n "s|^[[:space:]]*\(.*not found\)\$|$f: \1|p"; done)
+          if [ -n "$missing" ]; then
+            printf '%s\n' "$missing"
+            echo "::error::Chromium needs libraries this runner image does not have (listed above)."
+            exit 1
+          fi
+          echo "Every library of $(printf '%s\n' "$files" | wc -l) Chromium files resolves."
+
+      - name: Web main-path browser test
+        run: npx nx e2e web-e2e
+
+      - name: Upload Playwright traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-e2e-playwright
+          path: dist/.playwright/web-e2e
+          retention-days: 7
+
+  build-typescript:
+    runs-on: ubuntu-latest
+    needs: setup
+    strategy:
+      matrix:
+        app: ['api', 'web']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build ${{ matrix.app }}
+        run: npx nx build ${{ matrix.app }}
+      # No build output is uploaded: nothing consumes it. app-deploy-prod.yml
+      # rebuilds the API from source at the CI'd SHA, and web-deploy-prod.yml
+      # builds the web app on its own runner. prod-deploy-split.spec.ts
+      # asserts this file names no artifact-fetching action, comments included.
+      # build-go's upload stays.
+
+  build-go:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: ['device-controller', 'data-pusher']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Go
+        uses: actions/setup-go@7b8cf10d4e4a01d4992d18a89f4d7dc5a3e6d6f4 # v4.3.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # One cache per app. Deploy Dev App and iOS Live Proof restore
+      # `Linux-go-data-pusher-<hash>` to build simdevice offline
+      # (.github/scripts/build-simdevice.sh), and only this leg saves it, after
+      # build, test and build-arm pass. A restore needs the same action, `path`
+      # list (same order) and key: change app-deploy-dev.yml and
+      # ios-live-proof.yml together with this.
+      - name: Cache Go modules
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ matrix.app }}-${{ hashFiles(format('apps/{0}/go.mod', matrix.app), format('apps/{0}/go.sum', matrix.app)) }}
+          restore-keys: |
+            ${{ runner.os }}-go-${{ matrix.app }}-
+
+      - name: Install Make
+        run: sudo apt-get update && sudo apt-get install -y make
+
+      # gofmt and go vet: the Go code had no lint at all (retro 2026-11-30).
+      - name: gofmt and go vet ${{ matrix.app }}
+        run: |
+          cd apps/${{ matrix.app }}
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "::error::gofmt -l lists files to format: run gofmt -w on them"; echo "$unformatted"; exit 1; fi
+          go vet ./...
+
+      - name: Build ${{ matrix.app }}
+        run: |
+          cd apps/${{ matrix.app }}
+          make build
+          make test
+
+      - name: Build ARM64
+        run: |
+          cd apps/${{ matrix.app }}
+          make build-arm
+
+      - name: Upload Go artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.app }}-build
+          path: apps/${{ matrix.app }}/dist/
+          retention-days: 7
+
+  # The only infrastructure job a pull request reaches, and it holds no Azure
+  # identity: specs and a repo-wide grep keep every credential string out of this
+  # file, and the first step proves none is present at runtime. A pull request
+  # gets no remote-state plan; the authoritative plan runs after merge in
+  # infra-apply-dev.yml. See docs/adr/0015-ci-applies-dev-infrastructure-after-merge.md.
+  validate-infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Declared explicitly, so the token's limits are a property of this file,
+      # not of a repository setting.
+      contents: read
+    env:
+      # Disarm ambient Azure auth: even if credential material were present, the
+      # provider refuses to use it (assert-credentialless.sh fails the job if it
+      # is present at all).
+      ARM_USE_OIDC: 'false'
+      ARM_USE_CLI: 'false'
+      ARM_USE_MSI: 'false'
+      ARM_USE_AKS_WORKLOAD_IDENTITY: 'false'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Assert credentialless (no Azure reach)
+        # First: proves at runtime that no Azure credential, cached az login or
+        # OIDC request variables are present, and fails on zero test files.
+        run: apps/infrastructure/scripts/assert-credentialless.sh
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+          # The default setup-terraform wrapper intercepts stdin, which hangs
+          # `terraform fmt -` (used by bootstrap.test.sh to validate emitted HCL).
+          # No step here consumes the wrapper's outputs, so disable it.
+          terraform_wrapper: false
+
+      - name: Terraform Format Check
+        run: |
+          cd apps/infrastructure
+          terraform fmt -check -recursive
+
+      - name: Terraform Init (root — backend-less, lock file enforced)
+        # -backend=false: no backend, so nothing reaches tfstate-dev.
+        # -input=false: never prompt. -lockfile=readonly: fail rather than rewrite
+        # the committed lock. See docs/adr/0013-azurerm-stays-on-4x-until-a-deliberate-upgrade.md.
+        run: |
+          cd apps/infrastructure
+          terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Terraform Validate
+        run: |
+          cd apps/infrastructure
+          terraform validate
+
+      - name: Terraform tests (root module)
+        # Root *.tftest.hcl files (none yet) are discovered automatically, so the
+        # first one is enforced the day it lands.
+        run: |
+          cd apps/infrastructure
+          terraform test
+
+      - name: Static checks (V2 invariants)
+        run: apps/infrastructure/scripts/tf-static-checks.sh
+
+      - name: Bootstrap safety + emitted-HCL tests
+        # Through assert-suite-completion.sh, which fails unless the suite printed
+        # its passed=N failed=0 summary with N at least the pinned count: a suite
+        # that dies partway otherwise looks like a pass (CODING_STANDARDS.md
+        # "Every check can fail"). stdin closed; `timeout` bounds a hang.
+        run: timeout 180 bash apps/infrastructure/bootstrap/assert-suite-completion.sh bootstrap.test.sh < /dev/null
+
+      - name: Bootstrap OIDC-subject integration tests (MG-42)
+        # The real resolve -> assert -> compose -> ensure_federated_credential
+        # chain, with `gh` and `az` stubbed as shell functions; the unit suite
+        # above tests the pieces one at a time. Same completion guard.
+        run: timeout 180 bash apps/infrastructure/bootstrap/assert-suite-completion.sh bootstrap.oidc-subject.integration.test.sh < /dev/null
+
+      - name: Destroy circuit-breaker fixtures (MG-23)
+        # Proves the destroy guard rejects destructive plans and accepts benign
+        # ones, with exit codes checked under bash and dash.
+        run: bash apps/infrastructure/scripts/fixtures/run-destroy-guard-fixtures.sh
+
+      - name: Dev apply-lag detector fixtures (#224)
+        # dev-apply-lag-check.sh (infra-dev-apply-watch.yml) through a fake `gh`:
+        # a red main tip whose newest green SHA is applied must not alert; a green
+        # SHA ahead of dev must.
+        run: bash apps/infrastructure/scripts/fixtures/run-dev-apply-lag-fixtures.sh
+
+      - name: Cross-module replacement-propagation fixtures (MG-48)
+        # Checks 18 and 19 are lexical Terraform guards, so their regression
+        # coverage mutates isolated INFRA_DIR copies and needs neither Azure
+        # credentials nor a terraform binary.
+        run: bash apps/infrastructure/scripts/fixtures/run-cross-module-propagation-fixtures.sh
+
+      - name: IoT Hub Cosmos partition-key fixtures (MG-73)
+        # Credentialless mutation coverage for the endpoint/container contract:
+        # the routed envelope must receive a root deviceId from exactly the
+        # authenticated-device {deviceid} template, never from Body.deviceId.
+        run: bash apps/infrastructure/scripts/fixtures/run-iothub-cosmos-partition-key-fixtures.sh
+
+      - name: Live host-storage gate fixtures (MG-58)
+        # Fixtures for the live host-storage gate (infra-apply-dev.yml step 12).
+        # Exit codes are checked exactly under bash and dash: the apply job
+        # deletes the key on 3 and only on 3.
+        run: bash apps/infrastructure/scripts/fixtures/run-live-host-storage-fixtures.sh
+
+      - name: Shared-throughput post-create assertion fixtures (MG-53)
+        # The shared-throughput gate passes a clean bundle and fails a container
+        # offer, a missing database offer and temperatures off /deviceId, each
+        # with its exact exit code under bash and sh. It runs live only after
+        # merge.
+        run: bash apps/infrastructure/scripts/fixtures/run-assert-live-shared-throughput-fixtures.sh
+
+      - name: Shared-throughput live COLLECTOR fixtures (MG-53)
+        # The collector, through a fake `az`, end to end into the real gate. An
+        # unrecognised az failure must read as "could not tell", never "no
+        # offer" (CODING_STANDARDS.md "Every check can fail").
+        run: bash apps/infrastructure/scripts/fixtures/run-collect-live-shared-throughput-fixtures.sh
+
+      - name: Subscription spend alert fixtures (#225)
+        # Fake `az`: no network, no credential. The live budget is an operator
+        # step (scripts/subscription-spend-alert.sh, bootstrap runbook Step 6b).
+        run: bash apps/infrastructure/scripts/fixtures/run-subscription-spend-alert-fixtures.sh
+
+      - name: Terraform module tests (every test-bearing module)
+        # Every module with tests, found by `find`; an empty discovery fails.
+        # These include the Activity Log alerts the apply's drift plan cannot
+        # see. Mock providers, no backend. -lockfile=readonly against each
+        # module's committed lock (tf-static-checks check 16 requires one). See
+        # docs/adr/0013-azurerm-stays-on-4x-until-a-deliberate-upgrade.md.
+        run: |
+          set -euo pipefail
+          modules="$(
+            find apps/infrastructure -name '*.tftest.hcl' \
+              -not -path '*/.terraform/*' -not -path '*/.nx/*' -print \
+            | while IFS= read -r f; do
+                d="$(dirname "$f")"
+                case "$d" in
+                  */tests) d="${d%/tests}" ;;
+                esac
+                printf '%s\n' "$d"
+              done \
+            | sort -u
+          )"
+          if [ -z "$modules" ]; then
+            echo "no *.tftest.hcl discovered under apps/infrastructure —" >&2
+            echo "refusing to report a vacuous pass" >&2
+            exit 1
+          fi
+          echo "discovered test-bearing modules:"
+          printf '%s\n' "$modules"
+          while IFS= read -r m; do
+            echo "== module tests: $m =="
+            terraform -chdir="$m" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="$m" test
+          done <<< "$modules"
+
+      # Validates the collector config against the pinned contrib image
+      # (0.151.0: native OTLP, current azure_auth syntax, and outside
+      # GHSA-pjv4-3c63-699f). A dummy endpoint satisfies the exporter; validate
+      # opens no connection.
+      - name: Validate OTel Collector config (pinned contrib image)
+        env:
+          OTELCOL_CONTRIB_IMAGE: otel/opentelemetry-collector-contrib:0.151.0@sha256:d57bfe8eee2378f31cb1193239fbcac521d54a5a071fca2bfc106916a32b892d
+          AZURE_OTLP_UAI_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+          AZURE_MONITOR_OTLP_TRACES_ENDPOINT: https://example-dce.ingest.monitor.azure.com/dataCollectionRules/dcr-00000000000000000000000000000000/streams/Microsoft-OTLP-Traces/otlp/v1/traces
+        run: |
+          docker run --rm \
+            -v "$PWD/apps/infrastructure/otel-collector:/cfg:ro" \
+            -e AZURE_OTLP_UAI_CLIENT_ID \
+            -e AZURE_MONITOR_OTLP_TRACES_ENDPOINT \
+            "$OTELCOL_CONTRIB_IMAGE" \
+            validate --config=/cfg/collector-config.yaml
+
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run npm audit
+        run: npm audit --audit-level=moderate
+        continue-on-error: true
+
+      # SNYK_TOKEN never enters a pull_request run: the scan runs only on the
+      # push to main. The job still runs, and stays green, on every PR because
+      # security-scan is a required check.
+      - name: Run Snyk security scan
+        if: github.event_name == 'push'
+        uses: snyk/actions/node@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high
+        continue-on-error: true
+
+  # Validates the LikeC4 model at the version pinned in its own package.json,
+  # through its `check` script. No path filter: a skipped job would look green.
+  architecture-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: docs/architecture/likec4/package-lock.json
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install pinned likec4
+        run: npm ci --prefix docs/architecture/likec4
+
+      - name: Validate architecture model
+        run: npm --prefix docs/architecture/likec4 run check
+
+  # Fails when a tracked test sleeps or waits on real time without a reviewed
+  # exception (docs/development/deterministic-tests.md). Whole tree, not a diff.
+  # Node built-ins only, so no install. No path filter: a skipped job would look
+  # green.
+  no-real-time-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: No real time in tests
+        # Every hit (file:line: rule: message) and the summary go to the log
+        # and the run summary; the guard's exit code is the step's.
+        env:
+          RULE_DOC: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/development/deterministic-tests.md#the-guard
+        run: |
+          set +e
+          node tools/no-real-time/check.mjs > "$RUNNER_TEMP/no-real-time.txt" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/no-real-time.txt"
+          {
+            if [ "$code" -eq 0 ]; then
+              echo '### no-real-time guard: pass'
+            else
+              echo "### no-real-time guard: FAIL (exit $code)"
+              echo
+              echo "Fix each hit, or add a reviewed exception: see [deterministic-tests.md]($RULE_DOC)."
+            fi
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/no-real-time.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: test-repeat's suites match the code
+        # The harness self-tests, including the registry check that every
+        # variable a suite reads is passed, set or dropped in suites.mjs. Plain
+        # Node, no install. Without this a spec change broke only the nightly
+        # test-repeat run (#439 and STRYKER_MUTATOR_WORKER).
+        run: node tools/test-repeat/run-tests.mjs
+
+      - name: bounded-run's tests
+        # The time limit on lint-and-test's Lint step (#405). Plain Node, no install.
+        run: node tools/bounded-run/run-tests.mjs
+
+      - name: owner-checks runner's tests
+        # tools/owner-checks (#661): the scenarios and the setup, against a
+        # fake dev API and a fake simdevice. Plain Node, no install.
+        run: node tools/owner-checks/run-tests.mjs
+
+      - name: The lint baseline's tests
+        # The check every TypeScript project's `nx lint` runs (#674): a new
+        # violation and a stale baseline entry each fail. Plain Node, no install.
+        run: node tools/lint-baseline/run-tests.mjs
+
+  # Shell and workflow checks (#464). Credential-less: contents: read, no
+  # secret, no Azure identity. Required through `check`. Tool versions and
+  # checksums live in tools/shell-checks/install-tools.sh. See
+  # docs/development/ci-cd.md#shell-and-workflow-checks.
+  shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned shellcheck
+        run: |
+          bash tools/shell-checks/install-tools.sh "$RUNNER_TEMP/shell-tools"
+          echo "$RUNNER_TEMP/shell-tools" >> "$GITHUB_PATH"
+
+      - name: shellcheck every tracked *.sh
+        run: bash tools/shell-checks/shellcheck.sh
+
+      - name: Which pull requests run shell-portability
+        # tools/shell-checks/needs-portability.sh, which shell-changes runs.
+        run: bash tools/shell-checks/needs-portability.test.sh
+
+      - name: Web production deploy decision
+        # tools/vercel/should-deploy.sh: web-deploy-prod.yml deploys only when
+        # the web build's inputs changed since production's commit (#568).
+        # Throwaway git repositories, no network.
+        run: bash tools/vercel/should-deploy.test.sh
+
+      - name: Web production deploy commit
+        # tools/vercel/pick-head.sh: which main commit web-deploy-prod.yml
+        # deploys when the green-runs listing lags (#663). A throwaway git
+        # repository, no network.
+        run: bash tools/vercel/pick-head.test.sh
+
+  workflow-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned actionlint, zizmor and shellcheck
+        run: |
+          bash tools/shell-checks/install-tools.sh "$RUNNER_TEMP/shell-tools"
+          echo "$RUNNER_TEMP/shell-tools" >> "$GITHUB_PATH"
+
+      - name: actionlint and zizmor on .github/workflows
+        run: bash tools/shell-checks/workflows.sh
+
+  # Whether shell-portability has anything to find (#643). On a pull request it
+  # runs only when the pull request changes what portability.sh parses, runs or
+  # its suites read: tools/shell-checks/needs-portability.sh decides, and lists
+  # the paths. On a push to main it always runs. A Linux job, so a pull request
+  # with no shell change never waits for a macOS runner.
+  shell-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Decide whether shell-portability runs
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT" != pull_request ]; then
+            run=true
+          else
+            files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"
+            run="$(printf '%s\n' "$files" | bash tools/shell-checks/needs-portability.sh)"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "shell-portability runs: $run"
+
+  shell-portability:
+    # macOS's /bin/bash is 3.2, which operators run the scripts with. The
+    # scripts' own Linux jobs only ever see bash 5. Skipped on a pull request
+    # that changes no shell script; see shell-changes.
+    needs: shell-changes
+    if: needs.shell-changes.outputs.run == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Same disarming as validate-infrastructure: the bootstrap suites run
+      # terraform, which must never find a credential to use.
+      ARM_USE_OIDC: 'false'
+      ARM_USE_CLI: 'false'
+      ARM_USE_MSI: 'false'
+      ARM_USE_AKS_WORKLOAD_IDENTITY: 'false'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+          terraform_wrapper: false
+
+      - name: Install dash
+        run: |
+          brew install dash
+          command -v dash jq
+
+      - name: The parse check catches bash 3.2's case-in-$( ) bug
+        run: |
+          /bin/bash --version | head -n 1
+          fixture=tools/shell-checks/fixtures/case-in-command-substitution.bash.txt
+          test -f "$fixture"
+          rc=0
+          /bin/bash tools/shell-checks/portability.sh parse /bin/bash "$fixture" \
+            2> "$RUNNER_TEMP/parse.err" || rc=$?
+          cat "$RUNNER_TEMP/parse.err"
+          # 1 is parse_with's "does not parse"; 0 means bash accepted it, 2 a usage error.
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::portability.sh parse did not reject the fixture as unparseable (exit $rc, want 1)"
+            exit 1
+          fi
+
+      - name: Script suites under bash 3.2 and dash
+        run: /bin/bash tools/shell-checks/portability.sh run /bin/bash
+
+  # `check` is the one context `main`'s branch rule requires. Do not rename it; a new job goes in its `needs`.
+  # always() runs it after a needed job failed or was cancelled, so it reports
+  # red instead of skipped. A needed job that was skipped counts as passing.
+  # libs/api-interfaces/src/lib/ci-check-job.spec.ts fails when a job is
+  # missing from `needs`.
+  check:
+    if: always()
+    needs:
+      - setup
+      - lint-and-test
+      - api-cosmos-emulator
+      - web-e2e
+      - build-typescript
+      - build-go
+      - validate-infrastructure
+      - security-scan
+      - architecture-model
+      - no-real-time-guard
+      - shellcheck
+      - workflow-lint
+      - shell-changes
+      - shell-portability
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Result of each needed job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+
+      - name: Fail when a needed job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "::error::A job check needs failed or was cancelled; see the step above."
+          exit 1

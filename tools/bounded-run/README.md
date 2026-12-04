@@ -6,10 +6,10 @@ command that exits is never run again, whatever its exit code, so a lint error s
 attempt.
 
 Written for `lint-and-test`'s Lint step, where `nx lint api-specs` sometimes stops making progress (#405; see
-[A hung Lint step](../../docs/development/ci-cd.md#a-hung-lint-step-405)). `web-e2e`'s two Chromium install steps use
-it too ([A hung Chromium install](../../docs/development/ci-cd.md#a-hung-chromium-install-730)); the apt one runs it
-under `sudo`, since a non-root bounded-run cannot kill the root processes a `sudo` inside the command starts. Node
-built-ins only. Nothing to install.
+[A hung Lint step](../../docs/development/ci-cd.md#a-hung-lint-step-405)). `web-e2e`'s Chromium download uses
+it too ([A hung Chromium install](../../docs/development/ci-cd.md#a-hung-chromium-install-730)). A command that runs
+`sudo` inside needs bounded-run itself under `sudo`: a non-root bounded-run cannot kill the root processes it starts.
+Node built-ins only. Nothing to install.
 
 ```sh
 node tools/bounded-run/bounded-run.mjs --limit-seconds 180 --attempts 2 -- npx nx lint api-specs
