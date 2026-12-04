@@ -42,6 +42,8 @@
 #   20. Cosmos routing partitions by the authenticated Device id
 #       (docs/adr/0007).
 #   21. DPS links to the IoT Hub by identity, never by key.
+#   22. Every Prometheus alert rule's for is at least PT1M: Azure refuses less,
+#       but only at apply (#753).
 #
 # OPERATOR-ACCEPTED RESIDUAL (docs/adr/0005): the App Insights resource's own
 # key is in state, and its full connection string may sit in app settings only
@@ -1275,6 +1277,47 @@ dps_azurerm_anywhere="$(grep -rnE '^[[:space:]]*resource[[:space:]]+"azurerm_iot
     "${INFRA_DIR}" 2>/dev/null || true)"
 [[ -n "${dps_azurerm_anywhere}" ]] && dps_hits+="an azurerm_iothub_dps* resource — its linked_hub REQUIRES connection_string, a hub key in state; use modules/dps (identity-based azapi):"$'\n'"${dps_azurerm_anywhere}"$'\n'
 check "DPS links to the IoT Hub by managed identity, never by key or connection string" "${dps_hits%$'\n'}"
+
+# --- CHECK 22. Every Prometheus alert rule waits at least 1 minute (#753) ----
+# See 22 in the header. Azure answers 400 "Rules[0].For ... must be greater than
+# or equal to '1'" at apply, which terraform validate and the mocked module
+# tests never see: #742's for = "PT0M" stalled every dev apply for 12 hours.
+# Prints one line per rule: "<file>:<line>:<seconds>:<for value>", or
+# "<file>:<line>:-1:<for value>" for a value it cannot parse.
+prometheus_rule_waits() {
+  find "${INFRA_DIR}" -type d \( -name '.terraform' -o -name 'node_modules' -o -name '.nx' \) -prune -o \
+    -type f -name '*.tf' -print 2>/dev/null | sort | while IFS= read -r tf; do
+    awk -v f="${tf}" '
+      /^resource[[:space:]]+"azurerm_monitor_alert_prometheus_rule_group"/ { inside = 1; next }
+      /^(resource|data|module|locals|output|variable)[[:space:]]/ { inside = 0 }
+      inside && /^[[:space:]]*for[[:space:]]*=[[:space:]]*"/ {
+        v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v)
+        s = -1
+        if (v ~ /^P([0-9]+D)?(T([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$/ && v != "P" && v != "PT") {
+          s = 0; rest = substr(v, 2); unit_mult["D"] = 86400; unit_mult["H"] = 3600; unit_mult["S"] = 1
+          intime = 0
+          while (length(rest) > 0) {
+            c = substr(rest, 1, 1)
+            if (c == "T") { intime = 1; rest = substr(rest, 2); continue }
+            if (!match(rest, /^[0-9]+/)) { s = -1; break }
+            n = substr(rest, 1, RLENGTH) + 0; u = substr(rest, RLENGTH + 1, 1); rest = substr(rest, RLENGTH + 2)
+            if (u == "M") { s += n * (intime ? 60 : 2592000) } else { s += n * unit_mult[u] }
+          }
+        }
+        printf "%s:%d:%d:%s\n", f, NR, s, v
+      }
+    ' "${tf}"
+  done
+}
+prom_rules="$(prometheus_rule_waits)"
+prom_hits=""
+if [[ -z "${prom_rules}" ]]; then
+  prom_hits="no for = in any azurerm_monitor_alert_prometheus_rule_group rule — this check must never pass by finding nothing"
+else
+  prom_hits="$(awk -F: '$3 < 60 { printf "%s:%s: for = \"%s\" — Azure refuses a Prometheus rule that waits under 1 minute (PT1M); use PT1M or more\n", $1, $2, $4 }' <<< "${prom_rules}")"
+fi
+echo "  check 22: $(grep -c . <<< "${prom_rules}") Prometheus rule(s) with a for"
+check "every Prometheus alert rule waits at least PT1M" "${prom_hits}"
 
 echo
 if [[ "${fail}" -ne 0 ]]; then
