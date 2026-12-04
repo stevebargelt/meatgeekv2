@@ -560,7 +560,7 @@ resource "azurerm_monitor_alert_prometheus_rule_group" "ios_rum" {
     alert      = "ios-sign-in-success"
     enabled    = true
     expression = "100 * sum(histogram_sum(sum_over_time({\"sign_in_success\"}[1h]))) / sum(histogram_count(sum_over_time({\"sign_in_success\"}[1h]))) < 95"
-    for        = "PT0M"
+    for        = "PT1M"
     severity   = 2
     annotations = {
       description = "Under 95% of the iOS app's sign-ins succeeded over the last hour (sign_in_success): Users cannot get in on iPhone. The app records no span for a sign-in: Entra's sign-in logs for the iOS app's registration name the error, and the app shows it after \"Sign-in failed.\"."
@@ -578,7 +578,7 @@ resource "azurerm_monitor_alert_prometheus_rule_group" "ios_rum" {
     alert      = "ios-reading-to-screen"
     enabled    = true
     expression = "histogram_quantile(0.95, sum by (le) (sum_over_time({\"reading_to_screen_ms\"}[30m]))) > 10000"
-    for        = "PT0M"
+    for        = "PT1M"
     severity   = 2
     annotations = {
       description = "Under 95% of Readings were shown in the iOS app within 10 seconds of the Device's timestamp over the last 30 minutes (reading_to_screen_ms): the screen lags the smoker. If the API's meatgeek.reading.push_lag_ms is also high, split it with meatgeek.reading.hub_lag_ms (docs/devices/runbook.md, Measuring latency); if the push lag is low, the delay is SignalR or the phone. A Device that was offline and sends its buffered Readings, or a wrong Device clock, also shows here."
