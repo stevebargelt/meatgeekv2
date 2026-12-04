@@ -236,7 +236,9 @@ jobs:
 
       - name: Check Chromium's libraries are on the runner
         # Fails here, naming each library, if a runner image update drops one
-        # Chromium needs. The fix is to install it, or to bring back
+        # Chromium links against. ldd does not see libraries Chromium dlopens
+        # at run time; a missing one of those fails the browser test instead.
+        # The fix is to install it, or to bring back
         # `npx playwright install-deps chromium` (see the doc above).
         run: |
           set -eu
