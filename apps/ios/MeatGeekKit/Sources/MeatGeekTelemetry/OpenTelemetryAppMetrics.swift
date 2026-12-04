@@ -51,6 +51,10 @@ public final class OpenTelemetryAppMetrics: AppMetrics, @unchecked Sendable {
             endpoint: TelemetryEndpoints.metrics(apiBaseURL: apiBaseURL),
             // The API takes protobuf only (JSON is a 415).
             config: OtlpConfiguration(exportAsJson: false),
+            // #599: Azure Monitor's OTLP metrics ingestion wants delta
+            // temporality, and the workspace's alert rules (PromQL) sum each
+            // export's own counts. The SDK's default is cumulative.
+            aggregationTemporalitySelector: AggregationTemporality.alwaysDelta(),
             httpClient: BearerHTTPClient(accessToken: accessToken),
             // Never headers from the process environment.
             envVarHeaders: nil,

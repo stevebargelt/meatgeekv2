@@ -55,3 +55,8 @@ output "workbook_id" {
   description = "ID of the observability workbook stub (content lands in #6)"
   value       = azurerm_application_insights_workbook.main.id
 }
+
+output "prometheus_rule_group_ids" {
+  description = "Map of Prometheus rule group IDs (on the Azure Monitor workspace) by shorthand"
+  value       = var.client_metrics_enabled ? { ios_rum = azurerm_monitor_alert_prometheus_rule_group.ios_rum[0].id } : {}
+}

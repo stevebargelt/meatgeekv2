@@ -526,6 +526,73 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "sign_in_success" {
   tags = var.tags
 }
 
+# Sign-in success and Reading to screen from the iOS app (#433 decision 10,
+# #599). The app records sign_in_success (1 or 0 per interactive sign-in; a
+# cancel records nothing) and reading_to_screen_ms (buckets up to 60 000 ms,
+# 10 000 among them) as OTLP explicit histograms, exported every 30 s with
+# delta temporality (OpenTelemetryAppMetrics.swift) to the API, which forwards
+# them to the Azure Monitor workspace. Only PromQL reads that workspace, so
+# these are Prometheus rules beside the web app's log search rules above.
+#
+# Azure stores an OTLP explicit histogram under its base name (no _count, _sum
+# or _bucket series) and reads it with histogram_count, histogram_sum and
+# histogram_quantile (le is a query-time label); see Microsoft's "PromQL best
+# practices for OpenTelemetry metrics". Delta samples are each export's own
+# counts, so a window is their sum_over_time, not rate() or increase().
+# - Sign-in: the sum of the 1s over the count is the success rate.
+# - Reading to screen: histogram_fraction does not work on explicit
+#   histograms, but 10 000 is a bucket boundary, so the 95th percentile is
+#   over 10 000 exactly when under 95% were within 10 s.
+# No sign-in or no Reading shown in the window: an empty result, no alert.
+resource "azurerm_monitor_alert_prometheus_rule_group" "ios_rum" {
+  count = var.client_metrics_enabled ? 1 : 0
+
+  name                = "${var.resource_prefix}-ios-rum"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  scopes              = [var.client_metrics_workspace_id]
+  description         = "Sign-in success and Reading to screen from the iOS app's RUM (#599)."
+  rule_group_enabled  = true
+  interval            = "PT5M"
+  tags                = var.tags
+
+  rule {
+    alert      = "ios-sign-in-success"
+    enabled    = true
+    expression = "100 * sum(histogram_sum(sum_over_time({\"sign_in_success\"}[1h]))) / sum(histogram_count(sum_over_time({\"sign_in_success\"}[1h]))) < 95"
+    for        = "PT0M"
+    severity   = 2
+    annotations = {
+      description = "Under 95% of the iOS app's sign-ins succeeded over the last hour (sign_in_success): Users cannot get in on iPhone. The iOS app's sign-in spans in the Log Analytics workspace (OTelSpans, service.name meatgeek-ios) and Entra's sign-in logs for the iOS app's registration name the error."
+    }
+    action {
+      action_group_id = azurerm_monitor_action_group.main.id
+    }
+    alert_resolution {
+      auto_resolved   = true
+      time_to_resolve = "PT10M"
+    }
+  }
+
+  rule {
+    alert      = "ios-reading-to-screen"
+    enabled    = true
+    expression = "histogram_quantile(0.95, sum by (le) (sum_over_time({\"reading_to_screen_ms\"}[30m]))) > 10000"
+    for        = "PT0M"
+    severity   = 2
+    annotations = {
+      description = "Under 95% of Readings were shown in the iOS app within 10 seconds of the Device's timestamp over the last 30 minutes (reading_to_screen_ms): the screen lags the smoker. If the API's meatgeek.reading.push_lag_ms is also high, split it with meatgeek.reading.hub_lag_ms (docs/devices/runbook.md, Measuring latency); if the push lag is low, the delay is SignalR or the phone. A Device that was offline and sends its buffered Readings, or a wrong Device clock, also shows here."
+    }
+    action {
+      action_group_id = azurerm_monitor_action_group.main.id
+    }
+    alert_resolution {
+      auto_resolved   = true
+      time_to_resolve = "PT10M"
+    }
+  }
+}
+
 # Subscription-scope budget, a warning before the Azure credit runs out.
 # Count-guarded, off by default: it is the one resource outside the resource
 # group, and the CI apply identity has no subscription scope

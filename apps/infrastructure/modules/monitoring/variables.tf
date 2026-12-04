@@ -127,3 +127,20 @@ variable "browser_rum_application_insights_id" {
     error_message = "browser_rum_application_insights_id is required when browser_rum_enabled is true."
   }
 }
+
+variable "client_metrics_enabled" {
+  description = "When true, creates the ios_rum Prometheus rule group on client_metrics_workspace_id: Sign-in success and Reading to screen from the iOS app's sign_in_success and reading_to_screen_ms (#599), which the API forwards to the Azure Monitor workspace. When false, the iOS app's measurements are not alerted on."
+  type        = bool
+  default     = false
+}
+
+variable "client_metrics_workspace_id" {
+  description = "Resource id of the Azure Monitor workspace (<prefix>-amw) that holds the clients' OTLP metrics. Required when client_metrics_enabled is true."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = !var.client_metrics_enabled || var.client_metrics_workspace_id != null
+    error_message = "client_metrics_workspace_id is required when client_metrics_enabled is true."
+  }
+}

@@ -15,3 +15,8 @@ output "data_collection_rule_id" {
   description = "Resource id of the metrics DCR, the scope of Monitoring Metrics Publisher."
   value       = azapi_resource.metrics_dcr.id
 }
+
+output "monitor_workspace_id" {
+  description = "Resource id of the Azure Monitor workspace, the scope of the clients' Prometheus alert rules."
+  value       = azurerm_monitor_workspace.metrics.id
+}

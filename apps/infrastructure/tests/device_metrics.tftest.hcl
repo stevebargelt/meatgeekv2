@@ -42,6 +42,7 @@ override_module {
     otlp_metrics_endpoint            = "https://meatgeek-v2-dev-otlp-metrics-dce-abcd.westus2-1.metrics.ingest.monitor.azure.com/datacollectionRules/dcr-00000000000000000000000000000000/streams/Custom-Metrics-Otel/otlp/v1/metrics"
     monitor_workspace_query_endpoint = "https://meatgeek-v2-dev-amw-abcd.westus2.prometheus.monitor.azure.com"
     data_collection_rule_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Insights/dataCollectionRules/meatgeek-v2-dev-otlp-metrics-dcr"
+    monitor_workspace_id             = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Monitor/accounts/meatgeek-v2-dev-amw"
   }
 }
 
@@ -128,5 +129,11 @@ run "on_wires_the_module" {
   assert {
     condition     = can(regex("module \"device_metrics\" \\{[^}]*device_telemetry_principal_object_id[[:space:]]*=[[:space:]]*var\\.device_telemetry_principal_object_id", file("${path.module}/main.tf")))
     error_message = "main.tf must pass var.device_telemetry_principal_object_id to the device-metrics module"
+  }
+
+  # #599: the iOS app's alerts read the clients' metrics in this workspace.
+  assert {
+    condition     = can(regex("module \"monitoring\" \\{[^}]*client_metrics_enabled[[:space:]]*=[[:space:]]*var\\.device_metrics_enabled[^}]*client_metrics_workspace_id[[:space:]]*=[[:space:]]*one\\(module\\.device_metrics\\[\\*\\]\\.monitor_workspace_id\\)", file("${path.module}/main.tf")))
+    error_message = "main.tf must turn the monitoring module's client metrics alerts on with device metrics, scoped to the module's workspace"
   }
 }
