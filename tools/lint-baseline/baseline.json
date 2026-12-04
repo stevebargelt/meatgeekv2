@@ -119,7 +119,7 @@
     "@typescript-eslint/consistent-type-assertions": 3
   },
   "apps/api/src/functions/cooks/cook-activity-start.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 3
+    "@typescript-eslint/consistent-type-assertions": 2
   },
   "apps/api/src/functions/cooks/cook-activity.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 10,

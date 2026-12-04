@@ -274,6 +274,27 @@ describe('POST /devices/claim — success', () => {
     });
   });
 
+  // The handler is loaded inside this test, not when this file loads. StrykerJS
+  // counts a module-level constant (the default model) as covered only by the
+  // tests that load its module; loaded at file load, it would count as covered
+  // only by suites that load main.ts in a test, and no test here would run
+  // against its mutants.
+  it('stores the model "MeatGeek" when the request names none', async () => {
+    let handler!: typeof claimDeviceHandler;
+    jest.isolateModules(() => {
+      const module: typeof import('./claim-device') = require('./claim-device');
+      handler = module.claimDeviceHandler;
+    });
+    const { fake, deps } = setup();
+    const { ctx } = context();
+
+    const response = await handler(request({ body: claimBody() }), ctx, deps);
+
+    expect(response.status).toBe(201);
+    expect(response.jsonBody).toMatchObject({ model: 'MeatGeek' });
+    expect(fake.stored(DEVICE_ID)).toMatchObject({ model: 'MeatGeek' });
+  });
+
   it('accepts a matching generation other than 0', async () => {
     const { deps } = setup({
       desired: { claimGeneration: '3' },

@@ -82,8 +82,7 @@ describe('startCookActivities', () => {
     expect(pushes()).toHaveLength(2);
     for (const { aps } of pushes()) {
       const alert = aps['alert'] as Record<string, unknown>;
-      expect(alert).toEqual({ title: 'Cook started: Brisket', body: expect.any(String) });
-      expect((alert['body'] as string).length).toBeGreaterThan(0);
+      expect(alert).toEqual({ title: 'Cook started: Brisket', body: 'On the lock screen' });
       expect(alert).not.toHaveProperty('sound');
       expect(aps).not.toHaveProperty('sound');
     }

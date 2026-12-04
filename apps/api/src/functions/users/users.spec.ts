@@ -574,6 +574,50 @@ describe('PUT /users/me', () => {
       ],
     ];
 
+    // The email rule is a module-level regex, evaluated once when
+    // put-user-profile's modules load. These tests load a fresh copy inside the
+    // test so that StrykerJS, which switches mutants per test, runs them against
+    // each mutant of it; the handler imported above keeps the regex it was
+    // loaded with.
+    function freshPutUserProfileHandler(): typeof putUserProfileHandler {
+      let handler!: typeof putUserProfileHandler;
+      jest.isolateModules(() => {
+        const module: typeof import('./put-user-profile') = require('./put-user-profile');
+        handler = module.putUserProfileHandler;
+      });
+      return handler;
+    }
+
+    it.each([
+      ['starting with @', '@pat@example.com'],
+      ['ending with @', 'pat@example.com@'],
+      ['with two @', 'pat@smith@example.com'],
+      ['with a space in the name', 'pat smith@example.com'],
+      ['with a space after the domain', 'pat@example.com smith'],
+      ['with a space in the domain', 'pat@exam ple.com'],
+      ['with a space in the top-level domain', 'pat@example.c om'],
+      ['without a name', '@example.com'],
+      ['without a domain', 'pat@.com'],
+      ['without a top-level domain', 'pat@example.'],
+    ])('rejects an email %s', async (_label, email) => {
+      const { users, deps, getRepository } = setup();
+      const { ctx } = context();
+
+      const response = await freshPutUserProfileHandler()(
+        request({ body: { ...VALID_PUT, email } }),
+        ctx,
+        deps
+      );
+
+      expect(response.status).toBe(400);
+      expect(response.jsonBody).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        message: expect.stringMatching(/^email /),
+      });
+      expect(getRepository).not.toHaveBeenCalled();
+      expect(users.calls).toEqual([]);
+    });
+
     it.each(cases)('rejects %s', async (_label, options) => {
       const { users, deps, getRepository } = setup();
       const { ctx } = context();
@@ -621,6 +665,24 @@ describe('PUT /users/me', () => {
       );
       expect(JSON.stringify(response.jsonBody)).not.toContain(OTHER_OID);
     });
+
+    it.each(['pitmaster@smokehouse.com', 'p@s.co', 'Pit.Master+bbq@smoke-house.example.com'])(
+      'accepts and stores the email %s',
+      async email => {
+        const { users, deps } = setup();
+        const { ctx } = context();
+
+        const response = await freshPutUserProfileHandler()(
+          request({ body: { name: 'Pat Smith', email } }),
+          ctx,
+          deps
+        );
+
+        expect(response.status).toBe(201);
+        expect(response.jsonBody).toMatchObject({ email });
+        expect(users.stored(USER_ID)).toMatchObject({ email });
+      }
+    );
 
     it('accepts a 100-character name and a 254-character email', async () => {
       const { deps } = setup();
