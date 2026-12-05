@@ -284,6 +284,7 @@ final class ConnectionHarness {
     private(set) var connected = 0
     private(set) var temperatures: [TemperatureMessage] = []
     private(set) var cookStops: [CookStoppedMessage] = []
+    private(set) var cookChanges: [CookChangedMessage] = []
     private(set) var events: [LiveConnectionEvent] = []
     private(set) var connection: LiveConnection!
 
@@ -298,6 +299,7 @@ final class ConnectionHarness {
                 onConnected: { [unowned self] in self.connected += 1 },
                 onTemperature: { [unowned self] in self.temperatures.append($0) },
                 onCookStopped: { [unowned self] in self.cookStops.append($0) },
+                onCookChanged: { [unowned self] in self.cookChanges.append($0) },
                 onEvent: { [unowned self] in self.events.append($0) }
             )
         )
@@ -595,10 +597,17 @@ struct LiveConnectionTests {
         #expect(c.connected == 2)
 
         first.emit(LiveFixtures.temperature())
+        first.emit(LiveFixtures.cookChanged(CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")))
         first.reconnecting()
         first.close()
         #expect(c.temperatures.isEmpty)
+        #expect(c.cookChanges.isEmpty)
         #expect(c.status == .connected)
+
+        // The current hub's cook_changed is handed on.
+        let second = try #require(c.hubs.latest)
+        second.emit(LiveFixtures.cookChanged(CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")))
+        #expect(c.cookChanges.map(\.cookId) == ["c1"])
         #expect(c.clock.pending.isEmpty)
         c.connection.stop()
     }
@@ -1566,6 +1575,55 @@ struct StubLiveTests {
         #expect(cooks.devices.activeCook(for: device) == nil)
         // Already stopped: nothing more is sent.
         await live.sendCookStopped(cookID: cook.id)
+    }
+
+    @Test("#737: cook_changed goes out when a push reaches a Milestone and when an acknowledge changes one, as the API sends it")
+    func cookChanged() async throws {
+        let (api, live) = StubAPI.uiTestWithLive(clock: StubClock())
+        let id = "0b7f1c2e-3a4d-4e5f-8a9b-1c2d3e4f5a6c"
+        let request = Components.Schemas.StartCookRequest(
+            id: id, name: "UI", deviceId: StubDevices.connectedID,
+            cuts: [.init(id: "c", name: "Brisket", meatType: "beef", foodPort: ._1, milestones: [
+                .init(id: "m", temperature: StubLive.firstFood1, action: "Wrap"),
+            ])]
+        )
+        guard case .created = try await api.startCook(.init(body: .json(request))) else {
+            Issue.record("start did not answer 201")
+            return
+        }
+        let pushes = Box(0)
+        let changes = Box<[CookChangedMessage]>([])
+        func open() async throws {
+            let hub = live.services.createHub(.init(url: StubLive.hubURL, accessToken: "t"))
+            hub.onTemperature { _ in pushes.value += 1 }
+            hub.onCookChanged { changes.value.append($0) }
+            try await hub.start()
+        }
+        func milestone() -> Components.Schemas.MilestoneState? {
+            changes.value.last?.payload.cuts?.first?.milestones.first?.state
+        }
+
+        // One reading at the Milestone reaches nothing.
+        try await open()
+        await until("the first push") { pushes.value == 1 }
+        #expect(changes.value.isEmpty)
+
+        // The second reaches it: cook_changed for the cook.
+        live.dropConnection()
+        try await open()
+        await until("the second push") { pushes.value == 2 }
+        #expect(changes.value.map(\.cookId) == [id])
+        #expect(changes.value.first?._type == .cookChanged)
+        #expect(milestone() == .reached)
+
+        // Acknowledge changes it: cook_changed again.
+        _ = try await api.acknowledgeMilestone(.init(path: .init(cookId: id, milestoneId: "m")))
+        #expect(changes.value.count == 2)
+        #expect(milestone() == .acknowledged)
+
+        // Acknowledged already: nothing changes, nothing is sent.
+        _ = try await api.acknowledgeMilestone(.init(path: .init(cookId: id, milestoneId: "m")))
+        #expect(changes.value.count == 2)
     }
 
     @Test("negotiate numbers its tokens; the current reading is 404 until a push")

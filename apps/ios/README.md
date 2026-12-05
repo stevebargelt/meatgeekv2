@@ -690,7 +690,9 @@ delays; `LiveHubProtocolTests.swift` (MeatGeekLiveTests) decodes a real
 same `StubCooks`: negotiate answers a stub URL and a numbered token; once a hub
 starts, it is pushed a reading for every device with an active cook (smoker
 225 °F and Food Port 1 150 °F, one degree more each push, Food Ports 2–4 absent);
-`GET /temperatures/current` answers the last one pushed. The clock is
+`GET /temperatures/current` answers the last one pushed. As the API does, a
+push that reaches a Milestone and an acknowledge that changes one also send
+`cook_changed` for the cook (#737). The clock is
 `StubClock`, `UITestMode.fixedNow` until moved. The cook screen's navigation
 bar has a "UI test" menu, in UI test mode only, with the hooks the UI tests
 use: Drop connection (every hub closes; the retry wait then lasts until)

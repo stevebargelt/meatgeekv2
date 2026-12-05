@@ -323,14 +323,18 @@ public actor StubCooks {
     /// A reading `StubLive` pushed. It also reaches, on the device's running
     /// cook, each pending Milestone whose Cut's Food Port reads at or above it
     /// on this reading and the one before, both since the start or the edit
-    /// that made it pending, as the API's rule does.
-    public func record(_ message: TemperatureMessage, at: Date) {
+    /// that made it pending, as the API's rule does. Returns the cook when
+    /// this reading reached one of its Milestones, so `StubLive` sends
+    /// `cook_changed` as record-targets-reached.ts does (#734); nil otherwise.
+    @discardableResult
+    public func record(_ message: TemperatureMessage, at: Date) -> Cook? {
         let previousIndex = (readings[message.deviceId]?.count ?? 0) - 1
         let previous = readings[message.deviceId]?.last?.message
         readings[message.deviceId, default: []].append((at, message))
         guard let previous,
               let index = cooks.firstIndex(where: { $0.deviceId == message.deviceId && $0.status == .active })
-        else { return }
+        else { return nil }
+        let before = cooks[index]
         cooks[index].cuts = cooks[index].cuts?.map { cut in
             var cut = cut
             let now = Self.port(cut.foodPort, in: message)
@@ -347,6 +351,7 @@ public actor StubCooks {
             }
             return cut
         }
+        return cooks[index] == before ? nil : cooks[index]
     }
 
     private static func port(_ port: Components.Schemas.FoodPort, in message: TemperatureMessage) -> Double? {
