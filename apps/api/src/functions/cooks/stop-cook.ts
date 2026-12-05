@@ -20,7 +20,7 @@ import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/requ
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
 import { endCookActivity } from './cook-activity';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 

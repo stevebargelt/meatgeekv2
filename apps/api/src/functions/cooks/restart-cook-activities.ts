@@ -15,7 +15,7 @@ import {
   restartCookActivity,
   restartCutoff,
 } from './cook-activity-restart';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 
 /**
  * #252 — the timer that keeps a long cook on the lock screen: every minute it

@@ -97,7 +97,7 @@ export const defaultMetricsDeps: MetricsDeps = {
   // Read at call time, not at import: the metrics API has no proxy provider, so
   // a meter taken before useAzureMonitor registers the global one stays a no-op.
   // The same meter name the lag histograms use (broadcast-temperature.ts,
-  // record-targets-reached.ts); its spec pins it.
+  // cooks/notifications/notifications.ts, which reads it from here); its spec pins it.
   get meter() {
     return metrics.getMeter('meatgeek-api');
   },

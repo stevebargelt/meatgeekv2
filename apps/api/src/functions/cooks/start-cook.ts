@@ -27,7 +27,7 @@ import {
 import { startCookActivities, type ActivityStartOutcome } from './cook-activity-start';
 import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 

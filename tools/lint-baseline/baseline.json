@@ -130,7 +130,7 @@
     "@typescript-eslint/no-non-null-assertion": 3
   },
   "apps/api/src/functions/cooks/alarm-notifications.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 7
+    "@typescript-eslint/consistent-type-assertions": 5
   },
   "apps/api/src/functions/cooks/cook-activity-restart.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 11
@@ -178,11 +178,8 @@
     "@typescript-eslint/consistent-type-assertions": 26,
     "@typescript-eslint/no-non-null-assertion": 4
   },
-  "apps/api/src/functions/cooks/target-alerts.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 3
-  },
   "apps/api/src/functions/cooks/targets-harness.testing.ts": {
-    "@typescript-eslint/consistent-type-assertions": 12
+    "@typescript-eslint/consistent-type-assertions": 9
   },
   "apps/api/src/functions/cooks/update-cook-smoker.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 9

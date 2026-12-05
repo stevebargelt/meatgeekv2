@@ -7,7 +7,7 @@ import {
   activityContentState,
   type CookActivityContentState,
 } from './cook-activity';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 
 /**
  * #251 — a cook started anywhere (the web, another phone) appears on the

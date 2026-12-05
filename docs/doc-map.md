@@ -2,7 +2,7 @@
 
 The docs that describe the running system, each with the source it must agree with.
 `/maintain-docs` walks this map and `/create-doc-map` writes it (both from the
-[StevieB skills](https://github.com/stevebargelt/stevieb-skills)).
+[Kit](https://github.com/stevebargelt/stevieb-kit)).
 
 ## Architecture model
 
@@ -23,8 +23,12 @@ The docs that describe the running system, each with the source it must agree wi
   and decided are kept apart, and every API timer, trigger and SignalR message is named.
   Check by hand what it does not: relationships, resources, figures.
   planned: each operation in `libs/api-specs/spec/openapi.yaml` named on a component, and
-  each client's calls on its edge (the first pass found four cook routes missing).
-- **Last verified:** 2026-12-04, changed in this PR (target rule, sampling, alerts, client routes)
+  each client's calls on its edge (the first pass found four cook routes missing; the
+  second found GET /health/apns off its component and eight client calls off their edges).
+  It would list the spec's operationIds, the web's `api.<METHOD>('<path>')` calls and the
+  iOS `api.<operationId>(` calls, and fail on any not named in `model.c4`; it joins
+  `npm --prefix docs/architecture/likec4 run check` beside `check-complete.mjs`.
+- **Last verified:** 2026-12-04 (weekly pass), changed in #777 (controller window, Easy Auth clients, client routes, GET /health/apns)
 
 ## Observability
 
@@ -45,7 +49,7 @@ The docs that describe the running system, each with the source it must agree wi
   `apps/device-controller/**`, `apps/web/src/**`, `apps/ios/**`
 - **Enforced by:** none yet. Candidate: alert names and severities in Terraform against the
   doc's `###` headings.
-- **Last verified:** 2026-12-04, changed in this PR (the Planned section)
+- **Last verified:** 2026-12-04 (weekly pass), changed in #777 (the `claimDevice` span)
 
 ## Device runbook
 
@@ -63,7 +67,7 @@ The docs that describe the running system, each with the source it must agree wi
   `apps/api/src/functions/devices/**`
 - **Enforced by:** none yet. The deploy scripts' Go tests (`onboard_test.go`,
   `scripts_test.go`) prove the scripts, not the doc.
-- **Last verified:** 2026-12-04, changed in this PR (install order, watchdog, release, collector unit)
+- **Last verified:** 2026-12-04 (weekly pass), clean
 
 ## Not yet mapped
 
