@@ -48,9 +48,10 @@ import { deviceNotOwnedBody } from './device-ownership';
  * reads the cook again and re-arms against the new version. A cook stopped in
  * between is 409.
  *
- * No SignalR message and no device twin change: the device does not know the
- * targets. An open cook screen picks the change up with its next read of the
- * cook (the iOS live screen reads it again after each pushed reading).
+ * #760: a save that changes the cook sends its owner `cook_changed`
+ * (./active-cook/active-cook-write.ts), so an open web Cook page reads it
+ * again; the iOS live screen reads it again after each pushed reading. No
+ * device twin change: the device does not know the targets.
  */
 
 export const COOK_NOT_ACTIVE = 'COOK_NOT_ACTIVE';
@@ -141,7 +142,7 @@ export async function updateCookTargetsHandler(
     if (result.outcome === 'notActive' || result.outcome === 'unknownTarget') {
       return notActive(spent);
     }
-    if (result.messages.length > 0) context.extraOutputs.set(signalROutput, result.messages);
+    context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error('updateCookTargets failed: cosmos_update_failed');

@@ -62,18 +62,19 @@ export async function applyToActiveCook(
   deps: { readonly repository: Pick<CooksRepository, 'updateActiveCook'> }
 ): Promise<ActiveCookWrite> {
   const change = changeOn(event);
-  // The version the write was made from: the last one the change ran on (a
-  // retry runs it again on the newer version).
-  let before: StoredCookDocument | undefined;
-  let unknown = false;
+  // The version the write was made from, and whether the event named a target
+  // it lacks: the last version the change ran on (a retry runs it again on the
+  // newer version). Unset only when the Cook was not running.
+  let ran: { readonly before: StoredCookDocument; readonly unknown: boolean } | undefined;
   const result = await deps.repository.updateActiveCook(target.userId, target.cookId, cook => {
-    before = cook;
-    unknown = namesUnknownTarget(cook, event);
-    return unknown ? undefined : change(cook);
+    ran = { before: cook, unknown: namesUnknownTarget(cook, event) };
+    return ran.unknown ? undefined : change(cook);
   });
-  if (result.outcome === 'notActive') return result;
-  if (unknown) return { outcome: 'unknownTarget', requestCharge: result.requestCharge };
-  const seen = before !== undefined && ownerSeesChange(before, result.stored);
+  if (result.outcome === 'notActive' || ran === undefined) {
+    return { outcome: 'notActive', requestCharge: result.requestCharge };
+  }
+  if (ran.unknown) return { outcome: 'unknownTarget', requestCharge: result.requestCharge };
+  const seen = ownerSeesChange(ran.before, result.stored);
   return {
     ...result,
     messages: seen ? [cookChangedMessage(target.userId, result.cook, target.correlationId)] : [],

@@ -116,7 +116,7 @@ export async function acknowledgeMilestoneHandler(
     if (result.outcome === 'unknownTarget') {
       return notFound('Milestone not found', spent);
     }
-    if (result.messages.length > 0) context.extraOutputs.set(signalROutput, result.messages);
+    context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error('acknowledgeMilestone failed: cosmos_update_failed');

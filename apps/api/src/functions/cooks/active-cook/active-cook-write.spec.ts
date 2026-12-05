@@ -1,4 +1,4 @@
-import type { Alarm, Cut } from '@meatgeekv2/api-interfaces';
+import type { Alarm, Cook, Cut } from '@meatgeekv2/api-interfaces';
 
 import { CooksRepository, type StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import { FakeCooksContainer } from '../../../shared/cosmos/fake-cooks-container.testing';
@@ -54,19 +54,73 @@ function world(fields: Record<string, unknown> = {}) {
   });
   const repository = new CooksRepository(container.asContainer(), storedCookRules);
   return {
+    container,
     apply: (event: ActiveCookEvent) => applyToActiveCook(TARGET, event, { repository }),
     stored: () => container.peek(OWNER, COOK),
-    read: () => repository.getStoredCook(OWNER, COOK),
   };
 }
 
 describe('applyToActiveCook (#760)', () => {
   it.each<{
     name: string;
+    /** The stored Cook's fields over the default world's. */
+    fields?: Record<string, unknown>;
     event: ActiveCookEvent;
     outcome?: 'updated' | 'unchanged';
     announced: boolean;
+    /** What the Owner sees change, on the Cook as stored after the write. */
+    shows?: (cook: Cook) => unknown;
   }>([
+    {
+      name: 'Readings that clear the Device Silent Alarm',
+      fields: { alarms: [{ id: 'deviceSilent:1', kind: 'deviceSilent', raisedAt: at(5) }] },
+      event: {
+        kind: 'readingsArrived',
+        deviceId: DEVICE,
+        readings: [{ deviceId: DEVICE, timestamp: at(11), smokerTemp: 200 }],
+        arrivedAt: new Date(at(12)),
+      },
+      announced: true,
+      shows: cook => cook.alarms?.[0]?.clearedAt,
+    },
+    {
+      name: 'Readings that raise a Smoker Alarm',
+      // The Smoker rule watches the Smoker Range only once the Smoker is ready.
+      // No Cuts: no Food Probe to be lost.
+      fields: {
+        alarms: [],
+        cuts: [],
+        smokerReady: { state: 'ready', readyAt: at(2), temperature: 226 },
+      },
+      event: {
+        kind: 'readingsArrived',
+        deviceId: DEVICE,
+        readings: [10, 130].map(s => ({ deviceId: DEVICE, timestamp: at(s), smokerTemp: 300 })),
+        arrivedAt: new Date(at(131)),
+      },
+      announced: true,
+      shows: cook => cook.alarms?.length === 1 && cook.alarms[0]?.kind === 'smokerOutOfRange',
+    },
+    {
+      name: 'Readings that reach a Milestone',
+      fields: {
+        alarms: [],
+        cuts: [
+          {
+            ...CUTS[0],
+            milestones: [{ id: 'wrap', temperature: 165, action: 'Wrap', state: 'pending' }],
+          },
+        ],
+      },
+      event: {
+        kind: 'readingsArrived',
+        deviceId: DEVICE,
+        readings: [1, 2].map(n => ({ deviceId: DEVICE, timestamp: at(10 + n), food1Temp: 166 })),
+        arrivedAt: new Date(at(13)),
+      },
+      announced: true,
+      shows: cook => cook.cuts?.[0]?.milestones[0]?.state === 'reached',
+    },
     {
       name: 'Readings that make the Smoker ready',
       event: {
@@ -155,29 +209,33 @@ describe('applyToActiveCook (#760)', () => {
       outcome: 'unchanged',
       announced: false,
     },
-  ])('$name: announced $announced', async ({ event, outcome = 'updated', announced }) => {
-    const result = await world().apply(event);
-    if (result.outcome !== 'updated' && result.outcome !== 'unchanged') {
-      throw new Error(result.outcome);
+  ])(
+    '$name: announced $announced',
+    async ({ fields, event, outcome = 'updated', announced, shows }) => {
+      const result = await world(fields).apply(event);
+      if (result.outcome !== 'updated' && result.outcome !== 'unchanged') {
+        throw new Error(result.outcome);
+      }
+      expect(result.outcome).toBe(outcome);
+      if (shows !== undefined) expect(shows(result.cook)).toBeTruthy();
+      // The Cook as stored after the change, to its Owner, with the caller's correlation id.
+      const changed = {
+        target: COOK_CHANGED,
+        userId: OWNER,
+        arguments: [
+          expect.objectContaining({
+            type: COOK_CHANGED,
+            userId: OWNER,
+            deviceId: DEVICE,
+            cookId: COOK,
+            correlation: { id: 'corr-760' },
+            payload: result.cook,
+          }),
+        ],
+      };
+      expect(result.messages).toEqual(announced ? [changed] : []);
     }
-    expect(result.outcome).toBe(outcome);
-    // The Cook as stored after the change, to its Owner, with the caller's correlation id.
-    const changed = {
-      target: COOK_CHANGED,
-      userId: OWNER,
-      arguments: [
-        expect.objectContaining({
-          type: COOK_CHANGED,
-          userId: OWNER,
-          deviceId: DEVICE,
-          cookId: COOK,
-          correlation: { id: 'corr-760' },
-          payload: result.cook,
-        }),
-      ],
-    };
-    expect(result.messages).toEqual(announced ? [changed] : []);
-  });
+  );
 
   it.each<{ name: string; event: ActiveCookEvent }>([
     {
@@ -203,20 +261,18 @@ describe('applyToActiveCook (#760)', () => {
       requestCharge: expect.any(Number),
     });
 
-    // The change ran on the running version; the retry found it stopped.
-    const running = await world().read();
-    const raced = await applyToActiveCook(
-      TARGET,
-      { kind: 'alarmAcknowledged', alarmId: 'nope', at: at(20) },
-      {
-        repository: {
-          updateActiveCook: async (_userId, _id, change) => {
-            if (running !== undefined) change(running);
-            return { outcome: 'notActive', requestCharge: 3 };
-          },
-        },
-      }
-    );
-    expect(raced).toEqual({ outcome: 'notActive', requestCharge: 3 });
+    // The change ran on the running version; the Cook stopped before the
+    // replace, so the replace lost the race and the retry found it stopped.
+    const raced = world();
+    raced.container.beforeReplace = () => {
+      raced.container.beforeReplace = () => undefined;
+      raced.container.seed({ ...raced.stored(), status: 'completed', endTime: at(30) });
+    };
+    await expect(raced.apply({ kind: 'smokerRangeSet', smokerRange: 10 })).resolves.toEqual({
+      outcome: 'notActive',
+      requestCharge: expect.any(Number),
+    });
+    expect(raced.stored()['status']).toBe('completed');
+    expect(raced.stored()['smokerRange']).toBeUndefined();
   });
 });

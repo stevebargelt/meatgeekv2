@@ -35,6 +35,10 @@ import { getCooksRepository } from './get-cooks-repository';
  * Alarm. The write applies to the cook as it is then and only while it is
  * running; an Alarm already open writes nothing. #760: a raised Alarm sends
  * the Owner `cook_changed`, so an open Cook page shows it without a reload.
+ * The order is write, then push, once per tick. When the push fails after the
+ * write, the Alarm stays stored and the next tick finds it open, writes
+ * nothing and sends nothing: an open page shows it at its next read of the
+ * Cook (a reload, or another change's `cook_changed`).
  *
  * One cook's failure never stops the others. Logs counts only.
  */
@@ -79,8 +83,8 @@ export interface DeviceSilentSweep {
 
 /** `correlationId`: the timer's invocation id, which `cook_changed` carries. */
 export async function raiseDeviceSilentAlarms(
-  deps: DeviceSilentAlarmsDeps = defaultDeviceSilentAlarmsDeps,
-  correlationId = 'device-silent-alarms'
+  correlationId: string,
+  deps: DeviceSilentAlarmsDeps = defaultDeviceSilentAlarmsDeps
 ): Promise<DeviceSilentSweep> {
   const repository = deps.getRepository();
   const listed = await repository.listActiveCooks();
@@ -116,8 +120,8 @@ export async function deviceSilentAlarmsHandler(
   deps: DeviceSilentAlarmsDeps = defaultDeviceSilentAlarmsDeps
 ): Promise<void> {
   try {
-    const sweep = await raiseDeviceSilentAlarms(deps, context.invocationId);
-    if (sweep.messages.length > 0) context.extraOutputs.set(signalROutput, sweep.messages);
+    const sweep = await raiseDeviceSilentAlarms(context.invocationId, deps);
+    context.extraOutputs.set(signalROutput, sweep.messages);
     if (sweep.raised > 0 || sweep.failed > 0) {
       context.log(
         `device-silent-alarms: cooks=${sweep.cooks} raised=${sweep.raised} failed=${sweep.failed}`

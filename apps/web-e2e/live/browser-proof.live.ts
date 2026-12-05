@@ -390,17 +390,27 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         expect(response.status, `PUT /cooks/{cookId}/${path}`).toBe(200);
       };
 
-      const target = (await field('Smoker target').textContent()) ?? '';
+      // The values the page shows, in the device's unit (apps/web/src/live/format.ts).
+      const unit = device?.configuration?.temperatureUnit;
+      const spreadText = (fahrenheit: number) => {
+        const celsius = unit === 'celsius';
+        const value = Math.round((celsius ? (fahrenheit * 5) / 9 : fahrenheit) * 10) / 10;
+        return `± ${value} ${celsius ? '°C' : '°F'}`;
+      };
+
+      // Step 5 started the cook at 225 °F: 240 is a change.
       await put('smoker-target', { smokerTarget: 240 });
-      await expect(field('Smoker target'), 'the Smoker Target edit did not show').not.toHaveText(
-        target,
+      await expect(field('Smoker target'), 'the Smoker Target edit did not show').toHaveText(
+        smokerText(240, unit),
         { timeout: PUSH_TIMEOUT_MS }
       );
 
+      // A range the cook does not have already (it starts at the Owner's default).
       const range = (await field('Smoker range').textContent()) ?? '';
-      await put('smoker-range', { smokerRange: 15 });
-      await expect(field('Smoker range'), 'the Smoker Range edit did not show').not.toHaveText(
-        range,
+      const newRange = range.trim() === spreadText(17) ? 19 : 17;
+      await put('smoker-range', { smokerRange: newRange });
+      await expect(field('Smoker range'), 'the Smoker Range edit did not show').toHaveText(
+        spreadText(newRange),
         { timeout: PUSH_TIMEOUT_MS }
       );
 

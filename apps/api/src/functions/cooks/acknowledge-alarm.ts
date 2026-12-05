@@ -112,7 +112,7 @@ export async function acknowledgeAlarmHandler(
     if (result.outcome === 'unknownTarget') {
       return notFound('Alarm not found', spent);
     }
-    if (result.messages.length > 0) context.extraOutputs.set(signalROutput, result.messages);
+    context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error('acknowledgeAlarm failed: cosmos_update_failed');
