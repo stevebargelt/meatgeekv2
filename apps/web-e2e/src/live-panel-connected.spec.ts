@@ -9,7 +9,7 @@ import { TEST_CONFIG, TEST_USER } from './fakes/test-config';
 /**
  * The live proof's step 5 (live/live-panel.ts) against the built app. HAR-101:
  * on a standing device the panel backfills the last run's reading and opens
- * stale while connected; the check must pass that and still fail when the
+ * connected but not Live; the check must pass that and still fail when the
  * panel is not connected.
  *
  * HAR-121: the page's clock is frozen (fakes/clock.ts), so the seeded reading
@@ -74,9 +74,11 @@ test('passes a connected panel whose backfilled reading is an old one', async ({
   });
   const panel = page.getByTestId('cook-live-panel');
 
-  // What run 44833909340 saw: connected, but stale with the last run's reading.
-  await expect(panel).toHaveAttribute('data-state', 'stale');
-  await expect(panel.getByTestId('live-badge')).toHaveText('No reading for 24 min 0 s');
+  // What run 44833909340 saw: connected, with the last run's old reading.
+  await expect(panel).toHaveAttribute('data-state', 'unknown');
+  await expect(panel.getByTestId('live-badge')).toHaveText(
+    'Status unknown · last Reading 24 min 0 s ago'
+  );
   await expectLivePanelConnected(panel);
   expect(hub.connectedCount).toBe(1);
 });
@@ -89,6 +91,6 @@ test('fails a panel that cannot connect ("Sign in again")', async ({ page, baseU
   // Rejects on what the panel shows, not after a wait: "Sign in again" is final.
   await expect(expectLivePanelConnected(panel)).rejects.toThrow(
     'the live panel is not connected, and has stopped trying: ' +
-      'not connected (data-state stale, badge "Sign in again")'
+      'not connected (data-state signed-out, badge "Sign in again")'
   );
 });

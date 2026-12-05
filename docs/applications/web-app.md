@@ -272,19 +272,25 @@ re-reads the cook and keeps the connection, so a reached Milestone shows
 Reached, with its Acknowledge button, and a Device Silent Alarm shows, without
 a reload.
 
-**States**, shown as a badge and as `data-state` on the panel:
+**States**, shown as a badge and as `data-state` on the panel (#297). While
+connected the panel shows the Device's state (GLOSSARY.md) and its Reading's
+age, in the Devices list's words (`src/devices/connection.ts`):
 
-| `data-state` | When                                                              | Badge                     |
-| ------------ | ----------------------------------------------------------------- | ------------------------- |
-| `connecting` | The first negotiate and start are in flight                       | Connecting…               |
-| `waiting`    | Connected, no reading yet (the first can take up to about 20 s)   | Waiting                   |
-| `live`       | Connected, and the reading is no older than 3 × `pollingInterval` | Live                      |
-| `stale`      | Reconnecting or closed                                            | Reconnecting…             |
-| `stale`      | Connected, but the reading is older than 3 × `pollingInterval`    | No reading for 1 min 40 s |
-| `stale`      | Negotiate answered 401                                            | Sign in again             |
+| `data-state`   | When                                                                       | Badge                               |
+| -------------- | -------------------------------------------------------------------------- | ----------------------------------- |
+| `connecting`   | The first negotiate and start are in flight                                | Connecting…                         |
+| `live`         | Connected, and the Reading on screen is no older than 3 × `pollingInterval` | Live · last Reading 3 s ago         |
+| `online`       | Connected, not Live, and `GET /devices/{id}` says IoT Hub has it connected  | Online · last Reading 2 min 0 s ago |
+| `offline`      | Connected, not Live, and IoT Hub has it not connected                      | Offline · no Readings yet           |
+| `unknown`      | Connected, not Live, and the Device's IoT Hub state is not known           | Status unknown                      |
+| `reconnecting` | Reconnecting or closed (the app's own connection, not the Device's)        | Reconnecting…                       |
+| `signed-out`   | Negotiate answered 401                                                     | Sign in again                       |
 
 `pollingInterval` is the device's `configuration.pollingInterval` in seconds,
-30 when unset (the API's default), so the default stale threshold is 90 s.
+30 when unset (the API's default), so by default a Reading is Live for 90 s.
+While the Device is not Live the panel reads `GET /devices/{id}` again at once
+and then every 30 s, keeping the Device it has if a read fails. Connected with
+no Reading yet, it also says the first can take up to about 20 s.
 
 Each `temperature` message the panel accepts (the cook's device only) is also
 passed to its optional `onReading` prop. The detail page uses it to feed the

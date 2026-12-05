@@ -8,7 +8,7 @@ and Milestones), watches it live, and stops it.
 - `start-from-device` **Start cook** in a Device's row opens `form "Start a cook on <Device name>"`.
 - `start-from-cooks` **Start a cook** on the Cooks page opens `form "Start a cook"` with a `combobox "Device"`.
 - `start-cuts` **Add cut** / **Add milestone** add `group "Cut N"` / `group "Milestone N"` with Name, Kind of meat, Weight (lb) (optional), Food Port, Temperature, Action, Smoker target (optional) (cuts-milestones.md). Temperature labels follow the Device's unit: `(°F)` or `(°C)`.
-- `live-panel` the Cook page's `region "Live readings"` (`cook-live-panel`) shows the latest Readings (`[data-channel="smoker"] dd`, food1–food4) and a `live-badge`. `data-state`: `connecting`, `waiting` (`Waiting for the first reading…`), `live`, or `stale` (badge `No reading for X`).
+- `live-panel` the Cook page's `region "Live readings"` (`cook-live-panel`) shows the latest Readings (`[data-channel="smoker"] dd`, food1–food4) and a `live-badge`. `data-state` (#297): `connecting`, `reconnecting`, `signed-out`, or the Device's state, as on the Devices list: `live` (badge `Live · last Reading 3 s ago`), `online`, `offline` or `unknown` (`Status unknown · …`). While connected with no Reading yet the panel also shows `Waiting for the first reading…`.
 - `alarms` open Alarms on an Active Cook (alarms.md).
 - `stop` **Stop cook** → `group "Confirm stop"` → **Yes, stop cook**; status becomes `completed`.
 - `one-active` a Device with an Active Cook cannot start another: its row shows `link "Cooking: <name>"` instead of **Start cook**; a 409 shows `This device already has an active cook.` with `link "Open the active cook"`; the Cooks page says `Every Device has an Active Cook` when all have one.
@@ -46,6 +46,6 @@ Preconditions:
 - Starting a Cook on a real Device changes its twin and can notify the owner's phone. Only the Verification Device.
 - `GET /temperatures/current/<device>` answers 404 until the Device's first Reading: expected,
   not a failure.
-- The live panel takes the Device's newest Reading, from before this Cook too: with none it is `waiting`; with an old one its badge reads `No reading for …` (stale). It filters by Device, not Cook; `--twin` still matters for the chart, Milestones and Alarms, which count only Readings stamped with the Cook.
+- The live panel takes the Device's newest Reading, from before this Cook too: with none it shows `Waiting for the first reading…`; with an old one it is not `live` and its badge reads `Online`, `Offline` or `Status unknown` with that Reading's age. It filters by Device, not Cook; `--twin` still matters for the chart, Milestones and Alarms, which count only Readings stamped with the Cook.
 - A Reading belongs to a Cook by the cook id the Device stamps (issue #428); for a few seconds after start the Device may not have it yet.
 - Cook names are not unique; assert on the URL's id.
