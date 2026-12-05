@@ -628,9 +628,11 @@ const FIELDS_THE_OWNER_DOES_NOT_SEE = ['liveActivityChannelId'] as const;
  * #760: whether the Owner sees a change from `before` to `after`: the public
  * Cook ({@link toCook}) of each, minus {@link FIELDS_THE_OWNER_DOES_NOT_SEE},
  * differ. Stored-only fields (the rules' state, what was notified) never count;
- * a new public field counts by default. #784: an empty list (`cuts`, `alarms`,
- * `smokerTargets`, `photos`) shows the Owner what no list does, so a first
- * write that stores `[]` where there was no field is no change.
+ * a new public field counts by default, except that #784: an empty top-level
+ * list shows the Owner what no list does (both clients read a missing list as
+ * `[]`), so every empty list is dropped before comparing, and a first write
+ * that stores `[]` where there was no field (`cuts` on a Cook started with no
+ * Cuts) is no change.
  */
 export function ownerSeesChange(before: StoredCookDocument, after: StoredCookDocument): boolean {
   const seen = (document: StoredCookDocument): unknown => {

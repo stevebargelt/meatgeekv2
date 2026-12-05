@@ -1869,7 +1869,8 @@ describe('Active Cook: what the Owner sees (#760)', () => {
   });
 
   // #784: a list first written empty (a Cook started with no Cuts) is no change.
-  it.each(['cuts', 'alarms', 'smokerTargets', 'photos'] as const)(
+  // Not `smokerTargets`: `toCook` always returns it, so it is never absent.
+  it.each(['cuts', 'alarms', 'photos'] as const)(
     'an absent %s becoming [] is no change; becoming non-empty is',
     field => {
       const before = stored();
@@ -1879,7 +1880,6 @@ describe('Active Cook: what the Owner sees (#760)', () => {
       const item = {
         cuts: BUTT,
         alarms: OPEN,
-        smokerTargets: { temperature: 225, setAt: at(1) },
         photos: 'photo-1',
       }[field];
       expect(ownerSeesChange(before, { ...before, [field]: [item] })).toBe(true);
