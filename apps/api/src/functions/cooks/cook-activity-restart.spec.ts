@@ -294,7 +294,7 @@ describe('restartDueCookActivities (the timer)', () => {
         ) => {
           const fields = change(current);
           if (fields) current = { ...current, ...fields };
-          return { outcome: fields ? 'updated' : 'unchanged', requestCharge: 0 } as never;
+          return { outcome: fields ? 'updated' : 'unchanged', cook: current, stored: current, requestCharge: 0 } as never;
         },
       }),
       getPushTokens: () => ({ listTokens: async () => ({ tokens: [phone(1)], requestCharge: 0 }) }),

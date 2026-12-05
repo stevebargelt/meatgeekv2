@@ -6,7 +6,8 @@ import MeatGeekAPI
 /// A `LiveHub` over the SignalR client (SignalR-Client-Swift): the URL and
 /// the access token come from `POST /negotiate`, the token goes to the hub's
 /// access-token provider, messages use the JSON hub protocol and decode into
-/// the generated `TemperatureMessage` and `CookStoppedMessage`. Mirrors
+/// the generated `TemperatureMessage`, `CookStoppedMessage` and
+/// `CookChangedMessage`. Mirrors
 /// `createSignalRHub` in apps/web/src/live/hub.ts.
 ///
 /// The client's automatic reconnect (0, 2, 10, 30 s) handles short drops.
@@ -59,6 +60,10 @@ public final class SignalRLiveHub: LiveHub {
 
     public func onCookStopped(_ handler: @escaping @MainActor (CookStoppedMessage) -> Void) {
         on(LiveHubProtocol.cookStoppedTarget, CookStoppedMessage.self, handler)
+    }
+
+    public func onCookChanged(_ handler: @escaping @MainActor (CookChangedMessage) -> Void) {
+        on(LiveHubProtocol.cookChangedTarget, CookChangedMessage.self, handler)
     }
 
     public func onReconnecting(_ handler: @escaping @MainActor () -> Void) { reconnecting.append(handler) }
@@ -194,6 +199,7 @@ public enum LiveHubProtocol {
     /// The SignalR targets the panel listens to (`x-signalr` messages).
     public static let temperatureTarget = "temperature"
     public static let cookStoppedTarget = "cook_stopped"
+    public static let cookChangedTarget = "cook_changed"
 
     public static func make(logger: any Logger = NullLogger()) -> JSONHubProtocol {
         JSONHubProtocol(logger: logger, decoder: APIClientFactory.makeJSONDecoder())

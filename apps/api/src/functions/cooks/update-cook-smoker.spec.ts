@@ -23,6 +23,7 @@ import {
   type UpdateCookSmokerDeps,
 } from './update-cook-smoker';
 import { storedCookRules } from './active-cook/active-cook';
+import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -62,18 +63,25 @@ function request(options: {
   } as unknown as HttpRequest;
 }
 
-function context(): InvocationContext {
+function context(outputs: unknown[] = []): InvocationContext {
   const noop = () => undefined;
   return {
     invocationId: 'inv-369',
     log: noop,
     warn: noop,
     error: noop,
-    extraOutputs: { set: noop },
+    extraOutputs: {
+      set: (binding: unknown, value: unknown) => {
+        expect(binding).toBe(signalROutput);
+        outputs.push(value);
+      },
+    },
   } as unknown as InvocationContext;
 }
 
 class Harness {
+  /** What each request set on the SignalR output (#760). */
+  readonly sent: unknown[] = [];
   readonly container = new FakeCooksContainer();
   readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
@@ -109,11 +117,11 @@ class Harness {
   }
 
   target(body: unknown, options: Omit<Parameters<typeof request>[0], 'body'> = {}) {
-    return updateSmokerTargetHandler(request({ body, ...options }), context(), this.deps);
+    return updateSmokerTargetHandler(request({ body, ...options }), context(this.sent), this.deps);
   }
 
   range(body: unknown, options: Omit<Parameters<typeof request>[0], 'body'> = {}) {
-    return updateSmokerRangeHandler(request({ body, ...options }), context(), this.deps);
+    return updateSmokerRangeHandler(request({ body, ...options }), context(this.sent), this.deps);
   }
 }
 
@@ -126,7 +134,7 @@ function charge(response: HttpResponseInit): string | undefined {
 }
 
 describe('PUT /cooks/{cookId}/smoker-target (#369)', () => {
-  it('adds the Smoker Target to the history and makes Smoker Ready pending again', async () => {
+  it("adds the Smoker Target to the history, makes Smoker Ready pending again and tells the cook's owner (#760)", async () => {
     const h = new Harness();
     h.seed();
 
@@ -147,6 +155,17 @@ describe('PUT /cooks/{cookId}/smoker-target (#369)', () => {
     // Stored-only state never reaches the caller.
     expect(cook).not.toHaveProperty('smokerReadyStored');
     expect(cook).not.toHaveProperty('targetTemps');
+    expect(h.sent).toEqual([
+      [
+        expect.objectContaining({
+          target: COOK_CHANGED,
+          userId: USER_ID,
+          arguments: [
+            expect.objectContaining({ correlation: { id: expect.any(String) }, payload: cook }),
+          ],
+        }),
+      ],
+    ]);
   });
 
   it('accepts the maximum Smoker Target, 1000', async () => {

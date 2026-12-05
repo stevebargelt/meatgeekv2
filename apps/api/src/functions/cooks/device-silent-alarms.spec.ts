@@ -6,6 +6,7 @@
 import { InvocationContext, type Timer } from '@azure/functions';
 
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 import {
   DEVICE_SILENT_ALARMS_SCHEDULE,
   deviceSilentAlarmsHandler,
@@ -15,6 +16,7 @@ import {
 
 const HEARD = '2026-12-04T18:00:00.000Z';
 const at = (seconds: number): Date => new Date(Date.parse(HEARD) + seconds * 1000);
+const INVOCATION = 'inv-760';
 
 function cook(overrides: Partial<StoredCookDocument> = {}): StoredCookDocument {
   return {
@@ -81,18 +83,27 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
     const w = world([cook()], { 'smoker-a': 10 });
 
     w.setNow(30 + 119);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toEqual({
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({
       cooks: 1,
       raised: 0,
       failed: 0,
+      messages: [],
     });
     expect(w.cook()?.alarms).toBeUndefined();
 
     w.setNow(30 + 120);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toEqual({
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({
       cooks: 1,
       raised: 1,
       failed: 0,
+      // #760: the raise is a change the Owner sees.
+      messages: [
+        expect.objectContaining({
+          target: COOK_CHANGED,
+          userId: 'owner-a',
+          arguments: [expect.objectContaining({ correlation: { id: INVOCATION } })],
+        }),
+      ],
     });
     const raisedAt = at(150).toISOString();
     expect(w.cook()?.alarms).toEqual([
@@ -101,7 +112,7 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
 
     // Raised once.
     w.setNow(600);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 0 });
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({ raised: 0 });
     expect(w.cook()?.alarms).toHaveLength(1);
   });
 
@@ -110,9 +121,9 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
     const w = world([cook()]);
 
     w.setNow(90 + 119);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 0 });
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({ raised: 0 });
     w.setNow(90 + 120);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 1 });
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({ raised: 1 });
   });
 
   it("checks no cook whose Device's interval cannot be read, and the others still", async () => {
@@ -124,7 +135,7 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
     };
 
     w.setNow(90 + 120);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toEqual({
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({
       cooks: 2,
       raised: 1,
       failed: 1,
@@ -139,9 +150,9 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
     w.deps.latestReadingAt = async () => HEARD;
 
     w.setNow(90 + 119);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 0 });
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({ raised: 0 });
     w.setNow(90 + 120);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toMatchObject({ raised: 1 });
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({ raised: 1 });
   });
 
   it('checks no cook whose newest Reading cannot be read, and the others still', async () => {
@@ -155,7 +166,7 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
     };
 
     w.setNow(600);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toEqual({
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({
       cooks: 2,
       raised: 1,
       failed: 1,
@@ -176,7 +187,7 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
     });
 
     w.setNow(600);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toEqual({
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({
       cooks: 2,
       raised: 1,
       failed: 1,
@@ -186,7 +197,7 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
   it('never raises on a cook that stopped', async () => {
     const w = world([cook({ status: 'completed' })]);
     w.setNow(600);
-    await expect(raiseDeviceSilentAlarms(w.deps)).resolves.toEqual({
+    await expect(raiseDeviceSilentAlarms(INVOCATION, w.deps)).resolves.toMatchObject({
       cooks: 0,
       raised: 0,
       failed: 0,
@@ -209,7 +220,7 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
       return { lines, context };
     }
 
-    it('logs the counts of a tick that raised an Alarm', async () => {
+    it('logs the counts of a tick that raised an Alarm, and sends it to the owner (#760)', async () => {
       const w = world([cook()]);
       w.setNow(600);
       const { lines, context } = logs();
@@ -217,6 +228,13 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
       await deviceSilentAlarmsHandler(TIMER, context, w.deps);
 
       expect(lines).toEqual([['information', 'device-silent-alarms: cooks=1 raised=1 failed=0']]);
+      expect(context.extraOutputs.get(signalROutput)).toEqual([
+        expect.objectContaining({
+          target: COOK_CHANGED,
+          userId: 'owner-a',
+          arguments: [expect.objectContaining({ correlation: { id: 'inv-1' } })],
+        }),
+      ]);
     });
 
     it('logs the counts of a tick where a cook could not be checked', async () => {
@@ -238,6 +256,7 @@ describe('raiseDeviceSilentAlarms (#297)', () => {
       await deviceSilentAlarmsHandler(TIMER, context, w.deps);
 
       expect(lines).toEqual([]);
+      expect(context.extraOutputs.get(signalROutput)).toEqual([]);
     });
 
     it('warns, without details, when the cooks cannot be listed', async () => {

@@ -4,7 +4,8 @@ import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import { getTemperaturesRepository } from '../../shared/cosmos/temperatures-repository';
 import { liveWindowMs } from '../devices/device-state';
-import { changeOn } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
+import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
 import { getCooksRepository } from './get-cooks-repository';
 
 /**
@@ -32,7 +33,12 @@ import { getCooksRepository } from './get-cooks-repository';
  * clears the Alarm when a Reading arrives, and the Alarm Notifications timer
  * (./alarm-notifications.ts) sends and repeats its Notification, as for any
  * Alarm. The write applies to the cook as it is then and only while it is
- * running; an Alarm already open writes nothing.
+ * running; an Alarm already open writes nothing. #760: a raised Alarm sends
+ * the Owner `cook_changed`, so an open Cook page shows it without a reload.
+ * The order is write, then push, once per tick. When the push fails after the
+ * write, the Alarm stays stored and the next tick finds it open, writes
+ * nothing and sends nothing: an open page shows it at its next read of the
+ * Cook (a reload, or another change's `cook_changed`).
  *
  * One cook's failure never stops the others. Logs counts only.
  */
@@ -71,29 +77,36 @@ export interface DeviceSilentSweep {
   raised: number;
   /** Cooks that could not be checked: checked again on the next tick. */
   failed: number;
+  /** #760: `cook_changed` for each Cook whose Owner sees the raise. */
+  messages: SignalROutputMessage[];
 }
 
+/** `correlationId`: the timer's invocation id, which `cook_changed` carries. */
 export async function raiseDeviceSilentAlarms(
+  correlationId: string,
   deps: DeviceSilentAlarmsDeps = defaultDeviceSilentAlarmsDeps
 ): Promise<DeviceSilentSweep> {
   const repository = deps.getRepository();
   const listed = await repository.listActiveCooks();
-  const sweep: DeviceSilentSweep = { cooks: listed.length, raised: 0, failed: 0 };
+  const sweep: DeviceSilentSweep = { cooks: listed.length, raised: 0, failed: 0, messages: [] };
   for (const { id, userId, deviceId } of listed) {
     try {
       const interval = await deps.readingIntervalOf(userId, deviceId);
       const latestReadingAt = await deps.latestReadingAt(deviceId);
-      const result = await repository.updateActiveCook(
-        userId,
-        id,
-        changeOn({
+      const result = await applyToActiveCook(
+        { userId, cookId: id, correlationId },
+        {
           kind: 'deviceSilenceChecked',
           at: deps.now(),
           liveWindowMs: liveWindowMs(interval),
           latestReadingAt,
-        })
+        },
+        { repository }
       );
-      if (result.outcome === 'updated') sweep.raised += 1;
+      if (result.outcome === 'updated') {
+        sweep.raised += 1;
+        sweep.messages.push(...result.messages);
+      }
     } catch {
       sweep.failed += 1;
     }
@@ -107,7 +120,8 @@ export async function deviceSilentAlarmsHandler(
   deps: DeviceSilentAlarmsDeps = defaultDeviceSilentAlarmsDeps
 ): Promise<void> {
   try {
-    const sweep = await raiseDeviceSilentAlarms(deps);
+    const sweep = await raiseDeviceSilentAlarms(context.invocationId, deps);
+    context.extraOutputs.set(signalROutput, sweep.messages);
     if (sweep.raised > 0 || sweep.failed > 0) {
       context.log(
         `device-silent-alarms: cooks=${sweep.cooks} raised=${sweep.raised} failed=${sweep.failed}`

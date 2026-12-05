@@ -9,7 +9,8 @@ import {
   getPushTokensRepository,
   type PushTokensRepository,
 } from '../../shared/cosmos/push-tokens-repository';
-import { activityRestartDue, changeOn } from './active-cook/active-cook';
+import { activityRestartDue } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
 import {
   activityRestartAfterMs,
   restartCookActivity,
@@ -95,10 +96,11 @@ export async function restartDueCookActivities(
         warn,
         log,
         record: async write => {
-          const result = await repository.updateActiveCook(
-            userId,
-            id,
-            changeOn({ kind: 'activityRestarted', channelId: replaced, fields: write })
+          // Bookkeeping: the Owner sees no change, so it never announces (#760).
+          const result = await applyToActiveCook(
+            { userId, cookId: id, correlationId: id },
+            { kind: 'activityRestarted', channelId: replaced, fields: write },
+            { repository }
           );
           return result.outcome === 'updated';
         },

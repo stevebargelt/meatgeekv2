@@ -178,17 +178,22 @@ CookStoppedMessage:
 CookChangedMessage:
   type: object
   description: |
-    SignalR target `cook_changed` (#734). Sent to the owner of a running cook
-    when one of its Milestones changes state on the server: the Milestone rule
-    on the reading stream reached it, or POST
-    /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledged it. A
-    reading or an acknowledge that changes no Milestone sends nothing, except
-    the host's retry of a reading batch that failed: no message of the failed
-    attempt was delivered, so the retry sends it for each running cook of the
-    batch, whether or not it changed. A client reads the cook again either way. An open
-    Cook page reads the cook again on it; `payload` is the cook as stored
-    after the change, in status `active`. When the reading stream sent it,
-    `correlation.id` is that invocation's id.
+    SignalR target `cook_changed` (#734, #760). Sent to the owner of a
+    running cook whenever the server changes anything of the cook they see:
+    a Milestone reached on the reading stream or acknowledged, an Alarm
+    raised (Smoker out of its Smoker Range, Food Probe Lost, Device Silent),
+    acknowledged or cleared, Smoker Ready, or the Owner's edit of the Smoker
+    Target, the Smoker Range or the Cuts (PUT /cooks/{cookId}/smoker-target,
+    /smoker-range, /targets), the editing page included. A write that changes
+    nothing the Owner sees (a reading that changes no Milestone, Alarm or
+    Smoker Ready; a Notification recorded; a Lock-screen Activity update)
+    sends nothing, except the host's retry of a reading batch that failed: no
+    message of the failed attempt was delivered, so the retry sends it for
+    each running cook of the batch, whether or not it changed. An open Cook
+    page reads the cook again on it; `payload` is the cook as stored after the
+    change, in status `active`. `correlation.id` is the HTTP request's
+    correlation id, or, from the reading stream or a timer, that invocation's
+    id.
   required:
     - type
     - timestamp

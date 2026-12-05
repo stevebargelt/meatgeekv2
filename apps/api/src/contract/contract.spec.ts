@@ -72,21 +72,28 @@ const itOnSourceText = process.env['STRYKER_MUTATOR_WORKER'] ? it.skip : it;
 
 const mockHttpRegistrations = new Map<string, HttpRegistrationLike>();
 const mockPostInvocationHooks: unknown[] = [];
+/** #760: every trigger's options (HTTP, Event Hub, timer), by function name. */
+const mockTriggerRegistrations = new Map<string, { extraOutputs?: unknown[] }>();
 
 jest.mock('@azure/functions', () => {
   const actual = jest.requireActual('@azure/functions');
   return {
     ...actual,
     app: {
-      http: (name: string, options: HttpRegistrationLike) => {
+      http: (name: string, options: HttpRegistrationLike & { extraOutputs?: unknown[] }) => {
         mockHttpRegistrations.set(name, options);
+        mockTriggerRegistrations.set(name, options);
       },
       // Not HTTP routes: the drift check is about app.http only.
-      eventHub: () => undefined,
+      eventHub: (name: string, options: { extraOutputs?: unknown[] }) => {
+        mockTriggerRegistrations.set(name, options);
+      },
       // HAR-86: the rollupTemperatures change-feed trigger; asserted in
       // rollup-temperatures.integration.spec.ts.
       cosmosDB: () => undefined,
-      timer: () => undefined,
+      timer: (name: string, options: { extraOutputs?: unknown[] }) => {
+        mockTriggerRegistrations.set(name, options);
+      },
       hook: {
         postInvocation: (handler: unknown) => {
           mockPostInvocationHooks.push(handler);
@@ -482,6 +489,23 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
           normalisePath(operation.path) === normalisePath(extension.negotiate)
       )
     ).toBe(true);
+  });
+
+  it('#760: every function that writes an Active Cook the Owner sees registers the SignalR output', () => {
+    const announcing = [
+      'acknowledgeMilestone',
+      'acknowledgeAlarm',
+      'updateCookTargets',
+      'updateSmokerTarget',
+      'updateSmokerRange',
+      'recordTargetsReached',
+      'deviceSilentAlarms',
+    ];
+    expect(
+      announcing.filter(
+        name => !(mockTriggerRegistrations.get(name)?.extraOutputs ?? []).includes(signalROutput)
+      )
+    ).toEqual([]);
   });
 
   it('temperature: what broadcastTemperature sends matches the schema', async () => {

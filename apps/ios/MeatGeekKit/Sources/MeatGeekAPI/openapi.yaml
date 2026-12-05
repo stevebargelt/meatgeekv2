@@ -671,9 +671,10 @@ paths:
             to the caller, else 403 DEVICE_NOT_OWNED. None of these write.
           - The write is conditional on the version read, so it never undoes a
             concurrent stop (that is 409) or the target rule's own write.
-          - No SignalR message is sent and the device twin is not touched: the
-            device does not use targets. A client showing the cook reads it
-            again to see the change.
+          - A save the Owner sees sends `cook_changed` to the cook's owner
+            (#760), so their open Cook pages read the cook again; a save that
+            changes nothing sends nothing. The device twin is not touched: the
+            device does not use targets.
       tags:
         - cooks
       parameters:
@@ -790,7 +791,10 @@ paths:
             to the caller, else 403 DEVICE_NOT_OWNED. None of these write.
           - The write is conditional on the version read, so it never undoes a
             concurrent stop (409) or the Smoker Ready rule's own write.
-          - No SignalR message is sent and the device twin is not touched.
+          - A change the Owner sees sends `cook_changed` to the cook's owner
+            (#760), so their other open Cook pages read the cook again. A
+            request that changes nothing sends nothing. The device twin is not
+            touched.
       tags:
         - cooks
       parameters:
@@ -905,7 +909,10 @@ paths:
             to the caller, else 403 DEVICE_NOT_OWNED. None of these write.
           - The write is conditional on the version read, so it never undoes a
             concurrent stop (409) or the Smoker Ready rule's own write.
-          - No SignalR message is sent and the device twin is not touched.
+          - A change the Owner sees sends `cook_changed` to the cook's owner
+            (#760), so their other open Cook pages read the cook again. A
+            request that changes nothing sends nothing. The device twin is not
+            touched.
       tags:
         - cooks
       parameters:
@@ -1014,7 +1021,7 @@ paths:
             (server clock). When it carries a `smokerTarget`, that becomes the
             cook's `smokerTarget` and joins `smokerTargets`, and `smokerReady`
             is pending again when it changed. This acknowledge emits
-            `cook_changed` to the caller (#734).
+            `cook_changed` to the caller (#734, #760).
           - Acknowledging a Milestone that is already acknowledged, or still
             pending, changes nothing, emits nothing and returns the cook (200),
             so a retried notification action is safe.
@@ -1138,6 +1145,9 @@ paths:
             cook does not have. A cook that is not `active` is 409
             COOK_NOT_ACTIVE. Its device must be registered to the caller, else
             403 DEVICE_NOT_OWNED. None of these write.
+          - An acknowledge that changes the Alarm sends `cook_changed` to the
+            cook's owner (#760), so their open Cook pages read the cook again.
+            One that changes nothing sends nothing.
       tags:
         - cooks
       parameters:
@@ -4574,17 +4584,22 @@ components:
     CookChangedMessage:
       type: object
       description: |
-        SignalR target `cook_changed` (#734). Sent to the owner of a running cook
-        when one of its Milestones changes state on the server: the Milestone rule
-        on the reading stream reached it, or POST
-        /cooks/{cookId}/milestones/{milestoneId}/acknowledge acknowledged it. A
-        reading or an acknowledge that changes no Milestone sends nothing, except
-        the host's retry of a reading batch that failed: no message of the failed
-        attempt was delivered, so the retry sends it for each running cook of the
-        batch, whether or not it changed. A client reads the cook again either way. An open
-        Cook page reads the cook again on it; `payload` is the cook as stored
-        after the change, in status `active`. When the reading stream sent it,
-        `correlation.id` is that invocation's id.
+        SignalR target `cook_changed` (#734, #760). Sent to the owner of a
+        running cook whenever the server changes anything of the cook they see:
+        a Milestone reached on the reading stream or acknowledged, an Alarm
+        raised (Smoker out of its Smoker Range, Food Probe Lost, Device Silent),
+        acknowledged or cleared, Smoker Ready, or the Owner's edit of the Smoker
+        Target, the Smoker Range or the Cuts (PUT /cooks/{cookId}/smoker-target,
+        /smoker-range, /targets), the editing page included. A write that changes
+        nothing the Owner sees (a reading that changes no Milestone, Alarm or
+        Smoker Ready; a Notification recorded; a Lock-screen Activity update)
+        sends nothing, except the host's retry of a reading batch that failed: no
+        message of the failed attempt was delivered, so the retry sends it for
+        each running cook of the batch, whether or not it changed. An open Cook
+        page reads the cook again on it; `payload` is the cook as stored after the
+        change, in status `active`. `correlation.id` is the HTTP request's
+        correlation id, or, from the reading stream or a timer, that invocation's
+        id.
       required:
         - type
         - timestamp

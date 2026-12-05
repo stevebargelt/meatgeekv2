@@ -232,9 +232,11 @@ of each reading is written by IoT Hub's own `cosmos-storage` route.
 `%TARGETS_CONSUMER_GROUP%` (`api-targets`), and records on each running cook
 which channels have reached their target: a Cut's Milestone becomes `reached`
 (returned in the cook's `cuts`), and Smoker Ready (#368) is stored on the cook. Its
-only SignalR output is `cook_changed` to the cook's owner when a batch reaches a
-Milestone (#734), so an open Cook page reads the cook again; the Milestone
-acknowledge route sends the same message. It is a separate invocation from
+only SignalR output is `cook_changed` to the cook's owner when a batch changes
+something the owner sees (#734, #760: a Milestone, an Alarm, Smoker Ready), so
+an open Cook page reads the cook again. The Active Cook write
+(`active-cook/active-cook-write.ts`) decides for every writer: the acknowledge
+and edit routes and the `deviceSilentAlarms` timer send the same message. It is a separate invocation from
 `broadcastTemperature`, so it can never delay or drop a live push. Each reach is sent as a notification through
 APNs to every phone the cook's owner registered (#244). A batch whose cook
 write failed, or whose notification Apple gave no answer for, throws and is retried
