@@ -4,7 +4,8 @@
 # publishes the binaries and SHA256SUMS as the GitHub release `collector-v<version>`, which onboarding installs from.
 # A release is never replaced: when it exists, the rebuild must match its SHA256SUMS (the build is reproducible),
 # and a manifest change that alters the binaries needs a new collector version in build.sh and manifest.yaml.
-# Runs when the collector or this workflow changes. Not a required check.
+# Runs when the collector or this workflow changes. Not a required check: no job here may be named
+# `check`, the one context main's branch rule requires (ci-check-job.spec.ts).
 name: Collector
 
 on:
@@ -26,7 +27,7 @@ env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
 
 jobs:
-  check:
+  collector-check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -139,7 +140,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, build, measure]
+    needs: [collector-check, build, measure]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
