@@ -604,12 +604,13 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
 `live-connection.ts`, `live-panel.tsx` and `format.ts`, behaviour and copy.
 
 - **Hub** (`LiveHub`, MeatGeekKit): `onTemperature`, `onCookStopped`,
-  `onReconnecting`, `onReconnected`, `onClose`, `start()`, `stop()`, all on the
+  `onCookChanged`, `onReconnecting`, `onReconnected`, `onClose`, `start()`, `stop()`, all on the
   main actor. The app's is `SignalRLiveHub` (MeatGeekLive): `SignalR-Client-Swift`
   to the URL `POST /negotiate` returns, its access token from the hub's
   access-token provider, the JSON hub protocol with the API's date decoding
   (`LiveHubProtocol.make()`), automatic reconnect, and the messages decoded
-  into the generated `TemperatureMessage` and `CookStoppedMessage`.
+  into the generated `TemperatureMessage`, `CookStoppedMessage` and
+  `CookChangedMessage`.
 - **Connection** (`LiveConnection`): automatic reconnect handles short drops.
   When it gives up and the connection closes, or negotiate or start fails (a
   429, a 503, a network error), it negotiates again for a fresh token after 2,
@@ -647,14 +648,18 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   than 3 × the device's `pollingInterval` (30 s when unset). The view re-reads
   the panel every second (`TimelineView`), so the age advances without a new
   message. `cook_stopped` for this cook stops the connection and shows the cook
-  as ended, here and in the lists.
+  as ended, here and in the lists. `cook_changed` for this cook (#737: one of
+  its Milestones was reached by the server's rule or acknowledged) reads the
+  cook again, as a pushed reading does (below), so a reached Milestone shows
+  with its Acknowledge button and an acknowledged one shows acknowledged
+  without a reload. Another cook's `cook_changed` is ignored.
 - **Smoker Target** (#239, #362): with a reading, the smoker shows "Target
   225 °F" under it, in the device's unit, converted and rounded as readings
   are. The probes show no target and no reached mark on the live panel: a
-  Cook's Food Port targets are its Cuts' Milestones, listed below it (#357). The app runs no target rule: after each pushed reading
+  Cook's Food Port targets are its Cuts' Milestones, listed below it (#357). The app runs no target rule: after each pushed reading and each `cook_changed`
   `CookDetailModel` reads `GET /cooks/{cookId}` again and hands the cook to
   the panel (`cookChanged(_:)`), so a changed Smoker Target shows with no
-  refresh. One re-read is in flight at a time; readings during it cost one
+  refresh. One re-read is in flight at a time; pushes during it cost one
   more. A failed re-read changes nothing, and one answered after the cook
   was shown again (stopped, reloaded) is dropped.
 - **Changing targets** (#240, #357): a running cook's screen has "Edit targets",
@@ -685,7 +690,9 @@ delays; `LiveHubProtocolTests.swift` (MeatGeekLiveTests) decodes a real
 same `StubCooks`: negotiate answers a stub URL and a numbered token; once a hub
 starts, it is pushed a reading for every device with an active cook (smoker
 225 °F and Food Port 1 150 °F, one degree more each push, Food Ports 2–4 absent);
-`GET /temperatures/current` answers the last one pushed. The clock is
+`GET /temperatures/current` answers the last one pushed. As the API does, a
+push that reaches a Milestone and an acknowledge that changes one also send
+`cook_changed` for the cook (#737). The clock is
 `StubClock`, `UITestMode.fixedNow` until moved. The cook screen's navigation
 bar has a "UI test" menu, in UI test mode only, with the hooks the UI tests
 use: Drop connection (every hub closes; the retry wait then lasts until)

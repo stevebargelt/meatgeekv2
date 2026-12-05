@@ -111,6 +111,7 @@ public final class LiveConnection {
         public var onConnected: @MainActor () -> Void
         public var onTemperature: @MainActor (TemperatureMessage) -> Void
         public var onCookStopped: @MainActor (CookStoppedMessage) -> Void
+        public var onCookChanged: @MainActor (CookChangedMessage) -> Void
         /// Each step, for the connection log.
         public var onEvent: @MainActor (LiveConnectionEvent) -> Void
 
@@ -119,12 +120,14 @@ public final class LiveConnection {
             onConnected: @escaping @MainActor () -> Void = {},
             onTemperature: @escaping @MainActor (TemperatureMessage) -> Void = { _ in },
             onCookStopped: @escaping @MainActor (CookStoppedMessage) -> Void = { _ in },
+            onCookChanged: @escaping @MainActor (CookChangedMessage) -> Void = { _ in },
             onEvent: @escaping @MainActor (LiveConnectionEvent) -> Void = { _ in }
         ) {
             self.onStatus = onStatus
             self.onConnected = onConnected
             self.onTemperature = onTemperature
             self.onCookStopped = onCookStopped
+            self.onCookChanged = onCookChanged
             self.onEvent = onEvent
         }
     }
@@ -237,6 +240,9 @@ public final class LiveConnection {
         }
         current.onCookStopped { [weak self] message in
             if isCurrent() { self?.handlers.onCookStopped(message) }
+        }
+        current.onCookChanged { [weak self] message in
+            if isCurrent() { self?.handlers.onCookChanged(message) }
         }
         current.onReconnecting { [weak self] in
             guard let self, isCurrent() else { return }

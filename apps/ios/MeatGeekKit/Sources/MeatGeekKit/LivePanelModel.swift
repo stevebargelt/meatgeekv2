@@ -133,7 +133,9 @@ public struct LivePanelDisplay: Equatable, Sendable {
 /// Shows `temperature` messages for the cook's device only, and after every
 /// start and reconnect backfills with `GET /temperatures/current/{deviceId}`,
 /// keeping whichever reading is newer. On `cook_stopped` for this cook it
-/// stops the connection and hands the stopped cook to `onCookStopped`.
+/// stops the connection and hands the stopped cook to `onCookStopped`; on
+/// `cook_changed` for this cook (#737) it calls `onCookChanged`, so the
+/// screen reads the cook again.
 ///
 /// Beside the smoker's reading it shows the cook's Smoker Target, as the
 /// server last returned it (`cookChanged(_:)`). Cuts and their Milestones
@@ -166,6 +168,7 @@ public final class LivePanelModel {
     /// The clock a reading's age is measured on.
     @ObservationIgnored public let now: @Sendable () -> Date
     @ObservationIgnored private let onCookStopped: @MainActor (Cook) -> Void
+    @ObservationIgnored private let onCookChanged: @MainActor () -> Void
     @ObservationIgnored private let onReading: @MainActor (TemperatureMessage) -> Void
     @ObservationIgnored private var connection: LiveConnection?
     @ObservationIgnored private var visible = false
@@ -180,6 +183,8 @@ public final class LivePanelModel {
     ///   - device: the cook's device, for its unit and polling interval; nil
     ///     until the devices are read.
     ///   - onCookStopped: called once with the stopped cook.
+    ///   - onCookChanged: called on each `cook_changed` for this cook while
+    ///     it runs. Another cook's is ignored.
     ///   - onReading: called with each pushed `temperature` message the
     ///     panel accepts (the cook's device's), as the web's `onReading`:
     ///     the chart appends them. Backfilled readings are not passed on.
@@ -190,6 +195,7 @@ public final class LivePanelModel {
         services: LiveServices,
         now: @escaping @Sendable () -> Date,
         onCookStopped: @escaping @MainActor (Cook) -> Void = { _ in },
+        onCookChanged: @escaping @MainActor () -> Void = {},
         onReading: @escaping @MainActor (TemperatureMessage) -> Void = { _ in }
     ) {
         self.cookID = cook.id
@@ -200,6 +206,7 @@ public final class LivePanelModel {
         self.services = services
         self.now = now
         self.onCookStopped = onCookStopped
+        self.onCookChanged = onCookChanged
         self.onReading = onReading
     }
 
@@ -284,6 +291,10 @@ public final class LivePanelModel {
                     self.stoppedCook = message.payload
                     self.update()
                     self.onCookStopped(message.payload)
+                },
+                onCookChanged: { [weak self] message in
+                    guard let self, message.cookId == cookID, self.stoppedCook == nil else { return }
+                    self.onCookChanged()
                 },
                 onEvent: { [log = services.log] event in log?.append(Self.logSource, event) }
             )
