@@ -19,7 +19,8 @@ export const SIGNALR_CONNECTION_SETTING = 'AzureSignalRConnectionString';
 // and the spec differ.
 export const COOK_STARTED = 'cook_started';
 export const COOK_STOPPED = 'cook_stopped';
-// #734: a running cook's Milestone was reached or acknowledged. Sent to the
+// #734, #760: something the owner sees of a running cook changed on the
+// server (../cooks/active-cook/active-cook-write.ts decides). Sent to the
 // owner so an open Cook page reads the cook again.
 export const COOK_CHANGED = 'cook_changed';
 

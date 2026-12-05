@@ -345,8 +345,8 @@ model {
             Milestone's temperature on two readings in a row, at the second reading's timestamp,
             and stays reached while the Cut cools (reassigning the Food Port, an edit, makes it
             pending again); Smoker Ready is recorded once. State is on the cook document, written
-            by an If-Match replace only when something changes, and a changed Milestone sends
-            cook_changed (#734) to the owner. A failed write throws and the host retries the
+            by an If-Match replace only when something changes, and a change the owner sees (a
+            Milestone, an Alarm, Smoker Ready) sends cook_changed (#734, #760) to the owner. A failed write throws and the host retries the
             batch; readings already counted are ignored.
 
             Target notifications (#244, #355): each Milestone reach and each Smoker Ready not yet
@@ -370,13 +370,14 @@ model {
           '''
         }
         silentAlarms = component 'Device Silent Alarm' {
-          technology 'Timer trigger, every 30 s'
+          technology 'Timer trigger, every 30 s; SignalR output binding (cook_changed)'
           description '''
             deviceSilentAlarms (#297): lists the running cooks and raises the Device Silent Alarm on a
             cook whose Device has not been Live for 2 minutes (Live: a Reading within 3 of the
             Device's reading intervals). A timer, because a silent Device sends nothing to react to.
             It only raises; recordTargetsReached clears it when a Reading arrives, and
-            alarmNotifications sends it. No SignalR push: an open Cook page shows it on its next read.
+            alarmNotifications sends it. A raised Alarm sends cook_changed to the owner (#760), so an
+            open Cook page shows it without a reload.
           '''
         }
         alarmNotify = component 'Alarm Notifications' {
@@ -833,12 +834,15 @@ model {
     }
 
     // Cook lifecycle.
-    cloud.api.targets -[event]-> cloud.realtime 'cook_changed to the owning userId, when the rule changed a Milestone' {
+    cloud.api.targets -[event]-> cloud.realtime 'cook_changed to the owning userId, when the batch changed what the owner sees' {
+      technology 'SignalR output binding, hub temperatureHub'
+    }
+    cloud.api.silentAlarms -[event]-> cloud.realtime 'cook_changed to the owning userId, when it raised the Device Silent Alarm' {
       technology 'SignalR output binding, hub temperatureHub'
     }
     cloud.api.cooks -[event]-> cloud.realtime 'cook_started, cook_stopped, cook_changed to the owning userId' {
       technology 'SignalR output binding, hub temperatureHub'
-      description 'Emitted only after the Cosmos write succeeds. cook_changed (#734) is sent when a Milestone acknowledge, or the target rule on the reading stream, changed a Milestone of a running cook. The envelope carries CorrelationContext { id }: for cook_started and cook_stopped, the correlation.id the Pi stamps on every reading for the rest of the cook; for cook_changed, the correlation id of the acknowledge request, or the invocation id of the target rule.'
+      description 'Emitted only after the Cosmos write succeeds. cook_changed (#734, #760) is sent when an Active Cook write changed what the owner sees of a running cook: an acknowledge of a Milestone or Alarm, an edit of the Smoker Target, Smoker Range or Cuts, the target rule on the reading stream, or the Device Silent timer. The Active Cook write (active-cook-write.ts) decides; Notification and Lock-screen bookkeeping never sends it. The envelope carries CorrelationContext { id }: for cook_started and cook_stopped, the correlation.id the Pi stamps on every reading for the rest of the cook; for cook_changed, the correlation id of the HTTP request, or the invocation id of the target rule or the timer.'
     }
 
     // Chart read model (HAR-86): the change feed folds readings into hourly rollups.

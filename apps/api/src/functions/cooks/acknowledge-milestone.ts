@@ -11,9 +11,8 @@ import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import { changeOn, hasMilestone } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
 import { deviceNotOwnedBody } from './device-ownership';
-import { cookChangedMessage } from '../signalr/cook-changed';
 import { signalROutput } from '../signalr/envelope';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
@@ -104,26 +103,20 @@ export async function acknowledgeMilestoneHandler(
     }
 
     const at = deps.now().toISOString();
-    // Stryker disable next-line BooleanLiteral: updateActiveCook runs the change below on every outcome but notActive, which returns before `known` is read, so this first value is never read
-    let known = true;
-    const change = changeOn({ kind: 'milestoneAcknowledged', milestoneId, at });
-    const result = await repository.updateActiveCook(userId, cookId, cook => {
-      known = hasMilestone(cook, milestoneId);
-      return change(cook);
-    });
+    const result = await applyToActiveCook(
+      { userId, cookId, correlationId },
+      { kind: 'milestoneAcknowledged', milestoneId, at },
+      { repository }
+    );
     spent += result.requestCharge;
     context.log(`acknowledgeMilestone outcome=${result.outcome} requestCharge=${spent}`);
     if (result.outcome === 'notActive') {
       return notActive(spent);
     }
-    if (!known) {
+    if (result.outcome === 'unknownTarget') {
       return notFound('Milestone not found', spent);
     }
-    if (result.outcome === 'updated') {
-      context.extraOutputs.set(signalROutput, [
-        cookChangedMessage(userId, result.cook, correlationId),
-      ]);
-    }
+    if (result.messages.length > 0) context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error('acknowledgeMilestone failed: cosmos_update_failed');

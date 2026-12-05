@@ -17,7 +17,8 @@ import {
   readJsonBody,
   validationError,
 } from '../devices/devices-http';
-import { changeOn } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
+import { signalROutput } from '../signalr/envelope';
 import { validateCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
 
@@ -129,16 +130,18 @@ export async function updateCookTargetsHandler(
     }
 
     const at = (deps.now ?? (() => new Date()))().toISOString();
-    const result = await repository.updateActiveCook(
-      userId,
-      cookId,
-      changeOn({ kind: 'cutsEdited', cuts: targets.cuts, smokerTarget: targets.smokerTarget, at })
+    const result = await applyToActiveCook(
+      { userId, cookId, correlationId },
+      { kind: 'cutsEdited', cuts: targets.cuts, smokerTarget: targets.smokerTarget, at },
+      { repository }
     );
     spent += result.requestCharge;
     context.log(`updateCookTargets outcome=${result.outcome} requestCharge=${spent}`);
-    if (result.outcome === 'notActive') {
+    // Cuts edited names no Milestone or Alarm: it is never unknown.
+    if (result.outcome === 'notActive' || result.outcome === 'unknownTarget') {
       return notActive(spent);
     }
+    if (result.messages.length > 0) context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error('updateCookTargets failed: cosmos_update_failed');

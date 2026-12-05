@@ -11,7 +11,8 @@ import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError } from '../../shared/cosmos/request-charge';
 import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import { changeOn, hasAlarm } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
+import { signalROutput } from '../signalr/envelope';
 import { deviceNotOwnedBody } from './device-ownership';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
@@ -98,21 +99,20 @@ export async function acknowledgeAlarmHandler(
     }
 
     const at = deps.now().toISOString();
-    // Stryker disable next-line BooleanLiteral: updateActiveCook runs the change below on every outcome but notActive, which returns before `known` is read, so this first value is never read
-    let known = true;
-    const change = changeOn({ kind: 'alarmAcknowledged', alarmId, at });
-    const result = await repository.updateActiveCook(userId, cookId, cook => {
-      known = hasAlarm(cook, alarmId);
-      return change(cook);
-    });
+    const result = await applyToActiveCook(
+      { userId, cookId, correlationId },
+      { kind: 'alarmAcknowledged', alarmId, at },
+      { repository }
+    );
     spent += result.requestCharge;
     context.log(`acknowledgeAlarm outcome=${result.outcome} requestCharge=${spent}`);
     if (result.outcome === 'notActive') {
       return notActive(spent);
     }
-    if (!known) {
+    if (result.outcome === 'unknownTarget') {
       return notFound('Alarm not found', spent);
     }
+    if (result.messages.length > 0) context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error('acknowledgeAlarm failed: cosmos_update_failed');

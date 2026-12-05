@@ -319,8 +319,9 @@ views {
         `correlation: CorrelationContext { id }`, the same id the twin carries. The
         `signalr isolation` proof receives it as the owner. The web live panel listens for
         `temperature`, `cook_stopped` and `cook_changed`: when the cook is stopped, `cook_stopped`
-        reaches it the same way and the page shows the cook as ended; when a Milestone is reached
-        or acknowledged, `cook_changed` (#734) makes the page read the cook again.
+        reaches it the same way and the page shows the cook as ended; when anything the owner sees
+        changes on the server (a Milestone, an Alarm, an edit), `cook_changed` (#734, #760) makes
+        the page read the cook again.
       '''
     }
   }

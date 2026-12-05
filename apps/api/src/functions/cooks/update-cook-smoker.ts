@@ -19,11 +19,12 @@ import {
   validationError,
 } from '../devices/devices-http';
 import {
-  changeOn,
   invalidSmokerRange,
   invalidSmokerTarget,
   type ActiveCookEvent,
 } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
+import { signalROutput } from '../signalr/envelope';
 import { deviceNotOwnedBody } from './device-ownership';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
@@ -168,16 +169,18 @@ async function updateCookSmoker(
     }
 
     const at = deps.now().toISOString();
-    const result = await repository.updateActiveCook(
-      userId,
-      cookId,
-      changeOn(edit.event(value, at))
+    const result = await applyToActiveCook(
+      { userId, cookId, correlationId },
+      edit.event(value, at),
+      { repository }
     );
     spent += result.requestCharge;
     context.log(`${edit.operation} outcome=${result.outcome} requestCharge=${spent}`);
-    if (result.outcome === 'notActive') {
+    // Only Smoker events reach the write: no target to be unknown.
+    if (result.outcome === 'notActive' || result.outcome === 'unknownTarget') {
       return notActive(spent);
     }
+    if (result.messages.length > 0) context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error(`${edit.operation} failed: cosmos_update_failed`);

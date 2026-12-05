@@ -372,13 +372,66 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(exit.lines, 'simdevice did not report 10 sent readings').toBe(10);
     });
 
-    await test.step('7. stop the cook', async () => {
+    await test.step('7. edits made through the API show on the open page without a reload (#760)', async () => {
+      // A reload would drop this mark: each change must arrive as cook_changed.
+      await page.evaluate(() => {
+        Object.assign(window, { proofNoReload: true });
+      });
+      const field = (label: string) => page.locator(`dt:text-is("${label}") + dd`);
+      const put = async (path: string, body: unknown) => {
+        const response = await fetch(
+          `${apiBaseUrl}/cooks/${encodeURIComponent(String(cookId))}/${path}`,
+          {
+            method: 'PUT',
+            headers: { authorization: watch.bearer ?? '', 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          }
+        );
+        expect(response.status, `PUT /cooks/{cookId}/${path}`).toBe(200);
+      };
+
+      const target = (await field('Smoker target').textContent()) ?? '';
+      await put('smoker-target', { smokerTarget: 240 });
+      await expect(field('Smoker target'), 'the Smoker Target edit did not show').not.toHaveText(
+        target,
+        { timeout: PUSH_TIMEOUT_MS }
+      );
+
+      const range = (await field('Smoker range').textContent()) ?? '';
+      await put('smoker-range', { smokerRange: 15 });
+      await expect(field('Smoker range'), 'the Smoker Range edit did not show').not.toHaveText(
+        range,
+        { timeout: PUSH_TIMEOUT_MS }
+      );
+
+      const cutName = `Proof cut ${env.runId}`;
+      await put('targets', {
+        smokerTarget: 240,
+        cuts: [
+          {
+            id: 'proof-cut',
+            name: cutName,
+            meatType: 'beef',
+            foodPort: 1,
+            milestones: [{ id: 'proof-pull', temperature: 203, action: 'Pull' }],
+          },
+        ],
+      });
+      await expect(
+        page.getByRole('heading', { name: new RegExp(escapeRegExp(cutName)) }),
+        'the Cuts edit did not show'
+      ).toBeVisible({ timeout: PUSH_TIMEOUT_MS });
+
+      expect(await page.evaluate(() => 'proofNoReload' in window), 'the page reloaded').toBe(true);
+    });
+
+    await test.step('8. stop the cook', async () => {
       await stopThroughUi(page);
       cookStopped = true;
       await expect(panel, 'the live panel is still on screen after the stop').toHaveCount(0);
     });
 
-    await test.step('8. the devices page says the Device state and its latest Reading age', async () => {
+    await test.step('9. the devices page says the Device state and its latest Reading age', async () => {
       // #297: a fresh GET /devices, which reads the device's IoT Hub twin and
       // its latest Reading. The device sent Readings in step 6, so the row
       // must say Live, Online or Offline with a Reading since step 4 began,
@@ -402,7 +455,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       ).toBe(true);
     });
 
-    await test.step('9. release the device', async () => {
+    await test.step('10. release the device', async () => {
       await releaseThroughUi(page, row, apiBaseUrl, env.deviceId);
       claimed = false;
       log(`Released device ${env.deviceId}`);
@@ -410,12 +463,12 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
   } finally {
     sim?.kill();
     if (cookId && !cookStopped) {
-      await test.step('10. cleanup: stop the cook through the API', async () => {
+      await test.step('11. cleanup: stop the cook through the API', async () => {
         await stopThroughApi(apiBaseUrl, cookId as string, api?.bearer);
       });
     }
     if (claimed) {
-      await test.step('10. cleanup: release the device through the API', async () => {
+      await test.step('11. cleanup: release the device through the API', async () => {
         await releaseThroughApi(apiBaseUrl, env.deviceId, api?.bearer);
       });
     }
