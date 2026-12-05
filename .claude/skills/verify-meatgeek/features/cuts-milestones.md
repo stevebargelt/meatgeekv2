@@ -31,6 +31,7 @@ Preconditions:
 - **Proven by** `journeys/cuts-milestones.mjs`: PASS on dev 2026-12-04 (API `f806247e`). The open page shows Reached with no reload, about 5 s after the start, through the hub's `cook_changed` (#734); then acknowledge, change cuts and stop, each read back.
 - **Fails when** the page ignores `cook_changed` (`cook-detail-page.tsx`; the #734 bug): Reached never shows without a reload. Shown on dev 2026-12-04 by a local break, then PASS once reverted
   (`dist/.verify/20261204T173613Z-9686`).
+- **iOS: proven by** `ios.sh drive cuts-milestones` (#737): the open Cook screen shows the Milestone Pending, then Reached from the Readings, then Acknowledged after an acknowledge through the API sent once the last Reading has landed, so only `cook_changed` can show it. Never pull-to-refresh; the test swipes only up.
 
 ## Gotchas
 
