@@ -1,4 +1,4 @@
-import { metrics, ValueType, type Meter } from '@opentelemetry/api';
+import { ValueType, type Meter } from '@opentelemetry/api';
 
 import type { ApnsClient, PushResult } from '../../../shared/apns/apns-client';
 import { getSharedApnsClient } from '../../../shared/apns/shared-client';
@@ -8,7 +8,7 @@ import {
   type PushTokensRepository,
   type StoredPushToken,
 } from '../../../shared/cosmos/push-tokens-repository';
-import { API_METRICS } from '../../../shared/telemetry/metrics';
+import { API_METRICS, defaultMetricsDeps } from '../../../shared/telemetry/metrics';
 import type { DueNotification } from '../active-cook/active-cook';
 import type { TemperatureUnit } from '../temperature-unit';
 import { isLate, payloadOf } from './wording';
@@ -89,9 +89,9 @@ const defaultNotificationDeps: NotificationDeps = {
       : 'fahrenheit';
   },
   now: () => new Date(),
-  // Read at call time: see broadcast-temperature.ts.
+  // Read at call time: the meatgeek-api meter, whose name metrics.spec.ts pins.
   get meter() {
-    return metrics.getMeter('meatgeek-api');
+    return defaultMetricsDeps.meter;
   },
 };
 

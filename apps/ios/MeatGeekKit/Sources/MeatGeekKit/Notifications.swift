@@ -85,24 +85,24 @@ public struct MilestoneAlert: Equatable, Sendable {
     }
 }
 
-/// What an alert's push payload carries for the app (see `alertPayload` in
-/// apps/api/src/functions/cooks/target-alerts.ts).
+/// What an alert's push payload carries for the app (see `payloadOf` in
+/// apps/api/src/functions/cooks/notifications/wording.ts).
 public enum AlertPayload {
     /// The payload key of the alert's cook id, at the top level.
     public static let cookIDKey = "cookId"
 
     /// The payload key of a Milestone alert's milestone id, at the top level.
     public static let milestoneIDKey = "milestoneId"
-    /// A Milestone alert's category (`MILESTONE_ALERT_CATEGORY` in
-    /// target-alerts.ts): the app registers it with the Acknowledge action.
+    /// A Milestone alert's category (`payloadOf` in
+    /// notifications/wording.ts): the app registers it with the Acknowledge action.
     public static let milestoneCategory = "MILESTONE_REACHED"
     /// The Acknowledge action's identifier, and its button's title.
     public static let acknowledgeAction = "ACKNOWLEDGE_MILESTONE"
     public static let acknowledgeTitle = "Acknowledge"
     /// The payload key of an Alarm Notification's alarm id, at the top level.
     public static let alarmIDKey = "alarmId"
-    /// An Alarm Notification's category (`ALARM_CATEGORY` in
-    /// apps/api/src/functions/cooks/alarm-rule.ts): the app registers it
+    /// An Alarm Notification's category (`payloadOf` in
+    /// apps/api/src/functions/cooks/notifications/wording.ts): the app registers it
     /// with its own Acknowledge action, which stops the repeats.
     public static let alarmCategory = "ALARM_RAISED"
     /// The Alarm Acknowledge action's identifier.

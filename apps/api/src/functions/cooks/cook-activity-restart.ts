@@ -49,7 +49,7 @@ import type { TemperatureUnit } from './temperature-unit';
  * and go stale; the app, when it next becomes active, keeps the activity
  * updated last and ends the other (`CookActivityTracker`).
  *
- * Alerts (./target-alerts.ts) go to the phones' device tokens, not through
+ * Notifications (./notifications/) go to the phones' device tokens, not through
  * the activity, so a failed restart costs them nothing. Nothing here throws.
  */
 

@@ -544,41 +544,69 @@ describe('recordTargetsReachedHandler', () => {
   });
 
   describe('when it fails', () => {
-    it.each<{ name: string; outcome: Partial<NotifyOutcome>; throws: boolean }>([
+    it.each<{
+      name: string;
+      outcome: Partial<NotifyOutcome>;
+      recordFails?: boolean;
+      throws: string | undefined;
+    }>([
       {
         name: 'a push left unanswered throws, so the host retries',
         outcome: { unanswered: 1 },
-        throws: true,
+        throws: 'and 1 unanswered Notification(s); the batch will be retried',
       },
       {
         name: 'missing APNs settings do not throw: a retry cannot fix them',
         outcome: { unconfigured: 1 },
-        throws: false,
+        throws: undefined,
       },
-    ])('records nothing not sent: $name', async ({ outcome, throws }) => {
+      {
+        name: 'sent, but its record not written: unanswered, so the retry sends it again',
+        outcome: { accepted: 1 },
+        recordFails: true,
+        throws: 'and 1 unanswered Notification(s); the batch will be retried',
+      },
+    ])('records nothing not sent: $name', async ({ outcome, recordFails, throws }) => {
       const h = new Harness();
       h.startCook({ probe1: 203 });
       const { events, context } = batchOf([
         { n: 1, food1Temp: 204 },
         { n: 2, food1Temp: 205 },
       ]);
+      let readsAfterNotify = 0;
       const run = recordTargetsReachedHandler(events, context, {
         ...h.deps,
-        notifyOwner: async () => ({
-          sent: [],
-          accepted: 0,
-          unanswered: 0,
-          refused: 0,
-          deadTokens: 0,
-          unconfigured: 0,
-          ...outcome,
-        }),
+        notifyOwner: async request => {
+          // The rule's write is done; the next write would record the Notification.
+          if (recordFails) {
+            h.container.beforeReplace = () => {
+              throw new Error('cosmos down');
+            };
+          }
+          readsAfterNotify = h.container.reads.length;
+          return {
+            sent: recordFails ? [...request.due] : [],
+            accepted: 0,
+            unanswered: 0,
+            refused: 0,
+            deadTokens: 0,
+            unconfigured: 0,
+            ...outcome,
+          };
+        },
       });
 
-      await (throws
-        ? expect(run).rejects.toThrow(TargetsNotRecordedError)
-        : expect(run).resolves.toBeUndefined());
+      await (throws === undefined
+        ? expect(run).resolves.toBeUndefined()
+        : expect(run).rejects.toThrow(throws));
       expect(h.container.peek(OWNER, COOK)['milestonesAlerted']).toBeUndefined();
+      // Nothing sent: the cook is not read again to record it. Its one read
+      // after the Notifications is the lock screen's.
+      if (!recordFails) {
+        expect(h.container.reads.slice(readsAfterNotify)).toEqual([
+          { id: COOK, partitionKey: OWNER },
+        ]);
+      }
     });
 
     it('records every other cook of the batch, then throws with no ids so the host retries', async () => {

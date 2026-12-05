@@ -133,6 +133,12 @@ describe('notifyOwner (#705)', () => {
       payload: { aps: aps({ title: 'Brisket: Smoker ready at 228 °F' }), cookId: 'cook-1' },
     },
     {
+      name: 'Smoker Ready just under 0 °C: "0", never "-0"',
+      due: { ...SMOKER_READY, temperature: 31.99 },
+      unit: 'celsius',
+      payload: { aps: aps({ title: 'Brisket: Smoker ready at 0 °C' }), cookId: 'cook-1' },
+    },
+    {
       name: "a Milestone, in the device's unit, with its Acknowledge category",
       due: MILESTONE,
       unit: 'celsius',

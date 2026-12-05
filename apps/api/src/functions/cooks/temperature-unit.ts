@@ -12,12 +12,12 @@ export type TemperatureUnit = DeviceConfiguration['temperatureUnit'];
 /**
  * A °F value in the device's unit, as the live panel shows it
  * (apps/web/src/live/format.ts `toDisplayUnit`, and the iOS `LiveText`):
- * converted, rounded half up to one decimal, never -0.
+ * converted, rounded half up to one decimal. A -0 (from -0.04 °C) is shown
+ * as "0": its only callers put it in a string, and `${-0}` is "0".
  */
 export function toDisplayUnit(fahrenheit: number, unit: TemperatureUnit): number {
   const value = unit === 'celsius' ? ((fahrenheit - 32) * 5) / 9 : fahrenheit;
-  const rounded = Math.round(value * 10) / 10;
-  return Object.is(rounded, -0) ? 0 : rounded;
+  return Math.round(value * 10) / 10;
 }
 
 export function unitSymbol(unit: TemperatureUnit): string {

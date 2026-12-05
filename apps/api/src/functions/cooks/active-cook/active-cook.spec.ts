@@ -1653,6 +1653,13 @@ describe('Active Cook: the timer questions', () => {
       due: [{ ...OUT, smokerTarget: 225 }],
     },
     {
+      name: 'a stored Smoker Target that is not a number is none: no Smoker Target to word',
+      // A null the TypeScript types rule out, as Cosmos can still hold it.
+      cook: { targetTemps: JSON.parse('{"grill": null}'), alarms: [alarm] },
+      nowMs: raised,
+      due: [OUT],
+    },
+    {
       name: 'a Food Probe Lost carries its Food Port, and its Cut while the Cut is on the Cook',
       cook: { cuts: [BUTT], alarms: [lost(1, BUTT.id), lost(2, 'cut-gone')] },
       nowMs: raised,

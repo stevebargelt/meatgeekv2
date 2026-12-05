@@ -26,7 +26,7 @@ import { activityCutsOf, openSmokerAlarm, smokerRangeOf } from './active-cook/ac
  * last accepted one is {@link ACTIVITY_UPDATE_INTERVAL_MS} old or more, never
  * one per reading. A target reached since the last update goes at once, at
  * high priority (10), with no alert of its own: the normal notification
- * (./target-alerts.ts) is the alert. So does an Alarm raised or cleared since
+ * (./notifications/) is the alert. So does an Alarm raised or cleared since
  * the last update (#296); an acknowledgement alone waits for the next one.
  *
  * STALE. Each update sets `stale-date` {@link ACTIVITY_STALE_AFTER_MS} ahead,
