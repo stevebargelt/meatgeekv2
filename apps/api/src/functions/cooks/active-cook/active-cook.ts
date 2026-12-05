@@ -628,12 +628,17 @@ const FIELDS_THE_OWNER_DOES_NOT_SEE = ['liveActivityChannelId'] as const;
  * #760: whether the Owner sees a change from `before` to `after`: the public
  * Cook ({@link toCook}) of each, minus {@link FIELDS_THE_OWNER_DOES_NOT_SEE},
  * differ. Stored-only fields (the rules' state, what was notified) never count;
- * a new public field counts by default.
+ * a new public field counts by default. #784: an empty list (`cuts`, `alarms`,
+ * `smokerTargets`, `photos`) shows the Owner what no list does, so a first
+ * write that stores `[]` where there was no field is no change.
  */
 export function ownerSeesChange(before: StoredCookDocument, after: StoredCookDocument): boolean {
   const seen = (document: StoredCookDocument): unknown => {
     const cook: Record<string, unknown> = { ...toCook(document) };
     for (const field of FIELDS_THE_OWNER_DOES_NOT_SEE) delete cook[field];
+    for (const [field, value] of Object.entries(cook)) {
+      if (Array.isArray(value) && value.length === 0) delete cook[field];
+    }
     // As the Owner gets it, JSON: a field set to `undefined` is no field.
     return JSON.parse(JSON.stringify(cook));
   };

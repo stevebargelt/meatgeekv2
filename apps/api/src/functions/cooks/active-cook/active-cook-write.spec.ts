@@ -3,7 +3,7 @@ import type { Alarm, Cook, Cut } from '@meatgeekv2/api-interfaces';
 import { CooksRepository, type StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import { FakeCooksContainer } from '../../../shared/cosmos/fake-cooks-container.testing';
 import { COOK_CHANGED } from '../../signalr/envelope';
-import { storedCookRules, type ActiveCookEvent } from './active-cook';
+import { startedFields, storedCookRules, type ActiveCookEvent } from './active-cook';
 import { applyToActiveCook } from './active-cook-write';
 
 /**
@@ -236,6 +236,37 @@ describe('applyToActiveCook (#760)', () => {
       expect(result.messages).toEqual(announced ? [changed] : []);
     }
   );
+
+  it('the first Readings of a Cook started with no Cuts announce nothing (#784)', async () => {
+    // As the web's Start form stores it: no Smoker Target, no Cuts, no Alarms.
+    const container = new FakeCooksContainer();
+    container.seed({
+      id: COOK,
+      userId: OWNER,
+      deviceId: DEVICE,
+      name: 'Brisket',
+      status: 'active',
+      startTime: at(0),
+      ...startedFields({ at: at(0) }),
+    });
+    const repository = new CooksRepository(container.asContainer(), storedCookRules);
+    for (const n of [1, 2, 3, 4]) {
+      const result = await applyToActiveCook(
+        TARGET,
+        {
+          kind: 'readingsArrived',
+          deviceId: DEVICE,
+          readings: [{ deviceId: DEVICE, timestamp: at(10 * n), smokerTemp: 200 }],
+          arrivedAt: new Date(at(10 * n + 1)),
+        },
+        { repository }
+      );
+      if (result.outcome !== 'updated' && result.outcome !== 'unchanged') {
+        throw new Error(result.outcome);
+      }
+      expect({ reading: n, messages: result.messages }).toEqual({ reading: n, messages: [] });
+    }
+  });
 
   it.each<{ name: string; event: ActiveCookEvent }>([
     {

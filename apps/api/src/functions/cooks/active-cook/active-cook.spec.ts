@@ -1867,4 +1867,25 @@ describe('Active Cook: what the Owner sees (#760)', () => {
     const before = stored({ targetTemps: { grill: 225 }, liveActivityChannelId: 'channel-1' });
     expect(ownerSeesChange(before, { ...before, ...after })).toBe(sees);
   });
+
+  // #784: a list first written empty (a Cook started with no Cuts) is no change.
+  it.each(['cuts', 'alarms', 'smokerTargets', 'photos'] as const)(
+    'an absent %s becoming [] is no change; becoming non-empty is',
+    field => {
+      const before = stored();
+      delete before[field];
+      expect(ownerSeesChange(before, { ...before, [field]: [] })).toBe(false);
+      expect(ownerSeesChange({ ...before, [field]: [] }, before)).toBe(false);
+      const item = {
+        cuts: BUTT,
+        alarms: OPEN,
+        smokerTargets: { temperature: 225, setAt: at(1) },
+        photos: 'photo-1',
+      }[field];
+      expect(ownerSeesChange(before, { ...before, [field]: [item] })).toBe(true);
+      expect(ownerSeesChange({ ...before, [field]: [] }, { ...before, [field]: [item] })).toBe(
+        true
+      );
+    }
+  );
 });
