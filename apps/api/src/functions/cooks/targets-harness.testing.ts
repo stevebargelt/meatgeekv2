@@ -3,7 +3,6 @@ import type { Cook, Cut, TargetTemperatures } from '@meatgeekv2/api-interfaces';
 import type { Meter } from '@opentelemetry/api';
 
 import { ApnsClient } from '../../shared/apns/apns-client';
-import type { ApnsRequest, ApnsResponse, ApnsTransport } from '../../shared/apns/apns-transport';
 import { CooksRepository, type StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { FakeCooksContainer } from '../../shared/cosmos/fake-cooks-container.testing';
 import { FakeDevicesContainer } from '../../shared/cosmos/fake-devices-container.testing';
@@ -12,9 +11,11 @@ import {
   recordTargetsReachedHandler,
   type RecordTargetsReachedDeps,
 } from './record-targets-reached';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 import { TARGETS_RETRY } from './record-targets-reached';
 import { storedCookRules } from './active-cook/active-cook';
+import { FakeApnsTransport, RecordingMeter } from './notifications/fake-apns.testing';
+import { notifyOwner, type NotificationDeps } from './notifications/notifications';
 
 /**
  * The reading-batch handler of the target rule and its alerts, driven the way
@@ -97,96 +98,6 @@ export function outputsOf(context: InvocationContext): Output[] {
   return outputsByContext.get(context) ?? [];
 }
 
-/** Apple's answer to one push, or `'no-answer'` for a network failure. */
-export type FakeAnswer = { status: number; reason?: string } | 'no-answer';
-
-/** Stands in for Apple: records every request and answers from a per-token rule. */
-export class FakeApnsTransport implements ApnsTransport {
-  readonly sent: ApnsRequest[] = [];
-  /** The answer for a device token; 200 unless set. */
-  answers = new Map<string, FakeAnswer>();
-  /** Runs as each push is answered (to move the clock, for instance). */
-  onSend?: (request: ApnsRequest) => void;
-
-  /** #250: Apple's answer to a broadcast (a lock-screen activity push); 200 unless set. */
-  broadcastAnswer: FakeAnswer = { status: 200 };
-  /** #250: whether Apple creates a broadcast channel when asked. */
-  createsChannels = true;
-  private channels = 0;
-
-  async send(request: ApnsRequest): Promise<ApnsResponse> {
-    this.sent.push(request);
-    this.onSend?.(request);
-    if (request.path?.endsWith('/channels')) {
-      if (request.method === 'DELETE') {
-        return { status: 204, body: '' };
-      }
-      if (!this.createsChannels) {
-        return { status: 500, body: '' };
-      }
-      this.channels += 1;
-      return { status: 201, channelId: `channel-${this.channels}`, body: '' };
-    }
-    if (request.path?.startsWith('/4/broadcasts/')) {
-      const answer = this.broadcastAnswer;
-      if (answer === 'no-answer') {
-        throw new Error('connect ECONNRESET');
-      }
-      return {
-        status: answer.status,
-        body: answer.reason ? JSON.stringify({ reason: answer.reason }) : '',
-      };
-    }
-    const answer = this.answers.get(request.deviceToken) ?? { status: 200 };
-    if (answer === 'no-answer') {
-      throw new Error(`connect ECONNRESET ${request.deviceToken}`);
-    }
-    return {
-      status: answer.status,
-      apnsId: 'apns-id',
-      body: answer.reason ? JSON.stringify({ reason: answer.reason }) : '',
-    };
-  }
-
-  /** The alerts sent, as the phone would show them. */
-  alerts(): Array<{ token: string; title: string; body: string; thread: string; cookId: string }> {
-    return this.sent.map(request => {
-      const payload = JSON.parse(request.body) as {
-        aps: { alert: { title: string; body: string }; 'thread-id': string };
-        cookId: string;
-      };
-      return {
-        token: request.deviceToken,
-        title: payload.aps.alert.title,
-        body: payload.aps.alert.body,
-        thread: payload.aps['thread-id'],
-        cookId: payload.cookId,
-      };
-    });
-  }
-
-  titles(): string[] {
-    return this.alerts().map(a => a.title);
-  }
-}
-
-class RecordingMeter {
-  readonly records: Array<{ name: string; value: number; attributes: unknown }> = [];
-  asMeter(): Meter {
-    return {
-      createHistogram: (name: string) => ({
-        record: (value: number, attributes?: unknown) =>
-          this.records.push({ name, value, attributes: attributes ?? {} }),
-      }),
-    } as unknown as Meter;
-  }
-}
-
-/** A phone's made-up APNs token: 64 hex characters. */
-export function phoneToken(n: number): string {
-  return n.toString(16).padStart(2, '0').repeat(32);
-}
-
 export class Harness {
   readonly container = new FakeCooksContainer();
   readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
@@ -201,9 +112,8 @@ export class Harness {
   unit: TemperatureUnit = 'fahrenheit';
   /** The handler each batch goes to; a test may swap in a freshly loaded one. */
   handler: typeof recordTargetsReachedHandler = recordTargetsReachedHandler;
-  readonly deps: RecordTargetsReachedDeps = {
-    ownerOf: async deviceId => (deviceId === DEVICE ? OWNER : undefined),
-    getRepository: () => this.repository,
+  /** #705: the Notifications module's own deps: the phones, Apple, the unit, the clock. */
+  readonly notificationDeps: NotificationDeps = {
     getPushTokens: () => this.pushTokens,
     getApns: () =>
       new ApnsClient({
@@ -212,6 +122,14 @@ export class Harness {
         host: 'api.sandbox.push.apple.com',
         bundleId: 'com.meatgeek.ios',
       }),
+    temperatureUnitOf: async () => this.unit,
+    now: () => this.now,
+    meter: this.meter.asMeter(),
+  };
+  readonly deps: RecordTargetsReachedDeps = {
+    ownerOf: async deviceId => (deviceId === DEVICE ? OWNER : undefined),
+    getRepository: () => this.repository,
+    notifyOwner: request => notifyOwner(request, this.notificationDeps),
     getActivityChannels: () =>
       new ApnsClient({
         transport: this.lockScreen,
@@ -221,7 +139,6 @@ export class Harness {
       }),
     temperatureUnitOf: async () => this.unit,
     now: () => this.now,
-    meter: this.meter.asMeter(),
   };
 
   startCook(targetTemps: TargetTemperatures, status: Cook['status'] = 'active'): void {

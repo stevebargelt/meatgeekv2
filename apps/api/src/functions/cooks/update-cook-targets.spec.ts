@@ -29,7 +29,8 @@ import {
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { CUT_ACCEPTED, CUT_REJECTIONS } from './cut-requests.testing';
 import { recordTargetsReachedHandler } from './record-targets-reached';
-import { FakeApnsTransport, noopMeter, phoneToken } from './targets-harness.testing';
+import { FakeApnsTransport, RecordingMeter, phoneToken } from './notifications/fake-apns.testing';
+import { notifyOwner } from './notifications/notifications';
 import { updateCookTargetsHandler, type UpdateCookTargetsDeps } from './update-cook-targets';
 import { storedCookRules } from './active-cook/active-cook';
 
@@ -157,20 +158,25 @@ class Harness {
     await recordTargetsReachedHandler(events, ctx, {
       ownerOf: async deviceId => (deviceId === DEVICE ? USER_ID : undefined),
       getRepository: () => this.repository,
-      getPushTokens: () => this.pushTokens,
-      getApns: () =>
-        new ApnsClient({
-          transport: this.apple,
-          tokens: { get: async () => 'provider.jwt.token' },
-          host: 'api.sandbox.push.apple.com',
-          bundleId: 'com.meatgeek.ios',
+      notifyOwner: notifyRequest =>
+        notifyOwner(notifyRequest, {
+          getPushTokens: () => this.pushTokens,
+          getApns: () =>
+            new ApnsClient({
+              transport: this.apple,
+              tokens: { get: async () => 'provider.jwt.token' },
+              host: 'api.sandbox.push.apple.com',
+              bundleId: 'com.meatgeek.ios',
+            }),
+          temperatureUnitOf: async () => 'fahrenheit',
+          now: () => this.now,
+          meter: new RecordingMeter().asMeter(),
         }),
       getActivityChannels: () => {
         throw new Error('no lock screen in these tests');
       },
       temperatureUnitOf: async () => 'fahrenheit',
       now: () => this.now,
-      meter: noopMeter,
     });
   }
 

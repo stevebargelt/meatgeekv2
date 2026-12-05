@@ -1,27 +1,30 @@
 /**
- * #296 — the timer that sends an open Alarm's Notification and repeats it
- * every 2 minutes until it is acknowledged or cleared, with no Reading
- * arriving. A fake clock, a fake store and a fake APNs; no test waits on real
- * time.
+ * #296 — the timer that hands an open Alarm's Notification to the
+ * Notifications module and repeats it every 2 minutes until it is acknowledged
+ * or cleared, with no Reading arriving. Only the sweep is tested here: which
+ * Cooks, what is recorded, and one Cook's failure not stopping the next. How a
+ * Notification is worded and pushed is ./notifications/notifications.spec.ts.
+ * A fake clock, a fake store and a fake Notifications module; no test waits on
+ * real time.
  */
 import type { InvocationContext, Timer } from '@azure/functions';
 
-import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
-import { ALARM_CATEGORY, type Alarm } from './active-cook/active-cook';
+import type { Alarm } from './active-cook/active-cook';
 import {
   ALARM_NOTIFICATIONS_SCHEDULE,
   alarmNotificationsHandler,
   sendDueAlarmNotifications,
   type AlarmNotificationsDeps,
 } from './alarm-notifications';
+import type { NotifyOutcome, NotifyRequest } from './notifications/notifications';
 
 const RAISED = '2026-12-01T18:00:00.000Z';
 const at = (seconds: number) => new Date(Date.parse(RAISED) + seconds * 1000);
+const ALARM_ID = `smokerOutOfRange:${RAISED}`;
 
 const alarm = (overrides: Partial<Alarm> = {}): Alarm => ({
-  id: `smokerOutOfRange:${RAISED}`,
+  id: ALARM_ID,
   kind: 'smokerOutOfRange',
   raisedAt: RAISED,
   temperature: 300,
@@ -42,24 +45,24 @@ function cook(overrides: Partial<StoredCookDocument> = {}): StoredCookDocument {
   };
 }
 
-const phone = (n: number): StoredPushToken => ({
-  id: `id-${n}`,
-  token: `device-${n}`,
-  registeredAt: RAISED,
+/** Every phone accepted every Notification. */
+const delivered = (request: NotifyRequest): NotifyOutcome => ({
+  sent: [...request.due],
+  accepted: request.due.length,
+  unanswered: 0,
+  refused: 0,
+  deadTokens: 0,
+  unconfigured: 0,
 });
-
-const ok: PushResult = { accepted: true, status: 200 };
 
 function world(
   start: StoredCookDocument,
-  options: { phones?: StoredPushToken[]; answer?: (push: PushRequest) => PushResult } = {}
+  outcome: (request: NotifyRequest) => NotifyOutcome = delivered
 ) {
   let current = start;
   let now = at(0);
-  const sent: PushRequest[] = [];
-  const removed: string[] = [];
-  const calls = { listTokens: 0, writes: 0 };
-  const answer = options.answer ?? (() => ok);
+  const requests: NotifyRequest[] = [];
+  const calls = { writes: 0 };
   const deps: AlarmNotificationsDeps = {
     getRepository: () => ({
       listCooksWithUnacknowledgedAlarms: async () =>
@@ -80,29 +83,15 @@ function world(
         };
       },
     }),
-    getPushTokens: () => ({
-      listTokens: async () => {
-        calls.listTokens += 1;
-        return { tokens: options.phones ?? [phone(1), phone(2)], requestCharge: 0 };
-      },
-      remove: async (_u, tokenId) => {
-        removed.push(tokenId);
-        return { removed: true, requestCharge: 0 };
-      },
-    }),
-    getApns: () => ({
-      send: async push => {
-        sent.push(push);
-        return answer(push);
-      },
-    }),
-    temperatureUnitOf: async () => 'fahrenheit',
+    notifyOwner: async request => {
+      requests.push(request);
+      return outcome(request);
+    },
     now: () => now,
   };
   return {
     deps,
-    sent,
-    removed,
+    requests,
     calls,
     tick: async (seconds: number) => {
       now = at(seconds);
@@ -120,27 +109,32 @@ describe('#296 Alarm Notifications on a timer', () => {
     expect(ALARM_NOTIFICATIONS_SCHEDULE).toBe('*/30 * * * * *');
   });
 
-  it('sends a raised Alarm to every phone as a time-sensitive push with its Acknowledge action', async () => {
+  it("hands a raised Alarm to the Notifications module for the cook's Owner, and records it as sent", async () => {
     const w = world(cook());
     const sweep = await w.tick(10);
 
-    expect(w.sent.map(p => p.deviceToken)).toEqual(['device-1', 'device-2']);
-    expect(w.sent[0]).toMatchObject({ pushType: 'alert', priority: 10 });
-    expect(w.sent[0].payload).toEqual({
-      aps: {
-        alert: { title: 'Sunday brisket: Smoker out of Range at 300 °F (target 225 °F)' },
-        sound: 'default',
-        'interruption-level': 'time-sensitive',
-        'thread-id': 'cook-1',
-        category: ALARM_CATEGORY,
+    expect(w.requests).toEqual([
+      {
+        userId: 'owner-a',
+        deviceId: 'smoker-a',
+        cook: { id: 'cook-1', name: 'Sunday brisket' },
+        due: [{ kind: 'smokerOutOfRange', alarmId: ALARM_ID, temperature: 300, smokerTarget: 225 }],
       },
-      cookId: 'cook-1',
-      alarmId: `smokerOutOfRange:${RAISED}`,
+    ]);
+    expect(w.current().alarmsStored?.notifiedAt).toEqual({ [ALARM_ID]: at(10).toISOString() });
+    expect(sweep).toEqual({
+      cooks: 1,
+      notified: 1,
+      accepted: 1,
+      unanswered: 0,
+      refused: 0,
+      deadTokens: 0,
+      unconfigured: 0,
     });
-    expect(w.current().alarmsStored?.notifiedAt).toEqual({
-      [`smokerOutOfRange:${RAISED}`]: at(10).toISOString(),
-    });
-    expect(sweep).toMatchObject({ cooks: 1, notified: 1, accepted: 2 });
+    // Not again before the repeat.
+    await w.tick(60);
+    expect(w.requests).toHaveLength(1);
+    expect(w.calls.writes).toBe(1);
   });
 
   it('records nothing when the cook stops between the read and the write', async () => {
@@ -175,54 +169,37 @@ describe('#296 Alarm Notifications on a timer', () => {
     expect(w.current().alarmsStored).toBeUndefined();
     fail = false;
     await w.tick(30);
-    expect(w.sent).toHaveLength(4);
-    expect(w.current().alarmsStored?.notifiedAt).toEqual({
-      [`smokerOutOfRange:${RAISED}`]: at(30).toISOString(),
-    });
+    expect(w.requests).toHaveLength(2);
+    expect(w.current().alarmsStored?.notifiedAt).toEqual({ [ALARM_ID]: at(30).toISOString() });
   });
 
-  it('sends again on the next tick when a phone got no answer from Apple', async () => {
-    let unavailable = true;
-    const w = world(cook(), {
-      answer: push =>
-        push.deviceToken === 'device-2' && unavailable ? { accepted: false, status: 503 } : ok,
-    });
-    await w.tick(0);
-    expect(w.current().alarmsStored?.notifiedAt).toBeUndefined();
-    unavailable = false;
-    await w.tick(30);
-    expect(w.sent).toHaveLength(4);
-    expect(w.current().alarmsStored?.notifiedAt).toEqual({
-      [`smokerOutOfRange:${RAISED}`]: at(30).toISOString(),
-    });
-  });
-
-  it('deletes a dead phone token and counts the Notification as sent', async () => {
-    const w = world(cook(), {
-      answer: push =>
-        push.deviceToken === 'device-1'
-          ? { accepted: false, status: 410, reason: 'Unregistered' }
-          : ok,
-    });
-    await w.tick(0);
-    expect(w.removed).toEqual(['id-1']);
-    expect(w.current().alarmsStored?.notifiedAt).toBeDefined();
-  });
-
-  it('records a Notification for an owner with no phones, so nothing piles up', async () => {
-    const w = world(cook(), { phones: [] });
-    await w.tick(0);
-    expect(w.sent).toHaveLength(0);
-    expect(w.current().alarmsStored?.notifiedAt).toBeDefined();
-  });
-
-  it('shows the temperatures in the device unit', async () => {
-    const w = world(cook());
-    w.deps.temperatureUnitOf = async () => 'celsius';
-    await w.tick(0);
-    expect((w.sent[0].payload as { aps: { alert: { title: string } } }).aps.alert.title).toBe(
-      'Sunday brisket: Smoker out of Range at 148.9 °C (target 107.2 °C)'
+  it('leaves a Notification not sent due for the next tick, and counts every answer', async () => {
+    let answered = false;
+    const w = world(cook(), request =>
+      answered
+        ? delivered(request)
+        : {
+            sent: [],
+            accepted: 1,
+            unanswered: 2,
+            refused: 3,
+            deadTokens: 4,
+            unconfigured: 5,
+          }
     );
+    await expect(w.tick(0)).resolves.toEqual({
+      cooks: 1,
+      notified: 0,
+      accepted: 1,
+      unanswered: 2,
+      refused: 3,
+      deadTokens: 4,
+      unconfigured: 5,
+    });
+    expect(w.calls.writes).toBe(0);
+    answered = true;
+    await w.tick(30);
+    expect(w.current().alarmsStored?.notifiedAt).toEqual({ [ALARM_ID]: at(30).toISOString() });
   });
 
   it('one cook failing does not stop the next tick', async () => {
@@ -239,103 +216,7 @@ describe('#296 Alarm Notifications on a timer', () => {
     await expect(w.tick(0)).resolves.toMatchObject({ cooks: 1, notified: 0 });
     fail = false;
     await w.tick(30);
-    expect(w.sent).toHaveLength(2);
-  });
-
-  it.each([
-    [
-      'a network failure',
-      (): PushResult => {
-        throw new Error('socket hang up');
-      },
-    ],
-    ['a 500', (): PushResult => ({ accepted: false, status: 500 })],
-    ['a 503', (): PushResult => ({ accepted: false, status: 503 })],
-    ['a 429', (): PushResult => ({ accepted: false, status: 429, reason: 'TooManyRequests' })],
-  ])(
-    'counts %s as unanswered, writes nothing, and sends again on the next tick',
-    async (_n, fails) => {
-      let failing = true;
-      const w = world(cook(), {
-        answer: push => (push.deviceToken === 'device-2' && failing ? fails() : ok),
-      });
-
-      await expect(w.tick(0)).resolves.toMatchObject({ notified: 0, accepted: 1, unanswered: 1 });
-      expect(w.calls.writes).toBe(0);
-
-      failing = false;
-      await w.tick(30);
-      expect(w.sent).toHaveLength(4);
-      expect(w.current().alarmsStored?.notifiedAt).toBeDefined();
-    }
-  );
-
-  it('records a Notification a phone refused for another reason: that answer is final', async () => {
-    const w = world(cook(), {
-      answer: push =>
-        push.deviceToken === 'device-1' ? { accepted: false, status: 400, reason: 'BadTopic' } : ok,
-    });
-    await expect(w.tick(0)).resolves.toMatchObject({ notified: 1, accepted: 1, unanswered: 0 });
-    expect(w.removed).toEqual([]);
-  });
-
-  it('counts a dead token once, and sends no later Alarm of the tick to it', async () => {
-    const second = alarm({ id: 'smokerOutOfRange:second', raisedAt: at(5).toISOString() });
-    const w = world(cook({ alarms: [alarm(), second] }), {
-      answer: push =>
-        push.deviceToken === 'device-1'
-          ? { accepted: false, status: 410, reason: 'Unregistered' }
-          : ok,
-    });
-
-    const sweep = await w.tick(10);
-
-    expect(w.sent.map(p => p.deviceToken)).toEqual(['device-1', 'device-2', 'device-2']);
-    expect(sweep).toMatchObject({ notified: 2, accepted: 2, deadTokens: 1 });
-  });
-
-  it('names the cook alone when it has no Smoker Target', async () => {
-    const w = world(cook({ targetTemps: {} }));
-    await w.tick(0);
-    expect((w.sent[0].payload as { aps: { alert: { title: string } } }).aps.alert.title).toBe(
-      'Sunday brisket: Smoker out of Range'
-    );
-  });
-
-  it('names the Cut and its Food Port for a Food Probe Lost Alarm (#298)', async () => {
-    const lost = alarm({
-      id: `foodProbeLost:2:${RAISED}`,
-      kind: 'foodProbeLost',
-      temperature: undefined,
-      foodPort: 2,
-      cutId: 'cut-butt',
-    });
-    const w = world(
-      cook({
-        alarms: [lost],
-        cuts: [
-          { id: 'cut-butt', name: 'Pork butt', meatType: 'pork', foodPort: 2, milestones: [] },
-        ],
-      })
-    );
-    await w.tick(0);
-    expect(w.sent[0].payload).toMatchObject({
-      aps: { alert: { title: 'Sunday brisket: Food Probe Lost for Pork butt on Food Port 2' } },
-      alarmId: lost.id,
-    });
-  });
-
-  it('says the Device is silent for a Device Silent Alarm (#297)', async () => {
-    const silent: Alarm = { id: `deviceSilent:${RAISED}`, kind: 'deviceSilent', raisedAt: RAISED };
-    const w = world(cook({ alarms: [silent] }));
-    await w.tick(0);
-    expect(w.sent[0].payload).toMatchObject({
-      aps: {
-        alert: { title: 'Sunday brisket: Device Silent, not Live for 2 minutes' },
-        category: ALARM_CATEGORY,
-      },
-      alarmId: silent.id,
-    });
+    expect(w.requests).toHaveLength(1);
   });
 
   it('sends nothing for a cook that stopped after it was listed', async () => {
@@ -351,28 +232,16 @@ describe('#296 Alarm Notifications on a timer', () => {
 
     await w.tick(0);
 
-    expect(w.sent).toHaveLength(0);
-    expect(w.calls.listTokens).toBe(0);
+    expect(w.requests).toHaveLength(0);
   });
 
-  it('reads no phones and writes nothing when no Notification is due', async () => {
-    const w = world(cook());
-    await w.tick(0);
-    const reads = w.calls.listTokens;
-    const writes = w.calls.writes;
+  it('sends nothing and writes nothing for an acknowledged Alarm', async () => {
+    const w = world(cook({ alarms: [alarm({ acknowledgedAt: RAISED })] }));
 
-    await w.tick(60);
+    await expect(w.tick(0)).resolves.toMatchObject({ cooks: 1, notified: 0 });
 
-    expect(w.calls.listTokens).toBe(reads);
-    expect(w.calls.writes).toBe(writes);
-  });
-
-  it('records the Notification for an owner with no phones even when APNs is not configured', async () => {
-    const w = world(cook(), { phones: [] });
-    w.deps.getApns = () => {
-      throw new Error('APNs settings missing');
-    };
-    await expect(w.tick(0)).resolves.toMatchObject({ notified: 1 });
+    expect(w.requests).toHaveLength(0);
+    expect(w.calls.writes).toBe(0);
   });
 
   it('counts nothing when the module writes nothing: the Alarm cleared between the read and the write', async () => {
@@ -400,21 +269,24 @@ describe('#296 Alarm Notifications on a timer', () => {
     }
 
     it('logs the counts of a tick that found cooks', async () => {
-      const w = world(cook(), {
-        phones: [phone(1), phone(2), phone(3)],
-        answer: push =>
-          push.deviceToken === 'device-1'
-            ? { accepted: false, status: 410, reason: 'Unregistered' }
-            : push.deviceToken === 'device-3'
-              ? { accepted: false, status: 503 }
-              : ok,
-      });
+      const w = world(cook(), () => ({
+        sent: [],
+        accepted: 1,
+        unanswered: 2,
+        refused: 3,
+        deadTokens: 4,
+        unconfigured: 5,
+      }));
       const { lines, context } = logs();
 
       await alarmNotificationsHandler({} as Timer, context, w.deps);
 
       expect(lines).toEqual([
-        ['log', 'alarm-notifications: cooks=1 notified=0 accepted=1 unanswered=1 deadTokens=1'],
+        [
+          'log',
+          'alarm-notifications: cooks=1 notified=0 accepted=1 unanswered=2 refused=3' +
+            ' deadTokens=4 unconfigured=5',
+        ],
       ]);
     });
 

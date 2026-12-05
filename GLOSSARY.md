@@ -159,7 +159,7 @@ An **Alarm** for a **Device** that is not **Live** during an **Active** **Cook**
 _Avoid_: Device offline, disconnected, stale
 
 **Notification**:
-How a **Milestone** or an **Alarm** reaches a **User**, such as a push, a sound or an email. A **Watcher** can choose to get **Milestones** but never gets **Alarms**. The **Owner** gets every **Milestone** and **Alarm** of their **Cook**, even in quiet hours; quiet hours hold back only a **Watcher**'s **Milestones**.
+How a **Milestone**, **Smoker Ready** or an **Alarm** reaches a **User**, such as a push, a sound or an email. A **Watcher** can choose to get **Milestones** but never gets **Alarms**. The **Owner** gets every **Milestone** and **Alarm** of their **Cook**, even in quiet hours; quiet hours hold back only a **Watcher**'s **Milestones**.
 _Avoid_: Alert, message
 
 **Lock-screen Activity**:

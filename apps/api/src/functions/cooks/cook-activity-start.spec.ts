@@ -8,7 +8,7 @@ import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
 import { pushTokenId } from '../../shared/cosmos/push-tokens-repository';
 import { startCookActivities } from './cook-activity-start';
-import { FakeApnsTransport, phoneToken } from './targets-harness.testing';
+import { FakeApnsTransport, phoneToken } from './notifications/fake-apns.testing';
 
 const NOW = new Date('2026-11-28T18:00:00.000Z');
 

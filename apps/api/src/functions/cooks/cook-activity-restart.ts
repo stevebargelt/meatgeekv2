@@ -3,7 +3,7 @@ import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
 import { type CookActivityContentState, activityContentState, watchChannels } from './cook-activity';
 import { startCookActivities } from './cook-activity-start';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 
 /**
  * #252 — a cook past 8 hours stays on the lock screen (spec #237, "The
@@ -49,7 +49,7 @@ import type { TemperatureUnit } from './target-alerts';
  * and go stale; the app, when it next becomes active, keeps the activity
  * updated last and ends the other (`CookActivityTracker`).
  *
- * Alerts (./target-alerts.ts) go to the phones' device tokens, not through
+ * Notifications (./notifications/) go to the phones' device tokens, not through
  * the activity, so a failed restart costs them nothing. Nothing here throws.
  */
 

@@ -618,7 +618,7 @@ struct DefaultSmokerRangeModelTests {
 
 @Suite("Smoker Ready Notification")
 struct SmokerReadyNotificationTests {
-    /// `alertPayload(cookId, text)` in apps/api/src/functions/cooks/target-alerts.ts
+    /// `payloadOf` in apps/api/src/functions/cooks/notifications/wording.ts
     /// for Smoker Ready: a title, the cook, no category and no Milestone.
     nonisolated(unsafe) static let payload: [AnyHashable: Any] = [
         "aps": [
