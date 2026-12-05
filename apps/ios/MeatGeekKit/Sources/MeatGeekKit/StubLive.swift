@@ -200,6 +200,7 @@ final class StubLiveHub: LiveHub {
     private weak var owner: StubLive?
     private var temperature: [@MainActor (TemperatureMessage) -> Void] = []
     private var cookStopped: [@MainActor (CookStoppedMessage) -> Void] = []
+    private var cookChanged: [@MainActor (CookChangedMessage) -> Void] = []
     private var reconnecting: [@MainActor () -> Void] = []
     private var reconnected: [@MainActor () -> Void] = []
     private var closed: [@MainActor () -> Void] = []
@@ -211,6 +212,7 @@ final class StubLiveHub: LiveHub {
 
     func onTemperature(_ handler: @escaping @MainActor (TemperatureMessage) -> Void) { temperature.append(handler) }
     func onCookStopped(_ handler: @escaping @MainActor (CookStoppedMessage) -> Void) { cookStopped.append(handler) }
+    func onCookChanged(_ handler: @escaping @MainActor (CookChangedMessage) -> Void) { cookChanged.append(handler) }
     func onReconnecting(_ handler: @escaping @MainActor () -> Void) { reconnecting.append(handler) }
     func onReconnected(_ handler: @escaping @MainActor () -> Void) { reconnected.append(handler) }
     func onClose(_ handler: @escaping @MainActor () -> Void) { closed.append(handler) }
@@ -234,6 +236,11 @@ final class StubLiveHub: LiveHub {
     func emit(_ message: CookStoppedMessage) {
         guard isOpen else { return }
         for handler in cookStopped { handler(message) }
+    }
+
+    func emit(_ message: CookChangedMessage) {
+        guard isOpen else { return }
+        for handler in cookChanged { handler(message) }
     }
 
     func close() {

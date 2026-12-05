@@ -649,7 +649,8 @@ model {
           `GET /temperatures/current/{deviceId}`. States: `waiting` (no reading yet), `live`, and
           `stale` (no reading for 3 x the device `pollingInterval`, or reconnecting). Connected
           only while the cook screen shows and the app is in the foreground: it stops in the
-          background and negotiates again on return.
+          background and negotiates again on return. A pushed reading or a `cook_changed` for the
+          shown cook (#737) makes the cook screen read the cook again.
         '''
       }
       chart = component 'chart' {
@@ -804,7 +805,7 @@ model {
     cloud.realtime -> web.livePanel 'temperature, cook_stopped, cook_changed' {
       technology 'WebSockets, @microsoft/signalr'
     }
-    cloud.realtime -> mobile.livePanel 'temperature, cook_stopped' {
+    cloud.realtime -> mobile.livePanel 'temperature, cook_stopped, cook_changed' {
       technology 'WebSockets, SignalR-Client-Swift'
     }
 

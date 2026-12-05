@@ -133,6 +133,7 @@ final class FakeHub: LiveHub {
     private(set) var stops = 0
     private var temperature: [@MainActor (TemperatureMessage) -> Void] = []
     private var cookStopped: [@MainActor (CookStoppedMessage) -> Void] = []
+    private var cookChanged: [@MainActor (CookChangedMessage) -> Void] = []
     private var reconnectingHandlers: [@MainActor () -> Void] = []
     private var reconnectedHandlers: [@MainActor () -> Void] = []
     private var closeHandlers: [@MainActor () -> Void] = []
@@ -143,6 +144,7 @@ final class FakeHub: LiveHub {
 
     func onTemperature(_ handler: @escaping @MainActor (TemperatureMessage) -> Void) { temperature.append(handler) }
     func onCookStopped(_ handler: @escaping @MainActor (CookStoppedMessage) -> Void) { cookStopped.append(handler) }
+    func onCookChanged(_ handler: @escaping @MainActor (CookChangedMessage) -> Void) { cookChanged.append(handler) }
     func onReconnecting(_ handler: @escaping @MainActor () -> Void) { reconnectingHandlers.append(handler) }
     func onReconnected(_ handler: @escaping @MainActor () -> Void) { reconnectedHandlers.append(handler) }
     func onClose(_ handler: @escaping @MainActor () -> Void) { closeHandlers.append(handler) }
@@ -171,6 +173,7 @@ final class FakeHub: LiveHub {
 
     func emit(_ message: TemperatureMessage) { temperature.forEach { $0(message) } }
     func emit(_ message: CookStoppedMessage) { cookStopped.forEach { $0(message) } }
+    func emit(_ message: CookChangedMessage) { cookChanged.forEach { $0(message) } }
     func reconnecting() { reconnectingHandlers.forEach { $0() } }
     func reconnected() { reconnectedHandlers.forEach { $0() } }
     func close() { closeHandlers.forEach { $0() } }
@@ -259,6 +262,14 @@ enum LiveFixtures {
         CookStoppedMessage(
             _type: .cookStopped, timestamp: fixedNow, messageId: "6c0f8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11",
             deviceId: cook.deviceId, userId: cook.userId, correlation: .init(id: "req-1"), payload: cook
+        )
+    }
+
+    static func cookChanged(_ cook: Cook) -> CookChangedMessage {
+        CookChangedMessage(
+            _type: .cookChanged, timestamp: fixedNow, messageId: "0b7f1c2e-3a4d-4e5f-8a9b-1c2d3e4f5a6b",
+            deviceId: cook.deviceId, userId: cook.userId, cookId: cook.id, correlation: .init(id: "inv-1"),
+            payload: cook
         )
     }
 }
@@ -1236,6 +1247,50 @@ struct CookDetailLiveTests {
         #expect(try #require(hubs.latest).stops == 1)
         #expect(cooks.cooks.first == stopped)
         #expect(cooks.devices.activeCook(for: try #require(cooks.devices.device(id: "box"))) == nil)
+    }
+
+    @Test("cook_changed for this cook re-reads it: a reached Milestone shows, with Acknowledge; another cook's reads nothing")
+    func cookChangedShowsAReachedMilestone() async throws {
+        var active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
+        active.cuts = [CookFixtures.cut(._1, milestones: [(165, .pending, nil)])]
+        var reached = active
+        reached.cuts = [CookFixtures.cut(._1, milestones: [(165, .reached, fixedNow)])]
+        let served = Box(active)
+        let reads = Box(0)
+        let (_, detail, hubs) = await Self.models(active: active) { _ in
+            reads.value += 1
+            return .ok(.init(body: .json(served.value)))
+        }
+        detail.appear()
+        await detail.start()
+        let live = try #require(detail.live)
+        await until("connected") { live.status == .connected }
+        #expect(reads.value == 1)
+        func milestone() throws -> Components.Schemas.Milestone {
+            let cook = try #require(detail.cook)
+            return try #require(detail.cuts(of: cook).first?.milestones.first)
+        }
+        #expect(try milestone().state == .pending)
+        #expect(try !detail.canAcknowledge(milestone()))
+
+        // Another cook's message: nothing is read.
+        let hub = try #require(hubs.latest)
+        var other = CookFixtures.cook("c2", device: "kettle", status: .active, name: "Ribs")
+        other.cuts = reached.cuts
+        hub.emit(LiveFixtures.cookChanged(other))
+        #expect(!detail.isReReading)
+        #expect(reads.value == 1)
+        #expect(try milestone().state == .pending)
+
+        // This cook's: the cook is read again and the Milestone shows reached.
+        served.value = reached
+        hub.emit(LiveFixtures.cookChanged(reached))
+        await until("the reached Milestone") { detail.cook == reached }
+        #expect(reads.value == 2)
+        #expect(try milestone().state == .reached)
+        #expect(try detail.canAcknowledge(milestone()))
+        #expect(detail.isActive)
+        detail.disappear()
     }
 
     @Test("each pushed reading re-reads the cook: a Smoker Target changed on the server shows with no refresh")

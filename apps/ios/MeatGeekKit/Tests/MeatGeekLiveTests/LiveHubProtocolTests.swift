@@ -73,6 +73,31 @@ struct LiveHubProtocolTests {
         #expect(message.deviceId == "meatgeek3")
     }
 
+    @Test("a cook_changed frame decodes into the generated CookChangedMessage")
+    func cookChangedMessage() throws {
+        let argument = """
+        {"type":"cook_changed","timestamp":"2026-11-20T18:00:00.000Z",\
+        "messageId":"0b7f1c2e-3a4d-4e5f-8a9b-1c2d3e4f5a6b","deviceId":"meatgeek3","userId":"tid:oid",\
+        "cookId":"cook-1","correlation":{"id":"inv-1"},"payload":{"id":"cook-1","userId":"tid:oid",\
+        "deviceId":"meatgeek3","name":"Brisket","status":"active","startTime":"2026-11-20T15:00:00.000Z",\
+        "cuts":[{"id":"cut-1","name":"Brisket","meatType":"beef","weight":12,"foodPort":1,\
+        "milestones":[{"id":"cut-1-m1","temperature":165,"action":"wrap","state":"reached",\
+        "reachedAt":"2026-11-20T18:00:00.000Z"}]}]}}
+        """
+        let frame = Self.frame(target: LiveHubProtocol.cookChangedTarget, argument: argument)
+        let message = try Self.argument(CookChangedMessage.self, from: frame, protocol: LiveHubProtocol.make())
+
+        #expect(LiveHubProtocol.cookChangedTarget == "cook_changed")
+        #expect(message._type == .cookChanged)
+        #expect(message.cookId == "cook-1")
+        #expect(message.deviceId == "meatgeek3")
+        #expect(message.payload.id == "cook-1")
+        #expect(message.payload.status == .active)
+        let milestone = try #require(message.payload.cuts?.first?.milestones.first)
+        #expect(milestone.state == .reached)
+        #expect(milestone.reachedAt == Date(timeIntervalSince1970: 1_795_197_600))
+    }
+
     @Test("a hub built from a negotiate answer that is not a URL fails to start, and stop is safe")
     @MainActor
     func badURL() async {

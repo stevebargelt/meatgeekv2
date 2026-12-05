@@ -662,9 +662,10 @@ public final class CookDetailModel {
                 services: services,
                 now: cooks.now,
                 onCookStopped: { [weak self] stopped in self?.cookStopped(stopped) },
+                onCookChanged: { [weak self] in self?.reReadAfterPush() },
                 onReading: { [weak self] message in
                     self?.chart?.append(message)
-                    self?.reReadAfterReading()
+                    self?.reReadAfterPush()
                 }
             )
             live?.setScenePhase(scenePhase)
@@ -675,11 +676,14 @@ public final class CookDetailModel {
         }
     }
 
-    /// A pushed reading arrived: `GET /cooks/{cookId}` again, so the live
-    /// panel's Smoker Target follows the server's state. One re-read at a time;
-    /// readings that arrive during one cost one more after it. A failed
-    /// re-read changes nothing on screen: the next reading tries again.
-    private func reReadAfterReading() {
+    /// A pushed reading or a `cook_changed` for this cook (#737: a Milestone
+    /// reached or acknowledged on the server) arrived: `GET /cooks/{cookId}`
+    /// again, so the screen's Milestones and the live panel's Smoker Target
+    /// follow the server's state without a reload. One re-read at a time;
+    /// pushes that arrive during one cost one more after it. A failed re-read
+    /// changes nothing on screen (unlike `reload()`, which shows the failure):
+    /// the next push tries again.
+    private func reReadAfterPush() {
         guard !isReReading else {
             reReadAgain = true
             return
