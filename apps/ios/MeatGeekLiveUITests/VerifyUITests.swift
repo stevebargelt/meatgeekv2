@@ -189,14 +189,17 @@ final class VerifyUITests: XCTestCase {
         // The Cuts sit below the live panel and the chart in a lazy List: swipe
         // up to build the row, and again whenever the growing chart pushes it
         // out. Never down: at the top that is pull-to-refresh.
-        func waitState(_ label: String, _ what: String, bound: TimeInterval) throws {
-            let read = { (try? state.snapshot())?.label }
-            let (found, _) = LiveScroll.find(
+        let read = { (try? state.snapshot())?.label }
+        // The Milestone's state once `accept` takes it, or nil at the bound.
+        func readState(within bound: TimeInterval, accept: (String) -> Bool) -> String? {
+            LiveScroll.find(
                 by: Date().addingTimeInterval(bound), limit: 12,
                 clearing: clearing, scroll: { !state.exists }, swipe: { app.swipeUp() }
-            ) { read() == label ? true : nil }
-            guard found != nil else {
-                throw LiveFailure("\(what) did not show \"\(label)\" within \(Int(bound)) s (it shows \(read().map { "\"\($0)\"" } ?? "nothing"))")
+            ) { read().flatMap { accept($0) ? $0 : nil } }.found
+        }
+        func waitState(_ label: String, bound: TimeInterval) throws {
+            guard readState(within: bound, accept: { $0 == label }) != nil else {
+                throw LiveFailure("the Milestone did not show \"\(label)\" within \(Int(bound)) s (it shows \(read().map { "\"\($0)\"" } ?? "nothing"))")
             }
         }
         do {
@@ -220,24 +223,19 @@ final class VerifyUITests: XCTestCase {
                 proof.log("Opened cook \(cookID)")
             }
             try steps.run("3. the cook screen shows the Milestone Pending") {
-                let read = { (try? state.snapshot())?.label }
-                let (seen, _) = LiveScroll.find(
-                    by: Date().addingTimeInterval(LiveBound.app), limit: 12,
-                    clearing: clearing, scroll: { !state.exists }, swipe: { app.swipeUp() }
-                ) { read() }
-                guard let seen else { throw LiveFailure("the Milestone's row did not appear within \(Int(LiveBound.app)) s") }
+                guard let seen = readState(within: LiveBound.app, accept: { _ in true }) else { throw LiveFailure("the Milestone's row did not appear within \(Int(LiveBound.app)) s") }
                 // Reached already would make the rest prove nothing: the screen
                 // must have read it Pending before any Reading was sent.
                 guard seen == "Pending" else { throw LiveFailure("the Milestone shows \"\(seen)\" before any Reading: expected Pending") }
                 Self.shot(app, "1-milestone-pending")
             }
             try steps.run("4. Readings reach the Milestone: Reached, with Acknowledge, no reload") {
-                try waitState("Reached", "the Milestone", bound: 180)
+                try waitState("Reached", bound: LiveBound.milestoneReached)
                 try Live.waitFor(acknowledge, "Acknowledge on the reached Milestone")
                 Self.shot(app, "2-milestone-reached")
             }
             try steps.run("5. acknowledged through the API with no Reading arriving: Acknowledged, no reload") {
-                try waitState("Acknowledged", "the Milestone", bound: 240)
+                try waitState("Acknowledged", bound: LiveBound.milestoneAcknowledged)
                 try Live.waitGone(acknowledge, "Acknowledge on the acknowledged Milestone")
                 Self.shot(app, "3-milestone-acknowledged")
             }
