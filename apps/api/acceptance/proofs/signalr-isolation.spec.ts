@@ -101,7 +101,11 @@ describe('signalr isolation (HAR-67, against the stub and a fake simdevice)', ()
     const isolationCooks = currentStub().cookPushes.filter(p => p.connections > 0);
     expect(isolationCooks.map(p => p.target)).toEqual(['cook_started', 'cook_stopped']);
     expect(isolationCooks.every(p => p.connections === 1)).toBe(true);
-    expect(currentStub().simCooks().every(c => c.status === 'completed')).toBe(true);
+    expect(
+      currentStub()
+        .simCooks()
+        .every(c => c.status === 'completed')
+    ).toBe(true);
     expectEveryConnectionStopped();
     for (const secret of [SIGNALR_CLIENT_TOKEN, PEER_SIGNALR_CLIENT_TOKEN, TOKEN, PEER_TOKEN]) {
       expect(result.output).not.toContain(secret);
@@ -115,10 +119,16 @@ describe('signalr isolation (HAR-67, against the stub and a fake simdevice)', ()
 
     expect(result.failures).toEqual([]);
     expect(
-      currentStub().requests.some(r => r.method === 'POST' && r.path === `/api/cooks/${STALE_COOK_ID}/stop`)
+      currentStub().requests.some(
+        r => r.method === 'POST' && r.path === `/api/cooks/${STALE_COOK_ID}/stop`
+      )
     ).toBe(true);
     expect(currentStub().simCooks()).toHaveLength(2);
-    expect(currentStub().simCooks().every(c => c.status === 'completed')).toBe(true);
+    expect(
+      currentStub()
+        .simCooks()
+        .every(c => c.status === 'completed')
+    ).toBe(true);
   });
 
   it('(b) fails naming the target when a temperature reaches the peer, and stops both connections', async () => {
@@ -183,10 +193,10 @@ describe('signalr isolation (HAR-67, against the stub and a fake simdevice)', ()
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('signalr isolation: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(isolationGroup, 'signalr isolation', [
-  ['POST /cooks', 1, 1],
-  ['GET /cooks', 1, 1],
-  ['POST /cooks/{cookId}/stop', 1, 1],
-  ['POST /devices/claim', 1, 1],
+    ['POST /cooks', 1, 1],
+    ['GET /cooks', 1, 1],
+    ['POST /cooks/{cookId}/stop', 1, 1],
+    ['POST /devices/claim', 1, 1],
   ]);
 });
 
@@ -195,7 +205,9 @@ describe('signalr isolation: the cooks it starts (#749)', () => {
     const result = await runAgainstStub({}, 'ok', [isolationGroup]);
 
     expect(result.failures).toEqual([]);
-    const posts = currentStub().requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
+    const posts = currentStub().requests.filter(
+      r => r.method === 'POST' && r.path === '/api/cooks'
+    );
     expect(posts.filter(r => r.authorization === `Bearer ${TOKEN}`)).toHaveLength(1);
     expect(posts.filter(r => r.authorization === `Bearer ${PEER_TOKEN}`)).toHaveLength(1);
   });

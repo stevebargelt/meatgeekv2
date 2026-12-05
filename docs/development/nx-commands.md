@@ -7,6 +7,7 @@ This document provides a comprehensive reference for NX commands used in the Mea
 ## Workspace Management
 
 ### Project Information
+
 ```bash
 # List all projects in the workspace
 nx show projects
@@ -26,6 +27,7 @@ nx affected:graph
 ```
 
 ### Dependency Management
+
 ```bash
 # Install dependencies for entire workspace
 npm install
@@ -41,6 +43,7 @@ npm install typescript --save-dev
 ## Building Projects
 
 ### Individual Project Builds
+
 ```bash
 # Build specific applications
 nx build api                    # Azure Functions API
@@ -55,6 +58,7 @@ nx build api --configuration=development
 ```
 
 ### Batch Operations
+
 ```bash
 # Build all projects
 nx run-many --target=build --all
@@ -70,6 +74,7 @@ nx run-many --target=build --projects=tag:type:app
 ```
 
 ### Environment-Specific Builds
+
 ```bash
 # Production builds
 nx build web --configuration=production
@@ -82,6 +87,7 @@ nx build web --configuration=development
 ## Development Servers
 
 ### Starting Development Servers
+
 ```bash
 # Start individual development servers
 nx serve web                    # Web app at http://localhost:3000
@@ -94,6 +100,7 @@ nx serve api --port=7072
 ```
 
 ### Multiple Services
+
 ```bash
 # Start multiple services in parallel
 nx run-many --target=serve --projects=web,api --parallel
@@ -105,6 +112,7 @@ nx run-many --target=serve --all --parallel
 ## Testing
 
 ### Unit Testing
+
 ```bash
 # Run tests for specific projects
 nx test api                     # API unit tests
@@ -118,6 +126,7 @@ nx test api --verbose          # Verbose output
 ```
 
 ### Batch Testing
+
 ```bash
 # Run all tests
 nx run-many --target=test --all
@@ -133,6 +142,7 @@ nx run-many --target=test --projects=tag:type:lib
 ```
 
 ### End-to-End Testing
+
 ```bash
 # Run E2E tests
 nx e2e web-e2e                 # Web application E2E
@@ -145,6 +155,7 @@ nx e2e web-e2e --browser=firefox
 ## Code Quality
 
 ### Linting
+
 ```bash
 # Lint specific projects
 nx lint api
@@ -164,6 +175,7 @@ nx affected:lint
 ```
 
 ### Formatting
+
 ```bash
 # Format entire workspace
 nx format:write
@@ -203,6 +215,7 @@ nx format device-controller    # Calls: make format (gofmt + goimports)
 ```
 
 **Alternative: Direct Make commands** (useful for debugging):
+
 ```bash
 # Navigate to project and use Make directly
 cd apps/device-controller
@@ -222,11 +235,13 @@ make build-arm
 ```
 
 ### Mobile Application
+
 The mobile client is a native iOS (Swift) app in `apps/ios` (see [iOS app](../applications/ios-app.md)). It is not an Nx project, so there are no `nx` commands for it: build and test it with Xcode or `xcodebuild` as in [`apps/ios/README.md`](../../apps/ios/README.md). The one Nx target that touches it is `npx nx run api-specs:bundle-ios`, which writes its OpenAPI bundle (and `npx nx test api-specs` fails when that bundle is stale). It shares only the OpenAPI contract in `libs/api-specs/spec` with the web app.
 
 ## Infrastructure Management
 
 ### Terraform Operations
+
 ```bash
 # Initialize Terraform against the remote backend. `nx init` binds only the
 # backend-*.hcl and does NOT pass the derived storage_account_name, so init the
@@ -258,6 +273,7 @@ nx destroy infrastructure --args="--env=dev"
 ```
 
 ### Azure Deployment
+
 ```bash
 # Deploy API to Azure Functions.
 # The deploy target runs `func azure functionapp publish {args.functionApp}`,
@@ -269,7 +285,7 @@ nx deploy api --functionApp=$(terraform output -raw function_app_name)
 > **The web frontend deploys through a workflow, not through Nx.**
 > `web-deploy-prod.yml` builds a `main` commit that changes the web with the
 > settings in the repo-root `vercel.json` (`npm ci`, then `npx nx build web
-> --skip-nx-cache`, serving `dist/apps/web`) and deploys it to Vercel
+--skip-nx-cache`, serving `dist/apps/web`) and deploys it to Vercel
 > production, `https://meatgeekv2-web.vercel.app`. The `web` project has no
 > `deploy` target; HAR-76 removed the old `az staticwebapp deploy` one, because
 > there is no Static Web App. See [Web app](../applications/web-app.md).
@@ -279,6 +295,7 @@ nx deploy api --functionApp=$(terraform output -raw function_app_name)
 ## Library Development
 
 ### Code Generation
+
 ```bash
 # Generate new library
 nx generate @nx/js:library my-utils --directory=libs
@@ -294,12 +311,14 @@ nx generate @nx/react:component Button --project=ui-components
 ```
 
 > **After generating a new project**, add two things the generators don't scaffold for this workspace:
+>
 > 1. A local `.eslintrc.json` — the root config sets `ignorePatterns: ["**/*"]`, so a project without its own override is silently skipped by `nx lint`.
 > 2. For a buildable library, a `package.json` whose `name` matches its `@meatgeekv2/*` alias in `tsconfig.base.json`, or dependents fail to build with `TS6059`.
 >
 > See [Local Setup → New project checklist](local-setup.md#new-project-checklist) and the [Buildable Library Pattern](../architecture/monorepo-structure.md#buildable-library-pattern).
 
 ### API Development
+
 ```bash
 # Generate new Azure Function
 nx generate @nx/azure:function process-temperature --project=api
@@ -317,6 +336,7 @@ nx test api
 ## Performance and Optimization
 
 ### Affected Project Detection
+
 ```bash
 # Show what's affected by recent changes
 nx affected:graph
@@ -329,6 +349,7 @@ nx affected:graph --base=main --head=feature-branch
 ```
 
 ### Build Optimization
+
 ```bash
 # Build only what's needed
 nx affected:build --base=main
@@ -346,6 +367,7 @@ nx build api --verbose
 ## Debugging and Development
 
 ### Development with Live Reload
+
 ```bash
 # Start development with live reload
 nx serve web --live-reload
@@ -356,6 +378,7 @@ nx serve api --inspect=9229
 ```
 
 ### Production Simulation
+
 ```bash
 # Build and serve production build locally
 nx build web --configuration=production
@@ -365,6 +388,7 @@ nx serve web --configuration=production --port=8080
 ## Advanced Commands
 
 ### Custom Executors
+
 ```bash
 # Run custom deployment scripts
 nx run api:deploy-azure --env=prod
@@ -375,6 +399,7 @@ nx run api:seed-data --env=dev
 ```
 
 ### Workspace Maintenance
+
 ```bash
 # Migrate to newer NX version
 nx migrate @nx/workspace@latest
@@ -389,11 +414,12 @@ nx report
 ## Common Workflows
 
 ### Daily Development
+
 ```bash
 # 1. Start development environment
 nx run-many --target=serve --projects=api,web --parallel
 
-# 2. Make changes and test affected projects  
+# 2. Make changes and test affected projects
 nx affected:test
 nx affected:lint
 
@@ -406,6 +432,7 @@ git commit -m "feature: add new temperature chart"
 ```
 
 ### Feature Development
+
 ```bash
 # 1. Create feature branch
 git checkout -b feature/new-dashboard
@@ -425,6 +452,7 @@ nx affected:test --base=main
 ```
 
 ### Production Deployment
+
 ```bash
 # 1. Build production artifacts
 nx run-many --target=build --configuration=production --all
@@ -437,7 +465,7 @@ nx apply infrastructure
 #    The deploy target takes --functionApp=<Function App name> (no --env):
 nx deploy api --functionApp=<prod Function App name>
 
-# 4. Deploy device updates  
+# 4. Deploy device updates
 nx build-arm device-controller   # Cross-compile for ARM
 # Manual deployment to Raspberry Pi devices
 ```

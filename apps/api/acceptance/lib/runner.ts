@@ -102,10 +102,7 @@ const REQUIRED_ENV = [
 
 /** HAR-84: the chart device's id and state dir. Optional, but set both or
  *  neither: one without the other stops the run before anything is sent. */
-const CHART_DEVICE_ENV = [
-  'ACCEPTANCE_CHART_DEVICE_ID',
-  'ACCEPTANCE_CHART_STATE_DIR',
-] as const;
+const CHART_DEVICE_ENV = ['ACCEPTANCE_CHART_DEVICE_ID', 'ACCEPTANCE_CHART_STATE_DIR'] as const;
 
 const PROOFS_DIR = join(__dirname, '..', 'proofs');
 

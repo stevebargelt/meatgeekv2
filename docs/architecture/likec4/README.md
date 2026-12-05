@@ -84,7 +84,7 @@ Element tags (defined in `spec.c4`, styled in `views.c4`):
 | `#live`     | It is on `main` and runs in the deployed environment today.                            |
 | `#scaffold` | Code exists on `main` but is a stub or is not wired up, so it does not do the job yet. |
 | `#notBuilt` | Nothing on `main`, and no decision to build it yet. Drawn faded.                       |
-| `#decided`  | The repository owner has decided to build it, but it is not on `main` yet.                        |
+| `#decided`  | The repository owner has decided to build it, but it is not on `main` yet.             |
 | `#retiring` | It is on `main` today and has been decided for removal.                                |
 
 Relationship kinds (`a -[kind]-> b`; a plain `->` means "live today"):

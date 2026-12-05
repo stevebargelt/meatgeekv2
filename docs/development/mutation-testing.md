@@ -49,9 +49,9 @@ The pull request gets one comment from `github-actions[bot]` that starts with `<
 and is titled "Mutation testing: changed lines". Each push rewrites it; a run that failed says so instead of
 showing findings. Each row is one finding (this one is made up):
 
-| Status | File | Line | Original | Mutated |
-|---|---|---|---|---|
-| survived | `apps/api/src/functions/cooks/range.ts` | 42 | <code>t &lt; low</code> | <code>t &lt;= low</code> |
+| Status   | File                                    | Line | Original                | Mutated                  |
+| -------- | --------------------------------------- | ---- | ----------------------- | ------------------------ |
+| survived | `apps/api/src/functions/cooks/range.ts` | 42   | <code>t &lt; low</code> | <code>t &lt;= low</code> |
 
 Read it as: "if line 42 said `t <= low`, every test would still pass." Here no test puts a temperature exactly on
 `low`, so nothing pins whether the boundary is in range.
@@ -72,7 +72,7 @@ not a pass for that file.
 
 1. **Add a test that fails on the mutant.** Make the mutated change by hand, write the test, watch it fail, undo the
    change, watch it pass. For the row above: a reading exactly on `low` is in range. Then run `nx run
-   <project>:mutate --mutate <file>:<line>-<line>` to see it killed.
+<project>:mutate --mutate <file>:<line>-<line>` to see it killed.
 2. **Uncovered**: the same as step 1. A test that only runs the line turns `uncovered` into `survived`; it must also
    fail on the mutant. A line no test can reach is often dead code; delete it instead.
 3. **Equivalent mutant**, one that behaves exactly like the original for every input: no test can kill it. Here
@@ -105,7 +105,7 @@ comment that suppresses one line's mutant. An equivalent Go mutant is recorded h
 package: file and line, the mutator (as `gremlins unleash` prints it), and a one-line reason. A finding on a line
 listed here with the same mutator is already handled, and the review checks it against this table instead of asking
 for a test. When the line moves, update its number in the same pull request. Steps 1 and 2 above still come first:
-a mutant goes in a table only when no input can tell it apart, or when it is marked *not observable* (below).
+a mutant goes in a table only when no input can tell it apart, or when it is marked _not observable_ (below).
 
 To see one package's mutants, from the module root (`GOTOOLCHAIN=local`, an installed Go at least as new as `go.mod`):
 
@@ -115,56 +115,56 @@ gremlins unleash --exclude-files '_test\.go$' ./internal/queue
 
 Some survivors below are not equivalent but cannot be seen by a test that keeps off real time and the real disk's
 durability (the background flush's ticker), or need a failure a test cannot cause. They are marked
-*not observable*, with what would observe them. "Hard to test" is not *not observable*: a test in the package can
+_not observable_, with what would observe them. "Hard to test" is not _not observable_: a test in the package can
 reach the queue's own fields, so it can close the segment file under the queue to fail a flush or an `fsync`.
 
 ### `apps/data-pusher/internal/queue` (#515)
 
-| File:line | Mutator | Why it survives |
-|---|---|---|
-| `queue.go:62` | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | *Not observable*: the interval only changes when the background flush ticks, which needs real time. |
-| `queue.go:171` | `CONDITIONALS_BOUNDARY` | Truncating a segment to the size it already has changes nothing. |
-| `queue.go:184` | `CONDITIONALS_BOUNDARY` | At equality the head is set to the value it already has. |
-| `queue.go:188` | `CONDITIONALS_BOUNDARY` | At equality the head is set to the value it already has. |
-| `queue.go:199` | `CONDITIONALS_BOUNDARY` | Reopening appends to an exactly full segment, but `Enqueue` (L249) rotates before it writes to a full segment. |
-| `queue.go:284` | `CONDITIONALS_BOUNDARY` | With head equal to next id no record has that id, so the scan below finds none and returns not ok too. |
-| `queue.go:295` | `INVERT_NEGATIVES`, `ARITHMETIC_BASE` | The loop always overwrites `segIdx`: the head is never below the first segment's first id (L184). |
-| `queue.go:315` | `CONDITIONALS_BOUNDARY` | Reading at the segment's end returns end of file, which returns not ok as leaving the loop does. |
-| `queue.go:371` | `CONDITIONALS_BOUNDARY` | At equality the eviction loop below does not run and nothing is logged. |
-| `queue.go:380` | `CONDITIONALS_BOUNDARY` | At equality `firstUnacked` is set to the value it already has. |
-| `queue.go:383` | `CONDITIONALS_BOUNDARY` | At equality the difference added to `dropped` is 0. |
-| `queue.go:391` | `CONDITIONALS_BOUNDARY` | At equality the head is set to the value it already has. |
-| `queue.go:438` | `CONDITIONALS_NEGATION` (`cerr != nil`) | *Not observable*: differs only when the file's close fails after its `fsync` succeeded, which a test cannot cause. |
-| `queue.go:499` | `CONDITIONALS_BOUNDARY` | The interval is never 0 or less after the defaults, so neither comparison is true. |
-| `queue.go:499` | `CONDITIONALS_NEGATION` | *Not observable*: the background flush stops at once, which only a ticking clock shows. |
-| `queue.go:510` | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | *Not observable*: runs only when the background flush ticks. |
-| `segment.go:74` | `CONDITIONALS_BOUNDARY` | No two segments share a first id, so the sort order is the same. |
-| `segment.go:87` | `CONDITIONALS_BOUNDARY` | Writing an empty payload writes nothing. |
-| `segment.go:101` | `CONDITIONALS_NEGATION` (both) | Both branches return `io.EOF`. |
-| `segment.go:110` | `CONDITIONALS_BOUNDARY` | Reading 0 bytes succeeds and leaves the empty payload as it is. |
-| `segment.go:135` | `CONDITIONALS_BOUNDARY` | Reading at the file's end returns end of file, which returns the same values as leaving the loop. |
+| File:line        | Mutator                                          | Why it survives                                                                                                    |
+| ---------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `queue.go:62`    | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | _Not observable_: the interval only changes when the background flush ticks, which needs real time.                |
+| `queue.go:171`   | `CONDITIONALS_BOUNDARY`                          | Truncating a segment to the size it already has changes nothing.                                                   |
+| `queue.go:184`   | `CONDITIONALS_BOUNDARY`                          | At equality the head is set to the value it already has.                                                           |
+| `queue.go:188`   | `CONDITIONALS_BOUNDARY`                          | At equality the head is set to the value it already has.                                                           |
+| `queue.go:199`   | `CONDITIONALS_BOUNDARY`                          | Reopening appends to an exactly full segment, but `Enqueue` (L249) rotates before it writes to a full segment.     |
+| `queue.go:284`   | `CONDITIONALS_BOUNDARY`                          | With head equal to next id no record has that id, so the scan below finds none and returns not ok too.             |
+| `queue.go:295`   | `INVERT_NEGATIVES`, `ARITHMETIC_BASE`            | The loop always overwrites `segIdx`: the head is never below the first segment's first id (L184).                  |
+| `queue.go:315`   | `CONDITIONALS_BOUNDARY`                          | Reading at the segment's end returns end of file, which returns not ok as leaving the loop does.                   |
+| `queue.go:371`   | `CONDITIONALS_BOUNDARY`                          | At equality the eviction loop below does not run and nothing is logged.                                            |
+| `queue.go:380`   | `CONDITIONALS_BOUNDARY`                          | At equality `firstUnacked` is set to the value it already has.                                                     |
+| `queue.go:383`   | `CONDITIONALS_BOUNDARY`                          | At equality the difference added to `dropped` is 0.                                                                |
+| `queue.go:391`   | `CONDITIONALS_BOUNDARY`                          | At equality the head is set to the value it already has.                                                           |
+| `queue.go:438`   | `CONDITIONALS_NEGATION` (`cerr != nil`)          | _Not observable_: differs only when the file's close fails after its `fsync` succeeded, which a test cannot cause. |
+| `queue.go:499`   | `CONDITIONALS_BOUNDARY`                          | The interval is never 0 or less after the defaults, so neither comparison is true.                                 |
+| `queue.go:499`   | `CONDITIONALS_NEGATION`                          | _Not observable_: the background flush stops at once, which only a ticking clock shows.                            |
+| `queue.go:510`   | `CONDITIONALS_BOUNDARY`, `CONDITIONALS_NEGATION` | _Not observable_: runs only when the background flush ticks.                                                       |
+| `segment.go:74`  | `CONDITIONALS_BOUNDARY`                          | No two segments share a first id, so the sort order is the same.                                                   |
+| `segment.go:87`  | `CONDITIONALS_BOUNDARY`                          | Writing an empty payload writes nothing.                                                                           |
+| `segment.go:101` | `CONDITIONALS_NEGATION` (both)                   | Both branches return `io.EOF`.                                                                                     |
+| `segment.go:110` | `CONDITIONALS_BOUNDARY`                          | Reading 0 bytes succeeds and leaves the empty payload as it is.                                                    |
+| `segment.go:135` | `CONDITIONALS_BOUNDARY`                          | Reading at the file's end returns end of file, which returns the same values as leaving the loop.                  |
 
 Gremlins also reports `queue.go:26`, `27` and `29` (the default sizes, constant expressions) and the background
 flush's `queue.go:511` and `513` as not covered: no test reaches them without real time or 4 MB of writes per default.
 
 ### `apps/data-pusher/cmd` (#590)
 
-| File:line | Mutator | Why it survives |
-|---|---|---|
-| `main.go:118` | `CONDITIONALS_NEGATION` | *Not observable*: `SetupMetrics` fails only when the OTLP exporter cannot be built, and `otlpmetrichttp` drops an endpoint it cannot parse instead of failing, so no input the binary reads makes it fail. |
-| `main.go:125` | `CONDITIONALS_NEGATION` | Killed by `TestPusherBinary_ExitsWhenRunFails`, which runs `main` in a child process; Gremlins reads coverage only from the test process, so it reports the line as not covered. |
+| File:line     | Mutator                 | Why it survives                                                                                                                                                                                            |
+| ------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.go:118` | `CONDITIONALS_NEGATION` | _Not observable_: `SetupMetrics` fails only when the OTLP exporter cannot be built, and `otlpmetrichttp` drops an endpoint it cannot parse instead of failing, so no input the binary reads makes it fail. |
+| `main.go:125` | `CONDITIONALS_NEGATION` | Killed by `TestPusherBinary_ExitsWhenRunFails`, which runs `main` in a child process; Gremlins reads coverage only from the test process, so it reports the line as not covered.                           |
 
 ### `apps/data-pusher/internal/iothub` (#590)
 
-| File:line | Mutator | Why it survives |
-|---|---|---|
-| `client.go:458` | `ARITHMETIC_BASE` | `gen` is only compared for equality, and counting down from 0 gives each connection a distinct gen just as counting up does. |
+| File:line       | Mutator               | Why it survives                                                                                                                                |
+| --------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client.go:458` | `ARITHMETIC_BASE`     | `gen` is only compared for equality, and counting down from 0 gives each connection a distinct gen just as counting up does.                   |
 | `client.go:462` | `INCREMENT_DECREMENT` | `liveGen` is only compared for equality and with 0, and counting down from 0 gives each dial a distinct, non-zero id just as counting up does. |
 
 ### `apps/data-pusher/internal/telemetry` (#590)
 
-| File:line | Mutator | Why it survives |
-|---|---|---|
+| File:line       | Mutator           | Why it survives                                                                                                                 |
+| --------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `metrics.go:70` | `ARITHMETIC_BASE` | `60 / time.Second` is 0, and `sdkmetric.WithInterval` uses its default of 60 s for an interval of 0 or less: the same interval. |
 
 ### `apps/device-controller/internal/rtd`

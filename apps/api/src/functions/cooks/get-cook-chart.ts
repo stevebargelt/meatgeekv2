@@ -1,5 +1,10 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
-import type { Cook, CookChart, CookChartProbeLine, CookChartPoint } from '@meatgeekv2/api-interfaces';
+import type {
+  Cook,
+  CookChart,
+  CookChartProbeLine,
+  CookChartPoint,
+} from '@meatgeekv2/api-interfaces';
 
 import {
   principalFromRequest,
@@ -125,10 +130,7 @@ export function chartWindowOf(cook: Pick<Cook, 'startTime' | 'endTime'>): ChartW
  * minute slot that may hold a reading from before the claim is never shown.
  * `undefined` (no claim bound) leaves the window as it is.
  */
-function clampWindowToClaim(
-  window: ChartWindow,
-  claimedAtMs: number | undefined
-): ChartWindow {
+function clampWindowToClaim(window: ChartWindow, claimedAtMs: number | undefined): ChartWindow {
   if (claimedAtMs === undefined) {
     return window;
   }

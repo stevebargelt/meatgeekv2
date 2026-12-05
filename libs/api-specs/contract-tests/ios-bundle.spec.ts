@@ -7,12 +7,13 @@ import type { OpenAPIV3 } from 'openapi-types';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SwaggerParser: typeof import('@apidevtools/swagger-parser') = require('@apidevtools/swagger-parser');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { bundleForIos, stripUnsupportedNot, IOS_BUNDLE_PATH, RUN_COMMAND } = require('../scripts/bundle-for-ios') as {
-  bundleForIos: () => Promise<string>;
-  stripUnsupportedNot: (document: unknown) => unknown;
-  IOS_BUNDLE_PATH: string;
-  RUN_COMMAND: string;
-};
+const { bundleForIos, stripUnsupportedNot, IOS_BUNDLE_PATH, RUN_COMMAND } =
+  require('../scripts/bundle-for-ios') as {
+    bundleForIos: () => Promise<string>;
+    stripUnsupportedNot: (document: unknown) => unknown;
+    IOS_BUNDLE_PATH: string;
+    RUN_COMMAND: string;
+  };
 
 // The iOS app generates its API client from a one-file bundle of the spec,
 // committed at apps/ios/MeatGeekKit/Sources/MeatGeekAPI/openapi.yaml. These
@@ -43,7 +44,7 @@ describe('iOS API client bundle', () => {
           `First difference at line ${line + 1}:`,
           `  committed: ${JSON.stringify(committedLines[line])}`,
           `  expected:  ${JSON.stringify(expectedLines[line])}`,
-        ].join('\n'),
+        ].join('\n')
       );
     }
   });
@@ -65,7 +66,7 @@ describe('iOS API client bundle', () => {
         'CookStartedMessage',
         'CookStoppedMessage',
         'SignalRConnectionInfo',
-      ]),
+      ])
     );
   });
 
@@ -93,7 +94,7 @@ describe('bundle-for-ios `not` guard', () => {
     ['a nested property schema', { type: 'object', properties: { a: { not: { type: 'null' } } } }],
   ])('fails on `not` in %s', (_name, schema) => {
     expect(() => stripUnsupportedNot(schemas({ S: schema }))).toThrow(
-      /unsupported `not` at #\/components\/schemas\/S/,
+      /unsupported `not` at #\/components\/schemas\/S/
     );
   });
 

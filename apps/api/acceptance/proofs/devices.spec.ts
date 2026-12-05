@@ -76,7 +76,11 @@ describe('devices: the live connection (HAR-143, against the stub)', () => {
     const runs = currentStub().scriptRuns.filter(
       r => r.args[r.args.indexOf('--device-id') + 1] === own
     );
-    expect(runs.map(r => r.script)).toEqual(['enrol-device.sh', 'enrol-device.sh', 'delete-device.sh']);
+    expect(runs.map(r => r.script)).toEqual([
+      'enrol-device.sh',
+      'enrol-device.sh',
+      'delete-device.sh',
+    ]);
     expect(runs[1].args).toEqual(runs[0].args);
   });
 
@@ -130,10 +134,10 @@ describe('devices: the live connection (HAR-143, against the stub)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('devices: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(devicesGroup, 'devices', [
-  ['GET /devices', 1, 1],
-  ['DELETE /devices/{id}', 2, 2],
-  ['POST /devices/claim', 1, 1],
-  ['GET /devices/{id}', 1, 1],
-  ['PATCH /devices/{id}', 1, 1],
+    ['GET /devices', 1, 1],
+    ['DELETE /devices/{id}', 2, 2],
+    ['POST /devices/claim', 1, 1],
+    ['GET /devices/{id}', 1, 1],
+    ['PATCH /devices/{id}', 1, 1],
   ]);
 });

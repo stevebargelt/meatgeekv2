@@ -39,8 +39,8 @@ describe('telemetry volume (HAR-45, HAR-75, against the stub and a fake simdevic
   /** The volume group's history reads of the simulated device (no window), as
    *  their query after the deviceId. */
   const volumeReads = () =>
-    currentStub().requests
-      .filter(r => r.path.startsWith(`/api/temperatures/history?deviceId=${SIM_DEVICE}`))
+    currentStub()
+      .requests.filter(r => r.path.startsWith(`/api/temperatures/history?deviceId=${SIM_DEVICE}`))
       .map(r => new URL(r.path, 'http://stub').searchParams)
       .filter(params => !params.has('startTime') && !params.has('cookId'))
       .map(params => params.toString().replace(/^deviceId=[^&]+&?/, ''));

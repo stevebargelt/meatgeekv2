@@ -51,7 +51,12 @@ export async function checkApnsHealth(
   const unhealthy = (
     error: ApnsHealthFailure,
     extra: { reason?: string; probeStatusCode?: number } = {}
-  ): ApnsHealthResult => ({ status: 'unhealthy', responseTime: now() - startedAt, error, ...extra });
+  ): ApnsHealthResult => ({
+    status: 'unhealthy',
+    responseTime: now() - startedAt,
+    error,
+    ...extra,
+  });
 
   try {
     // probe, not send: the made-up token is not a push the metrics count (#578).
@@ -73,7 +78,10 @@ export async function checkApnsHealth(
       return unhealthy(error.code);
     }
     if (error instanceof KeyVaultSignError) {
-      return unhealthy(error.code, error.status === undefined ? {} : { probeStatusCode: error.status });
+      return unhealthy(
+        error.code,
+        error.status === undefined ? {} : { probeStatusCode: error.status }
+      );
     }
     return unhealthy('apns_unreachable');
   }

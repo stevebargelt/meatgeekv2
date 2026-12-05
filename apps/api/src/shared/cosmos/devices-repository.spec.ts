@@ -337,7 +337,9 @@ describe('DevicesRepository.updateDevice', () => {
   it('merges the change, writes with If-Match on the read ETag, and keeps unmodelled fields', async () => {
     const { fake, repository } = setup();
     const legacy = {
-      ...device({ configuration: mergeDeviceConfiguration(undefined, { temperatureUnit: 'celsius' }) }),
+      ...device({
+        configuration: mergeDeviceConfiguration(undefined, { temperatureUnit: 'celsius' }),
+      }),
       legacyField: 'kept',
     };
     fake.seed(legacy);

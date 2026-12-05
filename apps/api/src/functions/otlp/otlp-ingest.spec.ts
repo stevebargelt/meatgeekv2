@@ -19,8 +19,10 @@ import { FixedWindowRateLimiter } from './rate-limiter';
 
 const TID = '00000000-0000-0000-0000-0000000000aa';
 const OID = '11111111-1111-1111-1111-111111111111';
-const TRACES_URL = 'https://dce.example/dataCollectionRules/dcr/streams/Microsoft-OTLP-Traces/otlp/v1/traces';
-const METRICS_URL = 'https://dce.example/datacollectionRules/dcr/streams/Custom-Metrics-Otel/otlp/v1/metrics';
+const TRACES_URL =
+  'https://dce.example/dataCollectionRules/dcr/streams/Microsoft-OTLP-Traces/otlp/v1/traces';
+const METRICS_URL =
+  'https://dce.example/datacollectionRules/dcr/streams/Custom-Metrics-Otel/otlp/v1/metrics';
 
 function principalHeader(oid: string): string {
   const claims = [
@@ -32,12 +34,20 @@ function principalHeader(oid: string): string {
 
 const str = (key: string, value: string) => ({ key, value: { stringValue: value } });
 
-function traceBatch(spanAttributes = [str('http.request.method', 'GET'), str('user.email', 'pat@example.com')]) {
+function traceBatch(
+  spanAttributes = [str('http.request.method', 'GET'), str('user.email', 'pat@example.com')]
+) {
   return tracesCodec
     .encode({
       resourceSpans: [
         {
-          resource: { attributes: [str('service.name', 'evil'), str('os.name', 'iOS'), str('device.id', 'ABC')] },
+          resource: {
+            attributes: [
+              str('service.name', 'evil'),
+              str('os.name', 'iOS'),
+              str('device.id', 'ABC'),
+            ],
+          },
           scopeSpans: [
             {
               scope: { name: 'URLSession', attributes: [str('host.name', 'pats-phone')] },
@@ -50,8 +60,22 @@ function traceBatch(spanAttributes = [str('http.request.method', 'GET'), str('us
                   startTimeUnixNano: 1_700_000_000_000_000_000,
                   endTimeUnixNano: 1_700_000_000_500_000_000,
                   attributes: spanAttributes,
-                  events: [{ name: 'exception', attributes: [str('exception.type', 'URLError'), str('exception.stacktrace', 'at Pat')] }],
-                  links: [{ traceId: Buffer.alloc(16, 3), spanId: Buffer.alloc(8, 4), attributes: [str('enduser.id', 'pat')] }],
+                  events: [
+                    {
+                      name: 'exception',
+                      attributes: [
+                        str('exception.type', 'URLError'),
+                        str('exception.stacktrace', 'at Pat'),
+                      ],
+                    },
+                  ],
+                  links: [
+                    {
+                      traceId: Buffer.alloc(16, 3),
+                      spanId: Buffer.alloc(8, 4),
+                      attributes: [str('enduser.id', 'pat')],
+                    },
+                  ],
                 },
               ],
             },
@@ -84,14 +108,23 @@ function metricBatch() {
                         bucketCounts: [0, 1],
                         explicitBounds: [500],
                         attributes: [str('meatgeek.screen', 'cook'), str('user.name', 'Pat')],
-                        exemplars: [{ asDouble: 900, filteredAttributes: [str('user.email', 'pat@example.com')] }],
+                        exemplars: [
+                          {
+                            asDouble: 900,
+                            filteredAttributes: [str('user.email', 'pat@example.com')],
+                          },
+                        ],
                       },
                     ],
                   },
                 },
                 {
                   name: 'app.launches',
-                  sum: { aggregationTemporality: 1, isMonotonic: true, dataPoints: [{ asInt: 1, attributes: [str('os.version', '26.1')] }] },
+                  sum: {
+                    aggregationTemporality: 1,
+                    isMonotonic: true,
+                    dataPoints: [{ asInt: 1, attributes: [str('os.version', '26.1')] }],
+                  },
                 },
               ],
             },
@@ -141,13 +174,19 @@ class Harness {
   async post(
     signal: OtlpSignal,
     body: Uint8Array,
-    options: { oid?: string | null; contentType?: string; encoding?: string; headers?: Record<string, string> } = {}
+    options: {
+      oid?: string | null;
+      contentType?: string;
+      encoding?: string;
+      headers?: Record<string, string>;
+    } = {}
   ) {
     const headers: Record<string, string> = {
       'content-type': options.contentType ?? 'application/x-protobuf',
       ...options.headers,
     };
-    if (options.oid !== null) headers['x-ms-client-principal'] = principalHeader(options.oid ?? OID);
+    if (options.oid !== null)
+      headers['x-ms-client-principal'] = principalHeader(options.oid ?? OID);
     if (options.encoding) headers['content-encoding'] = options.encoding;
     const request = new HttpRequest({
       method: 'POST',
@@ -165,7 +204,8 @@ class Harness {
 
 /** A field of a decoded message the scrubber's types leave out; bytes as a Buffer. */
 function field(message: unknown, name: string): unknown {
-  const value: unknown = typeof message === 'object' && message !== null ? Reflect.get(message, name) : undefined;
+  const value: unknown =
+    typeof message === 'object' && message !== null ? Reflect.get(message, name) : undefined;
   return value instanceof Uint8Array ? Buffer.from(value) : value;
 }
 
@@ -173,7 +213,7 @@ const keysOf = (attributes: Array<{ key?: string | null }> | null | undefined) =
   (attributes ?? []).map(kv => kv.key);
 
 describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
-  it('forwards a signed-in caller\'s traces, scrubbed, to the traces URL, and answers an empty 200', async () => {
+  it("forwards a signed-in caller's traces, scrubbed, to the traces URL, and answers an empty 200", async () => {
     const h = new Harness();
     const response = await h.post('traces', traceBatch());
 
@@ -201,7 +241,8 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
   it('keeps the span itself: ids, name and times arrive as sent', async () => {
     const h = new Harness();
     await h.post('traces', traceBatch());
-    const span: unknown = ((h.forwardedTraces().resourceSpans ?? [])[0].scopeSpans ?? [])[0].spans?.[0];
+    const span: unknown = ((h.forwardedTraces().resourceSpans ?? [])[0].scopeSpans ?? [])[0]
+      .spans?.[0];
     expect(field(span, 'traceId')).toEqual(Buffer.alloc(16, 1));
     expect(field(span, 'spanId')).toEqual(Buffer.alloc(8, 2));
     expect(field(span, 'name')).toBe('GET');
@@ -242,7 +283,10 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
       const h = new Harness();
       const response = await h.post('traces', traceBatch(), { oid: null });
       expect(response.status).toBe(401);
-      expect(response.jsonBody).toMatchObject({ error: 'UNAUTHENTICATED', reason: 'principal_header_missing' });
+      expect(response.jsonBody).toMatchObject({
+        error: 'UNAUTHENTICATED',
+        reason: 'principal_header_missing',
+      });
       expect(h.forwarded).toEqual([]);
     });
 
@@ -270,7 +314,9 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
     it('limits each User on their own', async () => {
       const h = new Harness();
       for (let i = 0; i < OTLP_RATE_LIMIT; i += 1) await h.post('traces', traceBatch());
-      const other = await h.post('traces', traceBatch(), { oid: '22222222-2222-2222-2222-222222222222' });
+      const other = await h.post('traces', traceBatch(), {
+        oid: '22222222-2222-2222-2222-222222222222',
+      });
       expect(other.status).toBe(200);
     });
 
@@ -287,9 +333,11 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
       const h = new Harness();
       const response = await h.post('traces', gzipSync(traceBatch()), { encoding: 'gzip' });
       expect(response.status).toBe(200);
-      expect(keysOf(((h.forwardedTraces().resourceSpans ?? [])[0].scopeSpans ?? [])[0].spans?.[0].attributes)).toEqual([
-        'http.request.method',
-      ]);
+      expect(
+        keysOf(
+          ((h.forwardedTraces().resourceSpans ?? [])[0].scopeSpans ?? [])[0].spans?.[0].attributes
+        )
+      ).toEqual(['http.request.method']);
     });
 
     it('answers 413 for a body over the cap and forwards nothing', async () => {
@@ -313,7 +361,9 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
       const padding = OTLP_MAX_BODY_BYTES - traceBatch([]).length;
       // A span attribute long enough to bring the batch to the cap exactly.
       let body = traceBatch([str('meatgeek.pad', 'x'.repeat(padding))]);
-      body = traceBatch([str('meatgeek.pad', 'x'.repeat(padding - (body.length - OTLP_MAX_BODY_BYTES)))]);
+      body = traceBatch([
+        str('meatgeek.pad', 'x'.repeat(padding - (body.length - OTLP_MAX_BODY_BYTES))),
+      ]);
       expect(body.length).toBe(OTLP_MAX_BODY_BYTES);
       expect((await h.post('traces', body)).status).toBe(200);
     });
@@ -343,7 +393,9 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
 
     it('accepts a content type with parameters', async () => {
       const h = new Harness();
-      const response = await h.post('traces', traceBatch(), { contentType: 'application/x-protobuf; charset=binary' });
+      const response = await h.post('traces', traceBatch(), {
+        contentType: 'application/x-protobuf; charset=binary',
+      });
       expect(response.status).toBe(200);
     });
 
@@ -432,7 +484,10 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
       const request = new HttpRequest({
         method: 'POST',
         url: 'http://localhost:7071/api/otlp/v1/traces',
-        headers: { 'x-ms-client-principal': principalHeader(OID), 'content-type': 'application/x-protobuf' },
+        headers: {
+          'x-ms-client-principal': principalHeader(OID),
+          'content-type': 'application/x-protobuf',
+        },
       });
       const response = await otlpIngestHandler('traces', request, h.context(), h.deps);
       // An empty body decodes as an empty export request, which is forwarded.
@@ -486,7 +541,7 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
     // First in the file to call defaultOtlpIngestDeps(): the deps are built
     // once, so StrykerJS's per-test coverage credits their closures to the
     // test that builds them, and this is the test that reads them.
-    it('read each signal\'s ingestion URL from its app setting; empty is none', () => {
+    it("read each signal's ingestion URL from its app setting; empty is none", () => {
       process.env['MEATGEEK_OTLP_TRACES_ENDPOINT'] = TRACES_URL;
       process.env['MEATGEEK_OTLP_METRICS_ENDPOINT'] = '';
       expect(defaultOtlpIngestDeps().endpointFor('traces')).toBe(TRACES_URL);
@@ -506,7 +561,9 @@ describe('POST /otlp/v1/{traces,metrics} (#595)', () => {
       expect(response.status).toBe(503);
       expect(response.jsonBody).toMatchObject({ error: 'TELEMETRY_UNAVAILABLE' });
       expect(h.forwarded).toEqual([]);
-      expect(h.logs).toContain('otlp metrics not forwarded: MEATGEEK_OTLP_METRICS_ENDPOINT is not set');
+      expect(h.logs).toContain(
+        'otlp metrics not forwarded: MEATGEEK_OTLP_METRICS_ENDPOINT is not set'
+      );
     });
 
     it('answers 503 when Azure Monitor does not take the batch, so the exporter retries', async () => {

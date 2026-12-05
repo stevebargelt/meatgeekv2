@@ -86,7 +86,11 @@ export default defineProofs('device revoke', () => {
       name: 'revoke-device.sh revokes it: exit 0, "revoked acceptance-revoke-<runId>"',
       async run(api: AcceptanceApi) {
         const { deviceId } = device();
-        const run = await api.runDeviceScript('revoke-device.sh', ['--device-id', deviceId, '--skip-telemetry']);
+        const run = await api.runDeviceScript('revoke-device.sh', [
+          '--device-id',
+          deviceId,
+          '--skip-telemetry',
+        ]);
         expectScriptLine(run, `revoked ${deviceId}`);
         revoked = true;
       },
@@ -127,7 +131,11 @@ export default defineProofs('device revoke', () => {
       name: 'revoke-device.sh again prints "already revoked acceptance-revoke-<runId>"',
       async run(api: AcceptanceApi) {
         const { deviceId } = device();
-        const run = await api.runDeviceScript('revoke-device.sh', ['--device-id', deviceId, '--skip-telemetry']);
+        const run = await api.runDeviceScript('revoke-device.sh', [
+          '--device-id',
+          deviceId,
+          '--skip-telemetry',
+        ]);
         expectScriptLine(run, `already revoked ${deviceId}`);
       },
     },

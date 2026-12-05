@@ -15,12 +15,12 @@ The app fetches `/config.json` before it renders anything. The committed file is
 `apps/web/public/config.json`; Vite copies it to `dist/apps/web/config.json`.
 None of the values is a secret.
 
-| Field        | Meaning                                                                  |
-| ------------ | ------------------------------------------------------------------------ |
-| `apiBaseUrl` | API base URL including `/api`                                            |
-| `tenantId`   | Entra tenant; MSAL's authority is `login.microsoftonline.com/<tenantId>` |
-| `clientId`   | The SPA app registration's client id                                     |
-| `apiScope`   | The API's delegated scope, `api://<api-app-id>/access_as_user`           |
+| Field                 | Meaning                                                                                                                                                                             |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apiBaseUrl`          | API base URL including `/api`                                                                                                                                                       |
+| `tenantId`            | Entra tenant; MSAL's authority is `login.microsoftonline.com/<tenantId>`                                                                                                            |
+| `clientId`            | The SPA app registration's client id                                                                                                                                                |
+| `apiScope`            | The API's delegated scope, `api://<api-app-id>/access_as_user`                                                                                                                      |
 | `rumConnectionString` | Optional. The browser RUM resource's connection string (Terraform output `browser_rum_connection_string`); absent or empty, the app sends no telemetry. See [Telemetry](#telemetry) |
 
 The shape is validated at load (`src/config/config.ts`). A missing or malformed
@@ -101,12 +101,12 @@ Once the SDK has started, `src/telemetry/telemetry.ts` sends the app's own
 events and metrics to it (`customEvents` and `customMetrics` in
 `<prefix>-web-rum`); with RUM off they go nowhere:
 
-| Name | Kind | Value | Custom dimensions | Recorded by |
-|---|---|---|---|---|
-| `reading_to_screen_ms` | metric | ms from the Reading's Device `timestamp` to the commit that put it on screen; negative when the Device's clock runs ahead | `deviceId` | the live panel, for each pushed Reading it shows (not a backfill, which measures how long the Device has been quiet) |
-| `sign_in` | event | | `outcome` (`success`, `failure`), `interaction` (`redirect`, which the app uses, or `popup`), `errorCode` on failure | MSAL's `ACQUIRE_TOKEN_SUCCESS`/`_FAILURE` of a redirect or popup: a first sign-in and a sign-in again; silent renewals and `interaction_in_progress` are not counted (`src/auth/msal.ts`) |
-| `sign_in_success` | metric | 1 or 0, so its average is the success rate | as `sign_in` | as `sign_in` |
-| `web_vitals_LCP`, `_INP`, `_CLS`, `_FCP`, `_TTFB` | metric | the `web-vitals` value: ms, CLS a unitless score | `rating`, `navigationType` | `src/telemetry/web-vitals.ts`, a lazy chunk loaded only with RUM on |
+| Name                                              | Kind   | Value                                                                                                                     | Custom dimensions                                                                                                    | Recorded by                                                                                                                                                                               |
+| ------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reading_to_screen_ms`                            | metric | ms from the Reading's Device `timestamp` to the commit that put it on screen; negative when the Device's clock runs ahead | `deviceId`                                                                                                           | the live panel, for each pushed Reading it shows (not a backfill, which measures how long the Device has been quiet)                                                                      |
+| `sign_in`                                         | event  |                                                                                                                           | `outcome` (`success`, `failure`), `interaction` (`redirect`, which the app uses, or `popup`), `errorCode` on failure | MSAL's `ACQUIRE_TOKEN_SUCCESS`/`_FAILURE` of a redirect or popup: a first sign-in and a sign-in again; silent renewals and `interaction_in_progress` are not counted (`src/auth/msal.ts`) |
+| `sign_in_success`                                 | metric | 1 or 0, so its average is the success rate                                                                                | as `sign_in`                                                                                                         | as `sign_in`                                                                                                                                                                              |
+| `web_vitals_LCP`, `_INP`, `_CLS`, `_FCP`, `_TTFB` | metric | the `web-vitals` value: ms, CLS a unitless score                                                                          | `rating`, `navigationType`                                                                                           | `src/telemetry/web-vitals.ts`, a lazy chunk loaded only with RUM on                                                                                                                       |
 
 The Function App's platform CORS answers a preflight with the request headers
 it asked for, so `traceparent` (and `tracestate`) pass without a setting:
@@ -408,15 +408,15 @@ policy is checked by `src/csp.spec.ts`.
 
 `vercel.json` sends a `Content-Security-Policy` header on every path but `/silent-renew.html` (below):
 
-| Directive         | Sources                                                                                                                       |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `default-src`     | `'self'`                                                                                                                      |
+| Directive         | Sources                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default-src`     | `'self'`                                                                                                                                                                                    |
 | `connect-src`     | `'self'`, the API origin, `https://login.microsoftonline.com`, `https://*.service.signalr.net`, `wss://*.service.signalr.net`, `https://*.in.applicationinsights.azure.com` (RUM ingestion) |
-| `frame-src`       | `'self'`, `https://login.microsoftonline.com` (MSAL's silent token renew; see below)                                          |
-| `img-src`         | `'self' data:`                                                                                                                |
-| `object-src`      | `'none'`                                                                                                                      |
-| `base-uri`        | `'self'`                                                                                                                      |
-| `frame-ancestors` | `'none'`                                                                                                                      |
+| `frame-src`       | `'self'`, `https://login.microsoftonline.com` (MSAL's silent token renew; see below)                                                                                                        |
+| `img-src`         | `'self' data:`                                                                                                                                                                              |
+| `object-src`      | `'none'`                                                                                                                                                                                    |
+| `base-uri`        | `'self'`                                                                                                                                                                                    |
+| `frame-ancestors` | `'none'`                                                                                                                                                                                    |
 
 `frame-src` needs `'self'` as well as the sign-in origin. Once the SPA's
 24-hour refresh token has expired, MSAL's silent renew loads

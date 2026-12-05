@@ -1,9 +1,4 @@
-import type {
-  Cut,
-  FoodPort,
-  Milestone,
-  TemperatureReading,
-} from '@meatgeekv2/api-interfaces';
+import type { Cut, FoodPort, Milestone, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import { invalidSmokerTarget } from './smoker-rule';
 import type { MilestonesPending, MilestonesSeen } from './stored-types';

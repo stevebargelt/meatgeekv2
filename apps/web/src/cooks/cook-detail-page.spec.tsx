@@ -866,9 +866,7 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
       hubs.latest().emit('cook_changed', { ...envelope, cookId: 'cook-1', payload: CUT_COOK })
     );
 
-    expect(
-      await within(region).findByRole('button', { name: 'Acknowledge wrap' })
-    ).toBeTruthy();
+    expect(await within(region).findByRole('button', { name: 'Acknowledge wrap' })).toBeTruthy();
     expect(within(region).getByText(`Reached ${formatDateTime(REACHED_AT)}`)).toBeTruthy();
     expect(region.querySelector('li.milestone[data-state="reached"]')).not.toBeNull();
     expect(requests()).toHaveLength(2);

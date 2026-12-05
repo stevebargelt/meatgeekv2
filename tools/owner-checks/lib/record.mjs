@@ -26,7 +26,8 @@ export function bugBody(scenario, result) {
 
 async function run(ctx, cmd, args) {
   const r = await ctx.exec(cmd, args, { cwd: ctx.root });
-  if (r.code !== 0) throw new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${(r.stderr || r.stdout).trim()}`);
+  if (r.code !== 0)
+    throw new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${(r.stderr || r.stdout).trim()}`);
   return r.stdout;
 }
 
@@ -38,17 +39,28 @@ export async function record(ctx, scenario, result) {
   if (!result.passed) {
     const url = (
       await run(ctx, 'gh', [
-        'issue', 'create',
-        '--title', `Owner check ${id} failed: ${result.failed.ask.slice(0, 80)}`,
-        '--label', 'ready-for-agent',
-        '--body', bugBody({ ...scenario, deviceId: ctx.deviceId }, result),
+        'issue',
+        'create',
+        '--title',
+        `Owner check ${id} failed: ${result.failed.ask.slice(0, 80)}`,
+        '--label',
+        'ready-for-agent',
+        '--body',
+        bugBody({ ...scenario, deviceId: ctx.deviceId }, result),
       ])
     ).trim();
     bug = `#${url.split('/').pop()}`;
     ctx.out(`Filed ${url}`);
   }
   const state = result.passed ? 'done' : 'failed';
-  await run(ctx, 'python3', [script, 'set', id, state, '--note', result.passed ? answersNote(result, ctx) : bug]);
+  await run(ctx, 'python3', [
+    script,
+    'set',
+    id,
+    state,
+    '--note',
+    result.passed ? answersNote(result, ctx) : bug,
+  ]);
   ctx.out(`${id} is ${state} on the Owner checks issue.`);
   return { state, bug };
 }
