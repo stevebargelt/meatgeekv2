@@ -422,7 +422,11 @@ jobs:
 
             1. Read the issue with `gh issue view ${{ needs.gate.outputs.issue }} --comments`.
             2. Implement what it asks ("What done looks like", when it has one), test-first where it has
-               behaviour to test. The checks AGENTS.md lists for CI must pass. Before every push, run the pre-push check AGENTS.md
+               behaviour to test. Give every behaviour the issue adds or fixes that a User or the owner would
+               notice a named proof: a test, a step in the repository's live or end-to-end proof, or a "Checks
+               after merge" item when only the deployed system can show it. Wiring a unit test cannot see (a
+               route, binding, registration or setting) gets a test that reads the registration. The issue's
+               Verification section, when it has one, is the minimum. The checks AGENTS.md lists for CI must pass. Before every push, run the pre-push check AGENTS.md
                names, when it names one, and review your own diff against docs/agents/coding-standards.md and,
                when the repository has one, CODING_STANDARDS.md. Never run `az` itself, `terraform apply`
                or `supabase`, and never deploy: a step that needs the owner's account or device is left undone
@@ -451,7 +455,7 @@ jobs:
                These three sections follow the `pr` skill (load it): the summary is the smallest picture that makes
                the change clear (a call tree, a diff sketch, a file tree, a Mermaid diagram) beside a line or two of
                why; the evidence is before and after (the test that failed and now passes, the command and its
-               output); Merge Danger gives **Door:** `one-way` or `two-way` (one-way: a migration, deleted or
+               output), plus one line per behaviour the owner would notice, naming its proof; Merge Danger gives **Door:** `one-way` or `two-way` (one-way: a migration, deleted or
                rewritten data, a destructive infrastructure change, anything a revert does not undo) and
                **Blast Radius:** what could break and for whom. A one-way door holds the merge for the owner.
 

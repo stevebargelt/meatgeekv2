@@ -380,6 +380,11 @@ jobs:
                with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`), and every rule in
                docs/agents/coding-standards.md and CODING_STANDARDS.md (when the repository has one) applied to
                the diff. Check claims in the pull request body against the code, not just the code against the issue.
+               Check verification coverage: list every behaviour the issue adds or fixes that a User or the owner
+               would notice, including the issue's Verification section when it has one, and find each one's proof
+               (a test in the diff, a step in the live or end-to-end proof, or a "Checks after merge" item). A
+               behaviour with no proof is a finding, and so is wiring a unit test cannot see (a route, binding,
+               registration or setting) with no test that reads the registration.
                Then the mutation findings. When AGENTS.md links a mutation testing doc, read it first: it says
                where the findings are (the report comment, any findings file in the run's artifacts) and how to
                suppress an equivalent mutant. Find the mutation run on this commit with
