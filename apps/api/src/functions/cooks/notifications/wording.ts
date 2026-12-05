@@ -12,7 +12,7 @@ import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../temperature-
  * cook's name and its action label: "Sunday brisket: Wrap". Smoker Ready:
  * title "Sunday brisket: Smoker ready at 228 °F" (the Smoker Probe on the
  * Reading that made it ready), no body. When either is sent more than
- * {@link LATE_READING_MS} after the reach (a late reading, buffered while the
+ * 2 minutes ({@link isLate}) after the reach (a late reading, buffered while the
  * device was offline), the title ends with how long ago: "… 40 minutes ago".
  * A duration, never a clock time: the server has no trustworthy time zone.
  * An Alarm: a title only, "<Cook>: <Alarm kind> …", never called an alert.
@@ -24,14 +24,15 @@ import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../temperature-
  * for the app's Acknowledge action (#357, #296). No token, no user id.
  */
 
-/** A reading this much older than the time its Notification is sent is late. */
-export const LATE_READING_MS = 2 * 60 * 1000;
-
-/** The category of a Milestone's Notification: the app's Acknowledge action (#357). */
-const MILESTONE_CATEGORY = 'MILESTONE_REACHED';
-
-/** The category of an Alarm's Notification: the app's Acknowledge action (#296). */
-const ALARM_CATEGORY = 'ALARM_RAISED';
+/**
+ * Whether a reach `ageMs` before its Notification is sent is late: over 2
+ * minutes. A function, not a module constant, so every test that runs it
+ * covers the value (a static mutant is credited only to specs that reload the
+ * module).
+ */
+export function isLate(ageMs: number): boolean {
+  return ageMs > 2 * 60 * 1000;
+}
 
 export type ApnsPayload = { aps: Record<string, unknown>; [key: string]: unknown };
 
@@ -67,7 +68,7 @@ function textOf(
     case 'smokerReady':
     case 'milestone': {
       const age = now.getTime() - Date.parse(notification.reachedAt);
-      const late = age > LATE_READING_MS ? ` ${agoText(age)}` : '';
+      const late = isLate(age) ? ` ${agoText(age)}` : '';
       const temperature = shown(notification.temperature, unit);
       return notification.kind === 'smokerReady'
         ? { title: `${cookName}: Smoker ready at ${temperature}${late}`, body: '' }
@@ -123,7 +124,8 @@ export function payloadOf(
       return { aps, cookId: cook.id };
     case 'milestone':
       return {
-        aps: { ...aps, category: MILESTONE_CATEGORY },
+        // The app's Acknowledge action for a Milestone (#357).
+        aps: { ...aps, category: 'MILESTONE_REACHED' },
         cookId: cook.id,
         milestoneId: notification.milestoneId,
       };
@@ -131,7 +133,8 @@ export function payloadOf(
     case 'foodProbeLost':
     case 'deviceSilent':
       return {
-        aps: { ...aps, category: ALARM_CATEGORY },
+        // The app's Acknowledge action for an Alarm (#296).
+        aps: { ...aps, category: 'ALARM_RAISED' },
         cookId: cook.id,
         alarmId: notification.alarmId,
       };

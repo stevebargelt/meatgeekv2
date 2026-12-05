@@ -11,7 +11,7 @@ import {
 import { API_METRICS } from '../../../shared/telemetry/metrics';
 import type { DueNotification } from '../active-cook/active-cook';
 import type { TemperatureUnit } from '../temperature-unit';
-import { LATE_READING_MS, payloadOf } from './wording';
+import { isLate, payloadOf } from './wording';
 
 /**
  * #705 — the Notifications module: the one place that gets a due Notification
@@ -84,8 +84,9 @@ const defaultNotificationDeps: NotificationDeps = {
   getApns: getSharedApnsClient,
   temperatureUnitOf: async (userId, deviceId) => {
     const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
-    if (ownership.status !== 'owned') throw new Error('device not owned');
-    return ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
+    return ownership.status === 'owned'
+      ? (ownership.device.configuration?.temperatureUnit ?? 'fahrenheit')
+      : 'fahrenheit';
   },
   now: () => new Date(),
   // Read at call time: see broadcast-temperature.ts.
@@ -212,7 +213,7 @@ function recordAcceptLag(
   try {
     const lag = Math.round(acceptedAt.getTime() - Date.parse(reachedAt));
     if (Number.isNaN(lag)) return;
-    histogram?.record(Math.max(0, lag), lag > LATE_READING_MS ? { late: true } : {});
+    histogram?.record(Math.max(0, lag), isLate(lag) ? { late: true } : {});
   } catch {
     // Measurement only.
   }

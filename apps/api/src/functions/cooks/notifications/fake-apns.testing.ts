@@ -83,13 +83,18 @@ export class FakeApnsTransport implements ApnsTransport {
 
 export class RecordingMeter {
   readonly records: Array<{ name: string; value: number; attributes: unknown }> = [];
+  /** Each histogram created, with the options it was created with. */
+  readonly histograms: Array<{ name: string; options: unknown }> = [];
   asMeter(): Pick<Meter, 'createHistogram'> {
     return {
-      createHistogram: (name: string) => ({
-        record: (value: number, attributes?: unknown) => {
-          this.records.push({ name, value, attributes: attributes ?? {} });
-        },
-      }),
+      createHistogram: (name: string, options?: unknown) => {
+        this.histograms.push({ name, options });
+        return {
+          record: (value: number, attributes?: unknown) => {
+            this.records.push({ name, value, attributes: attributes ?? {} });
+          },
+        };
+      },
     };
   }
 }

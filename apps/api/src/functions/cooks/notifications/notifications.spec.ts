@@ -1,3 +1,5 @@
+import { ValueType } from '@opentelemetry/api';
+
 /**
  * #705 — the Notifications module at its interface: due Notifications of a
  * Cook in, pushes to every phone of its Owner and an outcome out. The real
@@ -289,6 +291,12 @@ describe('notifyOwner (#705)', () => {
       phones: 2,
     },
     {
+      name: 'BadDeviceToken on a status other than 400: refused, the token kept',
+      answer: { status: 403, reason: 'BadDeviceToken' },
+      outcome: { sent: [SMOKER_READY, OUT_OF_RANGE], accepted: 2, refused: 2 },
+      phones: 2,
+    },
+    {
       name: 'a transport error: unanswered, not sent',
       answer: 'no-answer',
       outcome: { accepted: 2, unanswered: 2 },
@@ -315,6 +323,12 @@ describe('notifyOwner (#705)', () => {
     {
       name: 'no phones: every Notification sent, nothing pushed',
       options: { phones: 0 },
+      outcome: { sent: [MILESTONE, OUT_OF_RANGE] },
+      pushes: 0,
+    },
+    {
+      name: 'no phones and APNs not configured: still sent, nothing to push',
+      options: { phones: 0, apns: 'missing' },
       outcome: { sent: [MILESTONE, OUT_OF_RANGE] },
       pushes: 0,
     },
@@ -371,7 +385,10 @@ describe('notifyOwner (#705)', () => {
     await w.notify([
       SMOKER_READY,
       { ...MILESTONE, reachedAt: ago(2 * MINUTE + 1) },
+      { ...MILESTONE, reachedAt: ago(2 * MINUTE) },
       { ...MILESTONE, reachedAt: ago(-5_000) },
+      // Not a time: nothing to measure.
+      { ...MILESTONE, reachedAt: 'not a time' },
       OUT_OF_RANGE,
       { kind: 'deviceSilent', alarmId: 'deviceSilent:x' },
     ]);
@@ -381,8 +398,19 @@ describe('notifyOwner (#705)', () => {
     expect(w.meter.records).toEqual([
       { name, value: 10_000, attributes: {} },
       { name, value: 2 * MINUTE + 1, attributes: { late: true } },
+      { name, value: 2 * MINUTE, attributes: {} },
       // A device clock ahead of the server's: never a negative lag.
       { name, value: 0, attributes: {} },
+    ]);
+    expect(w.meter.histograms).toEqual([
+      {
+        name,
+        options: {
+          description: API_METRICS.alertAcceptLag.description,
+          unit: 'ms',
+          valueType: ValueType.INT,
+        },
+      },
     ]);
   });
 });
