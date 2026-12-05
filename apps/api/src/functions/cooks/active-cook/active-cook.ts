@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type {
   Cook,
   Cut,
@@ -607,25 +609,46 @@ export function openSmokerAlarm(cook: StoredCookDocument): Alarm | undefined {
 }
 
 /** Whether the Cook has the Alarm `alarmId`, open or not. */
-export function hasAlarm(cook: StoredCookDocument, alarmId: string): boolean {
+function hasAlarm(cook: StoredCookDocument, alarmId: string): boolean {
   return alarmStateOf(cook).alarms.some(a => a.id === alarmId);
 }
 
 /** Whether one of the Cook's Cuts has the Milestone `milestoneId`, in any state. */
-export function hasMilestone(cook: StoredCookDocument, milestoneId: string): boolean {
+function hasMilestone(cook: StoredCookDocument, milestoneId: string): boolean {
   return milestoneStateOf(cook).cuts.some(cut => cut.milestones.some(m => m.id === milestoneId));
 }
 
 /**
- * #734: whether a Milestone of the Cook is in another state in `after` than in
- * `before` (reached, acknowledged, or one added or removed).
+ * #760: the public Cook fields the Owner does not see. A Live Activity write
+ * changes the channel, which only the phone's lock screen uses.
  */
-export function milestonesChanged(before: StoredCookDocument, after: StoredCookDocument): boolean {
-  const states = (cook: StoredCookDocument) =>
-    JSON.stringify(
-      milestoneStateOf(cook).cuts.flatMap(cut => cut.milestones.map(m => [m.id, m.state]))
-    );
-  return states(before) !== states(after);
+const FIELDS_THE_OWNER_DOES_NOT_SEE = ['liveActivityChannelId'] as const;
+
+/**
+ * #760: whether the Owner sees a change from `before` to `after`: the public
+ * Cook ({@link toCook}) of each, minus {@link FIELDS_THE_OWNER_DOES_NOT_SEE},
+ * differ. Stored-only fields (the rules' state, what was notified) never count;
+ * a new public field counts by default.
+ */
+export function ownerSeesChange(before: StoredCookDocument, after: StoredCookDocument): boolean {
+  const seen = (document: StoredCookDocument): unknown => {
+    const cook: Record<string, unknown> = { ...toCook(document) };
+    for (const field of FIELDS_THE_OWNER_DOES_NOT_SEE) delete cook[field];
+    // As the Owner gets it, JSON: a field set to `undefined` is no field.
+    return JSON.parse(JSON.stringify(cook));
+  };
+  // Field order differs once a derived field is first stored: compare values.
+  return !isDeepStrictEqual(seen(before), seen(after));
+}
+
+/**
+ * #760: whether `event` names a Milestone or an Alarm the Cook does not have.
+ * Every other event has no target and is never unknown.
+ */
+export function namesUnknownTarget(cook: StoredCookDocument, event: ActiveCookEvent): boolean {
+  if (event.kind === 'milestoneAcknowledged') return !hasMilestone(cook, event.milestoneId);
+  if (event.kind === 'alarmAcknowledged') return !hasAlarm(cook, event.alarmId);
+  return false;
 }
 
 /**

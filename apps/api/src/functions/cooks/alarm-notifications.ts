@@ -2,7 +2,8 @@ import type { InvocationContext, Timer } from '@azure/functions';
 
 import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getCooksRepository } from './get-cooks-repository';
-import { alarmsDue, changeOn } from './active-cook/active-cook';
+import { alarmsDue } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
 import { notifyOwner, type NotifyOutcome, type NotifyRequest } from './notifications/notifications';
 
 /**
@@ -96,10 +97,11 @@ export async function sendDueAlarmNotifications(
       sweep.deadTokens += outcome.deadTokens;
       sweep.unconfigured += outcome.unconfigured;
       if (outcome.sent.length === 0) continue;
-      const result = await repository.updateActiveCook(
-        userId,
-        id,
-        changeOn({ kind: 'notificationsSent', sent: outcome.sent, at: deps.now() })
+      // Bookkeeping: the Owner sees no change, so it never announces (#760).
+      const result = await applyToActiveCook(
+        { userId, cookId: id, correlationId: id },
+        { kind: 'notificationsSent', sent: outcome.sent, at: deps.now() },
+        { repository }
       );
       if (result.outcome === 'updated') sweep.notified += outcome.sent.length;
     } catch {

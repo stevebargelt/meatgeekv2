@@ -19,11 +19,12 @@ import {
   validationError,
 } from '../devices/devices-http';
 import {
-  changeOn,
   invalidSmokerRange,
   invalidSmokerTarget,
   type ActiveCookEvent,
 } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
+import { signalROutput } from '../signalr/envelope';
 import { deviceNotOwnedBody } from './device-ownership';
 import { COOK_NOT_ACTIVE } from './update-cook-targets';
 
@@ -44,8 +45,9 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  * Order of checks and the conditional write are those of
  * ./update-cook-targets.ts: 400 on the body before any Cosmos call, 404 for a
  * cook absent from the caller's partition, 409 COOK_NOT_ACTIVE, 403
- * DEVICE_NOT_OWNED, then a read-then-replace with If-Match. No SignalR message
- * and no device twin change.
+ * DEVICE_NOT_OWNED, then a read-then-replace with If-Match. #760: a change
+ * sends its owner `cook_changed`, as ./update-cook-targets.ts does. No device
+ * twin change.
  */
 
 type UpdateCookSmokerRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
@@ -168,16 +170,18 @@ async function updateCookSmoker(
     }
 
     const at = deps.now().toISOString();
-    const result = await repository.updateActiveCook(
-      userId,
-      cookId,
-      changeOn(edit.event(value, at))
+    const result = await applyToActiveCook(
+      { userId, cookId, correlationId },
+      edit.event(value, at),
+      { repository }
     );
     spent += result.requestCharge;
     context.log(`${edit.operation} outcome=${result.outcome} requestCharge=${spent}`);
-    if (result.outcome === 'notActive') {
+    // Only Smoker events reach the write: no target to be unknown.
+    if (result.outcome === 'notActive' || result.outcome === 'unknownTarget') {
       return notActive(spent);
     }
+    context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error(`${edit.operation} failed: cosmos_update_failed`);

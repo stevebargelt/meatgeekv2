@@ -9,8 +9,8 @@ import {
   alarmsDue,
   changeOn,
   cutsOf,
-  hasAlarm,
-  hasMilestone,
+  namesUnknownTarget,
+  ownerSeesChange,
   readingsOfCook,
   smokerReadyAndMilestonesDue,
   startedFields,
@@ -1104,10 +1104,12 @@ describe("Active Cook: the Owner's commands (#668)", () => {
       milestone: true,
     },
   ])('holds the Alarm and the Milestone the commands name: $name', ({ cook, alarm, milestone }) => {
-    expect([hasAlarm(stored(cook), OPEN.id), hasMilestone(stored(cook), 'pull')]).toEqual([
-      alarm,
-      milestone,
-    ]);
+    const knows = (event: ActiveCookEvent) => !namesUnknownTarget(stored(cook), event);
+    expect([
+      knows({ kind: 'alarmAcknowledged', alarmId: OPEN.id, at: at(9) }),
+      knows({ kind: 'milestoneAcknowledged', milestoneId: 'pull', at: at(9) }),
+      knows({ kind: 'smokerRangeSet', smokerRange: 10 }),
+    ]).toEqual([alarm, milestone, true]);
   });
 });
 
@@ -1848,5 +1850,21 @@ describe('Active Cook: Device Silent (#297)', () => {
     expect(storedCookRules.stopped(raised, at(40))?.alarms).toEqual([
       expect.objectContaining({ id, clearedAt: at(40) }),
     ]);
+  });
+});
+
+describe('Active Cook: what the Owner sees (#760)', () => {
+  it.each<{ name: string; after: Partial<StoredCookDocument>; sees: boolean }>([
+    { name: 'nothing changed', after: {}, sees: false },
+    { name: 'the Smoker Range', after: { smokerRange: 10 }, sees: true },
+    { name: 'the Smoker Target', after: { targetTemps: { grill: 230 } }, sees: true },
+    { name: 'an Alarm', after: { alarms: [OPEN] }, sees: true },
+    { name: 'the Lock-screen channel', after: { liveActivityChannelId: 'channel-2' }, sees: false },
+    { name: 'Lock-screen bookkeeping', after: { activityUpdatedAt: at(3) }, sees: false },
+    { name: 'what was notified', after: { smokerReadyAlerted: at(3) }, sees: false },
+    { name: 'the rules’ counters', after: { milestonesSeen: { probe1: at(3) } }, sees: false },
+  ])('$name: $sees', ({ after, sees }) => {
+    const before = stored({ targetTemps: { grill: 225 }, liveActivityChannelId: 'channel-1' });
+    expect(ownerSeesChange(before, { ...before, ...after })).toBe(sees);
   });
 });

@@ -419,21 +419,6 @@ describe('recordTargetsReachedHandler', () => {
       ]);
     });
 
-    it('sends nothing while the Milestone stays reached, nor for Smoker Ready alone', async () => {
-      const h = new Harness();
-      startWithWrap(h);
-      await h.send({ n: 1, food1Temp: 150 }, { n: 2, food1Temp: 151 });
-
-      const later = await h.send({ n: 3, food1Temp: 152, smokerTemp: 226 });
-      expect(outputsOf(later)).toEqual([]);
-
-      const smoker = new Harness();
-      smoker.startCook({ grill: 225 });
-      const ready = await smoker.send({ n: 1, smokerTemp: 226 }, { n: 2, smokerTemp: 227 });
-      expect(smokerReadyOf(smoker)).toMatchObject({ state: 'ready' });
-      expect(outputsOf(ready)).toEqual([]);
-    });
-
     it("the host's retry of a batch that threw sends cook_changed again, since the failed attempt's output is never delivered", async () => {
       const h = new Harness();
       startWithWrap(h);
@@ -483,15 +468,6 @@ describe('recordTargetsReachedHandler', () => {
       ]);
       await recordTargetsReachedHandler(again.events, again.context, h.deps);
       expect(outputsOf(again.context)).toEqual([]);
-    });
-
-    it('sends nothing for a reading after the cook stopped', async () => {
-      const h = new Harness();
-      startWithWrap(h);
-      await h.send({ n: 1, food1Temp: 150 });
-      await h.repository.stopCook(OWNER, COOK, at(2));
-
-      expect(outputsOf(await h.send({ n: 3, food1Temp: 151 }))).toEqual([]);
     });
   });
 

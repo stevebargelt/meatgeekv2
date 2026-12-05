@@ -17,7 +17,8 @@ import {
   readJsonBody,
   validationError,
 } from '../devices/devices-http';
-import { changeOn } from './active-cook/active-cook';
+import { applyToActiveCook } from './active-cook/active-cook-write';
+import { signalROutput } from '../signalr/envelope';
 import { validateCookTargets } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
 
@@ -47,9 +48,10 @@ import { deviceNotOwnedBody } from './device-ownership';
  * reads the cook again and re-arms against the new version. A cook stopped in
  * between is 409.
  *
- * No SignalR message and no device twin change: the device does not know the
- * targets. An open cook screen picks the change up with its next read of the
- * cook (the iOS live screen reads it again after each pushed reading).
+ * #760: a save that changes the cook sends its owner `cook_changed`
+ * (./active-cook/active-cook-write.ts), so an open web Cook page reads it
+ * again; the iOS live screen reads it again after each pushed reading. No
+ * device twin change: the device does not know the targets.
  */
 
 export const COOK_NOT_ACTIVE = 'COOK_NOT_ACTIVE';
@@ -129,16 +131,18 @@ export async function updateCookTargetsHandler(
     }
 
     const at = (deps.now ?? (() => new Date()))().toISOString();
-    const result = await repository.updateActiveCook(
-      userId,
-      cookId,
-      changeOn({ kind: 'cutsEdited', cuts: targets.cuts, smokerTarget: targets.smokerTarget, at })
+    const result = await applyToActiveCook(
+      { userId, cookId, correlationId },
+      { kind: 'cutsEdited', cuts: targets.cuts, smokerTarget: targets.smokerTarget, at },
+      { repository }
     );
     spent += result.requestCharge;
     context.log(`updateCookTargets outcome=${result.outcome} requestCharge=${spent}`);
-    if (result.outcome === 'notActive') {
+    // Cuts edited names no Milestone or Alarm: it is never unknown.
+    if (result.outcome === 'notActive' || result.outcome === 'unknownTarget') {
       return notActive(spent);
     }
+    context.extraOutputs.set(signalROutput, result.messages);
     return jsonResponse(200, result.cook, correlationId, spent);
   } catch (error) {
     context.error('updateCookTargets failed: cosmos_update_failed');
