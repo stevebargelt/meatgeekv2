@@ -20,7 +20,8 @@ import {
   foodProbeLostText,
   type Alarm,
 } from './active-cook/active-cook';
-import { isDeadToken, type TemperatureUnit } from './target-alerts';
+import { isDeadToken } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 
 /**
  * #296 — the timer that sends Alarm Notifications. Every 30 seconds it reads

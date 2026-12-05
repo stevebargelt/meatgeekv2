@@ -1,10 +1,10 @@
-import type { DeviceConfiguration } from '@meatgeekv2/api-interfaces';
 import { ValueType, type Meter } from '@opentelemetry/api';
 
 import type { PushRequest, PushResult } from '../../shared/apns/apns-client';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
 import { API_METRICS } from '../../shared/telemetry/metrics';
+import { toDisplayUnit, unitSymbol, type TemperatureUnit } from './temperature-unit';
 
 /**
  * #244 — the alert a reached target sends to each of the cook owner's phones
@@ -56,29 +56,11 @@ import { API_METRICS } from '../../shared/telemetry/metrics';
  * module except to the APNs client and the token store.
  */
 
-/** The unit a device shows temperatures in. Readings and targets are in °F. */
-export type TemperatureUnit = DeviceConfiguration['temperatureUnit'];
-
 /** A reading this much older than the time its alert is sent is late. */
 const LATE_READING_MS = 2 * 60 * 1000;
 
 /** The time from a reach to Apple accepting its alert. Source-fixed name. */
 export const ALERT_ACCEPT_LAG_METRIC = API_METRICS.alertAcceptLag.name;
-
-/**
- * A °F value in the device's unit, as the live panel shows it
- * (apps/web/src/live/format.ts `toDisplayUnit`, and the iOS `LiveText`):
- * converted, rounded half up to one decimal, never -0.
- */
-export function toDisplayUnit(fahrenheit: number, unit: TemperatureUnit): number {
-  const value = unit === 'celsius' ? ((fahrenheit - 32) * 5) / 9 : fahrenheit;
-  const rounded = Math.round(value * 10) / 10;
-  return Object.is(rounded, -0) ? 0 : rounded;
-}
-
-export function unitSymbol(unit: TemperatureUnit): string {
-  return unit === 'celsius' ? '°C' : '°F';
-}
 
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;

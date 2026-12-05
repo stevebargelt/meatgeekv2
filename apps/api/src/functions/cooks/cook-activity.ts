@@ -4,7 +4,7 @@ import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client
 import { ApnsConfigError } from '../../shared/apns/apns-config';
 import { ApnsTransportError } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 import { activityCutsOf, openSmokerAlarm, smokerRangeOf } from './active-cook/active-cook';
 
 /**

@@ -3,7 +3,7 @@ import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
 import { type CookActivityContentState, activityContentState, watchChannels } from './cook-activity';
 import { startCookActivities } from './cook-activity-start';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 
 /**
  * #252 — a cook past 8 hours stays on the lock screen (spec #237, "The

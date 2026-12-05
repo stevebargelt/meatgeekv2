@@ -4,7 +4,7 @@ import type {
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
-import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../target-alerts';
+import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../temperature-unit';
 import type { SmokerReadyStored } from './stored-types';
 
 /**

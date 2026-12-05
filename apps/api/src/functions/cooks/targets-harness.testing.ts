@@ -12,7 +12,7 @@ import {
   recordTargetsReachedHandler,
   type RecordTargetsReachedDeps,
 } from './record-targets-reached';
-import type { TemperatureUnit } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 import { TARGETS_RETRY } from './record-targets-reached';
 import { storedCookRules } from './active-cook/active-cook';
 

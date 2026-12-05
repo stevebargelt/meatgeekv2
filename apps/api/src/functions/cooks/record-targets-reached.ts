@@ -15,7 +15,8 @@ import { readingsOfBatch, resolveOwners } from '../signalr/broadcast-temperature
 import { alertsDue, changeOn, milestonesChanged, readingsOfCook } from './active-cook/active-cook';
 import { cookChangedMessage } from '../signalr/cook-changed';
 import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
-import { sendAlerts, type AlertOutcome, type TemperatureUnit } from './target-alerts';
+import { sendAlerts, type AlertOutcome } from './target-alerts';
+import type { TemperatureUnit } from './temperature-unit';
 import { updateCookActivity, updateFailedMessage } from './cook-activity';
 
 /**
