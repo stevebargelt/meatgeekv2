@@ -32,6 +32,14 @@ Preconditions:
 - **Fails when** the page ignores `cook_changed` (`cook-detail-page.tsx`; the #734 bug): Reached never shows without a reload. Shown on dev 2026-12-04 by a local break, then PASS once reverted
   (`dist/.verify/20261204T173613Z-9686`).
 
+- **Proven by** `journeys/start-with-cut-read-only.mjs`: PASS on dev on 2026-12-05 (owner checks 623.1, 624.4).
+  - It starts from **Cooks** → **Start a cook** (`form "Start a cook"`, `Device` picked by id), with Cut
+    Brisket, beef, 12 lb, Food 1. The Cut has two Milestones: 152 °F Spritz, and 165 °F Wrap with smoker
+    target 275.
+  - The Cook page lists `Food 1 · Brisket`, `beef · 12 lb` and `165 °F · Wrap · smoker to 275 °F`.
+  - 10 Readings reach Spritz. The Cook is then stopped with Spritz unacknowledged, and the page shows neither
+    Change cuts nor Acknowledge, before or after a reload.
+
 ## Gotchas
 
 - An open Cook page learns of a reached or acknowledged Milestone from the hub's `cook_changed` (#734) and reads the Cook again. If Reached never shows but `GET /cooks/<id>` says `reached`, check that the deployed `recordTargetsReached` has a `signalR` output binding (`az functionapp function list`): a dev apply blocked by the destroy guard leaves the old API in place. Never add a reload to the journey; the User does not reload.
