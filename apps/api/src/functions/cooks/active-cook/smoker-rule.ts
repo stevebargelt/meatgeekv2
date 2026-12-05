@@ -4,7 +4,6 @@ import type {
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
-import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../temperature-unit';
 import type { SmokerReadyStored } from './stored-types';
 
 /**
@@ -178,13 +177,4 @@ export function applySmokerReadings(
     ...(seen !== undefined ? { seen } : {}),
   };
   return { ...state, smokerReady: ready, stored };
-}
-
-/** The Smoker Ready Notification: "<Cook>: Smoker ready at <temp>", in the device's unit. */
-export function smokerReadyText(input: {
-  readonly cookName: string;
-  readonly temperature: number;
-  readonly unit: TemperatureUnit;
-}): string {
-  return `${input.cookName}: Smoker ready at ${toDisplayUnit(input.temperature, input.unit)} ${unitSymbol(input.unit)}`;
 }

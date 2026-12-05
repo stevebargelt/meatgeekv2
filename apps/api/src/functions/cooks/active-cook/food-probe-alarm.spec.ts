@@ -8,7 +8,6 @@ import {
   clearAlarmsOnSmokerTargetChange,
   clearAlarmsOnStop,
   dueAlarmNotifications,
-  foodProbeLostText,
   noAlarms,
   openAlarm,
   type AlarmRuleState,
@@ -362,32 +361,6 @@ describe('Food Probe Lost Alarm (#298)', () => {
       expect(dueAlarmNotifications(raised(), clock(30))).toEqual([alarm]);
       const acknowledged = acknowledgeAlarm(raised(), alarm.id, at(40))!;
       expect(dueAlarmNotifications(acknowledged, clock(3600))).toEqual([]);
-    });
-
-    it('names the Cut and its Food Port, never calling it an alert', () => {
-      const alarm = raised().alarms[0];
-      const cuts = [{ id: 'cut-butt', name: 'Pork butt' }];
-      const text = foodProbeLostText({ alarm, cookName: 'Sunday cook', cuts });
-      expect(text).toBe('Sunday cook: Food Probe Lost for Pork butt on Food Port 2');
-      expect(text).not.toMatch(/alert/i);
-    });
-
-    it('names the Alarm’s own Cut among several', () => {
-      const alarm = raised().alarms[0];
-      const cuts = [
-        { id: 'cut-brisket', name: 'Brisket' },
-        { id: 'cut-butt', name: 'Pork butt' },
-      ];
-      expect(foodProbeLostText({ alarm, cookName: 'Sunday cook', cuts })).toBe(
-        'Sunday cook: Food Probe Lost for Pork butt on Food Port 2'
-      );
-    });
-
-    it('names only the Food Port once the Cut is gone from the Cook', () => {
-      const alarm = raised().alarms[0];
-      expect(foodProbeLostText({ alarm, cookName: 'Sunday cook', cuts: [] })).toBe(
-        'Sunday cook: Food Probe Lost on Food Port 2'
-      );
     });
   });
 });

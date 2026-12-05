@@ -2,7 +2,8 @@ import type { ApnsRequest } from '../../shared/apns/apns-transport';
 import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import type { recordTargetsReachedHandler } from './record-targets-reached';
 import { activityContentState, endCookActivity, updatePriority } from './cook-activity';
-import { at, COOK, Harness, logsOf, OWNER, phoneToken } from './targets-harness.testing';
+import { phoneToken } from './notifications/fake-apns.testing';
+import { at, COOK, Harness, logsOf, OWNER } from './targets-harness.testing';
 
 /**
  * #250 — the lock-screen activity's updates, through the reading-batch

@@ -15,8 +15,9 @@ import {
   noopMeter,
   OWNER,
   outputsOf,
-  phoneToken,
 } from './targets-harness.testing';
+import { phoneToken } from './notifications/fake-apns.testing';
+import type { NotifyOutcome, NotifyRequest } from './notifications/notifications';
 import { storedCookRules } from './active-cook/active-cook';
 import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 
@@ -24,8 +25,9 @@ import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
  * The target rule, driven the way the Functions host drives the Event Hub
  * trigger (see ./targets-harness.testing.ts). The cook is read back through
  * the repository, as GET /cooks/{id} reads it. Time is the readings' own
- * timestamps; nothing reads the wall clock. The alerts the rule sends are in
- * ./target-alerts.spec.ts.
+ * timestamps; nothing reads the wall clock. How a Notification is worded and
+ * pushed is ./notifications/notifications.spec.ts; here only the wiring: due,
+ * then sent, then recorded.
  */
 
 /** The cook's stored Smoker Ready (#368): stored only, never returned. */
@@ -493,7 +495,92 @@ describe('recordTargetsReachedHandler', () => {
     });
   });
 
+  it('hands the due Smoker Ready and Milestone to the Notifications module once, and records what was sent', async () => {
+    const h = new Harness();
+    h.startCookWithCuts([
+      {
+        id: 'cut-1',
+        name: 'Pork butt',
+        meatType: 'pork',
+        foodPort: 1,
+        milestones: [{ id: 'wrap', temperature: 165, action: 'Wrap', state: 'pending' }],
+      },
+    ]);
+    const requests: NotifyRequest[] = [];
+    const deps: RecordTargetsReachedDeps = {
+      ...h.deps,
+      notifyOwner: async request => {
+        requests.push(request);
+        return h.deps.notifyOwner(request);
+      },
+    };
+    const batch = async (...readings: Parameters<Harness['send']>) => {
+      const { events, context } = batchOf(readings);
+      await recordTargetsReachedHandler(events, context, deps);
+    };
+    h.now = new Date(at(2));
+
+    await batch({ n: 1, food1Temp: 166 }, { n: 2, food1Temp: 167 });
+    await batch({ n: 3, food1Temp: 168 }, { n: 4, food1Temp: 169 });
+
+    expect(requests).toEqual([
+      {
+        userId: OWNER,
+        deviceId: DEVICE,
+        cook: { id: COOK, name: 'Brisket' },
+        due: [
+          {
+            kind: 'milestone',
+            milestoneId: 'wrap',
+            cutName: 'Pork butt',
+            action: 'Wrap',
+            reachedAt: at(2),
+            temperature: 165,
+          },
+        ],
+      },
+    ]);
+    expect(h.container.peek(OWNER, COOK)).toHaveProperty('milestonesAlerted', { wrap: at(2) });
+  });
+
   describe('when it fails', () => {
+    it.each<{ name: string; outcome: Partial<NotifyOutcome>; throws: boolean }>([
+      {
+        name: 'a push left unanswered throws, so the host retries',
+        outcome: { unanswered: 1 },
+        throws: true,
+      },
+      {
+        name: 'missing APNs settings do not throw: a retry cannot fix them',
+        outcome: { unconfigured: 1 },
+        throws: false,
+      },
+    ])('records nothing not sent: $name', async ({ outcome, throws }) => {
+      const h = new Harness();
+      h.startCook({ probe1: 203 });
+      const { events, context } = batchOf([
+        { n: 1, food1Temp: 204 },
+        { n: 2, food1Temp: 205 },
+      ]);
+      const run = recordTargetsReachedHandler(events, context, {
+        ...h.deps,
+        notifyOwner: async () => ({
+          sent: [],
+          accepted: 0,
+          unanswered: 0,
+          refused: 0,
+          deadTokens: 0,
+          unconfigured: 0,
+          ...outcome,
+        }),
+      });
+
+      await (throws
+        ? expect(run).rejects.toThrow(TargetsNotRecordedError)
+        : expect(run).resolves.toBeUndefined());
+      expect(h.container.peek(OWNER, COOK)['milestonesAlerted']).toBeUndefined();
+    });
+
     it('records every other cook of the batch, then throws with no ids so the host retries', async () => {
       const h = new Harness();
       h.startCook({ probe1: 203 });
