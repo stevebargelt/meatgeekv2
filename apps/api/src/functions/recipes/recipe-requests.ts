@@ -41,12 +41,7 @@ const RECIPE_MEAT_TYPES: readonly RecipeMeatType[] = [
   'vegetarian',
   'other',
 ];
-const RECIPE_COOK_METHODS: readonly RecipeCookMethod[] = [
-  'smoke',
-  'grill',
-  'roast',
-  'braise',
-];
+const RECIPE_COOK_METHODS: readonly RecipeCookMethod[] = ['smoke', 'grill', 'roast', 'braise'];
 
 export type Validated<T> =
   | { readonly ok: true; readonly value: T }

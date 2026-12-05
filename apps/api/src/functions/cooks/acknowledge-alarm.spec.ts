@@ -18,6 +18,7 @@ import {
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { acknowledgeAlarmHandler, type AcknowledgeAlarmDeps } from './acknowledge-alarm';
 import { storedCookRules } from './active-cook/active-cook';
+import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -54,7 +55,8 @@ function request(alarmId: string, principal: string | null = encodedPrincipal(OI
 }
 
 function context(
-  overrides: Partial<Record<'log' | 'warn' | 'error', (line: string) => void>> = {}
+  overrides: Partial<Record<'log' | 'warn' | 'error', (line: string) => void>> = {},
+  outputs: unknown[] = []
 ): InvocationContext {
   const noop = () => undefined;
   return {
@@ -62,6 +64,12 @@ function context(
     log: noop,
     warn: noop,
     error: noop,
+    extraOutputs: {
+      set: (binding: unknown, value: unknown) => {
+        expect(binding).toBe(signalROutput);
+        outputs.push(value);
+      },
+    },
     ...overrides,
   } as unknown as InvocationContext;
 }
@@ -77,6 +85,7 @@ const OPEN: Alarm = {
 };
 
 class Harness {
+  readonly sent: unknown[] = [];
   readonly container = new FakeCooksContainer();
   readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
@@ -104,7 +113,7 @@ class Harness {
   }
 
   ack(alarmId: string, principal?: string | null): Promise<HttpResponseInit> {
-    return acknowledgeAlarmHandler(request(alarmId, principal), context(), this.deps);
+    return acknowledgeAlarmHandler(request(alarmId, principal), context({}, this.sent), this.deps);
   }
 
   stored(): Record<string, unknown> {
@@ -113,7 +122,7 @@ class Harness {
 }
 
 describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
-  it('acknowledges an open Alarm at the server clock and returns it on the cook', async () => {
+  it("acknowledges an open Alarm at the server clock, returns it on the cook and sends it to the cook's owner (#760)", async () => {
     const h = new Harness();
     h.seed();
 
@@ -123,6 +132,7 @@ describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
     const cook = response.jsonBody as Cook;
     expect(cook.alarms).toEqual([{ ...OPEN, acknowledgedAt: NOW }]);
     expect(cook).not.toHaveProperty('alarmsStored');
+    expect(h.sent).toEqual([[expect.objectContaining({ target: COOK_CHANGED, userId: USER_ID })]]);
   });
 
   it('is 404 for an Alarm the cook does not have, and for a cook not in the caller partition', async () => {

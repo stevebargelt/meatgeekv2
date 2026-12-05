@@ -104,4 +104,3 @@ export function AppRoutes() {
     </Routes>
   );
 }
-

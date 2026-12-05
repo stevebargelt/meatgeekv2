@@ -18,14 +18,14 @@ This is the authoritative procedure for two operator-run activities that live
 > **Where the steady-state apply lives (read this before applying by hand).**
 > This runbook is the **first-creation and recovery** path, not the day-to-day
 > one. Once the dev stack exists, **dev infrastructure reconciles through CI**:
-> **MG-23** (*automated dev GitOps reconciliation*, CI-run) validates every
+> **MG-23** (_automated dev GitOps reconciliation_, CI-run) validates every
 > infrastructure PR **credentiallessly** in `ci.yml`'s `validate-infrastructure`
 > job — no Azure identity, no GitHub Environment, no remote state — and applies
 > automatically on merge to `main` via
 > `.github/workflows/infra-apply-dev.yml`. Do **not** run
 > a steady-state dev apply from a workstation — you would be racing CI, and the
 > next CI run's drift plan will fail on whatever you left behind. **MG-24**
-> (*Terraform reconciliation*, operator-run) is what this runbook proves, and it
+> (_Terraform reconciliation_, operator-run) is what this runbook proves, and it
 > remains the path for the greenfield creation below, for prod (until **MG-25**
 > activates CI-run prod reconciliation), and for recovery.
 >
@@ -162,7 +162,7 @@ Contributor` role on the `deployment-package` container** (in ADDITION to its
   **User Access Administrator** for the bootstrap (it creates an AAD app,
   a role assignment, and storage). Day-to-day plan/apply needs less.
 - **GitHub CLI** (`gh`), installed **and** authenticated — run `gh auth login`
-  *before* `./bootstrap.sh`. Authentication is now a **hard precondition**, not
+  _before_ `./bootstrap.sh`. Authentication is now a **hard precondition**, not
   a nicety: bootstrap reads the repository's live OIDC sub-claim customization
   before it provisions anything, and aborts if it cannot. See
   [Preconditions that abort before anything is provisioned](#preconditions-that-abort-before-anything-is-provisioned).
@@ -181,7 +181,7 @@ Contributor` role on the `deployment-package` container** (in ADDITION to its
 > above in one pass, reporting **all** missing tools together rather than one
 > re-run at a time. This matters because the tools are not all used up front: the
 > sha1 tool, for example, is first needed by the dev API registration, which runs
-> *after* every RBAC grant and *before* the deployment environments are created.
+> _after_ every RBAC grant and _before_ the deployment environments are created.
 > Discovering it missing there would abort the run exactly mid-mutation — every
 > grant live, zero protected environments. macOS is the case that actually bites,
 > since it ships `shasum` but **not** `sha1sum`.
@@ -202,25 +202,25 @@ prefix (MG-42), and `resolve_oidc_subject_prefix()` runs in `main()` **before**
 the state backend or any identity is created. So each failure below aborts with
 **nothing provisioned and nothing rewritten** — a re-run after remediation is a
 clean first run, not a resumption. The four abort classes are distinct and their
-remediations are *different*; matching the message to the right one matters,
+remediations are _different_; matching the message to the right one matters,
 because chasing the wrong cause here is how the credentials end up
 hand-"corrected" into the broken form.
 
-| Abort | What bootstrap saw | Remediation |
-| ----- | ------------------ | ----------- |
-| **`gh` not authenticated** | `gh auth status` fails. Previously only the *binary* had to exist; an unauthenticated `gh` 404s on a private repo's endpoints exactly like a repo with no customization, so it would have been read as "use the default prefix" and rewritten every credential. | `gh auth login`, then re-run. |
-| **GitHub API failure** — 403, 429/rate limit, 5xx, DNS, proxy | The response status line was something **other** than an exact `404` — or there was no parseable status line at all (a proxy that swallowed the response, a DNS failure), which is no authoritative status for the request and is read the same way. The response says nothing about the repo's configuration, so falling back to the default prefix would be a guess that rewrites live trust. | **Retry / check GitHub status.** This is *not* an auth problem — `gh auth login` will not fix it, and running it here wastes the outage window. |
-| **Customization unreadable** — `use_default: false` with no readable prefix, an empty body, or an unparseable one | GitHub returned 200 but the answer cannot be used: it positively states a customization exists (`use_default: false`) while carrying no usable `sub_claim_prefix`, or the body is empty, or it is not parseable JSON. Epistemically identical to a 403/5xx — unreadable, not absent. | Same class as above — re-read the customization (`gh api …/oidc/customization/sub`) and resolve why the prefix is missing or malformed. Do **not** fall back to the default. |
-| **Trust-root mismatch** | The resolved prefix does not name `stevebargelt/meatgeekv2` (after stripping GitHub's optional `@<digits>` owner-id/repo-id). Every identity — including the dev infra-apply one holding `Contributor` on the dev RG — would be federated to another repository's workflows. | A **reviewed edit to `GITHUB_REPO`** in `bootstrap.sh`, in a commit. If you forked the repo, that is the change to make; there is no environment-variable override and there is deliberately no workaround. |
+| Abort                                                                                                             | What bootstrap saw                                                                                                                                                                                                                                                                                                                                                                              | Remediation                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`gh` not authenticated**                                                                                        | `gh auth status` fails. Previously only the _binary_ had to exist; an unauthenticated `gh` 404s on a private repo's endpoints exactly like a repo with no customization, so it would have been read as "use the default prefix" and rewritten every credential.                                                                                                                                 | `gh auth login`, then re-run.                                                                                                                                                                               |
+| **GitHub API failure** — 403, 429/rate limit, 5xx, DNS, proxy                                                     | The response status line was something **other** than an exact `404` — or there was no parseable status line at all (a proxy that swallowed the response, a DNS failure), which is no authoritative status for the request and is read the same way. The response says nothing about the repo's configuration, so falling back to the default prefix would be a guess that rewrites live trust. | **Retry / check GitHub status.** This is _not_ an auth problem — `gh auth login` will not fix it, and running it here wastes the outage window.                                                             |
+| **Customization unreadable** — `use_default: false` with no readable prefix, an empty body, or an unparseable one | GitHub returned 200 but the answer cannot be used: it positively states a customization exists (`use_default: false`) while carrying no usable `sub_claim_prefix`, or the body is empty, or it is not parseable JSON. Epistemically identical to a 403/5xx — unreadable, not absent.                                                                                                            | Same class as above — re-read the customization (`gh api …/oidc/customization/sub`) and resolve why the prefix is missing or malformed. Do **not** fall back to the default.                                |
+| **Trust-root mismatch**                                                                                           | The resolved prefix does not name `stevebargelt/meatgeekv2` (after stripping GitHub's optional `@<digits>` owner-id/repo-id). Every identity — including the dev infra-apply one holding `Contributor` on the dev RG — would be federated to another repository's workflows.                                                                                                                    | A **reviewed edit to `GITHUB_REPO`** in `bootstrap.sh`, in a commit. If you forked the repo, that is the change to make; there is no environment-variable override and there is deliberately no workaround. |
 
-Only one non-200 answer is read as a *fact* rather than an outage: **an exact
+Only one non-200 answer is read as a _fact_ rather than an outage: **an exact
 `404`**, which is GitHub's "no sub-claim customization is configured". Bootstrap
 then warns and federates the default `repo:<owner>/<repo>` prefix. Two things
 make that safe to trust. The auth gate above rules out the other common meaning
 of a 404 on a private repo. And the status is taken from the **response status
 line** — bootstrap calls `gh api -i` and matches the first line anchored — not
 from `gh`'s exit code or a substring of its stderr: a proxy error page or an
-unrelated nested 404 can both *contain* the text `HTTP 404` while saying nothing
+unrelated nested 404 can both _contain_ the text `HTTP 404` while saying nothing
 about this endpoint, and reading one as the fallback signal is what deletes and
 recreates three live credentials on a subject no token carries. **If you check
 the customization by hand, discriminate the 404 the same way** — the procedure
@@ -233,8 +233,8 @@ names `stevebargelt/meatgeekv2` before it is allowed to become
 `OIDC_SUBJECT_PREFIX`; that is the trust-root row below, and it is the check a
 hand-rolled one-liner most often omits. A perfectly well-formed 200 from a
 misrouted or proxied request can carry another repository's prefix, and a read
-that *succeeded* is not the same fact as an answer that is *about this
-repository*. B10's helper mirrors both halves for exactly that reason.
+that _succeeded_ is not the same fact as an answer that is _about this
+repository_. B10's helper mirrors both halves for exactly that reason.
 
 > **An unauthenticated `gh` no longer gets as far as the Azure work.** Earlier
 > revisions of this runbook said the Azure side still completed and only the
@@ -319,7 +319,6 @@ What it creates (and nothing else):
    MG-24 item 4 separates the two jobs a pipeline actually does — _plan_ and
    _publish_ — into **two least-privilege identities**, because they need
    different, non-overlapping permissions:
-
    - **Terraform PLAN / read identity — PROD ONLY under MG-23** — `Reader` at
      subscription scope + **`Storage Blob Data Reader`** on its **own state
      container only** (`tfstate-prod`). It can read every resource and read its
@@ -389,7 +388,11 @@ What it creates (and nothing else):
    Observed on this account (2026-07-28):
 
    ```json
-   { "use_default": true, "use_immutable_subject": false, "sub_claim_prefix": "repo:stevebargelt@4857343/meatgeekv2@1304558512" }
+   {
+     "use_default": true,
+     "use_immutable_subject": false,
+     "sub_claim_prefix": "repo:stevebargelt@4857343/meatgeekv2@1304558512"
+   }
    ```
 
    **`use_default: true` coexists with a custom prefix — they are not mutually
@@ -404,12 +407,12 @@ What it creates (and nothing else):
    credential the bootstrap creates equals the OIDC subject GitHub presents.
    The environments, their identities, and their (short) Terraform/state names:
 
-   | GitHub Environment (workflow `environment:` + OIDC subject) | Identity it federates | Federated subject                          | tf env / state container |
-   | ----------------------------------------------------------- | --------------------- | ------------------------------------------ | ------------------------ |
-   | `development-infra-apply` (infra-apply-dev.yml `apply`)      | dev **infra-apply**   | `<prefix>:environment:development-infra-apply` | `dev` / `tfstate-dev`    |
-   | `development` (app publish)                                  | dev **app-deploy**    | `<prefix>:environment:development`             | `dev` / `tfstate-dev`    |
-   | `production` (infra-deploy-prod / app-deploy-prod)           | prod plan/read        | `<prefix>:environment:production`              | `prod` / `tfstate-prod`  |
-   | `development` (shared, HAR-61)                               | dev **acceptance peer** (zero roles) | `<prefix>:environment:development` | none (no state access)   |
+   | GitHub Environment (workflow `environment:` + OIDC subject) | Identity it federates                | Federated subject                              | tf env / state container |
+   | ----------------------------------------------------------- | ------------------------------------ | ---------------------------------------------- | ------------------------ |
+   | `development-infra-apply` (infra-apply-dev.yml `apply`)     | dev **infra-apply**                  | `<prefix>:environment:development-infra-apply` | `dev` / `tfstate-dev`    |
+   | `development` (app publish)                                 | dev **app-deploy**                   | `<prefix>:environment:development`             | `dev` / `tfstate-dev`    |
+   | `production` (infra-deploy-prod / app-deploy-prod)          | prod plan/read                       | `<prefix>:environment:production`              | `prod` / `tfstate-prod`  |
+   | `development` (shared, HAR-61)                              | dev **acceptance peer** (zero roles) | `<prefix>:environment:development`             | none (no state access)   |
 
    The last row is the one deliberate exception to one-identity-per-environment.
    See [Dev acceptance peer identity](#dev-acceptance-peer-identity--zero-roles-second-caller-for-har-55-har-61)
@@ -421,7 +424,7 @@ What it creates (and nothing else):
    [Dev agent-verify identity](#dev-agent-verify-identity--zero-roles-the-pipeline-agents-dev-api-caller-723).
 
    The bare `gh api` above is for **reading** the current value. If you are
-   about to *act* on a prefix — compare a live credential, or create one —
+   about to _act_ on a prefix — compare a live credential, or create one —
    resolve it through B10's `oidc_subject_prefix` helper instead: it discriminates
    the abort classes above and proves the answer names this repository, which a
    raw read does not.
@@ -437,7 +440,7 @@ What it creates (and nothing else):
 
    Those strings are **an observation, not a constant**. Verify against the API
    before treating a live credential as wrong — a credential that does not match
-   the *hardcoded old form* `repo:stevebargelt/meatgeekv2:environment:<env>` is
+   the _hardcoded old form_ `repo:stevebargelt/meatgeekv2:environment:<env>` is
    almost certainly correct, and "correcting" it back to that form is the
    outage (`AADSTS700213` on every `azure/login`). Bootstrap composes subjects
    in exactly one place and never interpolates the repo name directly.
@@ -447,7 +450,7 @@ What it creates (and nothing else):
    in the table above, PLUS one APPROVAL-ONLY, deliberately unfederated recovery
    environment (`development-infra-apply-recovery`, below). Three federated +
    one approval-only recovery = four total.** The table is the complete set of
-   *federated* environments — every environment an identity can log into Azure
+   _federated_ environments — every environment an identity can log into Azure
    under — and is deliberately not the complete set of environments. The table
    has four rows for those three environments because two identities share
    `development` (app-deploy and the zero-role acceptance peer, HAR-61).
@@ -465,12 +468,12 @@ What it creates (and nothing else):
    tests (`bootstrap.test.sh`) assert this alignment so it cannot drift.
 
    **Why the dev environments split (MG-23 F8).** Before MG-23, every dev
-   identity federated the *identical* `…:environment:development` subject and
+   identity federated the _identical_ `…:environment:development` subject and
    was selected only by which client id a job happened to pass — so a one-line
    client-id edit merged to `main` would have silently upgraded a low-privilege
    job to full apply. Now the **environment**, not the client id, selects
    the identity: an edited client id simply stops matching the subject and the
-   login fails closed. The state **containers** deliberately do *not* follow this
+   login fails closed. The state **containers** deliberately do _not_ follow this
    split — they are derived from a separate list, so there is exactly one
    container per Terraform environment (`tfstate-dev` / `tfstate-prod`) no matter
    how many GitHub Environments exist.
@@ -489,10 +492,10 @@ What it creates (and nothing else):
    workflow's first reference to it, and an auto-created environment has **no
    protection rules at all**:
 
-   | Environment | Protection the bootstrap creates and verifies | What an unprotected one would mean |
-   | --- | --- | --- |
-   | `development-infra-apply` | deployment branch policy: **`main` only**. **NO required reviewer** — the automatic path must not park on a human | any ref reaching the workflow could mint a token for an identity holding Contributor + conditioned RBAC Administrator on `meatgeek-v2-dev-rg` |
-   | `development-infra-apply-recovery` | deployment branch policy: **`main` only**, **PLUS required reviewers** (`prevent_self_review: false`, so a solo maintainer can approve their own recovery run) | a recovery dispatch would sail straight through the "approval" gate guarding a *destructive*, `authorized_changes`-bearing apply |
+   | Environment                        | Protection the bootstrap creates and verifies                                                                                                                  | What an unprotected one would mean                                                                                                            |
+   | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `development-infra-apply`          | deployment branch policy: **`main` only**. **NO required reviewer** — the automatic path must not park on a human                                              | any ref reaching the workflow could mint a token for an identity holding Contributor + conditioned RBAC Administrator on `meatgeek-v2-dev-rg` |
+   | `development-infra-apply-recovery` | deployment branch policy: **`main` only**, **PLUS required reviewers** (`prevent_self_review: false`, so a solo maintainer can approve their own recovery run) | a recovery dispatch would sail straight through the "approval" gate guarding a _destructive_, `authorized_changes`-bearing apply              |
 
    > For each, the bootstrap PUTs the configuration and then **reads the
    > protection rules back** to decide `PROTECTED` / `UNPROTECTED` — a successful
@@ -522,7 +525,7 @@ What it creates (and nothing else):
    > state carries live IoT Hub SAS keys. MG-23 deleted that identity and its
    > environment outright: PR validation is credentialless, so the disclosure
    > path is closed **by construction** rather than by a reviewer gate. Retiring
-   > the *live* Azure and GitHub objects is a separate operator action —
+   > the _live_ Azure and GitHub objects is a separate operator action —
    > **re-running this bootstrap does not remove them** — see the DECOMMISSION
    > section of
    > [MG-23 live acceptance & activation](./mg23-live-acceptance.md).
@@ -752,7 +755,7 @@ HAR-55 card.
 the MG-23 F8 defect: the identity a job gets is then decided only by the client
 id it passes, so a one-line edit could swap a low-privilege identity for a
 high-privilege one. The peer is safe to share `development` only because it has
-no Azure privilege at all. Swapping app-deploy for the peer can only *reduce*
+no Azure privilege at all. Swapping app-deploy for the peer can only _reduce_
 what the job can do. Bootstrap enforces both halves on every run:
 
 - `assert_federated_environment_map` allows the peer to share
@@ -804,10 +807,10 @@ token. Teaching the acceptance job to mint that token is a separate issue.
 OIDC federated credentials on the repository's own claims, not on any
 environment:
 
-| Credential | Federated subject | Who can sign in as it |
-| --- | --- | --- |
-| `github-agent-verify-main` | `<prefix>:ref:refs/heads/main` | a workflow run on `main` with no `environment:` |
-| `github-agent-verify-pull-request` | `<prefix>:pull_request` | a workflow run on a pull request with no `environment:` |
+| Credential                         | Federated subject              | Who can sign in as it                                   |
+| ---------------------------------- | ------------------------------ | ------------------------------------------------------- |
+| `github-agent-verify-main`         | `<prefix>:ref:refs/heads/main` | a workflow run on `main` with no `environment:`         |
+| `github-agent-verify-pull-request` | `<prefix>:pull_request`        | a workflow run on a pull request with no `environment:` |
 
 Agent runs declare no environment, so these are what they present: an
 `agent.yml` run (started by an issue or by hand, on `main`) presents the `main`
@@ -909,7 +912,7 @@ appId, HAR-159). Each reads the list already on the app, adds what it needs,
 and PATCHes only if something changed, so a re-run of any step, in any order,
 keeps the others' entries. Bootstrap never
 **removes** a pre-authorized client. To drop one, edit the API registration's
-*Expose an API → Authorized client applications* in the portal.
+_Expose an API → Authorized client applications_ in the portal.
 
 ### Dev web SPA registration and acceptance test user (HAR-82)
 
@@ -919,21 +922,21 @@ and the live acceptance proof signs in from Playwright as a test user.
 
 **What it creates (create-if-absent, converged on every run):**
 
-| Object | Shape |
-| ------ | ----- |
+| Object                                                                | Shape                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App registration `meatgeek-v2-dev-web` (override: `DEV_WEB_APP_NAME`) | Single tenant (`AzureADMyOrg`). **SPA** platform only, redirect URIs exactly `https://meatgeekv2-web.vercel.app` and `http://localhost:3000`, plus each with `/silent-renew.html` for MSAL's silent-renew iframe (auth code + PKCE). No `web`/`publicClient` redirect URIs, implicit grant off. **No client secret, no certificate**: a read-back on every run aborts if one has been added. |
-| Its permissions | The dev API's `access_as_user` (pre-authorized on `meatgeek-v2-dev-api`, so no consent) and Microsoft Graph `openid`, `profile`, `offline_access`, admin-consented tenant-wide by an `AllPrincipals` grant. Neither the owner nor the test user sees a consent prompt. |
-| Its service principal | Needed for the consent grant. |
-| User `meatgeek-dev-acceptance@<default domain>` | Member, display name `MeatGeek dev acceptance`, no forced password change. The domain is the tenant's default verified domain, read from Graph. Bootstrap aborts if the user holds **any** Azure role assignment or Entra directory role: its credentials live in GitHub secrets. |
+| Its permissions                                                       | The dev API's `access_as_user` (pre-authorized on `meatgeek-v2-dev-api`, so no consent) and Microsoft Graph `openid`, `profile`, `offline_access`, admin-consented tenant-wide by an `AllPrincipals` grant. Neither the owner nor the test user sees a consent prompt.                                                                                                                       |
+| Its service principal                                                 | Needed for the consent grant.                                                                                                                                                                                                                                                                                                                                                                |
+| User `meatgeek-dev-acceptance@<default domain>`                       | Member, display name `MeatGeek dev acceptance`, no forced password change. The domain is the tenant's default verified domain, read from Graph. Bootstrap aborts if the user holds **any** Azure role assignment or Entra directory role: its credentials live in GitHub secrets.                                                                                                            |
 
 **What it writes to the GitHub `development` environment:**
 
-| Name | Kind | When |
-| ---- | ---- | ---- |
-| `ACCEPTANCE_USER_PASSWORD` | secret | When the user is created, or with `RESET_ACCEPTANCE_USER_PASSWORD=1`. A random 32-character password, piped to `gh secret set` on stdin. It is never in a command line and never logged. |
-| `ACCEPTANCE_USER_TOTP_SECRET` | secret | During the one-time enrolment below. |
-| `DEV_WEB_CLIENT_ID` | variable | Every run, if it differs. The SPA's appId. |
-| `ACCEPTANCE_USER_UPN` | variable | Every run, if it differs. |
+| Name                          | Kind     | When                                                                                                                                                                                     |
+| ----------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACCEPTANCE_USER_PASSWORD`    | secret   | When the user is created, or with `RESET_ACCEPTANCE_USER_PASSWORD=1`. A random 32-character password, piped to `gh secret set` on stdin. It is never in a command line and never logged. |
+| `ACCEPTANCE_USER_TOTP_SECRET` | secret   | During the one-time enrolment below.                                                                                                                                                     |
+| `DEV_WEB_CLIENT_ID`           | variable | Every run, if it differs. The SPA's appId.                                                                                                                                               |
+| `ACCEPTANCE_USER_UPN`         | variable | Every run, if it differs.                                                                                                                                                                |
 
 `gh` must be authenticated for this step; it aborts before creating anything
 otherwise, so there is never a user whose password nobody holds.
@@ -974,7 +977,7 @@ RESET_ACCEPTANCE_USER_PASSWORD=1 RESET_ACCEPTANCE_USER_TOTP=1 ./bootstrap.sh
 ```
 
 Before re-enrolling, delete the old authenticator method from the user
-(*Entra admin center → Users → MeatGeek dev acceptance → Authentication methods*),
+(_Entra admin center → Users → MeatGeek dev acceptance → Authentication methods_),
 otherwise the sign-in asks for a code from it.
 
 **After the run.** The summary block headed `dev WEB SPA registration` prints
@@ -999,16 +1002,16 @@ so after the API registration it depends on).
 
 **What it creates (create-if-absent, converged on every run):**
 
-| Object | Shape |
-| ------ | ----- |
+| Object                                                                | Shape                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App registration `meatgeek-v2-dev-ios` (override: `DEV_IOS_APP_NAME`) | Single tenant (`AzureADMyOrg`). **Public client** platform only, exactly one redirect URI, `msauth.com.meatgeek.ios://auth` (the constant `DEV_IOS_REDIRECT_URIS`; not overridable, a redirect URI is a security decision made in a reviewed commit). No `spa`/`web` redirect URIs, implicit grant off, `isFallbackPublicClient: true`. **No client secret, no certificate**: a read-back on every run aborts if one has been added. Two registrations with the name abort the run before anything changes. |
-| Its permissions | The same as the web SPA: the dev API's `access_as_user` (pre-authorized on `meatgeek-v2-dev-api`, merged with the other callers) and Microsoft Graph `openid`, `profile`, `offline_access`, admin-consented tenant-wide by its own `AllPrincipals` grant. |
-| Its service principal | Needed for the consent grant. |
+| Its permissions                                                       | The same as the web SPA: the dev API's `access_as_user` (pre-authorized on `meatgeek-v2-dev-api`, merged with the other callers) and Microsoft Graph `openid`, `profile`, `offline_access`, admin-consented tenant-wide by its own `AllPrincipals` grant.                                                                                                                                                                                                                                                   |
+| Its service principal                                                 | Needed for the consent grant.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 **What it writes to the GitHub `development` environment:**
 
-| Name | Kind | When |
-| ---- | ---- | ---- |
+| Name                | Kind     | When                                           |
+| ------------------- | -------- | ---------------------------------------------- |
 | `DEV_IOS_CLIENT_ID` | variable | Every run, if it differs. The iOS app's appId. |
 
 `gh` must be authenticated for this step; it aborts before creating anything
@@ -1032,10 +1035,10 @@ iOS step.
 
 **What it creates (create-if-absent):**
 
-| Object | Shape |
-| ------ | ----- |
+| Object                                                                                                                                                     | Shape                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App registration `meatgeek-v2-dev-device-telemetry` (the constant `DEV_DEVICE_TELEMETRY_APP_NAME`; not overridable, onboarding finds the app by this name) | Single tenant (`AzureADMyOrg`). No redirect URI, no API permission, no federated credential. **No client secret**: a read-back on every run aborts if one has been added, naming its keyId. Two apps with the name abort the run before anything changes. |
-| Its service principal | The principal Terraform grants Monitoring Metrics Publisher on the DCR. Bootstrap grants it no role. |
+| Its service principal                                                                                                                                      | The principal Terraform grants Monitoring Metrics Publisher on the DCR. Bootstrap grants it no role.                                                                                                                                                      |
 
 **What it never creates.** No certificate: onboarding (operator-run, has
 Graph) adds one per Device, named by Device id, and `revoke-device.sh` removes
@@ -1046,10 +1049,10 @@ Terraform reads the object id from `dev.tfvars`, never from Graph.
 
 **What it writes to the GitHub `development` environment:**
 
-| Name | Kind | When |
-| ---- | ---- | ---- |
-| `DEV_DEVICE_TELEMETRY_CLIENT_ID` | variable | Every run, if it differs. The app's appId, which the collector signs in with. |
-| `DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID` | variable | Every run, if it differs. The service principal's object id. |
+| Name                                       | Kind     | When                                                                          |
+| ------------------------------------------ | -------- | ----------------------------------------------------------------------------- |
+| `DEV_DEVICE_TELEMETRY_CLIENT_ID`           | variable | Every run, if it differs. The app's appId, which the collector signs in with. |
+| `DEV_DEVICE_TELEMETRY_PRINCIPAL_OBJECT_ID` | variable | Every run, if it differs. The service principal's object id.                  |
 
 `gh` must be authenticated for this step; it aborts before creating anything
 otherwise.
@@ -1233,9 +1236,9 @@ intention, in **both** workflows and in two different ways:
   failure) and still **passes** a valid empty `resource_changes` array. A gate
   that silently started exiting 0 would be caught here, pre-merge, without any
   credential. Note the job: the Jest suite shells out to
-  `scripts/fixtures/run-flex-secret-gate-fixtures.sh` (bash *and* dash), so the
+  `scripts/fixtures/run-flex-secret-gate-fixtures.sh` (bash _and_ dash), so the
   secret-gate regression lives in `lint-and-test`, **not** in
-  `validate-infrastructure` — that job runs the *destroy-guard* fixtures
+  `validate-infrastructure` — that job runs the _destroy-guard_ fixtures
   (`run-destroy-guard-fixtures.sh`). Both jobs gate the merge through `check`.
 
 ### Step 6 — Apply (greenfield creation — operator-run)
@@ -1601,7 +1604,7 @@ MG-23; prod activates under **MG-25**, and until then the prod apply is an
 operator action per this runbook. What stays operator-run in **every**
 environment, permanently: this bootstrap, creation of the resource groups
 themselves, subscription-scoped configuration, and disaster recovery. The dev
-apply identity is scoped to `meatgeek-v2-dev-rg`, so Terraform can only *adopt*
+apply identity is scoped to `meatgeek-v2-dev-rg`, so Terraform can only _adopt_
 that resource group — if dev state or the RG is lost, the GitOps loop cannot
 rebuild it and you come back here.
 

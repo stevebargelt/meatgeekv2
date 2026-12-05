@@ -72,21 +72,28 @@ const itOnSourceText = process.env['STRYKER_MUTATOR_WORKER'] ? it.skip : it;
 
 const mockHttpRegistrations = new Map<string, HttpRegistrationLike>();
 const mockPostInvocationHooks: unknown[] = [];
+/** #760: every trigger's options (HTTP, Event Hub, timer), by function name. */
+const mockTriggerRegistrations = new Map<string, { extraOutputs?: unknown[] }>();
 
 jest.mock('@azure/functions', () => {
   const actual = jest.requireActual('@azure/functions');
   return {
     ...actual,
     app: {
-      http: (name: string, options: HttpRegistrationLike) => {
+      http: (name: string, options: HttpRegistrationLike & { extraOutputs?: unknown[] }) => {
         mockHttpRegistrations.set(name, options);
+        mockTriggerRegistrations.set(name, options);
       },
       // Not HTTP routes: the drift check is about app.http only.
-      eventHub: () => undefined,
+      eventHub: (name: string, options: { extraOutputs?: unknown[] }) => {
+        mockTriggerRegistrations.set(name, options);
+      },
       // HAR-86: the rollupTemperatures change-feed trigger; asserted in
       // rollup-temperatures.integration.spec.ts.
       cosmosDB: () => undefined,
-      timer: () => undefined,
+      timer: (name: string, options: { extraOutputs?: unknown[] }) => {
+        mockTriggerRegistrations.set(name, options);
+      },
       hook: {
         postInvocation: (handler: unknown) => {
           mockPostInvocationHooks.push(handler);
@@ -254,7 +261,7 @@ describe('(a) routes: main.ts registrations equal the spec operations', () => {
     expect(validated.paths['/devices/claim']?.post?.operationId).toBe('claimDevice');
   });
 
-  it('#595: /otlp takes traces and metrics only; a client\'s logs have no route', () => {
+  it("#595: /otlp takes traces and metrics only; a client's logs have no route", () => {
     const otlp = (operations: Operation[]) =>
       operations
         .filter(operation => operation.path.startsWith('/otlp'))
@@ -418,15 +425,15 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
       smokerTarget: 225,
       cuts: [
         {
-            id: 'cut-1',
-            name: 'Brisket',
-            meatType: 'brisket',
-            weight: 12.5,
-            foodPort: 1,
-            milestones: [
-              { id: 'wrap', temperature: 165, action: 'Wrap', smokerTarget: 250, state: 'pending' },
-            ],
-          },
+          id: 'cut-1',
+          name: 'Brisket',
+          meatType: 'brisket',
+          weight: 12.5,
+          foodPort: 1,
+          milestones: [
+            { id: 'wrap', temperature: 165, action: 'Wrap', smokerTarget: 250, state: 'pending' },
+          ],
+        },
       ],
       notes: 'post oak',
       ...overrides,
@@ -482,6 +489,23 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
           normalisePath(operation.path) === normalisePath(extension.negotiate)
       )
     ).toBe(true);
+  });
+
+  it('#760: every function that writes an Active Cook the Owner sees registers the SignalR output', () => {
+    const announcing = [
+      'acknowledgeMilestone',
+      'acknowledgeAlarm',
+      'updateCookTargets',
+      'updateSmokerTarget',
+      'updateSmokerRange',
+      'recordTargetsReached',
+      'deviceSilentAlarms',
+    ];
+    expect(
+      announcing.filter(
+        name => !(mockTriggerRegistrations.get(name)?.extraOutputs ?? []).includes(signalROutput)
+      )
+    ).toEqual([]);
   });
 
   it('temperature: what broadcastTemperature sends matches the schema', async () => {
@@ -565,7 +589,13 @@ describe('(d) SignalR: the messages the API builds match their x-signalr schemas
               reachedAt: '2026-11-20T13:05:10.000Z',
               acknowledgedAt: '2026-11-20T13:06:00.000Z',
             },
-            { id: 'pull', temperature: 203, action: 'Pull', state: 'reached', reachedAt: '2026-11-20T19:40:00.000Z' },
+            {
+              id: 'pull',
+              temperature: 203,
+              action: 'Pull',
+              state: 'reached',
+              reachedAt: '2026-11-20T19:40:00.000Z',
+            },
           ],
         },
       ],
@@ -673,7 +703,9 @@ describe('#244: the push-token routes answer with the shapes the spec names', ()
   function request(body?: unknown) {
     return {
       json: async () => body,
-      headers: { get: (k: string) => (k.toLowerCase() === 'x-ms-client-principal' ? principal : null) },
+      headers: {
+        get: (k: string) => (k.toLowerCase() === 'x-ms-client-principal' ? principal : null),
+      },
       query: { get: () => null },
       params: {},
     } as unknown as HttpRequest;
@@ -696,9 +728,12 @@ describe('#244: the push-token routes answer with the shapes the spec names', ()
     const listed = await listPushTokensHandler(request(), context(), deps);
     expectValid(compile(schemaAt('PushTokenListResponse')), listed.jsonBody);
     expect(JSON.stringify([registered.jsonBody, listed.jsonBody])).not.toContain(token);
-    expect(compile(schemaAt('PushToken'))({ id: token.toUpperCase(), registeredAt: '2026-11-27T10:00:00.000Z' })).toBe(
-      false
-    );
+    expect(
+      compile(schemaAt('PushToken'))({
+        id: token.toUpperCase(),
+        registeredAt: '2026-11-27T10:00:00.000Z',
+      })
+    ).toBe(false);
   });
 });
 
@@ -801,10 +836,17 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
       expectValid(compile(schemaAt('CookActivityAttributes')), aps.attributes);
       expectValid(compile(schemaAt('CookActivityContentState')), aps['content-state']);
     }
-    expect(compile(schemaAt('CookActivityAttributes'))({ cookId: 'c', cookName: 'n', startTime: 't', extra: 1 })).toBe(false);
+    expect(
+      compile(schemaAt('CookActivityAttributes'))({
+        cookId: 'c',
+        cookName: 'n',
+        startTime: 't',
+        extra: 1,
+      })
+    ).toBe(false);
   });
 
-  it('#252: the restart\'s push-to-start and its replaced end carry the spec shapes', async () => {
+  it("#252: the restart's push-to-start and its replaced end carry the spec shapes", async () => {
     const h = new Harness();
     h.startCook({ grill: 225, probe1: 203 });
     await h.send({ n: 1, smokerTemp: 224, food1Temp: 202 });

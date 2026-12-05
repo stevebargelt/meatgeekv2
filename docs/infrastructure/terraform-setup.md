@@ -296,7 +296,7 @@ nx destroy infrastructure --args="--env=dev"
 
 > **Invocation form matters.** The environment must be passed as
 > `--args="--env=<env>"`: `env` is a reserved `nx:run-commands` option typed as
-> an *object*, so a bare `--env=dev` is rejected before Terraform runs. `init`
+> an _object_, so a bare `--env=dev` is rejected before Terraform runs. `init`
 > additionally requires the `nx run <project>:<target>` form, because a bare
 > `nx init` collides with Nx's **built-in** workspace initializer and the
 > Terraform target never runs. `apply` takes **no** environment argument — its
@@ -358,7 +358,6 @@ CI reconciles **dev** infrastructure and plans **prod**. The authoritative model
   `ARM_USE_MSI` and `ARM_USE_AKS_WORKLOAD_IDENTITY` all to `'false'` so the
   provider refuses ambient credentials even if some future edit leaves them
   lying around. On every PR and push it runs, in order:
-
   1. `scripts/assert-credentialless.sh` — fails the job at runtime if any
      `ARM_*`/`AZURE_*` credential material, cached `az login`, or
      `ACTIONS_ID_TOKEN_REQUEST_URL`/`_TOKEN` pair is present;
@@ -389,6 +388,7 @@ CI reconciles **dev** infrastructure and plans **prod**. The authoritative model
   `infra-apply-dev.yml`, against real state, behind the secret gate and the
   destroy circuit-breaker. PR jobs never apply, and now never authenticate
   either.
+
 - **`.github/workflows/infra-apply-dev.yml`** — **applies dev automatically**
   after CI goes green on a push to `main` (MG-23). It checks out the exact CI'd
   SHA, plans to a file, gates that file (secret inspection + a circuit-breaker
@@ -418,11 +418,11 @@ Environment** — the canonical subject scheme
 exact `environment:` the job declares, not per branch. Under MG-23 the
 **environment**, not the client id a job passes, is what selects the identity:
 
-| GitHub Environment        | Identity        | Privilege                                                                                                                       |
-| ------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub Environment        | Identity        | Privilege                                                                                                                          |
+| ------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `development-infra-apply` | dev infra-apply | `Contributor` + a **conditioned** Role Based Access Control Administrator scoped **only** to `meatgeek-v2-dev-rg`, + `tfstate-dev` |
-| `development`             | dev app-deploy  | `Website Contributor` on its Function App only                                                                                    |
-| `production`              | prod plan/read  | `Reader` + `Storage Blob Data Contributor` on `tfstate-prod` only                                                                 |
+| `development`             | dev app-deploy  | `Website Contributor` on its Function App only                                                                                     |
+| `production`              | prod plan/read  | `Reader` + `Storage Blob Data Contributor` on `tfstate-prod` only                                                                  |
 
 The prefix is **not** `repo:<owner>/<repo>` on this account: the org customizes
 the OIDC `sub` claim to inject numeric ids, so bootstrap reads the prefix from
@@ -516,7 +516,7 @@ rejected with 401 regardless of a function's own `authLevel`.
 
 This is **bearer-token validation only**, not an interactive sign-in flow:
 
-- **No client secret** is set — Easy Auth only *validates* inbound tokens, it never
+- **No client secret** is set — Easy Auth only _validates_ inbound tokens, it never
   performs a login redirect or holds a credential.
 - **`allowed_audiences`** carries the exact **API App ID URI** (`api://<api-app-id>`) —
   the token's `aud` must match the dev Entra API registration.

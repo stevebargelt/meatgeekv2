@@ -13,39 +13,39 @@ What `apps/api/src/main.ts` registers with the Functions host today. Everything
 below the next heading describes the target architecture, some of which is not
 yet wired.
 
-| Function                 | Trigger       | Route / schedule                  | Purpose                                                       |
-| ------------------------ | ------------- | --------------------------------- | ------------------------------------------------------------- |
-| `getCooks`               | HTTP `GET`    | `cooks`                           | List cooks                                                    |
-| `startCook`              | HTTP `POST`   | `cooks`                           | Start a cook (emits `cook_started` on SignalR)                |
-| `getCook`                | HTTP `GET`    | `cooks/{cookId}`                  | One of the caller's cooks (404 for another user's)            |
-| `getCookChart`           | HTTP `GET`    | `cooks/{cookId}/chart`            | HAR-86 — the whole cook as ≤ 720 points, from the rollups     |
-| `stopCook`               | HTTP `POST`   | `cooks/{cookId}/stop`             | Stop a cook (emits `cook_stopped` on SignalR)                 |
-| `updateCookTargets`      | HTTP `PUT`    | `cooks/{cookId}/targets`          | #240 — set, change, clear a running cook's targets (re-arms)  |
-| `negotiate`              | HTTP `POST`   | `negotiate`                       | SignalR client negotiate: a token for the caller's userId     |
-| `getCurrentTemperatures` | HTTP `GET`    | `temperatures/current/{deviceId}` | Latest reading for a caller's device (404 else)               |
-| `getTemperatureHistory`  | HTTP `GET`    | `temperatures/history`            | A page of a caller's device's readings, by continuation token |
-| `getDevices`             | HTTP `GET`    | `devices`                         | List the caller's devices                                     |
-| `claimDevice`            | HTTP `POST`   | `devices/claim`                   | HAR-130 — claim a device with the code it shows (403 else)    |
-| `getDevice`              | HTTP `GET`    | `devices/{id}`                    | One of the caller's devices (404 otherwise)                   |
-| `updateDevice`           | HTTP `PATCH`  | `devices/{id}`                    | Change name / location / configuration                        |
-| `deleteDevice`           | HTTP `DELETE` | `devices/{id}`                    | HAR-136 — release one of the caller's devices                 |
-| `getUserProfile`         | HTTP `GET`    | `users/me`                        | The caller's profile (404 until the first PUT)                |
-| `putUserProfile`         | HTTP `PUT`    | `users/me`                        | Create or replace the caller's profile                        |
-| `listPushTokens`         | HTTP `GET`    | `users/me/push-tokens`            | #244 — the caller's phones, by id (the token's SHA-256)       |
-| `registerPushToken`      | HTTP `POST`   | `users/me/push-tokens`            | #244 — registers a phone's APNs token, sent in the body       |
-| `deletePushToken`        | HTTP `DELETE` | `users/me/push-tokens/{tokenId}`  | #244 — removes a phone; 204 also when it is not registered    |
-| `listRecipes`            | HTTP `GET`    | `recipes`                         | List the caller's recipes, newest first                       |
-| `createRecipe`           | HTTP `POST`   | `recipes`                         | Create a recipe owned by the caller                           |
-| `getRecipe`              | HTTP `GET`    | `recipes/{id}`                    | One of the caller's recipes (404 otherwise)                   |
-| `updateRecipe`           | HTTP `PATCH`  | `recipes/{id}`                    | Change any recipe field (409 on a race)                       |
-| `deleteRecipe`           | HTTP `DELETE` | `recipes/{id}`                    | Delete one of the caller's recipes                            |
-| `cosmosHealth`           | HTTP `GET`    | `health/cosmos`                   | MG-51 — probes the API's own path to Cosmos                   |
-| `apnsHealth`             | HTTP `GET`    | `health/apns`                     | #243 — signs a provider token through Key Vault and checks Apple accepts it |
-| `storageHeartbeat`       | **Timer**     | `0 */15 * * * *` (every 15 min)   | MG-58 — the host-storage proof path                           |
+| Function                 | Trigger       | Route / schedule                  | Purpose                                                                                                    |
+| ------------------------ | ------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `getCooks`               | HTTP `GET`    | `cooks`                           | List cooks                                                                                                 |
+| `startCook`              | HTTP `POST`   | `cooks`                           | Start a cook (emits `cook_started` on SignalR)                                                             |
+| `getCook`                | HTTP `GET`    | `cooks/{cookId}`                  | One of the caller's cooks (404 for another user's)                                                         |
+| `getCookChart`           | HTTP `GET`    | `cooks/{cookId}/chart`            | HAR-86 — the whole cook as ≤ 720 points, from the rollups                                                  |
+| `stopCook`               | HTTP `POST`   | `cooks/{cookId}/stop`             | Stop a cook (emits `cook_stopped` on SignalR)                                                              |
+| `updateCookTargets`      | HTTP `PUT`    | `cooks/{cookId}/targets`          | #240 — set, change, clear a running cook's targets (re-arms)                                               |
+| `negotiate`              | HTTP `POST`   | `negotiate`                       | SignalR client negotiate: a token for the caller's userId                                                  |
+| `getCurrentTemperatures` | HTTP `GET`    | `temperatures/current/{deviceId}` | Latest reading for a caller's device (404 else)                                                            |
+| `getTemperatureHistory`  | HTTP `GET`    | `temperatures/history`            | A page of a caller's device's readings, by continuation token                                              |
+| `getDevices`             | HTTP `GET`    | `devices`                         | List the caller's devices                                                                                  |
+| `claimDevice`            | HTTP `POST`   | `devices/claim`                   | HAR-130 — claim a device with the code it shows (403 else)                                                 |
+| `getDevice`              | HTTP `GET`    | `devices/{id}`                    | One of the caller's devices (404 otherwise)                                                                |
+| `updateDevice`           | HTTP `PATCH`  | `devices/{id}`                    | Change name / location / configuration                                                                     |
+| `deleteDevice`           | HTTP `DELETE` | `devices/{id}`                    | HAR-136 — release one of the caller's devices                                                              |
+| `getUserProfile`         | HTTP `GET`    | `users/me`                        | The caller's profile (404 until the first PUT)                                                             |
+| `putUserProfile`         | HTTP `PUT`    | `users/me`                        | Create or replace the caller's profile                                                                     |
+| `listPushTokens`         | HTTP `GET`    | `users/me/push-tokens`            | #244 — the caller's phones, by id (the token's SHA-256)                                                    |
+| `registerPushToken`      | HTTP `POST`   | `users/me/push-tokens`            | #244 — registers a phone's APNs token, sent in the body                                                    |
+| `deletePushToken`        | HTTP `DELETE` | `users/me/push-tokens/{tokenId}`  | #244 — removes a phone; 204 also when it is not registered                                                 |
+| `listRecipes`            | HTTP `GET`    | `recipes`                         | List the caller's recipes, newest first                                                                    |
+| `createRecipe`           | HTTP `POST`   | `recipes`                         | Create a recipe owned by the caller                                                                        |
+| `getRecipe`              | HTTP `GET`    | `recipes/{id}`                    | One of the caller's recipes (404 otherwise)                                                                |
+| `updateRecipe`           | HTTP `PATCH`  | `recipes/{id}`                    | Change any recipe field (409 on a race)                                                                    |
+| `deleteRecipe`           | HTTP `DELETE` | `recipes/{id}`                    | Delete one of the caller's recipes                                                                         |
+| `cosmosHealth`           | HTTP `GET`    | `health/cosmos`                   | MG-51 — probes the API's own path to Cosmos                                                                |
+| `apnsHealth`             | HTTP `GET`    | `health/apns`                     | #243 — signs a provider token through Key Vault and checks Apple accepts it                                |
+| `storageHeartbeat`       | **Timer**     | `0 */15 * * * *` (every 15 min)   | MG-58 — the host-storage proof path                                                                        |
 | `deviceSilence`          | **Timer**     | `0 */5 * * * *` (every 5 min)     | #231 — counts active cooks' devices that went silent; the `device-silent-during-cook` alert reads its line |
-| `broadcastTemperature`   | **Event Hub** | `temperature-data`, many          | HAR-60 — pushes each reading to its device's owner            |
-| `recordTargetsReached`   | **Event Hub** | `temperature-data`, many          | Records on each running cook which targets are reached, and notifies the owner's phones (#244) |
-| `rollupTemperatures`     | **Cosmos DB** | `temperatures` change feed        | HAR-86 — folds readings into per-device, per-hour rollups     |
+| `broadcastTemperature`   | **Event Hub** | `temperature-data`, many          | HAR-60 — pushes each reading to its device's owner                                                         |
+| `recordTargetsReached`   | **Event Hub** | `temperature-data`, many          | Records on each running cook which targets are reached, and notifies the owner's phones (#244)             |
+| `rollupTemperatures`     | **Cosmos DB** | `temperatures` change feed        | HAR-86 — folds readings into per-device, per-hour rollups                                                  |
 
 `broadcastTemperature` is the live-reading producer. IoT Hub routes every device
 message to the `temperature-data` event hub (`eventhub-realtime-route` in
@@ -232,9 +232,11 @@ of each reading is written by IoT Hub's own `cosmos-storage` route.
 `%TARGETS_CONSUMER_GROUP%` (`api-targets`), and records on each running cook
 which channels have reached their target: a Cut's Milestone becomes `reached`
 (returned in the cook's `cuts`), and Smoker Ready (#368) is stored on the cook. Its
-only SignalR output is `cook_changed` to the cook's owner when a batch reaches a
-Milestone (#734), so an open Cook page reads the cook again; the Milestone
-acknowledge route sends the same message. It is a separate invocation from
+only SignalR output is `cook_changed` to the cook's owner when a batch changes
+something the owner sees (#734, #760: a Milestone, an Alarm, Smoker Ready), so
+an open Cook page reads the cook again. The Active Cook write
+(`active-cook/active-cook-write.ts`) decides for every writer: the acknowledge
+and edit routes and the `deviceSilentAlarms` timer send the same message. It is a separate invocation from
 `broadcastTemperature`, so it can never delay or drop a live push. Each reach is sent as a notification through
 APNs to every phone the cook's owner registered (#244). A batch whose cook
 write failed, or whose notification Apple gave no answer for, throws and is retried

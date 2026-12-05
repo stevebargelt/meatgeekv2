@@ -7,18 +7,20 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
 ## Phase 0: Monorepo Setup (Week 1)
 
 ### Objectives
+
 - Establish NX monorepo foundation
 - Set up development infrastructure
 - Prepare team for unified development workflow
 
 ### Key Deliverables
+
 - [x] **NX Workspace Configuration**
   - Initialize `meatgeekv2` repository with NX
   - Configure TypeScript, ESLint, Jest, and Prettier
   - Set up project structure for all applications and libraries
   - Configure NX executors for Go, React Native, and Azure Functions (the React Native project was removed in HAR-71)
 
-- [x] **Documentation Structure** 
+- [x] **Documentation Structure**
   - Split comprehensive plan into focused documentation files
   - Create developer onboarding guides
   - Document architecture decisions and design principles
@@ -30,6 +32,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - CI/CD pipeline templates
 
 ### Success Criteria
+
 - Developers can clone repository and run `nx serve web` successfully
 - All code quality tools are configured and functioning
 - Documentation is accessible and comprehensive
@@ -41,6 +44,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
 ### Week 2-3: Infrastructure & Core Services
 
 #### Azure Infrastructure Setup
+
 - [x] **Terraform Infrastructure as Code**
   - Set up Terraform state management in Azure Storage
   - Create Terraform modules for each Azure service (IoT Hub, CosmosDB, Functions, SignalR, monitoring)
@@ -56,6 +60,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - Set up Azure Monitor dashboards and alert rules
 
 #### Shared Libraries Development
+
 - [ ] **API Interfaces Library (`@meatgeekv2/api-interfaces`)**
   - Create comprehensive OpenAPI 3.0 specifications in `@meatgeekv2/api-specs`
   - Set up API validation middleware and tooling (Swagger UI, client generation)
@@ -71,6 +76,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
 ### Week 4-5: Device Integration
 
 #### Enhanced Device Controller
+
 - [ ] **Modernize Existing Controller (`apps/device-controller`)**
   - Copy the V1 device controller to `apps/device-controller`
   - Create NX project.json configuration for Go builds
@@ -87,6 +93,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - NX build configuration for Go projects with proper systemd service configuration
 
 #### OpenTelemetry Integration
+
 - [ ] **Observability Implementation**
   - Replace NewRelic with OpenTelemetry Go SDK for device controller
   - Configure Azure Monitor exporter for Application Insights
@@ -96,6 +103,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - Set up correlation ID generation for human-readable debugging
 
 ### Success Criteria
+
 - Development infrastructure deployed and functional
 - Device controller enhanced and integrated with NX
 - Data pusher service reliably sends telemetry to IoT Hub
@@ -109,6 +117,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
 ### Week 6-7: Azure Functions API
 
 #### API Development (`apps/api`)
+
 - [ ] **Core API Endpoints**
   - Cook management (create, start, stop, list, get history)
   - Temperature data querying with cook association (from CosmosDB direct storage)
@@ -122,6 +131,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - Notify clients of temperature updates in real-time
 
 #### Authentication & Authorization
+
 - [ ] **Security Implementation**
   - Azure Entra (App Service Easy Auth) integration for API authentication
   - Platform-layer bearer-token validation via the Entra `access_as_user` scope
@@ -131,6 +141,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
 ### Week 8-9: Shared Component Libraries
 
 #### UI Components (`@meatgeekv2/ui-components`)
+
 - [ ] **Core Components**
   - Temperature display components (gauges, charts, indicators)
   - Cook management cards and forms
@@ -139,6 +150,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - Theme support for the web app
 
 #### Real-time Integration (`@meatgeekv2/realtime`)
+
 - [ ] **SignalR Client Libraries**
   - Connection management with automatic reconnection
   - Temperature update subscriptions
@@ -146,6 +158,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - React hooks for easy component integration
 
 #### Data Visualization (`@meatgeekv2/charts`)
+
 - [ ] **Chart Components**
   - Real-time temperature line charts
   - Historical cook comparison charts
@@ -153,6 +166,7 @@ The MeatGeek V2 system will be implemented in 5 phases over approximately 21 wee
   - Touch-friendly chart interactions for phone browsers
 
 ### Success Criteria
+
 - **Parallel processing architecture** validated: storage and real-time paths working independently
 - Complete API functionality for cook and temperature management
 - **Device cook session management** working: cookId enrichment and state recovery
@@ -183,6 +197,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
   - Social login support (Google, Apple, GitHub)
 
 #### Real-time Monitoring
+
 - [ ] **Live Temperature Dashboard**
   - Real-time temperature displays from the SignalR push described alongside the OpenAPI contract
   - Temperature charts (Swift Charts)
@@ -192,6 +207,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 ### Week 13-15: Cook Management
 
 #### Cook Session Features
+
 - [ ] **Cook Lifecycle Management**
   - Start new cook with meat type, target temperatures, and notes
   - Monitor active cook with real-time temperature tracking
@@ -207,6 +223,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 ### Week 16-17: Mobile Polish & Testing
 
 #### User Experience Optimization
+
 - [ ] **Performance and Polish**
   - Offline capability with local data caching
   - Smooth animations and transitions
@@ -214,6 +231,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
   - Dark mode support matching system preferences
 
 #### Testing and Quality Assurance
+
 - [ ] **Comprehensive Testing**
   - Unit tests for all business logic
   - Integration tests for API communication
@@ -221,6 +239,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
   - Device testing on various iOS devices
 
 ### Success Criteria
+
 - Mobile app provides complete cook management functionality
 - Real-time temperature monitoring works reliably
 - App performs well with smooth user experience
@@ -233,6 +252,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 ### Week 18-19: Web Application
 
 #### React Web Application (`apps/web`)
+
 - [ ] **Web-Specific Features**
   - Responsive design for desktop and tablet use
   - Advanced analytics dashboards with historical data
@@ -248,6 +268,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 ### Week 20-21: System Completion
 
 #### Advanced Features
+
 - [ ] **Smart Features**
   - Predictive cook completion times using historical data
   - Weather integration for outdoor cooking adjustments
@@ -255,6 +276,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
   - Social sharing of successful cooks
 
 #### Production Readiness
+
 - [ ] **Production Deployment**
   - Production infrastructure deployment with Terraform
   - CI/CD pipelines for automated testing and deployment
@@ -268,6 +290,7 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
   - Training materials for end users
 
 ### Success Criteria
+
 - Web application provides enhanced functionality beyond mobile
 - System performs reliably under production load
 - All documentation is complete and accurate
@@ -278,12 +301,14 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 ## Success Metrics
 
 ### Technical KPIs
+
 - **Response Time**: < 1 second for temperature updates
 - **Uptime**: 99.9% availability for core temperature monitoring
 - **Recovery Time**: < 10 seconds from network outage to resumed operation
 - **Cross-platform**: Native performance on iOS, Android, and web browsers
 
 ### User Experience KPIs
+
 - **Setup Time**: < 15 minutes from app install to first temperature reading
 - **Learning Curve**: Users create first cook within 5 minutes of app launch
 - **Engagement**: Users check temperatures average 12+ times during active cook
@@ -292,12 +317,14 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 ## Risk Mitigation
 
 ### Technical Risks
+
 - **IoT Connectivity**: Implement robust retry logic and local buffering
 - **Real-time Performance**: Use SignalR with fallback to polling
 - **Cross-platform Consistency**: Leverage shared component libraries
 - **Azure Service Limits**: Monitor usage and implement auto-scaling
 
 ### Project Risks
+
 - **Scope Creep**: Maintain strict feature prioritization within phases
 - **Integration Complexity**: Implement comprehensive testing at each phase
 - **Team Coordination**: Use NX monorepo for unified development practices
@@ -306,12 +333,14 @@ The mobile client is a native iOS app in Swift. HAR-158 created its skeleton in 
 ## Post-Launch Roadmap
 
 ### Immediate Enhancements (Months 1-3)
+
 - Advanced analytics and reporting
 - Multi-user support for shared devices
 - Recipe database with community features
 - Weather integration for outdoor cooking
 
 ### Future Features (Months 4-12)
+
 - Machine learning for cook optimization
 - Voice assistant integration
 - Commercial kitchen features

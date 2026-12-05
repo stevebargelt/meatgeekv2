@@ -222,9 +222,9 @@ describe('history cookId (#688, against the stub and a fake simdevice)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('history cookId: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(historyCookIdGroup, 'history cookId', [
-  ['POST /cooks', 1, 1],
-  ['GET /cooks', 2, 2],
-  ['POST /cooks/{cookId}/stop', 2, 1],
-  ['POST /devices/claim', 1, 1],
+    ['POST /cooks', 1, 1],
+    ['GET /cooks', 2, 2],
+    ['POST /cooks/{cookId}/stop', 2, 1],
+    ['POST /devices/claim', 1, 1],
   ]);
 });

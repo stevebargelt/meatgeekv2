@@ -3,6 +3,7 @@
 ## Prerequisites
 
 ### Required Software
+
 - **Node.js** (v20 or later) with npm
 - **NX CLI**: `npm install -g nx`
 - **Go** (v1.21 or later) for device controller and data pusher
@@ -15,6 +16,7 @@
 - **Git** for version control
 
 ### Development Tools (Recommended)
+
 - **VS Code** with extensions:
   - NX Console
   - Azure Functions
@@ -46,6 +48,7 @@ nx --version
 Create environment files for local development:
 
 **.env.local** (root directory):
+
 ```bash
 # Azure Configuration
 AZURE_TENANT_ID=your-tenant-id
@@ -221,6 +224,7 @@ meatgeekv2/
 ## Testing Strategy
 
 ### Unit Testing
+
 ```bash
 # Run all tests
 nx test api
@@ -234,6 +238,7 @@ nx test api --coverage
 ```
 
 ### Integration Testing
+
 ```bash
 # Test API endpoints with local Azure Functions
 nx serve api
@@ -241,6 +246,7 @@ npm run test:integration
 ```
 
 ### End-to-End Testing
+
 ```bash
 # Start all services and run E2E tests
 nx run-many --target=serve --projects=api,web --parallel
@@ -250,12 +256,14 @@ nx e2e web-e2e
 ## Debugging
 
 ### Azure Functions Debugging
+
 1. Start Functions runtime: `nx serve api`
 2. Attach VS Code debugger to port 7071
 3. Set breakpoints in TypeScript files
 4. Send requests to `http://localhost:7071/api/...`
 
 ### Device Controller Debugging
+
 ```bash
 # Local testing with the mock controller API
 nx serve device-controller       # Runs test-main.go, the mock API on :3000
@@ -278,6 +286,7 @@ To put a new build on the Pi, see the [device runbook](../devices/runbook.md).
 ## Common Issues & Solutions
 
 ### Node.js Memory Issues
+
 ```bash
 # Increase Node.js heap size
 export NODE_OPTIONS="--max-old-space-size=8192"
@@ -301,6 +310,7 @@ With corepack enabled, any `npm install` that touches dependencies regenerates t
 See the [CI/CD Pipeline](ci-cd.md#npm-and-the-lockfile) doc for details.
 
 ### Go Cross-compilation Issues
+
 ```bash
 # The Makefile handles GOARCH/GOOS automatically
 nx build-arm device-controller   # This calls make build-arm
@@ -315,12 +325,14 @@ go env GOARCH GOOS              # Check current settings
 ```
 
 ### Terraform State Locking
+
 ```bash
 # If state is locked, force unlock (use carefully)
 terraform force-unlock <lock-id> -force
 ```
 
 ### Azure Functions Local Development
+
 ```bash
 # Install Azure Functions Core Tools
 npm install -g azure-functions-core-tools@4
@@ -332,6 +344,7 @@ nx serve api --port=7072
 ## Performance Optimization
 
 ### NX Build Cache
+
 ```bash
 # Enable NX Cloud for distributed caching (optional)
 nx connect-to-nx-cloud
@@ -341,6 +354,7 @@ nx reset
 ```
 
 ### Development Build Optimization
+
 ```bash
 # Use affected commands to build only changed projects
 nx affected:build --base=main
@@ -358,7 +372,7 @@ nx run-many --target=build --all --parallel=4
 ## Next Steps
 
 1. **Review Architecture**: [System Overview](../architecture/system-overview.md)
-2. **Set up Infrastructure**: [Terraform Setup](../infrastructure/terraform-setup.md) 
+2. **Set up Infrastructure**: [Terraform Setup](../infrastructure/terraform-setup.md)
 3. **Start Development**: [NX Commands](nx-commands.md)
 4. **API Development**: [OpenAPI Specifications](../api/openapi-specs.md)
 

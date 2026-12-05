@@ -1,7 +1,7 @@
 {
   "recommendations": [
     "nrwl.angular-console",
-    "ms-azuretools.vscode-azurefunctions", 
+    "ms-azuretools.vscode-azurefunctions",
     "golang.go",
     "hashicorp.terraform",
     "ms-vscode.vscode-typescript-next",
@@ -18,8 +18,5 @@
     "ms-vscode.makefile-tools",
     "mhutchie.git-graph"
   ],
-  "unwantedRecommendations": [
-    "ms-vscode.vscode-typescript",
-    "hookyqr.beautify"
-  ]
+  "unwantedRecommendations": ["ms-vscode.vscode-typescript", "hookyqr.beautify"]
 }

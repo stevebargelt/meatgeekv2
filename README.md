@@ -5,6 +5,7 @@ A comprehensive cloud-based BBQ temperature monitoring and cook management syste
 ## 🚀 Quick Start
 
 ### Prerequisites
+
 - **Node.js** (v20 or later) with npm
 - **NX CLI**: `npm install -g nx`
 - **Go** (v1.21 or later) for device services
@@ -29,7 +30,7 @@ nx run-many --target=build --all
 
 # Start development servers (in separate terminals)
 nx serve web          # React web app (http://localhost:3000)
-nx serve api          # Azure Functions (http://localhost:7071)  
+nx serve api          # Azure Functions (http://localhost:7071)
 ```
 
 ### Local Configuration & Secrets
@@ -45,6 +46,7 @@ Real secrets and Azure connection strings must **never** be committed. Keep them
 MeatGeek V2 is a modern IoT system that monitors BBQ temperatures in real-time and provides comprehensive cook management through mobile and web applications.
 
 ### Technology Stack
+
 - **NX Monorepo** - Unified development across all applications
 - **Azure Cloud Services** - Scalable, serverless architecture
 - **Terraform** - Infrastructure as Code
@@ -55,6 +57,7 @@ MeatGeek V2 is a modern IoT system that monitors BBQ temperatures in real-time a
 - **TypeScript** - Type-safe development across all layers
 
 ### Data Flow
+
 ```
 RTD Sensors → Device Controller → Data Pusher → Azure IoT Hub → Azure Functions → CosmosDB
                                                                       ↓
@@ -87,14 +90,14 @@ meatgeekv2/
 
 ## 📱 Applications
 
-| Application | Technology | Purpose | Status |
-|------------|------------|---------|---------|
-| Device Controller | Go | Temperature monitoring on Raspberry Pi | ✅ Enhanced |
-| Data Pusher | Go | IoT Hub integration service | ✅ New |
-| Azure Functions | TypeScript | Serverless API and data processing | ✅ New |
-| Web App | React | User interface | ✅ Foundation |
-| iOS App | Swift (native) | Mobile client in [`apps/ios`](apps/ios/README.md); shares only the OpenAPI contract with the web app | ✅ Live (dev) |
-| Infrastructure | Terraform | Cloud resource management | 🔄 In Progress |
+| Application       | Technology     | Purpose                                                                                              | Status         |
+| ----------------- | -------------- | ---------------------------------------------------------------------------------------------------- | -------------- |
+| Device Controller | Go             | Temperature monitoring on Raspberry Pi                                                               | ✅ Enhanced    |
+| Data Pusher       | Go             | IoT Hub integration service                                                                          | ✅ New         |
+| Azure Functions   | TypeScript     | Serverless API and data processing                                                                   | ✅ New         |
+| Web App           | React          | User interface                                                                                       | ✅ Foundation  |
+| iOS App           | Swift (native) | Mobile client in [`apps/ios`](apps/ios/README.md); shares only the OpenAPI contract with the web app | ✅ Live (dev)  |
+| Infrastructure    | Terraform      | Cloud resource management                                                                            | 🔄 In Progress |
 
 ## 🔧 Development Commands
 
@@ -158,6 +161,7 @@ Comprehensive documentation is available in the `/docs` directory:
 **Phase 0: Monorepo Setup** is complete, and **Phase 1: Foundation** is underway.
 
 ### ✅ Phase 0 - Completed
+
 - [x] NX workspace initialized with TypeScript preset
 - [x] All application project structures created
 - [x] Go projects integrated with Makefile + NX orchestration
@@ -166,7 +170,9 @@ Comprehensive documentation is available in the `/docs` directory:
 - [x] VS Code workspace configured with recommended settings
 
 ### 🔄 Phase 1 - In Progress
+
 **Phase 1: Foundation** - Infrastructure & Core Services
+
 - Azure infrastructure deployment with Terraform
 - Enhanced device controller with Azure Monitor integration
 - Data pusher service with IoT Hub connectivity
@@ -175,6 +181,7 @@ Comprehensive documentation is available in the `/docs` directory:
 ## 🛠️ Key Features
 
 ### Current (Phase 0)
+
 - **Monorepo Architecture**: Unified development with NX
 - **Type Safety**: Comprehensive TypeScript interfaces
 - **Platforms**: React (web) + Go (device) + a native iOS (Swift) app in `apps/ios`, live against dev
@@ -182,6 +189,7 @@ Comprehensive documentation is available in the `/docs` directory:
 - **Development Ready**: Hot reloading, testing, linting all set up
 
 ### Planned (Phases 1-4)
+
 - **Real-time Monitoring**: Live temperature updates via SignalR
 - **Cloud Integration**: Azure IoT Hub, Functions, CosmosDB
 - **Cook Management**: Complete cook lifecycle tracking
@@ -213,7 +221,7 @@ MIT License - See the original MeatGeek project for licensing details.
 ## 🎯 Goals
 
 - **Sub-second latency** from sensor reading to client display
-- **99.9% uptime** for temperature monitoring  
+- **99.9% uptime** for temperature monitoring
 - **Cross-platform compatibility** (iOS, Android, Web)
 - **Real-time updates** with live temperature charts
 - **Mobile-first design** optimized for outdoor use

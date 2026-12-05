@@ -7,34 +7,39 @@ TypeScript interfaces and types for the MeatGeek V2 API, providing type safety a
 This library contains all the shared TypeScript interfaces used throughout the MeatGeek V2 system, ensuring consistent data structures between:
 
 - Azure Functions API
-- React web application  
+- React web application
 - Shared business logic libraries
 
 ## Interface Categories
 
 ### Temperature (`temperature.ts`)
+
 - `TemperatureReading` - Individual temperature measurements
 - `TemperatureHistoryRequest/Response` - Historical data queries
 - `LiveTemperatureUpdate` - Real-time temperature updates
 - `TemperatureAlert` - Temperature alerting configuration
 
 ### Cook Management (`cook.ts`)
+
 - `Cook` - Cook session data model
 - `StartCookRequest` - Cook management operations
 - `ListCooksRequest/CookListResponse` - Cook querying and pagination
 - `CookStatusUpdate` - Real-time cook status updates
 
 ### Device Management (`device.ts`)
+
 - `Device` - BBQ device information and configuration
 - `DeviceConfiguration` - Device settings
 - `DeviceCommand/DeviceCommandResponse` - Remote device control
 
 ### User Management (`user.ts`)
+
 - `User` - User account and profile information
 - `UserPreferences` - User settings and preferences
 - `AuthResponse` - Authentication and authorization
 
 ### Common Types (`common.ts`)
+
 - `ApiResponse<T>` - Standard API response wrapper
 - `PaginatedResponse<T>` - Paginated data responses
 - `ERROR_CODES` - Every error code the API emits; equal to the OpenAPI `ErrorCode` enum (checked by `nx test api`)
@@ -46,11 +51,11 @@ This library contains all the shared TypeScript interfaces used throughout the M
 ### In TypeScript Applications
 
 ```typescript
-import { 
-  Cook, 
-  StartCookRequest, 
+import {
+  Cook,
+  StartCookRequest,
   TemperatureReading,
-  ApiResponse 
+  ApiResponse,
 } from '@meatgeekv2/api-interfaces';
 
 // Type-safe API responses
@@ -71,21 +76,21 @@ import { HttpRequest, HttpResponseInit } from '@azure/functions';
 import { StartCookRequest, Cook, ApiResponse } from '@meatgeekv2/api-interfaces';
 
 export async function startCookHandler(request: HttpRequest): Promise<HttpResponseInit> {
-  const body = await request.json() as StartCookRequest;
-  
+  const body = (await request.json()) as StartCookRequest;
+
   // Type-safe request handling
   const cook: Cook = await createCookSession(body);
-  
+
   const response: ApiResponse<Cook> = {
     data: cook,
     success: true,
     metadata: {
       requestId: context.invocationId,
       timestamp: new Date().toISOString(),
-      version: '1.0.0'
-    }
+      version: '1.0.0',
+    },
   };
-  
+
   return { status: 201, jsonBody: response };
 }
 ```
@@ -147,22 +152,26 @@ nx lint api-interfaces --fix
 ## API Design Principles
 
 ### Consistency
+
 - All timestamps use ISO 8601 format strings
 - All IDs are strings (UUIDs or readable identifiers)
 - Optional fields are marked with `?` operator
 - Arrays are consistently named (e.g., `cooks`, `devices`, `readings`)
 
 ### Type Safety
+
 - No `any` types - everything is properly typed
 - Union types for enums (e.g., `'active' | 'completed' | 'cancelled'`)
 - Generic types for reusable patterns (e.g., `ApiResponse<T>`)
 
 ### Extensibility
+
 - Interfaces can be extended without breaking changes
 - Optional metadata fields for future features
 - Flexible configuration objects
 
 ### Real-time Support
+
 - WebSocket message types for SignalR integration
 - Live update interfaces for streaming data
 - Event-driven data structures
@@ -172,13 +181,14 @@ nx lint api-interfaces --fix
 These interfaces serve as the source of truth for OpenAPI specification generation, ensuring consistency between:
 
 - TypeScript type definitions
-- OpenAPI schema documentation  
+- OpenAPI schema documentation
 - Runtime request/response validation
 - Auto-generated client SDKs
 
 ## Versioning
 
 Interface changes follow semantic versioning:
+
 - **Major**: Breaking changes to existing interfaces
 - **Minor**: New interfaces or optional fields added
 - **Patch**: Documentation updates or internal refactoring
@@ -186,6 +196,7 @@ Interface changes follow semantic versioning:
 ## Dependencies
 
 This library has minimal dependencies to avoid version conflicts:
+
 - Only development dependencies for testing and linting
 - No runtime dependencies - pure TypeScript interfaces
 - Compatible with all Node.js versions supporting TypeScript
@@ -193,6 +204,7 @@ This library has minimal dependencies to avoid version conflicts:
 ## Contributing
 
 When adding new interfaces:
+
 1. Follow existing naming conventions
 2. Add comprehensive JSDoc comments
 3. Include example usage in README

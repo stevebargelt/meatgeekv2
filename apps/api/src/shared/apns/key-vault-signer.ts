@@ -90,8 +90,7 @@ export class KeyVaultSigner implements MessageSigner {
     } catch {
       throw new KeyVaultSignError('key_vault_bad_signature', response.status);
     }
-    const signature =
-      typeof value === 'string' ? Buffer.from(value, 'base64url') : Buffer.alloc(0);
+    const signature = typeof value === 'string' ? Buffer.from(value, 'base64url') : Buffer.alloc(0);
     if (signature.length !== 64) {
       throw new KeyVaultSignError('key_vault_bad_signature', response.status);
     }

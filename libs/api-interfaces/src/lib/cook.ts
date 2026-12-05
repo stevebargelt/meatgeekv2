@@ -37,7 +37,7 @@ export type FoodPort = 1 | 2 | 3 | 4;
  * above it on two Readings in a row, then reached, then acknowledged by the
  * Owner.
  */
-type MilestoneState ='pending' | 'reached' | 'acknowledged';
+type MilestoneState = 'pending' | 'reached' | 'acknowledged';
 
 /**
  * A Food Probe temperature for one Cut that calls for an action (GLOSSARY.md).
@@ -180,7 +180,7 @@ export interface StartCookRequest {
 }
 
 /** A Milestone as the Owner writes it: the server sets its state. */
-type MilestoneRequest =Pick<Milestone, 'id' | 'temperature' | 'action' | 'smokerTarget'>;
+type MilestoneRequest = Pick<Milestone, 'id' | 'temperature' | 'action' | 'smokerTarget'>;
 
 /** A Cut as the Owner writes it, on start and on PUT /cooks/{cookId}/targets. */
 export interface CutRequest extends Omit<Cut, 'milestones'> {

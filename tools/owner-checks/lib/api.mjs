@@ -51,7 +51,10 @@ export function createApi({ baseUrl, getToken, fetch }) {
       const ids = [];
       let page = '';
       for (;;) {
-        const r = await call('GET', `/cooks?deviceId=${id(deviceId)}&status=active&limit=100${page}`);
+        const r = await call(
+          'GET',
+          `/cooks?deviceId=${id(deviceId)}&status=active&limit=100${page}`
+        );
         if (r.status !== 200) throw new ApiError(`list the active cooks on ${deviceId}`, r);
         ids.push(...r.body.cooks.map(c => c.id));
         if (!r.body.hasMore) return ids;

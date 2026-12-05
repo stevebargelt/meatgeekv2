@@ -168,7 +168,9 @@ describe('TemperatureRollupsRepository.applyBucket', () => {
     });
     const repository = new TemperatureRollupsRepository(fake.container);
 
-    await repository.applyBucket(delta({ '5': { smoker: { n: 1, min: 230, max: 230, sum: 230 } } }));
+    await repository.applyBucket(
+      delta({ '5': { smoker: { n: 1, min: 230, max: 230, sum: 230 } } })
+    );
 
     expect(fake.writes()).toEqual([
       { op: 'replace', id: 'smoker-1:2026-11-20T10', ifMatch: '"etag-1"' },
@@ -204,7 +206,9 @@ describe('TemperatureRollupsRepository.applyBucket', () => {
     });
     const repository = new TemperatureRollupsRepository(fake.container);
 
-    await repository.applyBucket(delta({ '5': { smoker: { n: 1, min: 230, max: 230, sum: 230 } } }));
+    await repository.applyBucket(
+      delta({ '5': { smoker: { n: 1, min: 230, max: 230, sum: 230 } } })
+    );
 
     expect(fake.calls.map(c => c.op)).toEqual(['read', 'replace', 'read', 'replace']);
     expect(fake.get(DEVICE, 'smoker-1:2026-11-20T10')?.['slots']).toEqual({
@@ -227,7 +231,9 @@ describe('TemperatureRollupsRepository.applyBucket', () => {
     });
     const repository = new TemperatureRollupsRepository(fake.container);
 
-    await repository.applyBucket(delta({ '5': { smoker: { n: 1, min: 230, max: 230, sum: 230 } } }));
+    await repository.applyBucket(
+      delta({ '5': { smoker: { n: 1, min: 230, max: 230, sum: 230 } } })
+    );
 
     expect(fake.calls.map(c => c.op)).toEqual(['read', 'create', 'read', 'replace']);
     expect(fake.get(DEVICE, 'smoker-1:2026-11-20T10')?.['slots']).toEqual({

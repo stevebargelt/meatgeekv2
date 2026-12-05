@@ -5,6 +5,7 @@ The hardware interface component of the MeatGeek V2 system, running on Raspberry
 ## Overview
 
 This Go application interfaces directly with hardware components to:
+
 - Read temperatures from 5 RTD sensors (1 Smoker Probe + 4 food probes)
 - Display real-time temperatures on an LCD
 - Provide HTTP API endpoints for temperature data
@@ -62,6 +63,7 @@ the pusher side to match.
 ## Development
 
 ### Prerequisites
+
 - Go 1.21 or later
 - Make (for build orchestration)
 - golangci-lint (for linting): `go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest`
@@ -154,7 +156,7 @@ The controller parses one command-line flag:
 
   An unknown value stops startup with a message naming the valid values. The
   startup log line states the divider in use (`journalctl -u meatgeek-controller
-  | grep divider`). Onboarding runs the controller with no flags; the hand-wired
+| grep divider`). Onboarding runs the controller with no flags; the hand-wired
   **Device** sets `probe-high` with a systemd drop-in, see the
   [device runbook](../../docs/devices/runbook.md#the-hand-wired-device-divider-probe-high).
   The conversion and corrections live in `internal/rtd` (`Divider`).
@@ -216,6 +218,7 @@ get_temps's `result` is the `temps` object alone.
 ## Build Information
 
 Run `make info` to see current build configuration:
+
 - Binary name and version
 - Build timestamp
 - Go version and target platform
@@ -239,6 +242,7 @@ journalctl -u meatgeek-controller -f
 ## Contributing
 
 This project follows the MeatGeek V2 monorepo development practices:
+
 - Use `nx format device-controller` for consistent code formatting
 - Run `nx lint device-controller` before committing
 - Test changes with `nx test device-controller`

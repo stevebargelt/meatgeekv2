@@ -55,7 +55,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('users: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(usersGroup, 'users', [
-  ['PUT /users/me', 1, 1],
-  ['GET /users/me', 1, 1],
+    ['PUT /users/me', 1, 1],
+    ['GET /users/me', 1, 1],
   ]);
 });

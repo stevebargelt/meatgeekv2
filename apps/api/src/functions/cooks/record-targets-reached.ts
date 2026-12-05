@@ -7,13 +7,8 @@ import type { CooksRepository, StoredCookDocument } from '../../shared/cosmos/co
 import { getCooksRepository } from './get-cooks-repository';
 import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import { readingsOfBatch, resolveOwners } from '../signalr/broadcast-temperature';
-import {
-  changeOn,
-  milestonesChanged,
-  readingsOfCook,
-  smokerReadyAndMilestonesDue,
-} from './active-cook/active-cook';
-import { cookChangedMessage } from '../signalr/cook-changed';
+import { readingsOfCook, smokerReadyAndMilestonesDue } from './active-cook/active-cook';
+import { applyToActiveCook, cookChangedMessage } from './active-cook/active-cook-write';
 import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
 import { notifyOwner, type NotifyOutcome, type NotifyRequest } from './notifications/notifications';
 import type { TemperatureUnit } from './temperature-unit';
@@ -215,10 +210,11 @@ async function updateActivity(
       // stored a different one since the cook was read.
       const used = cook.liveActivityChannelId;
       step = 'write';
-      await repository.updateActiveCook(
-        group.userId,
-        group.cookId,
-        changeOn({ kind: 'activityUpdated', channelId: used, fields: write })
+      // Bookkeeping: the Owner sees no change, so it never announces (#760).
+      await applyToActiveCook(
+        { userId: group.userId, cookId: group.cookId, correlationId: group.cookId },
+        { kind: 'activityUpdated', channelId: used, fields: write },
+        { repository }
       );
     }
     return outcome.sent === undefined ? 0 : 1;
@@ -256,10 +252,11 @@ async function notifyCook(
   let unanswered = outcome.unanswered;
   if (outcome.sent.length > 0) {
     try {
-      await repository.updateActiveCook(
-        group.userId,
-        group.cookId,
-        changeOn({ kind: 'notificationsSent', sent: outcome.sent, at: deps.now() })
+      // Bookkeeping: the Owner sees no change, so it never announces (#760).
+      await applyToActiveCook(
+        { userId: group.userId, cookId: group.cookId, correlationId: group.cookId },
+        { kind: 'notificationsSent', sent: outcome.sent, at: deps.now() },
+        { repository }
       );
     } catch {
       // Sent but not recorded: the retry sends them again.
@@ -307,8 +304,9 @@ export async function recordTargetsReachedHandler(
   }
 
   const repository = deps.getRepository();
-  // #734: one `cook_changed` per cook whose Milestones this batch changed, and
-  // on the host's retry one per running cook of the batch: the failed attempt's
+  // #734, #760: one `cook_changed` per cook whose Owner sees a change from
+  // this batch (the Active Cook write decides), and on the host's retry one
+  // per running cook of the batch: the failed attempt's
   // message was never delivered, and the retry cannot tell which cooks it named.
   const changed: SignalROutputMessage[] = [];
   const resend = (context.retryContext?.retryCount ?? 0) > 0;
@@ -323,27 +321,31 @@ export async function recordTargetsReachedHandler(
         if (cookId === undefined) {
           return noCook;
         }
-        // The Active Cook module builds the write (./active-cook/active-cook.ts).
-        const change = changeOn({
-          kind: 'readingsArrived',
-          deviceId: device.deviceId,
-          readings: device.readings,
-          arrivedAt,
-        });
-        // The version the write was made from: the last one `change` ran on.
-        let before: StoredCookDocument | undefined;
-        const result = await repository.updateActiveCook(device.userId, cookId, cook => {
-          before = cook;
-          return change(cook);
-        });
-        // A stale lock (its cook not running), or a cook on another device, counts nothing.
-        if (result.outcome === 'notActive' || result.stored.deviceId !== device.deviceId) {
+        // The Active Cook write (./active-cook/active-cook-write.ts).
+        const result = await applyToActiveCook(
+          { userId: device.userId, cookId, correlationId: context.invocationId },
+          {
+            kind: 'readingsArrived',
+            deviceId: device.deviceId,
+            readings: device.readings,
+            arrivedAt,
+          },
+          { repository }
+        );
+        // A stale lock (its cook not running), or a cook on another device,
+        // counts nothing. Readings name no Milestone or Alarm: never unknown.
+        if (
+          result.outcome === 'notActive' ||
+          result.outcome === 'unknownTarget' ||
+          result.stored.deviceId !== device.deviceId
+        ) {
           return noCook;
         }
-        // `before` is unset only when the write ran no change; then nothing changed.
-        if (resend || milestonesChanged(before ?? result.stored, result.stored)) {
-          changed.push(cookChangedMessage(device.userId, result.cook, context.invocationId));
-        }
+        changed.push(
+          ...(resend
+            ? [cookChangedMessage(device.userId, result.cook, context.invocationId)]
+            : result.messages)
+        );
         const counted = readingsOfCook(result.stored, device.readings);
         if (counted.length === 0) {
           return noCook;

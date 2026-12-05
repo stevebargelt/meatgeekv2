@@ -84,7 +84,7 @@ rather than trusting the literal.
 | Workload RG           | `meatgeek-v2-dev-rg` (West US 2)                                                                                                                           |
 | IoT Hub               | `meatgeek-v2-dev-iothub-259d4bf5b628`                                                                                                                      |
 | Cosmos account        | `mgv2-dev-f640e19ae7ab` — no output publishes the bare name; confirm with `terraform output -raw cosmos_db_endpoint` (the account name is its first label) |
-| Database              | `meatgeek-v2-dev-db` — historical; the `cosmos_db_database_name` output that confirmed it was removed by MG-54                                            |
+| Database              | `meatgeek-v2-dev-db` — historical; the `cosmos_db_database_name` output that confirmed it was removed by MG-54                                             |
 | Destination container | `temperatures` (the container the route targets)                                                                                                           |
 | Fixture device id     | `meatgeek-v2-dev-synthetic-fixture-device` (`FIXTURE_DEVICE_ID`)                                                                                           |
 | Synthetic marker      | `syntheticFixture` = `MG-67-SYNTHETIC-FIXTURE`                                                                                                             |

@@ -22,10 +22,10 @@ The commands run against the dev environment (`meatgeek-v2-dev-rg`).
 
 It runs three services as the system user `meatgeek`:
 
-| Service               | Binary                               | What it does |
-| --------------------- | ------------------------------------ | ------------ |
-| `meatgeek-controller` | `/usr/local/bin/meatgeek-controller` | Reads the sensors, drives the LCD, and serves the local API on port 3000 |
-| `meatgeek-pusher`     | `/usr/local/bin/meatgeek-pusher`     | Sends readings to Azure IoT Hub. It authenticates with the device's own certificate (DPS mode) |
+| Service               | Binary                               | What it does                                                                                                                                                                                                                               |
+| --------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `meatgeek-controller` | `/usr/local/bin/meatgeek-controller` | Reads the sensors, drives the LCD, and serves the local API on port 3000                                                                                                                                                                   |
+| `meatgeek-pusher`     | `/usr/local/bin/meatgeek-pusher`     | Sends readings to Azure IoT Hub. It authenticates with the device's own certificate (DPS mode)                                                                                                                                             |
 | `meatgeek-otelcol`    | `/usr/local/bin/meatgeek-otelcol`    | The telemetry collector ([apps/collector](../../apps/collector/README.md)). It receives OTLP from the other two on `127.0.0.1:4317`/`4318`, reads their journald logs, queues on disk, and sends traces, logs and metrics to Azure Monitor |
 
 The pusher keeps its state in `/var/lib/meatgeek-pusher` (mode `0700`). That
@@ -46,14 +46,14 @@ second key: an RSA key the Pi makes for itself, because Entra refuses the
 DPS key (ECDSA) as an app credential (#433, decision 4). What onboarding
 installs for it:
 
-| Path | Mode, owner | What it is |
-| ---- | ----------- | ---------- |
-| `/usr/local/bin/meatgeek-otelcol` | `0755` | The arm64 binary of the release `collector-v<version>` (`BUILDER_VERSION` in `apps/collector/build.sh`), checked against its `SHA256SUMS` |
-| `/etc/meatgeek-otelcol/config.yaml` | `0644` | `apps/collector/config.sample.yaml`: OTLP on loopback only, journald for the two units, a disk-backed queue |
-| `/etc/meatgeek-otelcol/env` | `0640`, `root:meatgeek` | The tenant, the app's client id, the key's path, the three ingestion URLs and the queue's directory. No secret |
-| `/etc/systemd/system/meatgeek-otelcol.service` | `0644` | Runs as `meatgeek`, in group `systemd-journal` so it can read the journal |
-| `/var/lib/meatgeek-otelcol/identity/telemetry.pem` | `0600`, `meatgeek` | The RSA key, then its self-signed certificate (CN = device id, 10 years), in one file as `azure_auth` wants. The key never leaves the Pi |
-| `/var/lib/meatgeek-otelcol/queue/` | `meatgeek` | The queue: telemetry waits here while Azure Monitor is out of reach |
+| Path                                               | Mode, owner             | What it is                                                                                                                                |
+| -------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `/usr/local/bin/meatgeek-otelcol`                  | `0755`                  | The arm64 binary of the release `collector-v<version>` (`BUILDER_VERSION` in `apps/collector/build.sh`), checked against its `SHA256SUMS` |
+| `/etc/meatgeek-otelcol/config.yaml`                | `0644`                  | `apps/collector/config.sample.yaml`: OTLP on loopback only, journald for the two units, a disk-backed queue                               |
+| `/etc/meatgeek-otelcol/env`                        | `0640`, `root:meatgeek` | The tenant, the app's client id, the key's path, the three ingestion URLs and the queue's directory. No secret                            |
+| `/etc/systemd/system/meatgeek-otelcol.service`     | `0644`                  | Runs as `meatgeek`, in group `systemd-journal` so it can read the journal                                                                 |
+| `/var/lib/meatgeek-otelcol/identity/telemetry.pem` | `0600`, `meatgeek`      | The RSA key, then its self-signed certificate (CN = device id, 10 years), in one file as `azure_auth` wants. The key never leaves the Pi  |
+| `/var/lib/meatgeek-otelcol/queue/`                 | `meatgeek`              | The queue: telemetry waits here while Azure Monitor is out of reach                                                                       |
 
 The certificate (never the key) is added to the app as a credential named by
 the device id. One per Device; the app holds about 1,200.
@@ -136,14 +136,14 @@ apps/data-pusher/deploy/onboard-pi.sh pi@<lan ip>
 
 Options:
 
-| Option | Default |
-| ------ | ------- |
-| `--device-id <id>` | `meatgeek-` and the last 8 hex digits of the Pi's serial number (`/proc/device-tree/serial-number`, or `Serial` in `/proc/cpuinfo`) |
-| `--resource-group <name>` | `meatgeek-v2-dev-rg` |
-| `--web-origin <url>` | `https://meatgeekv2-web.vercel.app` |
-| `--dps <name>`, `--hub <name>` | the only DPS and the only IoT hub in the resource group |
-| `--auth-type key\|login` | `key`; passed to `enrol-device.sh` |
-| `--collector <path>` | the arm64 binary of the release `collector-v<version>`; pass a local build (`bash apps/collector/build.sh arm64`) to install that instead |
+| Option                         | Default                                                                                                                                   |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `--device-id <id>`             | `meatgeek-` and the last 8 hex digits of the Pi's serial number (`/proc/device-tree/serial-number`, or `Serial` in `/proc/cpuinfo`)       |
+| `--resource-group <name>`      | `meatgeek-v2-dev-rg`                                                                                                                      |
+| `--web-origin <url>`           | `https://meatgeekv2-web.vercel.app`                                                                                                       |
+| `--dps <name>`, `--hub <name>` | the only DPS and the only IoT hub in the resource group                                                                                   |
+| `--auth-type key\|login`       | `key`; passed to `enrol-device.sh`                                                                                                        |
+| `--collector <path>`           | the arm64 binary of the release `collector-v<version>`; pass a local build (`bash apps/collector/build.sh arm64`) to install that instead |
 
 The command runs these steps in order:
 
@@ -237,13 +237,13 @@ from where it stopped.
 
 ### Exit codes
 
-| Code | Meaning |
-| ---- | ------- |
-| 0 | Done. The claim code, or "already claimed", is printed |
-| 2 | A usage error, or the Pi's serial number could not be read: pass `--device-id` |
-| 4 | Either the Pi must reboot (I2C was just turned on), or the device is revoked (see [Revoke](#revoke-a-lost-device)) |
-| 5 | The pusher did not register with DPS within 120 s. The Pi's last 30 pusher log lines are printed |
-| 1 | Anything else, including a failed preflight check (with its fix) |
+| Code | Meaning                                                                                                            |
+| ---- | ------------------------------------------------------------------------------------------------------------------ |
+| 0    | Done. The claim code, or "already claimed", is printed                                                             |
+| 2    | A usage error, or the Pi's serial number could not be read: pass `--device-id`                                     |
+| 4    | Either the Pi must reboot (I2C was just turned on), or the device is revoked (see [Revoke](#revoke-a-lost-device)) |
+| 5    | The pusher did not register with DPS within 120 s. The Pi's last 30 pusher log lines are printed                   |
+| 1    | Anything else, including a failed preflight check (with its fix)                                                   |
 
 ## Claim
 
@@ -396,7 +396,7 @@ sudo -u meatgeek meatgeek-pusher claim-code --state-dir /var/lib/meatgeek-pusher
   missing or disabled. Run the onboarding command again. If it says the
   device is revoked, see [Revoke](#revoke-a-lost-device).
 - **The pusher cannot reach the controller.** Check `journalctl -u
-  meatgeek-controller` and the local API above. The pusher reads
+meatgeek-controller` and the local API above. The pusher reads
   `DEVICE_URL=http://localhost:3000`.
 - **The controller cannot open `/dev/spidev0.0` or `/dev/i2c-1`.** Check
   `ls -l /dev/spidev0.0 /dev/i2c-1`. Both should be group `meatgeek`, mode
@@ -426,7 +426,7 @@ sudo -u meatgeek meatgeek-pusher claim-code --state-dir /var/lib/meatgeek-pusher
   ```
 
   A line such as `ASSOC-REJECT`, then `no-secrets` or `association took too
-  long`, then no more attempts, means NetworkManager gave up after its few
+long`, then no more attempts, means NetworkManager gave up after its few
   default retries (`-1`). On 1 Dec 2026 that kept meatgeek-proto1 offline for
   55 minutes after a 25-second drop (#531). Set the connection to retry
   forever and bring it up now:

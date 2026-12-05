@@ -42,13 +42,13 @@ from this directory, and the collector's config from
 
 ## Common options
 
-| Option                    | Default                                         |
-| ------------------------- | ----------------------------------------------- |
-| `--device-id <id>`        | required. 1 to 128 letters, digits, `-`, `.`, `_` or `:` |
-| `--resource-group <name>` | `meatgeek-v2-dev-rg`                            |
+| Option                    | Default                                                                 |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `--device-id <id>`        | required. 1 to 128 letters, digits, `-`, `.`, `_` or `:`                |
+| `--resource-group <name>` | `meatgeek-v2-dev-rg`                                                    |
 | `--dps <name\|host>`      | the only `Microsoft.Devices/provisioningServices` in the resource group |
-| `--hub <name\|host>`      | the only `Microsoft.Devices/IotHubs` in the resource group |
-| `--auth-type key\|login`  | `key`. Passed to every `az iot dps …` and `az iot hub …` call |
+| `--hub <name\|host>`      | the only `Microsoft.Devices/IotHubs` in the resource group              |
+| `--auth-type key\|login`  | `key`. Passed to every `az iot dps …` and `az iot hub …` call           |
 
 The scripts list the resource group's DPSs and hubs (`az resource list`)
 whether or not you pass the names, unless you pass a
@@ -97,13 +97,13 @@ Before calling Azure, the script checks that the file is an X.509 certificate
 fails, it refuses and exits 2. It then looks up the device's individual
 enrollment and compares SHA-1 thumbprints:
 
-| Enrollment                         | What it does                                   | Result line                 |
-| ---------------------------------- | ---------------------------------------------- | --------------------------- |
-| none                               | creates it: x509 attestation with this certificate, device id = id, enabled, static allocation to the hub | `enrolled <id>`             |
-| enabled, same certificate          | nothing                                        | `unchanged <id>`            |
-| enabled, different certificate     | replaces the certificate (a re-imaged device)  | `certificate replaced <id>` |
-| disabled (revoked)                 | refuses, exit 4                                | (none)                      |
-| disabled, with `REINSTATE=1`       | sets this certificate, enables the enrollment, and enables the hub device identity if there is one | `reinstated <id>`           |
+| Enrollment                     | What it does                                                                                              | Result line                 |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- | --------------------------- |
+| none                           | creates it: x509 attestation with this certificate, device id = id, enabled, static allocation to the hub | `enrolled <id>`             |
+| enabled, same certificate      | nothing                                                                                                   | `unchanged <id>`            |
+| enabled, different certificate | replaces the certificate (a re-imaged device)                                                             | `certificate replaced <id>` |
+| disabled (revoked)             | refuses, exit 4                                                                                           | (none)                      |
+| disabled, with `REINSTATE=1`   | sets this certificate, enables the enrollment, and enables the hub device identity if there is one        | `reinstated <id>`           |
 
 The enrollment's thumbprint is DPS's
 `attestation.x509.clientCertificates.primary.info.sha1Thumbprint`, compared
@@ -177,13 +177,13 @@ Releasing the device in the web app does not touch the certificate: the
 Device is unchanged, only its Owner is. Bringing a revoked Pi back with
 `REINSTATE=1 onboard-pi.sh` adds its certificate again.
 
-| State                                     | Exit | Result line                                     |
-| ----------------------------------------- | ---- | ----------------------------------------------- |
-| either one enabled, or a telemetry certificate removed | 0    | `revoked <id>`                     |
-| both already disabled (a second run)      | 0    | `already revoked <id>`                          |
-| no enrollment, hub identity exists        | 0    | `revoked <id> (no DPS enrollment)`              |
-| enrollment exists, no hub identity        | 0    | `revoked <id> (no IoT hub device identity)`     |
-| neither exists                            | 3    | (none). Stderr says `no such device <id>`       |
+| State                                                  | Exit | Result line                                 |
+| ------------------------------------------------------ | ---- | ------------------------------------------- |
+| either one enabled, or a telemetry certificate removed | 0    | `revoked <id>`                              |
+| both already disabled (a second run)                   | 0    | `already revoked <id>`                      |
+| no enrollment, hub identity exists                     | 0    | `revoked <id> (no DPS enrollment)`          |
+| enrollment exists, no hub identity                     | 0    | `revoked <id> (no IoT hub device identity)` |
+| neither exists                                         | 3    | (none). Stderr says `no such device <id>`   |
 
 When one of the two is missing, the result line says `already revoked` if the
 one that exists was already disabled and no telemetry certificate was removed.
@@ -217,13 +217,13 @@ The script deletes the DPS individual enrollment first, so the device cannot
 register again, and then the hub device identity. A delete that finds the
 thing already gone counts as done.
 
-| State                                     | Exit | Result line                                     |
-| ----------------------------------------- | ---- | ----------------------------------------------- |
-| id does not start with `--only-prefix`    | 4    | (none). No `az` call                            |
-| both exist                                | 0    | `deleted <id>`                                  |
-| no enrollment, hub identity exists        | 0    | `deleted <id> (no DPS enrollment)`              |
-| enrollment exists, no hub identity        | 0    | `deleted <id> (no IoT hub device identity)`     |
-| neither exists (a second run)             | 0    | `already deleted <id>`                          |
+| State                                  | Exit | Result line                                 |
+| -------------------------------------- | ---- | ------------------------------------------- |
+| id does not start with `--only-prefix` | 4    | (none). No `az` call                        |
+| both exist                             | 0    | `deleted <id>`                              |
+| no enrollment, hub identity exists     | 0    | `deleted <id> (no DPS enrollment)`          |
+| enrollment exists, no hub identity     | 0    | `deleted <id> (no IoT hub device identity)` |
+| neither exists (a second run)          | 0    | `already deleted <id>`                      |
 
 ```sh
 # CI, from the live acceptance suite
@@ -279,7 +279,7 @@ output and the exit codes. In order, it:
    (`az ad app credential list --cert`). If none has this certificate's SHA-1
    thumbprint as its `customKeyIdentifier` (hex, or base64 of the bytes), it
    adds it with `az ad app credential reset --cert @telemetry.crt --append
-   --display-name <id>`; then it deletes the others with that name
+--display-name <id>`; then it deletes the others with that name
    (`az ad app credential delete --key-id`).
 6. **Start.** `ssh -t <host> sudo bash /tmp/meatgeek-onboard/remote-install.sh start --device-id <id> --id-scope <scope> --tenant-id <uuid> --client-id <appId> --traces-endpoint <url> --logs-endpoint <url> --metrics-endpoint <url>`.
    It parses the claim line between the `MEATGEEK-CLAIM-BEGIN` and
@@ -319,7 +319,7 @@ the owner types the password once per phase. No sudoers change is made.
     `meatgeek-otelcol.service`, each only if it changed. It creates
     `/var/lib/meatgeek-otelcol/identity` (`0700`, `meatgeek`) and, if
     `telemetry.pem` is not there yet, runs `runuser -u meatgeek -- openssl req
-    -x509 -newkey rsa:2048` (CN = device id, 10 years) under `umask 077` and
+-x509 -newkey rsa:2048` (CN = device id, 10 years) under `umask 077` and
     writes the key then the certificate to `telemetry.pem` (`0600`). An
     existing one is kept. It writes the certificate alone to
     `/tmp/meatgeek-onboard/telemetry.crt` (`0644`), refusing anything that
@@ -376,11 +376,11 @@ after boot and then once a minute (`meatgeek-wifi-watchdog.service`,
   the time to `/run/meatgeek-wifi-watchdog`. Later runs take at most one step
   each, and each step once per outage:
 
-  | Offline for | Step |
-  | --- | --- |
-  | 3 minutes | `systemctl restart NetworkManager` |
-  | 6 minutes | `modprobe -r brcmfmac_wcc brcmfmac` (or `modprobe -r brcmfmac` when the kernel has no `brcmfmac_wcc`), then `modprobe brcmfmac` |
-  | 15 minutes | `systemctl reboot`, at most once an hour |
+  | Offline for | Step                                                                                                                            |
+  | ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
+  | 3 minutes   | `systemctl restart NetworkManager`                                                                                              |
+  | 6 minutes   | `modprobe -r brcmfmac_wcc brcmfmac` (or `modprobe -r brcmfmac` when the kernel has no `brcmfmac_wcc`), then `modprobe brcmfmac` |
+  | 15 minutes  | `systemctl reboot`, at most once an hour                                                                                        |
 
 - **Reboots** are recorded in `/var/lib/meatgeek-wifi-watchdog.last-reboot`.
   Within an hour of the last, the reboot is put off, logged once, and taken
@@ -402,12 +402,12 @@ These are the exit codes of `enrol-device.sh`, `revoke-device.sh` and
 `delete-device.sh`. The exit codes of `onboard-pi.sh` are in the
 [runbook](../../../docs/devices/runbook.md#exit-codes).
 
-| Code | Meaning                                                                    |
-| ---- | -------------------------------------------------------------------------- |
-| 0    | success (including `unchanged`, `already revoked` and `already deleted`)    |
-| 2    | usage error, or a certificate refused (not a certificate, or the CN is not the device id) |
-| 3    | not found: revoke found neither an enrollment nor a hub identity           |
-| 4    | refused: the device is revoked and `REINSTATE=1` is not set (enrol), or the id does not start with `--only-prefix` (delete) |
+| Code | Meaning                                                                                                                                                                                                   |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | success (including `unchanged`, `already revoked` and `already deleted`)                                                                                                                                  |
+| 2    | usage error, or a certificate refused (not a certificate, or the CN is not the device id)                                                                                                                 |
+| 3    | not found: revoke found neither an enrollment nor a hub identity                                                                                                                                          |
+| 4    | refused: the device is revoked and `REINSTATE=1` is not set (enrol), or the id does not start with `--only-prefix` (delete)                                                                               |
 | 1    | anything else: `az` or the extension missing, DPS or hub discovery failed or a named DPS or hub is not in the resource group, an `az` call failed. The message names the `az` command and its exit status |
 
 ## Tests

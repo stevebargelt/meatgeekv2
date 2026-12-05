@@ -145,7 +145,7 @@ describe('live acceptance runner (against an in-process stub)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('temperatures: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(temperaturesGroup, 'temperatures', [
-  ['POST /devices/claim', 1, 1],
-  ['DELETE /devices/{id}', 1, 1],
+    ['POST /devices/claim', 1, 1],
+    ['DELETE /devices/{id}', 1, 1],
   ]);
 });

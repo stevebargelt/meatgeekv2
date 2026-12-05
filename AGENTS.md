@@ -10,31 +10,33 @@ deploy is switched off.
 An Nx 19 monorepo with npm workspaces (`apps/*`, `libs/*`). CI uses Node 24. `package.json` pins npm 10.9.8 in
 `packageManager`; `corepack npm <args>` runs that version (plain `corepack enable` does not shim npm).
 
-| Path | What it is | Toolchain |
-|---|---|---|
-| `apps/api` | Azure Functions API (Node v4 programming model) | TypeScript, webpack, Jest |
-| `apps/web` | Web client; Vercel serves it, `web-deploy-prod.yml` deploys it | React 18, Vite, Jest |
-| `apps/web-e2e` | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`) | Playwright; Jest for helpers |
-| `apps/ios` | Native iPhone client. Not an Nx project | Swift, Xcode 26, SwiftPM |
-| `apps/hat` | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh` | Python, KiCad 10 |
-| `apps/case` | The Device's 3D-printed case, as code: parts placed from the HAT's board file, tests, STL and 3MF. Not an Nx project; `apps/case/check.sh`, `apps/case/build.sh` (need `uv`) | Python 3.13, CadQuery |
-| `apps/collector` | The Device's slim OpenTelemetry Collector: OCB manifest, sample config, release build for arm64 and armv7. Not an Nx project; `apps/collector/check.sh`, `apps/collector/build.sh` | OCB, Go, Node test runner |
-| `apps/data-pusher` | Device service that sends readings to IoT Hub; `cmd/simdevice` is the dev device | Go, Make |
-| `apps/device-controller` | Raspberry Pi temperature controller | Go, Make |
-| `apps/infrastructure` | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures | Terraform ~1.9, bash, Node |
-| `libs/api-specs` | OpenAPI 3.0 contract: the only thing API, web and iOS share | YAML, TypeScript |
-| `libs/api-interfaces` | Shared TypeScript types (`@meatgeekv2/api-interfaces`) | TypeScript |
-| `docs/architecture/likec4` | Architecture model; its own npm package, outside the workspaces | LikeC4 |
-| `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step | Node |
-| `tools/owner-checks` | The owner's phone checks as one command: `tools/owner-checks/run <id>` sets up simdevice and a Cook in dev, then asks y/n ([owner checks](docs/development/owner-checks.md)) | Node |
+| Path                                                           | What it is                                                                                                                                                                         | Toolchain                    |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `apps/api`                                                     | Azure Functions API (Node v4 programming model)                                                                                                                                    | TypeScript, webpack, Jest    |
+| `apps/web`                                                     | Web client; Vercel serves it, `web-deploy-prod.yml` deploys it                                                                                                                     | React 18, Vite, Jest         |
+| `apps/web-e2e`                                                 | Browser tests of `web`: offline main path (`src/`) and the live proof (`live/`)                                                                                                    | Playwright; Jest for helpers |
+| `apps/ios`                                                     | Native iPhone client. Not an Nx project                                                                                                                                            | Swift, Xcode 26, SwiftPM     |
+| `apps/hat`                                                     | The Device's printed board: schematic as code, netlist test, BOM. Not an Nx project; `apps/hat/check.sh`, `apps/hat/fab.sh`                                                        | Python, KiCad 10             |
+| `apps/case`                                                    | The Device's 3D-printed case, as code: parts placed from the HAT's board file, tests, STL and 3MF. Not an Nx project; `apps/case/check.sh`, `apps/case/build.sh` (need `uv`)       | Python 3.13, CadQuery        |
+| `apps/collector`                                               | The Device's slim OpenTelemetry Collector: OCB manifest, sample config, release build for arm64 and armv7. Not an Nx project; `apps/collector/check.sh`, `apps/collector/build.sh` | OCB, Go, Node test runner    |
+| `apps/data-pusher`                                             | Device service that sends readings to IoT Hub; `cmd/simdevice` is the dev device                                                                                                   | Go, Make                     |
+| `apps/device-controller`                                       | Raspberry Pi temperature controller                                                                                                                                                | Go, Make                     |
+| `apps/infrastructure`                                          | Terraform root and `modules/`, bootstrap, deploy-gate scripts and their fixtures                                                                                                   | Terraform ~1.9, bash, Node   |
+| `libs/api-specs`                                               | OpenAPI 3.0 contract: the only thing API, web and iOS share                                                                                                                        | YAML, TypeScript             |
+| `libs/api-interfaces`                                          | Shared TypeScript types (`@meatgeekv2/api-interfaces`)                                                                                                                             | TypeScript                   |
+| `docs/architecture/likec4`                                     | Architecture model; its own npm package, outside the workspaces                                                                                                                    | LikeC4                       |
+| `tools/no-real-time`, `tools/test-repeat`, `tools/bounded-run` | Guard against real time in tests; runner that repeats suites; time limit and retry for a CI step                                                                                   | Node                         |
+| `tools/owner-checks`                                           | The owner's phone checks as one command: `tools/owner-checks/run <id>` sets up simdevice and a Cook in dev, then asks y/n ([owner checks](docs/development/owner-checks.md))       | Node                         |
 
 ## Commands
 
 Run from the repository root. Install: `corepack npm ci`.
 
 Before every push: `bash tools/agent-precheck.sh` (lint, test, typecheck and build for each Nx project the branch
-changes, the lint baseline over every TypeScript project, and the no-real-time guard). Go, Terraform and iOS checks
-are below.
+changes, the lint baseline over every TypeScript project, the no-real-time guard, and `prettier --check` on the files
+the branch changes). Go, Terraform and iOS checks are below. Fix formatting with `npx prettier --write <file>`;
+`.prettierignore` lists what Prettier skips. CI's `lint-and-test` (its `api` leg) runs the same Prettier check:
+`bash tools/format-check/check-changed.sh <base>`.
 
 TypeScript projects (`api`, `web`, `web-e2e`, `api-interfaces`, `api-specs`). CI's
 `lint-and-test` job runs these two per project; the third line runs them for all five:
@@ -174,15 +176,15 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
 Each row is a mistake agents made here. When a correction repeats a rule that only review enforces, replace review
 with a check in the same change.
 
-| Rule | Enforced by | Broke on |
-|---|---|---|
-| A staged workflow is installed before its pull request merges | CI job `staged-workflows` | #731, #712, #743, #742 |
-| A Prometheus alert rule's `for` is `PT1M` or more (Azure rejects less, at apply only) | `tf-static-checks.sh` check 22 | #742 (fixed in #753) |
-| A delete or forced replace in Terraform is named and authorised | `infra-apply-dev.yml` destroy guard, plus a `needs-owner` issue when it refuses; review rule in CODING_STANDARDS.md | #720, MG-76 |
-| No unused export; `crypto` only in its owner modules | `nx lint` (knip) | #754 found 2; #756 added 2 |
-| The review agent's own code changes over 40 lines wait for the owner | home `agent-review.yml` hold | #739 |
-| Every API timer or trigger, and every SignalR message, is named in the LikeC4 model | `architecture-model` job (`check-complete.mjs`) | #756, #296, #252 timers missing |
-| A pull request doing part of an issue never puts a close word before its number | review (agent.yml reads `Part of`) | #354 |
+| Rule                                                                                  | Enforced by                                                                                                         | Broke on                        |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| A staged workflow is installed before its pull request merges                         | CI job `staged-workflows`                                                                                           | #731, #712, #743, #742          |
+| A Prometheus alert rule's `for` is `PT1M` or more (Azure rejects less, at apply only) | `tf-static-checks.sh` check 22                                                                                      | #742 (fixed in #753)            |
+| A delete or forced replace in Terraform is named and authorised                       | `infra-apply-dev.yml` destroy guard, plus a `needs-owner` issue when it refuses; review rule in CODING_STANDARDS.md | #720, MG-76                     |
+| No unused export; `crypto` only in its owner modules                                  | `nx lint` (knip)                                                                                                    | #754 found 2; #756 added 2      |
+| The review agent's own code changes over 40 lines wait for the owner                  | home `agent-review.yml` hold                                                                                        | #739                            |
+| Every API timer or trigger, and every SignalR message, is named in the LikeC4 model   | `architecture-model` job (`check-complete.mjs`)                                                                     | #756, #296, #252 timers missing |
+| A pull request doing part of an issue never puts a close word before its number       | review (agent.yml reads `Part of`)                                                                                  | #354                            |
 
 ## What a merge to `main` starts
 

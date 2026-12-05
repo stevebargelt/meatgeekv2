@@ -34,17 +34,26 @@ async function startCook(ctx, api, scenario) {
 async function runSim(ctx, step, cookId) {
   const args = simArgs(step.sim);
   ctx.out(`simdevice ${args.join(' ')}${step.why ? `  (${step.why})` : ''}`);
-  const r = await ctx.runSim(devicePaths(ctx).simdevice, args, { env: ctx.simEnv, signal: ctx.signal });
+  const r = await ctx.runSim(devicePaths(ctx).simdevice, args, {
+    env: ctx.simEnv,
+    signal: ctx.signal,
+  });
   if (r.code !== 0) throw new Error(`simdevice exited with ${r.code}`);
   if (!r.stdout.includes(`"activeCookId":"${cookId}"`)) {
-    throw new Error(`simdevice's twin does not carry the cook ${cookId}: the device does not know the Cook, so the check cannot run.`);
+    throw new Error(
+      `simdevice's twin does not carry the cook ${cookId}: the device does not know the Cook, so the check cannot run.`
+    );
   }
 }
 
 async function askStep(ctx, step) {
   for (;;) {
-    const a = await ctx.ask(questionLine(step), { signal: ctx.signal, timeoutMs: (step.timeoutMinutes ?? 10) * 60_000 });
-    if (a === null) throw new NoAnswer(`No answer within ${step.timeoutMinutes ?? 10} minutes to: ${step.ask}`);
+    const a = await ctx.ask(questionLine(step), {
+      signal: ctx.signal,
+      timeoutMs: (step.timeoutMinutes ?? 10) * 60_000,
+    });
+    if (a === null)
+      throw new NoAnswer(`No answer within ${step.timeoutMinutes ?? 10} minutes to: ${step.ask}`);
     const v = a.trim().toLowerCase();
     if (v === 'y' || v === 'yes' || v === 'n' || v === 'no') return v[0];
     ctx.out(step.look);
@@ -102,7 +111,9 @@ async function cleanUp(ctx, api, cookId) {
       return true;
     } catch (e) {
       if (attempt === 3) {
-        ctx.out(`Could not stop the Cook: ${e.message}\nStop it by hand: ${ctx.webUrl}/cooks → the cook → Stop cook.`);
+        ctx.out(
+          `Could not stop the Cook: ${e.message}\nStop it by hand: ${ctx.webUrl}/cooks → the cook → Stop cook.`
+        );
         return false;
       }
     }

@@ -2,7 +2,12 @@ import { FixedWindowRateLimiter } from './rate-limiter';
 
 function limiter(maxTrackedUsers = 100) {
   const clock = { now: 0 };
-  const rate = new FixedWindowRateLimiter({ limit: 2, windowMs: 10_000, now: () => clock.now, maxTrackedUsers });
+  const rate = new FixedWindowRateLimiter({
+    limit: 2,
+    windowMs: 10_000,
+    now: () => clock.now,
+    maxTrackedUsers,
+  });
   return { clock, rate };
 }
 

@@ -81,10 +81,7 @@ class World {
   };
   readonly logs: string[] = [];
 
-  async run(
-    handler: typeof listPushTokensHandler,
-    req: HttpRequest
-  ): Promise<HttpResponseInit> {
+  async run(handler: typeof listPushTokensHandler, req: HttpRequest): Promise<HttpResponseInit> {
     const ctx = context();
     const response = await handler(req, ctx, this.deps);
     this.logs.push(...ctx.logs);
@@ -104,7 +101,7 @@ class World {
 
 const START_TOKEN = 'ef'.repeat(40);
 
-describe('#251: the phone\'s push-to-start token', () => {
+describe("#251: the phone's push-to-start token", () => {
   it('is stored with the phone, never returned, and kept when a later registration omits it', async () => {
     const w = new World();
 

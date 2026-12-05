@@ -17,8 +17,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({}, 'ok', [recipesGroup]);
 
     expect(result.exitCode).toBe(0);
-    const recipeCalls = currentStub().requests
-      .filter(r => r.path.startsWith('/api/recipes'))
+    const recipeCalls = currentStub()
+      .requests.filter(r => r.path.startsWith('/api/recipes'))
       .map(r => `${r.method} ${r.path.replace(/\/api\/recipes\/[^/?]+/, '/api/recipes/{id}')}`);
     expect(recipeCalls).toEqual([
       'POST /api/recipes',
@@ -38,7 +38,6 @@ describe('live acceptance runner (against an in-process stub)', () => {
     ).toBe(true);
   });
 
-
   it('(b) exits non-zero when DELETE /recipes/{id} reports no RU', async () => {
     const result = await runAgainstStub({ omitChargeOn: 'DELETE /recipes/{id}' });
 
@@ -52,10 +51,10 @@ describe('live acceptance runner (against an in-process stub)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('recipes: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(recipesGroup, 'recipes', [
-  ['POST /recipes', 1, 1],
-  ['GET /recipes/{id}', 1, 1],
-  ['GET /recipes', 1, 1],
-  ['PATCH /recipes/{id}', 1, 1],
-  ['DELETE /recipes/{id}', 1, 1],
+    ['POST /recipes', 1, 1],
+    ['GET /recipes/{id}', 1, 1],
+    ['GET /recipes', 1, 1],
+    ['PATCH /recipes/{id}', 1, 1],
+    ['DELETE /recipes/{id}', 1, 1],
   ]);
 });

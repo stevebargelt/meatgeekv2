@@ -77,7 +77,7 @@ when it reconnects.
   acceptance devices are like this.
 - **Failure.** If the twin update fails, the cook write stands and the answer is
   `503 { error: "DEVICE_TWIN_UPDATE_FAILED", message, cookId, reason,
-  requestId }`. `reason` is a fixed code such as `iothub_patch_twin_status_403`;
+requestId }`. `reason` is a fixed code such as `iothub_patch_twin_status_403`;
   it never names the hub, the device or a token. Resend the same request:
   a start replays (200) and a stop finds the cook completed, and both sync the
   twin again. `cook_started` is still emitted when the failed call created the
