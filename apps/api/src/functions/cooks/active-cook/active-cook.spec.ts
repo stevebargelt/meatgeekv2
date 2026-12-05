@@ -3,20 +3,20 @@ import type { Cut, TemperatureReading } from '@meatgeekv2/api-interfaces';
 import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import { ALARM_REPEAT_MS } from './alarm-rule';
 import { ACTIVITY_RESTART_AFTER_MS } from '../cook-activity-restart';
-import type { DueAlert } from '../target-alerts';
 import {
   activityCutsOf,
   activityRestartDue,
-  alarmsDueToRepeat,
-  alertsDue,
+  alarmsDue,
   changeOn,
   cutsOf,
-  hasAlarm,
-  hasMilestone,
+  namesUnknownTarget,
+  ownerSeesChange,
   readingsOfCook,
+  smokerReadyAndMilestonesDue,
   startedFields,
   storedCookRules,
   type ActiveCookEvent,
+  type DueNotification,
 } from './active-cook';
 
 /**
@@ -1104,28 +1104,35 @@ describe("Active Cook: the Owner's commands (#668)", () => {
       milestone: true,
     },
   ])('holds the Alarm and the Milestone the commands name: $name', ({ cook, alarm, milestone }) => {
-    expect([hasAlarm(stored(cook), OPEN.id), hasMilestone(stored(cook), 'pull')]).toEqual([
-      alarm,
-      milestone,
-    ]);
+    const knows = (event: ActiveCookEvent) => !namesUnknownTarget(stored(cook), event);
+    expect([
+      knows({ kind: 'alarmAcknowledged', alarmId: OPEN.id, at: at(9) }),
+      knows({ kind: 'milestoneAcknowledged', milestoneId: 'pull', at: at(9) }),
+      knows({ kind: 'smokerRangeSet', smokerRange: 10 }),
+    ]).toEqual([alarm, milestone, true]);
   });
 });
 
 describe('Active Cook: what was sent, and Stop (#667)', () => {
   const notified = (n: number, ...alarmIds: string[]): ActiveCookEvent => ({
-    kind: 'alarmNotified',
-    alarmIds,
+    kind: 'notificationsSent',
+    sent: alarmIds.map(alarmId => ({ kind: 'smokerOutOfRange', alarmId })),
     at: new Date(at(n)),
   });
-  const MILESTONE_SENT: DueAlert = {
+  const sent = (...notifications: DueNotification[]): ActiveCookEvent => ({
+    kind: 'notificationsSent',
+    sent: notifications,
+    at: new Date(at(20)),
+  });
+  const MILESTONE_SENT: DueNotification = {
     kind: 'milestone',
     milestoneId: 'wrap',
     cutName: 'Pork butt',
     action: 'Wrap',
     reachedAt: at(5),
-    targetF: 165,
+    temperature: 165,
   };
-  const SMOKER_SENT: DueAlert = { kind: 'smokerReady', reachedAt: at(2), targetF: 225 };
+  const SMOKER_SENT: DueNotification = { kind: 'smokerReady', reachedAt: at(2), temperature: 225 };
   const activityFields = { activityUpdatedAt: at(20), activityState: { smoker: 230 } };
 
   it.each<{
@@ -1136,21 +1143,21 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
     writes: number;
   }>([
     {
-      name: "Alarm notified: the open Alarm's Notification time is recorded",
+      name: "Notifications sent, an Alarm: the open Alarm's Notification time is recorded",
       cook: { alarms: [OPEN] },
       steps: [notified(12, OPEN.id)],
       expected: { alarms: [OPEN], alarmsStored: { notifiedAt: { [OPEN.id]: at(12) } } },
       writes: 1,
     },
     {
-      name: 'Alarm notified: no write for an Alarm cleared since it was sent',
+      name: 'Notifications sent, an Alarm: no write for an Alarm cleared since it was sent',
       cook: { alarms: [{ ...OPEN, clearedAt: at(11) }] },
       steps: [notified(12, OPEN.id)],
       expected: { alarmsStored: undefined },
       writes: 0,
     },
     {
-      name: 'Alarm notified: the Notification time of an Alarm no longer open is forgotten',
+      name: 'Notifications sent, an Alarm: the Notification time of an Alarm no longer open is forgotten',
       cook: {
         alarms: [{ ...OPEN, id: 'foodProbeLost:old', clearedAt: at(11) }, OPEN],
         alarmsStored: { notifiedAt: { 'foodProbeLost:old': at(9) } },
@@ -1160,70 +1167,78 @@ describe('Active Cook: what was sent, and Stop (#667)', () => {
       writes: 1,
     },
     {
-      name: "Alarm notified: writes only what it records, keeping #237's targetsAlerted",
+      name: "Notifications sent, an Alarm: writes only what it records, keeping #237's targetsAlerted",
       cook: { alarms: [OPEN], targetsAlerted: { grill: at(2) } },
       steps: [notified(12, OPEN.id)],
       expected: { targetsAlerted: { grill: at(2) }, smokerReadyAlerted: undefined },
       writes: 1,
     },
     {
-      name: 'Alerts notified: Smoker Ready and the Milestone are recorded at the time they were reached',
+      name: 'Notifications sent: Smoker Ready and the Milestone are recorded at the time they were reached',
       cook: { ...AT_225, smokerReady: READY, cuts: [WRAP] },
-      steps: [{ kind: 'alertsNotified', sent: [SMOKER_SENT, MILESTONE_SENT] }],
+      steps: [sent(SMOKER_SENT, MILESTONE_SENT)],
       expected: { smokerReadyAlerted: at(2), milestonesAlerted: { wrap: at(5) } },
       writes: 1,
     },
     {
-      name: 'Alerts notified: no write for an alert of a time the Cook no longer holds',
+      name: 'Notifications sent: no write for an alert of a time the Cook no longer holds',
       cook: {
         ...AT_225,
         smokerReady: { state: 'pending' },
         cuts: [WRAP],
         milestonesAlerted: { wrap: at(5) },
       },
-      steps: [
-        { kind: 'alertsNotified', sent: [SMOKER_SENT, { ...MILESTONE_SENT, reachedAt: at(1) }] },
-      ],
+      steps: [sent(SMOKER_SENT, { ...MILESTONE_SENT, reachedAt: at(1) })],
       expected: { smokerReadyAlerted: undefined, milestonesAlerted: { wrap: at(5) } },
       writes: 0,
     },
     {
-      name: 'Alerts notified: no write when every alert is already recorded',
+      name: 'Notifications sent: no write when every alert is already recorded',
       cook: { ...AT_225, smokerReady: READY, smokerReadyAlerted: at(2), cuts: [WRAP] },
-      steps: [{ kind: 'alertsNotified', sent: [SMOKER_SENT] }],
+      steps: [sent(SMOKER_SENT)],
       expected: { smokerReadyAlerted: at(2) },
       writes: 0,
     },
     {
-      name: 'Alerts notified: no write for Smoker Ready sent for another time, or a Milestone sent at its time',
+      name: 'Notifications sent: no write for Smoker Ready sent for another time, or a Milestone sent at its time',
       cook: { ...AT_225, smokerReady: READY },
       steps: [
-        {
-          kind: 'alertsNotified',
-          sent: [
-            { ...SMOKER_SENT, reachedAt: at(1) },
-            { ...MILESTONE_SENT, milestoneId: 'other', reachedAt: at(2) },
-          ],
-        },
+        sent(
+          { ...SMOKER_SENT, reachedAt: at(1) },
+          { ...MILESTONE_SENT, milestoneId: 'other', reachedAt: at(2) }
+        ),
       ],
       expected: { smokerReadyAlerted: undefined },
       writes: 0,
     },
     {
-      name: 'Alerts notified: no write for a Milestone sent for another reach, another Milestone, or Smoker Ready at its time',
+      name: 'Notifications sent: no write for a Milestone sent for another reach, another Milestone, or Smoker Ready at its time',
       cook: { ...AT_225, smokerReady: { state: 'pending' }, cuts: [WRAP] },
       steps: [
-        {
-          kind: 'alertsNotified',
-          sent: [
-            { ...MILESTONE_SENT, reachedAt: at(1) },
-            { ...MILESTONE_SENT, milestoneId: 'other' },
-            { ...SMOKER_SENT, reachedAt: at(5) },
-          ],
-        },
+        sent(
+          { ...MILESTONE_SENT, reachedAt: at(1) },
+          { ...MILESTONE_SENT, milestoneId: 'other' },
+          { ...SMOKER_SENT, reachedAt: at(5) }
+        ),
       ],
       expected: { milestonesAlerted: undefined },
       writes: 0,
+    },
+    {
+      name: 'Notifications sent: an Alarm and a Milestone sent together are both recorded',
+      cook: { ...AT_225, cuts: [WRAP], alarms: [OPEN] },
+      steps: [
+        {
+          kind: 'notificationsSent',
+          sent: [MILESTONE_SENT, { kind: 'smokerOutOfRange', alarmId: OPEN.id }],
+          at: new Date(at(12)),
+        },
+      ],
+      expected: {
+        milestonesAlerted: { wrap: at(5) },
+        alarmsStored: { notifiedAt: { [OPEN.id]: at(12) } },
+      },
+      writes: 1,
     },
     {
       name: 'Activity updated: recorded onto the channel the update used, with no #237 cleanup',
@@ -1564,9 +1579,9 @@ describe('Active Cook: the timer questions', () => {
       },
       due: [`milestone:probe1@${at(3)}`],
     },
-  ])('alerts due: $name', ({ cook, due }) => {
+  ])('Smoker Ready and Milestones due: $name', ({ cook, due }) => {
     expect(
-      alertsDue(stored(cook)).map(d =>
+      smokerReadyAndMilestonesDue(stored(cook)).map(d =>
         d.kind === 'smokerReady'
           ? `smokerReady@${d.reachedAt}`
           : `milestone:${d.milestoneId}@${d.reachedAt}`
@@ -1582,13 +1597,26 @@ describe('Active Cook: the timer questions', () => {
     temperature: 300,
   };
   const notified = { notifiedAt: { [alarm.id]: at(10) } };
+  const OUT: DueNotification = { kind: 'smokerOutOfRange', alarmId: alarm.id, temperature: 300 };
+  const lost = (port: 1 | 2, cutId: string) => ({
+    id: `foodProbeLost:${port}`,
+    kind: 'foodProbeLost' as const,
+    raisedAt: at(10),
+    foodPort: port,
+    cutId,
+  });
 
-  it.each<{ name: string; cook: Partial<StoredCookDocument>; nowMs: number; due: string[] }>([
+  it.each<{
+    name: string;
+    cook: Partial<StoredCookDocument>;
+    nowMs: number;
+    due: DueNotification[];
+  }>([
     {
       name: 'an Alarm never notified is due at once',
       cook: { alarms: [alarm] },
       nowMs: raised,
-      due: [alarm.id],
+      due: [OUT],
     },
     {
       name: 'not again before 2 minutes',
@@ -1600,7 +1628,7 @@ describe('Active Cook: the timer questions', () => {
       name: 'again at 2 minutes',
       cook: { alarms: [alarm], alarmsStored: notified },
       nowMs: raised + ALARM_REPEAT_MS,
-      due: [alarm.id],
+      due: [OUT],
     },
     {
       name: 'never once acknowledged',
@@ -1620,8 +1648,30 @@ describe('Active Cook: the timer questions', () => {
       nowMs: raised,
       due: [],
     },
-  ])('Alarms due to repeat: $name', ({ cook, nowMs, due }) => {
-    expect(alarmsDueToRepeat(stored(cook), new Date(nowMs)).map(a => a.id)).toEqual(due);
+    {
+      name: 'a Smoker out of Range carries the current Smoker Target',
+      cook: { ...AT_225, alarms: [alarm] },
+      nowMs: raised,
+      due: [{ ...OUT, smokerTarget: 225 }],
+    },
+    {
+      name: 'a stored Smoker Target that is not a number is none: no Smoker Target to word',
+      // A null the TypeScript types rule out, as Cosmos can still hold it.
+      cook: { targetTemps: JSON.parse('{"grill": null}'), alarms: [alarm] },
+      nowMs: raised,
+      due: [OUT],
+    },
+    {
+      name: 'a Food Probe Lost carries its Food Port, and its Cut while the Cut is on the Cook',
+      cook: { cuts: [BUTT], alarms: [lost(1, BUTT.id), lost(2, 'cut-gone')] },
+      nowMs: raised,
+      due: [
+        { kind: 'foodProbeLost', alarmId: 'foodProbeLost:1', foodPort: 1, cutName: 'Pork butt' },
+        { kind: 'foodProbeLost', alarmId: 'foodProbeLost:2', foodPort: 2 },
+      ],
+    },
+  ])('Alarms due: $name', ({ cook, nowMs, due }) => {
+    expect(alarmsDue(stored(cook), new Date(nowMs))).toEqual(due);
   });
 
   const HOUR = 60 * 60 * 1000;
@@ -1780,7 +1830,11 @@ describe('Active Cook: Device Silent (#297)', () => {
   it("keeps the Device's arrival when another Alarm write rewrites the rule's record", () => {
     const raised = stored(check(stored({ alarmsStored: { deviceHeardAt: at(0) } }), 15 + 120));
     const id = `deviceSilent:${second(135).toISOString()}`;
-    const notified = changeOn({ kind: 'alarmNotified', alarmIds: [id], at: second(140) })(raised);
+    const notified = changeOn({
+      kind: 'notificationsSent',
+      sent: [{ kind: 'deviceSilent', alarmId: id }],
+      at: second(140),
+    })(raised);
     expect(notified?.alarmsStored).toEqual({
       deviceHeardAt: at(0),
       notifiedAt: { [id]: second(140).toISOString() },
@@ -1790,11 +1844,27 @@ describe('Active Cook: Device Silent (#297)', () => {
   it('is acknowledged, notified and cleared on stop as any Alarm', () => {
     const raised = stored(check(stored(), 120));
     const id = `deviceSilent:${second(120).toISOString()}`;
-    expect(alarmsDueToRepeat(raised, second(121)).map(a => a.id)).toEqual([id]);
+    expect(alarmsDue(raised, second(121))).toEqual([{ kind: 'deviceSilent', alarmId: id }]);
     const acknowledged = changeOn({ kind: 'alarmAcknowledged', alarmId: id, at: at(30) })(raised);
     expect(acknowledged?.alarms).toEqual([expect.objectContaining({ id, acknowledgedAt: at(30) })]);
     expect(storedCookRules.stopped(raised, at(40))?.alarms).toEqual([
       expect.objectContaining({ id, clearedAt: at(40) }),
     ]);
+  });
+});
+
+describe('Active Cook: what the Owner sees (#760)', () => {
+  it.each<{ name: string; after: Partial<StoredCookDocument>; sees: boolean }>([
+    { name: 'nothing changed', after: {}, sees: false },
+    { name: 'the Smoker Range', after: { smokerRange: 10 }, sees: true },
+    { name: 'the Smoker Target', after: { targetTemps: { grill: 230 } }, sees: true },
+    { name: 'an Alarm', after: { alarms: [OPEN] }, sees: true },
+    { name: 'the Lock-screen channel', after: { liveActivityChannelId: 'channel-2' }, sees: false },
+    { name: 'Lock-screen bookkeeping', after: { activityUpdatedAt: at(3) }, sees: false },
+    { name: 'what was notified', after: { smokerReadyAlerted: at(3) }, sees: false },
+    { name: 'the rules’ counters', after: { milestonesSeen: { probe1: at(3) } }, sees: false },
+  ])('$name: $sees', ({ after, sees }) => {
+    const before = stored({ targetTemps: { grill: 225 }, liveActivityChannelId: 'channel-1' });
+    expect(ownerSeesChange(before, { ...before, ...after })).toBe(sees);
   });
 });

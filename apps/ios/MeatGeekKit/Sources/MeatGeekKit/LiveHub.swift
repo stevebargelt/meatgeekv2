@@ -5,6 +5,7 @@ public import MeatGeekAPI
 /// like every other API type).
 public typealias TemperatureMessage = Components.Schemas.TemperatureMessage
 public typealias CookStoppedMessage = Components.Schemas.CookStoppedMessage
+public typealias CookChangedMessage = Components.Schemas.CookChangedMessage
 public typealias SignalRConnectionInfo = Components.Schemas.SignalRConnectionInfo
 public typealias TemperatureReading = Components.Schemas.TemperatureReading
 public typealias TemperatureUnit = Components.Schemas.TemperatureUnit
@@ -22,6 +23,9 @@ public protocol LiveHub: AnyObject {
     func onTemperature(_ handler: @escaping @MainActor (TemperatureMessage) -> Void)
     /// The `cook_stopped` target.
     func onCookStopped(_ handler: @escaping @MainActor (CookStoppedMessage) -> Void)
+    /// The `cook_changed` target (#734, #737): one of a running cook's
+    /// Milestones was reached or acknowledged on the server.
+    func onCookChanged(_ handler: @escaping @MainActor (CookChangedMessage) -> Void)
     /// Automatic reconnect has started.
     func onReconnecting(_ handler: @escaping @MainActor () -> Void)
     /// Automatic reconnect succeeded.

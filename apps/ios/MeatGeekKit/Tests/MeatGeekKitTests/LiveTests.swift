@@ -133,6 +133,7 @@ final class FakeHub: LiveHub {
     private(set) var stops = 0
     private var temperature: [@MainActor (TemperatureMessage) -> Void] = []
     private var cookStopped: [@MainActor (CookStoppedMessage) -> Void] = []
+    private var cookChanged: [@MainActor (CookChangedMessage) -> Void] = []
     private var reconnectingHandlers: [@MainActor () -> Void] = []
     private var reconnectedHandlers: [@MainActor () -> Void] = []
     private var closeHandlers: [@MainActor () -> Void] = []
@@ -143,6 +144,7 @@ final class FakeHub: LiveHub {
 
     func onTemperature(_ handler: @escaping @MainActor (TemperatureMessage) -> Void) { temperature.append(handler) }
     func onCookStopped(_ handler: @escaping @MainActor (CookStoppedMessage) -> Void) { cookStopped.append(handler) }
+    func onCookChanged(_ handler: @escaping @MainActor (CookChangedMessage) -> Void) { cookChanged.append(handler) }
     func onReconnecting(_ handler: @escaping @MainActor () -> Void) { reconnectingHandlers.append(handler) }
     func onReconnected(_ handler: @escaping @MainActor () -> Void) { reconnectedHandlers.append(handler) }
     func onClose(_ handler: @escaping @MainActor () -> Void) { closeHandlers.append(handler) }
@@ -171,6 +173,7 @@ final class FakeHub: LiveHub {
 
     func emit(_ message: TemperatureMessage) { temperature.forEach { $0(message) } }
     func emit(_ message: CookStoppedMessage) { cookStopped.forEach { $0(message) } }
+    func emit(_ message: CookChangedMessage) { cookChanged.forEach { $0(message) } }
     func reconnecting() { reconnectingHandlers.forEach { $0() } }
     func reconnected() { reconnectedHandlers.forEach { $0() } }
     func close() { closeHandlers.forEach { $0() } }
@@ -261,6 +264,14 @@ enum LiveFixtures {
             deviceId: cook.deviceId, userId: cook.userId, correlation: .init(id: "req-1"), payload: cook
         )
     }
+
+    static func cookChanged(_ cook: Cook) -> CookChangedMessage {
+        CookChangedMessage(
+            _type: .cookChanged, timestamp: fixedNow, messageId: "0b7f1c2e-3a4d-4e5f-8a9b-1c2d3e4f5a6b",
+            deviceId: cook.deviceId, userId: cook.userId, cookId: cook.id, correlation: .init(id: "inv-1"),
+            payload: cook
+        )
+    }
 }
 
 /// A `LiveConnection` on fakes, recording what it reports.
@@ -273,6 +284,7 @@ final class ConnectionHarness {
     private(set) var connected = 0
     private(set) var temperatures: [TemperatureMessage] = []
     private(set) var cookStops: [CookStoppedMessage] = []
+    private(set) var cookChanges: [CookChangedMessage] = []
     private(set) var events: [LiveConnectionEvent] = []
     private(set) var connection: LiveConnection!
 
@@ -287,6 +299,7 @@ final class ConnectionHarness {
                 onConnected: { [unowned self] in self.connected += 1 },
                 onTemperature: { [unowned self] in self.temperatures.append($0) },
                 onCookStopped: { [unowned self] in self.cookStops.append($0) },
+                onCookChanged: { [unowned self] in self.cookChanges.append($0) },
                 onEvent: { [unowned self] in self.events.append($0) }
             )
         )
@@ -584,10 +597,17 @@ struct LiveConnectionTests {
         #expect(c.connected == 2)
 
         first.emit(LiveFixtures.temperature())
+        first.emit(LiveFixtures.cookChanged(CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")))
         first.reconnecting()
         first.close()
         #expect(c.temperatures.isEmpty)
+        #expect(c.cookChanges.isEmpty)
         #expect(c.status == .connected)
+
+        // The current hub's cook_changed is handed on.
+        let second = try #require(c.hubs.latest)
+        second.emit(LiveFixtures.cookChanged(CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")))
+        #expect(c.cookChanges.map(\.cookId) == ["c1"])
         #expect(c.clock.pending.isEmpty)
         c.connection.stop()
     }
@@ -1301,6 +1321,50 @@ struct CookDetailLiveTests {
         #expect(cooks.devices.activeCook(for: try #require(cooks.devices.device(id: "box"))) == nil)
     }
 
+    @Test("cook_changed for this cook re-reads it: a reached Milestone shows, with Acknowledge; another cook's reads nothing")
+    func cookChangedShowsAReachedMilestone() async throws {
+        var active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
+        active.cuts = [CookFixtures.cut(._1, milestones: [(165, .pending, nil)])]
+        var reached = active
+        reached.cuts = [CookFixtures.cut(._1, milestones: [(165, .reached, fixedNow)])]
+        let served = Box(active)
+        let reads = Box(0)
+        let (_, detail, hubs) = await Self.models(active: active) { _ in
+            reads.value += 1
+            return .ok(.init(body: .json(served.value)))
+        }
+        detail.appear()
+        await detail.start()
+        let live = try #require(detail.live)
+        await until("connected") { live.status == .connected }
+        #expect(reads.value == 1)
+        func milestone() throws -> Components.Schemas.Milestone {
+            let cook = try #require(detail.cook)
+            return try #require(detail.cuts(of: cook).first?.milestones.first)
+        }
+        #expect(try milestone().state == .pending)
+        #expect(try !detail.canAcknowledge(milestone()))
+
+        // Another cook's message: nothing is read.
+        let hub = try #require(hubs.latest)
+        var other = CookFixtures.cook("c2", device: "kettle", status: .active, name: "Ribs")
+        other.cuts = reached.cuts
+        hub.emit(LiveFixtures.cookChanged(other))
+        #expect(!detail.isReReading)
+        #expect(reads.value == 1)
+        #expect(try milestone().state == .pending)
+
+        // This cook's: the cook is read again and the Milestone shows reached.
+        served.value = reached
+        hub.emit(LiveFixtures.cookChanged(reached))
+        await until("the reached Milestone") { detail.cook == reached }
+        #expect(reads.value == 2)
+        #expect(try milestone().state == .reached)
+        #expect(try detail.canAcknowledge(milestone()))
+        #expect(detail.isActive)
+        detail.disappear()
+    }
+
     @Test("each pushed reading re-reads the cook: a Smoker Target changed on the server shows with no refresh")
     func targetFollowsTheServer() async throws {
         var active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
@@ -1574,6 +1638,55 @@ struct StubLiveTests {
         #expect(cooks.devices.activeCook(for: device) == nil)
         // Already stopped: nothing more is sent.
         await live.sendCookStopped(cookID: cook.id)
+    }
+
+    @Test("#737: cook_changed goes out when a push reaches a Milestone and when an acknowledge changes one, as the API sends it")
+    func cookChanged() async throws {
+        let (api, live) = StubAPI.uiTestWithLive(clock: StubClock())
+        let id = "0b7f1c2e-3a4d-4e5f-8a9b-1c2d3e4f5a6c"
+        let request = Components.Schemas.StartCookRequest(
+            id: id, name: "UI", deviceId: StubDevices.connectedID,
+            cuts: [.init(id: "c", name: "Brisket", meatType: "beef", foodPort: ._1, milestones: [
+                .init(id: "m", temperature: StubLive.firstFood1, action: "Wrap"),
+            ])]
+        )
+        guard case .created = try await api.startCook(.init(body: .json(request))) else {
+            Issue.record("start did not answer 201")
+            return
+        }
+        let pushes = Box(0)
+        let changes = Box<[CookChangedMessage]>([])
+        func open() async throws {
+            let hub = live.services.createHub(.init(url: StubLive.hubURL, accessToken: "t"))
+            hub.onTemperature { _ in pushes.value += 1 }
+            hub.onCookChanged { changes.value.append($0) }
+            try await hub.start()
+        }
+        func milestone() -> Components.Schemas.MilestoneState? {
+            changes.value.last?.payload.cuts?.first?.milestones.first?.state
+        }
+
+        // One reading at the Milestone reaches nothing.
+        try await open()
+        await until("the first push") { pushes.value == 1 }
+        #expect(changes.value.isEmpty)
+
+        // The second reaches it: cook_changed for the cook.
+        live.dropConnection()
+        try await open()
+        await until("the second push") { pushes.value == 2 }
+        #expect(changes.value.map(\.cookId) == [id])
+        #expect(changes.value.first?._type == .cookChanged)
+        #expect(milestone() == .reached)
+
+        // Acknowledge changes it: cook_changed again.
+        _ = try await api.acknowledgeMilestone(.init(path: .init(cookId: id, milestoneId: "m")))
+        #expect(changes.value.count == 2)
+        #expect(milestone() == .acknowledged)
+
+        // Acknowledged already: nothing changes, nothing is sent.
+        _ = try await api.acknowledgeMilestone(.init(path: .init(cookId: id, milestoneId: "m")))
+        #expect(changes.value.count == 2)
     }
 
     @Test("negotiate numbers its tokens; the current reading is 404 until a push")

@@ -8,6 +8,9 @@ index, then use the feature's file as the recipe. Launch, doctor, drive and clea
 
 - `verify.sh doctor` passes: `az` in the dev tenant, the dev API answers, :4200 is this
   run's build of HEAD.
+- Journeys that make the Device send or read its twin (claim, release, start-stop, Cuts,
+  Alarms) run `apps/data-pusher/dist/simdevice`: build it once per checkout with
+  `make -C apps/data-pusher build`.
 - The signed-in User is whoever `az` is signed in as. Their Devices and Cooks are real dev
   data. Read-only journeys need nothing more.
 - Mutating journeys (claim, start, stop, change, acknowledge, rename, release) need the
@@ -73,3 +76,5 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
 - [Cuts and Milestones](./cuts-milestones.md): Cuts on the start form, a Milestone reached by
   Readings, Acknowledge, Change cuts. **Proven** by `journeys/cuts-milestones.mjs` (dev,
   2026-12-04, after #734).
+- [Alarms](./alarms.md): open Alarms on an Active Cook (Device Silent, Smoker out of Range,
+  Food Probe Lost) and Acknowledge. Device Silent by `journeys/device-silent-alarm.mjs`.

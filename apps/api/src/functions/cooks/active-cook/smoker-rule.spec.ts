@@ -8,7 +8,6 @@ import {
   currentSmokerTarget,
   invalidSmokerRange,
   invalidSmokerTarget,
-  smokerReadyText,
   startSmoker,
   type SmokerRuleState,
 } from './smoker-rule';
@@ -262,17 +261,6 @@ describe('smoker rule (#295)', () => {
       expect(invalidSmokerRange(-5)).toBeDefined();
       expect(invalidSmokerRange(201)).toBeDefined();
       expect(invalidSmokerRange(Number.POSITIVE_INFINITY)).toBeDefined();
-    });
-  });
-
-  describe('the Notification text', () => {
-    it('reads "<Cook>: Smoker ready at <temp>" in the device’s unit', () => {
-      expect(smokerReadyText({ cookName: 'Brisket', temperature: 226, unit: 'fahrenheit' })).toBe(
-        'Brisket: Smoker ready at 226 °F'
-      );
-      expect(smokerReadyText({ cookName: 'Brisket', temperature: 226, unit: 'celsius' })).toBe(
-        'Brisket: Smoker ready at 107.8 °C'
-      );
     });
   });
 });

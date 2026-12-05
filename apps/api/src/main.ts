@@ -124,17 +124,18 @@ app.http('stopCook', {
 });
 
 // #240: set, change and clear the targets of one of the caller's running
-// cooks. A changed target re-arms its channel. No SignalR output: an open cook
-// screen reads the cook again.
+// cooks. A changed target re-arms its channel. #760: every Active Cook write
+// the Owner sees sends cook_changed (active-cook/active-cook-write.ts).
 app.http('updateCookTargets', {
   methods: ['PUT'],
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/targets',
+  extraOutputs: [signalROutput],
   handler: updateCookTargetsHandler,
 });
 
 // #294: the Owner acknowledges a reached Milestone; one carrying a Smoker
-// Target applies it. #734: the acknowledge that changed it sends cook_changed.
+// Target applies it. #734, #760: the acknowledge that changed it sends cook_changed.
 app.http('acknowledgeMilestone', {
   methods: ['POST'],
   authLevel: 'anonymous',
@@ -148,16 +149,18 @@ app.http('acknowledgeAlarm', {
   methods: ['POST'],
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/alarms/{alarmId}/acknowledge',
+  extraOutputs: [signalROutput],
   handler: acknowledgeAlarmHandler,
 });
 
 // #369: the Owner changes the Smoker Target (it joins the history and makes
-// Smoker Ready pending again) or the Smoker Range of a running cook. No
-// SignalR output, as for updateCookTargets.
+// Smoker Ready pending again) or the Smoker Range of a running cook. Each
+// sends cook_changed, as updateCookTargets does (#760).
 app.http('updateSmokerTarget', {
   methods: ['PUT'],
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/smoker-target',
+  extraOutputs: [signalROutput],
   handler: updateSmokerTargetHandler,
 });
 
@@ -165,6 +168,7 @@ app.http('updateSmokerRange', {
   methods: ['PUT'],
   authLevel: 'anonymous',
   route: 'cooks/{cookId}/smoker-range',
+  extraOutputs: [signalROutput],
   handler: updateSmokerRangeHandler,
 });
 
@@ -464,8 +468,10 @@ app.timer('alarmNotifications', {
 
 // #297: raises the Device Silent Alarm on a running cook whose Device has not
 // been Live for 2 minutes, on a timer because a silent Device sends nothing.
+// #760: a raised Alarm sends cook_changed to the cook's owner.
 app.timer('deviceSilentAlarms', {
   schedule: DEVICE_SILENT_ALARMS_SCHEDULE,
+  extraOutputs: [signalROutput],
   handler: withTriggerMetrics('deviceSilentAlarms', deviceSilentAlarmsHandler),
 });
 

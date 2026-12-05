@@ -265,10 +265,12 @@ connection per page: opened on mount, stopped on unmount.
 Messages are typed from the spec's `x-signalr` schemas. `temperature` messages
 for another device are ignored; so is `cook_started`. `cook_stopped` for this
 cook stops the connection and re-reads the cook, so the page shows it completed
-and the panel goes away. `cook_changed` for this cook (#734: one of its
-Milestones was reached or acknowledged on the server) re-reads the cook and
-keeps the connection, so a reached Milestone shows Reached, with its
-Acknowledge button, without a reload.
+and the panel goes away. `cook_changed` for this cook (#734, #760: anything
+the Owner sees changed on the server: a Milestone, an Alarm, Smoker Ready, or
+an edit of the Smoker Target, Smoker Range or Cuts from another page or phone)
+re-reads the cook and keeps the connection, so a reached Milestone shows
+Reached, with its Acknowledge button, and a Device Silent Alarm shows, without
+a reload.
 
 **States**, shown as a badge and as `data-state` on the panel (#297). While
 connected the panel shows the Device's state (GLOSSARY.md) and its Reading's

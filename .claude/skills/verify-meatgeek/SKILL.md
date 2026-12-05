@@ -43,7 +43,8 @@ $S/scripts/verify.sh launch              # nx build web (GITHUB_SHA=HEAD), then 
 ```
 
 Ready when it prints `ready: http://localhost:4200 serves <HEAD sha>`: the server answers
-`/version.json` with this checkout's commit. Needs `corepack npm ci` once in the checkout.
+`/version.json` with this checkout's commit. Needs `corepack npm ci` once in the checkout,
+and `make -C apps/data-pusher build` once for every journey that runs simdevice.
 Uncommitted changes in `apps/web` are built too (it warns); `version.json` still names HEAD.
 
 To check the **deployed** web app instead (Vercel, built from `main`), skip `launch` and pass

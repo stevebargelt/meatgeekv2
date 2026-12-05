@@ -1,12 +1,9 @@
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import {
-  ALARM_CATEGORY,
   ALARM_REPEAT_MS,
   OUT_OF_RANGE_MS,
   acknowledgeAlarm,
-  alarmPayload,
-  alarmText,
   applySmokerAlarmReadings,
   clearAlarmsOnSmokerTargetChange,
   clearAlarmsOnStop,
@@ -287,34 +284,6 @@ describe('Smoker out of Range Alarm (#296)', () => {
       expect(acknowledgeAlarm(once, alarm.id, at(140))).toBe(once);
       const cleared = clearAlarmsOnStop(raised(), at(130));
       expect(acknowledgeAlarm(cleared, alarm.id, at(140))).toBe(cleared);
-    });
-
-    it('is a time-sensitive push the app can acknowledge, never called an alert', () => {
-      const alarm = { ...raised().alarms[0], temperature: 300 };
-      const text = alarmText({
-        alarm,
-        cookName: 'Sunday brisket',
-        target: 225,
-        unit: 'fahrenheit',
-      });
-      expect(text).toBe('Sunday brisket: Smoker out of Range at 300 °F (target 225 °F)');
-      expect(alarmText({ alarm, cookName: 'Sunday brisket', target: 225, unit: 'celsius' })).toBe(
-        'Sunday brisket: Smoker out of Range at 148.9 °C (target 107.2 °C)'
-      );
-      expect(text).not.toMatch(/alert/i);
-      expect(ALARM_CATEGORY).not.toMatch(/alert/i);
-      expect(alarmPayload('cook-1', alarm, text)).toEqual({
-        aps: {
-          alert: { title: text },
-          sound: 'default',
-          'interruption-level': 'time-sensitive',
-          'thread-id': 'cook-1',
-          category: ALARM_CATEGORY,
-        },
-        cookId: 'cook-1',
-        alarmId: alarm.id,
-      });
-      expect(ALARM_CATEGORY).toBe('ALARM_RAISED');
     });
   });
 });

@@ -29,9 +29,13 @@ Preconditions:
 - **Acknowledge.** `button "Acknowledge <Action>"`; the item reads `Acknowledged …`; `api('GET', '/cooks/<id>')` has `cuts[0].milestones[0].state === 'acknowledged'` with `acknowledgedAt`.
 - **Change cuts.** `button "Change cuts"`; in `form "Change cuts"` → `group "Cut 1"` change `Name`; **Save cuts**; the region shows the new name and the read-back agrees.
 - **Proven by** `journeys/cuts-milestones.mjs`: PASS on dev 2026-12-04 (API `f806247e`). The open page shows Reached with no reload, about 5 s after the start, through the hub's `cook_changed` (#734); then acknowledge, change cuts and stop, each read back.
+- **Fails when** the page ignores `cook_changed` (`cook-detail-page.tsx`; the #734 bug): Reached never shows without a reload. Shown on dev 2026-12-04 by a local break, then PASS once reverted
+  (`dist/.verify/20261204T173613Z-9686`).
 
 ## Gotchas
 
 - An open Cook page learns of a reached or acknowledged Milestone from the hub's `cook_changed` (#734) and reads the Cook again. If Reached never shows but `GET /cooks/<id>` says `reached`, check that the deployed `recordTargetsReached` has a `signalR` output binding (`az functionapp function list`): a dev apply blocked by the destroy guard leaves the old API in place. Never add a reload to the journey; the User does not reload.
 - Reached needs **two** Readings in a row at or above the temperature; one spike never counts.
-- A completed Cook shows its Milestones but no Acknowledge or Change cuts.
+- A completed or cancelled Cook shows its Milestones but no Acknowledge or Change cuts.
+- Acknowledging a Milestone that has a Smoker target sets the Cook's Smoker target to it.
+- In Change cuts, changing a Milestone's temperature or its Cut's Food Port puts it back to Pending; changing only its action or Smoker target keeps its state. Save cuts reads the Cook again first, so a Smoker target changed elsewhere is kept.

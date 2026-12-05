@@ -25,6 +25,8 @@ public final class StubClock: @unchecked Sendable {
 /// - each hub it hands out, once started, is pushed a `temperature` message
 ///   for every device with an active cook: smoker and Food Port 1 values (225 °F
 ///   and 150 °F, one degree more each push), probes 2–4 absent;
+/// - a push that reaches a Milestone, and an acknowledge that changes one,
+///   also send `cook_changed` for the cook, as the API does;
 /// - `GET /temperatures/current/{deviceId}` answers the last reading pushed
 ///   for the device, or 404 NO_READINGS;
 /// - the retry wait after a close lasts until `reconnectNow()`, so a UI test
@@ -128,6 +130,23 @@ public final class StubLive {
         for hub in open { hub.emit(message) }
     }
 
+    /// Sends `cook_changed` for `cook` to every open hub, as the API does when
+    /// one of a running cook's Milestones is reached (a pushed reading) or
+    /// acknowledged (#734, #737).
+    func sendCookChanged(_ cook: Cook) {
+        let message = CookChangedMessage(
+            _type: .cookChanged,
+            timestamp: clock.now,
+            messageId: UUID().uuidString.lowercased(),
+            deviceId: cook.deviceId,
+            userId: cook.userId,
+            cookId: cook.id,
+            correlation: .init(id: StubDevices.requestID),
+            payload: cook
+        )
+        for hub in open { hub.emit(message) }
+    }
+
     /// Moves UI test mode's clock on: with no new reading, the Device is no
     /// longer Live. A push is stamped a millisecond or two after the clock,
     /// so 180 s on reads "… · last Reading 2 min 59 s ago".
@@ -165,8 +184,9 @@ public final class StubLive {
             let message = TemperatureMessage(
                 deviceId: deviceID, timestamp: timestamp, smokerTemp: smoker, food1Temp: food1, enqueuedTimeUtc: at
             )
-            await cooks.record(message, at: at)
+            let changed = await cooks.record(message, at: at)
             for hub in open { hub.emit(message) }
+            if let changed { sendCookChanged(changed) }
         }
     }
 
@@ -201,6 +221,7 @@ final class StubLiveHub: LiveHub {
     private weak var owner: StubLive?
     private var temperature: [@MainActor (TemperatureMessage) -> Void] = []
     private var cookStopped: [@MainActor (CookStoppedMessage) -> Void] = []
+    private var cookChanged: [@MainActor (CookChangedMessage) -> Void] = []
     private var reconnecting: [@MainActor () -> Void] = []
     private var reconnected: [@MainActor () -> Void] = []
     private var closed: [@MainActor () -> Void] = []
@@ -212,6 +233,7 @@ final class StubLiveHub: LiveHub {
 
     func onTemperature(_ handler: @escaping @MainActor (TemperatureMessage) -> Void) { temperature.append(handler) }
     func onCookStopped(_ handler: @escaping @MainActor (CookStoppedMessage) -> Void) { cookStopped.append(handler) }
+    func onCookChanged(_ handler: @escaping @MainActor (CookChangedMessage) -> Void) { cookChanged.append(handler) }
     func onReconnecting(_ handler: @escaping @MainActor () -> Void) { reconnecting.append(handler) }
     func onReconnected(_ handler: @escaping @MainActor () -> Void) { reconnected.append(handler) }
     func onClose(_ handler: @escaping @MainActor () -> Void) { closed.append(handler) }
@@ -235,6 +257,11 @@ final class StubLiveHub: LiveHub {
     func emit(_ message: CookStoppedMessage) {
         guard isOpen else { return }
         for handler in cookStopped { handler(message) }
+    }
+
+    func emit(_ message: CookChangedMessage) {
+        guard isOpen else { return }
+        for handler in cookChanged { handler(message) }
     }
 
     func close() {

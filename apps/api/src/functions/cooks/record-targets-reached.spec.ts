@@ -15,8 +15,9 @@ import {
   noopMeter,
   OWNER,
   outputsOf,
-  phoneToken,
 } from './targets-harness.testing';
+import { phoneToken } from './notifications/fake-apns.testing';
+import type { NotifyOutcome, NotifyRequest } from './notifications/notifications';
 import { storedCookRules } from './active-cook/active-cook';
 import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 
@@ -24,8 +25,9 @@ import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
  * The target rule, driven the way the Functions host drives the Event Hub
  * trigger (see ./targets-harness.testing.ts). The cook is read back through
  * the repository, as GET /cooks/{id} reads it. Time is the readings' own
- * timestamps; nothing reads the wall clock. The alerts the rule sends are in
- * ./target-alerts.spec.ts.
+ * timestamps; nothing reads the wall clock. How a Notification is worded and
+ * pushed is ./notifications/notifications.spec.ts; here only the wiring: due,
+ * then sent, then recorded.
  */
 
 /** The cook's stored Smoker Ready (#368): stored only, never returned. */
@@ -417,21 +419,6 @@ describe('recordTargetsReachedHandler', () => {
       ]);
     });
 
-    it('sends nothing while the Milestone stays reached, nor for Smoker Ready alone', async () => {
-      const h = new Harness();
-      startWithWrap(h);
-      await h.send({ n: 1, food1Temp: 150 }, { n: 2, food1Temp: 151 });
-
-      const later = await h.send({ n: 3, food1Temp: 152, smokerTemp: 226 });
-      expect(outputsOf(later)).toEqual([]);
-
-      const smoker = new Harness();
-      smoker.startCook({ grill: 225 });
-      const ready = await smoker.send({ n: 1, smokerTemp: 226 }, { n: 2, smokerTemp: 227 });
-      expect(smokerReadyOf(smoker)).toMatchObject({ state: 'ready' });
-      expect(outputsOf(ready)).toEqual([]);
-    });
-
     it("the host's retry of a batch that threw sends cook_changed again, since the failed attempt's output is never delivered", async () => {
       const h = new Harness();
       startWithWrap(h);
@@ -482,18 +469,122 @@ describe('recordTargetsReachedHandler', () => {
       await recordTargetsReachedHandler(again.events, again.context, h.deps);
       expect(outputsOf(again.context)).toEqual([]);
     });
+  });
 
-    it('sends nothing for a reading after the cook stopped', async () => {
-      const h = new Harness();
-      startWithWrap(h);
-      await h.send({ n: 1, food1Temp: 150 });
-      await h.repository.stopCook(OWNER, COOK, at(2));
+  it('hands the due Smoker Ready and Milestone to the Notifications module once, and records what was sent', async () => {
+    const h = new Harness();
+    h.startCookWithCuts([
+      {
+        id: 'cut-1',
+        name: 'Pork butt',
+        meatType: 'pork',
+        foodPort: 1,
+        milestones: [{ id: 'wrap', temperature: 165, action: 'Wrap', state: 'pending' }],
+      },
+    ]);
+    const requests: NotifyRequest[] = [];
+    const deps: RecordTargetsReachedDeps = {
+      ...h.deps,
+      notifyOwner: async request => {
+        requests.push(request);
+        return h.deps.notifyOwner(request);
+      },
+    };
+    const batch = async (...readings: Parameters<Harness['send']>) => {
+      const { events, context } = batchOf(readings);
+      await recordTargetsReachedHandler(events, context, deps);
+    };
+    h.now = new Date(at(2));
 
-      expect(outputsOf(await h.send({ n: 3, food1Temp: 151 }))).toEqual([]);
-    });
+    await batch({ n: 1, food1Temp: 166 }, { n: 2, food1Temp: 167 });
+    await batch({ n: 3, food1Temp: 168 }, { n: 4, food1Temp: 169 });
+
+    expect(requests).toEqual([
+      {
+        userId: OWNER,
+        deviceId: DEVICE,
+        cook: { id: COOK, name: 'Brisket' },
+        due: [
+          {
+            kind: 'milestone',
+            milestoneId: 'wrap',
+            cutName: 'Pork butt',
+            action: 'Wrap',
+            reachedAt: at(2),
+            temperature: 165,
+          },
+        ],
+      },
+    ]);
+    expect(h.container.peek(OWNER, COOK)).toHaveProperty('milestonesAlerted', { wrap: at(2) });
   });
 
   describe('when it fails', () => {
+    it.each<{
+      name: string;
+      outcome: Partial<NotifyOutcome>;
+      recordFails?: boolean;
+      throws: string | undefined;
+    }>([
+      {
+        name: 'a push left unanswered throws, so the host retries',
+        outcome: { unanswered: 1 },
+        throws: 'and 1 unanswered Notification(s); the batch will be retried',
+      },
+      {
+        name: 'missing APNs settings do not throw: a retry cannot fix them',
+        outcome: { unconfigured: 1 },
+        throws: undefined,
+      },
+      {
+        name: 'sent, but its record not written: unanswered, so the retry sends it again',
+        outcome: { accepted: 1 },
+        recordFails: true,
+        throws: 'and 1 unanswered Notification(s); the batch will be retried',
+      },
+    ])('records nothing not sent: $name', async ({ outcome, recordFails, throws }) => {
+      const h = new Harness();
+      h.startCook({ probe1: 203 });
+      const { events, context } = batchOf([
+        { n: 1, food1Temp: 204 },
+        { n: 2, food1Temp: 205 },
+      ]);
+      let readsAfterNotify = 0;
+      const run = recordTargetsReachedHandler(events, context, {
+        ...h.deps,
+        notifyOwner: async request => {
+          // The rule's write is done; the next write would record the Notification.
+          if (recordFails) {
+            h.container.beforeReplace = () => {
+              throw new Error('cosmos down');
+            };
+          }
+          readsAfterNotify = h.container.reads.length;
+          return {
+            sent: recordFails ? [...request.due] : [],
+            accepted: 0,
+            unanswered: 0,
+            refused: 0,
+            deadTokens: 0,
+            unconfigured: 0,
+            ...outcome,
+          };
+        },
+      });
+
+      await (throws === undefined
+        ? expect(run).resolves.toBeUndefined()
+        : expect(run).rejects.toThrow(throws));
+      expect(h.container.peek(OWNER, COOK)['milestonesAlerted']).toBeUndefined();
+      // Nothing sent: the cook is not read again to record it. Its one read
+      // after the Notifications is the lock screen's.
+      if (!recordFails) {
+        expect(h.container.reads.slice(readsAfterNotify)).toEqual([
+          { id: COOK, partitionKey: OWNER },
+        ]);
+      }
+    });
+
     it('records every other cook of the batch, then throws with no ids so the host retries', async () => {
       const h = new Harness();
       h.startCook({ probe1: 203 });

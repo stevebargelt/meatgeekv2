@@ -82,20 +82,63 @@ jobs:
           persist-credentials: false
 
       # Repair: any recently merged pull request whose items are missing, then what is left to do.
+      # After a deploy the agent runs only for [dev] items, and only when the deploy really
+      # deployed: Deploy Dev App also ends "success" when it skips (main moved on, CI not green),
+      # and 4 of 19 runs after it in meatgeekv2 settled nothing. The daily and manual runs
+      # also review the owner list and the waiting items.
       - id: todo
         env:
           GH_TOKEN: ${{ github.token }}
+          WR_ID: ${{ github.event.workflow_run.id }}
+          WR_SHA: ${{ github.event.workflow_run.head_sha }}
+          # The repository's variables, for the agent: its token cannot list them (403).
+          VARS: ${{ toJSON(vars) }}
         run: |
           set -euo pipefail
           t=.github/agent-runner/owner-checks.py
           python3 "$t" sync --days 7
           python3 "$t" rank
           echo "issue=$(python3 "$t" issue)" >> "$GITHUB_OUTPUT"
+          jq 'with_entries(select(.key | test("TOKEN|SECRET|KEY$") | not))' <<<"$VARS" > "$RUNNER_TEMP/repo-vars.json"
           dev=$(python3 "$t" list --kind dev --state open | wc -l)
           live=$(python3 "$t" list --state open | wc -l)
           waiting=$(python3 "$t" list --state waiting | wc -l)
           echo "dev checks: $dev, open items: $live, waiting: $waiting"
-          if (( dev > 0 || live > 1 || waiting > 0 )); then echo "run=true" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
+            if (( dev > 0 || live > 1 || waiting > 0 )); then echo "run=true" >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+          (( dev > 0 )) || { echo "no dev checks: nothing for a deploy to prove"; exit 0; }
+          # Did the deploy deploy? Its acceptance (or verify, smoke, test) job ran; a deploy with
+          # none of those counts when any job ran. A failed acceptance still runs the agent.
+          ran=$(gh run view "$WR_ID" --json jobs --jq '
+            [.jobs[] | select(.name | test("accept|verif|smoke|test"; "i"))] as $a
+            | (if ($a | length) > 0 then $a else .jobs end)
+            | map(select(.conclusion != "skipped")) | length')
+          (( ran > 0 )) || { echo "the deploy skipped its acceptance: nothing new on dev"; exit 0; }
+          # The same items after the same deploy were already tried and nothing changed.
+          fp=$( { echo "$WR_SHA"; python3 "$t" list --state open; python3 "$t" list --state waiting; } | sha256sum | cut -c1-16)
+          echo "fp=$fp" >> "$GITHUB_OUTPUT"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - id: seen
+        if: steps.todo.outputs.fp != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/owner-checks-seen
+          key: owner-checks-seen-${{ steps.todo.outputs.fp }}
+          lookup-only: true
+
+      - id: go
+        env:
+          RUN: ${{ steps.todo.outputs.run }}
+          SEEN: ${{ steps.seen.outputs.cache-hit }}
+        run: |
+          if [[ "$RUN" == true && "$SEEN" != true ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$SEEN" == true ]]; then
+            echo "Same items after the same deploy already tried with nothing settled: skipping" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Select Xcode
         if: runner.os == 'macOS'
@@ -309,11 +352,11 @@ jobs:
 
       # The agent's GitHub token is minted when the action starts; the rules tell it this time.
       - id: start
-        if: steps.todo.outputs.run == 'true'
+        if: steps.go.outputs.run == 'true'
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 
       - id: claude
-        if: steps.todo.outputs.run == 'true'
+        if: steps.go.outputs.run == 'true'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -325,12 +368,13 @@ jobs:
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "Read,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then approve the pull request. The approval moves it into .github/workflows/ and turns on auto-merge. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. The label moves it into .github/workflows/ and turns on auto-merge; until then the staged file has not run, so the pull request's Checks after merge say the change first runs once it is installed. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
           prompt: |
             You keep issue #${{ steps.todo.outputs.issue }} in ${{ github.repository }}, its "Owner checks": every check
             after a merge. Its tool is `python3 .github/agent-runner/owner-checks.py` (read its --help first). Never edit
             the issue body yourself; the tool rebuilds it. You change no code and open no pull request.
-            ${{ github.event_name == 'workflow_run' && format('This run follows the dev deploy of {0}.', github.event.workflow_run.head_sha) || '' }}
+            The repository's variables (your token cannot list them) are in ${{ runner.temp }}/repo-vars.json.
+            ${{ github.event_name == 'workflow_run' && format('This run follows the dev deploy of {0}: do step 1 only; the daily run does step 2.', github.event.workflow_run.head_sha) || '' }}
 
             1. Dev checks: `list --kind dev --state open`. Skip an item whose pull request has not reached dev yet (it
                merged after the last successful dev deploy). Prove each of the others on dev, read-only: logs, Application
@@ -357,6 +401,25 @@ jobs:
                  prod not applied, a third party), `set <id> waiting --note "<what it needs>"`. Where a waiting item's
                  need is now met, `set <id> open`. Check, don't guess: look at the pull request, issue or resource.
             3. Say in your reply what you settled and what you left.
+
+      # Nothing settled: remember these items after this deploy, so a second run for the same
+      # deploy (Deploy Dev App can finish twice within seconds) skips.
+      - id: after
+        if: steps.go.outputs.run == 'true' && steps.todo.outputs.fp != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WR_SHA: ${{ github.event.workflow_run.head_sha }}
+          BEFORE: ${{ steps.todo.outputs.fp }}
+        run: |
+          set -euo pipefail
+          t=.github/agent-runner/owner-checks.py
+          fp=$( { echo "$WR_SHA"; python3 "$t" list --state open; python3 "$t" list --state waiting; } | sha256sum | cut -c1-16)
+          if [[ "$fp" == "$BEFORE" ]]; then mkdir -p "$RUNNER_TEMP/owner-checks-seen"; echo "$fp" > "$RUNNER_TEMP/owner-checks-seen/fp"; echo "unchanged=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.after.outputs.unchanged == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/owner-checks-seen
+          key: owner-checks-seen-${{ steps.todo.outputs.fp }}
 
       # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
       - name: Save the transcript
@@ -623,7 +686,7 @@ jobs:
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "Read,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then approve the pull request. The approval moves it into .github/workflows/ and turns on auto-merge. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. The label moves it into .github/workflows/ and turns on auto-merge; until then the staged file has not run, so the pull request's Checks after merge say the change first runs once it is installed. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
           prompt: |
             The owner reports a failed check on issue #${{ github.event.issue.number }} ("Owner checks") in
             ${{ github.repository }}. Their comment (${{ github.event.comment.html_url }}):

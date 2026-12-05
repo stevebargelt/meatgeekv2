@@ -1,7 +1,7 @@
 # Monitoring module: action group, budgets, diagnostic settings, platform-metric
-# alerts, daily-cap and Device Silent log search alerts, activity-log alerts, and
-# the workbook. No alert on a metric nothing emits: an alert that cannot fire is
-# worse than none.
+# alerts, daily-cap and Device Silent log search alerts and activity-log alerts.
+# The "MeatGeek health" workbook is in workbook.tf. No alert on a metric nothing
+# emits: an alert that cannot fire is worse than none.
 
 # Captured once at apply and kept in state, so the budget start date never moves
 # (wall-clock time would change on every plan).
@@ -544,6 +544,8 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "sign_in_success" {
 #   histograms, but 10 000 is a bucket boundary, so the 95th percentile is
 #   over 10 000 exactly when under 95% were within 10 s.
 # No sign-in or no Reading shown in the window: an empty result, no alert.
+# Azure refuses a rule whose for is under 1 minute, so each rule waits one
+# interval (PT5M): its condition must hold on two evaluations in a row.
 resource "azurerm_monitor_alert_prometheus_rule_group" "ios_rum" {
   count = var.client_metrics_enabled ? 1 : 0
 
@@ -560,7 +562,7 @@ resource "azurerm_monitor_alert_prometheus_rule_group" "ios_rum" {
     alert      = "ios-sign-in-success"
     enabled    = true
     expression = "100 * sum(histogram_sum(sum_over_time({\"sign_in_success\"}[1h]))) / sum(histogram_count(sum_over_time({\"sign_in_success\"}[1h]))) < 95"
-    for        = "PT0M"
+    for        = "PT5M"
     severity   = 2
     annotations = {
       description = "Under 95% of the iOS app's sign-ins succeeded over the last hour (sign_in_success): Users cannot get in on iPhone. The app records no span for a sign-in: Entra's sign-in logs for the iOS app's registration name the error, and the app shows it after \"Sign-in failed.\"."
@@ -578,7 +580,7 @@ resource "azurerm_monitor_alert_prometheus_rule_group" "ios_rum" {
     alert      = "ios-reading-to-screen"
     enabled    = true
     expression = "histogram_quantile(0.95, sum by (le) (sum_over_time({\"reading_to_screen_ms\"}[30m]))) > 10000"
-    for        = "PT0M"
+    for        = "PT5M"
     severity   = 2
     annotations = {
       description = "Under 95% of Readings were shown in the iOS app within 10 seconds of the Device's timestamp over the last 30 minutes (reading_to_screen_ms): the screen lags the smoker. If the API's meatgeek.reading.push_lag_ms is also high, split it with meatgeek.reading.hub_lag_ms (docs/devices/runbook.md, Measuring latency); if the push lag is low, the delay is SignalR or the phone. A Device that was offline and sends its buffered Readings, or a wrong Device clock, also shows here."
@@ -700,34 +702,4 @@ resource "azurerm_monitor_activity_log_alert" "cosmos_sql_role_assignment_write"
   }
 
   tags = var.tags
-}
-
-# -----------------------------------------------------------------------------
-# Workbook stub — content lands in ticket #6.
-# -----------------------------------------------------------------------------
-resource "azurerm_application_insights_workbook" "main" {
-  name                = "5a3c1d2e-7b4f-4a0e-9c1a-000000000006"
-  resource_group_name = var.resource_group_name
-  location            = var.location
-  display_name        = "${var.resource_prefix}-observability"
-
-  data_json = jsonencode({
-    version = "Notebook/1.0"
-    items = [
-      {
-        type = 1
-        content = {
-          json = "Populated in ticket #6"
-        }
-      }
-    ]
-    isLocked = false
-    fallbackResourceIds = [
-      "Azure Monitor"
-    ]
-  })
-
-  tags = merge(var.tags, {
-    Service = "Monitoring"
-  })
 }

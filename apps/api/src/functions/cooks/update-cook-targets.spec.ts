@@ -29,9 +29,11 @@ import {
 import { REQUEST_CHARGE_HEADER } from '../../shared/cosmos/request-charge';
 import { CUT_ACCEPTED, CUT_REJECTIONS } from './cut-requests.testing';
 import { recordTargetsReachedHandler } from './record-targets-reached';
-import { FakeApnsTransport, noopMeter, phoneToken } from './targets-harness.testing';
+import { FakeApnsTransport, RecordingMeter, phoneToken } from './notifications/fake-apns.testing';
+import { notifyOwner } from './notifications/notifications';
 import { updateCookTargetsHandler, type UpdateCookTargetsDeps } from './update-cook-targets';
 import { storedCookRules } from './active-cook/active-cook';
+import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -70,14 +72,19 @@ function request(options: {
   } as unknown as HttpRequest;
 }
 
-function context(): InvocationContext {
+function context(outputs: unknown[] = []): InvocationContext {
   const noop = () => undefined;
   return {
     invocationId: 'inv-240',
     log: noop,
     warn: noop,
     error: noop,
-    extraOutputs: { set: noop },
+    extraOutputs: {
+      set: (binding: unknown, value: unknown) => {
+        expect(binding).toBe(signalROutput);
+        outputs.push(value);
+      },
+    },
   } as unknown as InvocationContext;
 }
 
@@ -87,6 +94,8 @@ function at(n: number): string {
 }
 
 class Harness {
+  /** What each request set on the SignalR output (#760). */
+  readonly sent: unknown[] = [];
   readonly container = new FakeCooksContainer();
   readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
@@ -133,7 +142,7 @@ class Harness {
   }
 
   putRaw(body: unknown, options: Parameters<typeof request>[0] = {}): Promise<HttpResponseInit> {
-    return updateCookTargetsHandler(request({ body, ...options }), context(), this.deps);
+    return updateCookTargetsHandler(request({ body, ...options }), context(this.sent), this.deps);
   }
 
   /** One batch of readings through the real target rule. */
@@ -157,20 +166,25 @@ class Harness {
     await recordTargetsReachedHandler(events, ctx, {
       ownerOf: async deviceId => (deviceId === DEVICE ? USER_ID : undefined),
       getRepository: () => this.repository,
-      getPushTokens: () => this.pushTokens,
-      getApns: () =>
-        new ApnsClient({
-          transport: this.apple,
-          tokens: { get: async () => 'provider.jwt.token' },
-          host: 'api.sandbox.push.apple.com',
-          bundleId: 'com.meatgeek.ios',
+      notifyOwner: notifyRequest =>
+        notifyOwner(notifyRequest, {
+          getPushTokens: () => this.pushTokens,
+          getApns: () =>
+            new ApnsClient({
+              transport: this.apple,
+              tokens: { get: async () => 'provider.jwt.token' },
+              host: 'api.sandbox.push.apple.com',
+              bundleId: 'com.meatgeek.ios',
+            }),
+          temperatureUnitOf: async () => 'fahrenheit',
+          now: () => this.now,
+          meter: new RecordingMeter().asMeter(),
         }),
       getActivityChannels: () => {
         throw new Error('no lock screen in these tests');
       },
       temperatureUnitOf: async () => 'fahrenheit',
       now: () => this.now,
-      meter: noopMeter,
     });
   }
 
@@ -224,7 +238,7 @@ function bodyOf(response: HttpResponseInit): Record<string, unknown> {
 }
 
 describe('PUT /cooks/{cookId}/targets', () => {
-  it('sets, changes and clears targets in one save and returns the cook', async () => {
+  it("sets, changes and clears targets in one save, returns the cook and tells the cook's owner (#760)", async () => {
     const h = new Harness();
     h.seed();
 
@@ -238,6 +252,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
     expect(targetsOf(cook)).toEqual({ probe1: 165, probe2: 160 });
     expect(targetsOf(h.stored())).toEqual({ probe1: 165, probe2: 160 });
     expect(h.stored()['targetsPending']).toBeUndefined();
+    expect(h.sent).toEqual([[expect.objectContaining({ target: COOK_CHANGED, userId: USER_ID })]]);
   });
 
   it('clears every target with an empty targetTemps', async () => {

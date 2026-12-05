@@ -1,21 +1,17 @@
 import type { InvocationContext, RetryOptions } from '@azure/functions';
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
-import { metrics, type Meter } from '@opentelemetry/api';
 
-import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client';
+import type { ActivityChannels } from '../../shared/apns/apns-client';
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
 import type { CooksRepository, StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { getCooksRepository } from './get-cooks-repository';
 import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
-import {
-  getPushTokensRepository,
-  type PushTokensRepository,
-} from '../../shared/cosmos/push-tokens-repository';
 import { readingsOfBatch, resolveOwners } from '../signalr/broadcast-temperature';
-import { alertsDue, changeOn, milestonesChanged, readingsOfCook } from './active-cook/active-cook';
-import { cookChangedMessage } from '../signalr/cook-changed';
+import { readingsOfCook, smokerReadyAndMilestonesDue } from './active-cook/active-cook';
+import { applyToActiveCook, cookChangedMessage } from './active-cook/active-cook-write';
 import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
-import { sendAlerts, type AlertOutcome, type TemperatureUnit } from './target-alerts';
+import { notifyOwner, type NotifyOutcome, type NotifyRequest } from './notifications/notifications';
+import type { TemperatureUnit } from './temperature-unit';
 import { updateCookActivity, updateFailedMessage } from './cook-activity';
 
 /**
@@ -47,14 +43,15 @@ import { updateCookActivity, updateFailedMessage } from './cook-activity';
  * A Reading that arrives after its Cook stopped changes nothing, and a Reading
  * taken before the running Cook started is not counted for it.
  *
- * ALERTS (#244). After the rules, Smoker Ready (the Smoker Ready
- * Notification, once per Smoker Target; #368) and each reached Milestone
- * whose reach has not been alerted is sent to every phone the cook's owner
- * registered (./target-alerts.ts), and recorded on the cook as alerted once
- * every phone's push has a final answer. Due alerts are worked out from the
- * stored cook, not from what this batch changed, so a reach whose alert did
- * not go out is sent again by the retry or by the cook's next batch. A cook
- * that is not running (stopped before a late reading arrived) sends nothing.
+ * NOTIFICATIONS (#244, #705). After the rules, Smoker Ready (once per Smoker
+ * Target; #368) and each reached Milestone whose Notification has not been
+ * sent go to the Notifications module (./notifications/), which sends them to
+ * every phone the cook's owner registered; the ones every phone answered are
+ * recorded on the cook (`notificationsSent`). Due Notifications are worked out
+ * from the stored cook, not from what this batch changed, so a reach whose
+ * Notification did not go out is sent again by the retry or by the cook's next
+ * batch. A cook that is not running (stopped before a late reading arrived)
+ * sends nothing.
  *
  * OPEN COOK PAGES (#734). When the write changed the state of one of the cook's
  * Milestones (one was reached), `cook_changed` goes to the cook's owner over
@@ -66,27 +63,27 @@ import { updateCookActivity, updateFailedMessage } from './cook-activity';
  * batch whose last retry fails too loses it; the page then shows the Milestone
  * on its next read.
  *
- * LOCK SCREEN (#250). After the alerts, the cook's lock-screen activity is
+ * LOCK SCREEN (#250). After the Notifications, the cook's lock-screen activity is
  * sent its update through the cook's broadcast channel (./cook-activity.ts):
  * about once a minute at low priority, at once at high priority when a probe
- * has reached its target since the last update. It runs after the alerts, so
+ * has reached its target since the last update. It runs after the Notifications, so
  * it never delays one, and a failure in it never throws: it costs that
  * update, which is due again with the next batch, never a retry of the batch.
  * Each channel call is logged with the cook id, and a failure before any call
  * (the device's unit, or the write after it) is one warning (#510).
  *
- * FAILURES. An owner read, a device lock read or a cook write that fails, or an alert Apple gave
- * no answer for (a network failure, a 5xx, a 429), makes the invocation
- * throw, after every other cook in the batch has been handled, so the host
- * retries the batch (the retry policy is on the registration in main.ts). The
- * rule ignores a reading it has already counted, so a retried batch does not
- * count a reading twice; an alert already recorded is not sent again. An
- * alert Apple refused for another reason is an answer: it is recorded and
- * not sent again. Missing APNs settings do not throw either, because a retry
- * cannot fix them and would hold up the rule for every cook on the partition:
- * nothing is sent or recorded, so the alert goes out (late-worded) with the
- * cook's next batch once the settings are in place. The one log line per
- * batch carries counts only: no ids and no push token.
+ * FAILURES. An owner read, a device lock read or a cook write that fails, or
+ * a Notification left unanswered (a network failure, a 5xx, a 429, the phones
+ * not read, or its record not written), makes the invocation throw, after
+ * every other cook in the batch has been handled, so the host retries the
+ * batch (the retry policy is on the registration in main.ts). The rule
+ * ignores a reading it has already counted, so a retried batch does not count
+ * a reading twice; a Notification already recorded is not sent again.
+ * Missing APNs settings (`unconfigured`) do not throw, because a retry cannot
+ * fix them and would hold up the rule for every cook on the partition:
+ * nothing is sent or recorded, so the Notification goes out (late-worded)
+ * with the cook's next batch once the settings are in place. The one log line
+ * per batch carries counts only: no ids and no push token.
  */
 
 /**
@@ -103,31 +100,27 @@ export const TARGETS_RETRY: RetryOptions = {
   maximumInterval: { minutes: 1 },
 };
 
-/** Injection seam: production reads owners from the devices container, cooks
- *  from the cooks container, phones from the users container and sends to
- *  Apple; tests pass fakes, a fake APNs transport and a fake clock. */
+/** Injection seam: production reads owners from the devices container and
+ *  cooks from the cooks container, and sends through the Notifications
+ *  module; tests pass fakes, a fake APNs transport and a fake clock. */
 export interface RecordTargetsReachedDeps {
   ownerOf(deviceId: string): Promise<string | undefined>;
   getRepository(): CooksRepository;
-  /** The owner's registered phones (#244). */
-  getPushTokens(): Pick<PushTokensRepository, 'listTokens' | 'remove'>;
-  /** The APNs client. Throws when its settings are missing. */
-  getApns(): Pick<ApnsClient, 'send'>;
+  /** Sends the due Notifications (#705, ./notifications/). Never throws. */
+  notifyOwner(request: NotifyRequest): Promise<NotifyOutcome>;
   /** The lock-screen activity's broadcast channels (#250). Throws when the
    *  APNs settings are missing. */
   getActivityChannels(): ActivityChannels;
-  /** The unit the cook's device shows temperatures in. */
+  /** The unit the cook's device shows temperatures in, for the lock screen. */
   temperatureUnitOf(userId: string, deviceId: string): Promise<TemperatureUnit>;
-  /** When an alert is sent: the late-reading wording and the accept-lag metric. */
+  /** When the batch arrived, when a Notification is recorded, the lock screen's clock. */
   now(): Date;
-  readonly meter: Meter;
 }
 
 const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
   ownerOf: async deviceId => (await getDevicesRepository().getDeviceOwner(deviceId)).userId,
   getRepository: getCooksRepository,
-  getPushTokens: getPushTokensRepository,
-  getApns: getSharedApnsClient,
+  notifyOwner: request => notifyOwner(request),
   getActivityChannels: getSharedApnsClient,
   temperatureUnitOf: async (userId, deviceId) => {
     const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
@@ -137,10 +130,6 @@ const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
     return ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
   },
   now: () => new Date(),
-  // Read at call time: see broadcast-temperature.ts.
-  get meter() {
-    return metrics.getMeter('meatgeek-api');
-  },
 };
 
 interface DeviceReadings {
@@ -165,19 +154,19 @@ export class TargetsNotRecordedError extends Error {
   ) {
     super(
       `recordTargetsReached failed for ${failedCooks} cook write(s), ${failedLookups} device lookup(s)` +
-        ` and ${unansweredAlerts} unanswered alert(s); the batch will be retried`
+        ` and ${unansweredAlerts} unanswered Notification(s); the batch will be retried`
     );
     this.name = 'TargetsNotRecordedError';
   }
 }
 
-/** What the alert step did for one cook. `unanswered` makes the batch retry. */
+/** What the Notification step did for one cook. `unanswered` makes the batch retry. */
 interface CookAlerts {
   readonly accepted: number;
   readonly unanswered: number;
   readonly refused: number;
   readonly deadTokens: number;
-  /** Due alerts not sent because the APNs settings are missing. Not retried. */
+  /** Due Notifications not sent because the APNs settings are missing. Not retried. */
   readonly unconfigured: number;
 }
 
@@ -221,10 +210,11 @@ async function updateActivity(
       // stored a different one since the cook was read.
       const used = cook.liveActivityChannelId;
       step = 'write';
-      await repository.updateActiveCook(
-        group.userId,
-        group.cookId,
-        changeOn({ kind: 'activityUpdated', channelId: used, fields: write })
+      // Bookkeeping: the Owner sees no change, so it never announces (#760).
+      await applyToActiveCook(
+        { userId: group.userId, cookId: group.cookId, correlationId: group.cookId },
+        { kind: 'activityUpdated', channelId: used, fields: write },
+        { repository }
       );
     }
     return outcome.sent === undefined ? 0 : 1;
@@ -239,61 +229,38 @@ async function updateActivity(
 }
 
 /**
- * Sends the cook's due alerts and records the ones every phone answered.
- * Never throws: a failure before Apple answered counts as unanswered.
+ * Sends the cook's due Smoker Ready and Milestone Notifications and records
+ * the ones every phone answered. Never throws: a record that fails counts as
+ * unanswered, so the retry sends them again.
  */
-async function alertCook(
+async function notifyCook(
   group: CookReadings,
   cook: StoredCookDocument,
   repository: CooksRepository,
   deps: RecordTargetsReachedDeps
 ): Promise<CookAlerts> {
-  const due = alertsDue(cook);
+  const due = smokerReadyAndMilestonesDue(cook);
   if (due.length === 0) {
     return NO_ALERTS;
   }
-  let outcome: AlertOutcome;
-  try {
-    const store = deps.getPushTokens();
-    const { tokens } = await store.listTokens(group.userId);
-    let send: ApnsClient['send'] = async () => {
-      throw new Error('no phone to send to');
-    };
-    let unit: TemperatureUnit = 'fahrenheit';
-    if (tokens.length > 0) {
-      let apns: Pick<ApnsClient, 'send'>;
-      try {
-        apns = deps.getApns();
-      } catch {
-        // The settings are missing: a retry cannot fix that. Left due.
-        return { ...NO_ALERTS, unconfigured: due.length };
-      }
-      send = push => apns.send(push);
-      unit = await deps.temperatureUnitOf(group.userId, group.deviceId);
-    }
-    outcome = await sendAlerts(cook, due, tokens, unit, {
-      send,
-      removeToken: async tokenId => {
-        await store.remove(group.userId, tokenId);
-      },
-      now: () => deps.now(),
-      meter: deps.meter,
-    });
-  } catch {
-    return { ...NO_ALERTS, unanswered: due.length };
-  }
-
+  const outcome = await deps.notifyOwner({
+    userId: group.userId,
+    deviceId: group.deviceId,
+    cook: { id: cook.id, name: cook.name },
+    due,
+  });
   let unanswered = outcome.unanswered;
-  if (outcome.done.length > 0) {
+  if (outcome.sent.length > 0) {
     try {
-      await repository.updateActiveCook(
-        group.userId,
-        group.cookId,
-        changeOn({ kind: 'alertsNotified', sent: outcome.done })
+      // Bookkeeping: the Owner sees no change, so it never announces (#760).
+      await applyToActiveCook(
+        { userId: group.userId, cookId: group.cookId, correlationId: group.cookId },
+        { kind: 'notificationsSent', sent: outcome.sent, at: deps.now() },
+        { repository }
       );
     } catch {
-      // The alerts went out but are not recorded: the retry sends them again.
-      unanswered += outcome.done.length;
+      // Sent but not recorded: the retry sends them again.
+      unanswered += outcome.sent.length;
     }
   }
   return {
@@ -301,7 +268,7 @@ async function alertCook(
     unanswered,
     refused: outcome.refused,
     deadTokens: outcome.deadTokens,
-    unconfigured: 0,
+    unconfigured: outcome.unconfigured,
   };
 }
 
@@ -337,8 +304,9 @@ export async function recordTargetsReachedHandler(
   }
 
   const repository = deps.getRepository();
-  // #734: one `cook_changed` per cook whose Milestones this batch changed, and
-  // on the host's retry one per running cook of the batch: the failed attempt's
+  // #734, #760: one `cook_changed` per cook whose Owner sees a change from
+  // this batch (the Active Cook write decides), and on the host's retry one
+  // per running cook of the batch: the failed attempt's
   // message was never delivered, and the retry cannot tell which cooks it named.
   const changed: SignalROutputMessage[] = [];
   const resend = (context.retryContext?.retryCount ?? 0) > 0;
@@ -353,33 +321,37 @@ export async function recordTargetsReachedHandler(
         if (cookId === undefined) {
           return noCook;
         }
-        // The Active Cook module builds the write (./active-cook/active-cook.ts).
-        const change = changeOn({
-          kind: 'readingsArrived',
-          deviceId: device.deviceId,
-          readings: device.readings,
-          arrivedAt,
-        });
-        // The version the write was made from: the last one `change` ran on.
-        let before: StoredCookDocument | undefined;
-        const result = await repository.updateActiveCook(device.userId, cookId, cook => {
-          before = cook;
-          return change(cook);
-        });
-        // A stale lock (its cook not running), or a cook on another device, counts nothing.
-        if (result.outcome === 'notActive' || result.stored.deviceId !== device.deviceId) {
+        // The Active Cook write (./active-cook/active-cook-write.ts).
+        const result = await applyToActiveCook(
+          { userId: device.userId, cookId, correlationId: context.invocationId },
+          {
+            kind: 'readingsArrived',
+            deviceId: device.deviceId,
+            readings: device.readings,
+            arrivedAt,
+          },
+          { repository }
+        );
+        // A stale lock (its cook not running), or a cook on another device,
+        // counts nothing. Readings name no Milestone or Alarm: never unknown.
+        if (
+          result.outcome === 'notActive' ||
+          result.outcome === 'unknownTarget' ||
+          result.stored.deviceId !== device.deviceId
+        ) {
           return noCook;
         }
-        // `before` is unset only when the write ran no change; then nothing changed.
-        if (resend || milestonesChanged(before ?? result.stored, result.stored)) {
-          changed.push(cookChangedMessage(device.userId, result.cook, context.invocationId));
-        }
+        changed.push(
+          ...(resend
+            ? [cookChangedMessage(device.userId, result.cook, context.invocationId)]
+            : result.messages)
+        );
         const counted = readingsOfCook(result.stored, device.readings);
         if (counted.length === 0) {
           return noCook;
         }
         const group: CookReadings = { ...device, cookId, readings: counted };
-        const alerts = await alertCook(group, result.stored, repository, deps);
+        const alerts = await notifyCook(group, result.stored, repository, deps);
         const activityUpdates = await updateActivity(
           group,
           result.stored,

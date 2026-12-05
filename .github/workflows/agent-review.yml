@@ -58,7 +58,9 @@ jobs:
           runner=ubuntu-latest
           if [[ -n "$MACOS_RUNNER" ]]; then
             if files=$(gh pr diff "$PR" --repo "$REPO" --name-only 2>/dev/null); then
-              grep -qE "$MACOS_PATHS" <<<"$files" && runner=$MACOS_RUNNER
+              # Only source changes there: a generated spec or config file (yaml, json, md) under
+              # the iOS paths needs no Xcode (meatgeekv2 #739, #722: an hour of macOS, no xcodebuild).
+              grep -E "$MACOS_PATHS" <<<"$files" | grep -vE '\.(ya?ml|json|md)$' | grep -q . && runner=$MACOS_RUNNER || true
             else
               runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
             fi
@@ -83,6 +85,9 @@ jobs:
       AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
       # Changes under these paths always wait for the owner.
       HOLD_PATHS: '^\.github/workflows/|^\.github/staged-workflows/|^apps/infrastructure/|(^|/)stryker\.|^tools/mutation/'
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      # The review's own code changes above this many lines wait for the owner.
+      REVIEW_FIX_LINES: 40
     steps:
       - uses: actions/checkout@v5
         with:
@@ -105,13 +110,22 @@ jobs:
           awk 'tolower($0) ~ /^[#* ]*(🙋 *)?(owner: do this before merging|left undone)/ {on=1; sub(/^.*([Mm]erging|[Ll]eft undone)[*: ]*/, ""); print; next}
                on && seen && /^[[:space:]]*$/ {on=0}
                on && /[^[:space:]]/ {seen=1}
-               on && (/^#/ || /^---/ || /Generated with/ || /claude\.ai\/code/ || tolower($0) ~ /check by hand|checks after merge|^(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]/) {on=0} on' <<<"$body" \
+               on && (/^#/ || /^---/ || /Generated with/ || /claude\.ai\/code/ || tolower($0) ~ /check by hand|checks? after merge|^(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]/) {on=0} on' <<<"$body" \
             | grep -viE '^\W*(nothing|none)\b' | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' > "$RUNNER_TEMP/owner-steps.md" || true
           [[ "$AUTOMERGE" == true ]] || { echo "this repository has not opted in to auto-merge"; exit 0; }
           ! grep -qE '\w' "$RUNNER_TEMP/owner-steps.md" || { echo "the pull request has steps for the owner"; exit 0; }
           ! grep -qiE '^\**door:?\**:?[[:space:]]*`?one-way' <<<"$body" || { echo "its Merge Danger says one-way door"; exit 0; }
           held=$(gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' | grep -E "$HOLD_PATHS" | head -5 || true)
-          [[ -z "$held" ]] || echo "it changes $(echo "$held" | paste -sd, - | sed 's/,/, /g')"
+          [[ -z "$held" ]] || { echo "it changes $(echo "$held" | paste -sd, - | sed 's/,/, /g')"; exit 0; }
+          # The reviewer's own fixes get no second review, so a large one waits for the owner
+          # (meatgeekv2 #739 changed retry semantics; #758's fix hung the iOS UI test).
+          # Counts lines the review run's non-merge commits changed outside tests and docs.
+          if [[ -n "${REVIEW_START:-}" ]] && git fetch -q origin "$HEAD_REF" 2>/dev/null; then
+            fixed=$(git log --no-merges --numstat --format= "$REVIEW_START..FETCH_HEAD" \
+              | { grep -vE '(^|/)(tests?|__tests__|e2e|fixtures|[A-Za-z]*Tests)/|\.(spec|test|testing)\.[a-z]+$|_test\.go$|\.(md|snap)$' || true; } \
+              | awk '$1 ~ /^[0-9]+$/ {n += $1 + $2} END {print n + 0}')
+            (( fixed <= REVIEW_FIX_LINES )) || echo "the review's own fixes changed $fixed lines of code (over $REVIEW_FIX_LINES), and nothing reviewed them"
+          fi
           EOF
 
       - id: hold
@@ -121,7 +135,9 @@ jobs:
           body=$(gh pr view "$PR" --repo "$REPO" --json body --jq '.body // ""')
           issue=$(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' <<<"$body" | head -1 | grep -oE '[0-9]+' || true)
           echo "issue=${issue:-none}" >> "$GITHUB_OUTPUT"
+          # Where the review starts: the hold rules count the review's own commits after it.
           reason=$(bash "$RUNNER_TEMP/hold.sh")
+          echo "REVIEW_START=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "Auto-merge before review: ${reason:-allowed}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Select Xcode
@@ -353,7 +369,7 @@ jobs:
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks the same way, with: gh pr checks <n> --watch --required --interval 30 (without --required only when the repository requires no checks): --required keeps a check from outside CI, such as a deploy preview, from ending the wait early. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then approve the pull request. The approval moves it into .github/workflows/ and turns on auto-merge. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments as if the workflow were already installed; never describe the staging. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. The label moves it into .github/workflows/ and turns on auto-merge; until then the staged file has not run, so the pull request's Checks after merge say the change first runs once it is installed. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
 
           prompt: |
             You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
@@ -364,6 +380,11 @@ jobs:
                with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`), and every rule in
                docs/agents/coding-standards.md and CODING_STANDARDS.md (when the repository has one) applied to
                the diff. Check claims in the pull request body against the code, not just the code against the issue.
+               Check verification coverage: list every behaviour the issue adds or fixes that a User or the owner
+               would notice, including the issue's Verification section when it has one, and find each one's proof
+               (a test in the diff, a step in the live or end-to-end proof, or a "Checks after merge" item). A
+               behaviour with no proof is a finding, and so is wiring a unit test cannot see (a route, binding,
+               registration or setting) with no test that reads the registration.
                Then the mutation findings. When AGENTS.md links a mutation testing doc, read it first: it says
                where the findings are (the report comment, any findings file in the run's artifacts) and how to
                suppress an equivalent mutant. Find the mutation run on this commit with
@@ -378,7 +399,10 @@ jobs:
                to a file and run `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews --method POST --input <file>`.
                Post nothing if there are no findings.
             3. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
-               Commit following AGENTS.md's conventions and push. Reply to each inline comment with what you
+               Commit following AGENTS.md's conventions and push. Wait for checks only with
+               `.github/agent-runner/wait-checks.sh ${{ github.event.pull_request.number }}` (see the rules on waiting): never
+               for an optional workflow such as an iOS build, and never after the pull request merged. When you pushed
+               nothing, the author's checks stand; don't run the repository's full pre-push check again. Reply to each inline comment with what you
                changed, or why it needs no change. Never run `az` itself, `terraform apply` or `supabase`, and never deploy.
             4. Sort the pull request body's sections, and fix them if the author misfiled anything:
                - "## Summary", "## Evidence", "## Merge Danger", after the owner section, written as the `pr` skill
@@ -388,9 +412,10 @@ jobs:
                - "## 🙋 Owner: do this before merging", right after the Closes line at the top: only what merging
                  needs first, such as a missing step, a secret, or a fix that needs the owner's account. A workflow
                  change is staged as the whole file under `.github/staged-workflows/`, never as a file the owner
-                 copies, and its step is exactly "Read the staged workflow in the diff, then approve
-                 the pull request." If the author asked the owner to move or paste a workflow by hand,
-                 stage it that way instead and take the staging out of any docs. Numbered steps, each saying exactly what to edit
+                 copies, and its step is exactly "Read the staged workflow in the diff, then add the
+                 install-workflows label." If the author asked the owner to move or paste a workflow by hand,
+                 stage it that way instead. Docs describe the workflow as it will be once installed; the "Checks
+                 after merge" say the change first runs once it is installed, never on the merge itself. Numbered steps, each saying exactly what to edit
                  or run and how to tell it worked; rewrite any step that is vague. Never an owner step: waiting for checks, starting CI, re-running a job, merging, or ignoring a failed check that is not required (say that in Evidence instead); the runner does all of those. A step that only the author could not do because of your tools (a read, a query, a dry run) is not an owner step either: do it now, or say in Evidence why it could not be done. Delete such steps. Keep the steps one list with
                  no blank lines inside it, and a `##` heading after the section. If there are none, the section
                  is the single line "Nothing, merges itself when green." (An older body's "Left undone" section

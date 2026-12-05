@@ -45,8 +45,8 @@
           {
             "patterns": [
               {
-                "group": ["**/active-cook/*", "!**/active-cook/active-cook"],
-                "message": "The Active Cook module's rules and stored-only types are private (#669): import from active-cook/active-cook."
+                "group": ["**/active-cook/*", "!**/active-cook/active-cook", "!**/active-cook/active-cook-write"],
+                "message": "The Active Cook module's rules and stored-only types are private (#669): import from active-cook/active-cook, or write through active-cook/active-cook-write (#760)."
               }
             ]
           }

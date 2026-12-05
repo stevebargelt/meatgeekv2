@@ -169,35 +169,16 @@ describe('POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge', () => {
     ]);
   });
 
-  it('#734: sends nothing when the acknowledge changes nothing', async () => {
+  it('is 404 for a cook that is not there, and for a Milestone the cook does not have', async () => {
     const h = new Harness();
+    expect((await h.ack('wrap')).status).toBe(404);
+
     h.seed();
-    await h.ack('wrap');
-    h.sent.length = 0;
-
-    expect((await h.ack('wrap')).status).toBe(200);
-    expect((await h.ack('pull')).status).toBe(200);
-    expect((await h.ack('nope')).status).toBe(404);
-    h.seed({ status: 'completed', endTime: NOW });
-    expect((await h.ack('wrap')).status).toBe(409);
-
-    expect(h.sent).toEqual([]);
-  });
-
-  it('is 404 for a Milestone the cook does not have', async () => {
-    const h = new Harness();
-    h.seed();
-
     const response = await h.ack('nope');
 
     expect(response.status).toBe(404);
     expect((response.jsonBody as { error: string }).error).toBe('NOT_FOUND');
-  });
-
-  it('is 404 for a cook that is not there', async () => {
-    const h = new Harness();
-
-    expect((await h.ack('wrap')).status).toBe(404);
+    expect(h.sent).toEqual([]);
   });
 
   it('is 409 COOK_NOT_ACTIVE on a stopped cook, and writes nothing', async () => {

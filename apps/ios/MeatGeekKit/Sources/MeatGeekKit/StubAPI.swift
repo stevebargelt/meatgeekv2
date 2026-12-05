@@ -241,6 +241,17 @@ extension StubAPI {
         let live = StubLive(cooks: cooks, clock: clock)
         api.negotiateHandler = { _ in await live.negotiate() }
         api.getCurrentTemperaturesHandler = { input in await live.current(input) }
+        // acknowledge-milestone.ts: an acknowledge that changed the Milestone
+        // also sends `cook_changed`; one that changed nothing sends nothing.
+        api.acknowledgeMilestoneHandler = { input in
+            let before = await cooks.get(.init(path: .init(cookId: input.path.cookId)))
+            let output = await cooks.acknowledge(input)
+            if case .ok(let ok) = output, let after = try? ok.body.json,
+               case .ok(let old) = before, (try? old.body.json) != after {
+                await live.sendCookChanged(after)
+            }
+            return output
+        }
         return (api, live)
     }
 

@@ -275,7 +275,7 @@ describe('start a cook from the Cooks page', () => {
     expect(optionTexts(form)).toEqual(['Choose a device', 'Brisket Box', 'Offset']);
   });
 
-  it('offers every device when the API reports more active cooks than one page holds (Read every page)', async () => {
+  it('offers every device when the API reports more active cooks than one page holds (Shared data: concurrent writes, every page)', async () => {
     const busy = makeCook({ id: 'cook-on-brisket-box', deviceId: BRISKET_BOX.id });
     const { requests } = fakeApi({
       activeCooks: () => jsonResponse(200, { cooks: [busy], limit: 100, hasMore: true }),

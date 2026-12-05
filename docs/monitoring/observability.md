@@ -71,7 +71,8 @@ The span carries six attributes, from `getStandardDimensions` in `correlation.ts
 | `component` | `function` |
 | `environment` | `ENVIRONMENT`, default `dev` |
 
-No other API span or log carries them. The storage path (IoT Hub routing Readings into Cosmos DB) runs no Function,
+No other API span or log carries all six; the one other API span that carries `device.id` is `claimDevice`, below.
+The storage path (IoT Hub routing Readings into Cosmos DB) runs no Function,
 so it records nothing of its own.
 
 The span lands as one `requests` row. The Azure Monitor exporter names a CONSUMER span's row after its
@@ -88,6 +89,20 @@ requests
 When the message had a `traceparent`, `operation_Id` is the Device's trace id; `customDimensions` holds the six
 attributes above.
 
+### One span per claim: `claimDevice`
+
+`POST /devices/claim` (`apps/api/src/functions/devices/claim-device.ts`) wraps each request in one span,
+`claimDevice`, from the `meatgeek-api` tracer. It carries:
+
+| Attribute | Value |
+| --- | --- |
+| `meatgeek.claim.outcome` | `unauthenticated`, `invalid`, `refused`, `twin_failed`, `created`, `retried`, `name_conflict` or `store_failed` |
+| `meatgeek.claim.refusal` | on a refusal only: `no_twin`, `no_code`, `wrong_code`, `generation_mismatch`, `expired`, `consumed` or `owned_by_other` |
+| `device.id` | the Device id from the request body, once the body is valid |
+
+The refusal reason is never returned to the caller (it gets 403 `CLAIM_REFUSED`); the span and the log line
+`claimDevice refused: <reason>` are where it shows.
+
 ### Metrics
 
 Recorded through the meter `meatgeek-api` and exported to `customMetrics`, pre-aggregated per minute (one
@@ -97,7 +112,7 @@ count/sum/min/max row per metric and attribute set). None carries a Device, User
 |---|---|---|---|---|
 | `meatgeek.reading.push_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner | push time − the Reading's timestamp (Device clock) | none; `negative: true` when the Reading is ahead of the push time (recorded as 0); `late: true` when the lag is over 10 s (`READING_TO_SCREEN_MS`), for the [`reading-to-screen`](#reading-to-screen-severity-2) alert where there is no browser RUM (#598) |
 | `meatgeek.reading.hub_lag_ms` | ms | `broadcastTemperature`, per Reading pushed to an Owner that carries `iothub-enqueuedtime` | `iothub-enqueuedtime` − the Reading's timestamp | none, or `negative: true` when the Reading is ahead of the hub time (recorded as 0) |
-| `meatgeek.alert.accept_lag_ms` | ms | `recordTargetsReached`, in `sendAlerts` (`apps/api/src/functions/cooks/target-alerts.ts`), per target alert APNs accepted | APNs acceptance time − the time the target was reached (Device clock) | none, or `late: true` when that is over 2 minutes (`LATE_READING_MS`); a negative lag is recorded as 0 |
+| `meatgeek.alert.accept_lag_ms` | ms | `recordTargetsReached`, in `notifyOwner` (`apps/api/src/functions/cooks/notifications/notifications.ts`), per Smoker Ready or Milestone Notification APNs accepted (never an Alarm's) | APNs acceptance time − the time the target was reached (Device clock) | none, or `late: true` when that is over 2 minutes (`isLate` in `notifications/wording.ts`); a negative lag is recorded as 0 |
 | `meatgeek.trigger.invocations` | `{invocation}` | every non-HTTP trigger, per invocation (#578) | 1 | `trigger` (the Function name), `outcome`: `success` or `error` (the handler threw; a handler that catches its own failures, like `broadcastTemperature`, always reports `success`) |
 | `meatgeek.trigger.duration_ms` | ms | the same, except an invocation whose start the clock could not read | the invocation's duration | the same |
 | `meatgeek.apns.pushes` | `{push}` | each APNs push: a target alert, a Smoker alarm, a Live Activity start or a broadcast to a Live Activity channel (#578); not the `apnsHealth` probe | 1 | `delivery` (`device` or `broadcast`), `push_type`, `outcome` (`accepted`, `rejected`, `error` when Apple never answered or no provider token), and on `rejected` Apple's `status` and `reason` |
@@ -265,6 +280,25 @@ traces
 
 About one `op=broadcast … status=200 event=update` a minute while readings arrive means the server sends and Apple accepts; if the lock screen still does not move, the phone's activity is not subscribed to that channel (it was started without it, or on an earlier one). No broadcast lines at all, with readings arriving, means the server is not sending: look for `activity update failed` and for the cook's `liveActivityChannelId`. Info traces are sampled with the rest of App Insights' telemetry (`host.json`), so under load a minute may be missing from the query without being missing from Apple.
 
+## The MeatGeek health workbook
+
+One workbook, **MeatGeek health**, shows how MeatGeek is doing on one page (#600). Open it in the portal: Monitor →
+Workbooks, or the resource group `meatgeek-v2-dev-rg` → `MeatGeek health`. Terraform manages it in
+`apps/infrastructure/modules/monitoring/workbook.tf`; its queries are written there, and a change made in the portal
+is overwritten on the next apply. One time range (default 24 hours) applies to every panel.
+
+| Section | Panels | Reads |
+| --- | --- | --- |
+| User-journey objectives | each of the [five objectives](#user-journey-objectives-severity-2), its threshold in the title: Reading to screen (web, or the API's push lag without browser RUM; iOS), API success per route, Sign-in success (web; iOS), Lock-screen Activity updates (minutes with a Cook's Readings, and those with no accepted update), Device Silent (`silent=` of the `deviceSilence` line) | the same tables and metrics as the alerts |
+| RED per service | API HTTP per route (requests, 5xx, 4xx, p50 and p95 duration); API triggers (`meatgeek.trigger.*`); [data-pusher](#data-pusher-metrics) (operations per second by outcome, p95 duration); [device-controller](#device-controller-red-metrics) (HTTP requests per second, p95 duration, probe read errors per Port) | App Insights; the Azure Monitor workspace in PromQL for the Device |
+| Devices | per Device id: the last Reading the API received (`broadcastTemperature reading`), the outbound queue's depth and oldest age, collector health (how many of data-pusher's once-a-minute exports its collector delivered in each 15 minutes: 15 when healthy, fewer or a gap when the collector, its certificate or the network is down), the IoT Hub connection | App Insights; the Azure Monitor workspace |
+
+A panel whose data is not in the environment is left out: without browser RUM (`browser_rum_enabled`) the web panels,
+without the Azure Monitor workspace (`device_metrics_enabled`) the iOS, data-pusher, device-controller, queue and
+collector panels. The Prometheus panels need **Monitoring Data Reader** on `<prefix>-amw` for whoever opens the
+workbook (reading the workspace is a data-plane action, which Owner and Contributor do not include); without it those
+panels cannot load. The KQL panels need only read access to App Insights and the Log Analytics workspace.
+
 ## Live alerts: what each one means and what to do
 
 These are the alerts live in dev today. All of them except the subscription budget are Terraform-managed in `apps/infrastructure/modules/monitoring/main.tf`; the subscription budget is created by an operator script, see [Budgets](#budgets). Every alert emails the action group `<prefix>-alerts` (in dev, `meatgeek-v2-dev-alerts`), except the resource-group budget, which emails the same address (`admin_email`) directly. The conditions below are copied from `main.tf`.
@@ -372,7 +406,8 @@ log search rule cannot read, so the same two objectives for iOS are Prometheus r
 
 #### `ios-rum` (severity 2)
 
-A Prometheus rule group on the Azure Monitor workspace `<prefix>-amw`, evaluated every 5 minutes, each rule resolving
+A Prometheus rule group on the Azure Monitor workspace `<prefix>-amw`, evaluated every 5 minutes. A rule fires when its
+condition holds for 5 minutes (`for` = `PT5M`, two evaluations in a row; Azure refuses less than 1 minute) and resolves
 itself 10 minutes after its condition stops holding. Only where `device_metrics_enabled` is true (dev): the workspace
 exists only there. The iOS app records both metrics as OTLP explicit histograms and exports them every 30 s with delta
 temporality (`OpenTelemetryAppMetrics.swift`); the API forwards them. Azure stores such a histogram under its base name
@@ -415,7 +450,7 @@ Cost data reaches budgets several hours late, and Azure evaluates them a few tim
 ## Planned
 
 [#433](https://github.com/stevebargelt/meatgeekv2/issues/433) specifies the rest and splits it into tickets. In
-short, none of this exists yet:
+short, the pieces are built but no Device has been seen sending through them yet:
 
 - Device traces, metrics and logs in Azure Monitor, through a collector on the Pi
   ([ADR 0022](../adr/0022-edge-telemetry-reaches-azure-monitor-through-native-otlp.md)). In dev, `modules/native-otlp`
@@ -424,8 +459,6 @@ short, none of this exists yet:
   and the Function App only. Onboarding installs the collector on the Pi (#584), but no Pi has been seen sending to
   them yet. `apps/infrastructure/otel-collector/` holds the config of an
   earlier, Container App design that Terraform no longer deploys.
-- One "MeatGeek health" workbook. Today `modules/monitoring/main.tf` deploys only a placeholder,
-  `<prefix>-observability`, whose one text item reads "Populated in ticket #6".
 
 Already in dev, with nothing seen arriving yet: the metrics end of the Device path. `modules/device-metrics` (#582)
 takes OTLP metrics at the `device_metrics_otlp_endpoint` output into the Azure Monitor workspace

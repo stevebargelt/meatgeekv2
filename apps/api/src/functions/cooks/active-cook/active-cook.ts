@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type {
   Cook,
   Cut,
@@ -50,7 +52,6 @@ import {
   startSmoker,
   type SmokerRuleState,
 } from './smoker-rule';
-import type { DueAlert } from '../target-alerts';
 
 /**
  * #669: the module's public surface. Everything else in this folder (the
@@ -59,14 +60,7 @@ import type { DueAlert } from '../target-alerts';
  * outside the folder.
  */
 export type { ActiveCookStoredFields } from './stored-types';
-export {
-  ALARM_CATEGORY,
-  alarmPayload,
-  alarmText,
-  deviceSilentText,
-  foodProbeLostText,
-  type Alarm,
-} from './alarm-rule';
+export type { Alarm } from './alarm-rule';
 export { DEVICE_SILENT_MS } from './device-silent-rule';
 export { invalidCuts, type CutInput, type MilestoneInput } from './milestone-rule';
 export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from './smoker-rule';
@@ -93,8 +87,7 @@ export { DEFAULT_SMOKER_RANGE, invalidSmokerRange, invalidSmokerTarget } from '.
  * It handles Readings arrived (#666), the Owner's commands on an Active
  * Cook (#668): Smoker Target set, Smoker Range set, Cuts edited, Milestone
  * acknowledged and Alarm acknowledged, and the bookkeeping of what was sent
- * (#667): Alerts notified, Alarm notified, Activity updated and Activity
- * restarted. The bookkeeping events write only what they record: no legacy
+ * (#667, #705): Notifications sent, Activity updated and Activity restarted. The bookkeeping events write only what they record: no legacy
  * cleanup, as before. Stop's fields come from {@link storedCookRules}, which
  * the repository asks instead of importing a rule (#667). #297: Device Silent
  * (./device-silent-rule.ts) is heard on Readings arrived and raised on
@@ -190,23 +183,58 @@ interface AlarmAcknowledged {
 }
 
 /**
- * #244, #368: the Smoker Ready and Milestone alerts in `sent` were answered
- * by every phone. Each is recorded only while the Cook still holds the
- * `reachedAt` it was sent for. Nothing new to record: no write.
+ * #705 — a Notification the Cook owes its Owner: Smoker Ready, a Milestone's
+ * reach, or an Alarm's. Each carries everything its wording needs, so the
+ * Notifications module (../notifications/) reads nothing else of the Cook.
+ * All temperatures are °F.
+ *
+ * Smoker Ready: `reachedAt` is its `readyAt`, `temperature` the Smoker Probe on
+ * that Reading. A Smoker out of Range Alarm's `smokerTarget` is the current
+ * Smoker Target: a Smoker Target change clears the Alarm, so it is the one it
+ * was raised against.
  */
-interface AlertsNotified {
-  readonly kind: 'alertsNotified';
-  readonly sent: readonly DueAlert[];
-}
+export type DueNotification =
+  | {
+      readonly kind: 'smokerReady';
+      readonly reachedAt: string;
+      readonly temperature: number;
+    }
+  | {
+      readonly kind: 'milestone';
+      readonly milestoneId: string;
+      readonly cutName: string;
+      readonly action: string;
+      readonly reachedAt: string;
+      readonly temperature: number;
+    }
+  | {
+      readonly kind: 'smokerOutOfRange';
+      readonly alarmId: string;
+      readonly temperature?: number;
+      readonly smokerTarget?: number;
+    }
+  | {
+      readonly kind: 'foodProbeLost';
+      readonly alarmId: string;
+      readonly foodPort?: FoodPort;
+      /** The Cut on the Food Port, while it is still on the Cook. */
+      readonly cutName?: string;
+    }
+  | { readonly kind: 'deviceSilent'; readonly alarmId: string };
+
+/** Smoker Ready or a Milestone's reach: the Notifications the Readings handler sends. */
+type ReachNotification = Extract<DueNotification, { readonly kind: 'smokerReady' | 'milestone' }>;
 
 /**
- * #296: the Notifications of the Alarms `alarmIds` were sent at `at` (server
- * clock), so each repeats only after the interval. An Alarm cleared since is
- * not recorded; none still open: no write.
+ * #244, #296, #368, #705: the Notifications in `sent` were answered by every
+ * phone at `at` (server clock). Smoker Ready and each Milestone are recorded
+ * by their `reachedAt`, only while the Cook still holds it; each Alarm by
+ * `at`, so it repeats only after the interval, and only while it is open.
+ * Nothing new to record: no write.
  */
-interface AlarmNotified {
-  readonly kind: 'alarmNotified';
-  readonly alarmIds: readonly string[];
+interface NotificationsSent {
+  readonly kind: 'notificationsSent';
+  readonly sent: readonly DueNotification[];
   readonly at: Date;
 }
 
@@ -250,8 +278,7 @@ export type ActiveCookEvent =
   | CutsEdited
   | MilestoneAcknowledged
   | AlarmAcknowledged
-  | AlertsNotified
-  | AlarmNotified
+  | NotificationsSent
   | ActivityUpdated
   | ActivityRestarted;
 
@@ -409,25 +436,27 @@ function afterAlarmAcknowledged(
   return after === undefined || after === before ? undefined : alarmFields(after);
 }
 
-function afterAlertsNotified(
+function afterNotificationsSent(
   cook: StoredCookDocument,
-  event: AlertsNotified
+  event: NotificationsSent
 ): Partial<StoredCookDocument> | undefined {
-  const next = recordAlerted(cook, event.sent);
-  return next.smokerReadyAlerted === cook.smokerReadyAlerted &&
-    JSON.stringify(next.milestonesAlerted) === JSON.stringify(cook.milestonesAlerted)
-    ? undefined
-    : next;
-}
-
-function afterAlarmNotified(
-  cook: StoredCookDocument,
-  event: AlarmNotified
-): Partial<StoredCookDocument> | undefined {
+  const fields: Partial<StoredCookDocument> = {};
+  if (event.sent.some(n => n.kind === 'smokerReady' || n.kind === 'milestone')) {
+    const next = recordAlerted(cook, event.sent);
+    if (
+      next.smokerReadyAlerted !== cook.smokerReadyAlerted ||
+      JSON.stringify(next.milestonesAlerted) !== JSON.stringify(cook.milestonesAlerted)
+    ) {
+      Object.assign(fields, next);
+    }
+  }
   const before = alarmStateOf(cook);
   let state = before;
-  for (const alarmId of event.alarmIds) state = recordAlarmNotified(state, alarmId, event.at);
-  return state === before ? undefined : alarmFields(state);
+  for (const n of event.sent) {
+    if ('alarmId' in n) state = recordAlarmNotified(state, n.alarmId, event.at);
+  }
+  if (state !== before) Object.assign(fields, alarmFields(state));
+  return Object.keys(fields).length === 0 ? undefined : fields;
 }
 
 function fieldsOn(
@@ -449,10 +478,8 @@ function fieldsOn(
       return afterMilestoneAcknowledged(cook, event);
     case 'alarmAcknowledged':
       return afterAlarmAcknowledged(cook, event);
-    case 'alertsNotified':
-      return afterAlertsNotified(cook, event);
-    case 'alarmNotified':
-      return afterAlarmNotified(cook, event);
+    case 'notificationsSent':
+      return afterNotificationsSent(cook, event);
     case 'activityUpdated':
     case 'activityRestarted':
       // Only onto the channel the update or restart used.
@@ -463,8 +490,7 @@ function fieldsOn(
 /** The bookkeeping events: they write only what they record (no legacy cleanup). */
 function isBookkeeping(event: ActiveCookEvent): boolean {
   return (
-    event.kind === 'alertsNotified' ||
-    event.kind === 'alarmNotified' ||
+    event.kind === 'notificationsSent' ||
     event.kind === 'activityUpdated' ||
     event.kind === 'activityRestarted'
   );
@@ -583,36 +609,84 @@ export function openSmokerAlarm(cook: StoredCookDocument): Alarm | undefined {
 }
 
 /** Whether the Cook has the Alarm `alarmId`, open or not. */
-export function hasAlarm(cook: StoredCookDocument, alarmId: string): boolean {
+function hasAlarm(cook: StoredCookDocument, alarmId: string): boolean {
   return alarmStateOf(cook).alarms.some(a => a.id === alarmId);
 }
 
 /** Whether one of the Cook's Cuts has the Milestone `milestoneId`, in any state. */
-export function hasMilestone(cook: StoredCookDocument, milestoneId: string): boolean {
+function hasMilestone(cook: StoredCookDocument, milestoneId: string): boolean {
   return milestoneStateOf(cook).cuts.some(cut => cut.milestones.some(m => m.id === milestoneId));
 }
 
 /**
- * #734: whether a Milestone of the Cook is in another state in `after` than in
- * `before` (reached, acknowledged, or one added or removed).
+ * #760: the public Cook fields the Owner does not see. A Live Activity write
+ * changes the channel, which only the phone's lock screen uses.
  */
-export function milestonesChanged(before: StoredCookDocument, after: StoredCookDocument): boolean {
-  const states = (cook: StoredCookDocument) =>
-    JSON.stringify(
-      milestoneStateOf(cook).cuts.flatMap(cut => cut.milestones.map(m => [m.id, m.state]))
-    );
-  return states(before) !== states(after);
+const FIELDS_THE_OWNER_DOES_NOT_SEE = ['liveActivityChannelId'] as const;
+
+/**
+ * #760: whether the Owner sees a change from `before` to `after`: the public
+ * Cook ({@link toCook}) of each, minus {@link FIELDS_THE_OWNER_DOES_NOT_SEE},
+ * differ. Stored-only fields (the rules' state, what was notified) never count;
+ * a new public field counts by default.
+ */
+export function ownerSeesChange(before: StoredCookDocument, after: StoredCookDocument): boolean {
+  const seen = (document: StoredCookDocument): unknown => {
+    const cook: Record<string, unknown> = { ...toCook(document) };
+    for (const field of FIELDS_THE_OWNER_DOES_NOT_SEE) delete cook[field];
+    // As the Owner gets it, JSON: a field set to `undefined` is no field.
+    return JSON.parse(JSON.stringify(cook));
+  };
+  // Field order differs once a derived field is first stored: compare values.
+  return !isDeepStrictEqual(seen(before), seen(after));
 }
 
-/** The Cook's alerts not yet sent: Smoker Ready first, then the reached Milestones in Cut order. */
-export function alertsDue(cook: StoredCookDocument): DueAlert[] {
-  return dueAlerts(cook);
+/**
+ * #760: whether `event` names a Milestone or an Alarm the Cook does not have.
+ * Every other event has no target and is never unknown.
+ */
+export function namesUnknownTarget(cook: StoredCookDocument, event: ActiveCookEvent): boolean {
+  if (event.kind === 'milestoneAcknowledged') return !hasMilestone(cook, event.milestoneId);
+  if (event.kind === 'alarmAcknowledged') return !hasAlarm(cook, event.alarmId);
+  return false;
 }
 
-/** The Cook's open, unacknowledged Alarms whose Notification is due again at `now`. None once it stopped. */
-export function alarmsDueToRepeat(cook: StoredCookDocument, now: Date): Alarm[] {
+/**
+ * The Cook's Smoker Ready and Milestone Notifications not yet sent: Smoker
+ * Ready first, then the reached Milestones in Cut order. The Readings handler
+ * asks; the Alarm timer asks {@link alarmsDue}, so the two never send the same
+ * Notification at once.
+ */
+export function smokerReadyAndMilestonesDue(cook: StoredCookDocument): ReachNotification[] {
+  return dueSmokerReadyAndMilestones(cook);
+}
+
+/** The Notifications of the Cook's open, unacknowledged Alarms due at `now`. None once it stopped. */
+export function alarmsDue(cook: StoredCookDocument, now: Date): DueNotification[] {
   if (cook.status !== 'active') return [];
-  return dueAlarmNotifications(alarmStateOf(cook), now);
+  const grill = cook.targetTemps?.grill;
+  const smokerTarget = typeof grill === 'number' ? grill : undefined;
+  const cuts = cutsOf(cook);
+  return dueAlarmNotifications(alarmStateOf(cook), now).map((alarm): DueNotification => {
+    switch (alarm.kind) {
+      case 'smokerOutOfRange':
+        return {
+          kind: alarm.kind,
+          alarmId: alarm.id,
+          temperature: alarm.temperature,
+          smokerTarget,
+        };
+      case 'foodProbeLost':
+        return {
+          kind: alarm.kind,
+          alarmId: alarm.id,
+          foodPort: alarm.foodPort,
+          cutName: cuts.find(c => c.id === alarm.cutId)?.name,
+        };
+      case 'deviceSilent':
+        return { kind: alarm.kind, alarmId: alarm.id };
+    }
+  });
 }
 
 /**
@@ -1053,8 +1127,8 @@ function alarmsOnStop(
 }
 
 /**
- * #244, #368 — which Smoker Ready and Milestone alerts a stored Cook still owes
- * (../target-alerts.ts sends them), and what it records once they are sent.
+ * #244, #368 — which Smoker Ready and Milestone Notifications a stored Cook
+ * still owes (../notifications/ sends them), and what it records once they are sent.
  */
 
 /** Smoker Ready's `readyAt` and temperature, when the cook's Smoker is ready. */
@@ -1071,12 +1145,12 @@ function smokerReadyAlertedOf(cook: StoredCookDocument): string | undefined {
   return cook.smokerReadyAlerted ?? cook.targetsAlerted?.grill;
 }
 
-/** The cook's alerts not yet sent: Smoker Ready first, then the Milestones in Cut order. */
-function dueAlerts(cook: StoredCookDocument): DueAlert[] {
-  const due: DueAlert[] = [];
+/** The cook's Notifications not yet sent: Smoker Ready first, then the Milestones in Cut order. */
+function dueSmokerReadyAndMilestones(cook: StoredCookDocument): ReachNotification[] {
+  const due: ReachNotification[] = [];
   const ready = smokerReadyOf(cook);
   if (ready !== undefined && smokerReadyAlertedOf(cook) !== ready.at) {
-    due.push({ kind: 'smokerReady', reachedAt: ready.at, targetF: ready.temperature });
+    due.push({ kind: 'smokerReady', reachedAt: ready.at, temperature: ready.temperature });
   }
   const alerted = milestonesAlertedOf(cook);
   for (const cut of milestoneStateOf(cook).cuts) {
@@ -1089,7 +1163,7 @@ function dueAlerts(cook: StoredCookDocument): DueAlert[] {
         cutName: cut.name,
         action: m.action,
         reachedAt: m.reachedAt,
-        targetF: m.temperature,
+        temperature: m.temperature,
       });
     }
   }
@@ -1104,7 +1178,7 @@ function dueAlerts(cook: StoredCookDocument): DueAlert[] {
  */
 function recordAlerted(
   cook: StoredCookDocument,
-  done: readonly DueAlert[]
+  done: readonly DueNotification[]
 ): { smokerReadyAlerted?: string; milestonesAlerted?: Record<string, string> } {
   const readyAt = smokerReadyOf(cook)?.at;
   // A sent alert's `reachedAt` is always a time, so none matches when the

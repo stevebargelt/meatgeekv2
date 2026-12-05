@@ -6,7 +6,6 @@ import type {
   TemperatureReading,
 } from '@meatgeekv2/api-interfaces';
 
-import { toDisplayUnit, unitSymbol, type TemperatureUnit } from '../target-alerts';
 import type { AlarmRuleStored } from './stored-types';
 
 /**
@@ -68,8 +67,8 @@ import type { AlarmRuleStored } from './stored-types';
  * (`stored.notifiedAt`, server clock), quiet hours included. The repeat runs
  * on the clock ({@link dueAlarmNotifications} takes `now`), so it goes out
  * without a new Reading. Acknowledging stops the repeats; the Alarm stays open
- * until the Smoker is back in Range. The push is time-sensitive, with category
- * {@link ALARM_CATEGORY} and the `alarmId` for the app's Acknowledge action.
+ * until the Smoker is back in Range. The Notifications module
+ * (../notifications/) words and sends it.
  *
  * Every function returns the same object when nothing changed, so the caller
  * can skip the write. None mutates its arguments.
@@ -83,9 +82,6 @@ export const FOOD_PROBE_LOST_MS = 30 * 1000;
 
 /** How often an unacknowledged Alarm's Notification repeats. */
 export const ALARM_REPEAT_MS = 2 * 60 * 1000;
-
-/** The notification category of an Alarm: the iPhone app's Acknowledge action. */
-export const ALARM_CATEGORY = 'ALARM_RAISED';
 
 export type { Alarm, AlarmKind };
 
@@ -421,61 +417,4 @@ export function recordAlarmNotified(
   }
   notifiedAt[alarmId] = at.toISOString();
   return { ...state, stored: withStored({ ...state.stored, notifiedAt }) };
-}
-
-/** "Sunday brisket: Smoker out of Range at 300 °F (target 225 °F)", in the device's unit. */
-export function alarmText(input: {
-  readonly alarm: Alarm & { readonly temperature: number };
-  readonly cookName: string;
-  readonly target: number;
-  readonly unit: TemperatureUnit;
-}): string {
-  const symbol = unitSymbol(input.unit);
-  const reading = `${toDisplayUnit(input.alarm.temperature, input.unit)} ${symbol}`;
-  const target = `${toDisplayUnit(input.target, input.unit)} ${symbol}`;
-  return `${input.cookName}: Smoker out of Range at ${reading} (target ${target})`;
-}
-
-/**
- * "Sunday cook: Food Probe Lost for Pork butt on Food Port 2", or without
- * the Cut once it is gone from the Cook.
- */
-export function foodProbeLostText(input: {
-  readonly alarm: Alarm;
-  readonly cookName: string;
-  readonly cuts: readonly Pick<Cut, 'id' | 'name'>[];
-}): string {
-  const port = `Food Port ${input.alarm.foodPort}`;
-  const cut = input.cuts.find(c => c.id === input.alarm.cutId);
-  return cut === undefined
-    ? `${input.cookName}: Food Probe Lost on ${port}`
-    : `${input.cookName}: Food Probe Lost for ${cut.name} on ${port}`;
-}
-
-/**
- * #297: "Sunday cook: Device Silent, not Live for 2 minutes". Not Live, not
- * "no Reading": the last Reading came one Live window (3 reading intervals)
- * before those 2 minutes began.
- */
-export function deviceSilentText(input: { readonly cookName: string }): string {
-  return `${input.cookName}: Device Silent, not Live for 2 minutes`;
-}
-
-/** The APNs payload of an Alarm's Notification. No token, no user id. */
-export function alarmPayload(
-  cookId: string,
-  alarm: Alarm,
-  title: string
-): { aps: Record<string, unknown>; [key: string]: unknown } {
-  return {
-    aps: {
-      alert: { title },
-      sound: 'default',
-      'interruption-level': 'time-sensitive',
-      'thread-id': cookId,
-      category: ALARM_CATEGORY,
-    },
-    cookId,
-    alarmId: alarm.id,
-  };
 }
