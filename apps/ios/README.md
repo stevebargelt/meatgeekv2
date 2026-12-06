@@ -244,7 +244,11 @@ which exports every 30 s as OTLP/HTTP protobuf to `POST /otlp/v1/metrics`:
 and `error.type`; a cancelled one, or one refused because the User must sign
 in again, is not counted); `sign_in_success` (1 or 0
 per interactive sign-in, none when cancelled); and `reading_to_screen_ms` (a
-pushed Reading's Device timestamp to the live panel showing it). UI test mode
+pushed Reading's Device timestamp to the live panel showing it). An export
+refused because the User is not signed in yet is held in memory, at most 20
+metrics, and goes out with the first export after sign-in, so a launch that
+needs an interactive sign-in still reports `app_launch_ms` (#766); one refused
+for any other reason is dropped. UI test mode
 records nothing. Screens do not hold the client:
 they call it through `SessionModel.perform`, which ends the session on a 401
 (see [Sign-in](#sign-in)). Each operation is a method named after its
