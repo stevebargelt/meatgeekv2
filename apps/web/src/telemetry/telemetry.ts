@@ -1,9 +1,10 @@
 /**
- * Custom events and metrics for browser RUM. Code anywhere in the app calls
- * `trackMetric` and `trackEvent`; they go to the Application Insights SDK
- * once `startRum` (src/telemetry/rum.ts) has set it as the sink, and nowhere
- * while RUM is off (no `rumConnectionString`, locally, in tests). They never
- * throw: the app works without telemetry.
+ * Custom events and metrics, and page views, for browser RUM. Code anywhere
+ * in the app calls `trackMetric` and `trackEvent` (the router calls
+ * `trackPageView`); they go to the Application Insights SDK once `startRum`
+ * (src/telemetry/rum.ts) has set the sink, and nowhere while RUM is off (no
+ * `rumConnectionString`, locally, in tests). They never throw: the app works
+ * without telemetry.
  *
  * In App Insights a metric is a row of `customMetrics` (`name`, `value`,
  * `customDimensions` = the properties) and an event a row of `customEvents`.
@@ -12,10 +13,12 @@
 /** Properties recorded with an event or metric, as custom dimensions. */
 export type TelemetryProperties = Record<string, string>;
 
-/** The slice of the SDK's `ApplicationInsights` that receives events and metrics. */
+/** Where events, metrics and page views go: browser RUM's SDK, once started. */
 export interface TelemetrySink {
   trackEvent(event: { name: string }, properties?: TelemetryProperties): void;
   trackMetric(metric: { name: string; average: number }, properties?: TelemetryProperties): void;
+  /** The app shows `path` (pathname and query); a page view when it differs from the last. */
+  trackPageView(path: string): void;
 }
 
 /**
@@ -40,6 +43,11 @@ export function trackMetric(name: string, value: number, properties?: TelemetryP
 /** Records one event `name`. */
 export function trackEvent(name: string, properties?: TelemetryProperties): void {
   record(() => sink?.trackEvent({ name }, properties));
+}
+
+/** The router has arrived at `path` (pathname and query, no hash). */
+export function trackPageView(path: string): void {
+  record(() => sink?.trackPageView(path));
 }
 
 function record(send: () => void): void {
