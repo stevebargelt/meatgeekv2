@@ -1,20 +1,29 @@
-// Starts a Cook on the Verification Device (scripts/device.sh) from its Devices row, has the
-// Device send one Reading and then go quiet, waits for the Device Silent Alarm, shows it on the
-// Cook page, acknowledges it there, has the Device send again so the Alarm clears, and stops
-// the Cook. Needs the Device claimed by this User with no Active Cook, and an API build that has
-// the Device Silent timer (#756). Takes about 5 minutes: the Device must stop being Live (3
-// reading intervals after its last Reading), then stay that way 2 minutes, and the timer runs
-// every 30 s.
+// Starts a Cook on the Verification Device (scripts/device.sh) from its Devices row and keeps
+// its Cook page open, never reloading it, while:
+//   1. the Device sends 2 minutes of Readings: the page reads the Cook no extra time, since
+//      nothing the Owner sees changed (#760: no cook_changed for ordinary Readings);
+//   2. the Device goes quiet: the Device Silent Alarm appears on the page by itself (#760:
+//      the Device Silent timer announces it with cook_changed);
+//   3. the Alarm is acknowledged through the API, as another phone or page would: the page
+//      shows it Acknowledged (#760: acknowledgeAlarm announces);
+//   4. the Device sends again: the Alarm clears from the page (the Readings handler announces).
+// Then it stops the Cook. Needs the Device claimed by this User with no Active Cook, and an API
+// build with #760 (Deploy Dev App after dbf1a8c1). Takes about 7 minutes: 2 minutes of
+// Readings, then the Device must stop being Live (3 reading intervals after its last Reading),
+// stay that way 2 minutes, and the timer runs every 30 s.
 //
-// No push announces an Alarm (cook_changed is for Milestones only), so the journey waits on the
-// API and then reloads the page, the way a User would see it.
+// The page is never reloaded and never navigates after the Cook starts: a reload would hide a
+// missing announcement. The journey counts the page's own GET /cooks/{id} reads per phase
+// (steps.log) and fails on any main-frame navigation.
 import { expect } from '@playwright/test';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, createWriteStream } from 'node:fs';
 import { resolve } from 'node:path';
 import { verificationDevice } from '../scripts/device.mjs';
 
+const READINGS = 60; // 2 minutes at 2 s
 const RAISE_CAP_MS = 7 * 60_000;
+const SHOW_CAP_MS = 60_000;
 const CLEAR_CAP_MS = 90_000;
 
 export default async function ({ page, shot, step, api, evidenceDir }) {
@@ -30,15 +39,30 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
 
   const repo = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
   const simdevice = resolve(repo, 'apps/data-pusher/dist/simdevice');
+  const simLog = resolve(evidenceDir, 'simdevice.log');
   const sendOne = label => {
     const r = spawnSync(simdevice, ['--twin', '--count', '1', '--interval', '2s'], {
       env: process.env,
       encoding: 'utf8',
     });
-    appendFileSync(resolve(evidenceDir, 'simdevice.log'), `--- ${label}\n${r.stdout}${r.stderr}`);
+    appendFileSync(simLog, `--- ${label}\n${r.stdout}${r.stderr}`);
     if (r.status !== 0)
       throw new Error(`simdevice (${label}) exited ${r.status}; see simdevice.log`);
   };
+  const sendFor = (count, label) =>
+    new Promise((done, fail) => {
+      appendFileSync(simLog, `--- ${label}\n`);
+      const out = createWriteStream(simLog, { flags: 'a' });
+      const child = spawn(simdevice, ['--twin', '--count', String(count), '--interval', '2s'], {
+        env: process.env,
+      });
+      child.stdout.pipe(out);
+      child.stderr.pipe(out);
+      child.on('error', fail);
+      child.on('close', code =>
+        code === 0 ? done() : fail(new Error(`simdevice (${label}) exited ${code}`))
+      );
+    });
   const silentAlarm = async id =>
     ((await api('GET', `/cooks/${id}`)).body.alarms ?? []).find(a => a.kind === 'deviceSilent');
 
@@ -53,46 +77,79 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await expect(page).toHaveURL(/\/cooks\/[0-9a-f-]{36}$/);
     cookId = page.url().split('/').pop();
     step(`started "${name}" ${cookId}`);
+    await expect(page.locator('dt:text-is("Status") + dd')).toHaveText('active');
 
-    sendOne('one Reading, then silence');
-    step('the Device sent one Reading for the Cook and went silent');
+    // From here the page must update itself: no reload, no navigation.
+    let navigations = 0;
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) navigations += 1;
+    });
+    let cookReads = 0;
+    page.on('request', r => {
+      if (r.method() === 'GET' && new URL(r.url()).pathname.endsWith(`/cooks/${cookId}`))
+        cookReads += 1;
+    });
+    const readsSince = start => cookReads - start;
+    const noNavigation = where => {
+      if (navigations > 0)
+        throw new Error(`the Cook page navigated or reloaded (${navigations}) ${where}`);
+    };
+
+    // 1. Ordinary Readings: nothing the Owner sees changes, so nothing is announced.
+    let mark = cookReads;
+    await sendFor(READINGS, `${READINGS} Readings, 2 s apart`);
+    const ordinary = readsSince(mark);
+    step(`phase 1: ${READINGS} Readings sent; the page read the Cook ${ordinary} time(s)`);
+    if (ordinary !== 0)
+      throw new Error(
+        `the page read GET /cooks/${cookId} ${ordinary} time(s) during ordinary Readings: ` +
+          'something announced a change the Owner does not see'
+      );
     await shot('cook-before-silence');
 
-    await expect
-      .poll(async () => (await silentAlarm(cookId))?.raisedAt ?? '', {
-        timeout: RAISE_CAP_MS,
-        intervals: [10_000],
-        message: `no deviceSilent Alarm on GET /cooks/${cookId} within ${RAISE_CAP_MS / 60_000} min`,
-      })
-      .not.toBe('');
-    const raised = await silentAlarm(cookId);
-    step(`GET /cooks/${cookId}: deviceSilent Alarm raised at ${raised.raisedAt}`);
-
-    await page.reload();
+    // 2. Silence: the Device Silent Alarm appears without a reload.
+    mark = cookReads;
     const alarm = page
       .getByRole('alert', { name: 'Alarm' })
       .and(page.locator('[data-kind="deviceSilent"]'));
-    await expect(alarm).toContainText('Device Silent: not Live for 2 minutes, since');
+    await expect(alarm).toContainText('Device Silent: not Live for 2 minutes, since', {
+      timeout: RAISE_CAP_MS,
+    });
+    noNavigation('before the Alarm showed');
+    const raised = await silentAlarm(cookId);
+    if (!raised)
+      throw new Error(`GET /cooks/${cookId}: no deviceSilent Alarm, yet the page shows one`);
+    step(
+      `phase 2: the Alarm showed without a reload (raised ${raised.raisedAt}); ` +
+        `the page read the Cook ${readsSince(mark)} time(s) on cook_changed`
+    );
     await shot('alarm-shown');
 
-    await alarm.getByRole('button', { name: 'Acknowledge' }).click();
-    await expect(alarm).toContainText('Acknowledged');
+    // 3. Acknowledged elsewhere (the API, as another phone or page): the page follows.
+    mark = cookReads;
+    const ack = await api(
+      'POST',
+      `/cooks/${cookId}/alarms/${encodeURIComponent(raised.id)}/acknowledge`
+    );
+    if (ack.status !== 200) throw new Error(`acknowledge answered ${ack.status}`);
+    step(`acknowledged ${raised.id} through the API`);
+    await expect(alarm).toContainText('Acknowledged', { timeout: SHOW_CAP_MS });
+    noNavigation('before the acknowledgement showed');
+    step(`phase 3: the page shows it Acknowledged; ${readsSince(mark)} Cook read(s)`);
     await shot('alarm-acknowledged');
-    const acked = await silentAlarm(cookId);
-    if (!acked.acknowledgedAt) throw new Error('GET /cooks: the Alarm has no acknowledgedAt');
-    step(`read-back: Alarm acknowledged at ${acked.acknowledgedAt}`);
 
+    // 4. The Device is back: the Alarm clears from the page.
+    mark = cookReads;
     sendOne('the Device is back');
-    await expect
-      .poll(async () => (await silentAlarm(cookId))?.clearedAt ?? '', {
-        timeout: CLEAR_CAP_MS,
-        intervals: [2_000],
-        message: `the deviceSilent Alarm was not cleared within ${CLEAR_CAP_MS / 1000} s of a Reading`,
-      })
-      .not.toBe('');
-    step(`read-back: Alarm cleared at ${(await silentAlarm(cookId)).clearedAt}`);
-    await page.reload();
-    await expect(page.locator('[data-kind="deviceSilent"]')).toHaveCount(0);
+    await expect(page.locator('[data-kind="deviceSilent"]')).toHaveCount(0, {
+      timeout: CLEAR_CAP_MS,
+    });
+    noNavigation('before the Alarm cleared');
+    const cleared = await silentAlarm(cookId);
+    step(
+      `phase 4: the Alarm cleared from the page (clearedAt ${cleared?.clearedAt}); ` +
+        `${readsSince(mark)} Cook read(s)`
+    );
     await shot('alarm-cleared');
 
     await page.getByRole('button', { name: 'Stop cook' }).click();
