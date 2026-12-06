@@ -84,15 +84,33 @@ before the first API call, and loads the SDK as its own chunk only then. It
 sends to the browser-only resource `<prefix>-web-rum`
 ([observability](../monitoring/observability.md)):
 
-- sessions and page views, route changes included (`enableAutoRouteTracking`);
+- sessions, and one page view for each page the app arrives at (below);
 - unhandled exceptions and promise rejections;
 - a dependency for every `fetch`, with its timing.
+
+Page views come from the app, not the SDK's route tracking
+(`enableAutoRouteTracking` is off, #787). `startRum` records the page load,
+and `RoutePageViews` (`src/telemetry/route-page-views.ts`, inside the router)
+reports each path and query the router arrives at, once it has committed it.
+A page view is recorded only when the path or query differs from the last
+one: StrictMode's second effect, a link to the page already shown, and a hash
+change (MSAL taking the sign-in response out of the URL) record none. Its url
+is the origin, path and query, never the hash, so a sign-in return is recorded
+as `/` without its auth response. A route change's page view refers back to
+the page it left (`refUri`) and has no duration; the load's is timed from the
+navigation timing.
+
+The SDK keeps its unsent batch in memory, not in `sessionStorage`
+(`enableSessionStorageBuffer` off, #787). A batch still unanswered when a full
+navigation ends the page is not sent again by the next page, which had
+duplicated every item ingestion had already accepted. Items not yet sent
+still go out on unload (fetch `keepalive` or a beacon).
 
 The SDK's fetch tracking replaces the API client's `traceparent` with its own
 dependency's, so the browser dependency and the API's request share one trace
 id. That trace id is the page view's, with a new span id per call: every API
 call in one page view (and its `X-Request-ID`) has the same trace id, and a
-route change starts a new one. It puts trace headers only on calls to the API's host
+route change starts a new one before its page view. It puts trace headers only on calls to the API's host
 (`correlationHeaderDomains`); sign-in and the SignalR service get none. It never
 fetches its config from `js.monitor.azure.com` (`blkCdnCfg`), which the CSP
 would block. Every trace is sampled.
