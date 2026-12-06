@@ -577,7 +577,11 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   "Not acknowledged" notification saying why; tapping it opens the cook. "This cook was not found" on a 404. **Stop
   cook** asks first (`confirmationDialog`, "Yes, stop cook"), then
   `POST /cooks/{id}/stop`; the stopped cook replaces the shown one. A 503
-  says the device was not told and offers Retry. An active cook shows its
+  says the device was not told and offers Retry. #761: Stop gives up an
+  attempt after 10 s and sends it once more, as Start does (`Resend`; stopping
+  a stopped cook answers 200 with it), and when neither answers says
+  "Stopping the cook got no answer…" with each attempt's step, leaving
+  "Stopping…" within 20 s with Stop cook ready to tap again. An active cook shows its
   [live temperatures](#live-temperatures) on top, then its
   [chart](#cook-chart); an ended cook starts with the chart.
 - **One source of truth**: a started or stopped cook goes through
