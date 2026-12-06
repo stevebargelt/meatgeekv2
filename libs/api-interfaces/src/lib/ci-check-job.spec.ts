@@ -44,6 +44,12 @@ const ci = yaml.load(text) as Workflow;
 const check = ci.jobs['check'];
 const needs = (j: Job | undefined) =>
   j?.needs === undefined ? [] : ([] as string[]).concat(j.needs);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const jobLabel = (id: string, job: unknown): string => {
+  if (!isRecord(job)) return id;
+  const name = job['name'];
+  return typeof name === 'string' ? name : id;
+};
 const compact = (s: string | undefined) => (s ?? '').replace(/\s+/g, '');
 
 describe('#651: ci.yml check job', () => {
@@ -56,11 +62,10 @@ describe('#651: ci.yml check job', () => {
       .readdirSync(dir)
       .filter(f => /\.ya?ml$/.test(f) && f !== 'ci.yml')
       .flatMap(f => {
-        const wf = yaml.load(fs.readFileSync(path.join(dir, f), 'utf8')) as {
-          jobs?: Record<string, { name?: string }>;
-        };
-        return Object.entries(wf?.jobs ?? {})
-          .filter(([id, job]) => (job?.name ?? id) === 'check')
+        const wf: unknown = yaml.load(fs.readFileSync(path.join(dir, f), 'utf8'));
+        const jobs = isRecord(wf) && isRecord(wf['jobs']) ? wf['jobs'] : {};
+        return Object.entries(jobs)
+          .filter(([id, job]) => jobLabel(id, job) === 'check')
           .map(([id]) => `${f}: ${id}`);
       });
     expect(offenders).toEqual([]);
