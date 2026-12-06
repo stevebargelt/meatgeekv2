@@ -116,33 +116,30 @@ final class VerifyUITests: XCTestCase {
                 return proof.answer(alert)
             }
         }
-        try LiveCleanup.run(
-            {
-                do {
-                    let listed = try steps.run("2. the Devices tab lists the account's devices") {
-                        try proof.openDevices()
-                    }
-                    if !listed {
-                        try steps.run("3. claim the Verification Device with its code") { try proof.claim() }
-                    }
-                    Self.shot(app, "1-devices-tab")
-                    let startedAt = try steps.run("4. start a cook") { try proof.startCook() }
-                    Self.shot(app, "2-cook-started")
-                    try steps.run("5. a pushed reading reaches the cook screen") {
-                        try proof.pushedReading(since: startedAt)
-                    }
-                    Self.shot(app, "3-cook-live")
-                    try steps.run("6. stop the cook") { try proof.stopCook() }
-                    Self.shot(app, "4-cook-stopped")
-                } catch {
-                    proof.failureScreenshot()
-                    throw error
+        let cleanup = LiveCleanup(cookActive: { proof.cookActive }, stop: { try proof.stopLeftCook() }, note: proof.log)
+        cleanup.stopOnTeardown(of: self)
+        try cleanup.run {
+            do {
+                let listed = try steps.run("2. the Devices tab lists the account's devices") {
+                    try proof.openDevices()
                 }
-            },
-            cookActive: { proof.cookActive },
-            stop: { try proof.stopLeftCook() },
-            note: proof.log
-        )
+                if !listed {
+                    try steps.run("3. claim the Verification Device with its code") { try proof.claim() }
+                }
+                Self.shot(app, "1-devices-tab")
+                let startedAt = try steps.run("4. start a cook") { try proof.startCook() }
+                Self.shot(app, "2-cook-started")
+                try steps.run("5. a pushed reading reaches the cook screen") {
+                    try proof.pushedReading(since: startedAt)
+                }
+                Self.shot(app, "3-cook-live")
+                try steps.run("6. stop the cook") { try proof.stopCook() }
+                Self.shot(app, "4-cook-stopped")
+            } catch {
+                proof.failureScreenshot()
+                throw error
+            }
+        }
     }
 }
 
