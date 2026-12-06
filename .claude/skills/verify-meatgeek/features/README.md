@@ -75,6 +75,7 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
   `--base https://meatgeekv2-web.vercel.app`); iOS by `ios.sh drive cook-history`.
 - [Cuts and Milestones](./cuts-milestones.md): Cuts on the start form, a Milestone reached by
   Readings, Acknowledge, Change cuts. **Proven** by `journeys/cuts-milestones.mjs` (dev,
-  2026-12-04, after #734).
+  2026-12-04, after #734); iOS (an open Cook screen follows `cook_changed`, #737) by
+  `ios.sh drive cuts-milestones`.
 - [Alarms](./alarms.md): open Alarms on an Active Cook (Device Silent, Smoker out of Range,
   Food Probe Lost) and Acknowledge. Device Silent by `journeys/device-silent-alarm.mjs`.

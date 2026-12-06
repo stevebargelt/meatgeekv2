@@ -108,6 +108,7 @@ enum AccessibilityID {
     static func editTarget(_ key: String) -> String { "editTargets.target.\(key)" }
     static let editTargetsSave = "editTargets.save"
     static let editTargetsProblem = "editTargets.problem"
+    static let cookDetailSmokerTarget = "cookDetail.smokerTarget"
     static let cookDetailSmokerRange = "cookDetail.smokerRange"
     static let cookDetailSmokerReady = "cookDetail.smokerReady"
     static let cookDetailEditSmoker = "cookDetail.editSmoker"
