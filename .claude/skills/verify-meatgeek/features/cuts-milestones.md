@@ -31,7 +31,12 @@ Preconditions:
 - **Proven by** `journeys/cuts-milestones.mjs`: PASS on dev 2026-12-04 (API `f806247e`). The open page shows Reached with no reload, about 5 s after the start, through the hub's `cook_changed` (#734); then acknowledge, change cuts and stop, each read back.
 - **Fails when** the page ignores `cook_changed` (`cook-detail-page.tsx`; the #734 bug): Reached never shows without a reload. Shown on dev 2026-12-04 by a local break, then PASS once reverted
   (`dist/.verify/20261204T173613Z-9686`).
-- **iOS: proven by** `ios.sh drive cuts-milestones` (#737): the open Cook screen shows the Milestone Pending, then Reached from the Readings, then Acknowledged after an acknowledge through the API sent once the last Reading has landed, so only `cook_changed` can show it. Never pull-to-refresh; the test swipes only up.
+- **iOS: proven by** `ios.sh drive cuts-milestones` (#737): the open Cook screen shows a Smoker Target the runner set through the API before any Reading (225 → 240 °F, #760), then the Milestone Pending, then Reached from the Readings, then Acknowledged after an acknowledge through the API sent once the last Reading has landed, so only `cook_changed` can show it. Never pull-to-refresh; the test swipes only up. The runner stops its Cook on every exit, Ctrl-C included.
+  - **Passed** on dev on 2026-12-06 (run `20261206T002350Z-90918`, a0957b3b deployed): all 6 steps. The Smoker Target showed in 1.2 s and the acknowledge in 68.9 s.
+  - **Fails when** the screen ignores `cook_changed` (its `onCookChanged:` handler removed from `CookDetailModel`), in the same run:
+    - with every step in place, it stops at step 3, which still shows "Smoker target, 225 °F";
+    - with step 3 left out, it stops at step 6 after 240 s, which still shows "Reached".
+  - **Ctrl-C** after "started Cook": `ios.sh` exits 130, the runner stops the Cook (HTTP 200) and releases the lock, and no Active Cook is left on `meatgeek-dev-verify`.
 
 ## Gotchas
 

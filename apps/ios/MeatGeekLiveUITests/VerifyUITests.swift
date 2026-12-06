@@ -149,12 +149,15 @@ final class VerifyUITests: XCTestCase {
     /// runner (`ios.sh drive cuts-milestones`) started a Cook through the API
     /// on the Verification Device (`MEATGEEK_VERIFY_COOK_ID`), with one Cut
     /// and one Milestone (`MEATGEEK_VERIFY_MILESTONE_ID`) below simdevice's
-    /// Food Port 1 temperature. This test opens that Cook's screen and shows
-    /// the Milestone Pending (step 3). Only then does the runner send
-    /// Readings, which reach the Milestone (step 4). Once the last Reading has
-    /// landed, the runner acknowledges the Milestone through the API, as
-    /// another phone would; with no Reading left to make the screen read the
-    /// Cook again, only `cook_changed` can show it Acknowledged (step 5).
+    /// Food Port 1 temperature, and a Smoker Target of 225 °F. This test opens
+    /// that Cook's screen (step 2). Before any Reading, the runner sets the
+    /// Smoker Target to 240 °F through the API, as another phone would: only
+    /// `cook_changed` can show it (step 3, #760). The screen shows the
+    /// Milestone Pending (step 4). Only then does the runner send Readings,
+    /// which reach the Milestone (step 5). Once the last Reading has landed,
+    /// the runner acknowledges the Milestone through the API; with no Reading
+    /// left to make the screen read the Cook again, only `cook_changed` can
+    /// show it Acknowledged (step 6).
     /// Never pull-to-refresh, never reopen the screen. The runner stops the
     /// Cook whatever happens here.
     @MainActor
@@ -222,19 +225,26 @@ final class VerifyUITests: XCTestCase {
                 }
                 proof.log("Opened cook \(cookID)")
             }
-            try steps.run("3. the cook screen shows the Milestone Pending") {
+            try steps.run("3. a Smoker Target set through the API shows with no Reading: 240 °F, no reload") {
+                // At the top of the screen, where step 2 left it: never swipe
+                // down (pull-to-refresh), never reopen. The row's caption and
+                // value read as one label.
+                try Live.waitLabel(app.staticTexts[ID.cookSmokerTarget], "Smoker target, 240 °F", "the details' Smoker target", clearing: clearing)
+                Self.shot(app, "0-smoker-target")
+            }
+            try steps.run("4. the cook screen shows the Milestone Pending") {
                 guard let seen = readState(within: LiveBound.app, accept: { _ in true }) else { throw LiveFailure("the Milestone's row did not appear within \(Int(LiveBound.app)) s") }
                 // Reached already would make the rest prove nothing: the screen
                 // must have read it Pending before any Reading was sent.
                 guard seen == "Pending" else { throw LiveFailure("the Milestone shows \"\(seen)\" before any Reading: expected Pending") }
                 Self.shot(app, "1-milestone-pending")
             }
-            try steps.run("4. Readings reach the Milestone: Reached, with Acknowledge, no reload") {
+            try steps.run("5. Readings reach the Milestone: Reached, with Acknowledge, no reload") {
                 try waitState("Reached", bound: LiveBound.milestoneReached)
                 try Live.waitFor(acknowledge, "Acknowledge on the reached Milestone")
                 Self.shot(app, "2-milestone-reached")
             }
-            try steps.run("5. acknowledged through the API with no Reading arriving: Acknowledged, no reload") {
+            try steps.run("6. acknowledged through the API with no Reading arriving: Acknowledged, no reload") {
                 try waitState("Acknowledged", bound: LiveBound.milestoneAcknowledged)
                 try Live.waitGone(acknowledge, "Acknowledge on the acknowledged Milestone")
                 Self.shot(app, "3-milestone-acknowledged")
