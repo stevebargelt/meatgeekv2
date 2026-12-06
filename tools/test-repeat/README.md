@@ -135,7 +135,8 @@ With one worker a run peaks at 742 MB (HAR-113).
 Shard i of S gets a contiguous block of the N run numbers, so a failure is
 reported by its global run number. Shard counts come from the first CI run's
 per-run times, to keep a job near 20 minutes at N = 50: `api` 3 (68.4 s a run,
-1019 tests), `api-interfaces` 2 (44.4 s), `terraform-tests` 3 (70.7 s).
+1019 tests), `api-interfaces` 2 (44.4 s), `terraform-tests` 3 (70.7 s); `terraform-tests` was
+raised to 6 when it reached 106-186 s a run and a 3-shard job passed the 45-minute limit (#759).
 Re-measure and adjust `shards` in `suites.mjs` if a job grows past 25 minutes.
 
 ## In CI: `.github/workflows/test-repeat.yml`
