@@ -355,42 +355,150 @@ final class LiveOfflineTests: XCTestCase {
 
 /// #365: a run that fails after it started its cook stops that cook before it
 /// fails; one that never started a cook, or stopped it, leaves the device be.
+/// #761: also when XCTest stops the test itself, from a teardown block.
 @MainActor
 final class LiveCleanupOfflineTests: XCTestCase {
     struct Boom: Error, CustomStringConvertible { let description: String }
 
-    func testAFailureAfterStartStopsTheCookAndStillFailsWithTheStepsError() {
+    /// What the fake cook and the cleanup's notes went through, read from a
+    /// teardown block (which cannot capture a local `var`).
+    @MainActor
+    final class Seen {
+        var cookActive = false
         var stops = 0
         var notes: [String] = []
-        XCTAssertThrowsError(
-            try LiveCleanup.run({ throw Boom(description: "no pushed reading") }, cookActive: { true },
-                                stop: { stops += 1 }, note: { notes.append($0) })
-        ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
-        XCTAssertEqual(stops, 1)
-        XCTAssertEqual(notes, ["PASS cleanup. stop the cook this run left active"])
+        var ranOnAfterTheFailure = false
     }
 
-    func testAFailedCleanupIsReportedAndTheStepsErrorIsKept() {
-        var notes: [String] = []
+    static let passed = "PASS cleanup. stop the cook this run left active"
+
+    /// A cleanup of `seen`'s fake cook: a stop that works ends it.
+    func fakeCleanup(_ seen: Seen, stop: @escaping () throws -> Void = {}) -> LiveCleanup {
+        LiveCleanup(
+            cookActive: { seen.cookActive },
+            stop: {
+                seen.stops += 1
+                try stop()
+                seen.cookActive = false
+            },
+            note: { seen.notes.append($0) }
+        )
+    }
+
+    /// `check` runs after every teardown block registered after it: teardown
+    /// blocks run last in, first out. Once a failure has stopped the test, a
+    /// teardown block's failure counts only with `continueAfterFailure` true:
+    /// with it false, XCTest drops the failure and the test passes.
+    func afterTeardown(_ check: @escaping @Sendable @MainActor () -> Void) {
+        addTeardownBlock { [weak self] in
+            self?.continueAfterFailure = true
+            check()
+        }
+    }
+
+    func testAFailureAfterStartStopsTheCookOnceAndStillFailsWithTheStepsError() {
+        let seen = Seen()
+        // A cook still active at the teardown would be stopped twice.
+        let stillActive = LiveCleanup(cookActive: { true }, stop: { seen.stops += 1 }, note: { seen.notes.append($0) })
+        afterTeardown {
+            XCTAssertEqual(seen.stops, 1, "the teardown stopped it again")
+            XCTAssertEqual(seen.notes, [Self.passed])
+        }
+        stillActive.stopOnTeardown(of: self)
         XCTAssertThrowsError(
-            try LiveCleanup.run({ throw Boom(description: "no pushed reading") }, cookActive: { true },
-                                stop: { throw Boom(description: "no Stop cook") }, note: { notes.append($0) })
+            try stillActive.run { throw Boom(description: "no pushed reading") }
         ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
-        XCTAssertEqual(notes, ["FAIL cleanup. stop the cook this run left active: no Stop cook"])
+        XCTAssertEqual(seen.stops, 1)
+        XCTAssertEqual(seen.notes, [Self.passed])
+    }
+
+    func testAFailedCleanupIsReportedOnceAndTheStepsErrorIsKept() {
+        let seen = Seen()
+        seen.cookActive = true
+        let failing = fakeCleanup(seen, stop: { throw Boom(description: "no Stop cook") })
+        afterTeardown {
+            XCTAssertEqual(seen.stops, 1, "the teardown tried again after a FAIL line")
+        }
+        failing.stopOnTeardown(of: self)
+        XCTAssertThrowsError(
+            try failing.run { throw Boom(description: "no pushed reading") }
+        ) { error in XCTAssertEqual((error as? Boom)?.description, "no pushed reading") }
+        XCTAssertEqual(seen.notes, ["FAIL cleanup. stop the cook this run left active: no Stop cook"])
     }
 
     func testAFailureBeforeStartStopsNothing() {
-        var stops = 0
-        XCTAssertThrowsError(
-            try LiveCleanup.run({ throw Boom(description: "sign-in") }, cookActive: { false },
-                                stop: { stops += 1 }, note: { _ in })
-        )
-        XCTAssertEqual(stops, 0)
+        let seen = Seen()
+        afterTeardown { XCTAssertEqual(seen.stops, 0) }
+        let cleanup = fakeCleanup(seen)
+        cleanup.stopOnTeardown(of: self)
+        XCTAssertThrowsError(try cleanup.run { throw Boom(description: "sign-in") })
+        XCTAssertEqual(seen.stops, 0)
     }
 
+    /// Step 6 stopped the cook: neither the run nor the teardown stops it again.
     func testAPassingRunStopsNothingMore() throws {
-        var stops = 0
-        try LiveCleanup.run({}, cookActive: { true }, stop: { stops += 1 }, note: { _ in })
-        XCTAssertEqual(stops, 0)
+        let seen = Seen()
+        afterTeardown {
+            XCTAssertEqual(seen.stops, 0)
+            XCTAssertEqual(seen.notes, [])
+        }
+        let cleanup = fakeCleanup(seen)
+        cleanup.stopOnTeardown(of: self)
+        try cleanup.run {
+            seen.cookActive = true
+            seen.cookActive = false
+        }
+    }
+
+    /// #761: run 47305804845's tap on a row the List had dropped. XCTest
+    /// recorded the failure and, `continueAfterFailure` being false, stopped
+    /// the test there, so `run`'s `catch` never ran; the teardown stops the
+    /// cook. The failure here is a real one that stops the test: the
+    /// expected-failure matcher takes only it, so the checks after the
+    /// teardown still fail the test if they fail.
+    func testAFailureXCTestStopsTheTestAtStillStopsTheCookFromTheTeardown() throws {
+        continueAfterFailure = false
+        let seen = Seen()
+        afterTeardown {
+            XCTAssertFalse(seen.ranOnAfterTheFailure, "XCTest did not stop the test at the failure")
+            XCTAssertEqual(seen.stops, 1)
+            XCTAssertFalse(seen.cookActive)
+            XCTAssertEqual(seen.notes, [Self.passed])
+        }
+        let cleanup = fakeCleanup(seen)
+        cleanup.stopOnTeardown(of: self)
+        let halt = "stand-in: the cook's status row left the hierarchy before the tap"
+        XCTExpectFailure("the failure that stops the test", issueMatcher: { $0.compactDescription.contains(halt) })
+        try cleanup.run {
+            seen.cookActive = true
+            XCTFail(halt)
+            seen.ranOnAfterTheFailure = true
+        }
+        seen.ranOnAfterTheFailure = true
+    }
+
+    /// In the teardown the test has failed already: a failure the stop
+    /// records (Stop cook no longer in the hierarchy) does not end the
+    /// cleanup before its FAIL line.
+    func testATeardownCleanupReportsPastAFailureItsStopRecords() throws {
+        continueAfterFailure = false
+        let seen = Seen()
+        let lost = "stand-in: the Stop cook row left the hierarchy before the tap"
+        let halt = "stand-in: the cook's status row left the hierarchy before the tap"
+        afterTeardown {
+            XCTAssertEqual(seen.notes, ["FAIL cleanup. stop the cook this run left active: the stop confirmation did not appear"])
+        }
+        let cleanup = fakeCleanup(seen, stop: {
+            XCTFail(lost)
+            throw LiveFailure("the stop confirmation did not appear")
+        })
+        cleanup.stopOnTeardown(of: self)
+        XCTExpectFailure("the failure that stops the test, and the stop's", issueMatcher: {
+            $0.compactDescription.contains(halt) || $0.compactDescription.contains(lost)
+        })
+        try cleanup.run {
+            seen.cookActive = true
+            XCTFail(halt)
+        }
     }
 }
