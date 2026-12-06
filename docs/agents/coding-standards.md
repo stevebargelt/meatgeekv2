@@ -1,4 +1,4 @@
-<!-- Copied from the home repo's docs/coding-standards.md by install-agent-action. Change it there, not here. -->
+<!-- Copied from the Kit's runners/github-actions/coding-standards.md by install-agent-action. Change it there, not here. -->
 
 # Coding standards
 
@@ -39,6 +39,14 @@ A rule that a tool can check is enforced by that tool (a lint rule, a CI job), a
 - Changes to CI workflows, infrastructure code, auth, secrets, migrations and dependencies stay out of a pull request that does not need them, and get their own issue where they can. A merge to `main` is applied by the pipeline with nobody reading it first.
 - Stage files by name. Nothing that does not belong in the repository: tool caches, watcher or editor artifacts, build output.
 - A pull request that finishes only part of an issue says `Part of #<n>`, and nowhere in its body or commits puts close, fix or resolve (any form) right before `#<n>`: GitHub closes the issue on merge even in "does not close #<n>".
+
+## One-way doors
+
+A one-way door is a change a revert does not undo: a migration, deleted or rewritten data, or a destructive infrastructure change (a removed or replaced resource, a dropped database, shortened retention).
+
+- A one-way door is a blocking review finding, whatever else the review says. A review (`/code-review` in a session, the reviewer on a pull request) reports it as a hard violation of this rule, naming the file and what it destroys.
+- In a session, nothing is committed while a one-way-door finding stands. The agent stops before the commit, says which change is the one-way door and why, and leaves the work uncommitted. Only the owner, in that session, says go ahead.
+- From an agent runner, the pull request says `**Door:** one-way` in its Merge Danger, which holds its merge for the owner.
 
 ## Review
 
