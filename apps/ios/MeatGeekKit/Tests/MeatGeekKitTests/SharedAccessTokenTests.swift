@@ -64,7 +64,12 @@ struct SharedAccessTokenTests {
         var joined = 0
         let shared = make { if $0 == .joined { joined += 1 } }
         let callers = (0..<8).map { _ in Task { try await shared.token() } }
-        await until("the other seven callers join the call in flight") { joined >= 7 }
+        // The call in flight is its own task: the seven can join it before it
+        // reaches the identity provider, and an answer sent then resumes
+        // nobody. Wait for both.
+        await until("the other seven callers join the call in flight, and it reaches the identity provider") {
+            joined >= 7 && identity.pending == 1
+        }
         #expect(joined == 7)
         #expect(identity.calls == 1)
 
