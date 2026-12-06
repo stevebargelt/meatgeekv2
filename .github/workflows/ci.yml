@@ -88,6 +88,15 @@ jobs:
         # See docs/development/ci-cd.md#a-hung-lint-step-405.
         run: node tools/bounded-run/bounded-run.mjs --limit-seconds 180 --attempts 2 -- npx nx lint ${{ matrix.project }}
 
+      - name: Prettier on the changed files
+        # Once per run, not per project: the changed files can be anywhere in
+        # the repository. Against the pull request's base, or on a push to
+        # main against the commit before it. Fix with npx prettier --write.
+        if: matrix.project == 'api'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash tools/format-check/check-changed.sh "$BASE_SHA"
+
       - name: Test ${{ matrix.project }}
         run: npx nx test ${{ matrix.project }} --coverage
 
