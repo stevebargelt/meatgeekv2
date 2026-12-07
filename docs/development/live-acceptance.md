@@ -1410,7 +1410,7 @@ plan ever runs it).
 5. **The test** (`xcodebuild test-without-building -testPlan Live`). The
    plan's offline tests run first (`LiveOfflineTests`: the TOTP port against
    RFC 6238's vectors, the input check; `LiveCleanupOfflineTests`: the
-   cleanup after a failed step), then the proof, which prints one
+   cleanup after a failed step, also one XCTest stops), then the proof, which prints one
    `PASS`, `FAIL` or `SKIP` line per step: 0. **inputs**: every missing one is named, and the test fails (it never
    skips);
    1. **sign in** with **Sign in with Microsoft**: the system "wants to use
@@ -1485,7 +1485,9 @@ So every run that passes leaves the device unclaimed with no active cook. A
 run that fails part way can leave the device claimed; the next run's steps 2
 and 4 take it from there. It does not leave a cook running (#365): once
 **Start** is tapped, a failed step is followed by the proof's cleanup
-(`LiveCleanup` in `LiveDriver.swift`), which stops the cook from its screen,
+(`LiveCleanup` in `LiveDriver.swift`), also when XCTest itself stops the test
+(a tap on an element the screen has dropped, #761): the cleanup is a teardown
+block too, which XCTest runs then. It stops the cook from its screen,
 from the start form when the cook was saved but its twin update failed, or
 from the device's screen, and prints `PASS cleanup. stop the cook this run
 left active` (or `FAIL cleanup. …`, with the step's own failure kept). An
