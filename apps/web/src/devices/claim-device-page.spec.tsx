@@ -9,6 +9,7 @@ import {
   jsonResponse,
   type RecordedRequest,
 } from '../test/fakes';
+import { accessibleDescription } from '../test/a11y';
 import { renderPages } from '../test/render';
 import { CLAIM_MESSAGES } from './claim-device-page';
 
@@ -184,6 +185,38 @@ describe('the claim page', () => {
     expect(screen.getByText('Claim code is required.')).toBeTruthy();
     expect(screen.getByText('Name is required.')).toBeTruthy();
     expect(claims(requests)).toHaveLength(0);
+  });
+
+  it('keeps each label as its field name and its error as the description (#814)', async () => {
+    fakeApi(() => jsonResponse(201, BRISKET_BOX));
+    renderPages('/devices/claim');
+    const byName = (name: string) => within(form()).getByRole('textbox', { name });
+
+    // Before any error: no field points at a description.
+    for (const name of ['Device ID', 'Claim code', 'Name', 'Location (optional)']) {
+      expect(byName(name).getAttribute('aria-describedby')).toBeNull();
+    }
+
+    await userEvent.type(byName('Location (optional)'), 'x'.repeat(201));
+    await userEvent.click(within(form()).getByRole('button', { name: 'Claim device' }));
+
+    const described = {
+      'Device ID': 'Device ID must be 1-128 characters: letters, digits, and . _ : -',
+      'Claim code': 'Claim code is required.',
+      Name: 'Name is required.',
+      'Location (optional)': 'Location must be at most 200 characters.',
+    };
+    for (const [name, message] of Object.entries(described)) {
+      const field = byName(name);
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      expect(accessibleDescription(field)).toBe(message);
+    }
+
+    // Fixing a field takes its description away with the error.
+    await userEvent.type(byName('Name'), 'Box');
+    await userEvent.click(within(form()).getByRole('button', { name: 'Claim device' }));
+    expect(byName('Name').getAttribute('aria-describedby')).toBeNull();
+    expect(byName('Name').getAttribute('aria-invalid')).toBeNull();
   });
 
   it('never puts the code in the URL', async () => {
