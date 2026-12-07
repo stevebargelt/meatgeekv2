@@ -27,7 +27,7 @@ This is not an Nx project. `nx` does not build or test it; use Xcode or
 ```
 apps/ios/
 ├── MeatGeek.xcodeproj        # The app project (shared scheme: MeatGeek)
-├── MeatGeek.xctestplan       # Test plan: MeatGeekKitTests, MeatGeekLiveTests, MeatGeekActivityTests, MeatGeekTelemetryTests, MeatGeekMSALTests, MeatGeekUITests
+├── MeatGeek.xctestplan       # Test plan: MeatGeekKitTests, MeatGeekLiveTests, MeatGeekActivityTests, MeatGeekTelemetryTests, MeatGeekCrashReportsTests, MeatGeekMSALTests, MeatGeekUITests
 ├── Live.xctestplan           # Test plan: MeatGeekLiveUITests, the live proof against dev
 ├── Config/                   # Build settings (xcconfig), see Signing below
 │   ├── Base.xcconfig         # Shared by every target and configuration
@@ -36,6 +36,7 @@ apps/ios/
 │   ├── Dev.xcconfig          # Sign-in and API settings, see Sign-in below
 │   ├── MeatGeek-Info.plist   # Info.plist keys build settings cannot generate
 │   ├── MeatGeek.entitlements # Push Notifications and Time Sensitive Notifications, see Notifications
+│   ├── Sentry.local.xcconfig.example # Sentry DSN and slugs, see Crash and hang reports
 │   └── Signing.local.xcconfig.example
 ├── MeatGeek/                 # App target: a thin SwiftUI shell
 ├── MeatGeekWidgets/          # Widget extension: holds the lock-screen activity
@@ -44,16 +45,19 @@ apps/ios/
 ├── MeatGeekLiveUITests/      # The live iOS proof (XCUITest), see Run the tests
 ├── scripts/run-live-proof.sh # Runs the live proof (ios-live-proof.yml, daily)
 ├── scripts/live-activity-push.mjs # Sends a lock-screen activity push by hand (#248)
+├── scripts/sentry-upload-dsyms.sh # The app's "Upload dSYMs to Sentry" build phase (#223)
 └── MeatGeekKit/              # Local Swift package: all the app's logic
     ├── Sources/MeatGeekAPI/      # Generated API client: openapi.yaml + generator config
     ├── Sources/MeatGeekKit/      # Config, session, screen models, token provider protocol, stub API
     ├── Sources/MeatGeekMSAL/     # MSALTokenProvider: the only code that links MSAL
     ├── Sources/MeatGeekLive/     # SignalRLiveHub: the only code that links the SignalR client
     ├── Sources/MeatGeekActivity/ # The lock-screen activity: ActivityKit adapter, views, widget
+    ├── Sources/MeatGeekCrashReports/ # Starts Sentry; the only code that links it (#223)
     ├── Tests/MeatGeekKitTests/   # Unit tests (Swift Testing)
     ├── Tests/MeatGeekLiveTests/  # Hub message decoding through the SignalR client (Swift Testing)
     ├── Tests/MeatGeekActivityTests/ # Renders the lock-screen view (Swift Testing)
-    └── Tests/MeatGeekTelemetryTests/ # MeatGeekTelemetry's exporters against the OpenTelemetry SDK (Swift Testing)
+    ├── Tests/MeatGeekTelemetryTests/ # MeatGeekTelemetry's exporters against the OpenTelemetry SDK (Swift Testing)
+    └── Tests/MeatGeekCrashReportsTests/ # Sentry's options and breadcrumbs as the app sets them (Swift Testing)
 ```
 
 - **All logic goes in MeatGeekKit.** Models, formatting, the API client and
@@ -88,21 +92,23 @@ apps/ios/
   `MeatGeekKit/Package.swift`; every resolved version is in the committed
   `MeatGeek.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 
-| Target                   | Kind                                                                                                                                                                             | Bundle id                      |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `MeatGeek`               | iOS app, display name "MeatGeek", portrait and landscape                                                                                                                         | `com.meatgeek.ios`             |
-| `MeatGeekUITests`        | UI tests                                                                                                                                                                         | `com.meatgeek.ios.uitests`     |
-| `MeatGeekLiveUITests`    | UI tests: the live iOS proof, in `Live.xctestplan` only                                                                                                                          | `com.meatgeek.ios.liveuitests` |
-| `MeatGeekWidgets`        | Widget extension, embedded in the app: the lock-screen activity                                                                                                                  | `com.meatgeek.ios.widgets`     |
-| `MeatGeekKit`            | Swift package library, `platforms: [.iOS(.v18)]`, Swift 6 mode                                                                                                                   |                                |
-| `MeatGeekAPI`            | Swift package target in MeatGeekKit: the generated API client                                                                                                                    |                                |
-| `MeatGeekMSAL`           | Swift package library in MeatGeekKit: `MSALTokenProvider`; the app links it, the tests do not                                                                                    |                                |
-| `MeatGeekLive`           | Swift package library in MeatGeekKit: `SignalRLiveHub`; the app links it, `MeatGeekKitTests` does not                                                                            |                                |
-| `MeatGeekActivity`       | Swift package library in MeatGeekKit: the lock-screen activity's ActivityKit adapter, views and widget; the app and `MeatGeekWidgets` link it                                    |                                |
-| `MeatGeekKitTests`       | Swift package test target                                                                                                                                                        |                                |
-| `MeatGeekLiveTests`      | Swift package test target: `MeatGeekLive`'s decoding                                                                                                                             |                                |
-| `MeatGeekActivityTests`  | Swift package test target: renders the lock-screen view                                                                                                                          |                                |
-| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599; each metric reaches `/otlp/v1/metrics` with its name, delta points and buckets, #763) |                                |
+| Target                      | Kind                                                                                                                                                                             | Bundle id                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `MeatGeek`                  | iOS app, display name "MeatGeek", portrait and landscape                                                                                                                         | `com.meatgeek.ios`             |
+| `MeatGeekUITests`           | UI tests                                                                                                                                                                         | `com.meatgeek.ios.uitests`     |
+| `MeatGeekLiveUITests`       | UI tests: the live iOS proof, in `Live.xctestplan` only                                                                                                                          | `com.meatgeek.ios.liveuitests` |
+| `MeatGeekWidgets`           | Widget extension, embedded in the app: the lock-screen activity                                                                                                                  | `com.meatgeek.ios.widgets`     |
+| `MeatGeekKit`               | Swift package library, `platforms: [.iOS(.v18)]`, Swift 6 mode                                                                                                                   |                                |
+| `MeatGeekAPI`               | Swift package target in MeatGeekKit: the generated API client                                                                                                                    |                                |
+| `MeatGeekMSAL`              | Swift package library in MeatGeekKit: `MSALTokenProvider`; the app links it, the tests do not                                                                                    |                                |
+| `MeatGeekLive`              | Swift package library in MeatGeekKit: `SignalRLiveHub`; the app links it, `MeatGeekKitTests` does not                                                                            |                                |
+| `MeatGeekActivity`          | Swift package library in MeatGeekKit: the lock-screen activity's ActivityKit adapter, views and widget; the app and `MeatGeekWidgets` link it                                    |                                |
+| `MeatGeekKitTests`          | Swift package test target                                                                                                                                                        |                                |
+| `MeatGeekLiveTests`         | Swift package test target: `MeatGeekLive`'s decoding                                                                                                                             |                                |
+| `MeatGeekActivityTests`     | Swift package test target: renders the lock-screen view                                                                                                                          |                                |
+| `MeatGeekTelemetryTests`    | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599; each metric reaches `/otlp/v1/metrics` with its name, delta points and buckets, #763) |                                |
+| `MeatGeekCrashReports`      | Swift package library in MeatGeekKit: starts Sentry and adds each API call's breadcrumb (#223); the app links it                                                                 |                                |
+| `MeatGeekCrashReportsTests` | Swift package test target: the Sentry options and breadcrumbs the app sets                                                                                                       |                                |
 
 ## Prerequisites
 
@@ -1117,6 +1123,43 @@ the stub's chart route. `testStartCookListOpenStop` checks the chart's
 accessibility value at each step of the main path (a pushed point on an
 active cook, a seeded cook's buckets, the reload after Stop);
 `testChartNotAvailableAndRetry` drives the 404 and Retry.
+
+## Crash and hang reports (Sentry)
+
+The app sends its crashes, app hangs and watchdog terminations to Sentry
+(#223), in the project `meatgeek-ios`. Nothing else: no traces, no
+`sentry-trace` or `baggage` header, no session replay, screenshots, view
+hierarchy, default PII or user identity. OpenTelemetry stays the app's
+tracing. Each API call leaves a breadcrumb with its method, path, status (or
+"no answer") and the trace id its `traceparent` carried, so a crash report
+lists the recent calls and each id finds its request in App Insights
+(`operation_Id`).
+
+Two local files, both outside the repository, turn it on. Without them
+Sentry is off and the app builds and runs exactly as before; CI has neither.
+
+| File                                                                              | Holds                                                                                                                                                                            |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Config/Sentry.local.xcconfig` (gitignored; copy `Sentry.local.xcconfig.example`) | `MEATGEEK_SENTRY_DSN` (the DSN, `//` written `/$()/`), `SENTRY_ORG`, `SENTRY_PROJECT`                                                                                            |
+| `~/.sentryclirc`                                                                  | `[auth] token` and `[defaults] org`, read by the `sentry` CLI itself; the token is never a build setting, because Xcode's build log records every setting it exports to a script |
+
+- **Start.** `AppComposition.make` starts Sentry at launch only when
+  `CrashReporting.options` finds a DSN and the process is not a test: the
+  unit-test host, the stub UI tests, the live proof and the verify skill all
+  run with Sentry off. The options (environment `dev`, release
+  `com.meatgeek.ios@<version>+<build>`) are `CrashReportingOptions` in
+  MeatGeekKit; `MeatGeekCrashReports` is the only code that links Sentry.
+- **dSYMs.** The app target builds dSYMs in Debug too, and its "Upload dSYMs to
+  Sentry" Run Script phase runs `scripts/sentry-upload-dsyms.sh` after the
+  build: it skips when `SENTRY_ORG` or `SENTRY_PROJECT` is empty, otherwise runs
+  `sentry debug-files upload --include-sources "$DWARF_DSYM_FOLDER_PATH"`
+  (with `/opt/homebrew/bin` on `PATH`). A missing CLI or a failed upload is a
+  warning, never an error. The app target sets
+  `ENABLE_USER_SCRIPT_SANDBOXING = NO`, as Sentry's docs require for it.
+- **Crash test.** A Debug build launched with `-MeatGeekCrashTest` reads the
+  signed-in User's profile (one API call) and then crashes in
+  `meatGeekCrashTest()`. Sentry sends the report on the next launch. Release
+  builds compile none of it.
 
 ## Signing for a physical iPhone
 

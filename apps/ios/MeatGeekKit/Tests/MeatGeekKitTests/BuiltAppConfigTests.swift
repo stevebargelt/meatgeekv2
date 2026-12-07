@@ -35,4 +35,53 @@ struct BuiltAppConfigTests {
             ))
         )
     }
+
+    /// #223: the DSN reaches the app through `MeatGeekSentryDSN`. Without
+    /// `Config/Sentry.local.xcconfig` (CI) it is empty and Sentry stays off.
+    @Test("the built Info.plist carries the Sentry DSN key; empty, Sentry is off")
+    func sentryDSNKey() throws {
+        let info = try Self.builtInfoDictionary()
+        let dsn = try #require(info[CrashReporting.dsnKey] as? String, "MeatGeekSentryDSN is missing")
+        let options = CrashReporting.options(infoDictionary: info, environment: [:])
+        if dsn.isEmpty {
+            #expect(options == nil)
+        } else {
+            #expect(options?.dsn == dsn)
+        }
+    }
+}
+
+/// #223: the wiring a unit test cannot see, read from the committed project.
+@Suite("Crash report wiring")
+struct CrashReportWiringTests {
+    static let iosDirectory = URL(filePath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+
+    static func read(_ path: String) throws -> String {
+        try String(contentsOf: iosDirectory.appending(path: path), encoding: .utf8)
+    }
+
+    @Test("the app target links MeatGeekCrashReports and runs the dSYM upload after its build")
+    func appTarget() throws {
+        let project = try Self.read("MeatGeek.xcodeproj/project.pbxproj")
+        let target = try #require(project.firstRange(of: "/* MeatGeek */ = {\n\t\t\tisa = PBXNativeTarget;"))
+        let end = try #require(project[target.upperBound...].firstRange(of: "productType"))
+        let appTarget = project[target.lowerBound..<end.lowerBound]
+        #expect(appTarget.contains("/* MeatGeekCrashReports */"))
+        #expect(appTarget.contains("/* Upload dSYMs to Sentry */"))
+        #expect(project.contains("\\\"$SRCROOT/scripts/sentry-upload-dsyms.sh\\\""))
+        #expect(project.contains("DEBUG_INFORMATION_FORMAT = \"dwarf-with-dsym\";"))
+        #expect(project.contains("ENABLE_USER_SCRIPT_SANDBOXING = NO;"))
+    }
+
+    @Test("Base.xcconfig sets the Sentry settings empty, then lets the local file win")
+    func baseConfig() throws {
+        let base = try Self.read("Config/Base.xcconfig")
+        let empty = try #require(base.range(of: "MEATGEEK_SENTRY_DSN =\n"))
+        let include = try #require(base.range(of: "#include? \"Sentry.local.xcconfig\""))
+        #expect(empty.upperBound < include.lowerBound)
+        #expect(base.contains("SENTRY_ORG =\n"))
+        #expect(base.contains("SENTRY_PROJECT =\n"))
+    }
 }

@@ -15,6 +15,9 @@
     (MSALTokenProvider, HAR-171). Sign-in is always in the system browser.
   - MeatGeek*: the sign-in and API settings from Config/Dev.xcconfig, read by
     MeatGeekKit's AppConfig.
+  - MeatGeekSentryDSN: where crash reports go (#223), from the gitignored
+    Config/Sentry.local.xcconfig; empty without it, which leaves Sentry off.
+    Read by MeatGeekKit's CrashReporting.
 -->
 <plist version="1.0">
 <dict>
@@ -49,5 +52,7 @@
 	<string>$(MEATGEEK_CLIENT_ID)</string>
 	<key>MeatGeekAPIScope</key>
 	<string>$(MEATGEEK_API_SCOPE)</string>
+	<key>MeatGeekSentryDSN</key>
+	<string>$(MEATGEEK_SENTRY_DSN)</string>
 </dict>
 </plist>

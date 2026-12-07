@@ -26,6 +26,9 @@ MARKETING_VERSION = 0.1.0
 CURRENT_PROJECT_VERSION = 1
 
 // Build hygiene.
+// The app target alone sets ENABLE_USER_SCRIPT_SANDBOXING = NO (in
+// project.pbxproj): Sentry's docs require it for the "Upload dSYMs to Sentry"
+// Run Script phase, whose `sentry` CLI reads ~/.sentryclirc and the dSYMs (#223).
 ENABLE_USER_SCRIPT_SANDBOXING = YES
 ENABLE_STRICT_OBJC_MSGSEND = YES
 ALWAYS_SEARCH_USER_PATHS = NO
@@ -67,6 +70,16 @@ COPY_PHASE_STRIP = NO
 
 // Sign-in and API settings for the dev environment (HAR-162).
 #include "Dev.xcconfig"
+
+// Crash and hang reports to Sentry (#223). Empty here, so Sentry is off and
+// the dSYM upload is skipped. Copy Sentry.local.xcconfig.example to
+// Sentry.local.xcconfig (gitignored) to set them; it is included after these
+// lines, so its values win. The upload token is never a build setting: the
+// `sentry` CLI reads it from ~/.sentryclirc.
+MEATGEEK_SENTRY_DSN =
+SENTRY_ORG =
+SENTRY_PROJECT =
+#include? "Sentry.local.xcconfig"
 
 // Signing for a physical device. Copy Signing.local.xcconfig.example to
 // Signing.local.xcconfig (gitignored) and set your own team id there.

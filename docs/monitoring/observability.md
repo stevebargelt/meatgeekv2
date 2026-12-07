@@ -280,6 +280,21 @@ traces
 
 About one `op=broadcast … status=200 event=update` a minute while readings arrive means the server sends and Apple accepts; if the lock screen still does not move, the phone's activity is not subscribed to that channel (it was started without it, or on an earlier one). No broadcast lines at all, with readings arriving, means the server is not sending: look for `activity update failed` and for the cook's `liveActivityChannelId`. Info traces are sampled with the rest of App Insights' telemetry (`host.json`), so under load a minute may be missing from the query without being missing from Apple.
 
+## iOS crashes and hangs (Sentry)
+
+The iOS app sends crashes, app hangs and watchdog terminations to Sentry (#223): one organization for every app, the
+project `meatgeek-ios`, on the free Developer plan. It is on only in a build from a Mac holding the gitignored
+`apps/ios/Config/Sentry.local.xcconfig` (the DSN and the organization and project slugs); CI's builds and every test
+run have Sentry off. Sentry sends no traces, no `sentry-trace` or `baggage` header and no session replay, screenshots,
+view hierarchy or PII: OpenTelemetry stays the app's tracing (above).
+
+Each API call the app makes adds a breadcrumb (category `api`) with its method, path, status (or `no answer`) and
+`trace_id`, the W3C trace id its `traceparent` carried. To find a crashed session's calls in App Insights, take a
+breadcrumb's `trace_id` and query `requests | where operation_Id == "<trace_id>"` in `meatgeek-v2-dev-appinsights`.
+
+The build uploads the app's dSYMs with the `sentry` CLI (token in `~/.sentryclirc`), so a report's frames show the
+function, file and line. Setup and the crash test (`-MeatGeekCrashTest`): [iOS app: Crash and hang reports](../../apps/ios/README.md#crash-and-hang-reports-sentry).
+
 ## The MeatGeek health workbook
 
 One workbook, **MeatGeek health**, shows how MeatGeek is doing on one page (#600). Open it in the portal: Monitor →

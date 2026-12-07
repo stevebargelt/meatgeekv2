@@ -1,4 +1,5 @@
 import MeatGeekActivity
+import MeatGeekCrashReports
 import MeatGeekKit
 import MeatGeekLive
 import MeatGeekMSAL
@@ -39,7 +40,15 @@ struct MeatGeekApp: App {
                         _ = MSALTokenProvider.handle(url: url)
                     }
                 }
-                .task { await app.session.restore() }
+                .task {
+                    await app.session.restore()
+                    #if DEBUG
+                    // #223: `-MeatGeekCrashTest` makes one API call, then crashes.
+                    if CommandLine.arguments.contains(CrashReporting.crashTestArgument) {
+                        await CrashTest.run(session: app.session)
+                    }
+                    #endif
+                }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     app.launchTiming.scenePhase(AppScenePhase(phase))
                 }
@@ -71,6 +80,8 @@ enum AppComposition {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         bundle: Bundle = .main
     ) -> AppServices {
+        // #223: crashes and hangs to Sentry, only with a DSN and outside tests.
+        let breadcrumbs = startCrashReports(environment: environment, bundle: bundle)
         if UITestMode.isEnabled(environment) {
             // #444: every XCUITest tap, swipe and type waits for the app to
             // go idle, animations included; with them off, the stub UI tests
@@ -85,7 +96,7 @@ enum AppComposition {
         }
         // #401: the live proof turns on the connection log.
         let log = LiveConnectionLog.from(environment: environment, now: { Date() })
-        let session = makeSession(bundle: bundle, log: log, environment: environment)
+        let session = makeSession(bundle: bundle, log: log, environment: environment, breadcrumbs: breadcrumbs)
         // #597: makeSession gave the session the app's metrics (none when
         // the app cannot sign in); the live panel and launch timing share them.
         let live = LiveServices(createHub: SignalRLiveHub.factory, log: log, metrics: session.metrics)
@@ -106,10 +117,22 @@ enum AppComposition {
         )
     }
 
+    /// Starts Sentry when `CrashReporting` gives it options (a DSN from
+    /// `Config/Sentry.local.xcconfig`, and not a test), and returns where each
+    /// API call's breadcrumb goes: Sentry, or nowhere when it is off.
+    @MainActor
+    static func startCrashReports(environment: [String: String], bundle: Bundle) -> any APICallBreadcrumbs {
+        guard let options = CrashReporting.options(infoDictionary: bundle.infoDictionary, environment: environment)
+        else { return NoAPICallBreadcrumbs() }
+        SentryCrashReports.start(options)
+        return SentryBreadcrumbs()
+    }
+
     @MainActor
     static func makeSession(
         bundle: Bundle, log: LiveConnectionLog? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        breadcrumbs: any APICallBreadcrumbs
     ) -> SessionModel {
         switch AppConfig.parse(infoDictionary: bundle.infoDictionary) {
         case .invalid(let problems):
@@ -125,7 +148,9 @@ enum AppComposition {
             // app against dev without Microsoft's sign-in sheet. Release
             // builds have no InjectedTokenProvider and never read the variable.
             if let injected = InjectedTokenProvider(environment: environment) {
-                return makeSession(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected)
+                return makeSession(
+                    apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected, breadcrumbs: breadcrumbs
+                )
             }
             #endif
             do {
@@ -142,7 +167,9 @@ enum AppComposition {
                         if event != .cached { log.append("token", event) }
                     }
                 }
-                return makeSession(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider)
+                return makeSession(
+                    apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider, breadcrumbs: breadcrumbs
+                )
             } catch {
                 return .unavailable("Sign-in could not start: \(error.localizedDescription)")
             }
@@ -152,10 +179,11 @@ enum AppComposition {
     /// A session on the API at `apiBaseURL`, signed in through `tokenProvider`.
     /// #596: each API call is a span; #597: the app's metrics. Both are
     /// exported through the API's /otlp with the same token as the calls,
-    /// tagged with this app's version and the OS's.
+    /// tagged with this app's version and the OS's. #223: each call also
+    /// leaves a breadcrumb in `breadcrumbs`.
     @MainActor
     private static func makeSession(
-        apiBaseURL: URL, bundle: Bundle, tokenProvider: any TokenProvider
+        apiBaseURL: URL, bundle: Bundle, tokenProvider: any TokenProvider, breadcrumbs: any APICallBreadcrumbs
     ) -> SessionModel {
         let resource = TelemetryResource.attributes(
             osVersion: ProcessInfo.processInfo.operatingSystemVersion,
@@ -169,7 +197,8 @@ enum AppComposition {
                 baseURL: apiBaseURL,
                 tokenProvider: tokenProvider,
                 tracer: OpenTelemetryRequestTracer(apiBaseURL: apiBaseURL, resource: resource, accessToken: accessToken),
-                metrics: metrics
+                metrics: metrics,
+                breadcrumbs: breadcrumbs
             )
         )
         session.metrics = metrics

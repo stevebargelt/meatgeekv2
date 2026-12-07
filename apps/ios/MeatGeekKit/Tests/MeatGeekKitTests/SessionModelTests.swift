@@ -274,7 +274,7 @@ struct ProfileModelTests {
         let transport = FakeTransport(response: .init(status: .unauthorized, body: nil))
         let client = APIClientFactory.makeClient(
             baseURL: APIClientTests.baseURL, tokenProvider: provider, tracer: NewTraceTracer(), metrics: NoAppMetrics(),
-            transport: transport
+            breadcrumbs: NoAPICallBreadcrumbs(), transport: transport
         )
         let session = await Self.signedIn(api: client, provider: provider)
         let profile = ProfileModel(session: session)
@@ -291,7 +291,7 @@ struct ProfileModelTests {
         let transport = FakeTransport(response: .json(status: .ok, Data(Self.userJSON.utf8)))
         let client = APIClientFactory.makeClient(
             baseURL: APIClientTests.baseURL, tokenProvider: provider, tracer: NewTraceTracer(), metrics: NoAppMetrics(),
-            transport: transport
+            breadcrumbs: NoAPICallBreadcrumbs(), transport: transport
         )
         let session = await Self.signedIn(api: client, provider: provider)
         let profile = ProfileModel(session: session)
@@ -312,7 +312,7 @@ struct ProfileModelTests {
         let transport = FakeTransport(response: .json(status: .ok, Data(Self.userJSON.utf8)))
         let client = APIClientFactory.makeClient(
             baseURL: APIClientTests.baseURL, tokenProvider: provider, tracer: NewTraceTracer(), metrics: NoAppMetrics(),
-            transport: transport
+            breadcrumbs: NoAPICallBreadcrumbs(), transport: transport
         )
         let session = await Self.signedIn(api: client, provider: provider)
         let profile = ProfileModel(session: session)

@@ -1,0 +1,16 @@
+// Copy this file to Sentry.local.xcconfig (same folder) to send the app's
+// crashes and hangs to Sentry and upload its dSYMs (#223).
+// Sentry.local.xcconfig is gitignored: never commit it. Without it, Sentry is
+// off and the build skips the dSYM upload.
+//
+// The token is not here: the `sentry` CLI reads it from ~/.sentryclirc
+// ([auth] token), because Xcode's build log records every build setting it
+// exports to a script.
+
+// The project's DSN, from Sentry -> Project Settings -> Client Keys (DSN).
+// xcconfig reads `//` as a comment, so write it `/$()/`:
+MEATGEEK_SENTRY_DSN = https:/$()/YOUR_PUBLIC_KEY@YOUR_INGEST_HOST/YOUR_PROJECT_ID
+
+// The organization and project slugs the dSYM upload script passes on.
+SENTRY_ORG = YOUR_ORG_SLUG
+SENTRY_PROJECT = YOUR_PROJECT_SLUG

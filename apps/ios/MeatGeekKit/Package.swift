@@ -2,8 +2,9 @@
 // MeatGeekKit holds the app's logic: models, formatting, the API client and
 // the sign-in session. The MeatGeek app target is a thin SwiftUI shell over it.
 // MeatGeekMSAL is the one target that links MSAL, MeatGeekLive the one that
-// links the SignalR client, and MeatGeekTelemetry the one that links
-// OpenTelemetry; MeatGeekKit and its unit tests link none of them.
+// links the SignalR client, MeatGeekTelemetry the one that links
+// OpenTelemetry, and MeatGeekCrashReports the one that links Sentry;
+// MeatGeekKit and its unit tests link none of them.
 // iOS only: `swift build` on macOS is not expected to work; build and test it
 // through the MeatGeek scheme (see apps/ios/README.md).
 import PackageDescription
@@ -17,6 +18,7 @@ let package = Package(
         .library(name: "MeatGeekLive", targets: ["MeatGeekLive"]),
         .library(name: "MeatGeekActivity", targets: ["MeatGeekActivity"]),
         .library(name: "MeatGeekTelemetry", targets: ["MeatGeekTelemetry"]),
+        .library(name: "MeatGeekCrashReports", targets: ["MeatGeekCrashReports"]),
     ],
     dependencies: [
         // Exact pins: the generated code is only as stable as the generator.
@@ -37,6 +39,9 @@ let package = Package(
         // which the app points at the API's /otlp (#596). No package traits:
         // the gRPC, Prometheus and other exporters stay out of the build.
         .package(url: "https://github.com/open-telemetry/opentelemetry-swift", exact: "3.0.0"),
+        // Sentry (MIT): crash, app hang and watchdog termination reports only
+        // (#223). No tracing: OpenTelemetry stays the app's tracing.
+        .package(url: "https://github.com/getsentry/sentry-cocoa", exact: "9.9.0"),
     ],
     targets: [
         // The API client, generated on every build from Sources/MeatGeekAPI/openapi.yaml
@@ -101,6 +106,16 @@ let package = Package(
                 .product(name: "OpenTelemetryProtocolExporterHTTP", package: "opentelemetry-swift"),
             ]
         ),
+        // The Sentry-backed crash reporter (#223): starts Sentry with the
+        // options CrashReportingOptions lists and turns each API call's
+        // breadcrumb into a Sentry breadcrumb.
+        .target(
+            name: "MeatGeekCrashReports",
+            dependencies: [
+                "MeatGeekKit",
+                .product(name: "Sentry", package: "sentry-cocoa"),
+            ]
+        ),
         .testTarget(
             name: "MeatGeekKitTests",
             dependencies: [
@@ -127,6 +142,15 @@ let package = Package(
                 "MeatGeekKit",
                 .product(name: "OpenTelemetrySdk", package: "opentelemetry-swift"),
                 .product(name: "OpenTelemetryProtocolExporterHTTP", package: "opentelemetry-swift"),
+            ]
+        ),
+        // The Sentry options and breadcrumbs, on the real Sentry SDK.
+        .testTarget(
+            name: "MeatGeekCrashReportsTests",
+            dependencies: [
+                "MeatGeekCrashReports",
+                "MeatGeekKit",
+                .product(name: "Sentry", package: "sentry-cocoa"),
             ]
         ),
         // Renders the lock-screen view from its presentation value.

@@ -273,6 +273,8 @@ temp/
 # Apple team id for device builds and is never committed; the rest is Xcode and
 # SwiftPM build/user state.
 apps/ios/Config/Signing.local.xcconfig
+# Sentry's DSN and organization and project slugs (#223): never committed.
+apps/ios/Config/Sentry.local.xcconfig
 xcuserdata/
 DerivedData/
 *.xcresult
