@@ -7,6 +7,28 @@ final class LiveOfflineTests: XCTestCase {
     /// RFC 6238 appendix B's SHA-1 secret, "12345678901234567890", in base32.
     static let rfcSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
+    /// #656: a failed step's line names the app's requests still waiting.
+    func testFailLineNamesTheRequestsStillWaiting() {
+        let failure = LiveFailure("start: none of the cook screen, refused within 30 s")
+        XCTAssertEqual(
+            LiveSteps.failLine("4. start a cook", seconds: "40.5", error: failure, waiting: nil),
+            "FAIL 4. start a cook (40.5 s): start: none of the cook screen, refused within 30 s"
+        )
+        XCTAssertEqual(
+            LiveSteps.failLine("4. start a cook", seconds: "40.5", error: failure, waiting: ""),
+            "FAIL 4. start a cook (40.5 s): start: none of the cook screen, refused within 30 s"
+        )
+        XCTAssertEqual(
+            LiveSteps.failLine(
+                "4. start a cook", seconds: "40.5", error: failure,
+                waiting: "GET /cooks/c1 sent 31.2 s ago, token after 0.1 s, no answer\nPOST /negotiate sent 2.0 s ago, no access token yet"
+            ),
+            "FAIL 4. start a cook (40.5 s): start: none of the cook screen, refused within 30 s"
+                + "; waiting: GET /cooks/c1 sent 31.2 s ago, token after 0.1 s, no answer"
+                + "; POST /negotiate sent 2.0 s ago, no access token yet"
+        )
+    }
+
     func testTOTPMatchesTheRFC6238Vectors() {
         let vectors: [(TimeInterval, String)] = [
             (59, "94287082"), (1_111_111_109, "07081804"), (1_234_567_890, "89005924"), (20_000_000_000, "65353130"),

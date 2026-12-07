@@ -1617,6 +1617,19 @@ MEATGEEK_LIVE_TOTP_SECRET, MEATGEEK_LIVE_DEVICE_ID, MEATGEEK_LIVE_CLAIM_CODE (â€
   JSON `claimCode`. It runs before the upload, which needs it to have
   finished, and the full raw log is printed to the job only if it found
   nothing.
+- **The app's request log** (#656). Under `MEATGEEK_LIVE_LOG=1` the app logs
+  each API request (MeatGeekKit's `RequestLog`): when it was sent, when its
+  access token came, and its status or error kind, with times, as
+  `+12.3 s GET /cooks/<id> 200 after 0.4 s`. A line holds the method and the
+  path without its query, never a header (so never the bearer token), a body
+  or an error's message. The app shows the requests still waiting over every
+  screen (`live.waitingRequests`), and a step that fails ends its `FAIL` line
+  with them: `; waiting: GET /cooks/<id> sent 31.2 s ago, token after 0.1 s,
+no answer` (or `no access token yet`). A sheet hides that list from the
+  test, so a step that fails on the Start sheet relies on Start's own
+  per-attempt message. When the test fails, the runner prints the whole log
+  from the simulator's app container as `app-request: ` lines, so the job
+  prints them only with the full raw log, after the leak check.
 
 The run summary gets the `PASS`/`FAIL`/`SKIP` lines and `METRIC ios-push-ms`.
 

@@ -670,3 +670,45 @@ describe('web-acceptance-leak-check.cjs with a log only (HAR-169)', () => {
     expect(r.stdout + r.stderr).not.toContain('ABCD-EFGH-JKMN');
   });
 });
+
+/**
+ * #656: the app's request log reaches the run only after the leak check. The
+ * app writes it under MEATGEEK_LIVE_LOG=1 to RequestLog.fileName in its
+ * Caches directory; the runner prints it when the test fails, before it
+ * deletes the simulator, as `app-request: ` lines, which the job's live grep
+ * (before the leak check) does not print.
+ */
+describe('ios-live-proof: the app request log (#656)', () => {
+  const read = (p: string) => fs.readFileSync(path.join(REPO_ROOT, p), 'utf8');
+  const runner = read('apps/ios/scripts/run-live-proof.sh');
+  const app = read('apps/ios/MeatGeek/MeatGeekApp.swift');
+  const kit = read('apps/ios/MeatGeekKit/Sources/MeatGeekKit/RequestLog.swift');
+  const fileName = /static let fileName = "([^"]+)"/.exec(kit)?.[1];
+
+  it('the app makes the log under MEATGEEK_LIVE_LOG and hands it to the API client', () => {
+    expect(app).toContain('let requests = log == nil ? nil : RequestLog(');
+    expect(app).toContain('requestLog: requests');
+    expect(app).toContain('.appendingPathComponent(RequestLog.fileName)');
+    expect(app).toContain('WaitingRequestsView(log: requests)');
+  });
+
+  it('the runner prints that file from the app container on a failure, before the simulator is deleted', () => {
+    expect(fileName).toBe('meatgeek-requests.log');
+    expect(runner).toContain('xcrun simctl get_app_container "$udid" com.meatgeek.ios data');
+    expect(runner).toContain(`"$container/Library/Caches/${fileName}"`);
+    expect(runner).toContain("sed 's/^/app-request: /'");
+    const print = runner.indexOf('if [ "$test_rc" -ne 0 ]; then');
+    expect(print).toBeGreaterThan(runner.indexOf('exec xcodebuild test-without-building'));
+    expect(print).toBeLessThan(runner.indexOf('exit "$test_rc"'));
+  });
+
+  it('the job prints app-request lines only with the full log, after the leak check', () => {
+    const steps = IOS_WF.jobs['ios-acceptance']?.steps ?? [];
+    const live =
+      steps.find(s => (s.run ?? '').includes('apps/ios/scripts/run-live-proof.sh'))?.run ?? '';
+    const grep = /grep -E '([^']+)' "\$LOG"/.exec(live)?.[1];
+    expect(grep).toBeDefined();
+    expect(new RegExp(grep ?? '').test('app-request: +0.0 s GET /cooks/c1 sent')).toBe(false);
+    expect(new RegExp(grep ?? '').test('FAIL 4. start a cook (40.5 s): x')).toBe(true);
+  });
+});
