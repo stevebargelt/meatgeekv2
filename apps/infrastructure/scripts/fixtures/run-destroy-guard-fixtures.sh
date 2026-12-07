@@ -21,7 +21,12 @@
 #     override, naming the verb itself, or naming the modeled verb of a
 #     composite ["delete","obliterate"];
 #   * counts, bare addresses, all/true/-1/'*' fail;
-#   * the retired variables fail loudly.
+#   * the retired variables fail loudly;
+#   * the committed file (TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE) holds the
+#     same rule, an empty or missing one fails, and it never combines with the
+#     dispatch input;
+#   * committed-destroy-authorization.sh passes the file only on the commit
+#     that changed it, so a later commit's destroy fails closed (#226).
 #
 # Exit 0 iff every case behaves as expected under every shell.
 set -u
@@ -158,12 +163,17 @@ fi
 
 # Start with no guard variables: an inherited one would change every case.
 unset TF_DESTROY_GUARD_AUTHORIZED_CHANGES TF_DESTROY_GUARD_EXPECTED_DESTROYS \
-  TF_DESTROY_GUARD_AUTHORIZED_DESTROYS
+  TF_DESTROY_GUARD_AUTHORIZED_DESTROYS TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE
 
 CASEFILE="$(mktemp)"
 OUTFILE="$(mktemp)"
+WORKDIR="$(mktemp -d)"
+AUTHFILE="${WORKDIR}/destroy-authorization.txt"
+SCOPE="${HERE}/../committed-destroy-authorization.sh"
+[ -f "${SCOPE}" ] || { echo "FATAL: scope script not found: ${SCOPE}" >&2; exit 2; }
+command -v git >/dev/null 2>&1 || { echo "FATAL: git is required for the commit-scope cases" >&2; exit 2; }
 # shellcheck disable=SC2064
-trap "rm -f '${CASEFILE}' '${OUTFILE}'" EXIT INT TERM
+trap "rm -rf '${CASEFILE}' '${OUTFILE}' '${WORKDIR}'" EXIT INT TERM
 
 printf '%s\n' "${CASES}" | grep -v '^[[:space:]]*$' | grep -v '^#' > "${CASEFILE}"
 
@@ -304,6 +314,136 @@ for shell_name in ${SHELL_NAMES}; do
     "destroy-guard-override-match.json (override normalizes to an empty set)"
   unset TF_DESTROY_GUARD_AUTHORIZED_CHANGES
 
+  # --- The committed authorization file (#226) --------------------------------
+  # The same exact-set rule, read from a file: comments and one token per line.
+  file_case() {
+    # file_case <fixture> <expect> <label> <file>; the file's content is set by the caller.
+    checks=$((checks + 1))
+    TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE="$4"
+    export TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE
+    run_case "${shell}" "${HERE}/$1" "$2" "$1 (file: $3)"
+    unset TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE
+  }
+  write_tokens() {
+    # write_tokens <comma-separated set>: a commented file, one token per line.
+    {
+      echo "# Destroy authorization (fixture)."
+      echo "#   delete:module.iot_hub.azurerm_iothub.main  <- a commented token authorizes nothing"
+      printf '%s\n' "$1" | tr ',' '\n'
+      echo
+    } > "${AUTHFILE}"
+  }
+
+  write_tokens "${SET_OTLP}"
+  file_case destroy-guard-override-match.json pass "the exact set" "${AUTHFILE}"
+  file_case destroy-guard-override-setdiff.json 1 "a different set of the same size" "${AUTHFILE}"
+  # A token left over from an earlier change cannot clear a plan that destroys
+  # nothing, or a later, different one.
+  file_case destroy-guard-noop.json 1 "tokens on a plan that destroys nothing" "${AUTHFILE}"
+  file_case destroy-guard-single-destroy.json 1 "tokens of another change" "${AUTHFILE}"
+  write_tokens "${SET_OTLP_SUBSET}"
+  file_case destroy-guard-override-match.json 1 "a subset" "${AUTHFILE}"
+  write_tokens "${SET_OTLP_AS_FORGET}"
+  file_case destroy-guard-override-match.json 1 "the addresses under forget" "${AUTHFILE}"
+  write_tokens "2"
+  file_case destroy-guard-override-match.json 1 "a count" "${AUTHFILE}"
+  write_tokens "${SET_DEPOSED_ALL}"
+  file_case destroy-guard-deposed.json pass "every deposed object named" "${AUTHFILE}"
+  # The commented token in write_tokens is not read: with only it, nothing is named.
+  write_tokens ""
+  file_case destroy-guard-override-match.json 1 "comments only" "${AUTHFILE}"
+  file_case destroy-guard-noop.json 1 "comments only, on a plan that destroys nothing" "${AUTHFILE}"
+  file_case destroy-guard-override-match.json 1 "a missing file" "${AUTHFILE}.missing"
+  file_case destroy-guard-malformed-entry.json 2 "an unreadable plan" "${AUTHFILE}"
+
+  # Both sources at once are refused, even when both name the exact set.
+  checks=$((checks + 1))
+  write_tokens "${SET_OTLP}"
+  TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE="${AUTHFILE}"
+  TF_DESTROY_GUARD_AUTHORIZED_CHANGES="${SET_OTLP}"
+  export TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE TF_DESTROY_GUARD_AUTHORIZED_CHANGES
+  run_case "${shell}" "${HERE}/destroy-guard-override-match.json" 1 \
+    "destroy-guard-override-match.json (the exact set from the file AND the dispatch input)"
+  unset TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE TF_DESTROY_GUARD_AUTHORIZED_CHANGES
+
+  # --- The commit scope: committed-destroy-authorization.sh -------------------
+  # A throwaway repository walks one change's life: the merge that commits the
+  # tokens is authorized; the next commit, which leaves the file alone, is not,
+  # and its destroy fails closed; a commit that clears or deletes the file
+  # authorizes nothing; a clone without HEAD's parent cannot decide (exit 2).
+  scope_case() {
+    # scope_case <label> <expect: path|none|2> [<plan fixture> <guard expect>]
+    checks=$((checks + 1))
+    _label="[${SHELL_LABEL}] scope: $1"
+    if _out="$("${shell}" "${SCOPE}" "${REPO}" 2>"${OUTFILE}")"; then _code=0; else _code=$?; fi
+    _ok=0
+    case "$2" in
+      path) [ "${_code}" -eq 0 ] && [ "${_out}" = "${REPO}/apps/infrastructure/destroy-authorization.txt" ] && _ok=1 ;;
+      none) [ "${_code}" -eq 0 ] && [ -z "${_out}" ] && _ok=1 ;;
+      *)    [ "${_code}" -eq "$2" ] && [ -z "${_out}" ] && _ok=1 ;;
+    esac
+    if [ "${_ok}" -eq 1 ]; then
+      echo "  ✓ ${_label}: exit ${_code}, '${_out}' as expected"
+    else
+      echo "  ✗ ${_label}: expected $2, got exit ${_code} and '${_out}'" >&2
+      sed 's/^/      /' "${OUTFILE}" >&2
+      note_failure
+      return
+    fi
+    # Then the guard, fed what the workflow would feed it.
+    [ -n "${3:-}" ] || return
+    checks=$((checks + 1))
+    if [ -n "${_out}" ]; then
+      TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE="${_out}"
+      export TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE
+    fi
+    run_case "${shell}" "${HERE}/$3" "$4" "scope then guard: $1, plan $3"
+    unset TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE
+  }
+  commit() {
+    git -C "${REPO}" add -A >/dev/null 2>&1
+    git -C "${REPO}" -c user.name=fixture -c user.email=fixture@example.invalid \
+      -c commit.gpgsign=false commit -q --allow-empty -m "$1" >/dev/null 2>&1
+  }
+
+  REPO="${WORKDIR}/repo-${shell_name}"
+  rm -rf "${REPO}"
+  mkdir -p "${REPO}/apps/infrastructure"
+  git -C "${REPO}" init -q >/dev/null 2>&1
+  cp "${HERE}/../../destroy-authorization.txt" "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  commit "the committed template"
+  echo "unrelated" > "${REPO}/README"
+  commit "a commit that leaves the file alone"
+  scope_case "the template, untouched by HEAD" none destroy-guard-override-match.json 1
+  scope_case "the template, untouched by HEAD, plan destroys nothing" none destroy-guard-noop.json pass
+
+  printf '%s\n' "${SET_OTLP}" | tr ',' '\n' >> "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  commit "the merge that authorizes its own destroys"
+  scope_case "HEAD commits the exact set" path destroy-guard-override-match.json pass
+  scope_case "HEAD commits a set that is not the plan's" path destroy-guard-override-setdiff.json 1
+
+  echo "later" >> "${REPO}/README"
+  commit "the next merge"
+  scope_case "a later commit, tokens still in the file" none destroy-guard-override-match.json 1
+
+  cp "${HERE}/../../destroy-authorization.txt" "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  commit "clear the tokens"
+  scope_case "HEAD clears the tokens" none destroy-guard-noop.json pass
+
+  rm "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  commit "delete the file"
+  scope_case "HEAD deletes the file" none destroy-guard-override-match.json 1
+
+  SHALLOW="${WORKDIR}/shallow-${shell_name}"
+  rm -rf "${SHALLOW}"
+  git clone -q --depth 1 "file://${REPO}" "${SHALLOW}" >/dev/null 2>&1
+  _repo_saved="${REPO}"; REPO="${SHALLOW}"
+  scope_case "a clone without HEAD's parent" 2
+  REPO="${_repo_saved}"
+  _repo_saved="${REPO}"; REPO="${WORKDIR}/not-a-repo"; mkdir -p "${REPO}"
+  scope_case "not a git work tree" 2
+  REPO="${_repo_saved}"
+
   # --- end of this shell's pass: bank the per-shell numbers ------------------
   shells_run=$((shells_run + 1))
   checks_total=$((checks_total + checks))
@@ -332,9 +472,10 @@ if [ "${shells_run}" -ne "${EXPECTED_SHELLS}" ]; then
   exit 1
 fi
 
-# 2. Each shell met the exact per-shell count: every CASES row plus the five
-#    checks after the loop. Raise it with the table.
-MIN_CHECKS_PER_SHELL=44
+# 2. Each shell met the exact per-shell count: every CASES row plus the checks
+#    after the loop (retired variables, the committed file, the commit scope).
+#    Raise it with the table.
+MIN_CHECKS_PER_SHELL=79
 for shell_name in ${SHELL_NAMES}; do
   case "${shell_name}" in
     bash) _c="${checks_bash:-0}" ;;

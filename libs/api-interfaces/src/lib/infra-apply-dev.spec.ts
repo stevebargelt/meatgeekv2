@@ -65,7 +65,12 @@ import * as path from 'path';
 import * as yaml from 'js-yaml';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const WORKFLOW_FILE = path.join(REPO_ROOT, '.github', 'workflows', 'infra-apply-dev.yml');
+// The staged copy while one exists (the next version, before
+// agent-install-workflows.yml moves it), else the installed one.
+const STAGED_FILE = path.join(REPO_ROOT, '.github', 'staged-workflows', 'infra-apply-dev.yml');
+const WORKFLOW_FILE = fs.existsSync(STAGED_FILE)
+  ? STAGED_FILE
+  : path.join(REPO_ROOT, '.github', 'workflows', 'infra-apply-dev.yml');
 
 interface WfStep {
   name?: string;
@@ -1974,6 +1979,41 @@ describe('MG-23: infra-apply-dev.yml — automated dev GitOps reconciliation', (
       expect(override).not.toMatch(/\|\|/);
       // The retired count variable must not be wired anywhere in the apply job.
       expect(Object.keys(env)).not.toContain('TF_DESTROY_GUARD_EXPECTED_DESTROYS');
+    });
+  });
+
+  describe('the committed destroy authorization (#226)', () => {
+    const iCheckout = usesIndex('actions/checkout');
+    const iScope = stepIndex(/committed-destroy-authorization\.sh/);
+    const iGuard = stepIndex(/tf-plan-destroy-guard\.sh\s+tfplan\.bin/);
+    const scope = APPLY_STEPS[iScope] ?? {};
+    const guard = APPLY_STEPS[iGuard] ?? {};
+
+    it('reads the committed file only on the automatic path', () => {
+      // A recovery run is authorized by its reviewed input alone; the guard
+      // refuses both sources at once.
+      expect(iScope).toBeGreaterThan(-1);
+      expect(scope.id).toBe('committed_auth');
+      expect(String(scope.if ?? '')).toMatch(/github\.event_name == 'workflow_run'/);
+      expect(String(scope.if ?? '')).toMatch(/steps\.freshness\.outputs\.fresh == 'true'/);
+    });
+
+    it('hands the guard the file the scope script chose, and nothing else', () => {
+      expect(iScope).toBeLessThan(iGuard);
+      expect(String(scope.run ?? '')).toMatch(/>> "\$GITHUB_OUTPUT"/);
+      const env = guard.env ?? {};
+      expect(String(env['TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE'] ?? '')).toMatch(
+        /^\$\{\{\s*steps\.committed_auth\.outputs\.file\s*\}\}$/
+      );
+      // Not a job-level or sticky source.
+      expect(Object.keys(APPLY.env ?? {})).not.toContain(
+        'TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE'
+      );
+    });
+
+    it("checks out HEAD's parent too, so the scope script can tell what the commit changed", () => {
+      const withs = APPLY_STEPS[iCheckout]?.with ?? {};
+      expect(Number(withs['fetch-depth'])).toBe(2);
     });
   });
 

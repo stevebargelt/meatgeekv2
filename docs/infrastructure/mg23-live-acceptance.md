@@ -2870,7 +2870,8 @@ sequence. It differs from the automatic path in exactly three ways:
    auto-created environment has no protection rules, so the approval would pass
    instantly while still reading like a gate;
 2. it accepts an `authorized_changes` input, which populates
-   `TF_DESTROY_GUARD_AUTHORIZED_CHANGES`;
+   `TF_DESTROY_GUARD_AUTHORIZED_CHANGES`, and never reads the committed
+   `destroy-authorization.txt` (see the next section);
 3. when it is **superseded** it **fails** instead of skipping cleanly (below).
 
 **While it waits for your approval it holds no locks.** The approval is carried
@@ -2880,7 +2881,8 @@ overnight therefore does not stall automatic post-merge reconciliation. Once
 approved it serializes against automatic applies normally.
 
 **Use it when:** the automatic run was dropped by the concurrency queue, or the
-apply failed transiently, or a merge legitimately requires destructive changes.
+apply failed transiently, or a merge legitimately requires destructive changes
+that were not committed with it (the next section commits them instead).
 
 **`authorized_changes` is the EXACT SET of ACTION-QUALIFIED change TOKENS** —
 not a count, not a bare address, and there is no wildcard, no boolean, no `all`.
@@ -3000,6 +3002,42 @@ The distinction is load-bearing: exit 2 happens before the authorization logic,
 so **no override can clear it**. If a routine plan ever produces exit 2, the
 GitOps loop is wedged with no in-band recovery — treat it as a bug in the gate,
 not as something to override.
+
+### A destroy committed with its change (the automatic path, #226)
+
+A pull request whose plan deletes, replaces or forgets a resource on purpose can
+carry its own authorization, so the merge applies with no recovery run:
+
+1. Get the token list: the destroy guard prints a paste-ready list for the plan it
+   read. Before the merge that is a local plan, or the blocked automatic run of
+   an earlier merge (whose `needs-owner` issue links it).
+2. Put those tokens in
+   [`apps/infrastructure/destroy-authorization.txt`](../../apps/infrastructure/destroy-authorization.txt),
+   one per line, replacing any tokens already there. Lines starting with `#` are
+   comments.
+3. The pull request's review covers the tokens with the change. After the merge,
+   the automatic apply runs
+   [`committed-destroy-authorization.sh`](../../apps/infrastructure/scripts/committed-destroy-authorization.sh),
+   which hands the file to the guard (`TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE`)
+   only when the commit being applied changed it, compared with its first parent.
+
+The rule is the recovery input's: the plan's protected set must be exactly the
+file's tokens. How a token stays scoped to the change it was written for:
+
+- **Later commits get nothing.** A commit that leaves the file alone is applied
+  with no authorization, so a destroy it plans fails closed even while the old
+  tokens are still in the file.
+- **A superseded merge loses its authorization.** If a newer merge supersedes the
+  one that changed the file before it applies, the newer commit did not change the
+  file, so the destroy is refused and the `needs-owner` issue opens. Recover by
+  committing the tokens again in a new pull request, or with the recovery
+  dispatch.
+- **Editing the file re-reads it.** Any commit that changes the file hands its
+  current tokens to the guard, so a pull request that touches it replaces the old
+  tokens with its own or deletes them. Stale tokens on a plan that destroys
+  nothing fail the apply (the set is not exact), never pass a destroy.
+- **One source at a time.** A recovery run never reads the file, and the guard
+  refuses a run that sets both the input and the file.
 
 ### Superseded runs: the two freshness gates
 

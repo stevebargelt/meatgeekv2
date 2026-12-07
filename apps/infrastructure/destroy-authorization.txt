@@ -1,0 +1,19 @@
+# Destroy authorization for the automatic dev apply (docs/adr/0018).
+#
+# A pull request whose plan deletes, replaces or forgets a resource lists the
+# exact change tokens here, one per line, the same tokens the destroy guard
+# prints (tf-plan-destroy-guard.sh):
+#
+#   delete:module.native_otlp.azurerm_container_app.collector
+#   forget:module.cosmos_db.azurerm_cosmosdb_account.main
+#   delete:azurerm_linux_function_app.main#deposed=a1b2c3d4
+#
+# Tokens authorize only the commit that changes this file: the dev apply of that
+# merge reads them (committed-destroy-authorization.sh), and every later commit,
+# which leaves the file alone, gets nothing from it. The plan must still be
+# exactly this set; a count, a bare address or a wildcard is refused.
+#
+# Lines starting with '#' are comments. Old tokens authorize nothing after their
+# own commit, but any later edit of this file re-reads whatever tokens it holds,
+# so a pull request that edits it replaces the old tokens with its own set or
+# deletes them.

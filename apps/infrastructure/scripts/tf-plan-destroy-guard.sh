@@ -20,8 +20,17 @@
 #         delete:azurerm_linux_function_app.main#deposed=a1b2c3d4
 #   A superset, subset or different set of the same size fails. A count, a bare
 #   address and wildcards are refused. The gate prints the token list for the
-#   plan it read. Only infra-apply-dev.yml's recovery dispatch sets the value.
-#   An unmodeled verb cannot be authorized at all (section 3b).
+#   plan it read. An unmodeled verb cannot be authorized at all (section 3b).
+#
+#   The set comes from one of two sources, never both (both set is exit 1):
+#     TF_DESTROY_GUARD_AUTHORIZED_CHANGES       infra-apply-dev.yml's recovery
+#                                               dispatch input.
+#     TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE  the committed
+#       apps/infrastructure/destroy-authorization.txt, passed on the automatic
+#       path only for the commit that changed it
+#       (committed-destroy-authorization.sh). Lines starting with '#' are
+#       comments; the rest is tokens, as in the variable. A missing file or one
+#       naming no tokens is exit 1.
 #
 # Exit codes:
 #   0  inspected; nothing protected, or exactly the authorized set.
@@ -292,6 +301,31 @@ fi
 
 # --- 4. Verdict -------------------------------------------------------------
 AUTHORIZED="${TF_DESTROY_GUARD_AUTHORIZED_CHANGES:-}"
+AUTH_FILE="${TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE:-}"
+AUTH_SOURCE="TF_DESTROY_GUARD_AUTHORIZED_CHANGES"
+
+# The committed file. Two sources at once would leave nobody sure which set was
+# reviewed, so that is refused rather than merged.
+if [ -n "${AUTH_FILE}" ]; then
+  if [ -n "${AUTHORIZED}" ]; then
+    echo "tf-plan-destroy-guard: FAILED — both TF_DESTROY_GUARD_AUTHORIZED_CHANGES and TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE are set. DO NOT APPLY." >&2
+    echo "  Authorization comes from the recovery dispatch input OR the committed file, never both." >&2
+    exit 1
+  fi
+  if [ ! -f "${AUTH_FILE}" ] || [ ! -r "${AUTH_FILE}" ]; then
+    echo "tf-plan-destroy-guard: FAILED — the authorization file '${AUTH_FILE}' cannot be read. DO NOT APPLY." >&2
+    exit 1
+  fi
+  AUTHORIZED="$(grep -v '^[[:space:]]*#' "${AUTH_FILE}" || true)"
+  AUTH_SOURCE="the committed authorization file (${AUTH_FILE})"
+  if [ -z "$(printf '%s\n' "${AUTHORIZED}" | tr ',' '\n' | tr -d '[:space:]')" ]; then
+    echo "tf-plan-destroy-guard: FAILED — ${AUTH_SOURCE} names no tokens. DO NOT APPLY." >&2
+    echo "  A file passed as an authorization must name the exact token set; an empty one is" >&2
+    echo "  a malformed instruction, not a request to authorize nothing." >&2
+    exit 1
+  fi
+  echo "tf-plan-destroy-guard: authorization read from ${AUTH_SOURCE}."
+fi
 
 # Retired variables are refused, never ignored:
 #   TF_DESTROY_GUARD_EXPECTED_DESTROYS    a destroy count.
@@ -323,9 +357,11 @@ if [ -z "${AUTHORIZED}" ]; then
   echo "tf-plan-destroy-guard: FAILED — ${protected_count} protected change(s) and none were authorized. DO NOT APPLY." >&2
   echo "  An automatic apply-on-merge must never destroy dev infrastructure, and must" >&2
   echo "  never drop a resource out of Terraform management, unattended." >&2
-  echo "  If these changes ARE intended: review each token above, then re-run the" >&2
-  echo "  branch-restricted workflow_dispatch RECOVERY path of infra-apply-dev.yml with" >&2
-  echo "  authorized_changes set to the EXACT comma-separated TOKEN LIST above." >&2
+  echo "  If these changes ARE intended: review each token above, then either commit" >&2
+  echo "  that EXACT TOKEN LIST to apps/infrastructure/destroy-authorization.txt in a" >&2
+  echo "  pull request (it authorizes the apply of the merge that changes the file, and" >&2
+  echo "  nothing after), or re-run the branch-restricted workflow_dispatch RECOVERY" >&2
+  echo "  path of infra-apply-dev.yml with authorized_changes set to it." >&2
   exit 1
 fi
 
