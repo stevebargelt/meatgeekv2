@@ -223,6 +223,37 @@ struct OpenTelemetryAppMetricsSignedOutTests {
         let sent = try ExportedMetrics.decode(request).resourceMetrics.flatMap(\.scopeMetrics).flatMap(\.metrics)
         #expect(sent.map(\.name) == ["app_foreground_ms"])
     }
+
+    /// The tests above stand `RecordingHTTPClient` in for `BearerHTTPClient`.
+    /// This one runs the real client, so if it ever wraps the token
+    /// provider's error, the hold stops working and this test fails.
+    @Test(
+        "the real BearerHTTPClient's signed-out refusal is noted, and no other token failure is",
+        arguments: [
+            (TokenProviderError.signInRequired, true),
+            (TokenProviderError.cancelled, false),
+            (TokenProviderError.failed("no network"), false),
+        ]
+    )
+    func bearerRefusalIsNoted(error: TokenProviderError, noted: Bool) async throws {
+        let refusals = SignInRefusals(client: BearerHTTPClient(accessToken: { throw error }))
+        let request = URLRequest(url: try #require(URL(string: "https://api.example.test/api/otlp/v1/metrics")))
+
+        // The completion form is the one OtlpHttpMetricExporter calls.
+        let failed = await withCheckedContinuation { continuation in
+            refusals.send(request: request) { result in
+                if case .failure = result {
+                    continuation.resume(returning: true)
+                } else {
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+
+        #expect(failed)
+        #expect(refusals.take() == noted)
+        #expect(refusals.take() == false)
+    }
 }
 
 /// Stands in for `BearerHTTPClient` over the API's `exportMetrics` route
