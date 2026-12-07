@@ -63,6 +63,10 @@ struct LiveFailure: LocalizedError, CustomStringConvertible {
 @MainActor
 final class LiveSteps {
     private(set) var failed: String?
+    /// #656: the app's requests still waiting when a step fails (the app's
+    /// `live.waitingRequests` under MEATGEEK_LIVE_LOG=1), one per line; nil
+    /// or empty when none is.
+    var waitingRequests: () -> String? = { nil }
 
     func run<T>(_ name: String, _ body: () throws -> T) throws -> T {
         let started = Date()
@@ -71,10 +75,19 @@ final class LiveSteps {
             print("PASS \(name) (\(Self.seconds(since: started)) s)")
             return value
         } catch {
-            print("FAIL \(name) (\(Self.seconds(since: started)) s): \(error)")
+            print(Self.failLine(name, seconds: Self.seconds(since: started), error: error, waiting: waitingRequests()))
             failed = name
             throw error
         }
+    }
+
+    /// `FAIL <step> (<s> s): <why>`, then, when the app has requests still
+    /// waiting, `; waiting: <request>; <request>` (#656), e.g.
+    /// `waiting: GET /cooks/c1 sent 31.2 s ago, token after 0.1 s, no answer`.
+    nonisolated static func failLine(_ name: String, seconds: String, error: any Error, waiting: String?) -> String {
+        let requests = (waiting ?? "").split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+        let suffix = requests.isEmpty ? "" : "; waiting: " + requests.joined(separator: "; ")
+        return "FAIL \(name) (\(seconds) s): \(error)\(suffix)"
     }
 
     static func seconds(since date: Date) -> String {

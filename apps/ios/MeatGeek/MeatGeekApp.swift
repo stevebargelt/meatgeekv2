@@ -39,6 +39,10 @@ struct MeatGeekApp: App {
                         _ = MSALTokenProvider.handle(url: url)
                     }
                 }
+                // #656: under the live proof, the requests still waiting.
+                .overlay(alignment: .bottom) {
+                    if let requests = app.requests { WaitingRequestsView(log: requests) }
+                }
                 .task { await app.session.restore() }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     app.launchTiming.scenePhase(AppScenePhase(phase))
@@ -59,6 +63,8 @@ struct AppServices {
     let activityLive: LiveServices?
     /// #597: records `app_launch_ms` and `app_foreground_ms`.
     let launchTiming: LaunchTiming
+    /// #656: each API request's steps; only under `MEATGEEK_LIVE_LOG=1`.
+    var requests: RequestLog?
 }
 
 /// Builds the app's session from its Info.plist config, with the real clock
@@ -85,7 +91,9 @@ enum AppComposition {
         }
         // #401: the live proof turns on the connection log.
         let log = LiveConnectionLog.from(environment: environment, now: { Date() })
-        let session = makeSession(bundle: bundle, log: log, environment: environment)
+        // #656: and each API request's steps, to a file the runner prints.
+        let requests = log == nil ? nil : RequestLog(now: { Date() }, write: requestLogFile())
+        let session = makeSession(bundle: bundle, log: log, requests: requests, environment: environment)
         // #597: makeSession gave the session the app's metrics (none when
         // the app cannot sign in); the live panel and launch timing share them.
         let live = LiveServices(
@@ -105,13 +113,27 @@ enum AppComposition {
             activityLive: live,
             launchTiming: LaunchTiming(
                 processStart: ProcessStart.date ?? Date(), now: { Date() }, metrics: session.metrics
-            )
+            ),
+            requests: requests
         )
+    }
+
+    /// #656: writes each line to `RequestLog.fileName` in the app's Caches
+    /// directory, emptied at launch. apps/ios/scripts/run-live-proof.sh
+    /// prints it when the proof fails. A line that cannot be written is
+    /// dropped: `write(contentsOf:)` throws, where `write(_:)` would raise an
+    /// exception that ends the app.
+    static func requestLogFile() -> @Sendable (String) -> Void {
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(RequestLog.fileName)
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try? FileHandle(forWritingTo: url)
+        return { line in try? handle?.write(contentsOf: Data((line + "\n").utf8)) }
     }
 
     @MainActor
     static func makeSession(
-        bundle: Bundle, log: LiveConnectionLog? = nil,
+        bundle: Bundle, log: LiveConnectionLog? = nil, requests: RequestLog? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> SessionModel {
         switch AppConfig.parse(infoDictionary: bundle.infoDictionary) {
@@ -128,7 +150,9 @@ enum AppComposition {
             // app against dev without Microsoft's sign-in sheet. Release
             // builds have no InjectedTokenProvider and never read the variable.
             if let injected = InjectedTokenProvider(environment: environment) {
-                return makeSession(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected)
+                return makeSession(
+                    apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: injected, requests: requests
+                )
             }
             #endif
             do {
@@ -145,7 +169,9 @@ enum AppComposition {
                         if event != .cached { log.append("token", event) }
                     }
                 }
-                return makeSession(apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider)
+                return makeSession(
+                    apiBaseURL: config.apiBaseURL, bundle: bundle, tokenProvider: provider, requests: requests
+                )
             } catch {
                 return .unavailable("Sign-in could not start: \(error.localizedDescription)")
             }
@@ -158,7 +184,7 @@ enum AppComposition {
     /// tagged with this app's version and the OS's.
     @MainActor
     private static func makeSession(
-        apiBaseURL: URL, bundle: Bundle, tokenProvider: any TokenProvider
+        apiBaseURL: URL, bundle: Bundle, tokenProvider: any TokenProvider, requests: RequestLog?
     ) -> SessionModel {
         let resource = TelemetryResource.attributes(
             osVersion: ProcessInfo.processInfo.operatingSystemVersion,
@@ -172,7 +198,8 @@ enum AppComposition {
                 baseURL: apiBaseURL,
                 tokenProvider: tokenProvider,
                 tracer: OpenTelemetryRequestTracer(apiBaseURL: apiBaseURL, resource: resource, accessToken: accessToken),
-                metrics: metrics
+                metrics: metrics,
+                requestLog: requests
             )
         )
         session.metrics = metrics

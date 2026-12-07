@@ -37,6 +37,30 @@ struct RootView: View {
     }
 }
 
+/// #656: only when the live proof launched the app with MEATGEEK_LIVE_LOG=1:
+/// each API request still waiting, with its age, over every screen, so a
+/// failed step names the request its screen waited for
+/// (MeatGeekLiveUITests' `LiveSteps`). Nothing shows while none waits. Taps
+/// go through it.
+struct WaitingRequestsView: View {
+    let log: RequestLog
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let waiting = log.waiting()
+            if !waiting.isEmpty {
+                Text(waiting.joined(separator: "\n"))
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .padding(4)
+                    .background(.thinMaterial)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier(AccessibilityID.waitingRequests)
+            }
+        }
+    }
+}
+
 /// Identifiers the UI tests find elements by.
 enum AccessibilityID {
     static let title = "root.title"
@@ -131,6 +155,8 @@ enum AccessibilityID {
     static func liveTarget(_ channel: String) -> String { "live.target.\(channel)" }
     static let liveReadingTime = "live.readingTime"
     static let liveConnectionLog = "live.connectionLog"
+    /// #656: the API requests still waiting, under the live proof.
+    static let waitingRequests = "live.waitingRequests"
     static let liveFirstReading = "live.firstReading"
     static let liveSignedOut = "live.signedOut"
     static let liveTestMenu = "live.test.menu"

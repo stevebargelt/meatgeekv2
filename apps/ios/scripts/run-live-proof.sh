@@ -17,7 +17,9 @@
 #      waits for its first one;
 #   6. runs the test plan (`xcodebuild test-without-building -testPlan Live`)
 #      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables;
-#   7. on exit, whatever happened: stops simdevice, says how many readings it
+#   7. when the test failed, prints the app's request log (#656) as
+#      `app-request: ` lines;
+#   8. on exit, whatever happened: stops simdevice, says how many readings it
 #      sent, deletes the simulator and its own temporary files.
 #
 # Exits with xcodebuild's status, or 2 for a usage or setup problem.
@@ -223,6 +225,21 @@ test_rc=0
     -resultBundlePath "$RESULT_BUNDLE"
 ) || test_rc=$?
 unset claim_code
+
+# #656: on a failure, the app's request log (each API request's send, token
+# and answer, with times; MeatGeekKit's RequestLog), from the simulator before
+# it is deleted. Each line is prefixed `app-request: `, so the CI job prints
+# it only with the whole log, after its leak check.
+if [ "$test_rc" -ne 0 ]; then
+  container="$(xcrun simctl get_app_container "$udid" com.meatgeek.ios data 2>/dev/null)" || container=""
+  requests="$container/Library/Caches/meatgeek-requests.log"
+  if [ -n "$container" ] && [ -f "$requests" ]; then
+    note "the app's request log ($(wc -l < "$requests" | tr -d ' ') lines) follows as app-request: lines"
+    mask < "$requests" | sed 's/^/app-request: /'
+  else
+    note "no request log from the app (it did not launch, or wrote none)"
+  fi
+fi
 
 if ! kill -0 "$sender_pid" 2>/dev/null; then
   sender_rc=0
