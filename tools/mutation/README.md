@@ -209,12 +209,13 @@ the whole module); one changed line of `data-pusher` took 17s.
 
 ## The workflow: `mutation.yml`
 
-`workflow/mutation.yml` runs the two commands above on pull requests and
-nightly. An agent's token cannot push workflow files, so a change to the
-workflow is written here first, and the owner moves it over
-`.github/workflows/mutation.yml` (`git mv -f`). #413 wrote the workflow; #417
-staged its Go steps. `libs/api-interfaces/src/lib/mutation-workflow.spec.ts`
-reads the staged copy while it exists, and otherwise the installed one.
+`.github/workflows/mutation.yml` runs the two commands above on pull requests
+and nightly. #413 wrote the workflow; #417 added its Go steps. An agent's token
+cannot push workflow files, so a change to the workflow is written at
+`.github/staged-workflows/mutation.yml` first, and the `install-workflows`
+label moves it over the installed one.
+`libs/api-interfaces/src/lib/mutation-workflow.spec.ts` reads the staged copy
+while it exists, and otherwise the installed one.
 
 It is a review signal, never a gate: not part of the CI/CD Pipeline, and no
 branch-protection check. The repository variable
@@ -266,14 +267,13 @@ quotes the marker is left alone.
 
 ## Files
 
-| File                    | What it is                                                                |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `mutation.mjs`          | The CLI.                                                                  |
-| `lib.mjs`               | The covered projects, the diff parser and planner, the reporter.          |
-| `ci.mjs`                | The workflow's pull-request steps: run, then comment.                     |
-| `workflow/mutation.yml` | The workflow's next version, until it moves to `.github/workflows/`.      |
-| `run-tests.mjs`         | Runs `test/*.test.mjs` with file and test-count floors.                   |
-| `test/`                 | The tool's tests and their fixture diffs, StrykerJS and Gremlins reports. |
+| File            | What it is                                                                |
+| --------------- | ------------------------------------------------------------------------- |
+| `mutation.mjs`  | The CLI.                                                                  |
+| `lib.mjs`       | The covered projects, the diff parser and planner, the reporter.          |
+| `ci.mjs`        | The workflow's pull-request steps: run, then comment.                     |
+| `run-tests.mjs` | Runs `test/*.test.mjs` with file and test-count floors.                   |
+| `test/`         | The tool's tests and their fixture diffs, StrykerJS and Gremlins reports. |
 
 ## Tests
 

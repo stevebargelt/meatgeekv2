@@ -5,10 +5,10 @@
  * ci-toolchain-pin.spec.ts: api-interfaces runs in CI's lint-and-test matrix.
  *
  * An agent's token cannot push workflow files, so a change to the workflow is
- * written at tools/mutation/workflow/mutation.yml until the owner moves it
- * over .github/workflows/mutation.yml (`git mv -f`). While the staged copy
+ * written at .github/staged-workflows/mutation.yml until the install-workflows
+ * label moves it over .github/workflows/mutation.yml. While the staged copy
  * exists it is the workflow's next version, and this reads it; otherwise
- * this reads the installed one. #417 staged the Go modules' steps.
+ * this reads the installed one.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -16,7 +16,7 @@ import * as yaml from 'js-yaml';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
 const INSTALLED = '.github/workflows/mutation.yml';
-const STAGED = 'tools/mutation/workflow/mutation.yml';
+const STAGED = '.github/staged-workflows/mutation.yml';
 
 interface Step {
   name?: string;

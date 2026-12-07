@@ -116,7 +116,7 @@ Each selected suite runs **50 times in a row** (Go with `-race`), with the slow 
 
 ### Mutation testing (#413, #417)
 
-`.github/workflows/mutation.yml` runs StrykerJS (TypeScript) and Gremlins (Go) as a review signal, not a gate: its own workflow, never a required check. The Go steps (#417) are staged at `tools/mutation/workflow/mutation.yml` until the owner moves that file over the installed one.
+`.github/workflows/mutation.yml` runs StrykerJS (TypeScript) and Gremlins (Go) as a review signal, not a gate: its own workflow, never a required check.
 
 - **Pull request** that changes `apps/api/src/**/*.ts`, `apps/web/src/**/*.{ts,tsx}` or a `.go` file of `apps/data-pusher` or `apps/device-controller`: mutates only the changed source lines (Gremlins 0.6 in its own `--diff` mode, with `--tags testserver` for `device-controller`) and posts or updates one comment listing the uncovered and surviving mutants (`mutation pull request`, then `mutation comment`). It starts from the last nightly run's incremental file, restored from the Actions cache. When the mutate run fails, the comment is rewritten to say so, so an earlier push's findings never read as current. A pull request from a fork gets the job summary and the report artifacts, no comment. A docs-only pull request does not start it.
 - **Nightly** (06:47 UTC) **and by hand**: the whole of `api` and `web`, incremental (the incremental file is kept in the Actions cache); reports uploaded as `mutation-nightly-<project>`.

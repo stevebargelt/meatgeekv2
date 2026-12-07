@@ -167,8 +167,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   `needs` (`libs/api-interfaces/src/lib/ci-check-job.spec.ts` fails until it does), and `check` is never renamed.
   Outside CI/CD Pipeline nothing gates the merge: `ios.yml` runs on the iOS paths only (one run per pull request or
   per push to `main`: a newer push cancels the older run), and `mutation.yml` (a comment of surviving mutants) on
-  `apps/api/src` and `apps/web/src` changes only (and Go module changes once the owner installs the
-  staged `tools/mutation/workflow/mutation.yml`). `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
+  changes to `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` only.
+  `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 
 ### Rules that past mistakes made, and what enforces each
