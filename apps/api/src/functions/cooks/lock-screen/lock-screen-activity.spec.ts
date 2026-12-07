@@ -504,6 +504,56 @@ describe('restart', () => {
     expect((await w.stored()).liveActivityChannelId).toBe('channel-2');
     expect(next.event).toBeUndefined();
   });
+
+  it('#830: `record` gets the event before the old channel is ended', async () => {
+    const w = world();
+    await w.start();
+    w.setNow(minutes(450));
+    const before = w.apple.calls.length;
+    const seen: Array<{ kind: string; callsSoFar: string[] }> = [];
+
+    const restart = await w.activity.restart(await w.stored(), async event => {
+      seen.push({ kind: event.kind, callsSoFar: w.apple.calls.slice(before) });
+      return true;
+    });
+
+    expect(seen).toEqual([
+      {
+        kind: 'activityRestarted',
+        callsSoFar: ['create channel-2', expect.stringMatching(/^start /)],
+      },
+    ]);
+    expect(restart.outcome).toMatchObject({ recorded: true, endedOld: true });
+    expect(restart.event).toMatchObject({ kind: 'activityRestarted', channelId: 'channel-1' });
+  });
+
+  it.each([
+    ['answers false', async () => false],
+    [
+      'throws',
+      async () => {
+        throw new Error('write failed');
+      },
+    ],
+  ])(
+    '#830: when `record` %s, the fresh activities are ended and the old channel is left',
+    async (_name, record) => {
+      const w = world();
+      await w.start();
+      w.setNow(minutes(450));
+      const before = w.apple.calls.length;
+
+      const restart = await w.activity.restart(await w.stored(), record);
+
+      expect(restart.outcome).toMatchObject({ recorded: false, endedOld: false });
+      expect(w.apple.calls.slice(before)).toEqual([
+        'create channel-2',
+        expect.stringMatching(/^start /),
+        'broadcast channel-2 end 10',
+        'delete channel-2',
+      ]);
+    }
+  );
 });
 
 describe('end', () => {

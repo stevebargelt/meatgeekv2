@@ -18,8 +18,11 @@ import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
-import { defaultLockScreenActivity } from './lock-screen/default-lock-screen-activity';
-import type { LockScreenActivity, LockScreenLogger } from './lock-screen/lock-screen-activity';
+import {
+  defaultLockScreenActivity,
+  type LockScreenActivity,
+  type LockScreenLogger,
+} from './lock-screen/lock-screen-activity';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 

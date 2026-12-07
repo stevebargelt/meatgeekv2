@@ -12,7 +12,7 @@ import { pushTokenId } from '../../../shared/cosmos/push-tokens-repository';
 import { ApnsConfigError } from '../../../shared/apns/apns-config';
 import { startedFields } from '../active-cook/active-cook';
 import { phoneToken } from '../notifications/fake-apns.testing';
-import { defaultLockScreenActivity } from './default-lock-screen-activity';
+import { defaultLockScreenActivity } from './lock-screen-activity';
 
 const apns = {
   createChannel: jest.fn(),

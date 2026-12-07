@@ -183,15 +183,9 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
       m.batchOf([{ n: 1, smokerTemp: 225 }])
     );
     const { recordTargetsReachedHandler } = await import('../record-targets-reached');
+    h.activityApnsError = new Error('APNS_KEY_ID_missing');
 
-    await expect(
-      recordTargetsReachedHandler(events, context, {
-        ...h.deps,
-        getActivityChannels: () => {
-          throw new Error('APNS_KEY_ID_missing');
-        },
-      })
-    ).resolves.toBeUndefined();
+    await expect(recordTargetsReachedHandler(events, context, h.deps)).resolves.toBeUndefined();
     expect((await h.cook()).liveActivityChannelId).toBeUndefined();
   });
 
@@ -229,7 +223,7 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const stored = await h.repository.getStoredCook(OWNER, COOK);
     const result = await freshEndCookActivity()(
       { ...stored!, status: 'completed', endTime: at(20) },
-      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
+      { getChannels: () => h.activityApns(), now: () => h.now }
     );
 
     expect(result).toEqual({ sent: true, deleted: true });
@@ -352,7 +346,7 @@ describe('#296: the open Alarm on the lock screen', () => {
 
     await endCookActivity(
       { ...stored, status: 'completed', endTime: at(30) },
-      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
+      { getChannels: () => h.activityApns(), now: () => h.now }
     );
 
     const end = last(broadcasts(h.lockScreen.sent))!;

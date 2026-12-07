@@ -34,6 +34,7 @@ import { notifyOwner } from './notifications/notifications';
 import { updateCookTargetsHandler, type UpdateCookTargetsDeps } from './update-cook-targets';
 import { storedCookRules } from './active-cook/active-cook';
 import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
+import { lockScreenPort } from './lock-screen-port.testing';
 
 const TID = 'tid-bbbb-2222';
 const OID = 'oid-aaaa-1111';
@@ -180,10 +181,8 @@ class Harness {
           now: () => this.now,
           meter: new RecordingMeter().asMeter(),
         }),
-      getActivityChannels: () => {
-        throw new Error('no lock screen in these tests');
-      },
-      temperatureUnitOf: async () => 'fahrenheit',
+      // No lock screen in these tests: no update is ever sent.
+      lockScreen: () => lockScreenPort({ update: async () => ({}) }),
       now: () => this.now,
     });
   }

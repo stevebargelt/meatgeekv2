@@ -759,7 +759,7 @@ describe('startCookHandler', () => {
   it('#829: the default `lockScreen` is `defaultLockScreenActivity`', () => {
     const { defaultStartCookDeps } = require('./start-cook') as typeof import('./start-cook');
     const { defaultLockScreenActivity } =
-      require('./lock-screen/default-lock-screen-activity') as typeof import('./lock-screen/default-lock-screen-activity');
+      require('./lock-screen/lock-screen-activity') as typeof import('./lock-screen/lock-screen-activity');
 
     expect(defaultStartCookDeps.lockScreen).toBe(defaultLockScreenActivity);
   });
