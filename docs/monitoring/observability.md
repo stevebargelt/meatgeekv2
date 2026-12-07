@@ -130,6 +130,10 @@ host sends, so a Reading push makes no row here.
 `functions/devices/device-connection.ts`); a device still unread then is `unknown`. Each failed or timed-out read logs
 one warning, `<getDevices|getDevice> connection lookup failed device=<id> code=<DeviceTwinError code|timeout>`, never
 the error's text; the info lines `getDevices connections <counts>` and `getDevice connection <counts>` carry the counts.
+Each Device's state then comes from its latest Reading (#297, `functions/devices/device-liveness.ts`): one
+single-partition Cosmos query per Device, at most 8 at once, and a failed query makes that Device unknown without
+failing the request. The info lines `getDevices liveness live=<n> online=<n> offline=<n> unknown=<n>` and
+`getDevice liveness <the same counts>` carry the result; nothing is logged per Device.
 
 What a row carries: method, host, a non-default port, the URL without its query, the status. Never a header (so no
 `Authorization`), never the query (the SignalR `userId`, the `api-version`), never an error message. A SignalR path
