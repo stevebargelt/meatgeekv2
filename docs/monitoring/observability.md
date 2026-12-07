@@ -111,13 +111,13 @@ the one module that reads the global `fetch`),
 which records each call as one CLIENT span in the active request's or trigger's trace. Each lands as one
 `dependencies` row of type `HTTP`, with the request's `operation_Id`:
 
-| Caller                                                                         | `target`                        | `name`                                         | When                                                          |
-| ------------------------------------------------------------------------------ | ------------------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
-| IoT Hub twin read (`shared/iothub/device-twin.ts`)                             | `<hub>.azure-devices.net`       | `GET /twins/<deviceId>`                        | `GET /devices` (connection), claim, release, active-Cook sync |
-| IoT Hub twin write                                                             | the same                        | `PATCH /twins/<deviceId>`                      | claim, release, active-Cook sync                              |
-| SignalR management (`shared/signalr/signalr-management.ts`)                    | `<service>.service.signalr.net` | `POST /api/hubs/temperatureHub/:generateToken` | `POST /negotiate`                                             |
-| Key Vault sign for the APNs provider token (`shared/apns/key-vault-signer.ts`) | `<vault>.vault.azure.net`       | `POST /keys/<key>//sign`                       | when the provider token is minted                             |
-| OTLP forward (`functions/otlp/otlp-ingest.ts`)                                 | the ingestion endpoint's host   | `POST <path>`                                  | `POST /otlp/v1/{traces,metrics}`                              |
+| Caller                                                                         | `target`                        | `name`                                         | When                                                                                  |
+| ------------------------------------------------------------------------------ | ------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
+| IoT Hub twin read (`shared/iothub/device-twin.ts`)                             | `<hub>.azure-devices.net`       | `GET /twins/<deviceId>`                        | `GET /devices` and `GET /devices/{id}` (connection), claim, release, active-Cook sync |
+| IoT Hub twin write                                                             | the same                        | `PATCH /twins/<deviceId>`                      | claim, release, active-Cook sync                                                      |
+| SignalR management (`shared/signalr/signalr-management.ts`)                    | `<service>.service.signalr.net` | `POST /api/hubs/temperatureHub/:generateToken` | `POST /negotiate`                                                                     |
+| Key Vault sign for the APNs provider token (`shared/apns/key-vault-signer.ts`) | `<vault>.vault.azure.net`       | `POST /keys/<key>//sign`                       | when the provider token is minted                                                     |
+| OTLP forward (`functions/otlp/otlp-ingest.ts`)                                 | the ingestion endpoint's host   | `POST <path>`                                  | `POST /otlp/v1/{traces,metrics}`                                                      |
 
 `resultCode` is the HTTP status (`0` when no answer came: a network failure, or the 10 s timeout of the twin, SignalR
 and Key Vault clients; the OTLP forward has none; with `error.type` in `customDimensions`). `success` is false on a
@@ -125,6 +125,15 @@ throw or any status of 400 or more, including the ones the caller handles: a twi
 twin write's `412` (etag conflict) are failed rows too. Each attempt is its own row, so a SignalR call retried on `429`
 or `503` makes one row per attempt. Readings reach the web app through the Functions SignalR output binding, which the
 host sends, so a Reading push makes no row here.
+
+`GET /devices` and `GET /devices/{id}` give their twin reads 3 s together (#806, `CONNECTION_LOOKUP_BUDGET_MS` in
+`functions/devices/device-connection.ts`); a device still unread then is `unknown`. Each failed or timed-out read logs
+one warning, `<getDevices|getDevice> connection lookup failed device=<id> code=<DeviceTwinError code|timeout>`, never
+the error's text; the info lines `getDevices connections <counts>` and `getDevice connection <counts>` carry the counts.
+Each Device's state then comes from its latest Reading (#297, `functions/devices/device-liveness.ts`): one
+single-partition Cosmos query per Device, at most 8 at once, and a failed query makes that Device unknown without
+failing the request. The info lines `getDevices liveness live=<n> online=<n> offline=<n> unknown=<n>` and
+`getDevice liveness <the same counts>` carry the result; nothing is logged per Device.
 
 What a row carries: method, host, a non-default port, the URL without its query, the status. Never a header (so no
 `Authorization`), never the query (the SignalR `userId`, the `api-version`), never an error message. A SignalR path
@@ -341,8 +350,8 @@ is overwritten on the next apply. One time range (default 24 hours) applies to e
 | Devices                 | per Device id: the last Reading the API received (`broadcastTemperature reading`), the outbound queue's depth and oldest age, collector health (how many of data-pusher's once-a-minute exports its collector delivered in each 15 minutes: 15 when healthy, fewer or a gap when the collector, its certificate or the network is down), the IoT Hub connection                     | App Insights; the Azure Monitor workspace                          |
 
 A panel whose data is not in the environment is left out: without browser RUM (`browser_rum_enabled`) the web panels,
-without the Azure Monitor workspace (`device_metrics_enabled`) the iOS, data-pusher, device-controller, queue and
-collector panels. The Prometheus panels need **Monitoring Data Reader** on `<prefix>-amw` for whoever opens the
+without the Azure Monitor workspace (`device_metrics_enabled`) the iOS, data-pusher, device-controller, queue,
+collector and IoT Hub connection panels. The Prometheus panels need **Monitoring Data Reader** on `<prefix>-amw` for whoever opens the
 workbook (reading the workspace is a data-plane action, which Owner and Contributor do not include); without it those
 panels cannot load. The KQL panels need only read access to App Insights and the Log Analytics workspace.
 

@@ -26,7 +26,7 @@ The docs that describe the running system, each with the source it must agree wi
   (`api.<METHOD>('<path>')`) or iOS (`api.<operationId>(`) client calls is not named on that
   client's edges to the API.
   Check by hand what it does not: relationships, resources, figures.
-- **Last verified:** 2026-12-04 (weekly pass), changed in #777 (controller window, Easy Auth clients, client routes, GET /health/apns)
+- **Last verified:** 2026-12-07 (weekly pass), changed in #824 (Devices' liveness read, live panel states, Key Vault live, traced-fetch, Device RED metrics, observability view figures)
 
 ## Observability
 
@@ -47,7 +47,11 @@ The docs that describe the running system, each with the source it must agree wi
   `apps/device-controller/**`, `apps/web/src/**`, `apps/ios/**`
 - **Enforced by:** none yet. Candidate: alert names and severities in Terraform against the
   doc's `###` headings.
-- **Last verified:** 2026-12-04 (weekly pass), changed in #777 (the `claimDevice` span)
+  planned: every span name the API starts and every `context.warn` / `context.error` message prefix under
+  `apps/api/src/functions/**` appears in this doc (a script beside `tools/lint-baseline`, run by the
+  `no-real-time-guard` job). Two passes in a row found an emitted name the doc lacked (#777 the `claimDevice`
+  span; #824 the `connection lookup failed` warning).
+- **Last verified:** 2026-12-07 (weekly pass), changed in #824 (GET /devices/{id} twin row, IoT Hub connection panel, the #806 lookup warning)
 
 ## Device runbook
 
@@ -65,7 +69,7 @@ The docs that describe the running system, each with the source it must agree wi
   `apps/api/src/functions/devices/**`
 - **Enforced by:** none yet. The deploy scripts' Go tests (`onboard_test.go`,
   `scripts_test.go`) prove the scripts, not the doc.
-- **Last verified:** 2026-12-04 (weekly pass), clean
+- **Last verified:** 2026-12-07 (weekly pass), clean
 
 ## Not yet mapped
 
