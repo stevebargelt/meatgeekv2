@@ -27,7 +27,7 @@
 #                                               dispatch input.
 #     TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE  the committed
 #       apps/infrastructure/destroy-authorization.txt, passed on the automatic
-#       path only for the commit that changed it
+#       path only for the commit that changed its tokens
 #       (committed-destroy-authorization.sh). Lines starting with '#' are
 #       comments; the rest is tokens, as in the variable. A missing file or one
 #       naming no tokens is exit 1.
@@ -359,7 +359,7 @@ if [ -z "${AUTHORIZED}" ]; then
   echo "  never drop a resource out of Terraform management, unattended." >&2
   echo "  If these changes ARE intended: review each token above, then either commit" >&2
   echo "  that EXACT TOKEN LIST to apps/infrastructure/destroy-authorization.txt in a" >&2
-  echo "  pull request (it authorizes the apply of the merge that changes the file, and" >&2
+  echo "  pull request (it authorizes the apply of the merge that changes its tokens, and" >&2
   echo "  nothing after), or re-run the branch-restricted workflow_dispatch RECOVERY" >&2
   echo "  path of infra-apply-dev.yml with authorized_changes set to it." >&2
   exit 1

@@ -155,7 +155,7 @@ jobs:
       # (sticky) variable. Recovery: from the reviewed dispatch input, here (empty
       # on the automatic path). Automatic: from the committed
       # apps/infrastructure/destroy-authorization.txt, and only when the applied
-      # commit changed it (step 7, TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE). See
+      # commit changed its tokens (step 7, TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE). See
       # docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
       TF_DESTROY_GUARD_AUTHORIZED_CHANGES: ${{ github.event.inputs.authorized_changes }}
     steps:
@@ -299,9 +299,9 @@ jobs:
       #    deposed object or forget that the authorization does not name exactly.
       #    On the automatic path the authorization is the committed
       #    apps/infrastructure/destroy-authorization.txt, and only when this
-      #    commit changed it: the pull request that caused the destroy reviewed
-      #    those tokens with it, and every later commit leaves the file alone, so
-      #    it gets nothing from them. A recovery run never reads the file. See
+      #    commit changed its token set: the pull request that caused the destroy
+      #    reviewed those tokens with it, and every later commit leaves the set as
+      #    it was, so it gets nothing from them. A recovery run never reads the file. See
       #    docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
       - name: Committed destroy authorization (this commit only)
         id: committed_auth
@@ -316,7 +316,7 @@ jobs:
         if: steps.freshness.outputs.fresh == 'true'
         env:
           # Empty on a recovery run (the step above skips) and on any commit that
-          # did not change the file.
+          # did not change the file's tokens.
           TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE: ${{ steps.committed_auth.outputs.file }}
         run: |
           cd apps/infrastructure
@@ -338,7 +338,7 @@ jobs:
           body="The dev apply for ${SHA:0:8} stopped at the destroy guard: run $RUN_URL. Every later automatic apply, and so every dev deploy, stops there too until this is resolved.
 
           1. Open the run's step **Destroy circuit-breaker** and read the paste-ready token list.
-          2. If the change is intended: put that exact list in apps/infrastructure/destroy-authorization.txt (one token per line) in a pull request; its merge applies with no further step. Or: Actions → Infra Apply Dev → Run workflow on main, with authorized_changes set to that list; approve the recovery gate.
+          2. If the change is intended: put that exact list in apps/infrastructure/destroy-authorization.txt (one token per line) in a pull request; its merge applies with no further step. If the file already holds that list, its merge changes no token and authorizes nothing: use the recovery run instead. Or: Actions → Infra Apply Dev → Run workflow on main, with authorized_changes set to that list; approve the recovery gate.
           3. If not: revert or fix the change that caused it.
 
           Close this issue once an apply on main succeeds."

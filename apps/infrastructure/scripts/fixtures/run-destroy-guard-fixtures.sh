@@ -26,7 +26,8 @@
 #     same rule, an empty or missing one fails, and it never combines with the
 #     dispatch input;
 #   * committed-destroy-authorization.sh passes the file only on the commit
-#     that changed it, so a later commit's destroy fails closed (#226).
+#     that changed its token set, so a later commit's destroy fails closed, even
+#     one that edits only its comments, order or line endings (#226).
 #
 # Exit 0 iff every case behaves as expected under every shell.
 set -u
@@ -426,6 +427,24 @@ for shell_name in ${SHELL_NAMES}; do
   commit "the next merge"
   scope_case "a later commit, tokens still in the file" none destroy-guard-override-match.json 1
 
+  # An edit that leaves the token set as it was re-arms nothing: a comment, the
+  # order and separators, CRLF line endings.
+  echo "# a note added by a later pull request" >> "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  commit "a later commit that edits only a comment"
+  scope_case "a later commit edits only a comment" none destroy-guard-override-match.json 1
+  { grep '^#' "${REPO}/apps/infrastructure/destroy-authorization.txt"
+    printf '%s\r\n' "$(printf '%s\n' "${SET_OTLP}" | tr ',' '\n' | sort -r | tr '\n' ',' | sed 's/,$//')"
+  } > "${WORKDIR}/reordered.txt"
+  mv "${WORKDIR}/reordered.txt" "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  commit "a later commit that reorders the same tokens, comma-separated, CRLF"
+  scope_case "a later commit reorders the same set, CRLF" none destroy-guard-override-match.json 1
+
+  # A different set is a new authorization for this commit.
+  cp "${HERE}/../../destroy-authorization.txt" "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  printf '%s\n' "${SET_OTLP_SUBSET}" | tr ',' '\n' >> "${REPO}/apps/infrastructure/destroy-authorization.txt"
+  commit "a later merge replaces the set"
+  scope_case "HEAD replaces the set" path destroy-guard-override-match.json 1
+
   cp "${HERE}/../../destroy-authorization.txt" "${REPO}/apps/infrastructure/destroy-authorization.txt"
   commit "clear the tokens"
   scope_case "HEAD clears the tokens" none destroy-guard-noop.json pass
@@ -475,7 +494,7 @@ fi
 # 2. Each shell met the exact per-shell count: every CASES row plus the checks
 #    after the loop (retired variables, the committed file, the commit scope).
 #    Raise it with the table.
-MIN_CHECKS_PER_SHELL=79
+MIN_CHECKS_PER_SHELL=85
 for shell_name in ${SHELL_NAMES}; do
   case "${shell_name}" in
     bash) _c="${checks_bash:-0}" ;;

@@ -3008,9 +3008,12 @@ not as something to override.
 A pull request whose plan deletes, replaces or forgets a resource on purpose can
 carry its own authorization, so the merge applies with no recovery run:
 
-1. Get the token list: the destroy guard prints a paste-ready list for the plan it
-   read. Before the merge that is a local plan, or the blocked automatic run of
-   an earlier merge (whose `needs-owner` issue links it).
+1. Write the token list from the change: `delete:<address>` for each resource it
+   removes or replaces, `forget:<address>` for each `removed { destroy = false }`.
+   No pull request sees a plan against dev state (ADR 0015); the guard prints the
+   exact list for a plan it read, so an operator's local plan or the blocked
+   automatic run of an earlier merge (whose `needs-owner` issue links it) gives
+   it ready to paste.
 2. Put those tokens in
    [`apps/infrastructure/destroy-authorization.txt`](../../apps/infrastructure/destroy-authorization.txt),
    one per line, replacing any tokens already there. Lines starting with `#` are
@@ -3019,23 +3022,24 @@ carry its own authorization, so the merge applies with no recovery run:
    the automatic apply runs
    [`committed-destroy-authorization.sh`](../../apps/infrastructure/scripts/committed-destroy-authorization.sh),
    which hands the file to the guard (`TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE`)
-   only when the commit being applied changed it, compared with its first parent.
+   only when the commit being applied changed its token set, compared with its
+   first parent.
 
 The rule is the recovery input's: the plan's protected set must be exactly the
 file's tokens. How a token stays scoped to the change it was written for:
 
-- **Later commits get nothing.** A commit that leaves the file alone is applied
-  with no authorization, so a destroy it plans fails closed even while the old
-  tokens are still in the file.
+- **Later commits get nothing.** A commit that leaves the token set as it was is
+  applied with no authorization, so a destroy it plans fails closed even while
+  the old tokens are still in the file. Editing only the comments, the order,
+  the separators or the line endings leaves the set as it was.
 - **A superseded merge loses its authorization.** If a newer merge supersedes the
-  one that changed the file before it applies, the newer commit did not change the
-  file, so the destroy is refused and the `needs-owner` issue opens. Recover by
-  committing the tokens again in a new pull request, or with the recovery
-  dispatch.
-- **Editing the file re-reads it.** Any commit that changes the file hands its
-  current tokens to the guard, so a pull request that touches it replaces the old
-  tokens with its own or deletes them. Stale tokens on a plan that destroys
-  nothing fail the apply (the set is not exact), never pass a destroy.
+  one that changed the tokens before it applies, the newer commit did not change
+  them, so the destroy is refused and the `needs-owner` issue opens. Recover with
+  the recovery dispatch: committing the same tokens again changes no token, so it
+  authorizes nothing.
+- **A new set replaces the old one.** A commit that changes the token set hands
+  the whole new set to the guard. Tokens on a plan that destroys nothing fail the
+  apply (the set is not exact), never pass a destroy.
 - **One source at a time.** A recovery run never reads the file, and the guard
   refuses a run that sets both the input and the file.
 

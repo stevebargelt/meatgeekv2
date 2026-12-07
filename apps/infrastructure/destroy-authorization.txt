@@ -8,12 +8,12 @@
 #   forget:module.cosmos_db.azurerm_cosmosdb_account.main
 #   delete:azurerm_linux_function_app.main#deposed=a1b2c3d4
 #
-# Tokens authorize only the commit that changes this file: the dev apply of that
+# Tokens authorize only the commit that changes them: the dev apply of that
 # merge reads them (committed-destroy-authorization.sh), and every later commit,
-# which leaves the file alone, gets nothing from it. The plan must still be
-# exactly this set; a count, a bare address or a wildcard is refused.
+# which leaves the token set as it was, gets nothing from it. Editing only the
+# comments, the order or the line endings leaves the set as it was. The plan
+# must still be exactly this set; a count, a bare address or a wildcard is
+# refused.
 #
-# Lines starting with '#' are comments. Old tokens authorize nothing after their
-# own commit, but any later edit of this file re-reads whatever tokens it holds,
-# so a pull request that edits it replaces the old tokens with its own set or
-# deletes them.
+# Lines starting with '#' are comments. A pull request that destroys replaces
+# the old tokens here with its own set.
