@@ -41,9 +41,9 @@
 # the test runner, and the claim code is read from simdevice's output into a
 # variable. simdevice itself gets PATH, HOME and its MEATGEEK_* variables only.
 # Nothing here prints a secret; simdevice's own output stays in a temporary
-# directory, and only when a simdevice step fails is its stderr printed: the
-# first and the last 5 non-empty lines (stderr_lines), each with anything
-# shaped like a claim code masked.
+# directory, and its stderr is printed only when a simdevice step fails or the
+# sender stops before the test ends: the first and the last 5 non-empty lines
+# (stderr_lines), each with anything shaped like a claim code masked.
 #
 # Docs: "Live iOS proof" in docs/development/live-acceptance.md.
 set -euo pipefail
@@ -61,7 +61,10 @@ FIRST_READING_BOUND_S=60
 note() { printf 'run-live-proof: %s\n' "$*"; }
 fail() { printf 'run-live-proof: %s\n' "$*" >&2; exit 2; }
 # simdevice's stderr can quote a claim code; mask anything shaped like one.
-mask() { sed -E 's/(^|[^0-9A-Za-z-])[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}([^0-9A-Za-z-]|$)/\1[redacted]\2/g'; }
+# Two passes: each match eats the separator after a code, so /g alone skips a
+# second code one character later (`A B` masks A only).
+CLAIM_CODE_SED='s/(^|[^0-9A-Za-z-])[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}([^0-9A-Za-z-]|$)/\1[redacted]\2/g'
+mask() { sed -E -e "$CLAIM_CODE_SED" -e "$CLAIM_CODE_SED"; }
 # #804: why a simdevice step failed. Its first stderr line is routine
 # (`iothub: hub assigned`); the reason is at the end. Prints the first and the
 # last STDERR_LINES non-empty lines of $1, masked, each as a `run-live-proof:`

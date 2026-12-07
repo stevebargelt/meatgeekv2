@@ -36,13 +36,25 @@ function runFailing(step, stderr) {
   mkdirSync(state);
   writeFileSync(join(root, 'stderr.txt'), stderr);
   const failIf = name => (step === name ? `cat '${join(root, 'stderr.txt')}' >&2; exit 1` : ':');
+  // 'during': the sender sends a reading, then waits on a fifo until the test
+  // (xcodebuild test-without-building) starts, and exits 1. That stand-in
+  // xcodebuild returns only once the sender's background subshell (the
+  // script's $!, the stand-in's parent) is gone, reaped by the script, so the
+  // script's `kill -0` after the test always sees it exited. No clock.
+  const fifo = join(root, 'test-started');
+  const pidFile = join(root, 'sender.pid');
+  spawnSync('mkfifo', [fifo]);
+  const sendDuring =
+    step === 'during'
+      ? `echo $PPID > '${pidFile}'; echo '{"reading":1}'; read _ < '${fifo}'; ${failIf('during')}`
+      : failIf('send');
   executable(
     join(bin, 'simdevice'),
     [
       'case "$1" in',
       `  claim-code) ${failIf('claim')}; echo '{"state":"claimed"}'; exit 0 ;;`,
       `  --twin) ${failIf('twin')}; exit 0 ;;`,
-      `  *) ${failIf('send')}; exit 0 ;;`,
+      `  *) ${sendDuring}; exit 0 ;;`,
       'esac',
     ].join('\n')
   );
@@ -58,7 +70,20 @@ function runFailing(step, stderr) {
       'esac',
     ].join('\n')
   );
-  executable(join(bin, 'xcodebuild'), 'exit 0');
+  executable(
+    join(bin, 'xcodebuild'),
+    step === 'during'
+      ? [
+          'case "$1" in',
+          '  test-without-building)',
+          `    echo go > '${fifo}'`,
+          `    pid=$(cat '${pidFile}')`,
+          '    while kill -0 "$pid" 2>/dev/null; do :; done ;;',
+          'esac',
+          'exit 0',
+        ].join('\n')
+      : 'exit 0'
+  );
   const env = {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: root,
@@ -75,7 +100,12 @@ function runFailing(step, stderr) {
     IOS_LIVE_DERIVED_DATA: join(root, 'dd'),
   };
   const result = spawnSync('/bin/bash', [SCRIPT], { env, encoding: 'utf8', cwd: root });
-  return { status: result.status, stderr: result.stderr, output: result.stdout + result.stderr };
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    output: result.stdout + result.stderr,
+  };
 }
 
 const MESSAGES = {
@@ -128,5 +158,25 @@ describe('run-live-proof.sh: a failing simdevice step', () => {
     assert.ok(!output.includes(CLAIM_CODE), output);
     assert.ok(output.includes('run-live-proof:   stderr: minted [redacted]'), output);
     assert.ok(output.includes('run-live-proof:   stderr: boom: read [redacted] failed'), output);
+  });
+
+  it('masks two claim codes one space apart on one line', () => {
+    const { output } = runFailing('claim', `codes ${CLAIM_CODE} ${CLAIM_CODE} ${CLAIM_CODE}\n`);
+    assert.ok(!output.includes(CLAIM_CODE), output);
+    assert.ok(
+      output.includes('run-live-proof:   stderr: codes [redacted] [redacted] [redacted]'),
+      output
+    );
+  });
+
+  it('a sender that exits during the test: the note names its error line', () => {
+    const { status, stdout } = runFailing('during', `${HUB_ASSIGNED}\n${ERROR_LINE}\n`);
+    assert.equal(status, 0, stdout);
+    assert.match(
+      stdout,
+      /^run-live-proof: simdevice: exited 1 during the test, after 1 readings; its stderr:$/m
+    );
+    assert.ok(stdout.includes(`run-live-proof:   stderr: ${ERROR_LINE}`), stdout);
+    assert.ok(stdout.includes(`run-live-proof:   stderr: ${HUB_ASSIGNED}`), stdout);
   });
 });

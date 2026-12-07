@@ -333,8 +333,8 @@ export const suites = [
   {
     id: 'ios-live-activity-push',
     command: ['node', '--test', 'apps/ios/scripts/test/live-activity-push.test.mjs'],
-    // Not apps/ios/scripts/**: run-live-proof.sh there reads live-proof
-    // variables this suite never uses.
+    // Its own files only: run-live-proof.sh and its test are the
+    // ios-live-proof-runner suite below.
     paths: [
       'apps/ios/scripts/live-activity-push.mjs',
       'apps/ios/scripts/test/live-activity-push.test.mjs',
