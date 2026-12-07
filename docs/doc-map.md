@@ -20,14 +20,12 @@ The docs that describe the running system, each with the source it must agree wi
 - **Watch:** `apps/api/src/**`, `apps/web/src/**`, `apps/ios/**`, `apps/data-pusher/**`,
   `apps/device-controller/**`, `apps/infrastructure/**`, `libs/api-specs/spec/**`
 - **Enforced by:** `npm --prefix docs/architecture/likec4 run check`: the model is valid, live
-  and decided are kept apart, and every API timer, trigger and SignalR message is named.
+  and decided are kept apart, and every API timer, trigger and SignalR message is named
+  (`check-complete.mjs`). `check-operations.mjs` (#810) fails when an operationId in
+  `libs/api-specs/spec/` is not named inside the API element, or an operation the web
+  (`api.<METHOD>('<path>')`) or iOS (`api.<operationId>(`) client calls is not named on that
+  client's edges to the API.
   Check by hand what it does not: relationships, resources, figures.
-  planned: each operation in `libs/api-specs/spec/openapi.yaml` named on a component, and
-  each client's calls on its edge (the first pass found four cook routes missing; the
-  second found GET /health/apns off its component and eight client calls off their edges).
-  It would list the spec's operationIds, the web's `api.<METHOD>('<path>')` calls and the
-  iOS `api.<operationId>(` calls, and fail on any not named in `model.c4`; it joins
-  `npm --prefix docs/architecture/likec4 run check` beside `check-complete.mjs`.
 - **Last verified:** 2026-12-04 (weekly pass), changed in #777 (controller window, Easy Auth clients, client routes, GET /health/apns)
 
 ## Observability
