@@ -31,7 +31,8 @@ on:
           on this run, each of the form <action>:<address>[#deposed=<key>] (e.g.
           delete:module.native_otlp.azurerm_container_app.collector,forget:module.cosmos_db.azurerm_cosmosdb_account.main).
           Leave empty for the normal case (any destructive change then fails the
-          run). Run the gate once with this empty and paste the token list it
+          run; a recovery run never reads the committed
+          apps/infrastructure/destroy-authorization.txt). Run the gate once with this empty and paste the token list it
           prints, after reviewing every token. THE ACTION IS PART OF THE
           AUTHORIZATION: `delete:X` destroys X, `forget:X` drops X out of
           Terraform management and leaves it running, and neither authorizes the
@@ -150,9 +151,12 @@ jobs:
       # not in dev.tfvars. Published to the Function App as APNS_KEY_ID / APNS_TEAM_ID.
       TF_VAR_apns_key_id: ${{ secrets.APNS_KEY_ID }}
       TF_VAR_apns_team_id: ${{ secrets.APNS_TEAM_ID }}
-      # Destroy authorization comes only from the reviewed recovery input, never
-      # a (sticky) variable, so it is empty on the automatic path. An exact set of
-      # action-qualified tokens. See docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
+      # Destroy authorization, an exact set of action-qualified tokens, never a
+      # (sticky) variable. Recovery: from the reviewed dispatch input, here (empty
+      # on the automatic path). Automatic: from the committed
+      # apps/infrastructure/destroy-authorization.txt, and only when the applied
+      # commit changed its tokens (step 7, TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE). See
+      # docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
       TF_DESTROY_GUARD_AUTHORIZED_CHANGES: ${{ github.event.inputs.authorized_changes }}
     steps:
       # 1. Stale-SHA guard, before azure/login. If main has moved past the pinned
@@ -227,12 +231,15 @@ jobs:
           fi
 
       # 2. The exact SHA CI went green on, never a floating ref. A recovery run
-      #    uses the dispatched ref, already pinned to main by step 1.
+      #    uses the dispatched ref, already pinned to main by step 1. Depth 2, so
+      #    step 7 can tell whether this commit changed the committed destroy
+      #    authorization.
       - name: Checkout the exact CI'd commit
         if: steps.freshness.outputs.fresh == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
           persist-credentials: false
 
       # 2. Toolchain before login, to keep the token window short. No terraform
@@ -289,11 +296,28 @@ jobs:
           scripts/tf-plan-secret-inspection.sh tfplan.bin
 
       # 7. Destroy circuit-breaker on the same plan: fails on any delete, replace,
-      #    deposed object or forget that TF_DESTROY_GUARD_AUTHORIZED_CHANGES does
-      #    not name. See docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
+      #    deposed object or forget that the authorization does not name exactly.
+      #    On the automatic path the authorization is the committed
+      #    apps/infrastructure/destroy-authorization.txt, and only when this
+      #    commit changed its token set: the pull request that caused the destroy
+      #    reviewed those tokens with it, and every later commit leaves the set as
+      #    it was, so it gets nothing from them. A recovery run never reads the file. See
+      #    docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
+      - name: Committed destroy authorization (this commit only)
+        id: committed_auth
+        if: steps.freshness.outputs.fresh == 'true' && github.event_name == 'workflow_run'
+        run: |
+          set -eu
+          file="$(apps/infrastructure/scripts/committed-destroy-authorization.sh)"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
       - name: Destroy circuit-breaker (fail-closed, on the saved plan)
         id: guard
         if: steps.freshness.outputs.fresh == 'true'
+        env:
+          # Empty on a recovery run (the step above skips) and on any commit that
+          # did not change the file's tokens.
+          TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE: ${{ steps.committed_auth.outputs.file }}
         run: |
           cd apps/infrastructure
           scripts/tf-plan-destroy-guard.sh tfplan.bin
@@ -314,7 +338,7 @@ jobs:
           body="The dev apply for ${SHA:0:8} stopped at the destroy guard: run $RUN_URL. Every later automatic apply, and so every dev deploy, stops there too until this is resolved.
 
           1. Open the run's step **Destroy circuit-breaker** and read the paste-ready token list.
-          2. If the change is intended: Actions → Infra Apply Dev → Run workflow on main, with authorized_changes set to that exact list; approve the recovery gate.
+          2. If the change is intended: put that exact list in apps/infrastructure/destroy-authorization.txt (one token per line) in a pull request; its merge applies with no further step. If the file already holds that list, its merge changes no token and authorizes nothing: use the recovery run instead. Or: Actions → Infra Apply Dev → Run workflow on main, with authorized_changes set to that list; approve the recovery gate.
           3. If not: revert or fix the change that caused it.
 
           Close this issue once an apply on main succeeds."

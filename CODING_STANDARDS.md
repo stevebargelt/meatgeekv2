@@ -106,5 +106,7 @@ continuation until it ends, or says why the first page is enough; an empty page 
 Every changed argument the provider documents as "Changing this forces a new resource" (an alert's `scopes`, a
 resource's `name` or `location`) is a delete and a create: the Merge Danger lists each such resource and calls the
 door one-way, and so does any removed resource. No pull request sees a plan against dev state (ADR 0015), so the
-provider docs for each changed argument are the evidence. Missed, the post-merge destroy guard blocks every dev apply
-until the owner authorizes the change by hand (#720).
+provider docs for each changed argument are the evidence. The pull request also writes each change's token
+(`delete:<address>`, `forget:<address>`) in `apps/infrastructure/destroy-authorization.txt`, replacing the tokens there,
+so the apply of its merge, and only that one, carries it out (ADR 0018, #226). Missed, the post-merge destroy guard
+blocks every dev apply until the owner authorizes the change by hand (#720).
