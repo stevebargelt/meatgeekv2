@@ -7,7 +7,7 @@
 // Needs the Device claimed by this User with no Active Cook.
 import { expect } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { verificationDevice } from '../scripts/device.mjs';
 
@@ -22,6 +22,11 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
 
   const repo = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
   const simdevice = resolve(repo, 'apps/data-pusher/dist/simdevice');
+  // A missing binary would crash the run before its finally could stop the Cook.
+  if (!existsSync(simdevice))
+    throw new Error(
+      `precondition unmet: ${simdevice} is not built (make -C apps/data-pusher build)`
+    );
   const name = `verify start cut ${new Date().toISOString().slice(0, 19)}`;
   let cookId;
   let sender;
@@ -87,6 +92,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     sender = spawn(simdevice, ['--twin', '--count', '10', '--interval', '2s'], {
       env: process.env,
     });
+    sender.on('error', e => step(`simdevice: ${e.message}`));
     sender.stdout.pipe(log);
     sender.stderr.pipe(log);
     const spritz = cuts.locator('li.milestone').filter({ hasText: 'Spritz' });

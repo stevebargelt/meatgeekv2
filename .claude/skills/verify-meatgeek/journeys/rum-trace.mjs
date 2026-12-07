@@ -4,31 +4,49 @@
 //     header, and the x-request-id response header (433.18, 433.19);
 //   - browser RUM's POSTs to <region>.in.applicationinsights.azure.com/v2/track and their
 //     status, and any Content Security Policy console error (433.18);
-//   - page views on Devices, then Cooks, in one session (433.20);
+//   - page views on Devices (the reload), then Cooks, in one session (433.20);
 //   - a failed Claim's "Trace ID: <32 hex>" message (433.31);
-//   - a Cook on the Verification Device with Readings pushed to its open page, for
-//     reading_to_screen_ms (433.32); then stops it.
+//   - a Cook on the Verification Device with 6 Readings pushed to its open page: each new
+//     Reading time shows without a reload, and RUM sends reading_to_screen_ms (433.32); then
+//     stops it.
 // Writes <evidence>/rum-trace/rum-trace.json with the ids to look up. Needs the Device claimed by this
 // User with no Active Cook.
 import { expect } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { createWriteStream, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { verificationDevice } from '../scripts/device.mjs';
 
 const TRACK = /^https:\/\/[a-z0-9-]+\.in\.applicationinsights\.azure\.com\/v2(\.1)?\/track/;
+const READINGS = 6;
 
 export default async function ({ page, shot, step, api, evidenceDir }) {
   const { id: DEVICE } = verificationDevice();
+  const device = (await api('GET', '/devices')).body.devices.find(d => d.id === DEVICE);
+  if (!device)
+    throw new Error(`precondition unmet: ${DEVICE} is not claimed by this User (run claim-device)`);
+  const active = (await api('GET', `/cooks?status=active&deviceId=${DEVICE}`)).body.cooks ?? [];
+  if (active.some(c => c.deviceId === DEVICE))
+    throw new Error(`precondition unmet: ${DEVICE} already has an Active Cook`);
+  const repo = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  const simdevice = resolve(repo, 'apps/data-pusher/dist/simdevice');
+  if (!existsSync(simdevice))
+    throw new Error(
+      `precondition unmet: ${simdevice} is not built (make -C apps/data-pusher build)`
+    );
   const out = { startedAt: new Date().toISOString() };
   const tracks = [];
   const csp = [];
   page.on('console', m => {
     if (/Content Security Policy/i.test(m.text())) csp.push(m.text());
   });
+  // reading_to_screen_ms values in RUM POSTs that answered 200: one telemetry item each.
+  let metricsSent = 0;
   page.on('response', r => {
-    if (TRACK.test(r.url()))
-      tracks.push({ method: r.request().method(), url: r.url(), status: r.status() });
+    if (!TRACK.test(r.url())) return;
+    tracks.push({ method: r.request().method(), url: r.url(), status: r.status() });
+    if (r.request().method() === 'POST' && r.status() === 200)
+      metricsSent += ((r.request().postData() ?? '').match(/reading_to_screen_ms/g) ?? []).length;
   });
 
   // 433.18 / 433.19: reload the Devices page and catch its GET /devices.
@@ -58,11 +76,11 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
       `header, x-request-id response ${out.devices.responseXRequestId}`
   );
 
-  // 433.20: Devices, then Cooks, in this session.
-  await page.getByRole('link', { name: 'Devices', exact: true }).click();
+  // 433.20: Devices (the reload above), then Cooks, in this session. A click on Devices here
+  // would record nothing: the page is already open.
   await page.getByRole('link', { name: 'Cooks', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Cooks', exact: true })).toBeVisible();
-  step('page views: Devices, then Cooks');
+  step('page views: Devices (the reload), then Cooks');
 
   // 433.31: a failed Claim shows its trace id.
   await page.goto(new URL('/devices/claim', page.url()).href);
@@ -81,13 +99,6 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
   step(`failed Claim: "${out.claimMessage}"`);
 
   // 433.32: Readings pushed to an open Cook page.
-  const device = (await api('GET', '/devices')).body.devices.find(d => d.id === DEVICE);
-  if (!device) throw new Error(`precondition unmet: ${DEVICE} is not claimed by this User`);
-  const active = (await api('GET', `/cooks?status=active&deviceId=${DEVICE}`)).body.cooks ?? [];
-  if (active.some(c => c.deviceId === DEVICE))
-    throw new Error(`precondition unmet: ${DEVICE} already has an Active Cook`);
-  const repo = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
-  const simdevice = resolve(repo, 'apps/data-pusher/dist/simdevice');
   let cookId;
   let sender;
   try {
@@ -104,28 +115,43 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     step(`started "${name}" ${cookId}`);
     const live = page.getByTestId('cook-live-panel');
     await expect(live).not.toHaveAttribute('data-state', 'connecting', { timeout: 30_000 });
-    const seen = new Set();
+    // Count Reading times, not the panel's text: its "… ago" age changes every second with no
+    // new Reading. Only times from simdevice's start count: the panel also loads the Device's
+    // earlier Reading, sometimes after it opens. The page reads the shown time back, in the
+    // zone it was shown in.
+    const time = page.getByTestId('live-reading-time');
+    const readingAt = async () =>
+      /^Reading at (.+?) \(/.exec((await time.textContent().catch(() => '')) ?? '')?.[1];
+    const msOf = at => page.evaluate(s => Date.parse(s), at);
+    const pushed = new Set();
     const log = createWriteStream(resolve(evidenceDir, 'simdevice.log'));
-    sender = spawn(simdevice, ['--twin', '--count', '6', '--interval', '5s'], {
+    const sentFrom = Date.now() - 1_000; // the page shows Reading times to the second
+    sender = spawn(simdevice, ['--twin', '--count', String(READINGS), '--interval', '5s'], {
       env: process.env,
     });
+    sender.on('error', e => step(`simdevice: ${e.message}`));
     sender.stdout.pipe(log);
     sender.stderr.pipe(log);
-    const done = new Promise(r => sender.on('close', r));
-    while (
-      !(await Promise.race([done.then(() => true), page.waitForTimeout(1_000).then(() => false)]))
-    ) {
-      seen.add(((await live.textContent().catch(() => '')) ?? '').replace(/\s+/g, ' '));
-    }
-    await page.waitForTimeout(3_000);
-    seen.add(((await live.textContent().catch(() => '')) ?? '').replace(/\s+/g, ' '));
-    out.liveTexts = seen.size;
+    await expect
+      .poll(
+        async () => {
+          const at = await readingAt();
+          if (at && !pushed.has(at)) {
+            const ms = await msOf(at);
+            if (Number.isNaN(ms)) throw new Error(`could not read the Reading time "${at}"`);
+            if (ms >= sentFrom) pushed.add(at);
+          }
+          return pushed.size;
+        },
+        { timeout: 90_000, message: `${READINGS} new Reading times on the open Cook page` }
+      )
+      .toBeGreaterThanOrEqual(READINGS);
+    out.pushedReadings = [...pushed];
     await shot('cook-readings');
     step(
-      `6 Readings 5 s apart: the Live readings panel showed ${seen.size} different texts without a reload`
+      `${READINGS} Readings 5 s apart: the Live readings panel showed ${pushed.size} Reading ` +
+        `times from after simdevice started, without a reload`
     );
-    if (seen.size < 3)
-      throw new Error('the Live readings panel did not change as Readings arrived');
 
     await page.getByRole('button', { name: 'Stop cook' }).click();
     await page
@@ -143,8 +169,15 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     }
   }
 
-  // Let RUM flush its batch (it sends every 15 s), then record what it sent.
-  await page.waitForTimeout(20_000);
+  // The send half of 433.32. RUM sends in batches (the Application Insights SDK's default is
+  // every 15 s): closing the page before the last one loses those values.
+  await expect
+    .poll(() => metricsSent, {
+      timeout: 60_000,
+      message: `RUM sends reading_to_screen_ms for all ${READINGS} Readings`,
+    })
+    .toBeGreaterThanOrEqual(READINGS);
+  step(`RUM sent reading_to_screen_ms ${metricsSent} times, in POSTs that answered 200`);
   out.tracks = tracks;
   out.csp = csp;
   out.endedAt = new Date().toISOString();

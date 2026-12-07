@@ -24,11 +24,14 @@ A failed call shows its trace id to the User.
 Preconditions: the Verification Device is claimed by this User with no Active Cook, and `az` is signed in on
 the dev subscription.
 
-**Proven by** `journeys/rum-trace.mjs`: PASS on dev on 2026-12-05 (owner checks 433.18–20, 433.31, 433.32), and on
-2026-12-07 against https://meatgeekv2-web.vercel.app serving b109082e (`dist/.verify/20261207T032311Z-99124`). It
-reloads Devices to catch `GET /devices`, then visits Devices → Cooks, makes a failed Claim of `no-such-device`,
-and opens a Cook on the Verification Device for 6 Readings. It writes `evidence/rum-trace/rum-trace.json` with
-`devicesTraceId`, `claimTraceId`, `cookId`, the RUM POSTs and any CSP errors.
+**Proven by** `journeys/rum-trace.mjs`: PASS on dev on 2026-12-05 (owner checks 433.18, 433.19, 433.31, 433.32;
+its page views were inflated, #787) and on 2026-12-07 against https://meatgeekv2-web.vercel.app serving b109082e
+(`dist/.verify/20261207T032311Z-99124`), the first run to prove page views (433.20). It reloads Devices to catch
+`GET /devices`, then goes to Cooks, makes a failed Claim of `no-such-device`, and opens a Cook on the Verification
+Device for 6 Readings: each new Reading time must show on the open page, and RUM must send `reading_to_screen_ms`
+for all 6 before the page closes (closing sooner loses the last batch).
+It writes `evidence/rum-trace/rum-trace.json` with `startedAt`, `endedAt`, `devicesTraceId`, `claimTraceId`,
+`cookId`, the pushed Reading times, the RUM POSTs and any CSP errors.
 
 About 2 minutes after the run, read the rows (`--offset` takes hours, e.g. `1h` or `48h`; `2d` is refused):
 
@@ -37,8 +40,9 @@ J=dist/.verify/<run>/evidence/rum-trace/rum-trace.json
 WS=$(az monitor log-analytics workspace show -g meatgeek-v2-dev-rg -n meatgeek-v2-dev-logs --query customerId -o tsv)
 az monitor log-analytics query -w "$WS" --analytics-query "union AppDependencies, AppRequests | where OperationId == '$(jq -r .devicesTraceId $J)' | project TimeGenerated, Type, _ResourceId, Name, ResultCode" -o table
 az monitor app-insights query -g meatgeek-v2-dev-rg --app meatgeek-v2-dev-appinsights --offset 1h --analytics-query "requests | where operation_Id == '$(jq -r .claimTraceId $J)' | project timestamp, name, resultCode"
-az monitor app-insights query -g meatgeek-v2-dev-rg --app meatgeek-v2-dev-web-rum --offset 1h --analytics-query "pageViews | summarize n=count(), urls=make_list(url) by session_Id"
-az monitor app-insights query -g meatgeek-v2-dev-rg --app meatgeek-v2-dev-web-rum --offset 1h --analytics-query "customMetrics | where timestamp between (datetime(<startedAt>) .. datetime(<endedAt>)) | where name == 'reading_to_screen_ms' | summarize n=count(), avg(value), max(value)"
+S=$(jq -r .startedAt $J); E=$(jq -r .endedAt $J)
+az monitor app-insights query -g meatgeek-v2-dev-rg --app meatgeek-v2-dev-web-rum --offset 1h --analytics-query "pageViews | where timestamp between (datetime($S) - 1m .. datetime($E)) | order by timestamp asc | project timestamp, url"
+az monitor app-insights query -g meatgeek-v2-dev-rg --app meatgeek-v2-dev-web-rum --offset 1h --analytics-query "customMetrics | where timestamp between (datetime($S) .. datetime($E)) | where name == 'reading_to_screen_ms' | summarize n=count(), avg(value), max(value)"
 ```
 
 Expected:
@@ -46,10 +50,9 @@ Expected:
 - one-trace: an `AppDependencies` row on `meatgeek-v2-dev-web-rum` for the devices call, plus `AppRequests getDevices` on
   `meatgeek-v2-dev-appinsights`.
 - failed-call-trace-id: one row, `claimDevice 403`.
-- page-views: one row per navigation, read with
-  `pageViews | where timestamp between (datetime(<startedAt>) - 1m .. datetime(<endedAt>)) | order by timestamp asc | project timestamp, url`.
-  The run on 2026-12-07 had 7: web.mjs's load and reload of `/`, the journey's reload of `/`, then `/cooks`,
-  `/devices/claim`, `/` and `/cooks/<cookId>`.
+- page-views: one row per navigation of the journey, in order: `/` (its reload), `/cooks`, `/devices/claim`, `/`,
+  `/cooks/<cookId>`. Before them, web.mjs's sign-in adds one or two `/` rows: a page view can be lost when the page
+  reloads before RUM sends it (7 rows on one 2026-12-07 run, 6 on the next).
 - reading-to-screen: count 6, average a few hundred ms. The run on 2026-12-05 had average 294, max 360; on
   2026-12-07, average 264, max 332.
 
