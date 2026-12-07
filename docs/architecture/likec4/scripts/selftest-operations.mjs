@@ -3,6 +3,7 @@
 // Exits 0 only when every case gives the expected answer.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   apiElementText,
   checkOperations,
@@ -234,6 +235,21 @@ const cases = [
   [
     'a model with no API element exits with an error',
     () => assert.equal(checkOperations(inputs({ model: 'model {}' })).code, 2),
+  ],
+  [
+    'npm run check runs this self-test and then the check (the CI architecture-model job runs it)',
+    () => {
+      const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      const steps = pkg.scripts.check.split('&&').map(s => s.trim());
+      const selftest = steps.indexOf('node scripts/selftest-operations.mjs');
+      const check = steps.indexOf('node scripts/check-operations.mjs');
+      assert.ok(selftest >= 0, 'check does not run selftest-operations.mjs');
+      assert.ok(check > selftest, 'check does not run check-operations.mjs after its self-test');
+      assert.ok(
+        pkg.scripts['check:selftest'].includes('node scripts/selftest-operations.mjs'),
+        'check:selftest does not run selftest-operations.mjs'
+      );
+    },
   ],
 ];
 

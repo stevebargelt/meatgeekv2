@@ -986,7 +986,9 @@ model {
     mobile.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)' {
       description 'Operations: listCooks.'
     }
-    mobile -> cloud.api 'its API calls\' spans and its metrics (POST /otlp/v1/traces, /otlp/v1/metrics; #596, #597)'
+    mobile -> cloud.api.otlp 'its API calls\' spans and its metrics (POST /otlp/v1/traces, /otlp/v1/metrics; #596, #597)' {
+      description 'Operations: exportTraces, exportMetrics.'
+    }
   }
 
   delivery = system 'Delivery pipeline' {
