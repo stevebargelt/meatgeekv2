@@ -217,7 +217,7 @@ test('every scenario is well formed', () => {
     assert.equal(s.id, id);
     assert.ok(s.title && s.cook?.name, `${id} has a title and a cook name`);
     for (const step of s.steps) {
-      const kinds = ['sim', 'say', 'waitSeconds', 'ask'].filter(k => step[k] !== undefined);
+      const kinds = ['sim', 'say', 'waitSeconds', 'ask', 'stop'].filter(k => step[k] !== undefined);
       assert.equal(kinds.length, 1, `${id}: one kind per step: ${JSON.stringify(step)}`);
       if (step.ask) assert.ok(step.look, `${id}: every question says what to look for`);
     }
@@ -226,4 +226,35 @@ test('every scenario is well formed', () => {
       `${id} asks something`
     );
   }
+});
+
+test('a stop step stops the Cook through the API there, and the questions after it still run', async () => {
+  const w = world({ answers: ['y'] });
+  const result = await runScenario(w.ctx, w.f.api, {
+    id: 'stop.1',
+    title: 'stop in the middle',
+    cook: { name: 'Stop test' },
+    steps: [
+      { stop: true, why: 'the activity ends' },
+      { ask: 'Ended?', look: 'It reads Cook ended.' },
+    ],
+  });
+  assert.equal(result.passed, true);
+  assert.equal(w.f.state.cooks.get(result.cookId).status, 'completed');
+  assert.ok(
+    w.out.includes(`Stopping cook ${result.cookId} through the dev API (the activity ends)…`)
+  );
+  assert.ok(w.out.includes(`Stopped cook ${result.cookId}.`));
+  assert.equal(w.asked[0], 'Ended? [y/n/?] ', 'the question comes after the stop');
+});
+
+test('823.5: Push-to-start, an update, then Stop and the question about Cook ended', async () => {
+  const w = world({ answers: ['y', 'y', 'y'] });
+  const s = SCENARIOS['823.5'];
+  const result = await runScenario(w.ctx, w.f.api, s);
+  assert.equal(result.passed, true);
+  assert.deepEqual(w.shell.sims, ['--twin --count 3 --interval 10s']);
+  assert.equal(w.f.state.cooks.get(result.cookId).status, 'completed');
+  const stopAt = s.steps.findIndex(st => st.stop);
+  assert.ok(stopAt > 0 && s.steps.slice(stopAt + 1).some(st => st.ask), 'asked after the stop');
 });
