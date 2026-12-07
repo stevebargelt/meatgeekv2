@@ -126,7 +126,8 @@ struct RequestLogMark: Sendable {
 
 /// Records each request in `log`: sent, its token, and its answer or error.
 /// The client's first middleware, so a request is logged from the moment the
-/// app hands it to the client.
+/// app hands it to the client. A request counts as answered when its status
+/// and headers arrive: a body that stalls after them is not shown as waiting.
 struct RequestLogMiddleware: ClientMiddleware {
     let log: RequestLog
 

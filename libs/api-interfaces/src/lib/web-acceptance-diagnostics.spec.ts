@@ -692,6 +692,18 @@ describe('ios-live-proof: the app request log (#656)', () => {
     expect(app).toContain('WaitingRequestsView(log: requests)');
   });
 
+  it("the proof's FAIL line reads the overlay the app shows, by the same id", () => {
+    const root = read('apps/ios/MeatGeek/RootView.swift');
+    const proof = read('apps/ios/MeatGeekLiveUITests/LiveProofUITests.swift');
+    const id = /static let waitingRequests = "([^"]+)"/;
+    expect(root).toContain('.accessibilityIdentifier(AccessibilityID.waitingRequests)');
+    expect(id.exec(root)?.[1]).toBe('live.waitingRequests');
+    expect(id.exec(proof)?.[1]).toBe(id.exec(root)?.[1]);
+    expect(proof).toContain(
+      'steps.waitingRequests = { Live.label(app.staticTexts[ID.waitingRequests]) }'
+    );
+  });
+
   it('the runner prints that file from the app container on a failure, before the simulator is deleted', () => {
     expect(fileName).toBe('meatgeek-requests.log');
     expect(runner).toContain('xcrun simctl get_app_container "$udid" com.meatgeek.ios data');

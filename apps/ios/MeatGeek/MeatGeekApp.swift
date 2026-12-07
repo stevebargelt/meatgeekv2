@@ -120,13 +120,15 @@ enum AppComposition {
 
     /// #656: writes each line to `RequestLog.fileName` in the app's Caches
     /// directory, emptied at launch. apps/ios/scripts/run-live-proof.sh
-    /// prints it when the proof fails.
+    /// prints it when the proof fails. A line that cannot be written is
+    /// dropped: `write(contentsOf:)` throws, where `write(_:)` would raise an
+    /// exception that ends the app.
     static func requestLogFile() -> @Sendable (String) -> Void {
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(RequestLog.fileName)
         FileManager.default.createFile(atPath: url.path, contents: nil)
         let handle = try? FileHandle(forWritingTo: url)
-        return { line in handle?.write(Data((line + "\n").utf8)) }
+        return { line in try? handle?.write(contentsOf: Data((line + "\n").utf8)) }
     }
 
     @MainActor
