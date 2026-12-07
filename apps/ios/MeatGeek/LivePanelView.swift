@@ -1,11 +1,11 @@
 import MeatGeekKit
 import SwiftUI
 
-/// An active cook's live readings: a badge (Live, Waiting, Reconnecting…,
-/// No reading for …), Smoker (with its target) and Probes 1–4, and when the
-/// reading was taken.
-/// Re-read every second, so the age and "No reading for …" advance without a
-/// new message. Mirrors apps/web/src/live/live-panel.tsx, except that the
+/// An active cook's live readings: a badge (the Device's state and its
+/// latest Reading's age, "Live · last Reading 3 s ago", or the app's own
+/// Connecting…, Reconnecting…, Sign in again), Smoker (with its target) and
+/// Probes 1–4, and when the reading was taken.
+/// Re-read every second, so the ages advance without a new message. Mirrors apps/web/src/live/live-panel.tsx, except that the
 /// web panel does not show the Smoker Target yet.
 struct LivePanelView: View {
     let model: LivePanelModel
@@ -19,10 +19,10 @@ struct LivePanelView: View {
                         .foregroundStyle(.red)
                         .accessibilityIdentifier(AccessibilityID.liveSignedOut)
                 }
-                if display.showsWaitingNote {
-                    Text(LivePanelModel.waitingNote)
+                if display.showsFirstReadingNote {
+                    Text(LivePanelModel.firstReadingNote)
                         .foregroundStyle(.secondary)
-                        .accessibilityIdentifier(AccessibilityID.liveWaiting)
+                        .accessibilityIdentifier(AccessibilityID.liveFirstReading)
                 }
                 ForEach(display.channels) { channel in
                     VStack(alignment: .leading, spacing: 2) {
@@ -89,8 +89,8 @@ struct LiveBadge: View {
     private var color: Color {
         switch state {
         case .live: .green
-        case .waiting, .connecting: .gray
-        case .stale: .orange
+        case .online, .unknown, .connecting: .gray
+        case .offline, .reconnecting, .signedOut: .orange
         }
     }
 }

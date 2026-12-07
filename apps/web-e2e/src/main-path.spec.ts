@@ -186,9 +186,9 @@ test('sign in, claim the device, start a cook, see its Cuts and Milestones, a pu
   await expect(cuts.getByRole('button')).toHaveText(['Acknowledge', 'Change cuts']);
   await expect(ribs.getByRole('button', { name: 'Acknowledge spritz' })).toBeVisible();
 
-  // Live panel: connected, no reading yet.
+  // Live panel: connected, no reading yet; the fake Device has no IoT Hub state.
   const panel = page.getByTestId('cook-live-panel');
-  await expect(panel).toHaveAttribute('data-state', 'waiting');
+  await expect(panel).toHaveAttribute('data-state', 'unknown');
   expect(hub.connectedCount).toBe(1);
 
   // One pushed `temperature` message makes it live.

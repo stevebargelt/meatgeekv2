@@ -310,7 +310,10 @@ struct CookDetailView: View {
                         LabeledContent("Elapsed", value: model.elapsedText(for: cook))
                     }
                 }
-                LabeledContent("Smoker target", value: model.smokerTarget(of: cook) ?? "—")
+                LabeledContent("Smoker target") {
+                    Text(model.smokerTarget(of: cook) ?? "—")
+                        .accessibilityIdentifier(AccessibilityID.cookDetailSmokerTarget)
+                }
                 if let range = SmokerText.range(cook, unit: model.unit(of: cook)) {
                     LabeledContent("Smoker range") {
                         Text(range)

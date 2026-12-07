@@ -41,7 +41,7 @@ export default async function ({ page, shot, step, api }) {
   // The Status cell: its wording, and that it says what GET /devices says (liveness, #744).
   const status = page.getByRole('row').filter({ hasText: DEVICE }).getByTestId('device-connection');
   await expect(status).toHaveText(
-    /^(Live|Online|Offline) · (last Reading .+ ago|no Readings yet)$|^Status unknown$/
+    /^(Live|Online|Offline) · (last Reading .+ ago|no Readings yet)$|^Status unknown( · last Reading .+ ago)?$/
   );
   const shown = (await status.textContent()).trim();
   const state = device.liveness?.state;

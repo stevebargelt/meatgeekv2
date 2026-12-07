@@ -11,8 +11,10 @@ import {
   type DeviceTwinPort,
 } from '../../shared/iothub/device-twin';
 import {
+  CONNECTION_LOOKUP_BUDGET_MS,
   CONNECTION_READ_CONCURRENCY,
   connectionFromTwin,
+  type ConnectionReadOptions,
   formatConnectionCounts,
   withConnections,
 } from './device-connection';
@@ -122,6 +124,12 @@ describe('connectionFromTwin', () => {
   });
 });
 
+/** Options for {@link withConnections} that collect the lines it logs. */
+function logged(): { options: ConnectionReadOptions; lines: string[] } {
+  const lines: string[] = [];
+  return { options: { label: 'getDevices', log: line => lines.push(line) }, lines };
+}
+
 describe('withConnections', () => {
   it('keeps the input order and counts each outcome', async () => {
     const answers: Record<string, () => Promise<DeviceTwin>> = {
@@ -144,7 +152,12 @@ describe('withConnections', () => {
       patchDesired: async () => undefined,
     };
 
-    const result = await withConnections(['a', 'b', 'c', 'd', 'e', 'f'].map(device), () => twins);
+    const { options, lines } = logged();
+    const result = await withConnections(
+      ['a', 'b', 'c', 'd', 'e', 'f'].map(device),
+      () => twins,
+      options
+    );
 
     expect(result.devices.map(d => [d.id, d.connection])).toEqual([
       ['a', { state: 'connected', lastActivityAt: '2026-11-20T12:00:00.000Z' }],
@@ -164,22 +177,41 @@ describe('withConnections', () => {
     expect(formatConnectionCounts(result.counts)).toBe(
       'connected=1 disconnected=1 unknown=1 no_twin=1 failed=2'
     );
+    // #806: one line per failed read, with its code; a 404 (no twin) is not a failure.
+    expect(lines).toEqual([
+      'getDevices connection lookup failed device=e code=iothub_get_twin_status_500',
+      'getDevices connection lookup failed device=f code=unexpected_error',
+    ]);
+    expect(lines.join('\n')).not.toContain('not even a DeviceTwinError');
   });
 
   it('makes every device unknown when the twin client cannot be built', async () => {
-    const result = await withConnections([device('a'), device('b')], () => {
-      throw new DeviceTwinError('configuration');
-    });
+    const { options, lines } = logged();
+    const result = await withConnections(
+      [device('a'), device('b')],
+      () => {
+        throw new DeviceTwinError('configuration');
+      },
+      options
+    );
     expect(result.devices.map(d => d.connection)).toEqual([
       { state: 'unknown', lastActivityAt: null },
       { state: 'unknown', lastActivityAt: null },
     ]);
     expect(result.counts.failed).toBe(2);
+    expect(lines).toEqual([
+      'getDevices connection lookup failed device=a code=iothub_configuration_failed',
+      'getDevices connection lookup failed device=b code=iothub_configuration_failed',
+    ]);
   });
 
   it('reads nothing for an empty list', async () => {
     const getTwin = jest.fn();
-    const result = await withConnections([], () => ({ getTwin, patchDesired: jest.fn() }));
+    const result = await withConnections(
+      [],
+      () => ({ getTwin, patchDesired: jest.fn() }),
+      logged().options
+    );
     expect(result.devices).toEqual([]);
     expect(getTwin).not.toHaveBeenCalled();
   });
@@ -220,7 +252,7 @@ describe('withConnections', () => {
       });
 
     const ids = Array.from({ length: total }, (_, i) => `d${i}`);
-    const result = withConnections(ids.map(device), () => twins);
+    const result = withConnections(ids.map(device), () => twins, logged().options);
 
     // The first 8 start; no ninth until one of them finishes.
     await startedAtLeast(8);
@@ -246,5 +278,107 @@ describe('withConnections', () => {
     expect([...started].sort()).toEqual([...ids].sort());
     expect(devices.map(d => d.id)).toEqual(ids);
     expect(counts.connected).toBe(total);
+  });
+
+  describe('#806: the reads together get a budget', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    /** A hub where `hung` never answers and every other device is Connected. */
+    function hubWithHung(hung: ReadonlySet<string>) {
+      const started: string[] = [];
+      const twins: DeviceTwinPort = {
+        getTwin: id => {
+          started.push(id);
+          return hung.has(id)
+            ? new Promise<DeviceTwin>(() => undefined)
+            : Promise.resolve(twin({ connectionState: 'Connected' }));
+        },
+        patchDesired: async () => undefined,
+      };
+      return { twins, started };
+    }
+
+    it('answers when the budget runs out, the hung device unknown and the others unaffected', async () => {
+      expect(CONNECTION_LOOKUP_BUDGET_MS).toBe(3_000);
+      const { twins } = hubWithHung(new Set(['b']));
+      const { options, lines } = logged();
+      let settled = false;
+      const result = withConnections([device('a'), device('b')], () => twins, options).then(r => {
+        settled = true;
+        return r;
+      });
+
+      await jest.advanceTimersByTimeAsync(CONNECTION_LOOKUP_BUDGET_MS - 1);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+
+      const { devices, counts } = await result;
+      expect(devices.map(d => [d.id, d.connection])).toEqual([
+        ['a', { state: 'connected', lastActivityAt: null }],
+        ['b', { state: 'unknown', lastActivityAt: null }],
+      ]);
+      expect(counts).toMatchObject({ connected: 1, failed: 1 });
+      expect(lines).toEqual(['getDevices connection lookup failed device=b code=timeout']);
+    });
+
+    it('starts no read after the budget runs out, and every unread device is a timeout', async () => {
+      const ids = Array.from({ length: 10 }, (_, i) => `d${i}`);
+      // Two slots, both hung: nothing past the first two ever starts.
+      const { twins, started } = hubWithHung(new Set(ids));
+      const { options, lines } = logged();
+      const result = withConnections(ids.map(device), () => twins, { ...options, limit: 2 });
+
+      await jest.advanceTimersByTimeAsync(CONNECTION_LOOKUP_BUDGET_MS);
+      const { devices, counts } = await result;
+
+      expect(started).toEqual(['d0', 'd1']);
+      expect(devices.map(d => d.connection?.state)).toEqual(ids.map(() => 'unknown'));
+      expect(counts.failed).toBe(10);
+      expect(lines).toHaveLength(10);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('starts no read when a slot frees after the budget, and a late answer changes nothing', async () => {
+      // One slot. d0 answers only after the budget: a worker that kept going
+      // would then start d1 (and later d2) on a request that already answered.
+      const started: string[] = [];
+      let answerD0: (twin: DeviceTwin) => void = () => undefined;
+      const twins: DeviceTwinPort = {
+        getTwin: id => {
+          started.push(id);
+          return id === 'd0'
+            ? new Promise<DeviceTwin>(resolve => (answerD0 = resolve))
+            : Promise.resolve(twin({ connectionState: 'Connected' }));
+        },
+        patchDesired: async () => undefined,
+      };
+      const { options, lines } = logged();
+      const result = withConnections(['d0', 'd1', 'd2'].map(device), () => twins, {
+        ...options,
+        limit: 1,
+      });
+
+      await jest.advanceTimersByTimeAsync(CONNECTION_LOOKUP_BUDGET_MS);
+      const { devices } = await result;
+      answerD0(twin({ connectionState: 'Connected' }));
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(started).toEqual(['d0']);
+      expect(devices.map(d => d.connection?.state)).toEqual(['unknown', 'unknown', 'unknown']);
+      expect(lines).toEqual([
+        'getDevices connection lookup failed device=d0 code=timeout',
+        'getDevices connection lookup failed device=d1 code=timeout',
+        'getDevices connection lookup failed device=d2 code=timeout',
+      ]);
+    });
+
+    it('clears its timer when every read answers in time', async () => {
+      const { twins } = hubWithHung(new Set());
+      const result = await withConnections([device('a')], () => twins, logged().options);
+      expect(result.counts.connected).toBe(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
   });
 });

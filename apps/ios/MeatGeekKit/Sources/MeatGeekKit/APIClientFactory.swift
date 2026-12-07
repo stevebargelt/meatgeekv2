@@ -29,27 +29,28 @@ public enum APIClientFactory {
     ///   - breadcrumbs: where each call's crash-report breadcrumb goes (#223).
     ///   - transport: how requests are sent; URLSession unless a test passes
     ///     its own.
+    ///   - requestLog: #656: where each request's steps are logged; only
+    ///     under the live proof's `MEATGEEK_LIVE_LOG=1`.
     public static func makeClient(
         baseURL: URL,
         accessToken: @escaping AccessTokenProvider,
         tracer: any RequestTracer = NewTraceTracer(),
         metrics: any AppMetrics = NoAppMetrics(),
         breadcrumbs: any APICallBreadcrumbs = NoAPICallBreadcrumbs(),
-        transport: any ClientTransport = URLSessionTransport()
+        transport: any ClientTransport = URLSessionTransport(),
+        requestLog: RequestLog? = nil
     ) -> Client {
-        Client(
-            serverURL: baseURL,
-            configuration: configuration,
-            transport: transport,
-            // #597: TraceIDMiddleware sits nearest the transport, so the span
-            // ends on the answer as it came and the body the client decodes
-            // already carries the trace id.
-            middlewares: [
-                TraceparentMiddleware(tracer: tracer, metrics: metrics, breadcrumbs: breadcrumbs),
-                BearerTokenMiddleware(accessToken: accessToken),
-                TraceIDMiddleware(),
-            ]
-        )
+        // #597: TraceIDMiddleware sits nearest the transport, so the span
+        // ends on the answer as it came and the body the client decodes
+        // already carries the trace id.
+        var middlewares: [any ClientMiddleware] = [
+            TraceparentMiddleware(tracer: tracer, metrics: metrics, breadcrumbs: breadcrumbs),
+            BearerTokenMiddleware(accessToken: accessToken),
+            TraceIDMiddleware(),
+        ]
+        // #656: first, so a request is timed from when the app sent it.
+        if let requestLog { middlewares.insert(RequestLogMiddleware(log: requestLog), at: 0) }
+        return Client(serverURL: baseURL, configuration: configuration, transport: transport, middlewares: middlewares)
     }
 
     /// A client whose bearer token comes from `tokenProvider.accessToken()`.
@@ -65,7 +66,8 @@ public enum APIClientFactory {
         tracer: any RequestTracer,
         metrics: any AppMetrics,
         breadcrumbs: any APICallBreadcrumbs,
-        transport: any ClientTransport = URLSessionTransport()
+        transport: any ClientTransport = URLSessionTransport(),
+        requestLog: RequestLog? = nil
     ) -> Client {
         makeClient(
             baseURL: baseURL,
@@ -73,7 +75,8 @@ public enum APIClientFactory {
             tracer: tracer,
             metrics: metrics,
             breadcrumbs: breadcrumbs,
-            transport: transport
+            transport: transport,
+            requestLog: requestLog
         )
     }
 }
@@ -140,6 +143,7 @@ public struct BearerTokenMiddleware: ClientMiddleware {
         var request = request
         request.headerFields[.authorization] = "Bearer \(token)"
         progress?.begin(.api)
+        RequestLogMark.current?.tokenAcquired()
         return try await next(request, body, baseURL)
     }
 }

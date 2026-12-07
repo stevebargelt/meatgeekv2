@@ -15,12 +15,21 @@ import {
  * One twin GET per device (never an IoT Hub query, which needs a role the API
  * is not granted), at most {@link CONNECTION_READ_CONCURRENCY} at a time. A
  * device whose twin cannot be read (no twin, a failure, the client's timeout)
- * is `unknown`; a twin read never fails the request. What this logs is counts,
- * never device ids.
+ * is `unknown`; a twin read never fails the request.
+ *
+ * #806: the reads, taken together, get {@link CONNECTION_LOOKUP_BUDGET_MS}.
+ * The client's own timeout is 10 s per call, and a slow hub held the Devices
+ * page and every web Cook page for that long; past the budget a device is
+ * `unknown` and the request answers. Each failed or timed-out read is one log
+ * line with the device id and a fixed code (`DeviceTwinError.code` or
+ * `timeout`), never the error's text; the summary line stays counts.
  */
 
 /** How many twin GETs one request runs at once. */
 export const CONNECTION_READ_CONCURRENCY = 8;
+
+/** #806: how long one request waits for all its twin reads together. */
+export const CONNECTION_LOOKUP_BUDGET_MS = 3_000;
 
 /** What a device whose twin could not be read reports. */
 const UNKNOWN_CONNECTION: DeviceConnection = Object.freeze({
@@ -91,21 +100,36 @@ function latest(a: string | null, b: string | null): string | null {
   return Date.parse(a) >= Date.parse(b) ? a : b;
 }
 
-/** How one device's twin read went; logged as counts only. */
+/** How one device's twin read went; logged as counts. */
 type ConnectionReadOutcome = 'connected' | 'disconnected' | 'unknown' | 'no_twin' | 'failed';
 
 export type ConnectionReadCounts = Record<ConnectionReadOutcome, number>;
 
-async function readOne(
-  twins: DeviceTwinPort,
-  deviceId: string
-): Promise<{ connection: DeviceConnection; outcome: ConnectionReadOutcome }> {
+/**
+ * One device's read. A `failed` read carries `code`: the
+ * {@link DeviceTwinError} code, `timeout` when the budget ran out first, or
+ * `unexpected_error` for anything else. Never the error's own text.
+ */
+interface ConnectionRead {
+  readonly connection: DeviceConnection;
+  readonly outcome: ConnectionReadOutcome;
+  readonly code?: string;
+}
+
+/** A fixed, loggable name for why a read failed. */
+function failureCode(error: unknown): string {
+  return error instanceof DeviceTwinError ? error.code : 'unexpected_error';
+}
+
+async function readOne(twins: DeviceTwinPort, deviceId: string): Promise<ConnectionRead> {
   try {
     const connection = connectionFromTwin(await twins.getTwin(deviceId));
     return { connection, outcome: connection.state };
   } catch (error) {
-    const outcome = error instanceof DeviceTwinError && error.isNotFound ? 'no_twin' : 'failed';
-    return { connection: UNKNOWN_CONNECTION, outcome };
+    if (error instanceof DeviceTwinError && error.isNotFound) {
+      return { connection: UNKNOWN_CONNECTION, outcome: 'no_twin' };
+    }
+    return { connection: UNKNOWN_CONNECTION, outcome: 'failed', code: failureCode(error) };
   }
 }
 
@@ -131,37 +155,80 @@ export async function mapWithConcurrency<T, R>(
 }
 
 /**
- * Each device id's connection and read outcome, in input order. `getTwins` is
- * called once; if it throws every device is `unknown` (`failed`). Never rejects.
+ * Each device id's read, in input order. `getTwins` is called once; if it
+ * throws every device is `failed`. #806: the reads, taken together, get
+ * `budgetMs`. When it runs out, a read still open (or not yet started) is
+ * `failed` with code `timeout`, no further read starts, and this returns
+ * without waiting for the open ones. Never rejects.
  */
 async function readConnections(
   deviceIds: readonly string[],
   getTwins: () => DeviceTwinPort,
-  limit = CONNECTION_READ_CONCURRENCY
-): Promise<Array<{ connection: DeviceConnection; outcome: ConnectionReadOutcome }>> {
-  let hub: DeviceTwinPort | undefined;
+  limit: number,
+  budgetMs: number
+): Promise<ConnectionRead[]> {
+  let twins: DeviceTwinPort;
   try {
-    hub = getTwins();
-  } catch {
-    hub = undefined;
+    twins = getTwins();
+  } catch (error) {
+    const code = failureCode(error);
+    return deviceIds.map(() => ({ connection: UNKNOWN_CONNECTION, outcome: 'failed', code }));
   }
-  const twins = hub;
-  return mapWithConcurrency(deviceIds, limit, id =>
-    twins
-      ? readOne(twins, id)
-      : Promise.resolve({ connection: UNKNOWN_CONNECTION, outcome: 'failed' as const })
+  const reads: Array<ConnectionRead | undefined> = [];
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const budget = new Promise<void>(resolve => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve();
+    }, budgetMs);
+  });
+  const all = mapWithConcurrency(
+    deviceIds.map((_, index) => index),
+    limit,
+    async index => {
+      if (expired) return;
+      reads[index] = await readOne(twins, deviceIds[index]);
+    }
   );
+  try {
+    await Promise.race([all, budget]);
+  } finally {
+    clearTimeout(timer);
+  }
+  // Built now, with no await after the race: a read that answers later can
+  // write into `reads` but never into this result.
+  // A read with no answer yet, or never started, is a timeout.
+  return deviceIds.map(
+    (_, index) =>
+      reads[index] ?? { connection: UNKNOWN_CONNECTION, outcome: 'failed', code: 'timeout' }
+  );
+}
+
+/** How {@link withConnections} reads and reports. */
+export interface ConnectionReadOptions {
+  /**
+   * #806: receives one line per failed or timed-out read, naming the device
+   * id and the failure's code. A twin 404 (`no_twin`) is not a failure.
+   */
+  readonly log: (line: string) => void;
+  /** The route's name, the first word of each line, e.g. `getDevices`. */
+  readonly label: string;
+  readonly limit?: number;
+  /** All the reads together; defaults to {@link CONNECTION_LOOKUP_BUDGET_MS}. */
+  readonly budgetMs?: number;
 }
 
 /**
  * Each device with its `connection`, read from its twin. `getTwins` is called
  * once; if it throws (the hub hostname is not configured) every device is
- * `unknown`. Never rejects.
+ * `unknown`. A read that has not answered within the budget makes its device
+ * `unknown` and is not waited for. Never rejects.
  */
 export async function withConnections(
   devices: readonly Device[],
   getTwins: () => DeviceTwinPort,
-  limit = CONNECTION_READ_CONCURRENCY
+  options: ConnectionReadOptions
 ): Promise<{ devices: Device[]; counts: ConnectionReadCounts }> {
   const counts: ConnectionReadCounts = {
     connected: 0,
@@ -173,9 +240,17 @@ export async function withConnections(
   const reads = await readConnections(
     devices.map(device => device.id),
     getTwins,
-    limit
+    options.limit ?? CONNECTION_READ_CONCURRENCY,
+    options.budgetMs ?? CONNECTION_LOOKUP_BUDGET_MS
   );
-  reads.forEach(read => (counts[read.outcome] += 1));
+  reads.forEach((read, i) => {
+    counts[read.outcome] += 1;
+    if (read.code !== undefined) {
+      options.log(
+        `${options.label} connection lookup failed device=${devices[i].id} code=${read.code}`
+      );
+    }
+  });
   return {
     devices: devices.map((device, i) => ({ ...device, connection: { ...reads[i].connection } })),
     counts,

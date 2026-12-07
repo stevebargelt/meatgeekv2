@@ -88,16 +88,19 @@ export interface RecordedRequest {
 
 /**
  * Installs a fake global fetch. `respond` decides each answer; every request
- * the app sends is recorded with its parsed JSON body.
+ * the app sends is recorded with its parsed JSON body. As the real fetch
+ * does, `init` applies over the request: browser RUM's fetch tracking puts
+ * its `traceparent` there.
  */
 export function installFetch(respond: (req: RecordedRequest) => Response | Promise<Response>) {
   const requests: RecordedRequest[] = [];
-  const fetchMock = jest.fn(async (input: Request) => {
-    const text = await input.clone().text();
+  const fetchMock = jest.fn(async (input: Request, init?: RequestInit) => {
+    const request = init ? new Request(input, init) : input;
+    const text = await request.clone().text();
     const recorded: RecordedRequest = {
-      method: input.method,
-      url: input.url,
-      headers: input.headers,
+      method: request.method,
+      url: request.url,
+      headers: request.headers,
       body: text === '' ? undefined : JSON.parse(text),
     };
     requests.push(recorded);
@@ -294,17 +297,18 @@ export function installResizeObserver(width = 800, height = 320): () => void {
 }
 
 /**
- * Stands in for the Application Insights SDK as the telemetry sink: its
- * `trackEvent` and `trackMetric`, recording each event and metric it is given
- * (a metric's `average` as `value`) instead of sending it.
+ * Stands in for browser RUM as the telemetry sink: records each event, metric
+ * (its `average` as `value`) and page path it is given instead of sending it.
  */
 export function recordingSink() {
   const events: { name: string; properties?: TelemetryProperties }[] = [];
   const metrics: { name: string; value: number; properties?: TelemetryProperties }[] = [];
+  const pages: string[] = [];
   const sink: TelemetrySink = {
     trackEvent: ({ name }, properties) => events.push({ name, properties }),
     trackMetric: ({ name, average }, properties) =>
       metrics.push({ name, value: average, properties }),
+    trackPageView: path => pages.push(path),
   };
-  return { sink, events, metrics };
+  return { sink, events, metrics, pages };
 }

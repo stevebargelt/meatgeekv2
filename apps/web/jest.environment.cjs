@@ -23,7 +23,12 @@ class WebTestEnvironment extends TestEnvironment {
         this.global[name] = globalThis[name];
       }
     }
-    if (typeof this.global.crypto?.randomUUID !== 'function') {
+    // Node's WebCrypto also has `subtle`, which jsdom's lacks and MSAL's
+    // initialize needs (bootstrap starts a real instance).
+    if (
+      typeof this.global.crypto?.randomUUID !== 'function' ||
+      typeof this.global.crypto?.subtle === 'undefined'
+    ) {
       Object.defineProperty(this.global, 'crypto', {
         value: globalThis.crypto,
         configurable: true,

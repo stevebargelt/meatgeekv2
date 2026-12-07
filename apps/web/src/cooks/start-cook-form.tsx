@@ -4,6 +4,7 @@ import { useApi } from '../api/api-context';
 import type { Device, StartCookRequest } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { ProblemMessage, ProblemText } from '../api/problem-message';
+import { Field } from '../app/field';
 import { validateLabel } from '../devices/validation';
 import { deviceUnit, unitSymbol } from '../live/format';
 import { CutsEditor } from './start-cook-cuts';
@@ -118,40 +119,46 @@ export function StartCookForm({ onClose, ...target }: StartCookTarget & { onClos
       <h2>{title}</h2>
       <div className="field-grid">
         {picker && (
-          <label className="field">
-            <span>Device</span>
-            <select
-              name="deviceId"
-              value={deviceId}
-              onChange={e => setDeviceId(e.target.value)}
-              aria-invalid={deviceError ? true : undefined}
-            >
-              {picker.length !== 1 && <option value="">Choose a device</option>}
-              {picker.map(device => (
-                <option key={device.id} value={device.id}>
-                  {`${device.name}${device.connection?.state === 'disconnected' ? OFFLINE_MARK : ''}`}
-                </option>
-              ))}
-            </select>
-            {deviceError && <span className="field-error">{deviceError}</span>}
-          </label>
+          <Field label="Device" error={deviceError}>
+            {control => (
+              <select
+                {...control}
+                name="deviceId"
+                value={deviceId}
+                onChange={e => setDeviceId(e.target.value)}
+              >
+                {picker.length !== 1 && <option value="">Choose a device</option>}
+                {picker.map(device => (
+                  <option key={device.id} value={device.id}>
+                    {`${device.name}${device.connection?.state === 'disconnected' ? OFFLINE_MARK : ''}`}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
         )}
         {FIELDS.filter(({ numeric }) => !numeric || unit !== undefined).map(
           ({ key, label, optional, numeric }) => (
-            <label key={key} className="field">
-              <span>
-                {numeric && unit !== undefined ? `${label} (${unitSymbol(unit)})` : label}
-                {optional && <span className="muted"> (optional)</span>}
-              </span>
-              <input
-                name={key}
-                value={input[key]}
-                inputMode={numeric ? 'decimal' : undefined}
-                onChange={e => setInput({ ...input, [key]: e.target.value })}
-                aria-invalid={fieldErrors[key] ? true : undefined}
-              />
-              {fieldErrors[key] && <span className="field-error">{fieldErrors[key]}</span>}
-            </label>
+            <Field
+              key={key}
+              label={
+                <>
+                  {numeric && unit !== undefined ? `${label} (${unitSymbol(unit)})` : label}
+                  {optional && <span className="muted"> (optional)</span>}
+                </>
+              }
+              error={fieldErrors[key]}
+            >
+              {control => (
+                <input
+                  {...control}
+                  name={key}
+                  value={input[key]}
+                  inputMode={numeric ? 'decimal' : undefined}
+                  onChange={e => setInput({ ...input, [key]: e.target.value })}
+                />
+              )}
+            </Field>
           )
         )}
       </div>

@@ -6,6 +6,7 @@ import { App } from './app/app';
 import { ConfigErrorPage, NotConfiguredPage } from './app/status-pages';
 import { createMsalInstance, restoreActiveAccount } from './auth/msal';
 import { loadConfig, type AppConfig } from './config/config';
+import { RoutePageViews } from './telemetry/route-page-views';
 import { startRum as startBrowserRum } from './telemetry/rum';
 
 export interface BootstrapDeps {
@@ -18,7 +19,8 @@ export interface BootstrapDeps {
  * Loads /config.json and decides what to render before anything renders:
  * a config error, the "not configured" page while clientId is empty, or the
  * app inside MSAL and the router. Browser RUM starts (when config.json names
- * it) before anything else, so its fetch tracking sees every API call.
+ * it) before anything else, so its fetch tracking sees every API call; the
+ * router tells it each page it arrives at.
  */
 export async function bootstrap({
   fetchConfig,
@@ -47,6 +49,7 @@ export async function bootstrap({
   return (
     <MsalProvider instance={instance}>
       <BrowserRouter>
+        <RoutePageViews />
         <App config={result.config} />
       </BrowserRouter>
     </MsalProvider>

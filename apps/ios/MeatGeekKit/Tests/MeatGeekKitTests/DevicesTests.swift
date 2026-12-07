@@ -344,6 +344,36 @@ struct DevicesModelTests {
             == "Could not check which devices are cooking: The Internet connection appears to be offline.")
     }
 
+    @Test("#297: the live panel's re-read replaces the list when it answers, and keeps it when it fails or throws")
+    func rereadForLiveness() async {
+        let list = DeviceList([F.box])
+        let failure = Box(0)
+        var api = F.api(calls: Calls(), devices: { list.current })
+        let answer = api.getDevicesHandler
+        api.getDevicesHandler = { input in
+            switch failure.value {
+            case 1: return .internalServerError(.init(body: .json(F.error(.internalServerError, "down"))))
+            case 2: throw APIProblem(message: "The Internet connection appears to be offline.")
+            default: return try await answer(input)
+            }
+        }
+        let (session, model) = await F.loaded(api)
+        let offline = F.device("box", "Brisket Box", liveness: .init(state: .offline, latestReadingAt: nil))
+        list.set([offline])
+
+        await model.rereadForLiveness()
+        #expect(model.list == .loaded(devices: [offline], readAt: fixedNow))
+
+        list.set([F.box])
+        failure.value = 1
+        await model.rereadForLiveness()
+        #expect(model.list == .loaded(devices: [offline], readAt: fixedNow))
+        failure.value = 2
+        await model.rereadForLiveness()
+        #expect(model.list == .loaded(devices: [offline], readAt: fixedNow))
+        #expect(session.state != F.ended)
+    }
+
     @Test("a 401 on the list signs the session out")
     func listUnauthorized() async {
         var api = F.api(calls: Calls())

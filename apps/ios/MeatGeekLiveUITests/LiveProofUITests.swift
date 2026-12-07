@@ -48,12 +48,14 @@ final class LiveProofUITests: XCTestCase {
         static let startProblem = "startCook.problem"
         static let startOpenSaved = "startCook.openSaved"
         static let cookStatus = "cookDetail.status"
+        static let cookSmokerTarget = "cookDetail.smokerTarget"
         static let cookStop = "cookDetail.stop"
         static let cookStopProblem = "cookDetail.stopProblem"
         static let confirmStop = "stop.confirm"
         static let liveBadge = "live.badge"
         static func liveChannel(_ channel: String) -> String { "live.channel.\(channel)" }
         static let liveConnectionLog = "live.connectionLog"
+        static let waitingRequests = "live.waitingRequests"
     }
 
     static let deviceName = "iOS acceptance smoker"
@@ -72,6 +74,8 @@ final class LiveProofUITests: XCTestCase {
         // #401: the cook screen shows what its live connections did.
         app.launchEnvironment["MEATGEEK_LIVE_LOG"] = "1"
         let proof = Proof(app: app, inputs: inputs, steps: steps)
+        // #656: a failed step names the app's requests still waiting.
+        steps.waitingRequests = { Live.label(app.staticTexts[ID.waitingRequests]) }
         // #434: once signed in, and for the rest of the run (the #365
         // cleanup included), a system alert that blocks a tap (the
         // notification permission prompt the cook screen asks for) is

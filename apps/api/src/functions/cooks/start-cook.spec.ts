@@ -9,7 +9,7 @@ import type { Cook, CutRequest, StartCookRequest } from '@meatgeekv2/api-interfa
 import type { StartCookDeps } from './start-cook';
 import type { SignalROutputMessage } from '../signalr/envelope';
 import type { StartCookResult } from '../../shared/cosmos/cooks-repository';
-import { toCook } from './active-cook/active-cook';
+import { changeOn, toCook, type ActiveCookEvent } from './active-cook/active-cook';
 import type { PrincipalResult } from '../../shared/auth/principal';
 import type { DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { CUT_ACCEPTED, CUT_REJECTIONS } from './cut-requests.testing';
@@ -99,25 +99,46 @@ function mockContext(): Captured {
  * non-terminal cook is busy, otherwise the cook is created and takes the device.
  * `echoResource` toggles whether the store echoes the stored resource or the
  * handler falls back to its own copy (the repository's `stored ?? cook`).
+ * #799: every stored document goes through a JSON round trip, as Cosmos
+ * stores it, so a test cannot pass on an object the real store never returns.
  */
 function fakeRepository(opts: { echoResource?: boolean } = {}) {
   const echoResource = opts.echoResource ?? true;
   const writes: Cook[] = [];
   const stored = new Map<string, Cook>();
+  const store = (cook: Cook): void => void stored.set(cook.id, JSON.parse(JSON.stringify(cook)));
   const deviceHolder = new Map<string, string>();
+  /** The stored cook `id`; a test that names one never stored is wrong. */
+  const storedCook = (id: string): Cook => {
+    const cook = stored.get(id);
+    if (cook === undefined) throw new Error(`no stored cook ${id}`);
+    return cook;
+  };
   return {
     writes,
     stored,
+    storedCook,
     /** Seed an active cook that holds its device, synchronously. */
     seedActive(cook: Cook) {
-      stored.set(cook.id, { ...cook });
+      store(cook);
       deviceHolder.set(cook.deviceId, cook.id);
     },
     /** Model a stop: the cook completes and its device is released. */
     complete(id: string) {
-      const cook = stored.get(id)!;
-      stored.set(id, { ...cook, status: 'completed' });
+      const cook = storedCook(id);
+      store({ ...cook, status: 'completed' });
       deviceHolder.delete(cook.deviceId);
+    },
+    /** #799: an Active Cook write, as CooksRepository.updateActiveCook makes
+     *  it: the change's fields over the stored document, replaced whole, and
+     *  only while the Cook is active. */
+    apply(id: string, event: ActiveCookEvent): 'updated' | 'unchanged' | 'notActive' {
+      const cook = storedCook(id);
+      if (cook.status !== 'active') return 'notActive';
+      const fields = changeOn(event)(cook);
+      if (fields === undefined) return 'unchanged';
+      store({ ...cook, ...fields });
+      return 'updated';
     },
     startCook: async (cook: Cook): Promise<StartCookResult> => {
       const existing = stored.get(cook.id);
@@ -130,12 +151,12 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
         return { outcome: 'deviceBusy', activeCookId: holder, requestCharge: 3 };
       }
       writes.push(cook);
-      stored.set(cook.id, { ...cook });
+      store(cook);
       deviceHolder.set(cook.deviceId, cook.id);
       // As CooksRepository.startCook: projected by toCook.
       return {
         outcome: 'created',
-        cook: toCook(echoResource ? { ...cook } : cook),
+        cook: toCook(echoResource ? storedCook(cook.id) : cook),
         requestCharge: 7.42,
       };
     },
@@ -535,6 +556,94 @@ describe('startCookHandler', () => {
 
         expect(reused.status).toBe(422);
         expect(apns.calls).toEqual(['create channel-1', 'delete channel-1']);
+      });
+
+      describe('#799: a replay after the server has written to a Cook with no Cuts', () => {
+        const body = { ...validBody, smokerTarget: 225 };
+        const after = (cook: Cook, seconds: number): string =>
+          new Date(Date.parse(cook.startTime) + seconds * 1000).toISOString();
+
+        /** The Cook's first Readings, inside its Smoker Range: Smoker Ready. */
+        const smokerReady = (cook: Cook): ActiveCookEvent => ({
+          kind: 'readingsArrived',
+          deviceId: cook.deviceId,
+          readings: [2, 3].map(s => ({
+            deviceId: cook.deviceId,
+            timestamp: after(cook, s),
+            smokerTemp: 226,
+          })),
+          arrivedAt: new Date(after(cook, 4)),
+        });
+
+        it('after the first Reading (Smoker Ready) the same body is 200 with the stored Cook, no COOK_STARTED, its channel deleted', async () => {
+          const repo = fakeRepository();
+          const { deps } = authedDeps(repo);
+          const apns = fakeApns();
+          const channelDeps = { ...deps, ...apns.channelDeps };
+          await startCookHandler(mockRequest(body), mockContext().ctx, channelDeps);
+
+          expect(repo.apply(COOK_ID, smokerReady(repo.storedCook(COOK_ID)))).toBe('updated');
+          const written = repo.storedCook(COOK_ID);
+          // The write the issue saw: Smoker Ready, and the empty Cut list stored.
+          expect(toCook(written).smokerReady?.readyAt).toBeDefined();
+          expect(written.cuts).toEqual([]);
+
+          const retry = mockContext();
+          const replay = await startCookHandler(mockRequest(body), retry.ctx, channelDeps);
+
+          expect(replay.status).toBe(200);
+          expect(replay.jsonBody).toEqual(toCook(written));
+          expect(retry.messages()).toBeUndefined();
+          expect(repo.writes).toHaveLength(1);
+          expect(apns.calls).toEqual(['create channel-1', 'create channel-2', 'delete channel-2']);
+        });
+
+        // The Milestone rule's write on a Cook with no Cuts is the Readings
+        // write above (its `cuts: []`); an acknowledgement has no Milestone to
+        // act on, so it writes nothing.
+        it('a Milestone acknowledgement on a Cook without Cuts writes nothing, so the replay is 200', async () => {
+          const repo = fakeRepository();
+          const { deps } = authedDeps(repo);
+          await startCookHandler(mockRequest(body), mockContext().ctx, deps);
+          const started = repo.storedCook(COOK_ID);
+
+          const acknowledged = repo.apply(COOK_ID, {
+            kind: 'milestoneAcknowledged',
+            milestoneId: 'wrap',
+            at: after(started, 60),
+          });
+          const replay = await startCookHandler(mockRequest(body), mockContext().ctx, deps);
+
+          expect(acknowledged).toBe('unchanged');
+          expect(repo.storedCook(COOK_ID).cuts).toBeUndefined();
+          expect(replay.status).toBe(200);
+        });
+
+        it.each([
+          ['name', { name: 'Different Brisket' }],
+          ['Smoker Target', { smokerTarget: 250 }],
+          ['Cut added', { cuts: CUTS }],
+        ])(
+          'a body with another %s is still 422 COOK_ID_REUSED after the write',
+          async (_field, change) => {
+            const repo = fakeRepository();
+            const { deps } = authedDeps(repo);
+            await startCookHandler(mockRequest(body), mockContext().ctx, deps);
+            repo.apply(COOK_ID, smokerReady(repo.storedCook(COOK_ID)));
+
+            const reuse = mockContext();
+            const res = await startCookHandler(
+              mockRequest({ ...body, ...change }),
+              reuse.ctx,
+              deps
+            );
+
+            expect(res.status).toBe(422);
+            expect(res.jsonBody).toMatchObject({ error: 'COOK_ID_REUSED' });
+            expect(reuse.messages()).toBeUndefined();
+            expect(repo.writes).toHaveLength(1);
+          }
+        );
       });
 
       it('a write that throws keeps the channel (it may have committed), and is still a 500', async () => {
@@ -1033,6 +1142,31 @@ describe('startCookHandler', () => {
           message: expect.any(String),
           requestId: INVOCATION_ID,
         });
+        expect(reuse.messages()).toBeUndefined();
+        expect(repo.writes).toHaveLength(1);
+      }
+    );
+
+    // #799: each Cut and Milestone the Owner wrote compares, not only how many.
+    it.each([
+      ['Cut name', [{ ...CUTS[0], name: 'Point' }]],
+      [
+        'Milestone temperature',
+        [{ ...CUTS[0], milestones: [{ ...CUTS[0].milestones[0], temperature: 170 }] }],
+      ],
+    ])(
+      'the same id with as many Cuts but another %s returns 422 COOK_ID_REUSED',
+      async (_field, cuts) => {
+        const repo = fakeRepository();
+        const { deps } = authedDeps(repo);
+        const body = { ...validBody, smokerTarget: 225, cuts: CUTS };
+        await startCookHandler(mockRequest(body), mockContext().ctx, deps);
+
+        const reuse = mockContext();
+        const res = await startCookHandler(mockRequest({ ...body, cuts }), reuse.ctx, deps);
+
+        expect(res.status).toBe(422);
+        expect(res.jsonBody).toMatchObject({ error: 'COOK_ID_REUSED' });
         expect(reuse.messages()).toBeUndefined();
         expect(repo.writes).toHaveLength(1);
       }
