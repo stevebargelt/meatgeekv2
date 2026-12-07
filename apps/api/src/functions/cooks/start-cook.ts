@@ -288,21 +288,26 @@ function canonicalJson(value: unknown): string {
 }
 
 /** The request-derived fields of a cook: what a retry must repeat exactly. A
- *  Milestone's state is the server's, so only what the Owner wrote compares. */
+ *  Milestone's state is the server's, so only what the Owner wrote compares.
+ *  #799: no Cuts is one request whether the stored Cook has no `cuts` or the
+ *  `cuts: []` every rule write (the first Reading's included) stores on a Cook
+ *  started without them, so an empty list compares as none (as #784 reads it). */
 function startFields(cook: Cook): unknown {
   return {
     deviceId: cook.deviceId,
     name: cook.name,
     smokerTarget: cook.smokerTarget,
-    cuts: cook.cuts?.map(cut => ({
-      ...cut,
-      milestones: cut.milestones.map(m => ({
-        id: m.id,
-        temperature: m.temperature,
-        action: m.action,
-        smokerTarget: m.smokerTarget,
-      })),
-    })),
+    cuts: cook.cuts?.length
+      ? cook.cuts.map(cut => ({
+          ...cut,
+          milestones: cut.milestones.map(m => ({
+            id: m.id,
+            temperature: m.temperature,
+            action: m.action,
+            smokerTarget: m.smokerTarget,
+          })),
+        }))
+      : undefined,
     notes: cook.notes,
   };
 }
