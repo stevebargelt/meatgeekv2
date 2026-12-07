@@ -80,9 +80,9 @@ Preconditions:
   "0 Cook reads" fails.
 - Smoker out of Range and Food Probe Lost have no journey; the recipe below was driven on dev on
   2026-12-07 with the Cook started through the API and its page open: Food Probe Lost showed 33 s after
-  the first Reading, Smoker out of Range 134 s into the 300 °F Readings (`Smoker out of Range at 300 °F
-  (target 225 °F), since …`), the page's Acknowledge set `acknowledgedAt`, and both cleared 4 s after the
-  in-range Readings, with no reload. Recipe, on one Cook started with
+  the first Reading, Smoker out of Range 134 s into the 300 °F Readings
+  (`Smoker out of Range at 300 °F (target 225 °F), since …`), the page's Acknowledge set
+  `acknowledgedAt`, and both cleared 4 s after the in-range Readings, with no reload. Recipe, on one Cook started with
   `Smoker target (°F)` 225 and a Cut on Food Port 1 (keep the page open):
   `simdevice --twin --count 20 --interval 2s --no-food 1` gives Smoker Ready and, about 30 s in,
   `data-kind="foodProbeLost"`; then `simdevice --twin --count 62 --interval 2s --smoker 300 --no-food 1`
@@ -92,8 +92,8 @@ Preconditions:
   later ones count for nothing until the clock catches up, and the Alarm never clears.
 - Alarms also push time-sensitive Notifications (category `ALARM_RAISED`, with an Acknowledge
   action) to the Owner's registered phones every 2 minutes until acknowledged or cleared; the
-  title is `<Cook>: Device Silent, not Live for 2 minutes`, `<Cook>: Food
-  Probe Lost for <Cut> on Food Port N`, …. The Verification Device's Cooks belong to whoever
+  title is `<Cook>: Device Silent, not Live for 2 minutes`,
+  `<Cook>: Food Probe Lost for <Cut> on Food Port N`, …. The Verification Device's Cooks belong to whoever
   runs the journey, so their phone gets them. simdevice cannot drive the Notification, its
   action or the Lock-screen line: those need a registered iPhone.
 

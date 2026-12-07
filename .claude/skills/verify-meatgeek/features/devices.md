@@ -41,4 +41,5 @@ Preconditions:
 ## iOS
 
 The Devices tab (`tab.devices`; the app opens on Cooks) is a list, not a table. A row shows the name, `model · location`, the same Status text as the web (`device.connection.<id>`) and, during a Cook, a `Cooking: <name>` button. Start cook is a leading swipe. Rename and Release are a trailing swipe (`device.rename.<id>`, `device.release.<id>`), also in the context menu and on the Device screen. Rename opens the sheet `Rename device` (`rename.name`, `rename.save`). Release asks `Release <name>?` (`release.confirm`); a refusal is the alert `Could not release <name>`. Pull to refresh reads the list again. The Device screen also has the iOS-only **Temperature unit** picker (#547). No `ios.sh drive` covers rename, release or the unit picker; the stubbed `MeatGeekUITests.testDevicesClaimRenameRelease` does.
+
 - After a release the Device makes a new claim code; the old one no longer works.
