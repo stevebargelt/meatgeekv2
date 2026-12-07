@@ -27,7 +27,7 @@ import {
 import { startCookActivities, type ActivityStartOutcome } from './cook-activity-start';
 import { watchChannels } from './cook-activity';
 import { validateStartCook } from './cook-requests';
-import type { TemperatureUnit } from './temperature-unit';
+import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 
@@ -509,7 +509,8 @@ export async function startCookHandler(
       // outlives it.
       if (deps.startActivities) {
         const start = deps.startActivities;
-        const unit = ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
+        // The ownership read above, not a second one.
+        const unit = await deviceTemperatureUnit(userId, body.deviceId, async () => ownership);
         const origin = request.headers.get('x-push-token-id') ?? undefined;
         const exceptTokenId =
           origin !== undefined && /^[0-9a-f]{64}$/.test(origin) ? origin : undefined;

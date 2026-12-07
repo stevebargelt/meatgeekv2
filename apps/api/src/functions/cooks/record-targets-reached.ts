@@ -11,7 +11,7 @@ import { readingsOfCook, smokerReadyAndMilestonesDue } from './active-cook/activ
 import { applyToActiveCook, cookChangedMessage } from './active-cook/active-cook-write';
 import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
 import { notifyOwner, type NotifyOutcome, type NotifyRequest } from './notifications/notifications';
-import type { TemperatureUnit } from './temperature-unit';
+import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
 import { updateCookActivity, updateFailedMessage } from './cook-activity';
 
 /**
@@ -122,13 +122,7 @@ const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
   getRepository: getCooksRepository,
   notifyOwner: request => notifyOwner(request),
   getActivityChannels: getSharedApnsClient,
-  temperatureUnitOf: async (userId, deviceId) => {
-    const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
-    if (ownership.status !== 'owned') {
-      throw new Error('device not owned');
-    }
-    return ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
-  },
+  temperatureUnitOf: deviceTemperatureUnit,
   now: () => new Date(),
 };
 

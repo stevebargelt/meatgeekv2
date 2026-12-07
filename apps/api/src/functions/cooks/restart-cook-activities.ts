@@ -4,7 +4,6 @@ import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client
 import { getSharedApnsClient } from '../../shared/apns/shared-client';
 import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getCooksRepository } from './get-cooks-repository';
-import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
 import {
   getPushTokensRepository,
   type PushTokensRepository,
@@ -16,7 +15,7 @@ import {
   restartCookActivity,
   restartCutoff,
 } from './cook-activity-restart';
-import type { TemperatureUnit } from './temperature-unit';
+import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
 
 /**
  * #252 — the timer that keeps a long cook on the lock screen: every minute it
@@ -49,12 +48,7 @@ const defaultRestartCookActivitiesDeps: RestartCookActivitiesDeps = {
   getPushTokens: getPushTokensRepository,
   getChannels: getSharedApnsClient,
   getApns: getSharedApnsClient,
-  temperatureUnitOf: async (userId, deviceId) => {
-    const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
-    return ownership.status === 'owned'
-      ? (ownership.device.configuration?.temperatureUnit ?? 'fahrenheit')
-      : 'fahrenheit';
-  },
+  temperatureUnitOf: deviceTemperatureUnit,
   restartAfterMs: () => activityRestartAfterMs(process.env),
   now: () => new Date(),
 };

@@ -2,7 +2,6 @@ import { ValueType, type Meter } from '@opentelemetry/api';
 
 import type { ApnsClient, PushResult } from '../../../shared/apns/apns-client';
 import { getSharedApnsClient } from '../../../shared/apns/shared-client';
-import { getDevicesRepository } from '../../../shared/cosmos/devices-repository';
 import {
   getPushTokensRepository,
   type PushTokensRepository,
@@ -10,7 +9,7 @@ import {
 } from '../../../shared/cosmos/push-tokens-repository';
 import { API_METRICS, defaultMetricsDeps } from '../../../shared/telemetry/metrics';
 import type { DueNotification } from '../active-cook/active-cook';
-import type { TemperatureUnit } from '../temperature-unit';
+import { deviceTemperatureUnit, type TemperatureUnit } from '../temperature-unit';
 import { isLate, payloadOf } from './wording';
 
 /**
@@ -82,12 +81,7 @@ export interface NotificationDeps {
 const defaultNotificationDeps: NotificationDeps = {
   getPushTokens: getPushTokensRepository,
   getApns: getSharedApnsClient,
-  temperatureUnitOf: async (userId, deviceId) => {
-    const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
-    return ownership.status === 'owned'
-      ? (ownership.device.configuration?.temperatureUnit ?? 'fahrenheit')
-      : 'fahrenheit';
-  },
+  temperatureUnitOf: deviceTemperatureUnit,
   now: () => new Date(),
   // Read at call time: the meatgeek-api meter, whose name metrics.spec.ts pins.
   get meter() {
