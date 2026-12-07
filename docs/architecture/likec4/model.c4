@@ -647,8 +647,9 @@ model {
           `LiveConnection` and `LivePanelModel`: POST /negotiate, then one hub connection with
           automatic reconnect; when that gives up and the connection closes, it negotiates again
           after 2, 5, 10, then every 30 s. After every start and reconnect it backfills from
-          `GET /temperatures/current/{deviceId}`. States: `waiting` (no reading yet), `live`, and
-          `stale` (no reading for 3 x the device `pollingInterval`, or reconnecting). Connected
+          `GET /temperatures/current/{deviceId}`. States: the Device's `live` (a Reading within 3 x the
+          device `pollingInterval`), else `online`, `offline` or `unknown` from GET /devices/{id},
+          and the app's own `connecting`, `reconnecting` and `signed-out`. Connected
           only while the cook screen shows and the app is in the foreground: it stops in the
           background and negotiates again on return. A pushed reading or a `cook_changed` for the
           shown cook (#737) makes the cook screen read the cook again.
@@ -719,8 +720,9 @@ model {
           POST /negotiate, then one hub connection with `withAutomaticReconnect`; when that gives
           up and the connection closes it negotiates again with backoff (2, 5, 10, then 30 s).
           After every connect and reconnect it backfills from
-          `GET /temperatures/current/{deviceId}`. States: `waiting` (no reading yet), `live`, and
-          `stale` (no reading for 3 x the device `pollingInterval`, or reconnecting).
+          `GET /temperatures/current/{deviceId}`. States: the Device's `live` (a Reading within 3 x the
+          device `pollingInterval`), else `online`, `offline` or `unknown` from GET /devices/{id},
+          and the app's own `connecting`, `reconnecting` and `signed-out`.
         '''
       }
       chart = component 'chart' {

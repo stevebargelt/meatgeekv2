@@ -519,21 +519,24 @@ export function claimCodeResult(
 }
 
 /**
+ * A connected panel shows the Device's state (#297): `live`, `online`,
+ * `offline` or `unknown` ("Status unknown").
+ */
+const CONNECTED_STATES: ReadonlySet<string> = new Set(['live', 'online', 'offline', 'unknown']);
+
+/**
  * Whether the cook page's live panel is connected to the hub, from its
  * `data-state` and badge text (docs/applications/web-app.md, "Live panel").
  *
- * `waiting` and `live` are connected. `stale` covers both a connected panel
- * whose backfilled reading is old ("No reading for …", the usual case on a
- * standing device the last run left a reading on) and a lost connection
- * ("Reconnecting…", "Sign in again"); only the first is connected. Anything
- * else, including `connecting` and badge copy this does not know, is not.
+ * A connected panel shows the Device's state: `live`, `online`, `offline` or
+ * `unknown`, whatever its Reading's age (a standing device the last run left
+ * a reading on opens Online or Offline). `connecting`, `reconnecting`,
+ * `signed-out` and anything else are not connected.
  * Returns `connected`, or what the panel shows, for the failure message.
  */
 export function livePanelConnection(state: string | null, badge: string | null): string {
-  const text = (badge ?? '').trim();
-  if (state === 'waiting' || state === 'live') return 'connected';
-  if (state === 'stale' && /^No reading for \S/.test(text)) return 'connected';
-  return `not connected (data-state ${state ?? 'none'}, badge "${text}")`;
+  if (state !== null && CONNECTED_STATES.has(state)) return 'connected';
+  return `not connected (data-state ${state ?? 'none'}, badge "${(badge ?? '').trim()}")`;
 }
 
 /**
@@ -542,7 +545,7 @@ export function livePanelConnection(state: string | null, badge: string | null):
  * (apps/web/src/live/live-connection.ts). Waiting longer cannot connect it.
  */
 export function livePanelGaveUp(state: string | null, badge: string | null): boolean {
-  return state === 'stale' && (badge ?? '').trim() === 'Sign in again';
+  return state === 'signed-out' && (badge ?? '').trim() === 'Sign in again';
 }
 
 /**

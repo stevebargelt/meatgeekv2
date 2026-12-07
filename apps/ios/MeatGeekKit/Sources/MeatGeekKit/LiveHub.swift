@@ -62,10 +62,15 @@ public struct LiveServices: Sendable {
     /// #597: where the live panel records `reading_to_screen_ms`. Required,
     /// so a caller that forgets it does not silently measure nothing.
     public let metrics: any AppMetrics
+    /// #297: the live panel's wait between Device re-reads; the app's is
+    /// `realSleep`. Nil: the panel never re-reads (UI test mode, whose `sleep`
+    /// is the reconnect hook).
+    public let deviceRereadSleep: LiveSleep?
 
     public init(
         createHub: @escaping LiveHubFactory,
         sleep: @escaping LiveSleep = LiveServices.realSleep,
+        deviceRereadSleep: LiveSleep? = nil,
         testControls: StubLive? = nil,
         log: LiveConnectionLog? = nil,
         metrics: any AppMetrics
@@ -75,6 +80,7 @@ public struct LiveServices: Sendable {
         self.testControls = testControls
         self.log = log
         self.metrics = metrics
+        self.deviceRereadSleep = deviceRereadSleep
     }
 
     /// `Task.sleep`: the app's retry wait.

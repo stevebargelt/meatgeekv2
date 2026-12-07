@@ -4,8 +4,8 @@ import type { Page } from '@playwright/test';
  * HAR-121: the one instant every fake-backed spec runs at. The browser's
  * `Date` is frozen here (`freezeClock`) and the fakes stamp everything with it
  * (tokens, a cook's start and end, the readings a spec seeds or pushes), so
- * what the app renders from a time ("No reading for 24 min 0 s", live or
- * stale) is the same however long the run takes. Timers keep running, so the
+ * what the app renders from a time ("last Reading 24 min 0 s ago", Live or
+ * not) is the same however long the run takes. Timers keep running, so the
  * app, MSAL and SignalR work as usual; only the time they read stands still.
  *
  * Any fixed instant works; this one is a whole minute, so the fake chart's

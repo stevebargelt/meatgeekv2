@@ -88,7 +88,10 @@ enum AppComposition {
         let session = makeSession(bundle: bundle, log: log, environment: environment)
         // #597: makeSession gave the session the app's metrics (none when
         // the app cannot sign in); the live panel and launch timing share them.
-        let live = LiveServices(createHub: SignalRLiveHub.factory, log: log, metrics: session.metrics)
+        let live = LiveServices(
+            createHub: SignalRLiveHub.factory, deviceRereadSleep: LiveServices.realSleep, log: log,
+            metrics: session.metrics
+        )
         let activities = ActivityKitLiveActivities()
         let notifications = NotificationsModel(port: SystemNotifications.shared, session: session, defaults: .standard)
         // #251: the push-to-start token goes to the API with the device token.
