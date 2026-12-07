@@ -1054,7 +1054,7 @@ struct LivePanelModelTests {
         #expect(rereads.value == 1)
     }
 
-    @Test("a 30 s polling interval (90 s stale threshold) when the device sets none, or is not read yet")
+    @Test("a 30 s polling interval (a 90 s live window) when the device sets none, or is not read yet")
     func defaultInterval() async {
         let p = PanelHarness()
         await p.open()
@@ -1319,6 +1319,51 @@ struct CookDetailLiveTests {
         #expect(try #require(hubs.latest).stops == 1)
         #expect(cooks.cooks.first == stopped)
         #expect(cooks.devices.activeCook(for: try #require(cooks.devices.device(id: "box"))) == nil)
+    }
+
+    @Test("#297: the cook screen's live panel re-reads GET /devices while not Live, and its badge says what that answered")
+    func livePanelRereadsTheDevices() async throws {
+        let active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
+        let hubs = FakeHubs()
+        let clock = VirtualClock()
+        let rereadClock = VirtualClock()
+        let served = Box([DeviceFixtures.box, DeviceFixtures.kettle])
+        var api = CookFixtures.api(active: [active]) { _ in CookFixtures.page([active]) }
+        api.getDevicesHandler = { _ in .ok(.init(body: .json(.init(devices: served.value)))) }
+        api.getCookHandler = { _ in .ok(.init(body: .json(active))) }
+        api.negotiateHandler = { _ in .ok(.init(body: .json(LiveFixtures.info(1)))) }
+        api.getCurrentTemperaturesHandler = { _ in .notFound(.init(body: .json(CookFixtures.error(.noReadings, "none")))) }
+        let session = SessionModel(tokenProvider: FakeTokenProvider(account: DeviceFixtures.account), api: api)
+        await session.restore()
+        let devices = DevicesModel(session: session, now: { fixedNow })
+        await devices.start()
+        let cooks = CooksModel(
+            devices: devices, now: { fixedNow },
+            live: LiveServices(
+                createHub: hubs.factory, sleep: clock.sleep, deviceRereadSleep: rereadClock.sleep,
+                metrics: NoAppMetrics()
+            )
+        )
+        await cooks.start()
+        let detail = CookDetailModel(cookID: active.id, cooks: cooks)
+        detail.appear()
+        await detail.start()
+        let live = try #require(detail.live)
+        await until("connected") { live.status == .connected }
+        // The list read at start said Live, but no Reading is on screen.
+        #expect(live.display().state == .unknown)
+
+        served.value = [
+            DeviceFixtures.device("box", "Brisket Box", liveness: .init(state: .offline, latestReadingAt: nil)),
+            DeviceFixtures.kettle,
+        ]
+        await until("the re-read wait") { rereadClock.pending == [.seconds(30)] }
+        rereadClock.advance(by: .seconds(30))
+        await until("the re-read") { live.deviceRereads == 1 }
+        #expect(live.display().state == .offline)
+        #expect(live.display().badge == "Offline · no Readings yet")
+        detail.disappear()
+        await until("no re-read wait left") { rereadClock.pending.isEmpty }
     }
 
     @Test("cook_changed for this cook re-reads it: a reached Milestone shows, with Acknowledge; another cook's reads nothing")

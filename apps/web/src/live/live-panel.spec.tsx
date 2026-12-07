@@ -460,7 +460,10 @@ describe('live cook panel', () => {
         return jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
       }
       if (req.method === 'POST' && path === '/negotiate') {
-        return jsonResponse(200, { url: 'https://mg.service.signalr.net/client/', accessToken: 't' });
+        return jsonResponse(200, {
+          url: 'https://mg.service.signalr.net/client/',
+          accessToken: 't',
+        });
       }
       return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
     });

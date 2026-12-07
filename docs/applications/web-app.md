@@ -294,15 +294,15 @@ a reload.
 connected the panel shows the Device's state (GLOSSARY.md) and its Reading's
 age, in the Devices list's words (`src/devices/connection.ts`):
 
-| `data-state`   | When                                                                       | Badge                               |
-| -------------- | -------------------------------------------------------------------------- | ----------------------------------- |
-| `connecting`   | The first negotiate and start are in flight                                | Connecting…                         |
+| `data-state`   | When                                                                        | Badge                               |
+| -------------- | --------------------------------------------------------------------------- | ----------------------------------- |
+| `connecting`   | The first negotiate and start are in flight                                 | Connecting…                         |
 | `live`         | Connected, and the Reading on screen is no older than 3 × `pollingInterval` | Live · last Reading 3 s ago         |
 | `online`       | Connected, not Live, and `GET /devices/{id}` says IoT Hub has it connected  | Online · last Reading 2 min 0 s ago |
-| `offline`      | Connected, not Live, and IoT Hub has it not connected                      | Offline · no Readings yet           |
-| `unknown`      | Connected, not Live, and the Device's IoT Hub state is not known           | Status unknown                      |
-| `reconnecting` | Reconnecting or closed (the app's own connection, not the Device's)        | Reconnecting…                       |
-| `signed-out`   | Negotiate answered 401                                                     | Sign in again                       |
+| `offline`      | Connected, not Live, and IoT Hub has it not connected                       | Offline · no Readings yet           |
+| `unknown`      | Connected, not Live, and the Device's IoT Hub state is not known            | Status unknown                      |
+| `reconnecting` | Reconnecting or closed (the app's own connection, not the Device's)         | Reconnecting…                       |
+| `signed-out`   | Negotiate answered 401                                                      | Sign in again                       |
 
 `pollingInterval` is the device's `configuration.pollingInterval` in seconds,
 30 when unset (the API's default), so by default a Reading is Live for 90 s.
