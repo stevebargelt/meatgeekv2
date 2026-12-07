@@ -62,6 +62,23 @@ the first that exits `1`:
    (`x-signalr.messages`) is named nowhere in the model. Name it on the element that
    runs or carries it. Something that does not belong in the model goes in
    `scripts/complete-allowlist.json` with the reason as its value.
+5. `scripts/selftest-operations.mjs`, the operations check's own tests;
+6. `scripts/check-operations.mjs`, which names operations by their `operationId` and fails,
+   naming each one and the file and line it was found at, when:
+   - an operation in `libs/api-specs/spec/` is not named inside the `api = app` element
+     (the app or one of its components; the components say `Operations: …`);
+   - an operation the web client calls through its typed client (`api.GET('/cooks/{cookId}')`
+     in `apps/web/src`) is not named on a relationship from `web` or one of its components to
+     the API;
+   - an operation the iOS app calls through its generated client (`api.getCook(` in
+     `apps/ios`, tests left out) is not named on a relationship from `mobile` or one of its
+     components to the API.
+
+   A name counts only as a whole word (`getCook` inside `getCookChart` does not). Name a new
+   operation in the edge's `description 'Operations: …'`. A deliberate omission goes in the
+   same `scripts/complete-allowlist.json` as `"<scope>:<operationId>"`, scope `api`, `web` or
+   `ios`, with the reason as its value. It exits `2` when it finds no operations, web calls or
+   iOS calls at all, so a moved source cannot make it pass by finding nothing.
 
 Run it before you push; CI's `architecture-model` job runs the same script.
 Further checks will be appended to `check` over time, so always call the script
@@ -70,7 +87,7 @@ rather than `likec4 validate` directly.
 `npm run check:selftest` proves the honesty check itself: it runs the checker on
 each fixture under `scripts/fixtures/` (stored as `*.c4.fixture` so they never
 join the real model) and passes only if every violating fixture is rejected and
-the clean one is accepted.
+the clean one is accepted. It then runs the completeness and operations self-tests.
 
 ## The honesty convention
 

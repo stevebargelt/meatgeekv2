@@ -279,31 +279,32 @@ model {
           description 'The only source of the caller identity: tid:oid from the injected header. Fails closed (401, no default user).'
         }
         cooks = component 'cooks' {
-          description 'GET /cooks, POST /cooks, GET /cooks/{cookId}, GET /cooks/{cookId}/chart, POST /cooks/{cookId}/stop, PUT /cooks/{cookId}/targets (the Cuts, Milestones and Smoker Target of a running cook; an edited Milestone goes back to pending), PUT /cooks/{cookId}/smoker-target, PUT /cooks/{cookId}/smoker-range, POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge, POST /cooks/{cookId}/alarms/{alarmId}/acknowledge'
+          description 'GET /cooks, POST /cooks, GET /cooks/{cookId}, GET /cooks/{cookId}/chart, POST /cooks/{cookId}/stop, PUT /cooks/{cookId}/targets (the Cuts, Milestones and Smoker Target of a running cook; an edited Milestone goes back to pending), PUT /cooks/{cookId}/smoker-target, PUT /cooks/{cookId}/smoker-range, POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge, POST /cooks/{cookId}/alarms/{alarmId}/acknowledge. Operations: listCooks, startCook, getCook, getCookChart, stopCook, updateCookTargets, updateSmokerTarget, updateSmokerRange, acknowledgeMilestone, acknowledgeAlarm.'
         }
         devices = component 'devices' {
-          description 'GET /devices, POST /devices/claim (the only way a device gets an owner; HAR-145 removed POST /devices), GET and PATCH /devices/{id}, and DELETE /devices/{id}, which is release (HAR-136: 409 COOK_ACTIVE while a cook is active; the next claim needs a fresh code)'
+          description 'GET /devices, POST /devices/claim (the only way a device gets an owner; HAR-145 removed POST /devices), GET and PATCH /devices/{id}, and DELETE /devices/{id}, which is release (HAR-136: 409 COOK_ACTIVE while a cook is active; the next claim needs a fresh code). Operations: getDevices, claimDevice, getDevice, updateDevice, deleteDevice.'
         }
         temperatures = component 'temperatures' {
-          description 'GET /temperatures/current/{deviceId}, GET /temperatures/history'
+          description 'GET /temperatures/current/{deviceId}, GET /temperatures/history. Operations: getCurrentTemperatures, getTemperatureHistory.'
         }
         recipes = component 'recipes' {
-          description 'GET and POST /recipes, GET, PATCH and DELETE /recipes/{id}'
+          description 'GET and POST /recipes, GET, PATCH and DELETE /recipes/{id}. Operations: listRecipes, createRecipe, getRecipe, updateRecipe, deleteRecipe.'
         }
         users = component 'users' {
           description '''
             GET and PUT /users/me. #244: GET and POST /users/me/push-tokens and DELETE
             /users/me/push-tokens/{tokenId}, the phones target notifications go to. A phone is its APNs
             device token, sent in the POST body only; it is never returned, never in a URL and
-            never logged, and is known everywhere else by its id, the token's SHA-256.
+            never logged, and is known everywhere else by its id, the token's SHA-256. Operations:
+            getUserProfile, putUserProfile, listPushTokens, registerPushToken, deletePushToken.
           '''
         }
         negotiate = component 'negotiate' {
           technology 'SignalR data-plane REST API, managed identity'
-          description 'POST /negotiate: hands the caller a SignalR client token for temperatureHub, minted for its userId (<tid>:<oid>) (MG-30). Its only SignalR call: every message is sent to a userId, so it reads no devices and manages no groups (HAR-81). A deviceId query parameter is ignored.'
+          description 'POST /negotiate: hands the caller a SignalR client token for temperatureHub, minted for its userId (<tid>:<oid>) (MG-30). Its only SignalR call: every message is sent to a userId, so it reads no devices and manages no groups (HAR-81). A deviceId query parameter is ignored. Operation: negotiate.'
         }
         health = component 'health' {
-          description 'GET /health/cosmos, GET /health/apns (#243), and the storageHeartbeat timer that proves host storage authenticates.'
+          description 'GET /health/cosmos, GET /health/apns (#243), and the storageHeartbeat timer that proves host storage authenticates. Operations: getCosmosHealth, getApnsHealth.'
         }
         ownership = component 'ownership check' {
           technology 'getDeviceOwnership'
@@ -315,6 +316,9 @@ model {
         }
         repos = component 'cosmos repositories' {
           description 'One repository per container, over a shared adapter that uses the managed identity.'
+        }
+        otlp = component 'OTLP relay' {
+          description 'POST /otlp/v1/traces and POST /otlp/v1/metrics (#595): a signed-in client\'s spans and metrics, checked, scrubbed and forwarded to Azure Monitor. There is no /otlp/v1/logs route. Operations: exportTraces, exportMetrics.'
         }
         otel = component 'telemetry' {
           technology '@azure/monitor-opentelemetry, parent-based samplingRatio (dev 1.0, prod 0.5)'
@@ -877,7 +881,7 @@ model {
       #notBuilt
       description 'Onboarding installs and configures it (#584); no span from a Pi has been seen here yet (#433 ticket 6c proves it).'
     }
-    cloud.api -> cloud.observability.collector 'signed-in clients\' spans (POST /otlp/v1/traces)' {
+    cloud.api.otlp -> cloud.observability.collector 'signed-in clients\' spans (POST /otlp/v1/traces)' {
       description '''
         #595: the API checks the caller's sign-in, caps the body (512 KiB) and the rate (30 a
         minute per User per instance), sets service.name to meatgeek-ios, keeps only
@@ -885,7 +889,7 @@ model {
         identity. The iOS app sends each API call as a span (#596).
       '''
     }
-    cloud.api -> cloud.observability.deviceMetrics 'signed-in clients\' metrics (POST /otlp/v1/metrics)' {
+    cloud.api.otlp -> cloud.observability.deviceMetrics 'signed-in clients\' metrics (POST /otlp/v1/metrics)' {
       description 'Checked and scrubbed as the spans are (#595). The iOS app sends its metrics here (#597).'
     }
     web -> cloud.observability.webRum 'sessions, page views, exceptions, fetch timing, Reading-to-screen latency, sign-ins, web vitals (JS SDK)'
@@ -915,36 +919,71 @@ model {
       technology 'HTTPS, openapi-fetch'
       description 'Every call carries the user access token; Easy Auth validates it before any function runs.'
     }
-    web.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}'
-    web.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId} and its chart; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets; acknowledge a Milestone or an Alarm'
+    web.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}' {
+      description 'Operations: getDevices, claimDevice, updateDevice, deleteDevice.'
+    }
+    web.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets; acknowledge a Milestone or an Alarm' {
+      description 'Operations: listCooks, startCook, getCook, stopCook, updateCookTargets, acknowledgeMilestone, acknowledgeAlarm.'
+    }
     web.shell -> entra 'auth code + PKCE (MSAL), no secret'
-    web.livePanel -> cloud.api.negotiate 'POST /negotiate'
+    web.livePanel -> cloud.api.negotiate 'POST /negotiate' {
+      description 'Operations: negotiate.'
+    }
     web.livePanel -> cloud.realtime 'connects as the signed-in user' {
       technology 'WebSockets, @microsoft/signalr, withAutomaticReconnect'
     }
-    web.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)'
-    web.livePanel -> cloud.api.devices 'GET /devices/{id} (unit and polling interval)'
-    web.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)'
-    web.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart'
+    web.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)' {
+      description 'Operations: getCurrentTemperatures.'
+    }
+    web.livePanel -> cloud.api.devices 'GET /devices/{id} (unit and polling interval)' {
+      description 'Operations: getDevice.'
+    }
+    web.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)' {
+      description 'Operations: listCooks.'
+    }
+    web.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart' {
+      description 'Operations: getCookChart.'
+    }
+    web.cooks -> cloud.api.devices 'GET /devices (Device names on the cooks list and a cook, the start form\'s Devices)' {
+      description 'Operations: getDevices.'
+    }
 
     // iOS app: live against dev, run from Xcode, not distributed (goal HAR-157).
     mobile -> cloud.api 'REST, user access token (access_as_user)' {
       technology 'HTTPS, swift-openapi-generator client'
       description 'Every call carries the user access token; Easy Auth validates it before any function runs.'
     }
-    mobile.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}'
-    mobile.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets, smoker-target, smoker-range; acknowledge a Milestone or an Alarm'
+    mobile.devices -> cloud.api.devices 'GET /devices; POST /devices/claim; PATCH, DELETE /devices/{id}' {
+      description 'Operations: getDevices, claimDevice, updateDevice, deleteDevice.'
+    }
+    mobile.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets, smoker-target, smoker-range; acknowledge a Milestone or an Alarm' {
+      description 'Operations: listCooks, startCook, getCook, stopCook, updateCookTargets, updateSmokerTarget, updateSmokerRange, acknowledgeMilestone, acknowledgeAlarm.'
+    }
     mobile.shell -> entra 'auth code + PKCE (MSAL, system browser), no secret'
-    mobile.livePanel -> cloud.api.negotiate 'POST /negotiate'
+    mobile.livePanel -> cloud.api.negotiate 'POST /negotiate' {
+      description 'Operations: negotiate.'
+    }
     mobile.livePanel -> cloud.realtime 'connects as the signed-in user' {
       technology 'WebSockets, SignalR-Client-Swift'
     }
-    mobile.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)'
-    mobile.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart'
-    mobile.notifications -> cloud.api.users 'POST /users/me/push-tokens; DELETE /users/me/push-tokens/{tokenId}'
-    mobile -> cloud.api.users 'GET /users/me (account name); PUT /users/me (default Smoker Range)'
-    mobile.lockScreen -> cloud.api.cooks 'GET /cooks?status=active; GET /cooks/{cookId}'
-    mobile.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)'
+    mobile.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)' {
+      description 'Operations: getCurrentTemperatures.'
+    }
+    mobile.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart' {
+      description 'Operations: getCookChart.'
+    }
+    mobile.notifications -> cloud.api.users 'POST /users/me/push-tokens; DELETE /users/me/push-tokens/{tokenId}' {
+      description 'Operations: registerPushToken, deletePushToken.'
+    }
+    mobile -> cloud.api.users 'GET /users/me (account name); PUT /users/me (default Smoker Range)' {
+      description 'Operations: getUserProfile, putUserProfile.'
+    }
+    mobile.lockScreen -> cloud.api.cooks 'GET /cooks?status=active; GET /cooks/{cookId}' {
+      description 'Operations: listCooks, getCook.'
+    }
+    mobile.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)' {
+      description 'Operations: listCooks.'
+    }
     mobile -> cloud.api 'its API calls\' spans and its metrics (POST /otlp/v1/traces, /otlp/v1/metrics; #596, #597)'
   }
 
