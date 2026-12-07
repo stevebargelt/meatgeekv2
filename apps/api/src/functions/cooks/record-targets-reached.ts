@@ -12,7 +12,7 @@ import { applyToActiveCook, cookChangedMessage } from './active-cook/active-cook
 import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
 import { notifyOwner, type NotifyOutcome, type NotifyRequest } from './notifications/notifications';
 import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
-import { updateCookActivity, updateFailedMessage } from './cook-activity';
+import { updateCookActivity, updateFailedMessage } from './lock-screen/cook-activity';
 
 /**
  * The rules on the reading stream: records on each running cook whether the

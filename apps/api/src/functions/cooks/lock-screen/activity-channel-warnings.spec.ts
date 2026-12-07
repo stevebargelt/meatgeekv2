@@ -4,15 +4,15 @@
  * through the real ApnsClient over a scripted fake transport. Outcomes are
  * the same as without the warning.
  */
-import { ApnsClient } from '../../shared/apns/apns-client';
+import { ApnsClient } from '../../../shared/apns/apns-client';
 import {
   ApnsTransportError,
   type ApnsRequest,
   type ApnsResponse,
   type ApnsTransport,
-} from '../../shared/apns/apns-transport';
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import { ApnsConfigError } from '../../shared/apns/apns-config';
+} from '../../../shared/apns/apns-transport';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import { ApnsConfigError } from '../../../shared/apns/apns-config';
 import {
   ACTIVITY_CHANNEL_FAILED,
   channelCallMessage,

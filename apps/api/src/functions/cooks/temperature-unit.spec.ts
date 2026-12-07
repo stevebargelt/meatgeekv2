@@ -101,6 +101,8 @@ describe('the temperature unit rule', () => {
     'notifications/notifications.ts',
     'record-targets-reached.ts',
     'restart-cook-activities.ts',
+    // #829: Start's and Stop's Activity unit comes through the module.
+    'lock-screen/default-lock-screen-activity.ts',
   ])('is the default temperatureUnitOf of %s', file => {
     const source = fs.readFileSync(path.join(COOKS, file), 'utf8');
 
@@ -108,10 +110,9 @@ describe('the temperature unit rule', () => {
     expect(source.match(/^\s*temperatureUnitOf:/gm)).toHaveLength(1);
   });
 
-  itOnSourceText.each([
-    ['start-cook.ts', /deviceTemperatureUnit\(userId, body\.deviceId, async \(\) => ownership\)/],
-    ['stop-cook.ts', /deviceTemperatureUnit\(userId, cook\.deviceId, deps\.getDeviceOwnership\)/],
-  ])('is what %s asks for the Activity unit', (file, call) => {
-    expect(fs.readFileSync(path.join(COOKS, file), 'utf8')).toMatch(call);
+  itOnSourceText("reuses the start's own ownership read for the Activity unit", () => {
+    expect(fs.readFileSync(path.join(COOKS, 'start-cook.ts'), 'utf8')).toMatch(
+      /settleStart\(storedCook, result\.outcome, \{\s*pushTokenId,\s*ownership,\s*\}\)/
+    );
   });
 });

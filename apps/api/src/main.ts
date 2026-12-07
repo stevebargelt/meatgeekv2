@@ -26,7 +26,7 @@ import { getCookChartHandler } from './functions/cooks/get-cook-chart';
 import { getCooksHandler } from './functions/cooks/list-cooks';
 import { startCookHandler } from './functions/cooks/start-cook';
 import { stopCookHandler } from './functions/cooks/stop-cook';
-import { ACTIVITY_RESTART_SCHEDULE } from './functions/cooks/cook-activity-restart';
+import { ACTIVITY_RESTART_SCHEDULE } from './functions/cooks/lock-screen/cook-activity-restart';
 import { restartCookActivitiesHandler } from './functions/cooks/restart-cook-activities';
 import { updateCookTargetsHandler } from './functions/cooks/update-cook-targets';
 import { acknowledgeMilestoneHandler } from './functions/cooks/acknowledge-milestone';

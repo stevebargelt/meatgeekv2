@@ -1,13 +1,13 @@
 import type { Cook } from '@meatgeekv2/api-interfaces';
 
-import type { ApnsClient, PushResult } from '../../shared/apns/apns-client';
-import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
+import type { ApnsClient, PushResult } from '../../../shared/apns/apns-client';
+import type { StoredPushToken } from '../../../shared/cosmos/push-tokens-repository';
 import {
   ACTIVITY_STALE_AFTER_MS,
   activityContentState,
   type CookActivityContentState,
 } from './cook-activity';
-import type { TemperatureUnit } from './temperature-unit';
+import type { TemperatureUnit } from '../temperature-unit';
 
 /**
  * #251 — a cook started anywhere (the web, another phone) appears on the

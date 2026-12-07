@@ -281,7 +281,7 @@ retrying once`, and `iothub: hub assigned` and `iothub: connected` when that pub
 
 ## Lock-screen activity: refused APNs channel calls (#329)
 
-Each cook's lock-screen activity is fed through one APNs broadcast channel (`apps/api/src/functions/cooks/cook-activity.ts`). The API makes three channel calls: `create` (at `startCook`, on the first reading of a cook that has none, and at the 8-hour restart), `broadcast` (each update and the end), and `delete` (after the end). When Apple refuses one, or it gets no answer, the API logs one warning that starts with `activity channel call failed`:
+Each cook's lock-screen activity is fed through one APNs broadcast channel (`apps/api/src/functions/cooks/lock-screen/cook-activity.ts`). The API makes three channel calls: `create` (at `startCook`, on the first reading of a cook that has none, and at the 8-hour restart), `broadcast` (each update and the end), and `delete` (after the end). When Apple refuses one, or it gets no answer, the API logs one warning that starts with `activity channel call failed`:
 
 ```
 activity channel call failed op=create cookId=<cook id> status=400 reason=BroadcastFeatureNotEnabled
