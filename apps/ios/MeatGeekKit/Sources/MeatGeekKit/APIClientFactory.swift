@@ -26,6 +26,7 @@ public enum APIClientFactory {
     ///   - tracer: starts each call's span; the app passes MeatGeekTelemetry's,
     ///     which exports through `/otlp`.
     ///   - metrics: where a failed call is counted (`app_errors`).
+    ///   - breadcrumbs: where each call's crash-report breadcrumb goes (#223).
     ///   - transport: how requests are sent; URLSession unless a test passes
     ///     its own.
     ///   - requestLog: #656: where each request's steps are logged; only
@@ -35,6 +36,7 @@ public enum APIClientFactory {
         accessToken: @escaping AccessTokenProvider,
         tracer: any RequestTracer = NewTraceTracer(),
         metrics: any AppMetrics = NoAppMetrics(),
+        breadcrumbs: any APICallBreadcrumbs = NoAPICallBreadcrumbs(),
         transport: any ClientTransport = URLSessionTransport(),
         requestLog: RequestLog? = nil
     ) -> Client {
@@ -42,7 +44,7 @@ public enum APIClientFactory {
         // ends on the answer as it came and the body the client decodes
         // already carries the trace id.
         var middlewares: [any ClientMiddleware] = [
-            TraceparentMiddleware(tracer: tracer, metrics: metrics),
+            TraceparentMiddleware(tracer: tracer, metrics: metrics, breadcrumbs: breadcrumbs),
             BearerTokenMiddleware(accessToken: accessToken),
             TraceIDMiddleware(),
         ]
@@ -55,13 +57,15 @@ public enum APIClientFactory {
     /// When the provider throws `TokenProviderError.signInRequired`, the call
     /// throws a `ClientError` wrapping it and sends nothing;
     /// `SessionModel.perform(_:)` turns that into a signed-out session.
-    /// `tracer` and `metrics` are required: the app's sessions come through
-    /// here, and one left out would silently export nothing.
+    /// `tracer`, `metrics` and `breadcrumbs` are required: the app's sessions
+    /// come through here, and one left out would silently export or record
+    /// nothing.
     public static func makeClient(
         baseURL: URL,
         tokenProvider: any TokenProvider,
         tracer: any RequestTracer,
         metrics: any AppMetrics,
+        breadcrumbs: any APICallBreadcrumbs,
         transport: any ClientTransport = URLSessionTransport(),
         requestLog: RequestLog? = nil
     ) -> Client {
@@ -70,6 +74,7 @@ public enum APIClientFactory {
             accessToken: { try await tokenProvider.accessToken() },
             tracer: tracer,
             metrics: metrics,
+            breadcrumbs: breadcrumbs,
             transport: transport,
             requestLog: requestLog
         )

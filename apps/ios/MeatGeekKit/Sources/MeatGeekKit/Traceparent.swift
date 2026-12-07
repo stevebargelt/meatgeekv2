@@ -78,14 +78,21 @@ public struct NewTraceTracer: RequestTracer {
 /// already there, so each API call is the root of its own trace. The span
 /// ends when the response arrives or the call throws; a call that failed
 /// (`RequestOutcome.errorType`) is also counted in `metrics` (#597), unless
-/// it was cancelled or refused for want of a sign-in.
+/// it was cancelled or refused for want of a sign-in. Every call, answered
+/// or not, also leaves a breadcrumb in `breadcrumbs` with its trace id (#223).
 public struct TraceparentMiddleware: ClientMiddleware {
     private let tracer: any RequestTracer
     private let metrics: any AppMetrics
+    private let breadcrumbs: any APICallBreadcrumbs
 
-    public init(tracer: any RequestTracer = NewTraceTracer(), metrics: any AppMetrics = NoAppMetrics()) {
+    public init(
+        tracer: any RequestTracer = NewTraceTracer(),
+        metrics: any AppMetrics = NoAppMetrics(),
+        breadcrumbs: any APICallBreadcrumbs = NoAPICallBreadcrumbs()
+    ) {
         self.tracer = tracer
         self.metrics = metrics
+        self.breadcrumbs = breadcrumbs
     }
 
     public init(makeTraceparent: @escaping @Sendable () -> String) {
@@ -101,19 +108,24 @@ public struct TraceparentMiddleware: ClientMiddleware {
     ) async throws -> (HTTPResponse, HTTPBody?) {
         let requestPath = (request.path ?? "").split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
         let basePath = baseURL.path.hasSuffix("/") ? String(baseURL.path.dropLast()) : baseURL.path
-        let span = tracer.startSpan(
-            method: request.method.rawValue,
-            path: basePath + requestPath,
-            operationID: operationID
-        )
+        let path = basePath + requestPath
+        let span = tracer.startSpan(method: request.method.rawValue, path: path, operationID: operationID)
         var request = request
         request.headerFields[.traceparent] = span.traceparent
+        let traceID = APICallBreadcrumb.traceID(fromTraceparent: span.traceparent)
+        func breadcrumb(_ status: Int?) {
+            breadcrumbs.record(
+                APICallBreadcrumb(method: request.method.rawValue, path: path, status: status, traceID: traceID)
+            )
+        }
         do {
             let (response, responseBody) = try await next(request, body, baseURL)
             end(span, operationID: operationID, status: response.status.code, error: nil)
+            breadcrumb(response.status.code)
             return (response, responseBody)
         } catch {
             end(span, operationID: operationID, status: nil, error: error)
+            breadcrumb(nil)
             throw error
         }
     }

@@ -239,7 +239,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$counts"
           code=0
-          targets="MeatGeekKitTests MeatGeekLiveTests MeatGeekActivityTests MeatGeekTelemetryTests MeatGeekMSALTests"
+          targets="MeatGeekKitTests MeatGeekLiveTests MeatGeekActivityTests MeatGeekTelemetryTests MeatGeekCrashReportsTests MeatGeekMSALTests"
           if [ "$RUN_UI_TESTS" = "true" ]; then targets="$targets MeatGeekUITests"; fi
           for target in $targets; do
             n="$(printf '%s\n' "$counts" | awk -F'\t' -v t="$target" '$1 == t { print $3 }')"

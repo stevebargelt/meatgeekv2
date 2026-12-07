@@ -1,5 +1,5 @@
 {
-  "originHash" : "7c01acc1ca61033afbd5884b710e940c1265af95a740c701e2ebfeaf2d596487",
+  "originHash" : "9dbf23fe605b23892e674e8a7565e4414b068eaa27808e81e0042aac4cae26f2",
   "pins" : [
     {
       "identity" : "microsoft-authentication-library-for-objc",
@@ -26,6 +26,15 @@
       "state" : {
         "revision" : "1e7d845801d4e48a0627afd7203897986393cd16",
         "version" : "3.0.0"
+      }
+    },
+    {
+      "identity" : "sentry-cocoa",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/getsentry/sentry-cocoa",
+      "state" : {
+        "revision" : "d459ff99b1912c9603c9e607e030b4b98e2e199a",
+        "version" : "9.9.0"
       }
     },
     {
