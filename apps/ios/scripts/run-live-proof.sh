@@ -41,8 +41,9 @@
 # the test runner, and the claim code is read from simdevice's output into a
 # variable. simdevice itself gets PATH, HOME and its MEATGEEK_* variables only.
 # Nothing here prints a secret; simdevice's own output stays in a temporary
-# directory, and only the first line of its stderr is ever printed, with
-# anything shaped like a claim code masked.
+# directory, and its stderr is printed only when a simdevice step fails or the
+# sender stops before the test ends: the first and the last 5 non-empty lines
+# (stderr_lines), each with anything shaped like a claim code masked.
 #
 # Docs: "Live iOS proof" in docs/development/live-acceptance.md.
 set -euo pipefail
@@ -60,7 +61,32 @@ FIRST_READING_BOUND_S=60
 note() { printf 'run-live-proof: %s\n' "$*"; }
 fail() { printf 'run-live-proof: %s\n' "$*" >&2; exit 2; }
 # simdevice's stderr can quote a claim code; mask anything shaped like one.
-mask() { sed -E 's/(^|[^0-9A-Za-z-])[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}([^0-9A-Za-z-]|$)/\1[redacted]\2/g'; }
+# Two passes: each match eats the separator after a code, so /g alone skips a
+# second code one character later (`A B` masks A only).
+CLAIM_CODE_SED='s/(^|[^0-9A-Za-z-])[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}([^0-9A-Za-z-]|$)/\1[redacted]\2/g'
+mask() { sed -E -e "$CLAIM_CODE_SED" -e "$CLAIM_CODE_SED"; }
+# #804: why a simdevice step failed. Its first stderr line is routine
+# (`iothub: hub assigned`); the reason is at the end. Prints the first and the
+# last STDERR_LINES non-empty lines of $1, masked, each as a `run-live-proof:`
+# line so the workflow's log filter keeps it.
+STDERR_LINES=5
+stderr_lines() {
+  awk -v last="$STDERR_LINES" 'NF { line[++n] = $0 }
+    END {
+      if (n == 0) print "(simdevice wrote nothing to stderr)"
+      for (i = 1; i <= n; i++) {
+        if (i == 2 && n - last > 1) print "..."
+        if (i == 1 || i > n - last) print line[i]
+      }
+    }' "$1" | mask | sed 's/^/run-live-proof:   stderr: /'
+}
+# fail, with the lines of simdevice's stderr ($1) that say why.
+fail_simdevice() {
+  local err=$1
+  shift
+  { printf 'run-live-proof: %s; its stderr:\n' "$*"; stderr_lines "$err"; } >&2
+  exit 2
+}
 
 missing=()
 for name in ACCEPTANCE_USER_UPN ACCEPTANCE_USER_PASSWORD ACCEPTANCE_USER_TOTP_SECRET \
@@ -113,7 +139,7 @@ simdevice() {
 
 # 2. The claim code.
 if ! simdevice --twin --count 0 --timeout "$TWIN_SYNC_TIMEOUT" >"$work/twin.out" 2>"$work/twin.err"; then
-  fail "simdevice could not sync $ACCEPTANCE_IOS_DEVICE_ID's twin: $(head -n 1 "$work/twin.err" | mask)"
+  fail_simdevice "$work/twin.err" "simdevice could not sync $ACCEPTANCE_IOS_DEVICE_ID's twin"
 fi
 claim_rc=0
 env -i PATH="$PATH" HOME="$HOME" "$ACCEPTANCE_SIMDEVICE_BIN" claim-code \
@@ -121,7 +147,7 @@ env -i PATH="$PATH" HOME="$HOME" "$ACCEPTANCE_SIMDEVICE_BIN" claim-code \
 if [ "$claim_rc" -eq 3 ]; then
   fail "simdevice claim-code: $ACCEPTANCE_IOS_DEVICE_ID has minted no claim code, even after a twin sync"
 elif [ "$claim_rc" -ne 0 ]; then
-  fail "simdevice claim-code exited $claim_rc: $(head -n 1 "$work/claim.err" | mask)"
+  fail_simdevice "$work/claim.err" "simdevice claim-code exited $claim_rc"
 fi
 claim_state="$(plutil -extract state raw -o - "$work/claim.json" 2>/dev/null)" || claim_state=""
 case "$claim_state" in
@@ -173,7 +199,7 @@ while [ ! -s "$work/sent.jsonl" ]; do
     sender_rc=0
     wait "$sender_pid" || sender_rc=$?
     sender_pid=""
-    fail "simdevice exited $sender_rc before sending a reading: $(head -n 1 "$work/sent.err" | mask)"
+    fail_simdevice "$work/sent.err" "simdevice exited $sender_rc before sending a reading"
   fi
   [ "$waited" -lt "$FIRST_READING_BOUND_S" ] || fail "simdevice sent no reading within ${FIRST_READING_BOUND_S} s"
   sleep 1
@@ -202,7 +228,8 @@ if ! kill -0 "$sender_pid" 2>/dev/null; then
   sender_rc=0
   wait "$sender_pid" || sender_rc=$?
   sender_pid=""
-  note "simdevice: exited $sender_rc during the test, after $(wc -l < "$work/sent.jsonl" | tr -d ' ') readings: $(head -n 1 "$work/sent.err" | mask)"
+  note "simdevice: exited $sender_rc during the test, after $(wc -l < "$work/sent.jsonl" | tr -d ' ') readings; its stderr:"
+  stderr_lines "$work/sent.err"
 fi
 note "xcodebuild test-without-building exited $test_rc"
 exit "$test_rc"
