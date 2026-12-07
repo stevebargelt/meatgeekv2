@@ -1446,7 +1446,7 @@ id>`, meat type Brisket, Smoker Target 225 °F (a cook an earlier run left
       from the tap on **Start** (for the cook screen or a refusal, then for
       `Status, Active`), each look that finds nothing checks for a system
       alert over the app and answers it with **Allow**, printing `A system
-alert is over the app: "<its text>"` and `Answered it: Allow`, and the
+      alert is over the app: "<its text>"` and `Answered it: Allow`, and the
       wait goes on to the same 30 s bound. It answers one alert at most and
       then stops checking; an alert with no Allow button fails the step,
       naming it (#461);
