@@ -7,6 +7,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { resolve } from 'node:path';
 import { verificationDevice } from '../scripts/device.mjs';
+import { stopCook } from '../scripts/cook.mjs';
 
 export default async function ({ page, shot, step, api, evidenceDir }) {
   const { id: DEVICE } = verificationDevice();
@@ -71,8 +72,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
   } finally {
     sender?.kill();
     if (cookId) {
-      const r = await api('POST', `/cooks/${cookId}/stop`);
-      step(`cleanup: stopped ${cookId} through the API (status ${r.status})`);
+      await stopCook(api, cookId, step);
     }
   }
 }

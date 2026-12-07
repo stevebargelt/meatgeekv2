@@ -17,6 +17,8 @@ Helpers (run from the repository root):
 - `scripts/verify.sh` — `run-dir`, `launch`, `doctor`, `api METHOD PATH [JSON]`, `stop`
 - `scripts/web.mjs <journey.mjs> [--base URL] [--headed]` — sign in, run a journey, keep evidence
 - `journeys/*.mjs` — one per proven feature; copy one to start a new journey
+- `scripts/cook.mjs` — `await stopCook(api, cookId, step)` for a journey's cleanup stop: retries
+  while the API answers 503 `DEVICE_TWIN_UPDATE_FAILED`, and says so if the twin is left stale
 
 `S=.claude/skills/verify-meatgeek` below.
 
@@ -89,7 +91,9 @@ one folder per journey (`claim-device/`, `start-stop-cook/`, `ios-<journey>/`, �
 several journeys in one run keep all their evidence: `NN-<name>.png` and
 `NN-<name>.aria.yml` per `shot`, `steps.log`, `api-calls.log` (every call the page made to
 the API: method, status, path) and `console-errors.log`. `api.log` from `verify.sh api` sits
-at the top of the evidence dir. No token, password or claim code is written.
+at the top of the evidence dir. Driving a journey again in the same run moves the earlier
+attempt's folder to `<journey>.<UTC time>/` first, so a failure's evidence survives the retry.
+No token, password or claim code is written.
 
 A proof:
 
@@ -127,7 +131,7 @@ Needs a Mac with Xcode 26 and an iPhone 17 simulator runtime. One iOS run at a t
 ```bash
 eval "$($S/scripts/verify.sh run-dir)"
 $S/scripts/ios.sh launch                 # create + boot this run's simulator, build app + tests (Debug)
-$S/scripts/ios.sh doctor                 # Xcode, az, API, this run's simulator booted, build present
+$S/scripts/ios.sh doctor                 # Xcode, az/token/API (not :4200), this run's simulator, build
 $S/scripts/ios.sh drive cook-history     # read-only: Cooks tab -> newest completed Cook -> Completed
 $S/scripts/ios.sh drive start-stop       # Verification Device: start, pushed Reading, stop (simdevice env)
 $S/scripts/ios.sh drive cuts-milestones  # Verification Device: open Cook screen follows cook_changed, no reload (#737)
@@ -147,9 +151,9 @@ $S/scripts/ios.sh stop                   # delete this run's simulator (recorded
   has landed, so only `cook_changed` can show it Acknowledged. It stops the Cook whatever
   happens; `runner.log` in the evidence says what it did.
 - Evidence: `$VERIFY_EVIDENCE_DIR/ios-<journey>/` with `N-<name>.png`, `N-<name>.tree.txt`
-  (the accessibility tree), `steps.log`, `simdevice.log`; the `.xcresult` and full
-  xcodebuild log stay in `$VERIFY_RUN_DIR/state/`. `drive` deletes its evidence and fails
-  if a token turns up in it.
+  (the accessibility tree), `steps.log`, `simdevice.log` and `xcodebuild.log` (claim codes masked); the `.xcresult`
+  stays in `$VERIFY_RUN_DIR/state/`. A second drive of a journey keeps the first's folder as
+  `ios-<journey>.<UTC time>/`. `drive` deletes its evidence and fails if a token turns up in it.
 - A new journey: a `test…` method in `VerifyUITests` (reuse `Proof`'s steps and the
   `LiveProofUITests.ID` accessibility ids, take `Self.shot(app, name)`), and a `drive`
   case in `ios.sh` that passes its inputs as `TEST_RUNNER_MEATGEEK_VERIFY_*`.

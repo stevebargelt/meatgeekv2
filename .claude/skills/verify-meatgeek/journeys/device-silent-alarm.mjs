@@ -21,6 +21,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, createWriteStream } from 'node:fs';
 import { resolve } from 'node:path';
 import { verificationDevice } from '../scripts/device.mjs';
+import { stopCook } from '../scripts/cook.mjs';
 
 const READINGS = 60; // 2 minutes at 2 s
 const RAISE_CAP_MS = 7 * 60_000;
@@ -169,8 +170,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     cookId = undefined;
   } finally {
     if (cookId) {
-      const r = await api('POST', `/cooks/${cookId}/stop`);
-      step(`cleanup: stopped ${cookId} through the API (status ${r.status})`);
+      await stopCook(api, cookId, step);
     }
   }
 }
