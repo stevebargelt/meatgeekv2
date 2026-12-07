@@ -383,25 +383,142 @@ describe('stopCookHandler', () => {
       };
     }
 
-    it('ends the activity of the cook this call stopped, before the twin step', async () => {
+    it('ends the activity of the cook this call stopped', async () => {
       const { ctx } = mockContext();
       const port = fakeLockScreen();
-      const twin = fakeTwinSync();
 
       const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
         resolvePrincipal: authenticatedAs(AUTH_USER_ID),
         getRepository: () => stoppedBy(true),
-        syncDeviceTwin: async (...args) => {
-          port.order.push('twin');
-          return twin.sync(...args);
-        },
+        syncDeviceTwin: noTwinSync,
         getDeviceOwnership: owned,
         lockScreen: port.lockScreen,
       });
 
       expect(res.status).toBe(200);
       expect(port.ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
-      expect(port.order).toEqual(['end', 'twin']);
+    });
+
+    describe('#831: the end runs alongside the twin step', () => {
+      /** An `end` that answers only when the test lets it. */
+      function heldEnd() {
+        let release!: () => void;
+        const answered = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        const end: LockScreenActivity['end'] = async () => {
+          await answered;
+          return { sent: true, deleted: true };
+        };
+        return { end, release };
+      }
+
+      /** Settles the microtasks the handler can run before it waits on something. */
+      async function settled(): Promise<void> {
+        for (let i = 0; i < 20; i += 1) {
+          await Promise.resolve();
+        }
+      }
+
+      it('with an end that has not answered, the twin step has already been called', async () => {
+        const { ctx } = mockContext();
+        const held = heldEnd();
+        const port = fakeLockScreen(held.end);
+        const twin = fakeTwinSync();
+
+        const pending = stopCookHandler(mockRequest('cook-abc'), ctx, {
+          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+          getRepository: () => stoppedBy(true),
+          syncDeviceTwin: twin.sync,
+          getDeviceOwnership: owned,
+          lockScreen: port.lockScreen,
+        });
+        await settled();
+
+        expect(port.ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
+        expect(twin.calls).toHaveLength(1);
+
+        held.release();
+        expect((await pending).status).toBe(200);
+      });
+
+      it('the response waits for the end as well as the twin step', async () => {
+        const { ctx } = mockContext();
+        const held = heldEnd();
+        let answered = false;
+
+        const pending = stopCookHandler(mockRequest('cook-abc'), ctx, {
+          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+          getRepository: () => stoppedBy(true),
+          syncDeviceTwin: noTwinSync,
+          getDeviceOwnership: owned,
+          lockScreen: fakeLockScreen(held.end).lockScreen,
+        }).then(res => {
+          answered = true;
+          return res;
+        });
+        await settled();
+
+        expect(answered).toBe(false);
+
+        held.release();
+        const res = await pending;
+        expect(answered).toBe(true);
+        expect(res.status).toBe(200);
+      });
+
+      it('the response waits for the twin step as well as the end', async () => {
+        const { ctx } = mockContext();
+        let releaseTwin!: () => void;
+        const twinHeld = new Promise<void>(resolve => {
+          releaseTwin = resolve;
+        });
+        let answered = false;
+
+        const pending = stopCookHandler(mockRequest('cook-abc'), ctx, {
+          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+          getRepository: () => stoppedBy(true),
+          syncDeviceTwin: async () => {
+            await twinHeld;
+            return { outcome: 'patched' as const, requestCharge: 0 };
+          },
+          getDeviceOwnership: owned,
+          lockScreen: fakeLockScreen().lockScreen,
+        }).then(res => {
+          answered = true;
+          return res;
+        });
+        await settled();
+
+        expect(answered).toBe(false);
+
+        releaseTwin();
+        expect((await pending).status).toBe(200);
+      });
+
+      it('a failing twin step answers the same 503 body while the end runs', async () => {
+        const { ctx } = mockContext();
+        const port = fakeLockScreen();
+        const twin = fakeTwinSync('iothub_get_twin_status_401');
+
+        const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
+          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+          getRepository: () => stoppedBy(true),
+          syncDeviceTwin: twin.sync,
+          getDeviceOwnership: owned,
+          lockScreen: port.lockScreen,
+        });
+
+        expect(res.status).toBe(503);
+        expect(res.jsonBody).toEqual({
+          error: 'DEVICE_TWIN_UPDATE_FAILED',
+          message: expect.any(String),
+          cookId: 'cook-abc',
+          reason: 'iothub_get_twin_status_401',
+          requestId: INVOCATION_ID,
+        });
+        expect(port.ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
+      });
     });
 
     it("#510: the module logs and warns through the invocation's context", async () => {
