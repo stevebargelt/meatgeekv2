@@ -320,11 +320,11 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
       `/api/cooks/${STANDING_CHART_COOK_ID}/stop`,
     ]);
     // Stopped after the measurement: the last chart read comes before the stop.
-    const chartIndex = currentStub().requests
-      .map(r => r.path)
+    const chartIndex = currentStub()
+      .requests.map(r => r.path)
       .lastIndexOf(`/api/cooks/${STANDING_CHART_COOK_ID}/chart`);
-    const stopIndex = currentStub().requests
-      .map(r => r.path)
+    const stopIndex = currentStub()
+      .requests.map(r => r.path)
       .indexOf(`/api/cooks/${STANDING_CHART_COOK_ID}/stop`);
     expect(stopIndex).toBeGreaterThan(chartIndex);
     expect(metric(result, 'chart-cook-stopped')).toEqual(['METRIC chart-cook-stopped 1']);
@@ -342,7 +342,11 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(chartRequests('POST', /^\/api\/cooks$/)).toHaveLength(0);
     expect(chartRequests('POST', /\/stop$/)).toHaveLength(0);
     expect(metric(result, 'chart-cook-stopped')).toEqual(['METRIC chart-cook-stopped 0']);
-    expect(currentStub().chartCooks().map(c => c.status)).toEqual(['active']);
+    expect(
+      currentStub()
+        .chartCooks()
+        .map(c => c.status)
+    ).toEqual(['active']);
   });
 
   it('(b) #348: a completed cook that ran less than 12 h is not measured: a new cook is started and topped up', async () => {
@@ -369,7 +373,11 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(result.failures).toHaveLength(1);
     expect(result.failures[0]).toContain(`FAIL ${GROUP} ${STEPS[6]}`);
     expect(result.lines).toContain(`PASS ${GROUP} ${STEPS[7]}`);
-    expect(currentStub().chartCooks().map(c => c.status)).toEqual(['completed']);
+    expect(
+      currentStub()
+        .chartCooks()
+        .map(c => c.status)
+    ).toEqual(['completed']);
   });
 
   it('(c) #348: fails naming the stop when it is refused', async () => {
@@ -382,7 +390,11 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(result.failures).toEqual([
       expect.stringContaining(`FAIL ${GROUP} ${STEPS[7]} — POST /cooks/{cookId}/stop → 503`),
     ]);
-    expect(currentStub().chartCooks().map(c => c.status)).toEqual(['active']);
+    expect(
+      currentStub()
+        .chartCooks()
+        .map(c => c.status)
+    ).toEqual(['active']);
   });
 
   it('(b) the whole suite passes on a first run (no standing cook yet)', async () => {
@@ -390,7 +402,11 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
 
     expect(result.failures).toEqual([]);
     expect(currentStub().chartTopups).toHaveLength(1);
-    expect(currentStub().chartCooks().map(c => c.status)).toEqual(['active']);
+    expect(
+      currentStub()
+        .chartCooks()
+        .map(c => c.status)
+    ).toEqual(['active']);
   });
 
   it.each([
@@ -431,7 +447,11 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     expect(metric(result, 'chart-ru-12h')).toEqual([]);
     // #348: the last step runs anyway, and stops the cook past its 12 h.
     expect(result.lines).toContain(`PASS ${GROUP} ${STEPS[7]}`);
-    expect(currentStub().chartCooks().map(c => c.status)).toEqual(['completed']);
+    expect(
+      currentStub()
+        .chartCooks()
+        .map(c => c.status)
+    ).toEqual(['completed']);
   });
 
   it('(d) fails clearly when neither chart variable is set, sending nothing', async () => {
@@ -539,9 +559,9 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('cook chart: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(chartGroup, 'cook chart', [
-  ['POST /cooks', 0, 0],
-  ['GET /cooks', 1, 1],
-  ['POST /cooks/{cookId}/stop', 0, 0],
-  ['POST /devices/claim', 1, 1],
+    ['POST /cooks', 0, 0],
+    ['GET /cooks', 1, 1],
+    ['POST /cooks/{cookId}/stop', 0, 0],
+    ['POST /devices/claim', 1, 1],
   ]);
 });

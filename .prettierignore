@@ -1,0 +1,19 @@
+# Prettier also skips everything .gitignore lists.
+
+# Workflows are written by hand and installed through the owner's approval.
+.github/workflows/
+.github/staged-workflows/
+
+# Test data whose exact bytes and line numbers the tests depend on (one
+# fixture is deliberately invalid JSON). The Go tests compare the test vectors
+# byte for byte with what the device writes.
+apps/infrastructure/scripts/fixtures/
+libs/api-interfaces/test-vectors/
+tools/no-real-time/test/fixtures/
+
+# Vendored or written by tools.
+apps/infrastructure/.nx/
+apps/ios/MeatGeek/Assets.xcassets/
+apps/ios/MeatGeekKit/Sources/MeatGeekAPI/openapi.yaml
+libs/api-specs/src/generated/
+package-lock.json

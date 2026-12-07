@@ -13,7 +13,7 @@
 # exits at once with "no required checks reported": this waits until the check exists.
 # An aggregate that passes in seconds is normal: it only reads its needed jobs' results.
 # Optional workflows (an iOS build, a deploy preview) are never waited on.
-# Installed by the home repo's bin/install-agent-action; change the template there.
+# Installed by the Kit's runners/github-actions/bin/install-agent-action; change the template there.
 set -euo pipefail
 
 pr="${1:-}"

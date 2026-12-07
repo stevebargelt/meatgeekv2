@@ -21,7 +21,16 @@ const baseUrl = process.env.MEATGEEK_API_BASE_URL || config.apiBaseUrl;
 
 const token = execFileSync(
   'az',
-  ['account', 'get-access-token', '--scope', config.apiScope, '--query', 'accessToken', '-o', 'tsv'],
+  [
+    'account',
+    'get-access-token',
+    '--scope',
+    config.apiScope,
+    '--query',
+    'accessToken',
+    '-o',
+    'tsv',
+  ],
   { encoding: 'utf8' }
 ).trim();
 
@@ -31,7 +40,9 @@ const str = (key, value) => ({ key, value: { stringValue: value } });
 const body = root.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest.encode({
   resourceSpans: [
     {
-      resource: { attributes: [str('service.name', 'post-test-span'), str('os.name', 'owner-check')] },
+      resource: {
+        attributes: [str('service.name', 'post-test-span'), str('os.name', 'owner-check')],
+      },
       scopeSpans: [
         {
           scope: { name: 'post-test-span' },
@@ -57,12 +68,14 @@ fetch(`${baseUrl}/otlp/v1/traces`, {
   method: 'POST',
   headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-protobuf' },
   body,
-}).then(async response => {
-  console.log(`POST /otlp/v1/traces -> ${response.status}`);
-  if (response.status !== 200) console.log(await response.text());
-  console.log(`trace id: ${traceId.toString('hex')}`);
-  process.exitCode = response.status === 200 ? 0 : 1;
-}).catch(error => {
-  console.log(`POST /otlp/v1/traces failed: ${error.cause?.code ?? error.message}`);
-  process.exitCode = 1;
-});
+})
+  .then(async response => {
+    console.log(`POST /otlp/v1/traces -> ${response.status}`);
+    if (response.status !== 200) console.log(await response.text());
+    console.log(`trace id: ${traceId.toString('hex')}`);
+    process.exitCode = response.status === 200 ? 0 : 1;
+  })
+  .catch(error => {
+    console.log(`POST /otlp/v1/traces failed: ${error.cause?.code ?? error.message}`);
+    process.exitCode = 1;
+  });

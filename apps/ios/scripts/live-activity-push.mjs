@@ -101,10 +101,16 @@ export function parseArgs(argv, env = {}) {
   const [event, ...rest] = argv;
   if (event === '--help' || event === '-h') return { help: true };
   if (!EVENTS.includes(event)) {
-    throw new UsageError(`The first argument must be start, update or end, not ${JSON.stringify(event ?? '')}.`);
+    throw new UsageError(
+      `The first argument must be start, update or end, not ${JSON.stringify(event ?? '')}.`
+    );
   }
   const options = { event, readings: {}, targets: {}, production: false, dryRun: false };
-  const flags = { '--production': 'production', '--dry-run': 'dryRun', '--input-push-token': 'inputPushToken' };
+  const flags = {
+    '--production': 'production',
+    '--dry-run': 'dryRun',
+    '--input-push-token': 'inputPushToken',
+  };
   const strings = {
     '--key-file': 'keyFile',
     '--key-id': 'keyId',
@@ -131,12 +137,15 @@ export function parseArgs(argv, env = {}) {
     const value = rest[i + 1];
     const isChannel = CHANNELS.some(c => arg === `--${c}` || arg === `--target-${c}`);
     if (!strings[arg] && !isChannel) throw new UsageError(`Unknown option ${arg}.`);
-    if (value === undefined || value.startsWith('--')) throw new UsageError(`${arg} needs a value.`);
+    if (value === undefined || value.startsWith('--'))
+      throw new UsageError(`${arg} needs a value.`);
     i++;
     if (isChannel) {
       const number = Number(value);
-      if (!Number.isFinite(number)) throw new UsageError(`${arg} must be a number, not ${JSON.stringify(value)}.`);
-      if (arg.startsWith('--target-')) options.targets[targetKey(arg.slice('--target-'.length))] = number;
+      if (!Number.isFinite(number))
+        throw new UsageError(`${arg} must be a number, not ${JSON.stringify(value)}.`);
+      if (arg.startsWith('--target-'))
+        options.targets[targetKey(arg.slice('--target-'.length))] = number;
       else options.readings[arg.slice(2)] = number;
     } else {
       options[strings[arg]] = value;
@@ -147,14 +156,21 @@ export function parseArgs(argv, env = {}) {
   options.keyFile ??= env.APNS_KEY_PATH;
   options.keyId ??= env.APNS_KEY_ID;
   options.teamId ??= env.APPLE_TEAM_ID;
-  for (const [flag, key] of [['--key-file', 'keyFile'], ['--key-id', 'keyId'], ['--team-id', 'teamId'], ['--token', 'token']]) {
+  for (const [flag, key] of [
+    ['--key-file', 'keyFile'],
+    ['--key-id', 'keyId'],
+    ['--team-id', 'teamId'],
+    ['--token', 'token'],
+  ]) {
     if (!options[key]) throw new UsageError(`${flag} is required.`);
   }
-  if (!/^[0-9a-fA-F]+$/.test(options.token)) throw new UsageError('--token must be hex, as the Push tab shows it.');
+  if (!/^[0-9a-fA-F]+$/.test(options.token))
+    throw new UsageError('--token must be hex, as the Push tab shows it.');
   if (event === 'start' && !options.cookId) throw new UsageError('start needs --cook-id.');
   options.cookName ??= DEFAULTS.cookName;
   options.unit ??= DEFAULTS.unit;
-  if (!['fahrenheit', 'celsius'].includes(options.unit)) throw new UsageError('--unit must be fahrenheit or celsius.');
+  if (!['fahrenheit', 'celsius'].includes(options.unit))
+    throw new UsageError('--unit must be fahrenheit or celsius.');
   options.priority = options.priority === undefined ? 10 : Number(options.priority);
   if (![5, 10].includes(options.priority)) throw new UsageError('--priority must be 5 or 10.');
   options.bundleId ??= DEFAULTS.bundleId;
@@ -166,7 +182,8 @@ export function parseArgs(argv, env = {}) {
 export function contentState(options, now) {
   const state = {};
   for (const channel of CHANNELS) {
-    if (options.readings[channel] !== undefined) state[`${channel}Temp`] = options.readings[channel];
+    if (options.readings[channel] !== undefined)
+      state[`${channel}Temp`] = options.readings[channel];
   }
   if (Object.keys(options.targets).length > 0) state.targetTemps = { ...options.targets };
   state.temperatureUnit = options.unit;
@@ -182,7 +199,11 @@ export function contentState(options, now) {
 /// The push's JSON body at `now`.
 export function payload(options, now) {
   const seconds = Math.floor(now.getTime() / 1000);
-  const aps = { timestamp: seconds, event: options.event, 'content-state': contentState(options, now) };
+  const aps = {
+    timestamp: seconds,
+    event: options.event,
+    'content-state': contentState(options, now),
+  };
   if (options.event === 'start') {
     aps['attributes-type'] = options.attributesType;
     aps.attributes = {
@@ -197,13 +218,16 @@ export function payload(options, now) {
   } else {
     aps['stale-date'] = seconds + STALE_AFTER_SECONDS;
   }
-  const title = options.alertTitle ?? (options.event === 'start' ? `Cook started: ${options.cookName}` : undefined);
+  const title =
+    options.alertTitle ??
+    (options.event === 'start' ? `Cook started: ${options.cookName}` : undefined);
   if (title !== undefined || options.alertBody !== undefined || options.sound !== undefined) {
     const alert = {};
     if (title !== undefined) alert.title = title;
     // iOS drops a start push whose alert has no body: liveactivitiesd logs
     // "Received start without an alert configuration" (owner's trial, #249).
-    const body = options.alertBody ?? (options.event === 'start' ? 'On the lock screen' : undefined);
+    const body =
+      options.alertBody ?? (options.event === 'start' ? 'On the lock screen' : undefined);
     if (body !== undefined) alert.body = body;
     // No `sound` key: the banner shows and makes no sound.
     if (options.sound !== undefined) alert.sound = options.sound;
@@ -271,12 +295,13 @@ export function http2Send({ host, headers, body }) {
 export function describe({ status, apnsId, body }) {
   let reason = '';
   try {
-    reason = body ? JSON.parse(body).reason ?? '' : '';
+    reason = body ? (JSON.parse(body).reason ?? '') : '';
   } catch {
     reason = body;
   }
   const id = apnsId ? ` (apns-id ${apnsId})` : '';
-  if (status === 200) return `200: APNs accepted the push${id}. Accepted is not delivered: check the phone.`;
+  if (status === 200)
+    return `200: APNs accepted the push${id}. Accepted is not delivered: check the phone.`;
   return `${status}${reason ? ` ${reason}` : ''}: APNs refused the push${id}.`;
 }
 
@@ -301,7 +326,9 @@ export async function run(argv, io) {
   const body = JSON.stringify(payload(options, now));
   // The device token and the provider token stay out of the printout.
   const shown = { ...request, ':path': '/3/device/<token>' };
-  io.print(`${options.event} push to ${host}\n${JSON.stringify(shown, null, 2)}\n${JSON.stringify(JSON.parse(body), null, 2)}`);
+  io.print(
+    `${options.event} push to ${host}\n${JSON.stringify(shown, null, 2)}\n${JSON.stringify(JSON.parse(body), null, 2)}`
+  );
   if (options.dryRun) {
     io.print('Dry run: nothing sent.');
     return 0;

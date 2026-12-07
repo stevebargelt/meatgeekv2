@@ -111,9 +111,9 @@ describe('Content-Security-Policy (vercel.json)', () => {
       expect(allows(RUM_INGESTION, endpoint)).toBe(true);
     }
     expect(allows(RUM_INGESTION, 'https://westus2-0.in.applicationinsights.azure.com/')).toBe(true);
-    expect(allows(RUM_INGESTION, 'https://js.monitor.azure.com/scripts/b/ai.config.1.cfg.json')).toBe(
-      false
-    );
+    expect(
+      allows(RUM_INGESTION, 'https://js.monitor.azure.com/scripts/b/ai.config.1.cfg.json')
+    ).toBe(false);
   });
 
   it('allows sign-in, SignalR and RUM ingestion, and nothing else beyond self', () => {

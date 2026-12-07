@@ -4,44 +4,50 @@ import {
   setTelemetrySink,
   trackEvent,
   trackMetric,
+  trackPageView,
 } from './telemetry';
 import { recordingSink } from '../test/fakes';
 
 afterEach(() => setTelemetrySink(undefined));
 
-describe('trackMetric and trackEvent', () => {
+describe('trackMetric, trackEvent and trackPageView', () => {
   it('do nothing while no sink is set (RUM off)', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(() => trackMetric('m', 1)).not.toThrow();
     expect(() => trackEvent('e')).not.toThrow();
+    expect(() => trackPageView('/cooks')).not.toThrow();
+    // Nothing failed and was swallowed: there was nothing to call.
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
-  it('pass metrics and events to the sink, with their properties', () => {
-    const { sink, events, metrics } = recordingSink();
+  it('pass metrics, events and page paths to the sink, with their properties', () => {
+    const { sink, events, metrics, pages } = recordingSink();
     setTelemetrySink(sink);
 
     trackMetric('reading_to_screen_ms', 1250, { deviceId: 'd-1' });
     trackEvent('sign_in', { outcome: 'success' });
+    trackPageView('/cooks?status=active');
 
     expect(metrics).toEqual([
       { name: 'reading_to_screen_ms', value: 1250, properties: { deviceId: 'd-1' } },
     ]);
     expect(events).toEqual([{ name: 'sign_in', properties: { outcome: 'success' } }]);
+    expect(pages).toEqual(['/cooks?status=active']);
   });
 
   it('never throw when the sink does: the app works without telemetry', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const failed = new Error('sdk broke');
-    setTelemetrySink({
-      trackEvent: () => {
-        throw failed;
-      },
-      trackMetric: () => {
-        throw failed;
-      },
-    });
+    const fail = () => {
+      throw failed;
+    };
+    setTelemetrySink({ trackEvent: fail, trackMetric: fail, trackPageView: fail });
 
     expect(() => trackMetric('m', 1)).not.toThrow();
     expect(() => trackEvent('e')).not.toThrow();
+    expect(() => trackPageView('/')).not.toThrow();
+    expect(warn).toHaveBeenCalledTimes(3);
     expect(warn).toHaveBeenCalledWith('Telemetry not recorded:', failed);
     warn.mockRestore();
   });

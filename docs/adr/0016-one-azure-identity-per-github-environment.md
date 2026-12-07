@@ -2,11 +2,11 @@
 
 Each workflow identity trusts exactly one GitHub Environment, through a federated credential whose subject is `<prefix>:environment:<env>`:
 
-| Environment | Identity | Used by |
-|---|---|---|
-| `development-infra-apply` | dev infrastructure apply | `infra-apply-dev.yml` |
-| `development` | dev app deploy | `app-deploy-dev.yml` |
-| `production` | prod plan and read | `infra-deploy-prod.yml`, `app-deploy-prod.yml` |
+| Environment               | Identity                 | Used by                                        |
+| ------------------------- | ------------------------ | ---------------------------------------------- |
+| `development-infra-apply` | dev infrastructure apply | `infra-apply-dev.yml`                          |
+| `development`             | dev app deploy           | `app-deploy-dev.yml`                           |
+| `production`              | prod plan and read       | `infra-deploy-prod.yml`, `app-deploy-prod.yml` |
 
 So a GitHub Environment's protection rules (branch policy, required reviewers) decide who may assume which privilege. When several identities shared one subject, which one a job got was decided only by the client id it passed to `azure/login`, and a one-line edit could turn a read-only job into an apply. Subjects are `environment:` scopes, never a branch ref, for every identity that holds a role (the zero-role exception is below).
 

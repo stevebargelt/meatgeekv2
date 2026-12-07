@@ -87,7 +87,7 @@ Change `main.ts` and the spec in the same pull request:
    line, and any operation missing `bearerAuth` or a `401`.
 4. Run `npx nx run api-specs:bundle-ios` and commit the updated iOS bundle
    (`apps/ios/MeatGeekKit/Sources/MeatGeekAPI/openapi.yaml`). `npx nx test
-   api-specs` fails until you do. This applies to any change under `spec/`,
+api-specs` fails until you do. This applies to any change under `spec/`,
    descriptions included.
 
 ## Changing a SignalR message

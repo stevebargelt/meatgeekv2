@@ -61,14 +61,14 @@ A scenario is one file, `tools/owner-checks/scenarios/<id>.mjs`, plus its line i
 
 ```js
 export default {
-  id: '293.7',                       // the check's id on the Owner checks issue
-  title: 'Smoker Ready sends …',     // its first line there
-  cook: { name: 'Ready test', smokerTarget: 225 },   // the StartCookRequest, without id and deviceId
+  id: '293.7', // the check's id on the Owner checks issue
+  title: 'Smoker Ready sends …', // its first line there
+  cook: { name: 'Ready test', smokerTarget: 225 }, // the StartCookRequest, without id and deviceId
   steps: [
-    { say: 'Lock your iPhone …' },                          // tells the owner to do something, waits for Enter
-    { sim: { count: 3, interval: '10s' }, why: '…' },       // simdevice --twin --count 3 --interval 10s
-    { sim: { count: 2, smoker: 150 }, why: 'lid lifted' },  // … --smoker 150
-    { waitSeconds: 120, why: '…' },                         // a wait
+    { say: 'Lock your iPhone …' }, // tells the owner to do something, waits for Enter
+    { sim: { count: 3, interval: '10s' }, why: '…' }, // simdevice --twin --count 3 --interval 10s
+    { sim: { count: 2, smoker: 150 }, why: 'lid lifted' }, // … --smoker 150
+    { waitSeconds: 120, why: '…' }, // a wait
     { ask: 'Do you see …?', look: 'Exactly what to look for …', timeoutMinutes: 10 },
   ],
 };

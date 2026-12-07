@@ -64,9 +64,13 @@ export function mergeDeviceConfiguration(
 ): DeviceConfiguration {
   return {
     temperatureUnit:
-      patch?.temperatureUnit ?? base?.temperatureUnit ?? DEFAULT_DEVICE_CONFIGURATION.temperatureUnit,
+      patch?.temperatureUnit ??
+      base?.temperatureUnit ??
+      DEFAULT_DEVICE_CONFIGURATION.temperatureUnit,
     pollingInterval:
-      patch?.pollingInterval ?? base?.pollingInterval ?? DEFAULT_DEVICE_CONFIGURATION.pollingInterval,
+      patch?.pollingInterval ??
+      base?.pollingInterval ??
+      DEFAULT_DEVICE_CONFIGURATION.pollingInterval,
   };
 }
 

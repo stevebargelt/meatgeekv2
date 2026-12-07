@@ -124,9 +124,11 @@ describe('withTriggerMetrics', () => {
     await expect(handler()).rejects.toThrow('boom');
     await other();
 
-    const counts = named(await telemetry.collect(), API_METRICS.triggerInvocations.name).map(
-      p => [p.attributes['trigger'], p.attributes['outcome'], p.value]
-    );
+    const counts = named(await telemetry.collect(), API_METRICS.triggerInvocations.name).map(p => [
+      p.attributes['trigger'],
+      p.attributes['outcome'],
+      p.value,
+    ]);
     expect(counts).toEqual(
       expect.arrayContaining([
         ['broadcastTemperature', 'success', 2],
@@ -170,7 +172,10 @@ describe('withTriggerMetrics', () => {
 
     const points = await telemetry.collect();
     expect(named(points, API_METRICS.triggerInvocations.name)).toEqual([
-      expect.objectContaining({ attributes: { trigger: 'deviceSilence', outcome: 'success' }, value: 1 }),
+      expect.objectContaining({
+        attributes: { trigger: 'deviceSilence', outcome: 'success' },
+        value: 1,
+      }),
     ]);
     expect(named(points, API_METRICS.triggerDuration.name)).toEqual([]);
   });
@@ -258,7 +263,12 @@ describe('recordApnsPush', () => {
       { delivery: 'device', pushType: 'alert' },
       { outcome: 'rejected', status: 410, reason: 'Unregistered' }
     );
-    recordApnsPush(telemetry.deps, 0, { delivery: 'device', pushType: 'alert' }, { outcome: 'error' });
+    recordApnsPush(
+      telemetry.deps,
+      0,
+      { delivery: 'device', pushType: 'alert' },
+      { outcome: 'error' }
+    );
     await withTriggerMetrics('deviceSilence', async () => undefined, telemetry.deps)();
 
     const registry = new Map<string, readonly string[]>(

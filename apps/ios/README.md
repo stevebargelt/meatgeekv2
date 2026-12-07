@@ -88,21 +88,21 @@ apps/ios/
   `MeatGeekKit/Package.swift`; every resolved version is in the committed
   `MeatGeek.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 
-| Target | Kind | Bundle id |
-|---|---|---|
-| `MeatGeek` | iOS app, display name "MeatGeek", portrait and landscape | `com.meatgeek.ios` |
-| `MeatGeekUITests` | UI tests | `com.meatgeek.ios.uitests` |
-| `MeatGeekLiveUITests` | UI tests: the live iOS proof, in `Live.xctestplan` only | `com.meatgeek.ios.liveuitests` |
-| `MeatGeekWidgets` | Widget extension, embedded in the app: the lock-screen activity | `com.meatgeek.ios.widgets` |
-| `MeatGeekKit` | Swift package library, `platforms: [.iOS(.v18)]`, Swift 6 mode | |
-| `MeatGeekAPI` | Swift package target in MeatGeekKit: the generated API client | |
-| `MeatGeekMSAL` | Swift package library in MeatGeekKit: `MSALTokenProvider`; the app links it, the tests do not | |
-| `MeatGeekLive` | Swift package library in MeatGeekKit: `SignalRLiveHub`; the app links it, `MeatGeekKitTests` does not | |
-| `MeatGeekActivity` | Swift package library in MeatGeekKit: the lock-screen activity's ActivityKit adapter, views and widget; the app and `MeatGeekWidgets` link it | |
-| `MeatGeekKitTests` | Swift package test target | |
-| `MeatGeekLiveTests` | Swift package test target: `MeatGeekLive`'s decoding | |
-| `MeatGeekActivityTests` | Swift package test target: renders the lock-screen view | |
-| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599; each metric reaches `/otlp/v1/metrics` with its name, delta points and buckets, #763) | |
+| Target                   | Kind                                                                                                                                                                             | Bundle id                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `MeatGeek`               | iOS app, display name "MeatGeek", portrait and landscape                                                                                                                         | `com.meatgeek.ios`             |
+| `MeatGeekUITests`        | UI tests                                                                                                                                                                         | `com.meatgeek.ios.uitests`     |
+| `MeatGeekLiveUITests`    | UI tests: the live iOS proof, in `Live.xctestplan` only                                                                                                                          | `com.meatgeek.ios.liveuitests` |
+| `MeatGeekWidgets`        | Widget extension, embedded in the app: the lock-screen activity                                                                                                                  | `com.meatgeek.ios.widgets`     |
+| `MeatGeekKit`            | Swift package library, `platforms: [.iOS(.v18)]`, Swift 6 mode                                                                                                                   |                                |
+| `MeatGeekAPI`            | Swift package target in MeatGeekKit: the generated API client                                                                                                                    |                                |
+| `MeatGeekMSAL`           | Swift package library in MeatGeekKit: `MSALTokenProvider`; the app links it, the tests do not                                                                                    |                                |
+| `MeatGeekLive`           | Swift package library in MeatGeekKit: `SignalRLiveHub`; the app links it, `MeatGeekKitTests` does not                                                                            |                                |
+| `MeatGeekActivity`       | Swift package library in MeatGeekKit: the lock-screen activity's ActivityKit adapter, views and widget; the app and `MeatGeekWidgets` link it                                    |                                |
+| `MeatGeekKitTests`       | Swift package test target                                                                                                                                                        |                                |
+| `MeatGeekLiveTests`      | Swift package test target: `MeatGeekLive`'s decoding                                                                                                                             |                                |
+| `MeatGeekActivityTests`  | Swift package test target: renders the lock-screen view                                                                                                                          |                                |
+| `MeatGeekTelemetryTests` | Swift package test target: `MeatGeekTelemetry`'s metric exporter (delta temporality, #599; each metric reaches `/otlp/v1/metrics` with its name, delta points and buckets, #763) |                                |
 
 ## Prerequisites
 
@@ -244,7 +244,11 @@ which exports every 30 s as OTLP/HTTP protobuf to `POST /otlp/v1/metrics`:
 and `error.type`; a cancelled one, or one refused because the User must sign
 in again, is not counted); `sign_in_success` (1 or 0
 per interactive sign-in, none when cancelled); and `reading_to_screen_ms` (a
-pushed Reading's Device timestamp to the live panel showing it). UI test mode
+pushed Reading's Device timestamp to the live panel showing it). An export
+refused because the User is not signed in yet is held in memory, at most 20
+metrics, and goes out with the first export after sign-in, so a launch that
+needs an interactive sign-in still reports `app_launch_ms` (#766); one refused
+for any other reason is dropped. UI test mode
 records nothing. Screens do not hold the client:
 they call it through `SessionModel.perform`, which ends the session on a 401
 (see [Sign-in](#sign-in)). Each operation is a method named after its
@@ -309,12 +313,12 @@ reads and checks them, listing every problem it finds (like the web app's
 `apps/web/src/config/config.ts`). They are the same public values as
 `apps/web/public/config.json`.
 
-| Build setting | Info.plist key | Value |
-|---|---|---|
-| `MEATGEEK_API_BASE_URL` | `MeatGeekAPIBaseURL` | The API, with `/api`: the dev Function App |
-| `MEATGEEK_TENANT_ID` | `MeatGeekTenantID` | The Entra tenant; the authority is `https://login.microsoftonline.com/<tenant id>` |
-| `MEATGEEK_CLIENT_ID` | `MeatGeekClientID` | The iOS public-client registration `meatgeek-v2-dev-ios`: `b422c945-cb04-4d97-a816-3f20eb54176b` |
-| `MEATGEEK_API_SCOPE` | `MeatGeekAPIScope` | `api://348570b2-…/access_as_user`; MSAL adds `openid`, `profile` and `offline_access` |
+| Build setting           | Info.plist key       | Value                                                                                            |
+| ----------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
+| `MEATGEEK_API_BASE_URL` | `MeatGeekAPIBaseURL` | The API, with `/api`: the dev Function App                                                       |
+| `MEATGEEK_TENANT_ID`    | `MeatGeekTenantID`   | The Entra tenant; the authority is `https://login.microsoftonline.com/<tenant id>`               |
+| `MEATGEEK_CLIENT_ID`    | `MeatGeekClientID`   | The iOS public-client registration `meatgeek-v2-dev-ios`: `b422c945-cb04-4d97-a816-3f20eb54176b` |
+| `MEATGEEK_API_SCOPE`    | `MeatGeekAPIScope`   | `api://348570b2-…/access_as_user`; MSAL adds `openid`, `profile` and `offline_access`            |
 
 An xcconfig reads `//` as the start of a comment, even inside a value, so the
 URL and the scope are written `https:/$()/…` and `api:/$()/…` (`$()` expands
@@ -407,10 +411,10 @@ longer.
 The device routes are served by `StubDevices`, an actor holding one launch's
 devices in memory:
 
-| Device | State |
-|---|---|
+| Device                           | State                                      |
+| -------------------------------- | ------------------------------------------ |
 | `sim-device-1` "Backyard Smoker" | Live, latest Reading 12 s before the clock |
-| `sim-device-2` "Garage Kettle" | Offline, no Readings yet |
+| `sim-device-2` "Garage Kettle"   | Offline, no Readings yet                   |
 
 Claiming `sim-device-3` with code `ABCD-EFGH-JKLM` (any case, spaces or
 hyphens) adds it, Online with no Readings yet; any other
@@ -577,7 +581,11 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   "Not acknowledged" notification saying why; tapping it opens the cook. "This cook was not found" on a 404. **Stop
   cook** asks first (`confirmationDialog`, "Yes, stop cook"), then
   `POST /cooks/{id}/stop`; the stopped cook replaces the shown one. A 503
-  says the device was not told and offers Retry. An active cook shows its
+  says the device was not told and offers Retry. #761: Stop gives up an
+  attempt after 10 s and sends it once more, as Start does (`Resend`; stopping
+  a stopped cook answers 200 with it), and when neither answers says
+  "Stopping the cook got no answer…" with each attempt's step, leaving
+  "Stopping…" within 20 s with Stop cook ready to tap again. An active cook shows its
   [live temperatures](#live-temperatures) on top, then its
   [chart](#cook-chart); an ended cook starts with the chart.
 - **One source of truth**: a started or stopped cook goes through
@@ -766,7 +774,7 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
   from °F as the live panel converts.
   - **Alarm** (#296): an open Alarm shows above the readings on the lock
     screen and in the expanded Dynamic Island, `Smoker out of Range at 350°
-    (target 300°)`, in red, then `… · Acknowledged` in the secondary colour
+(target 300°)`, in red, then `… · Acknowledged` in the secondary colour
     once acknowledged, until it clears. None once the cook has ended. The
     server sends an update at once when an Alarm is raised or cleared; an
     acknowledgement shows with the next minute's update. An iOS build from
@@ -782,7 +790,7 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
     has passed (`context.isStale`), the activity shows `as of 3:42 PM`, the
     last update's time, in place of the elapsed time. It does not say why.
   - **Ended**: a stopped (or missing) cook's activity ends showing `Cook
-    ended` with the last temperatures (the ones it shows, when the app
+ended` with the last temperatures (the ones it shows, when the app
     followed no reading for it: `CookActivityPresenter.ending`), stops
     ticking, and leaves the lock screen 15 minutes after the cook's
     `endTime`, or after it ended without one
@@ -796,6 +804,7 @@ cooking: Brisket"); see [A long cook](#a-long-cook-past-8-hours).
 
   The views (`CookActivityLockScreenView` and the `CookActivityIsland*Views`,
   MeatGeekActivity) take only the resulting `CookActivityPresentation`.
+
 - **When** (`CookActivityTracker`, MeatGeekKit, owned by `CooksModel`): every
   cook `CooksModel.apply(_:)` sees, which is every cook started, stopped or
   changed in the app. A running cook gets an activity (one the system already

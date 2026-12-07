@@ -314,7 +314,8 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
     expect(bootstrapSrc).toMatch(/^resolve_oidc_subject_prefix\(\) \{/m);
     // The resolver must go through the validator — a resolve that assigned the
     // global directly would make the check decorative.
-    const resolver = bootstrapSrc.match(/^resolve_oidc_subject_prefix\(\) \{[\s\S]*?\n\}/m)?.[0] ?? '';
+    const resolver =
+      bootstrapSrc.match(/^resolve_oidc_subject_prefix\(\) \{[\s\S]*?\n\}/m)?.[0] ?? '';
     expect(resolver).toContain('assert_oidc_subject_prefix');
     expect(resolver.indexOf('assert_oidc_subject_prefix')).toBeLessThan(
       resolver.indexOf('OIDC_SUBJECT_PREFIX="$prefix"')
@@ -394,9 +395,13 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
     // 2. No job — and no workflow-level block — grants the OIDC token
     //    permission. Without it GitHub will not mint a federated token.
     expect(raw).not.toMatch(/id-token/);
-    expect((ci as { permissions?: Record<string, string> }).permissions?.['id-token']).toBeUndefined();
+    expect(
+      (ci as { permissions?: Record<string, string> }).permissions?.['id-token']
+    ).toBeUndefined();
     for (const job of Object.values(ci.jobs ?? {})) {
-      expect((job as { permissions?: Record<string, string> }).permissions?.['id-token']).toBeUndefined();
+      expect(
+        (job as { permissions?: Record<string, string> }).permissions?.['id-token']
+      ).toBeUndefined();
     }
 
     // 3. Nothing authenticates to Azure.
@@ -529,7 +534,9 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
       // This is the fix: the id-injected prefix is what the token actually
       // carries, so it is what the federated credential must be created for.
       const { status, prefix } = resolvePrefix(
-        apiOk(`{"use_default": false, "include_claim_keys": ["repo"], "sub_claim_prefix": "${CUSTOM_PREFIX}"}`)
+        apiOk(
+          `{"use_default": false, "include_claim_keys": ["repo"], "sub_claim_prefix": "${CUSTOM_PREFIX}"}`
+        )
       );
       expect(status).toBe(0);
       expect(prefix).toBe(CUSTOM_PREFIX);
@@ -671,7 +678,10 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
         // A proxy/captive-portal error page that mentions a 404 upstream.
         ['<html>Proxy Error</html> upstream said: HTTP 404', 'HTTP/2.0 502 Bad Gateway'],
         // A multi-part diagnostic with an unrelated nested 404.
-        ['gh: Server Error (HTTP 500); a dependent call returned HTTP 404', 'HTTP/2.0 500 Internal Server Error'],
+        [
+          'gh: Server Error (HTTP 500); a dependent call returned HTTP 404',
+          'HTTP/2.0 500 Internal Server Error',
+        ],
         ['gh: Forbidden (HTTP 403) - see HTTP 404 handling in the docs', 'HTTP/2.0 403 Forbidden'],
         // No response at all: there is no status, so there is no fact to read.
         ['error connecting to api.github.com (captive portal returned HTTP 404)', ''],

@@ -54,7 +54,11 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
     expect(result.lines).toContain(`PASS ${GROUP} ${CLEANUP}`);
     // The cleanup left no cook active on the simulated device.
     expect(currentStub().simCooks().length).toBeGreaterThan(0);
-    expect(currentStub().simCooks().every(c => c.status === 'completed')).toBe(true);
+    expect(
+      currentStub()
+        .simCooks()
+        .every(c => c.status === 'completed')
+    ).toBe(true);
   };
 
   it('(a) passes: the started cook reaches the twin and the reading, the stop clears it; prints METRIC twin-apply-ms', async () => {
@@ -77,7 +81,9 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
       [`METRIC twin-device-apply-lag-ms ${TWIN_APPLY_LAG_MS}`]
     );
     // The start carried the run's X-Request-ID, which became the correlation id.
-    const starts = currentStub().requests.filter(r => r.method === 'POST' && r.path === '/api/cooks');
+    const starts = currentStub().requests.filter(
+      r => r.method === 'POST' && r.path === '/api/cooks'
+    );
     expect(starts).toEqual([
       expect.objectContaining({ requestId: `acceptance-twin-${runIdOf(result)}` }),
     ]);
@@ -95,10 +101,16 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
     const result = await runTwin({ simActiveCook: true });
 
     expect(result.failures).toEqual([]);
-    const stops = currentStub().requests.filter(r => r.method === 'POST' && r.path.endsWith('/stop'));
+    const stops = currentStub().requests.filter(
+      r => r.method === 'POST' && r.path.endsWith('/stop')
+    );
     expect(stops[0]?.path).toBe(`/api/cooks/${STALE_COOK_ID}/stop`);
     expect(stops).toHaveLength(2);
-    expect(currentStub().simCooks().every(c => c.status === 'completed')).toBe(true);
+    expect(
+      currentStub()
+        .simCooks()
+        .every(c => c.status === 'completed')
+    ).toBe(true);
   });
 
   it('(b) fails when the twin desired activeCookId is not the new cook, and still stops the cook', async () => {
@@ -173,7 +185,9 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
     );
     // The live pacing on the fake clock: a poll at 0 s, then one every 2 s up
     // to the 90 s cap.
-    const polls = currentStub().requests.filter(r => r.path === `/api/temperatures/current/${SIM_DEVICE}`);
+    const polls = currentStub().requests.filter(
+      r => r.path === `/api/temperatures/current/${SIM_DEVICE}`
+    );
     expect(polls).toHaveLength(1 + 90 / 2);
     expect(fakeClock.slept).toEqual(Array.from({ length: 90 / 2 }, () => TWIN_POLL.intervalMs));
   });
@@ -182,9 +196,9 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('device twin: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(twinGroup, 'device twin', [
-  ['POST /cooks', 1, 1],
-  ['GET /cooks', 2, 2],
-  ['POST /cooks/{cookId}/stop', 2, 1],
-  ['POST /devices/claim', 1, 1],
+    ['POST /cooks', 1, 1],
+    ['GET /cooks', 2, 2],
+    ['POST /cooks/{cookId}/stop', 2, 1],
+    ['POST /devices/claim', 1, 1],
   ]);
 });

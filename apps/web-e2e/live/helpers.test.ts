@@ -543,7 +543,9 @@ describe('WEB_BUILD_PATHS', () => {
         if (entry.isDirectory()) walk(path);
         else if (/\.tsx?$/.test(entry.name)) {
           // Any quote, so `from '…'`, `import('…')` and `import '…'` all count.
-          for (const match of readFileSync(path, 'utf8').matchAll(/['"`]@meatgeekv2\/([^/'"`]+)/g)) {
+          for (const match of readFileSync(path, 'utf8').matchAll(
+            /['"`]@meatgeekv2\/([^/'"`]+)/g
+          )) {
             imported.add(`libs/${match[1]}`);
           }
         }
@@ -846,12 +848,9 @@ describe('lastReadingAgeMs (#297, step 8)', () => {
     expect(lastReadingAgeMs(text)).toBe(ms);
   });
 
-  it.each(['Live', 'Offline · no Readings yet', 'Status unknown', ''])(
-    'is null for %s',
-    text => {
-      expect(lastReadingAgeMs(text)).toBeNull();
-    }
-  );
+  it.each(['Live', 'Offline · no Readings yet', 'Status unknown', ''])('is null for %s', text => {
+    expect(lastReadingAgeMs(text)).toBeNull();
+  });
 });
 
 describe('heardSince (HAR-143, step 8)', () => {

@@ -359,7 +359,7 @@ describe('stopCookHandler', () => {
       expect(ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
     });
 
-    it('#510: the end\'s channel calls are logged and warned through the invocation', async () => {
+    it("#510: the end's channel calls are logged and warned through the invocation", async () => {
       const { ctx } = mockContext();
       const logs: string[] = [];
       const warnings: string[] = [];
@@ -503,33 +503,36 @@ describe('stopCookHandler', () => {
   describe('#521: the error bodies', () => {
     const NOT_FOUND = { error: 'NOT_FOUND', message: 'Cook not found', requestId: INVOCATION_ID };
 
-    it.each(['', '   '])('a blank cook id (%j) is 400 VALIDATION_ERROR with no read', async cookId => {
-      const repo = fakeRepository(() => {
-        throw new Error('stopCook must not be called');
-      });
+    it.each(['', '   '])(
+      'a blank cook id (%j) is 400 VALIDATION_ERROR with no read',
+      async cookId => {
+        const repo = fakeRepository(() => {
+          throw new Error('stopCook must not be called');
+        });
 
-      const res = await stopCookHandler(
-        mockRequest(cookId, { 'X-Request-ID': 'corr-1' }),
-        mockContext().ctx,
-        {
-          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-          getRepository: () => repo,
-          syncDeviceTwin: noTwinSync,
-          getDeviceOwnership: owned,
-        }
-      );
+        const res = await stopCookHandler(
+          mockRequest(cookId, { 'X-Request-ID': 'corr-1' }),
+          mockContext().ctx,
+          {
+            resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+            getRepository: () => repo,
+            syncDeviceTwin: noTwinSync,
+            getDeviceOwnership: owned,
+          }
+        );
 
-      expect(res).toEqual({
-        status: 400,
-        headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'corr-1' },
-        jsonBody: {
-          error: 'VALIDATION_ERROR',
-          message: 'Missing required path parameter: cookId',
-          requestId: INVOCATION_ID,
-        },
-      });
-      expect(repo.getCalls).toHaveLength(0);
-    });
+        expect(res).toEqual({
+          status: 400,
+          headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'corr-1' },
+          jsonBody: {
+            error: 'VALIDATION_ERROR',
+            message: 'Missing required path parameter: cookId',
+            requestId: INVOCATION_ID,
+          },
+        });
+        expect(repo.getCalls).toHaveLength(0);
+      }
+    );
 
     it('a cook absent from the caller partition is 404 NOT_FOUND', async () => {
       const res = await stopCookHandler(mockRequest('cook-missing'), mockContext().ctx, {
@@ -596,8 +599,11 @@ describe('stopCookHandler', () => {
     });
   });
 
-  describe('#521: the lock-screen end is in the owned Device\'s unit', () => {
-    function endDeps(ownership: () => Promise<DeviceOwnership>, cook: Cook | undefined = storedCook()) {
+  describe("#521: the lock-screen end is in the owned Device's unit", () => {
+    function endDeps(
+      ownership: () => Promise<DeviceOwnership>,
+      cook: Cook | undefined = storedCook()
+    ) {
       const ends: Array<{ cookId: string; unit: string }> = [];
       const ownershipCalls: Array<[string, string]> = [];
       const deps: EndStoppedCookActivityDeps = {
@@ -624,7 +630,7 @@ describe('stopCookHandler', () => {
     const end = (deps: EndStoppedCookActivityDeps, cookId = 'cook-abc') =>
       endStoppedCookActivity(AUTH_USER_ID, cookId, () => undefined, undefined, deps);
 
-    it('uses the owned Device\'s unit, read for the stored cook\'s Device', async () => {
+    it("uses the owned Device's unit, read for the stored cook's Device", async () => {
       const { deps, ends, ownershipCalls } = endDeps(ownedIn({ temperatureUnit: 'celsius' }));
 
       await end(deps);

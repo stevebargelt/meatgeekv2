@@ -29,8 +29,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
   /** HAR-85: each DELETE /devices/{id} the run sent, in order: the device id
    *  and who sent it. */
   const deviceDeletes = () =>
-    currentStub().requests
-      .filter(r => r.method === 'DELETE' && r.path.startsWith('/api/devices/'))
+    currentStub()
+      .requests.filter(r => r.method === 'DELETE' && r.path.startsWith('/api/devices/'))
       .map(r => ({
         id: decodeURIComponent(r.path.slice('/api/devices/'.length)),
         as: r.authorization === `Bearer ${PEER_TOKEN}` ? 'peer' : 'owner',
@@ -88,8 +88,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
 
     expect(result.failures).toEqual([]);
     expect(deviceDeletes()[0]).toEqual({ id: left, as: 'owner' });
-    const sweepCalls = currentStub().requests
-      .filter(r => r.path.includes(encodeURIComponent(left)) || r.path.endsWith('/stop'))
+    const sweepCalls = currentStub()
+      .requests.filter(r => r.path.includes(encodeURIComponent(left)) || r.path.endsWith('/stop'))
       .map(
         r => `${r.method} ${r.path.replace(/\/api\/cooks\/[^/]+\/stop$/, '/api/cooks/{id}/stop')}`
       )
@@ -137,8 +137,8 @@ describe('live acceptance runner (against an in-process stub)', () => {
     );
 
     expect(result.failures).toEqual([]);
-    const pages = currentStub().requests
-      .filter(r => r.method === 'GET' && r.path.startsWith('/api/cooks?'))
+    const pages = currentStub()
+      .requests.filter(r => r.method === 'GET' && r.path.startsWith('/api/cooks?'))
       .map(r => new URLSearchParams(r.path.split('?')[1]).get('continuationToken'));
     // Three leftovers and the chart cook, one per page.
     expect(pages).toEqual([null, 'c-1', 'c-2', 'c-3']);
@@ -171,10 +171,12 @@ describe('live acceptance runner (against an in-process stub)', () => {
   it('HAR-85: the sweep never deletes the standing simulated or chart device, whatever its id', async () => {
     const standing = ['acceptance-standing-sim', 'acceptance-standing-chart'];
     // The stub's own chart device is replaced by `standing[1]`.
-    setStub(await startStub({
-      devicesAtStart: [...standing, 'acceptance-old-run'],
-      chartCook: 'none',
-    }));
+    setStub(
+      await startStub({
+        devicesAtStart: [...standing, 'acceptance-old-run'],
+        chartCook: 'none',
+      })
+    );
     setDeviceScriptsDir(writeFakeDeviceScripts());
     const result = await run(
       {
@@ -250,9 +252,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('device sweep: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(sweepGroup, 'device sweep', [
-  ['POST /cooks', 0, 0],
-  ['GET /cooks', 1, 1],
-  ['POST /cooks/{cookId}/stop', 0, 0],
-  ['GET /devices', 1, 1],
+    ['POST /cooks', 0, 0],
+    ['GET /cooks', 1, 1],
+    ['POST /cooks/{cookId}/stop', 0, 0],
+    ['GET /devices', 1, 1],
   ]);
 });

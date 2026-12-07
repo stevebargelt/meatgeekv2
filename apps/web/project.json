@@ -93,7 +93,9 @@
     },
     "lint": {
       "executor": "nx:run-commands",
-      "options": { "command": "node tools/lint-baseline/check.mjs apps/web && npx knip --no-config-hints --workspace apps/web" },
+      "options": {
+        "command": "node tools/lint-baseline/check.mjs apps/web && npx knip --no-config-hints --workspace apps/web"
+      },
       "dependsOn": [
         {
           "projects": ["api-specs"],

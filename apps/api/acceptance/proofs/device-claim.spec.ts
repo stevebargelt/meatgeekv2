@@ -241,25 +241,25 @@ describe('device claim, release and revoke (HAR-142, against the stub and a fake
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('device claim: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(claimGroup, 'device claim', [
-  ['POST /devices/claim', 1, 1],
-  ['DELETE /devices/{id}', 1, 1],
-  ['GET /devices/{id}', 1, 1],
+    ['POST /devices/claim', 1, 1],
+    ['DELETE /devices/{id}', 1, 1],
+    ['GET /devices/{id}', 1, 1],
   ]);
 });
 
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('device release: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(releaseGroup, 'device release', [
-  ['POST /devices/claim', 1, 1],
-  ['DELETE /devices/{id}', 3, 3],
-  ['GET /devices/{id}', 1, 1],
+    ['POST /devices/claim', 1, 1],
+    ['DELETE /devices/{id}', 3, 3],
+    ['GET /devices/{id}', 1, 1],
   ]);
 });
 
 /** #749: this group's own steps that each broken route fails, run alone. */
 describe('device revoke: its own failures on a broken route (#749)', () => {
   itFailsOnItsOwnRoutes(revokeGroup, 'device revoke', [
-  ['POST /devices/claim', 1, 1],
-  ['DELETE /devices/{id}', 1, 1],
+    ['POST /devices/claim', 1, 1],
+    ['DELETE /devices/{id}', 1, 1],
   ]);
 });

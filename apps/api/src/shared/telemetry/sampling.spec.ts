@@ -16,7 +16,10 @@ function distroSampler(sampler: string, arg: string): Sampler | undefined {
   const root = path.dirname(require.resolve('@azure/monitor-opentelemetry/package.json'));
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { EnvConfig } = require(path.join(root, 'dist/commonjs/shared/envConfig.js'));
-  const saved = { s: process.env['OTEL_TRACES_SAMPLER'], a: process.env['OTEL_TRACES_SAMPLER_ARG'] };
+  const saved = {
+    s: process.env['OTEL_TRACES_SAMPLER'],
+    a: process.env['OTEL_TRACES_SAMPLER_ARG'],
+  };
   process.env['OTEL_TRACES_SAMPLER'] = sampler;
   process.env['OTEL_TRACES_SAMPLER_ARG'] = arg;
   try {
@@ -39,7 +42,8 @@ function remoteParent(flags: TraceFlags) {
 }
 
 function decide(sampler: Sampler, context = ROOT_CONTEXT): number {
-  return sampler.shouldSample(context, TRACE_ID, 'GET /api/cooks', SpanKind.SERVER, {}, []).decision;
+  return sampler.shouldSample(context, TRACE_ID, 'GET /api/cooks', SpanKind.SERVER, {}, [])
+    .decision;
 }
 
 describe('the distro sampler for parentbased_trace_id_ratio', () => {

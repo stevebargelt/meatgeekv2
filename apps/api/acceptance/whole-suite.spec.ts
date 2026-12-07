@@ -73,7 +73,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const idOf = (args: string[]) => args[args.indexOf('--device-id') + 1];
     const fresh = [
       ...new Set(
-        currentStub().scriptRuns.filter(r => r.script === 'enrol-device.sh').map(r => idOf(r.args))
+        currentStub()
+          .scriptRuns.filter(r => r.script === 'enrol-device.sh')
+          .map(r => idOf(r.args))
       ),
     ];
     expect(fresh.length).toBeGreaterThan(0);

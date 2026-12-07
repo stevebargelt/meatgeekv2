@@ -17,7 +17,9 @@ const files = readdirSync(DIR)
   .sort()
   .map(f => path.join(DIR, f));
 if (files.length < MIN_FILES) {
-  console.error(`owner-checks tests: found ${files.length} test files, expected at least ${MIN_FILES}`);
+  console.error(
+    `owner-checks tests: found ${files.length} test files, expected at least ${MIN_FILES}`
+  );
   process.exit(1);
 }
 
@@ -31,7 +33,9 @@ if (r.status !== 0) process.exit(r.status ?? 1);
 const tests = Number(/^ℹ tests (\d+)$/m.exec(r.stdout)?.[1] ?? NaN);
 const pass = Number(/^ℹ pass (\d+)$/m.exec(r.stdout)?.[1] ?? NaN);
 if (!(tests >= MIN_TESTS) || pass !== tests) {
-  console.error(`owner-checks tests: ran ${tests} tests (${pass} passed), expected at least ${MIN_TESTS}, all passing`);
+  console.error(
+    `owner-checks tests: ran ${tests} tests (${pass} passed), expected at least ${MIN_TESTS}, all passing`
+  );
   process.exit(1);
 }
 console.log(`owner-checks tests: ${files.length} files, ${tests} tests, all passed`);

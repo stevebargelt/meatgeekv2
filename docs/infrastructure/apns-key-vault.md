@@ -17,17 +17,17 @@ repository, Terraform state, an app setting, a log or an issue.
 `modules/apns-key-vault`, switched on by `apns_key_vault_enabled = true` in
 `environments/dev.tfvars` (prod does not set it):
 
-| What | Value |
-| --- | --- |
-| Key Vault | `mgv2-dev-kv-<10 hex>` in `meatgeek-v2-dev-rg`. The suffix is derived from the subscription id, like the Cosmos and storage account names. |
-| SKU | `standard`: software-protected keys, billed per operation. |
-| Authorisation | Azure RBAC only (`enableRbacAuthorization = true`), no access policies. |
-| Soft delete | On (it cannot be turned off), 7-day retention (the minimum; fixed once the vault exists). |
-| Purge protection | Off. See [Destroy and recreate](#destroy-and-recreate). |
-| Network | Public access on. The Function App runs on Flex Consumption with no VNet and no fixed outbound address; RBAC is the gate. |
-| Key | **None.** Terraform never creates, imports or reads a key. The vault is empty after every apply until the owner imports the key, and nothing in the stack needs it to exist. |
-| App settings | `APNS_KEY_VAULT_URI` (`https://<vault>.vault.azure.net/`), `APNS_KEY_NAME` (`apns-auth-key`), `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` (`com.meatgeek.ios`) and `APNS_HOST` (`api.sandbox.push.apple.com`). All are identifiers, not secrets. The API reads them to sign for Apple ([the path to Apple](#the-path-to-apple)). Terraform publishes the key id and team id only when the GitHub secrets below are set. |
-| Function App grant | `Key Vault Crypto User` on the vault, for the Function App's system-assigned identity. Behind `apns_key_signer_enabled`, on in dev since the owner re-ran `bootstrap.sh` on 2026-11-26 (step 7 below). |
+| What               | Value                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Key Vault          | `mgv2-dev-kv-<10 hex>` in `meatgeek-v2-dev-rg`. The suffix is derived from the subscription id, like the Cosmos and storage account names.                                                                                                                                                                                                                                                                                  |
+| SKU                | `standard`: software-protected keys, billed per operation.                                                                                                                                                                                                                                                                                                                                                                  |
+| Authorisation      | Azure RBAC only (`enableRbacAuthorization = true`), no access policies.                                                                                                                                                                                                                                                                                                                                                     |
+| Soft delete        | On (it cannot be turned off), 7-day retention (the minimum; fixed once the vault exists).                                                                                                                                                                                                                                                                                                                                   |
+| Purge protection   | Off. See [Destroy and recreate](#destroy-and-recreate).                                                                                                                                                                                                                                                                                                                                                                     |
+| Network            | Public access on. The Function App runs on Flex Consumption with no VNet and no fixed outbound address; RBAC is the gate.                                                                                                                                                                                                                                                                                                   |
+| Key                | **None.** Terraform never creates, imports or reads a key. The vault is empty after every apply until the owner imports the key, and nothing in the stack needs it to exist.                                                                                                                                                                                                                                                |
+| App settings       | `APNS_KEY_VAULT_URI` (`https://<vault>.vault.azure.net/`), `APNS_KEY_NAME` (`apns-auth-key`), `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` (`com.meatgeek.ios`) and `APNS_HOST` (`api.sandbox.push.apple.com`). All are identifiers, not secrets. The API reads them to sign for Apple ([the path to Apple](#the-path-to-apple)). Terraform publishes the key id and team id only when the GitHub secrets below are set. |
+| Function App grant | `Key Vault Crypto User` on the vault, for the Function App's system-assigned identity. Behind `apns_key_signer_enabled`, on in dev since the owner re-ran `bootstrap.sh` on 2026-11-26 (step 7 below).                                                                                                                                                                                                                      |
 
 The vault is created over the ARM control plane (azapi), not with
 `azurerm_key_vault`, because that resource reads the vault's certificate
@@ -37,7 +37,7 @@ this stack holds a Key Vault data-plane role.
 ### Why `Key Vault Crypto User`, and what else it grants
 
 No built-in role grants `keys/sign/action` alone, and a sign-only custom role
-would be a role *definition* write, which the CI apply identity cannot make.
+would be a role _definition_ write, which the CI apply identity cannot make.
 `Key Vault Crypto User` is the narrowest built-in role with sign. Its data
 actions, from [Azure built-in roles: Security](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/security#key-vault-crypto-user):
 `keys/read`, `keys/update/action`, `keys/backup/action`, `keys/encrypt/action`,
@@ -210,11 +210,11 @@ The API reaches Apple's push service in three steps, all in `apps/api/src/shared
 The route sends one push to a made-up device token (64 zeros). Apple checks
 the provider token before the device token, so:
 
-| Apple answers | Meaning | Route |
-| --- | --- | --- |
-| `400 BadDeviceToken` | Apple accepted the token the Function App signed | `200 healthy` |
-| `403 InvalidProviderToken`, `ExpiredProviderToken`, ... | Apple refused the token | `503`, `error: apns_rejected`, `reason` |
-| a Key Vault failure | the identity, the key or its import is wrong | `503`, `key_vault_sign_failed` with Key Vault's status |
+| Apple answers                                           | Meaning                                          | Route                                                  |
+| ------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------ |
+| `400 BadDeviceToken`                                    | Apple accepted the token the Function App signed | `200 healthy`                                          |
+| `403 InvalidProviderToken`, `ExpiredProviderToken`, ... | Apple refused the token                          | `503`, `error: apns_rejected`, `reason`                |
+| a Key Vault failure                                     | the identity, the key or its import is wrong     | `503`, `key_vault_sign_failed` with Key Vault's status |
 
 The live acceptance proof `apns health` (`apps/api/acceptance/proofs/apns-health.proof.ts`)
 runs it in Deploy Dev App. It needs the key imported (step 6) and the two

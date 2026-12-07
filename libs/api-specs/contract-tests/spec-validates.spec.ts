@@ -8,12 +8,7 @@ import type { OpenAPIV3 } from 'openapi-types';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SwaggerParser: typeof import('@apidevtools/swagger-parser') = require('@apidevtools/swagger-parser');
 
-const SPEC_PATH = path.resolve(
-  __dirname,
-  '..',
-  'spec',
-  'openapi.yaml',
-);
+const SPEC_PATH = path.resolve(__dirname, '..', 'spec', 'openapi.yaml');
 
 describe('OpenAPI spec — structural validation', () => {
   it('spec/openapi.yaml exists on disk', () => {
@@ -117,7 +112,7 @@ describe('OpenAPI spec — structural validation', () => {
     expect(historyMissing.headers?.['x-meatgeek-request-charge']).toBeDefined();
     expect(historyMissing.description).toMatch(/DEVICE_NOT_FOUND/);
     expect(
-      ((history?.parameters ?? []) as OpenAPIV3.ParameterObject[]).map(param => param.name),
+      ((history?.parameters ?? []) as OpenAPIV3.ParameterObject[]).map(param => param.name)
     ).toEqual(['deviceId', 'cookId', 'startTime', 'endTime', 'limit', 'continuationToken']);
     // HAR-75: paged by continuation token; no total, no offset.
     const historyBody = (historyOk.content?.['application/json']?.schema ??
@@ -150,17 +145,25 @@ describe('OpenAPI spec — structural validation', () => {
     for (const operation of userOperations) {
       expect(operation?.description ?? '').not.toMatch(/NOT YET IMPLEMENTED/);
       const names = ((operation?.parameters ?? []) as OpenAPIV3.ParameterObject[]).map(
-        param => param.name,
+        param => param.name
       );
       expect(names).not.toContain('userId');
       expect(names).not.toContain('x-user-id');
     }
-    expect(Object.keys(paths['/users/me']?.put?.responses ?? {}).sort()).toEqual(
-      ['200', '201', '400', '401', '409', '500'],
-    );
-    expect(Object.keys(paths['/users/me']?.get?.responses ?? {}).sort()).toEqual(
-      ['200', '401', '404', '500'],
-    );
+    expect(Object.keys(paths['/users/me']?.put?.responses ?? {}).sort()).toEqual([
+      '200',
+      '201',
+      '400',
+      '401',
+      '409',
+      '500',
+    ]);
+    expect(Object.keys(paths['/users/me']?.get?.responses ?? {}).sort()).toEqual([
+      '200',
+      '401',
+      '404',
+      '500',
+    ]);
 
     // HAR-36 (MG-82): the five recipes routes, identity from the principal only.
     const recipeOperations: Array<[string, OpenAPIV3.OperationObject | undefined, string[]]> = [
@@ -180,7 +183,7 @@ describe('OpenAPI spec — structural validation', () => {
       expect(operation?.description ?? '').not.toMatch(/NOT YET IMPLEMENTED/);
       expect(Object.keys(operation?.responses ?? {}).sort()).toEqual(statuses);
       const names = ((operation?.parameters ?? []) as OpenAPIV3.ParameterObject[]).map(
-        param => param.name,
+        param => param.name
       );
       expect(names).not.toContain('userId');
       expect(names).not.toContain('x-user-id');
@@ -213,7 +216,9 @@ describe('OpenAPI spec — structural validation', () => {
         expect(code).toMatch(reason);
       }
     }
-    const recipeMissing = paths['/recipes/{id}']?.get?.responses?.['404'] as OpenAPIV3.ResponseObject;
+    const recipeMissing = paths['/recipes/{id}']?.get?.responses?.[
+      '404'
+    ] as OpenAPIV3.ResponseObject;
     expect(recipeMissing.description).toMatch(/RECIPE_NOT_FOUND/);
     expect(recipeMissing.headers?.['x-meatgeek-request-charge']).toBeDefined();
   });
@@ -232,7 +237,7 @@ describe('OpenAPI spec — structural validation', () => {
         const where = `${m.toUpperCase()} ${pathKey}`;
         if (seen.has(op.operationId)) {
           throw new Error(
-            `Duplicate operationId '${op.operationId}': ${seen.get(op.operationId)} and ${where}`,
+            `Duplicate operationId '${op.operationId}': ${seen.get(op.operationId)} and ${where}`
           );
         }
         seen.set(op.operationId, where);
@@ -263,7 +268,10 @@ describe('OpenAPI spec — structural validation', () => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
         const full = path.join(directory, entry.name);
         if (entry.isDirectory()) visit(full);
-        else if (/\.ya?ml$/.test(entry.name) && fs.readFileSync(full, 'utf8').includes('NOT YET IMPLEMENTED')) {
+        else if (
+          /\.ya?ml$/.test(entry.name) &&
+          fs.readFileSync(full, 'utf8').includes('NOT YET IMPLEMENTED')
+        ) {
           offenders.push(path.relative(path.dirname(SPEC_PATH), full));
         }
       }

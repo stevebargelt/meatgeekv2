@@ -563,9 +563,21 @@ describe('broadcastTemperatureHandler', () => {
     it('marks a push lag over 10 s late: true (#598, the Reading-to-screen objective), and only the push lag', async () => {
       const { run, captured } = invoke([
         // Pushed at 10:00:30: exactly 10 s, then 10.001 s, then 30 s.
-        { deviceId: 'smoker-a', iothubEnqueuedTime: T0, body: { timestamp: '2026-11-19T10:00:20.000Z' } },
-        { deviceId: 'smoker-a', iothubEnqueuedTime: T0, body: { timestamp: '2026-11-19T10:00:19.999Z' } },
-        { deviceId: 'smoker-a', iothubEnqueuedTime: '2026-11-19T10:00:29.000Z', body: { timestamp: T0 } },
+        {
+          deviceId: 'smoker-a',
+          iothubEnqueuedTime: T0,
+          body: { timestamp: '2026-11-19T10:00:20.000Z' },
+        },
+        {
+          deviceId: 'smoker-a',
+          iothubEnqueuedTime: T0,
+          body: { timestamp: '2026-11-19T10:00:19.999Z' },
+        },
+        {
+          deviceId: 'smoker-a',
+          iothubEnqueuedTime: '2026-11-19T10:00:29.000Z',
+          body: { timestamp: T0 },
+        },
       ]);
       await run;
 
@@ -616,7 +628,9 @@ describe('broadcastTemperatureHandler', () => {
       const all = [...captured.recorded.values()].flat();
       expect(all).toHaveLength(4);
       for (const { attributes } of all) {
-        expect(Object.keys(attributes).every(key => key === 'negative' || key === 'late')).toBe(true);
+        expect(Object.keys(attributes).every(key => key === 'negative' || key === 'late')).toBe(
+          true
+        );
         expect(Object.values(attributes).every(value => value === true)).toBe(true);
       }
       const text = JSON.stringify(all);

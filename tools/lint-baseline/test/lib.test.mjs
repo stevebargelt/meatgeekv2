@@ -74,13 +74,19 @@ test('counts a baseline rule an eslint-disable comment silences, and no other si
     {
       filePath: '/repo/apps/web/src/a.ts',
       messages: [],
-      suppressedMessages: [msg('@typescript-eslint/no-non-null-assertion', 3), msg('no-console', 4)],
+      suppressedMessages: [
+        msg('@typescript-eslint/no-non-null-assertion', 3),
+        msg('no-console', 4),
+      ],
     },
   ];
   const r = check(results, {});
   assert.equal(r.ok, false);
   assert.equal(r.lines.length, 1);
-  assert.match(r.lines[0], /no-non-null-assertion: 1 violations, the baseline allows 0\. .* At 3:3\.$/);
+  assert.match(
+    r.lines[0],
+    /no-non-null-assertion: 1 violations, the baseline allows 0\. .* At 3:3\.$/
+  );
 });
 
 test('fails on a new rule in a file the baseline names for another rule', () => {

@@ -90,8 +90,11 @@ function stripComments(tf: string): string {
  * and the reference to that resource's own connection string, nothing else.
  */
 function withoutBrowserRumOutput(tf: string): string {
-  return tf.replace(/^output\s+"browser_rum_connection_string"(\s*\{[\s\S]*?^\})/m, (_block, body: string) =>
-    'output' + body.split('azurerm_application_insights.browser_rum[*].connection_string').join('')
+  return tf.replace(
+    /^output\s+"browser_rum_connection_string"(\s*\{[\s\S]*?^\})/m,
+    (_block, body: string) =>
+      'output' +
+      body.split('azurerm_application_insights.browser_rum[*].connection_string').join('')
   );
 }
 
@@ -127,9 +130,11 @@ describe('MG-24 S1: no plaintext runtime secrets in Terraform state', () => {
     const swapped =
       'output "browser_rum_connection_string" {\n  value = azurerm_application_insights.main.connection_string\n}';
     expect(withoutBrowserRumOutput(swapped)).toMatch(/connection_string/);
-    const other = 'output "api_connection_string" {\n  value = azurerm_application_insights.main.connection_string\n}';
+    const other =
+      'output "api_connection_string" {\n  value = azurerm_application_insights.main.connection_string\n}';
     expect(withoutBrowserRumOutput(other)).toBe(other);
-    const renamed = 'output "web_cfg" {\n  value = one(azurerm_application_insights.browser_rum[*].connection_string)\n}';
+    const renamed =
+      'output "web_cfg" {\n  value = one(azurerm_application_insights.browser_rum[*].connection_string)\n}';
     expect(withoutBrowserRumOutput(renamed)).toBe(renamed);
     const both = `${rum}\n\n${renamed}`;
     expect(withoutBrowserRumOutput(both)).toBe(`output {\n  value = one()\n}\n\n${renamed}`);
@@ -2554,7 +2559,8 @@ describe('HAR-16: the Function App identity declares identity_ids = [] so role a
   const GATE = path.join(INFRA, 'scripts', 'tf-static-checks.sh');
   const FUNC = 'modules/functions/main.tf';
   const LINE = /^(\s*)identity_ids\s*=\s*\[\]\s*$/m;
-  const CHECK = /Function App identity declares identity_ids = \[\] so principal_id stays known \(HAR-16\)/;
+  const CHECK =
+    /Function App identity declares identity_ids = \[\] so principal_id stays known \(HAR-16\)/;
 
   function gateWith(mutate: (src: string) => string): { code: number; out: string } {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'har16-gate-'));
@@ -2602,13 +2608,17 @@ describe('HAR-16: the Function App identity declares identity_ids = [] so role a
   });
 
   it('the static gate FAILS check 9c when identity_ids = [] is only a comment', () => {
-    const { code, out } = gateWith(src => src.replace(LINE, (_m, ws) => `${ws}# identity_ids = []`));
+    const { code, out } = gateWith(src =>
+      src.replace(LINE, (_m, ws) => `${ws}# identity_ids = []`)
+    );
     expect(code).not.toBe(0);
     expect(out).toMatch(/identity lacks identity_ids = \[\]/);
   });
 
   it('the static gate FAILS check 9c when identity_ids is null', () => {
-    const { code, out } = gateWith(src => src.replace(LINE, (_m, ws) => `${ws}identity_ids = null`));
+    const { code, out } = gateWith(src =>
+      src.replace(LINE, (_m, ws) => `${ws}identity_ids = null`)
+    );
     expect(code).not.toBe(0);
     expect(out).toMatch(/identity lacks identity_ids = \[\]/);
   });
