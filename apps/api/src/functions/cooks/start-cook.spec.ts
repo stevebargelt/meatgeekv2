@@ -108,9 +108,16 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
   const stored = new Map<string, Cook>();
   const store = (cook: Cook): void => void stored.set(cook.id, JSON.parse(JSON.stringify(cook)));
   const deviceHolder = new Map<string, string>();
+  /** The stored cook `id`; a test that names one never stored is wrong. */
+  const storedCook = (id: string): Cook => {
+    const cook = stored.get(id);
+    if (cook === undefined) throw new Error(`no stored cook ${id}`);
+    return cook;
+  };
   return {
     writes,
     stored,
+    storedCook,
     /** Seed an active cook that holds its device, synchronously. */
     seedActive(cook: Cook) {
       store(cook);
@@ -118,14 +125,14 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
     },
     /** Model a stop: the cook completes and its device is released. */
     complete(id: string) {
-      const cook = stored.get(id)!;
+      const cook = storedCook(id);
       store({ ...cook, status: 'completed' });
       deviceHolder.delete(cook.deviceId);
     },
     /** #799: an Active Cook write, as CooksRepository.updateActiveCook makes
      *  it: the change's fields over the stored document, replaced whole. */
     apply(id: string, event: ActiveCookEvent): 'updated' | 'unchanged' {
-      const cook = stored.get(id)!;
+      const cook = storedCook(id);
       const fields = changeOn(event)(cook);
       if (fields === undefined) return 'unchanged';
       store({ ...cook, ...fields });
@@ -573,8 +580,8 @@ describe('startCookHandler', () => {
           const channelDeps = { ...deps, ...apns.channelDeps };
           await startCookHandler(mockRequest(body), mockContext().ctx, channelDeps);
 
-          expect(repo.apply(COOK_ID, smokerReady(repo.stored.get(COOK_ID)!))).toBe('updated');
-          const written = repo.stored.get(COOK_ID)!;
+          expect(repo.apply(COOK_ID, smokerReady(repo.storedCook(COOK_ID)))).toBe('updated');
+          const written = repo.storedCook(COOK_ID);
           // The write the issue saw: Smoker Ready, and the empty Cut list stored.
           expect(toCook(written).smokerReady?.readyAt).toBeDefined();
           expect(written.cuts).toEqual([]);
@@ -593,7 +600,7 @@ describe('startCookHandler', () => {
           const repo = fakeRepository();
           const { deps } = authedDeps(repo);
           await startCookHandler(mockRequest(body), mockContext().ctx, deps);
-          const started = repo.stored.get(COOK_ID)!;
+          const started = repo.storedCook(COOK_ID);
 
           const acknowledged = repo.apply(COOK_ID, {
             kind: 'milestoneAcknowledged',
@@ -603,7 +610,7 @@ describe('startCookHandler', () => {
           const replay = await startCookHandler(mockRequest(body), mockContext().ctx, deps);
 
           expect(acknowledged).toBe('unchanged');
-          expect(repo.stored.get(COOK_ID)!.cuts).toBeUndefined();
+          expect(repo.storedCook(COOK_ID).cuts).toBeUndefined();
           expect(replay.status).toBe(200);
         });
 
@@ -617,7 +624,7 @@ describe('startCookHandler', () => {
             const repo = fakeRepository();
             const { deps } = authedDeps(repo);
             await startCookHandler(mockRequest(body), mockContext().ctx, deps);
-            repo.apply(COOK_ID, smokerReady(repo.stored.get(COOK_ID)!));
+            repo.apply(COOK_ID, smokerReady(repo.storedCook(COOK_ID)));
 
             const reuse = mockContext();
             const res = await startCookHandler(
