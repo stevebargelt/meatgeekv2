@@ -5,6 +5,7 @@ import { useApi } from '../api/api-context';
 import type { ClaimDeviceRequest } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { ProblemMessage } from '../api/problem-message';
+import { Field, type FieldControl } from '../app/field';
 import {
   formatClaimCode,
   validateClaim,
@@ -97,10 +98,10 @@ export function ClaimDevicePage() {
     }
   }
 
-  const field = (key: keyof ClaimDeviceInput) => ({
+  const field = (key: keyof ClaimDeviceInput, control: FieldControl) => ({
+    ...control,
     name: key,
     value: input[key],
-    'aria-invalid': fieldErrors[key] ? true : undefined,
   });
   const set = (key: keyof ClaimDeviceInput) => (event: ChangeEvent<HTMLInputElement>) =>
     setInput(current => ({ ...current, [key]: event.target.value }));
@@ -113,38 +114,39 @@ export function ClaimDevicePage() {
         here.
       </p>
       <form className="card" onSubmit={submit} noValidate aria-label="Claim a device">
-        <label className="field">
-          <span>Device ID</span>
-          <input {...field('deviceId')} onChange={set('deviceId')} autoComplete="off" />
-          <FieldError message={fieldErrors.deviceId} />
-        </label>
-        <label className="field">
-          <span>Claim code</span>
-          <input
-            {...field('claimCode')}
-            ref={codeField}
-            onChange={typeCode}
-            placeholder="XXXX-XXXX-XXXX"
-            autoComplete="off"
-            autoCapitalize="characters"
-            autoCorrect="off"
-            spellCheck={false}
-            className="claim-code"
-          />
-          <FieldError message={fieldErrors.claimCode} />
-        </label>
-        <label className="field">
-          <span>Name</span>
-          <input {...field('name')} onChange={set('name')} />
-          <FieldError message={fieldErrors.name} />
-        </label>
-        <label className="field">
-          <span>
-            Location<span className="muted"> (optional)</span>
-          </span>
-          <input {...field('location')} onChange={set('location')} />
-          <FieldError message={fieldErrors.location} />
-        </label>
+        <Field label="Device ID" error={fieldErrors.deviceId}>
+          {control => (
+            <input {...field('deviceId', control)} onChange={set('deviceId')} autoComplete="off" />
+          )}
+        </Field>
+        <Field label="Claim code" error={fieldErrors.claimCode}>
+          {control => (
+            <input
+              {...field('claimCode', control)}
+              ref={codeField}
+              onChange={typeCode}
+              placeholder="XXXX-XXXX-XXXX"
+              autoComplete="off"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              className="claim-code"
+            />
+          )}
+        </Field>
+        <Field label="Name" error={fieldErrors.name}>
+          {control => <input {...field('name', control)} onChange={set('name')} />}
+        </Field>
+        <Field
+          label={
+            <>
+              Location<span className="muted"> (optional)</span>
+            </>
+          }
+          error={fieldErrors.location}
+        >
+          {control => <input {...field('location', control)} onChange={set('location')} />}
+        </Field>
         {problem && <ProblemMessage problem={problem} />}
         <div className="actions">
           <button type="submit" disabled={submitting}>
@@ -155,10 +157,6 @@ export function ClaimDevicePage() {
       </form>
     </section>
   );
-}
-
-function FieldError({ message }: { message: string | undefined }) {
-  return message ? <span className="field-error">{message}</span> : null;
 }
 
 /** The message for a refused claim; a 400 or anything unexpected keeps the API's. */

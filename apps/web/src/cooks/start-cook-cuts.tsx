@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Field } from '../app/field';
 import { unitSymbol, type TemperatureUnit } from '../live/format';
 import {
   FOOD_PORTS,
@@ -82,12 +83,14 @@ function CutEditor({
   const error = (field: CutField) => errors[cutErrorKey(cut.key, field)];
   const text = (field: Exclude<CutField, 'foodPort'>, label: ReactNode, numeric = false) => (
     <Field label={label} error={error(field)}>
-      <input
-        value={cut[field]}
-        inputMode={numeric ? 'decimal' : undefined}
-        onChange={e => onChange({ ...cut, [field]: e.target.value })}
-        aria-invalid={error(field) ? true : undefined}
-      />
+      {control => (
+        <input
+          {...control}
+          value={cut[field]}
+          inputMode={numeric ? 'decimal' : undefined}
+          onChange={e => onChange({ ...cut, [field]: e.target.value })}
+        />
+      )}
     </Field>
   );
   const replace = (key: string, m: MilestoneDraft) =>
@@ -103,17 +106,23 @@ function CutEditor({
         {text('meatType', 'Kind of meat')}
         {text('weight', <Optional>Weight (lb)</Optional>, true)}
         <Field label="Food Port" error={error('foodPort')}>
-          <select
-            value={cut.foodPort}
-            onChange={e => onChange({ ...cut, foodPort: e.target.value })}
-            aria-invalid={error('foodPort') ? true : undefined}
-          >
-            {FOOD_PORTS.map(port => (
-              <option key={port} value={String(port)} disabled={takenPorts.includes(String(port))}>
-                Food {port}
-              </option>
-            ))}
-          </select>
+          {control => (
+            <select
+              {...control}
+              value={cut.foodPort}
+              onChange={e => onChange({ ...cut, foodPort: e.target.value })}
+            >
+              {FOOD_PORTS.map(port => (
+                <option
+                  key={port}
+                  value={String(port)}
+                  disabled={takenPorts.includes(String(port))}
+                >
+                  Food {port}
+                </option>
+              ))}
+            </select>
+          )}
         </Field>
       </div>
       {cut.milestones.map((m, index) => (
@@ -169,12 +178,14 @@ function MilestoneEditor({
   const error = (field: MilestoneField) => errors[milestoneErrorKey(cutKey, milestone.key, field)];
   const input = (field: MilestoneField, label: ReactNode, numeric: boolean) => (
     <Field label={label} error={error(field)}>
-      <input
-        value={milestone[field]}
-        inputMode={numeric ? 'decimal' : undefined}
-        onChange={e => onChange({ ...milestone, [field]: e.target.value })}
-        aria-invalid={error(field) ? true : undefined}
-      />
+      {control => (
+        <input
+          {...control}
+          value={milestone[field]}
+          inputMode={numeric ? 'decimal' : undefined}
+          onChange={e => onChange({ ...milestone, [field]: e.target.value })}
+        />
+      )}
     </Field>
   );
   return (
@@ -198,23 +209,5 @@ function Optional({ children }: { children: ReactNode }) {
       {children}
       <span className="muted"> (optional)</span>
     </>
-  );
-}
-
-function Field({
-  label,
-  error,
-  children,
-}: {
-  label: ReactNode;
-  error: string | undefined;
-  children: ReactNode;
-}) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-      {error && <span className="field-error">{error}</span>}
-    </label>
   );
 }

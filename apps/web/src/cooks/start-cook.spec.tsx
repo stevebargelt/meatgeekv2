@@ -10,6 +10,7 @@ import {
   makeCook,
   type RecordedRequest,
 } from '../test/fakes';
+import { accessibleDescription } from '../test/a11y';
 import { renderPages } from '../test/render';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -270,6 +271,23 @@ describe('start a cook from a device', () => {
       within(form).getByText('Smoker target must be a number from 0 to 1000 °F.')
     ).toBeTruthy();
     expect(posts(requests)).toHaveLength(0);
+  });
+
+  it('keeps each label as its field name and its error as the description (#814)', async () => {
+    fakeApi();
+    renderPages('/');
+
+    const form = await openStartForm();
+    const byName = (name: string) => within(form).getByRole('textbox', { name });
+    expect(byName('Name').getAttribute('aria-describedby')).toBeNull();
+    await fill(form, { 'Smoker target': '1001' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
+
+    expect(accessibleDescription(byName('Name'))).toBe('Name is required.');
+    expect(accessibleDescription(byName('Smoker target (°F) (optional)'))).toBe(
+      'Smoker target must be a number from 0 to 1000 °F.'
+    );
+    expect(byName('Name').getAttribute('aria-invalid')).toBe('true');
   });
 });
 
@@ -562,6 +580,23 @@ describe('Cuts on the start form (#623)', () => {
     expect(within(milestone).getByText('Temperature is required.')).toBeTruthy();
     expect(within(milestone).getByText('Action is required.')).toBeTruthy();
     expect(posts(requests)).toHaveLength(0);
+
+    // Each label stays the field's name; its error is the description (#814).
+    const named = (group: HTMLElement, name: string) =>
+      within(group).getByRole('textbox', { name });
+    const described: [HTMLElement, string, string][] = [
+      [cut, 'Name', 'Name is required.'],
+      [cut, 'Kind of meat', 'Kind of meat is required.'],
+      [milestone, 'Temperature (°F)', 'Temperature is required.'],
+      [milestone, 'Action', 'Action is required.'],
+    ];
+    for (const [group, name, message] of described) {
+      expect(accessibleDescription(named(group, name))).toBe(message);
+    }
+    expect(named(cut, 'Weight (lb) (optional)').getAttribute('aria-describedby')).toBeNull();
+    expect(
+      named(milestone, 'Smoker target (°F) (optional)').getAttribute('aria-describedby')
+    ).toBeNull();
   });
 
   it.each([
@@ -585,9 +620,14 @@ describe('Cuts on the start form (#623)', () => {
       new RegExp(`^${label}`)
     );
     await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
-    // Its own element in the field's label, not text loose in the label.
-    const fieldLabel = field.closest('label') as HTMLElement;
-    expect(within(fieldLabel).getByText(message).parentElement).toBe(fieldLabel);
+    // The message describes the field and stays out of its name (#814).
+    expect(accessibleDescription(field)).toBe(message);
+    expect(
+      within(within(form).getByRole('group', { name: group })).getByRole(
+        field.tagName === 'SELECT' ? 'combobox' : 'textbox',
+        { name: label }
+      )
+    ).toBe(field);
     expect(within(form).queryByRole('alert')).toBeNull();
   });
 
