@@ -5,6 +5,7 @@
 #   ios.sh doctor                 read-only: Xcode, az, the API, this run's simulator booted and the build present
 #   ios.sh drive cook-history     the Cooks tab lists the newest completed Cook; it opens and reads Completed
 #   ios.sh drive start-stop       start a Cook on the Verification Device (device.sh), see a pushed Reading, stop it
+#   ios.sh drive cuts-milestones  an open Cook screen shows a Milestone Reached, then acknowledged elsewhere, with no reload (#737)
 #   ios.sh stop                   delete this run's simulator (by its recorded udid only); evidence stays
 set -euo pipefail
 
@@ -88,12 +89,15 @@ run_test() {
     echo "RESULT SKIP $(grep -m1 -o 'Test skipped.*' "$VERIFY_RUN_DIR/state/$test.log" || echo)"
     return 1
   fi
+  # A rerun in the same run dir: xcresulttool does not overwrite an earlier manifest.json.
+  rm -f "$out/manifest.json"
   xcrun xcresulttool export attachments --path "$result" --output-path "$out" >/dev/null 2>&1 || true
   # Name the files by the attachment names (manifest.json maps them).
   if [ -f "$out/manifest.json" ]; then
     jq -r '.[].attachments[] | "\(.exportedFileName)\t\(.suggestedHumanReadableName)"' "$out/manifest.json" \
       | while IFS="$(printf '\t')" read -r file name; do
-          [ -f "$out/$file" ] && mv "$out/$file" "$out/$(echo "$name" | sed 's/_[0-9]*_[0-9A-F-]*\././')"
+          # An if, not `&&`: a missing file must not end the loop non-zero under set -e.
+          if [ -f "$out/$file" ]; then mv "$out/$file" "$out/$(echo "$name" | sed 's/_[0-9]*_[0-9A-F-]*\././')"; fi
         done
   fi
   if grep -rlI 'eyJ[A-Za-z0-9_-]\{20,\}' "$out" "$VERIFY_RUN_DIR/state/$test.log" >/dev/null 2>&1; then
@@ -138,9 +142,110 @@ cmd_drive() {
     kill "$sender" 2>/dev/null || true
     unset TEST_RUNNER_MEATGEEK_VERIFY_CLAIM_CODE
     return $rc
+  elif [ "$journey" = cuts-milestones ]; then
+    drive_cuts_milestones "$out"
   else
-    echo "usage: ios.sh drive cook-history|start-stop" >&2; exit 2
+    echo "usage: ios.sh drive cook-history|start-stop|cuts-milestones" >&2; exit 2
   fi
+}
+
+# #737: an open Cook screen follows cook_changed with no reload. Starts a Cook through the
+# API on the Verification Device with a Milestone below simdevice's Food Port 1 (150 °F and
+# climbing), runs testCutsMilestones in the background and paces it by its step lines:
+# the Smoker Target change once the screen is open (PASS 2), Readings only once the screen
+# shows the Milestone Pending (PASS 4), the acknowledge only once it shows Reached (PASS 5)
+# and the last Reading has landed, so no Reading can be what shows it Acknowledged. Stops the
+# Cook on every exit: a failed start, a failed step, Ctrl-C (an EXIT trap).
+drive_cuts_milestones() {
+  local out=$1 env devices leftover cook_id milestone_id body started tester rc=0
+  local log="$VERIFY_RUN_DIR/state/testCutsMilestones.log"
+  env=$("$HERE/device.sh") || exit 1
+  eval "$env"
+  devices=$("$HERE/verify.sh" api GET /devices | sed '$d')
+  jq -e --arg d "$MEATGEEK_DEVICE_ID" '[.. | objects | select(.id? == $d)] | length > 0' <<<"$devices" >/dev/null \
+    || { echo "precondition unmet: $MEATGEEK_DEVICE_ID is not this account's; run ios.sh drive start-stop once to claim it" >&2; exit 1; }
+  lock
+  rm -rf "$out"
+  mkdir -p "$out"
+  : > "$out/runner.log"
+  note() { echo "$*" | tee -a "$out/runner.log"; }
+  for leftover in $("$HERE/verify.sh" api GET '/cooks?limit=100' | sed '$d' \
+      | jq -r --arg d "$MEATGEEK_DEVICE_ID" '.cooks[] | select(.status=="active" and .deviceId==$d) | .id'); do
+    note "stopping a Cook an earlier run left on $MEATGEEK_DEVICE_ID: $leftover ($("$HERE/verify.sh" api POST "/cooks/$leftover/stop" | tail -1))"
+  done
+  cook_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
+  # Set before the start: a start that times out may still have made the Cook.
+  CUTS_COOK_ID=$cook_id CUTS_OUT=$out CUTS_TESTER=
+  trap 'cuts_cleanup' EXIT
+  trap 'exit 130' INT TERM
+  body=$(jq -nc --arg id "$cook_id" --arg name "verify ios cuts $(basename "$VERIFY_RUN_DIR")" --arg d "$MEATGEEK_DEVICE_ID" \
+    '{id: $id, name: $name, deviceId: $d, smokerTarget: 225,
+      cuts: [{id: "verify-brisket", name: "Brisket", meatType: "Brisket", foodPort: 1,
+               milestones: [{id: "verify-wrap", temperature: 140, action: "Wrap"}]}]}')
+  started=$("$HERE/verify.sh" api POST /cooks "$body")
+  if ! [[ "$(tail -1 <<<"$started")" =~ ^HTTP\ 20[01]$ ]]; then
+    echo "starting the Cook failed: $(tail -1 <<<"$started") $(sed '$d' <<<"$started" | head -c 300)" >&2; exit 1
+  fi
+  milestone_id=$(sed '$d' <<<"$started" | jq -r '(.data // .) | .cuts[0].milestones[0].id // empty')
+  [ -n "$milestone_id" ] || { echo "the started Cook has no Milestone in its answer" >&2; exit 1; }
+  note "started Cook $cook_id on $MEATGEEK_DEVICE_ID: Brisket on Food Port 1, Milestone $milestone_id at 140 °F (Wrap)"
+  export TEST_RUNNER_MEATGEEK_VERIFY_DEVICE_ID="$MEATGEEK_DEVICE_ID"
+  export TEST_RUNNER_MEATGEEK_VERIFY_COOK_ID="$cook_id"
+  export TEST_RUNNER_MEATGEEK_VERIFY_MILESTONE_ID="$milestone_id"
+  TEST_RUNNER_MEATGEEK_VERIFY_RUN_ID=$(basename "$VERIFY_RUN_DIR")
+  export TEST_RUNNER_MEATGEEK_VERIFY_RUN_ID
+  rm -f "$log"
+  run_test testCutsMilestones "$out" &
+  tester=$!
+  CUTS_TESTER=$tester
+  # Waits for the test's step line, or returns 1 once the test has ended without it.
+  passed() {
+    until grep -q "^PASS $1\\." "$log" 2>/dev/null; do
+      kill -0 "$tester" 2>/dev/null || return 1
+      sleep 2
+    done
+  }
+  if passed 2; then
+    # Another phone changing the Smoker Target: only cook_changed can show it (#760).
+    local target
+    target=$("$HERE/verify.sh" api PUT "/cooks/$cook_id/smoker-target" '{"smokerTarget":240}' | tail -1)
+    note "the screen is open: set the Smoker Target to 240 °F through the API: $target"
+    [[ "$target" =~ ^HTTP\ 2 ]] || note "the Smoker Target change failed ($target): step 3 cannot pass"
+  fi
+  if passed 4; then
+    note "the screen shows the Milestone Pending: sending 20 Readings, 2 s apart"
+    "$SIMDEVICE" --twin --count 20 --interval 2s --smoker 226 > "$out/simdevice.log" 2>&1 \
+      || note "simdevice exited $? (see simdevice.log)"
+    note "simdevice done: no more Readings"
+    if passed 5; then
+      # A Reading takes seconds from simdevice to the screen; let the last one land, so
+      # only cook_changed can show the acknowledge.
+      sleep 30
+      local acked
+      acked=$("$HERE/verify.sh" api POST "/cooks/$cook_id/milestones/$milestone_id/acknowledge" | tail -1)
+      note "acknowledging Milestone $milestone_id through the API: $acked"
+      [[ "$acked" =~ ^HTTP\ 2 ]] || note "the acknowledge failed ($acked): step 6 cannot pass"
+    fi
+  fi
+  wait "$tester" || rc=$?
+  CUTS_TESTER=
+  cuts_stop_cook
+  cat "$out/runner.log" >> "$out/steps.log" 2>/dev/null || true
+  return $rc
+}
+
+# drive_cuts_milestones' Cook, stopped once: on the normal path, or from the EXIT trap.
+cuts_stop_cook() {
+  [ -n "${CUTS_COOK_ID:-}" ] || return 0
+  local id=$CUTS_COOK_ID
+  CUTS_COOK_ID=
+  echo "stopped Cook $id: $("$HERE/verify.sh" api POST "/cooks/$id/stop" | tail -1)" | tee -a "$CUTS_OUT/runner.log"
+}
+
+cuts_cleanup() {
+  if [ -n "${CUTS_TESTER:-}" ]; then kill "$CUTS_TESTER" 2>/dev/null || true; fi
+  cuts_stop_cook
+  rm -rf "$REPO/dist/.verify/ios.lock"
 }
 
 cmd_stop() {

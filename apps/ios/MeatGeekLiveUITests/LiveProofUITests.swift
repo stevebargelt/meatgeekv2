@@ -48,6 +48,7 @@ final class LiveProofUITests: XCTestCase {
         static let startProblem = "startCook.problem"
         static let startOpenSaved = "startCook.openSaved"
         static let cookStatus = "cookDetail.status"
+        static let cookSmokerTarget = "cookDetail.smokerTarget"
         static let cookStop = "cookDetail.stop"
         static let cookStopProblem = "cookDetail.stopProblem"
         static let confirmStop = "stop.confirm"

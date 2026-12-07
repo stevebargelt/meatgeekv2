@@ -30,6 +30,15 @@ enum LiveBound {
     /// permission prompt over it (only on a run whose simulator has not
     /// answered it yet). Counts against `push`.
     static let alert: TimeInterval = 5
+    /// `VerifyUITests.testCutsMilestones` (#737): from the screen showing the
+    /// Milestone Pending to it showing Reached. The runner's 20 Readings, 2 s
+    /// apart (40 s), then one `cook_changed` push. Measured 4.2 s (the second
+    /// Reading reached it).
+    static let milestoneReached: TimeInterval = 180
+    /// From Reached to Acknowledged: the rest of the runner's Readings (at
+    /// most 40 s), its 30 s for the last one to land, the acknowledge through
+    /// the API and one `cook_changed` push. Measured 69.6 s.
+    static let milestoneAcknowledged: TimeInterval = 240
     /// A code typed with less than this left in its window can expire before
     /// Microsoft checks it: wait for the next window instead (at most
     /// `totpMargin` + `totpSlack`).
