@@ -103,6 +103,47 @@ attributes above.
 The refusal reason is never returned to the caller (it gets 403 `CLAIM_REFUSED`); the span and the log line
 `claimDevice refused: <reason>` are where it shows.
 
+### One dependency per outbound `fetch` (#819)
+
+The distro instruments `node:http`/`node:https` (Cosmos DB, managed-identity tokens) but not Node's global `fetch`.
+So every client the API builds on `fetch` wraps it in `tracedFetch` (`apps/api/src/shared/telemetry/traced-fetch.ts`),
+which records each call as one CLIENT span in the active request's or trigger's trace. Each lands as one
+`dependencies` row of type `HTTP`, with the request's `operation_Id`:
+
+| Caller                                                                         | `target`                        | `name`                                   | When                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------- | ---------------------------------------- | ------------------------------------------------------------- |
+| IoT Hub twin read (`shared/iothub/device-twin.ts`)                             | `<hub>.azure-devices.net`       | `GET /twins/<deviceId>`                  | `GET /devices` (connection), claim, release, active-Cook sync |
+| IoT Hub twin write                                                             | the same                        | `PATCH /twins/<deviceId>`                | claim, release, active-Cook sync                              |
+| SignalR management (`shared/signalr/signalr-management.ts`)                    | `<service>.service.signalr.net` | `POST /api/hubs/meatgeek/:generateToken` | `POST /negotiate`                                             |
+| Key Vault sign for the APNs provider token (`shared/apns/key-vault-signer.ts`) | `<vault>.vault.azure.net`       | `POST /keys/<key>//sign`                 | when the provider token is minted                             |
+| OTLP forward (`functions/otlp/otlp-ingest.ts`)                                 | the ingestion endpoint's host   | `POST <path>`                            | `POST /otlp/v1/{traces,metrics}`                              |
+
+`resultCode` is the HTTP status (`0` when no answer came: a network failure or the 10 s timeout, with `error.type` in
+`customDimensions`); `success` is false on a throw or a status of 400 or more. Readings reach the web app through the
+Functions SignalR output binding, which the host sends, so a Reading push makes no row here.
+
+What a row carries: method, host, a non-default port, the URL without its query, the status. Never a header (so no
+`Authorization`), never the query (the SignalR `userId`, the `api-version`), never an error message. A SignalR path
+segment after `users/`, `groups/` or `connections/` is recorded as `{userId}`, `{group}` or `{connectionId}`. A Device
+id may appear in a twin path, as it does in the API's log lines.
+
+```kql
+dependencies
+| where timestamp > ago(1h)
+| where target has 'azure-devices' or target has 'service.signalr.net'
+| project timestamp, name, target, resultCode, success, duration, operation_Id
+| order by timestamp desc
+```
+
+Twin read latency and failures per hour:
+
+```kql
+dependencies
+| where timestamp > ago(24h) and target has 'azure-devices' and name startswith 'GET /twins/'
+| summarize calls = count(), failed = countif(success == false), p50 = percentile(duration, 50),
+    p95 = percentile(duration, 95), statuses = make_set(resultCode) by bin(timestamp, 1h)
+```
+
 ### Metrics
 
 Recorded through the meter `meatgeek-api` and exported to `customMetrics`, pre-aggregated per minute (one

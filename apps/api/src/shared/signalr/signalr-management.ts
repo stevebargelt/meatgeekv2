@@ -2,6 +2,7 @@ import { ManagedIdentityCredential } from '@azure/identity';
 import type { TokenCredential } from '@azure/core-auth';
 
 import { HUB_NAME } from '../../functions/signalr/envelope';
+import { tracedFetch } from '../telemetry/traced-fetch';
 
 /**
  * HAR-57 (MG-30) — the API's client for the Azure SignalR Service data-plane
@@ -243,6 +244,28 @@ export class SignalRManagementClient implements SignalRManagementPort {
   }
 }
 
+/** The data-plane path segments whose next segment names a user, group or connection. */
+const SIGNALR_PATH_PLACEHOLDERS: Readonly<Record<string, string>> = {
+  users: '{userId}',
+  groups: '{group}',
+  connections: '{connectionId}',
+};
+
+/**
+ * #819: the path a SignalR management call records in telemetry. A User id
+ * (`/users/{tid:oid}`), a group or a connection id in the path becomes a
+ * placeholder, so no dependency row carries one.
+ */
+export function signalRPathTemplate(pathname: string): string {
+  const segments = pathname.split('/');
+  return segments
+    .map((segment, i) => {
+      const placeholder = i > 0 ? SIGNALR_PATH_PLACEHOLDERS[segments[i - 1]] : undefined;
+      return placeholder && segment !== '' && !segment.startsWith(':') ? placeholder : segment;
+    })
+    .join('/');
+}
+
 let shared: SignalRManagementClient | undefined;
 
 /**
@@ -255,7 +278,9 @@ export function getSignalRManagementClient(): SignalRManagementClient {
   if (!shared) {
     shared = new SignalRManagementClient(resolveSignalRServiceUri(), HUB_NAME, {
       credential: new ManagedIdentityCredential(),
-      fetch: (input, init) => fetch(input, init),
+      fetch: tracedFetch((input, init) => fetch(input, init), {
+        pathTemplate: signalRPathTemplate,
+      }),
     });
   }
   return shared;
