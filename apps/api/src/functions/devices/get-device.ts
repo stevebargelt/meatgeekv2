@@ -44,7 +44,10 @@ export async function getDeviceHandler(
     if (ownership.status !== 'owned') {
       return deviceNotFound(correlationId, context, ownership.requestCharge);
     }
-    const connected = await withConnections([ownership.device], () => deps.getDeviceTwin());
+    const connected = await withConnections([ownership.device], () => deps.getDeviceTwin(), {
+      label: 'getDevice',
+      log: line => context.warn(line),
+    });
     context.log(`getDevice connection ${formatConnectionCounts(connected.counts)}`);
     const live = await withLiveness(connected.devices, () => deps.getTemperatures(), deps.now());
     context.log(`getDevice liveness ${formatLivenessCounts(live.counts)}`);

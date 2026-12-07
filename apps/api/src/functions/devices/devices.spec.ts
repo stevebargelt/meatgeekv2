@@ -388,7 +388,7 @@ describe('GET /devices', () => {
       if (id === 'smoker-3') throw new DeviceTwinError('get_twin');
       return getTwin(id);
     });
-    const { ctx, logs, errors } = context();
+    const { ctx, logs, errors, warnings } = context();
 
     const response = await getDevicesHandler(request(), ctx, deps);
 
@@ -403,7 +403,7 @@ describe('GET /devices', () => {
     expect(header(response, REQUEST_CHARGE_HEADER)).toBe(
       String(QUERY_CHARGE + 4 * TEMPERATURES_QUERY_CHARGE)
     );
-    // Counts only: no device id reaches the log.
+    // The summary line is counts only: no device id reaches it.
     const logged = [...logs, ...errors].join('\n');
     expect(logged).toContain(
       'getDevices connections connected=1 disconnected=0 unknown=0 no_twin=1 failed=2'
@@ -411,6 +411,56 @@ describe('GET /devices', () => {
     for (const id of ['smoker-1', 'smoker-2', 'smoker-3', 'smoker-4']) {
       expect(logged).not.toContain(id);
     }
+    // #806: each failed read is one warning with its device id and code. No
+    // twin (404) is not a failure.
+    expect(warnings).toEqual([
+      'getDevices connection lookup failed device=smoker-2 code=iothub_get_twin_status_500',
+      'getDevices connection lookup failed device=smoker-3 code=iothub_get_twin_failed',
+    ]);
+  });
+
+  describe('#806: a hung twin read', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('does not hold the list past 3 s: that device has no connection or liveness state, the other is unaffected', async () => {
+      const { fake, deps, twins } = setup();
+      fake.seed(device({ id: 'smoker-1', name: 'A' })); // its read never settles
+      fake.seed(device({ id: 'smoker-2', name: 'B' }));
+      twins.addDevice('smoker-1');
+      twins.addDevice('smoker-2').setConnection('smoker-2', {
+        connectionState: 'Connected',
+        lastActivityTime: '2026-11-20T12:00:00Z',
+      });
+      const getTwin = twins.getTwin.bind(twins);
+      jest
+        .spyOn(twins, 'getTwin')
+        .mockImplementation(id => (id === 'smoker-1' ? new Promise(() => undefined) : getTwin(id)));
+      const { ctx, warnings } = context();
+
+      let answered: HttpResponseInit | undefined;
+      const pending = getDevicesHandler(request(), ctx, deps).then(r => (answered = r));
+      await jest.advanceTimersByTimeAsync(2_999);
+      expect(answered).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+      await pending;
+
+      expect(answered?.status).toBe(200);
+      // NOT_KNOWN has no `state`: "Status unknown".
+      expect(answered?.jsonBody).toEqual({
+        devices: [
+          expect.objectContaining({ id: 'smoker-1', connection: UNKNOWN, liveness: NOT_KNOWN }),
+          expect.objectContaining({
+            id: 'smoker-2',
+            connection: { state: 'connected', lastActivityAt: '2026-11-20T12:00:00.000Z' },
+            liveness: { state: 'online', latestReadingAt: null },
+          }),
+        ],
+      });
+      expect(warnings).toEqual([
+        'getDevices connection lookup failed device=smoker-1 code=timeout',
+      ]);
+    });
   });
 
   it('HAR-143: an unconfigured hub makes every device unknown, and the list still answers 200', async () => {
