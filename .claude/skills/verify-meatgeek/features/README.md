@@ -1,7 +1,8 @@
-# MeatGeek web verification map
+# MeatGeek verification map
 
-The maintained source for verifying what a MeatGeek User does in the web app. Read this
-index, then use the feature's file as the recipe. Launch, doctor, drive and cleanup are in
+The maintained source for verifying what a MeatGeek User does in the web app and the iOS
+app. Read this index, then use the feature's file as the recipe (each has an iOS section
+where the app differs). Launch, doctor, drive and cleanup are in
 `../SKILL.md`.
 
 ## Baseline preconditions
@@ -78,4 +79,11 @@ apps/data-pusher/dist/simdevice --count 20 --interval 2s --smoker 231 # Readings
   2026-12-04, after #734); iOS (an open Cook screen follows `cook_changed`, #737) by
   `ios.sh drive cuts-milestones`.
 - [Alarms](./alarms.md): open Alarms on an Active Cook (Device Silent, Smoker out of Range,
-  Food Probe Lost) and Acknowledge. Device Silent by `journeys/device-silent-alarm.mjs`.
+  Food Probe Lost) and Acknowledge. Device Silent by `journeys/device-silent-alarm.mjs`;
+  the other two by the recipe in its Gotchas.
+
+Not mapped, because a simulator and simdevice cannot reach them: push Notifications (Milestone
+reached, Smoker Ready, Alarms) with their Acknowledge action, and the Lock-screen Live
+Activity (`apps/ios/MeatGeek/SystemNotifications.swift`, `apps/api/src/functions/cooks/notifications/`,
+`cook-activity.ts`). They need an iPhone registered for this User, so the owner checks them
+on the phone.

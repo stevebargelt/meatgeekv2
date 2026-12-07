@@ -21,6 +21,12 @@ udid_file() { echo "$VERIFY_RUN_DIR/state/simulator.udid"; }
 recorded_udid() { cat "$(udid_file)" 2>/dev/null || true; }
 products() { ls -d "$DERIVED"/Build/Products/Debug-iphonesimulator/MeatGeek.app 2>/dev/null || true; }
 
+# A drive's evidence folder, empty. An earlier attempt's folder in this run is kept as
+# <folder>.<UTC time>, not overwritten: a failed drive's evidence outlives the retry.
+fresh_out() {
+  if [ -d "$1" ] && [ -n "$(ls -A "$1")" ]; then mv "$1" "$1.$(date -u +%Y%m%dT%H%M%SZ)"; fi
+  mkdir -p "$1"
+}
 lock() {
   if ! mkdir "$REPO/dist/.verify/ios.lock" 2>/dev/null; then
     echo "another iOS verify run holds $REPO/dist/.verify/ios.lock (pid $(cat "$REPO/dist/.verify/ios.lock/pid" 2>/dev/null || echo '?'))" >&2
@@ -55,7 +61,12 @@ cmd_launch() {
 cmd_doctor() {
   local ok=1 udid state
   if xcodebuild -version >/dev/null 2>&1; then echo "ok   $(xcodebuild -version | head -1)"; else echo "FAIL no Xcode"; ok=0; fi
-  "$HERE/verify.sh" doctor | grep -E '^(ok|FAIL)   (az|dev API)' || ok=0
+  # The web doctor's checks minus its :4200 ones: a web server serving an older build says
+  # nothing about the iOS app (it made this print "doctor: FAIL" under all-ok lines).
+  local web
+  web=$("$HERE/verify.sh" doctor 2>&1 | grep -E '^(ok|FAIL) ' | grep -v ':4200' || true)
+  if [ -n "$web" ]; then echo "$web"; else echo "FAIL verify.sh doctor printed no sign-in or API check"; ok=0; fi
+  if grep -q '^FAIL' <<<"$web"; then ok=0; fi
   if [ -n "${VERIFY_RUN_DIR:-}" ] && udid=$(recorded_udid) && [ -n "$udid" ]; then
     state=$(xcrun simctl list devices | grep "$udid" | sed 's/.*(\([A-Za-z]*\)) *$/\1/' || true)
     if [ "$state" = Booted ]; then echo "ok   simulator $udid (this run's) is booted"
@@ -105,7 +116,9 @@ run_test() {
     rm -rf "$out" "$result" "$VERIFY_RUN_DIR/state/$test.log"
     exit 1
   fi
-  if [ $rc = 0 ]; then echo "RESULT PASS ($out)"; else echo "RESULT FAIL (xcodebuild exit $rc; log $VERIFY_RUN_DIR/state/$test.log)"; fi
+  # Token-checked above. A later attempt overwrites the state/ copy, not this one.
+  cp "$VERIFY_RUN_DIR/state/$test.log" "$out/xcodebuild.log"
+  if [ $rc = 0 ]; then echo "RESULT PASS ($out)"; else echo "RESULT FAIL (xcodebuild exit $rc; log $out/xcodebuild.log)"; fi
   return $rc
 }
 
@@ -120,6 +133,7 @@ cmd_drive() {
     export TEST_RUNNER_MEATGEEK_VERIFY_COOK_ID
     echo "cook: $TEST_RUNNER_MEATGEEK_VERIFY_COOK_ID (newest completed)"
     lock
+    fresh_out "$out"
     run_test testCookHistory "$out"
   elif [ "$journey" = start-stop ]; then
     local env
@@ -128,7 +142,18 @@ cmd_drive() {
     [ -x "$SIMDEVICE" ] || { echo "precondition unmet: $SIMDEVICE is not built (make -C apps/data-pusher build)" >&2; exit 1; }
     env=$("$HERE/device.sh") || exit 1
     eval "$env"
-    "$SIMDEVICE" --twin --count 0 >/dev/null 2>&1
+    # Under set -e a failed sync exited 1 with no output (IoT Hub refusing the Device, 2026-12-07).
+    # Its stderr could quote a claim code: drop lines naming one, mask anything shaped like one.
+    local sync_err="$VERIFY_RUN_DIR/state/twin-sync.err" why
+    if ! "$SIMDEVICE" --twin --count 0 >/dev/null 2>"$sync_err"; then
+      why=$(grep -v -i claimcode "$sync_err" || true)
+      why=$(grep -m1 '^simdevice' <<<"$why" || tail -n 1 <<<"$why")
+      why=$(sed -E 's/[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}/<masked>/g' <<<"$why")
+      rm -f "$sync_err"
+      echo "precondition unmet: simdevice could not sync $MEATGEEK_DEVICE_ID's twin: $why" >&2
+      exit 1
+    fi
+    rm -f "$sync_err"
     local claim sender rc=0
     claim=$("$SIMDEVICE" claim-code --state-dir "$MEATGEEK_STATE_DIR" 2>/dev/null || true)
     TEST_RUNNER_MEATGEEK_VERIFY_CLAIM_CODE=$(echo "$claim" | jq -r 'select(.state=="unclaimed") | .claimCode // empty' 2>/dev/null || true)
@@ -137,7 +162,7 @@ cmd_drive() {
     TEST_RUNNER_MEATGEEK_VERIFY_RUN_ID=$(basename "$VERIFY_RUN_DIR")
     export TEST_RUNNER_MEATGEEK_VERIFY_RUN_ID
     lock
-    mkdir -p "$out"
+    fresh_out "$out"
     # Readings for the whole test: --twin, so each carries the Cook the twin names.
     "$SIMDEVICE" --twin --count 150 --interval 2s --smoker 231 > "$out/simdevice.log" 2>&1 &
     sender=$!
@@ -168,13 +193,12 @@ drive_cuts_milestones() {
   jq -e --arg d "$MEATGEEK_DEVICE_ID" '[.. | objects | select(.id? == $d)] | length > 0' <<<"$devices" >/dev/null \
     || { echo "precondition unmet: $MEATGEEK_DEVICE_ID is not this account's; run ios.sh drive start-stop once to claim it" >&2; exit 1; }
   lock
-  rm -rf "$out"
-  mkdir -p "$out"
+  fresh_out "$out"
   : > "$out/runner.log"
   note() { echo "$*" | tee -a "$out/runner.log"; }
   for leftover in $("$HERE/verify.sh" api GET '/cooks?limit=100' | sed '$d' \
       | jq -r --arg d "$MEATGEEK_DEVICE_ID" '.cooks[] | select(.status=="active" and .deviceId==$d) | .id'); do
-    note "stopping a Cook an earlier run left on $MEATGEEK_DEVICE_ID: $leftover ($("$HERE/verify.sh" api POST "/cooks/$leftover/stop" | tail -1))"
+    note "stopping a Cook an earlier run left on $MEATGEEK_DEVICE_ID: $leftover ($(stop_cook "$leftover"))"
   done
   cook_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
   # Set before the start: a start that times out may still have made the Cook.
@@ -237,12 +261,29 @@ drive_cuts_milestones() {
   return $rc
 }
 
+# A Cook stop through the API, retried while it answers 503 DEVICE_TWIN_UPDATE_FAILED: the Cook
+# is stopped but the Device's twin still names it (scripts/cook.mjs does the same for web.mjs).
+stop_cook() {
+  local id=$1 out status i
+  for i in 1 2 3 4 5 6; do
+    out=$("$HERE/verify.sh" api POST "/cooks/$id/stop")
+    status=$(tail -n 1 <<<"$out")
+    if [ "$status" != "HTTP 503" ] || ! grep -q DEVICE_TWIN_UPDATE_FAILED <<<"$out"; then break; fi
+    if [ "$i" -lt 6 ]; then sleep 5; fi
+  done
+  if [ "$status" = "HTTP 503" ] && grep -q DEVICE_TWIN_UPDATE_FAILED <<<"$out"; then
+    echo "$status: the Device's twin still names $id; run verify.sh api POST /cooks/$id/stop until it answers 200"
+  else
+    echo "$status"
+  fi
+}
+
 # drive_cuts_milestones' Cook, stopped once: on the normal path, or from the EXIT trap.
 cuts_stop_cook() {
   [ -n "${CUTS_COOK_ID:-}" ] || return 0
   local id=$CUTS_COOK_ID
   CUTS_COOK_ID=
-  echo "stopped Cook $id: $("$HERE/verify.sh" api POST "/cooks/$id/stop" | tail -1)" | tee -a "$CUTS_OUT/runner.log"
+  echo "stopped Cook $id: $(stop_cook "$id")" | tee -a "$CUTS_OUT/runner.log"
 }
 
 cuts_cleanup() {

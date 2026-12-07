@@ -8,14 +8,23 @@ shown. A finished Cook shows no Alarms, even when its stored Cook has some.
 
 - `device-silent` `Device Silent: not Live for 2 minutes, since <time>`: the Device sent no
   Reading for 3 reading intervals (not Live), and stayed that way for 2 minutes. The API's
-  30 s timer `deviceSilentAlarms` raises it (#756). A Reading clears it.
-- `smoker-out-of-range` `Smoker out of Range at <temp> (target <temp>), since …`: raised only
-  after Smoker Ready (two Readings in a row inside target ± range), when the Smoker reads
-  outside the range.
+  30 s timer `deviceSilentAlarms` raises it (#756). A Reading clears it. Timing is by the
+  server's arrival time; a Cook that hears nothing after its start gets it about 2–2.5 minutes
+  after the start.
+- `smoker-out-of-range` `Smoker out of Range at <temp> (target <temp>), since …`: needs a Smoker
+  target and Smoker Ready (two Readings in a row inside target ± range; ±25 °F unless the User
+  set a default). Raised once the Smoker has read outside the range on every Reading for
+  2 minutes, by Reading timestamps; an inside Reading restarts the count. It is raised on a
+  Reading, never by the clock. Cleared by two Readings in a row back inside, a Smoker target
+  change, or Stop.
 - `food-probe-lost` `Food Probe Lost for <Cut> on Food Port N, since …`: a Food Port with a Cut
-  stops reading (#621).
-- `acknowledge` `button "Acknowledge"` in the Alarm → `POST /cooks/{id}/alarms/{alarmId}/acknowledge`;
-  the Alarm then reads `Acknowledged <time>` and stays until it clears.
+  sends no temperature on every Reading for 30 s, by Reading timestamps (#621). Cleared by two
+  Readings in a row with a temperature on that port, or when the Cut leaves the port; once the
+  Cut is gone the Alarm reads `Food Probe Lost on Food Port N, since …`.
+- `acknowledge` `button "Acknowledge"` in the Alarm → `POST /cooks/{id}/alarms/{alarmId}/acknowledge`
+  (percent-encode the id: it contains `:`); the Alarm then reads `Acknowledged <time>` and stays
+  until it clears. It answers 200 also when already acknowledged or cleared, 404 for an unknown
+  Alarm, 409 when the Cook is not running. Acknowledging stops the Notification's repeats.
 
 ## How to get to it (user POV)
 
@@ -51,7 +60,10 @@ Preconditions:
   Readings and the page read the Cook 0 times. The Alarm showed 4 minutes after the last Reading
   with 1 read, on `cook_changed`. It showed Acknowledged after the API acknowledge, and cleared
   1.4 s after the next Reading. It stops the Cook through the API if anything fails after the
-  start.
+  start. PASS again on 2026-12-07 at 9e716c32 (`dist/.verify/20261207T014805Z-17005`): 0 Cook reads in
+  phase 1, the Alarm showed with 1 read and cleared 22 s after the next Reading. The attempt before it
+  failed in phase 4 because IoT Hub refused the Device's connection (simdevice exited 1), and its stop
+  answered 503 (start-stop-cook.md, `twin-retry`).
 - **Fails when** a Reading announces `cook_changed` when nothing the Owner sees changed: phase 1
   failed on dev 2026-12-05 (owner check 760.2, #784), before #785. A Cook with no Cuts
   announced on its first Reading.
@@ -63,7 +75,33 @@ Preconditions:
 - Since #760, raising, acknowledging and clearing an Alarm each send `cook_changed`, and an open
   Cook page reads the Cook again by itself. Never reload in this journey: a reload would hide a
   missing announcement.
-- Smoker out of Range and Food Probe Lost are not proven here yet. Smoker out of Range needs
-  Smoker Ready first (send in-range Readings, then out-of-range ones).
-- Alarms also push Notifications to the User's phone when it is registered; the Verification
-  Device's Cooks belong to whoever runs the journey.
+- The Device Silent journey's Cook has no Smoker target, on purpose. With a target near 225 °F,
+  Smoker Ready comes on the second Reading and announces `cook_changed`, and phase 1's
+  "0 Cook reads" fails.
+- Smoker out of Range and Food Probe Lost have no journey; the recipe below was driven on dev on
+  2026-12-07 with the Cook started through the API and its page open: Food Probe Lost showed 33 s after
+  the first Reading, Smoker out of Range 134 s into the 300 °F Readings (`Smoker out of Range at 300 °F
+  (target 225 °F), since …`), the page's Acknowledge set `acknowledgedAt`, and both cleared 4 s after the
+  in-range Readings, with no reload. Recipe, on one Cook started with
+  `Smoker target (°F)` 225 and a Cut on Food Port 1 (keep the page open):
+  `simdevice --twin --count 20 --interval 2s --no-food 1` gives Smoker Ready and, about 30 s in,
+  `data-kind="foodProbeLost"`; then `simdevice --twin --count 62 --interval 2s --smoker 300 --no-food 1`
+  gives `smokerOutOfRange` after 2 minutes; `simdevice --twin --count 2 --interval 2s --smoker 225`
+  clears both. simdevice never sends Food 3 or 4, so a Cut there raises Food Probe Lost with no
+  flag. Do not shorten the waits with `--start`/`--step`: Readings stamped ahead of the clock make
+  later ones count for nothing until the clock catches up, and the Alarm never clears.
+- Alarms also push time-sensitive Notifications (category `ALARM_RAISED`, with an Acknowledge
+  action) to the Owner's registered phones every 2 minutes until acknowledged or cleared; the
+  title is `<Cook>: Device Silent, not Live for 2 minutes`, `<Cook>: Food
+  Probe Lost for <Cut> on Food Port N`, …. The Verification Device's Cooks belong to whoever
+  runs the journey, so their phone gets them. simdevice cannot drive the Notification, its
+  action or the Lock-screen line: those need a registered iPhone.
+
+## iOS
+
+Open Alarms show above everything on an Active Cook's screen, under `Alarm`:
+`cookDetail.alarm.<id>` reads `Device Silent: not Live for 2 minutes`, `Smoker out of Range at
+<temp> (target <temp>)` or `Food Probe Lost: <Cut> on Food Port N` (no `since`), with
+`Acknowledge` (`Acknowledging…`; `cookDetail.acknowledgeAlarm.<id>`), then `Acknowledged` with no
+time; a failure shows in `cookDetail.acknowledgeAlarmProblem`. The Lock-screen Live Activity
+shows only Smoker out of Range (red, then `· Acknowledged`). No `ios.sh drive` covers Alarms.

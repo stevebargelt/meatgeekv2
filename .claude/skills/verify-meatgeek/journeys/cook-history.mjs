@@ -18,7 +18,11 @@ export default async function ({ page, shot, step, api }) {
     .getByRole('link', { name: 'Cooks', exact: true })
     .click();
   await expect(page).toHaveURL(/\/cooks$/);
-  const link = page.getByRole('link', { name: newest.name }).first();
+  // By its id: names are not unique, and a name can be part of another Cook's name.
+  const link = page
+    .getByRole('table')
+    .getByRole('link', { name: newest.name, exact: true })
+    .and(page.locator(`[href="/cooks/${encodeURIComponent(newest.id)}"]`));
   await expect(link).toBeVisible();
   await shot('cooks-list');
 

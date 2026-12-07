@@ -13,9 +13,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -47,6 +49,11 @@ if (!evidenceDir) {
     'VERIFY_EVIDENCE_DIR is not set: run `verify.sh run-dir` and export what it prints.'
   );
   process.exit(2);
+}
+// An earlier attempt of this journey in this run is kept as <journey>.<UTC time>, not
+// overwritten: a failed drive's evidence outlives the retry.
+if (existsSync(evidenceDir) && readdirSync(evidenceDir).length) {
+  renameSync(evidenceDir, `${evidenceDir}.${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`);
 }
 mkdirSync(evidenceDir, { recursive: true });
 const log = line => {
