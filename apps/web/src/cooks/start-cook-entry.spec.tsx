@@ -11,6 +11,7 @@ import {
   makeCook,
   type RecordedRequest,
 } from '../test/fakes';
+import { accessibleDescription } from '../test/a11y';
 import { renderPages } from '../test/render';
 import { START_COOK_BLOCKED } from './start-cook-entry';
 
@@ -211,14 +212,14 @@ describe('start a cook from the Cooks page', () => {
 
     const form = await openForm();
     const picker = within(form).getByLabelText('Device');
-    const pickerField = picker.closest('label') as HTMLElement;
     expect(picker.getAttribute('aria-invalid')).toBeNull();
-    expect(pickerField.querySelector('.field-error')).toBeNull();
+    expect(picker.getAttribute('aria-describedby')).toBeNull();
 
     await userEvent.type(within(form).getByLabelText(/^Name/), 'Ribs');
     await userEvent.click(within(form).getByRole('button', { name: 'Start' }));
 
-    expect(pickerField.querySelector('.field-error')?.textContent).toBe('Choose a Device.');
+    expect(accessibleDescription(picker)).toBe('Choose a Device.');
+    expect(within(form).getByRole('combobox', { name: 'Device' })).toBe(picker);
     expect(picker.getAttribute('aria-invalid')).toBe('true');
     expect(posts(requests)).toHaveLength(0);
   });

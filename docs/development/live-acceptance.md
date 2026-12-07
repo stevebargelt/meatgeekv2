@@ -1606,8 +1606,10 @@ MEATGEEK_LIVE_TOTP_SECRET, MEATGEEK_LIVE_DEVICE_ID, MEATGEEK_LIVE_CLAIM_CODE (â€
   `xcodebuild` only as exported `TEST_RUNNER_*` variables, and the claim code
   is read from simdevice's output into a variable. simdevice gets `PATH`,
   `HOME` and its `MEATGEEK_*` variables only; its own output stays in a
-  temporary directory the runner deletes, and only its stderr's first line is
-  printed, with anything shaped like a claim code masked.
+  temporary directory the runner deletes. When a simdevice step fails, or the
+  sender stops before the test ends, the runner prints the first and the last 5 non-empty lines of its stderr (the
+  first is the routine `iothub: hub assigned`; the reason is at the end), each
+  as a `run-live-proof:` line with anything shaped like a claim code masked.
 - **The job's log** shows only the `PASS`/`FAIL`/`SKIP`, `METRIC` and runner
   lines while the proof runs; the raw output goes to a file. The job's leak
   check (`.github/scripts/web-acceptance-leak-check.cjs`, as in
