@@ -776,43 +776,42 @@ describe('redact', () => {
 });
 
 describe('livePanelConnection (step 5)', () => {
-  it('is connected while waiting for a first reading or live', () => {
-    expect(livePanelConnection('waiting', 'Waiting')).toBe('connected');
-    expect(livePanelConnection('live', 'Live')).toBe('connected');
-  });
-
-  it("is connected when the backfill is the last run's old reading on a standing device", () => {
-    // HAR-101, Deploy Dev App run 44833909340: the panel connected, backfilled
-    // a reading from the previous run and opened stale.
-    expect(livePanelConnection('stale', 'No reading for 24 min 13 s')).toBe('connected');
-    expect(livePanelConnection('stale', 'No reading for 31 s')).toBe('connected');
+  it('is connected while it shows a Device state, whatever the Reading age (#297)', () => {
+    expect(livePanelConnection('live', 'Live · last Reading 2 s ago')).toBe('connected');
+    expect(livePanelConnection('unknown', 'Status unknown')).toBe('connected');
+    // HAR-101, Deploy Dev App run 44833909340: the panel connected and
+    // backfilled a reading from the previous run.
+    expect(livePanelConnection('online', 'Online · last Reading 24 min 13 s ago')).toBe(
+      'connected'
+    );
+    expect(livePanelConnection('offline', 'Offline · no Readings yet')).toBe('connected');
   });
 
   it('is not connected while connecting, reconnecting or signed out', () => {
     expect(livePanelConnection('connecting', 'Connecting…')).toBe(
       'not connected (data-state connecting, badge "Connecting…")'
     );
-    expect(livePanelConnection('stale', 'Reconnecting…')).toBe(
-      'not connected (data-state stale, badge "Reconnecting…")'
+    expect(livePanelConnection('reconnecting', 'Reconnecting…')).toBe(
+      'not connected (data-state reconnecting, badge "Reconnecting…")'
     );
-    expect(livePanelConnection('stale', 'Sign in again')).toBe(
-      'not connected (data-state stale, badge "Sign in again")'
+    expect(livePanelConnection('signed-out', 'Sign in again')).toBe(
+      'not connected (data-state signed-out, badge "Sign in again")'
     );
   });
 
   it('has given up only on "Sign in again", after which the app tries nothing more', () => {
-    expect(livePanelGaveUp('stale', 'Sign in again')).toBe(true);
-    expect(livePanelGaveUp('stale', ' Sign in again ')).toBe(true);
-    expect(livePanelGaveUp('stale', 'Reconnecting…')).toBe(false);
+    expect(livePanelGaveUp('signed-out', 'Sign in again')).toBe(true);
+    expect(livePanelGaveUp('signed-out', ' Sign in again ')).toBe(true);
+    expect(livePanelGaveUp('reconnecting', 'Reconnecting…')).toBe(false);
     expect(livePanelGaveUp('connecting', 'Connecting…')).toBe(false);
-    expect(livePanelGaveUp('stale', 'No reading for 24 min 0 s')).toBe(false);
+    expect(livePanelGaveUp('online', 'Online · last Reading 24 min 0 s ago')).toBe(false);
     expect(livePanelGaveUp(null, null)).toBe(false);
   });
 
   it('is not connected for a missing panel or badge copy it does not know', () => {
     expect(livePanelConnection(null, null)).toBe('not connected (data-state none, badge "")');
-    expect(livePanelConnection('stale', 'No reading for')).toMatch(/^not connected/);
-    expect(livePanelConnection('stale', 'Offline')).toMatch(/^not connected/);
+    expect(livePanelConnection('stale', 'No reading for 31 s')).toMatch(/^not connected/);
+    expect(livePanelConnection('waiting', 'Waiting')).toMatch(/^not connected/);
   });
 });
 
