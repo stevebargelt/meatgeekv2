@@ -36,26 +36,19 @@ public final class StartCookModel {
         "Starting the cook got no answer. It may have started: tap Start again to check, which cannot start it twice."
 
     /// #656: `noAnswerMessage`, then the step each attempt was stuck in
-    /// (`RequestProgress`), so the live proof reports a silent token apart
-    /// from a request that never came back. Plain when no step is known.
+    /// (`Resend.noAnswerMessage(_:waitedFor:)`).
     public nonisolated static func noAnswerMessage(waitedFor waits: [RequestWait?]) -> String {
-        guard waits.contains(where: { $0 != nil }) else { return noAnswerMessage }
-        let steps = waits.enumerated().map { index, wait in
-            "Attempt \(index + 1): \(wait?.description ?? "no answer")."
-        }
-        return "\(noAnswerMessage) (\(steps.joined(separator: " ")))"
+        Resend.noAnswerMessage(noAnswerMessage, waitedFor: waits)
     }
 
     /// #480: how long one attempt (the access token, then `POST /cooks`) may
-    /// take before it is given up and the same request sent again. Neither
-    /// step has a bound of its own short enough: MSAL's silent token is a
-    /// callback with none, and URLSession waits 60 s for a request that went
-    /// out on a connection that answers nothing.
-    public nonisolated static let attemptTimeout: Duration = .seconds(10)
+    /// take before it is given up and the same request sent again
+    /// (`Resend.attemptTimeout`).
+    public nonisolated static let attemptTimeout = Resend.attemptTimeout
     /// Attempts per tap, each with the same id, so a resend after one that
     /// did reach the API replays that cook (200) instead of starting another.
     /// Start ends within `attemptTimeout * attempts`.
-    public nonisolated static let attempts = 2
+    public nonisolated static let attempts = Resend.attempts
 
     public nonisolated static let chooseDeviceMessage = "Choose a device."
 
@@ -189,42 +182,34 @@ public final class StartCookModel {
         // activity here for the cook this phone starts itself.
         let phone = cooks.notifications?.registeredTokenID
         let session = cooks.session
-        var answer: Operations.StartCook.Output?
-        // #656: the step each given-up attempt was waiting for.
-        var waits: [RequestWait?] = []
-        // #480: an attempt that has not answered by its deadline is given up
-        // (its late answer is dropped) and the same body sent again.
-        for _ in 0..<Self.attempts where answer == nil {
-            let progress = RequestProgress()
-            do {
-                answer = try await RequestProgress.$current.withValue(progress) {
-                    try await Deadline.within(Self.attemptTimeout, sleep: sleep) {
-                        try await session.perform { api in
-                            try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
-                        }
-                    }
+        let output: Operations.StartCook.Output
+        do {
+            // #480: an attempt that has not answered by its deadline is given
+            // up (its late answer is dropped) and the same body sent again.
+            switch try await Resend.run(sleep: sleep, {
+                try await session.perform { api in
+                    try await api.startCook(headers: .init(xPushTokenId: phone), body: .json(body))
                 }
-            } catch is DeadlinePassed {
-                waits.append(progress.waitingFor)
-                continue
-            } catch is CancellationError {
-                // Whoever ran Start went away: no resend, nothing to show.
-                // A request URLSession cancelled while Start's caller is
-                // still here is no answer, and the cook may exist: say so,
-                // as the screen did before #492 (in other words).
-                if !Task.isCancelled {
-                    outcome = .problem(APIProblem(message: SessionModel.interruptedMessage))
-                }
-                return nil
-            } catch SessionError.sessionEnded {
-                return nil
-            } catch {
-                outcome = .problem(APIProblem(error: error))
+            }) {
+            case .answered(let answered):
+                output = answered
+            case .noAnswer(let waits):
+                outcome = .problem(APIProblem(message: Self.noAnswerMessage(waitedFor: waits)))
                 return nil
             }
-        }
-        guard let output = answer else {
-            outcome = .problem(APIProblem(message: Self.noAnswerMessage(waitedFor: waits)))
+        } catch is CancellationError {
+            // Whoever ran Start went away: no resend, nothing to show.
+            // A request URLSession cancelled while Start's caller is
+            // still here is no answer, and the cook may exist: say so,
+            // as the screen did before #492 (in other words).
+            if !Task.isCancelled {
+                outcome = .problem(APIProblem(message: SessionModel.interruptedMessage))
+            }
+            return nil
+        } catch SessionError.sessionEnded {
+            return nil
+        } catch {
+            outcome = .problem(APIProblem(error: error))
             return nil
         }
         switch output {
@@ -396,6 +381,14 @@ public final class CookDetailModel {
     /// The stop confirmation: "Stop <name>?", then what stopping does.
     public nonisolated static func stopConfirmTitle(name: String) -> String { "Stop \(name)?" }
     public nonisolated static let stopConfirmMessage = "The cook is marked completed and the device is told to stop."
+    public nonisolated static let stopNoAnswerMessage =
+        "Stopping the cook got no answer. It may have stopped: tap Stop cook again to check, which is safe either way."
+
+    /// #761: `stopNoAnswerMessage`, then the step each attempt was stuck in
+    /// (`Resend.noAnswerMessage(_:waitedFor:)`).
+    public nonisolated static func stopNoAnswerMessage(waitedFor waits: [RequestWait?]) -> String {
+        Resend.noAnswerMessage(stopNoAnswerMessage, waitedFor: waits)
+    }
 
     public let cookID: String
     public private(set) var state: State = .loading
@@ -419,6 +412,8 @@ public final class CookDetailModel {
     public private(set) var chart: CookChartModel?
 
     @ObservationIgnored private let cooks: CooksModel
+    /// What `Resend.attemptTimeout` is measured with, for Stop.
+    @ObservationIgnored private let sleep: LiveSleep
     @ObservationIgnored private let firstLoad = FirstLoad()
     /// Whether the screen is showing, and the scene phase: passed on to the live
     /// panel, including one made after the cook loads.
@@ -432,9 +427,10 @@ public final class CookDetailModel {
     /// (a stop, a reload, `cook_stopped`) is dropped.
     @ObservationIgnored private var shown = 0
 
-    public init(cookID: String, cooks: CooksModel) {
+    public init(cookID: String, cooks: CooksModel, sleep: @escaping LiveSleep = LiveServices.realSleep) {
         self.cookID = cookID
         self.cooks = cooks
+        self.sleep = sleep
     }
 
     /// The first time the screen shows: `GET /cooks/{cookId}`. Later calls
@@ -482,15 +478,36 @@ public final class CookDetailModel {
 
     /// `POST /cooks/{cookId}/stop`, after the screen has asked. The stopped
     /// cook replaces the shown one, and the lists have it.
+    ///
+    /// #761: an attempt that has not answered by its deadline is given up
+    /// and the same stop sent again (`Resend`), which is safe: stopping a
+    /// stopped cook answers 200 with it. When no attempt answers, the stop
+    /// fails with `stopNoAnswerMessage(waitedFor:)`, and Stop cook can be
+    /// tapped again.
     public func stop() async {
         guard case .loaded(let cook) = state, stopState != .stopping else { return }
         stopState = .stopping
         let id = cook.id
+        let session = cooks.session
         let output: Operations.StopCook.Output
         do {
-            output = try await cooks.session.perform { api in try await api.stopCook(path: .init(cookId: id)) }
+            switch try await Resend.run(sleep: sleep, {
+                try await session.perform { api in try await api.stopCook(path: .init(cookId: id)) }
+            }) {
+            case .answered(let answered):
+                output = answered
+            case .noAnswer(let waits):
+                stopState = .failed(APIProblem(message: Self.stopNoAnswerMessage(waitedFor: waits)))
+                return
+            }
         } catch SessionError.sessionEnded {
             stopState = .idle
+            return
+        } catch is CancellationError {
+            // Whoever ran Stop went away: no resend, nothing to show. A
+            // request URLSession cancelled while Stop's caller is still here
+            // is no answer, and the cook may have stopped: say so.
+            stopState = Task.isCancelled ? .idle : .failed(APIProblem(message: SessionModel.interruptedMessage))
             return
         } catch {
             stopState = .failed(APIProblem(error: error))
