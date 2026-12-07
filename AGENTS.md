@@ -162,7 +162,7 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   environment variables.
 - Check required to merge (branch protection on `main`): `check` alone, the last job in `ci.yml`. It needs every other
   CI/CD Pipeline job and fails when any of them failed or was cancelled; a skipped job counts as passing
-  (`shell-portability` runs on a pull request only when it changes a shell script; see
+  (`shell-portability` runs on a pull request or a push to `main` only when it changes a shell script; see
   [shell checks](docs/development/ci-cd.md#shell-and-workflow-checks)). A new job in `ci.yml` goes in `check`'s
   `needs` (`libs/api-interfaces/src/lib/ci-check-job.spec.ts` fails until it does), and `check` is never renamed.
   Outside CI/CD Pipeline nothing gates the merge: `ios.yml` runs on the iOS paths only (one run per pull request or

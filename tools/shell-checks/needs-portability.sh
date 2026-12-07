@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 #
-# needs-portability.sh: whether a pull request's changed files give
-# portability.sh anything to find (#643). Reads one repository path per line on
-# stdin, prints `true` or `false`, exits 0. CI's shell-changes job feeds it the
-# pull request's files and runs the macOS shell-portability job only on `true`.
+# needs-portability.sh: whether a pull request's or a push's changed files
+# give portability.sh anything to find (#643, #812). Reads one repository path
+# per line on stdin, prints `true` or `false`, exits 0. CI's shell-changes job
+# feeds it the pull request's files, or a push to main's
+# (push-changed-files.sh), and runs the macOS shell-portability job only on
+# `true`. The one rule for both events.
 #
 #   gh api repos/OWNER/REPO/pulls/N/files --paginate --jq '.[].filename' \
 #     | bash tools/shell-checks/needs-portability.sh
