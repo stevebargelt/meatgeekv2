@@ -17,7 +17,7 @@ export type TelemetryProperties = Record<string, string>;
 export interface TelemetrySink {
   trackEvent(event: { name: string }, properties?: TelemetryProperties): void;
   trackMetric(metric: { name: string; average: number }, properties?: TelemetryProperties): void;
-  /** The app shows `path` (pathname and query); a page view when it differs from the last. */
+  /** The app shows `path` (pathname and query). RUM's sink decides which are page views. */
   trackPageView(path: string): void;
 }
 

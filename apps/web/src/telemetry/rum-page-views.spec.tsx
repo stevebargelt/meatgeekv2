@@ -12,7 +12,7 @@ import {
   jsonResponse,
 } from '../test/fakes';
 import { startRum, type RumSdkConfig } from './rum';
-import { setTelemetrySink } from './telemetry';
+import { setTelemetrySink, trackEvent } from './telemetry';
 
 // Browser RUM's page views (#787), end to end: the web app as main.tsx
 // renders it (bootstrap, BrowserRouter on jsdom's real history, StrictMode),
@@ -22,15 +22,12 @@ import { setTelemetrySink } from './telemetry';
 // The clock is fake: the SDK's own timers (batching, route tracking) and
 // jsdom's history events run when the test advances it.
 
+// bootstrap starts the real MSAL instance; the provider below ignores it, and
+// the pages get the fake from useMsal.
 const mockMsal = createFakeMsal();
 jest.mock('@azure/msal-react', () => ({
   MsalProvider: ({ children }: { children: unknown }) => children,
   useMsal: () => ({ instance: mockMsal, accounts: mockMsal.getAllAccounts(), inProgress: 'none' }),
-}));
-// bootstrap's default MSAL instance, replaced by the fake the hook above returns.
-jest.mock('../auth/msal', () => ({
-  createMsalInstance: () => mockMsal,
-  restoreActiveAccount: () => undefined,
 }));
 
 const RUM =
@@ -38,6 +35,7 @@ const RUM =
   'IngestionEndpoint=https://westus2-0.in.applicationinsights.azure.com/';
 const CONFIG: AppConfig = { ...TEST_CONFIG, rumConnectionString: RUM };
 const API = TEST_CONFIG.apiBaseUrl;
+const INGESTION = 'https://westus2-0.in.applicationinsights.azure.com/';
 const ORIGIN = window.location.origin;
 
 /** One telemetry item as the SDK serialises it for ingestion. */
@@ -154,6 +152,15 @@ function click(name: string) {
   fireEvent.click(screen.getByRole('link', { name }));
 }
 
+// jsdom has no Beacon API; the browsers the app supports all do. The SDK
+// checks for it once, at its first start, before it picks its unload sender.
+beforeAll(() => {
+  Object.defineProperty(window.navigator, 'sendBeacon', {
+    value: () => true,
+    configurable: true,
+  });
+});
+
 beforeEach(() => {
   jest.useFakeTimers();
   api = fakeApi();
@@ -165,6 +172,7 @@ afterEach(() => {
   setTelemetrySink(undefined);
   window.sessionStorage.clear();
   window.history.replaceState(null, '', '/');
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -264,5 +272,50 @@ describe('browser RUM page views', () => {
     await settle();
 
     expect(next.pageViews().map(pv => pv.url)).toEqual([`${ORIGIN}/devices/claim`]);
+  });
+
+  it('sends what is still queued when the page goes away, with a request that outlives the page', async () => {
+    // With the sessionStorage buffer off, nothing sends a queued item later:
+    // it goes at unload or never. The SDK's own senders, as in the browser,
+    // from the shipped config. A synchronous XHR, which a browser refuses
+    // while it dismisses a page, is recorded and goes nowhere.
+    const syncXhrs: string[] = [];
+    jest.spyOn(XMLHttpRequest.prototype, 'open').mockImplementation(function (
+      this: XMLHttpRequest,
+      _method: string,
+      url: string | URL,
+      async?: boolean
+    ) {
+      if (async === false) {
+        syncXhrs.push(String(url));
+      }
+    });
+    jest.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => undefined);
+    jest.spyOn(XMLHttpRequest.prototype, 'setRequestHeader').mockImplementation(() => undefined);
+    let sdk: ApplicationInsights | undefined;
+    const element = await bootstrap({
+      fetchConfig: async () => jsonResponse(200, CONFIG),
+      startRum: config =>
+        startRum(
+          config,
+          async sdkConfig => (sdk = new ApplicationInsights({ config: sdkConfig })),
+          async () => undefined
+        ),
+    });
+    render(<StrictMode>{element}</StrictMode>);
+    await screen.findByRole('heading', { name: 'Devices' });
+    await settle();
+
+    // Queued, and the batch timer has not fired: the page goes away first.
+    trackEvent('queued_at_unload');
+    void sdk?.unload(false);
+
+    // The batch went by fetch keepalive. (Its body is a jsdom Blob, which
+    // Node's Request cannot read, so the request is checked, not its items.)
+    const toIngestion = api.fetchMock.mock.calls
+      .map(([input]) => input)
+      .filter(req => req.url === `${INGESTION}v2/track`);
+    expect(toIngestion.map(req => [req.method, req.keepalive])).toEqual([['POST', true]]);
+    expect(syncXhrs).toEqual([]);
   });
 });
