@@ -192,6 +192,28 @@ describe('restartDueCookActivities with one lockScreen port (#830)', () => {
     expect(lines.filter(line => line.startsWith('warning'))).toEqual([]);
   });
 
+  it('a lockScreen that cannot be built costs that Cook its tick, never the listing warning', async () => {
+    const w = world(recording(restarted('channel-cook-2', 'channel-new')), [
+      cook('cook-1'),
+      cook('cook-2'),
+    ]);
+    const build = w.deps.lockScreen;
+    let builds = 0;
+    w.deps.lockScreen = logger => {
+      builds += 1;
+      if (builds === 1) throw new Error('boom');
+      return build(logger);
+    };
+    const { lines, context } = invocation();
+
+    await restartCookActivitiesHandler(TIMER, context, w.deps);
+
+    expect(w.asked).toEqual(['cook-2']);
+    expect(lines).toEqual([
+      'information activity-restart: due=2 restarted=1 activityStarts=1 accepted=1',
+    ]);
+  });
+
   it("gives the module the invocation's logger", async () => {
     const w = world(recording(restarted('channel-cook-1', 'channel-new')));
     const { lines, context } = invocation();

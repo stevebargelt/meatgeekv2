@@ -65,14 +65,15 @@ export async function restartDueCookActivities(
   const repository = deps.getRepository();
   const due = await repository.listActivityRestartsDue(restartCutoff(deps.now(), afterMs));
   sweep.due = due.length;
-  const lockScreen = deps.lockScreen(logger);
   for (const { id, userId } of due) {
     try {
       const cook = await repository.getStoredCook(userId, id);
       if (!cook || !activityRestartDue(cook, deps.now(), afterMs)) {
         continue;
       }
-      const { outcome } = await lockScreen.restart(cook, async event => {
+      // Built inside the Cook's try: a module that cannot be built costs this
+      // Cook its tick, never the listing's warning.
+      const { outcome } = await deps.lockScreen(logger).restart(cook, async event => {
         // Bookkeeping: the Owner sees no change, so it never announces (#760).
         const result = await applyToActiveCook({ userId, cookId: id, correlationId: id }, event, {
           repository,
