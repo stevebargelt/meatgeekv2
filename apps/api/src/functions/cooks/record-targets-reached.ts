@@ -11,7 +11,7 @@ import { readingsOfCook, smokerReadyAndMilestonesDue } from './active-cook/activ
 import { applyToActiveCook, cookChangedMessage } from './active-cook/active-cook-write';
 import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
 import { notifyOwner, type NotifyOutcome, type NotifyRequest } from './notifications/notifications';
-import type { TemperatureUnit } from './temperature-unit';
+import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
 import { updateCookActivity, updateFailedMessage } from './cook-activity';
 
 /**
@@ -70,7 +70,10 @@ import { updateCookActivity, updateFailedMessage } from './cook-activity';
  * it never delays one, and a failure in it never throws: it costs that
  * update, which is due again with the next batch, never a retry of the batch.
  * Each channel call is logged with the cook id, and a failure before any call
- * (the device's unit, or the write after it) is one warning (#510).
+ * (the device's unit, or the write after it) is one warning (#510). The
+ * production unit lookup, deviceTemperatureUnit (#828), never fails: when the
+ * device cannot be read or is not the owner's, the update goes in °F,
+ * unlogged.
  *
  * FAILURES. An owner read, a device lock read or a cook write that fails, or
  * a Notification left unanswered (a network failure, a 5xx, a 429, the phones
@@ -122,13 +125,7 @@ const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
   getRepository: getCooksRepository,
   notifyOwner: request => notifyOwner(request),
   getActivityChannels: getSharedApnsClient,
-  temperatureUnitOf: async (userId, deviceId) => {
-    const ownership = await getDevicesRepository().getDeviceOwnership(userId, deviceId);
-    if (ownership.status !== 'owned') {
-      throw new Error('device not owned');
-    }
-    return ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
-  },
+  temperatureUnitOf: deviceTemperatureUnit,
   now: () => new Date(),
 };
 

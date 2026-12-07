@@ -1,5 +1,7 @@
 import type { DeviceConfiguration } from '@meatgeekv2/api-interfaces';
 
+import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
+
 /**
  * #705 — a Device's temperature unit and how a °F value is shown in it.
  * Readings, targets and every stored temperature are in °F; a Notification
@@ -8,6 +10,29 @@ import type { DeviceConfiguration } from '@meatgeekv2/api-interfaces';
 
 /** The unit a device shows temperatures in. Readings and targets are in °F. */
 export type TemperatureUnit = DeviceConfiguration['temperatureUnit'];
+
+/**
+ * #828 — the one place the rule is written: a Cook's temperatures are shown
+ * in its Device's unit, °F when that can't be found. Answers the owned
+ * Device's `configuration.temperatureUnit`; answers `fahrenheit` when the
+ * lookup throws, the Device is not the caller's, or no unit is set. Never
+ * throws: on time in the wrong unit beats late.
+ */
+export async function deviceTemperatureUnit(
+  userId: string,
+  deviceId: string,
+  lookup: (userId: string, deviceId: string) => Promise<DeviceOwnership> = getDeviceOwnership
+): Promise<TemperatureUnit> {
+  try {
+    const ownership = await lookup(userId, deviceId);
+    if (ownership.status === 'owned') {
+      return ownership.device.configuration?.temperatureUnit ?? 'fahrenheit';
+    }
+  } catch {
+    // Shown in °F.
+  }
+  return 'fahrenheit';
+}
 
 /**
  * A °F value in the device's unit, as the live panel shows it
