@@ -151,7 +151,7 @@ $S/scripts/ios.sh stop                   # delete this run's simulator (recorded
   has landed, so only `cook_changed` can show it Acknowledged. It stops the Cook whatever
   happens; `runner.log` in the evidence says what it did.
 - Evidence: `$VERIFY_EVIDENCE_DIR/ios-<journey>/` with `N-<name>.png`, `N-<name>.tree.txt`
-  (the accessibility tree), `steps.log`, `simdevice.log` and `xcodebuild.log`; the `.xcresult`
+  (the accessibility tree), `steps.log`, `simdevice.log` and `xcodebuild.log` (claim codes masked); the `.xcresult`
   stays in `$VERIFY_RUN_DIR/state/`. A second drive of a journey keeps the first's folder as
   `ios-<journey>.<UTC time>/`. `drive` deletes its evidence and fails if a token turns up in it.
 - A new journey: a `test…` method in `VerifyUITests` (reuse `Proof`'s steps and the

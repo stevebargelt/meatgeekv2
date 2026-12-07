@@ -116,8 +116,10 @@ run_test() {
     rm -rf "$out" "$result" "$VERIFY_RUN_DIR/state/$test.log"
     exit 1
   fi
-  # Token-checked above. A later attempt overwrites the state/ copy, not this one.
-  cp "$VERIFY_RUN_DIR/state/$test.log" "$out/xcodebuild.log"
+  # Token-checked above. Claim codes are masked on the copy: start-stop hands the test a live
+  # one, and XCTest logs what it types. A later attempt overwrites the state/ copy, not this one.
+  sed -E 's/[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}/<masked>/g' \
+    "$VERIFY_RUN_DIR/state/$test.log" > "$out/xcodebuild.log"
   if [ $rc = 0 ]; then echo "RESULT PASS ($out)"; else echo "RESULT FAIL (xcodebuild exit $rc; log $out/xcodebuild.log)"; fi
   return $rc
 }
