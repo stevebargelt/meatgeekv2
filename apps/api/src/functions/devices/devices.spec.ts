@@ -635,7 +635,7 @@ describe('GET /devices/{id}', () => {
     fake.seed({ ...device(), connectionStatus: 'online' } as Device);
     twins.addDevice('smoker-1');
     twins.failNext('get_twin', 503);
-    const { ctx, logs } = context();
+    const { ctx, logs, warnings } = context();
 
     const response = await getDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps);
 
@@ -645,6 +645,36 @@ describe('GET /devices/{id}', () => {
     expect(logs.join('\n')).toContain('getDevice connection');
     expect(logs.join('\n')).toContain('getDevice liveness live=0 online=0 offline=0 unknown=1');
     expect(logs.join('\n')).not.toContain('smoker-1');
+    // #806: the failed read is one warning naming the device and its code.
+    expect(warnings).toEqual([
+      'getDevice connection lookup failed device=smoker-1 code=iothub_get_twin_status_503',
+    ]);
+  });
+
+  describe('#806: a hung twin read', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('answers at 3 s with the device unknown and logs code=timeout', async () => {
+      const { fake, deps, twins } = setup();
+      fake.seed(device());
+      twins.addDevice('smoker-1');
+      jest.spyOn(twins, 'getTwin').mockImplementation(() => new Promise(() => undefined));
+      const { ctx, warnings } = context();
+
+      let answered: HttpResponseInit | undefined;
+      const pending = getDeviceHandler(request({ params: { id: 'smoker-1' } }), ctx, deps).then(
+        r => (answered = r)
+      );
+      await jest.advanceTimersByTimeAsync(2_999);
+      expect(answered).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(1);
+      await pending;
+
+      expect(answered?.status).toBe(200);
+      expect(answered?.jsonBody).toEqual({ ...device(), connection: UNKNOWN, liveness: NOT_KNOWN });
+      expect(warnings).toEqual(['getDevice connection lookup failed device=smoker-1 code=timeout']);
+    });
   });
 
   it('HAR-143: reads no twin for a device the caller does not own', async () => {

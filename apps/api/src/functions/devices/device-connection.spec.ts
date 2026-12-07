@@ -340,6 +340,40 @@ describe('withConnections', () => {
       expect(jest.getTimerCount()).toBe(0);
     });
 
+    it('starts no read when a slot frees after the budget, and a late answer changes nothing', async () => {
+      // One slot. d0 answers only after the budget: a worker that kept going
+      // would then start d1 (and later d2) on a request that already answered.
+      const started: string[] = [];
+      let answerD0: (twin: DeviceTwin) => void = () => undefined;
+      const twins: DeviceTwinPort = {
+        getTwin: id => {
+          started.push(id);
+          return id === 'd0'
+            ? new Promise<DeviceTwin>(resolve => (answerD0 = resolve))
+            : Promise.resolve(twin({ connectionState: 'Connected' }));
+        },
+        patchDesired: async () => undefined,
+      };
+      const { options, lines } = logged();
+      const result = withConnections(['d0', 'd1', 'd2'].map(device), () => twins, {
+        ...options,
+        limit: 1,
+      });
+
+      await jest.advanceTimersByTimeAsync(CONNECTION_LOOKUP_BUDGET_MS);
+      const { devices } = await result;
+      answerD0(twin({ connectionState: 'Connected' }));
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(started).toEqual(['d0']);
+      expect(devices.map(d => d.connection?.state)).toEqual(['unknown', 'unknown', 'unknown']);
+      expect(lines).toEqual([
+        'getDevices connection lookup failed device=d0 code=timeout',
+        'getDevices connection lookup failed device=d1 code=timeout',
+        'getDevices connection lookup failed device=d2 code=timeout',
+      ]);
+    });
+
     it('clears its timer when every read answers in time', async () => {
       const { twins } = hubWithHung(new Set());
       const result = await withConnections([device('a')], () => twins, logged().options);

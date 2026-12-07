@@ -116,13 +116,6 @@ interface ConnectionRead {
   readonly code?: string;
 }
 
-/** What a device whose read had not answered when the budget ran out reports. */
-const TIMED_OUT: ConnectionRead = Object.freeze({
-  connection: UNKNOWN_CONNECTION,
-  outcome: 'failed',
-  code: 'timeout',
-});
-
 /** A fixed, loggable name for why a read failed. */
 function failureCode(error: unknown): string {
   return error instanceof DeviceTwinError ? error.code : 'unexpected_error';
@@ -181,7 +174,7 @@ async function readConnections(
     const code = failureCode(error);
     return deviceIds.map(() => ({ connection: UNKNOWN_CONNECTION, outcome: 'failed', code }));
   }
-  const reads = new Array<ConnectionRead | undefined>(deviceIds.length);
+  const reads: Array<ConnectionRead | undefined> = [];
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const budget = new Promise<void>(resolve => {
@@ -195,8 +188,7 @@ async function readConnections(
     limit,
     async index => {
       if (expired) return;
-      const read = await readOne(twins, deviceIds[index]);
-      if (!expired) reads[index] = read;
+      reads[index] = await readOne(twins, deviceIds[index]);
     }
   );
   try {
@@ -204,7 +196,13 @@ async function readConnections(
   } finally {
     clearTimeout(timer);
   }
-  return deviceIds.map((_, index) => reads[index] ?? TIMED_OUT);
+  // Built now, with no await after the race: a read that answers later can
+  // write into `reads` but never into this result.
+  // A read with no answer yet, or never started, is a timeout.
+  return deviceIds.map(
+    (_, index) =>
+      reads[index] ?? { connection: UNKNOWN_CONNECTION, outcome: 'failed', code: 'timeout' }
+  );
 }
 
 /** How {@link withConnections} reads and reports. */
