@@ -20,7 +20,10 @@ import { formatLivenessCounts, withLiveness } from './device-liveness';
  *
  * HAR-143: each device carries `connection`, read from its IoT Hub twin (at
  * most 8 twin GETs at once). A twin that cannot be read makes that device
- * `unknown`; it never fails the list. The log line carries counts only.
+ * `unknown`; it never fails the list. The summary line carries counts only.
+ * #806: the twin reads together get 3 s; a device whose read has not
+ * answered by then is `unknown`. Each failed or timed-out read is one warning
+ * with its device id and code.
  *
  * #297: each device also carries `liveness` (./device-liveness.ts): Live,
  * Online or Offline and its latest Reading's time, one Readings query per
@@ -44,7 +47,10 @@ export async function getDevicesHandler(
       .getRepository()
       .listDevicesByOwner(principal.principal.userId);
     context.log(`getDevices returned ${devices.length} (requestCharge=${requestCharge} RU)`);
-    const connected = await withConnections(devices, () => deps.getDeviceTwin());
+    const connected = await withConnections(devices, () => deps.getDeviceTwin(), {
+      label: 'getDevices',
+      log: line => context.warn(line),
+    });
     context.log(`getDevices connections ${formatConnectionCounts(connected.counts)}`);
     const live = await withLiveness(connected.devices, () => deps.getTemperatures(), deps.now());
     context.log(`getDevices liveness ${formatLivenessCounts(live.counts)}`);

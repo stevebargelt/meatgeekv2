@@ -239,9 +239,10 @@ export const suites = [
     prepare: [['bash', 'tools/test-repeat/terraform-tests.sh', 'init']],
     paths: ['apps/infrastructure/**'],
     needs: ['terraform'],
-    // 70.7 s on the first CI run (that run included the providers' first
-    // start). 3 shards: 17 runs, about 20 minutes a job at that rate.
-    shards: 3,
+    // 106-186 s a run on CI by 2026-12 (23 test files, 146 run blocks; it was
+    // 70.7 s at 3 shards). 8 shards: at most 7 runs, about 22 minutes a job at
+    // 186 s, under the README's 25-minute line (#759).
+    shards: 8,
     // Same disarming of ambient Azure auth as validate-infrastructure.
     env: {
       ...TERRAFORM_OFFLINE,

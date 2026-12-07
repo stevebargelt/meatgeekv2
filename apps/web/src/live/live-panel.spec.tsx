@@ -134,6 +134,10 @@ function device(configuration?: Device['configuration']): Device {
   return { ...BRISKET_BOX, configuration };
 }
 
+/** What GET /devices/{id} says when IoT Hub reports the Device connected or not. */
+const ONLINE: Device['liveness'] = { state: 'online', latestReadingAt: null };
+const OFFLINE: Device['liveness'] = { state: 'offline', latestReadingAt: null };
+
 /**
  * Renders /cooks/cook-1 and waits until its first hub connection has started.
  * `gets` holds the answer to each GET the page sent (see trackGets).
@@ -158,10 +162,10 @@ describe('live cook panel', () => {
   beforeEach(stopTheClock);
   afterEach(() => jest.useRealTimers());
 
-  it('shows waiting until the first reading, then live with the pushed values of the cook device only', async () => {
+  it('shows Status unknown and the first-reading note until the first reading, then Live with the pushed values of the cook device only', async () => {
     const { api, hubs } = await openCook({ cook: COOK, device: device() });
 
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     expect(panel().textContent).toContain('Waiting for the first reading…');
     expect(panel().textContent).toContain('up to about 20 s');
     expect(channel('smoker')).toBe('—');
@@ -172,12 +176,12 @@ describe('live cook panel', () => {
     expect(hubs.latest().info.accessToken).toBe('tok-1');
 
     push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 999 });
-    expect(state()).toBe('waiting');
+    expect(state()).toBe('unknown');
     expect(channel('smoker')).toBe('—');
 
     push(hubs, { timestamp: nowIso(), smokerTemp: 225.04, food1Temp: 150, food3Temp: 98.6 });
     expect(state()).toBe('live');
-    expect(badge()).toBe('Live');
+    expect(badge()).toBe('Live · last Reading 0 s ago');
     expect(channel('smoker')).toBe('225 °F');
     expect(channel('food1')).toBe('150 °F');
     expect(channel('food2')).toBe('—');
@@ -195,7 +199,7 @@ describe('live cook panel', () => {
       cook: COOK,
       device: device({ temperatureUnit: 'celsius' }),
     });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     // The device answer can land after the hub starts; wait for the unit.
     push(hubs, { timestamp: nowIso(), smokerTemp: 212, food1Temp: 32 });
     await waitFor(() => expect(channel('smoker')).toBe('100 °C'));
@@ -210,7 +214,7 @@ describe('live cook panel', () => {
       device: celsius,
       deviceAnswer: () => held.promise,
     });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
 
     push(hubs, { timestamp: nowIso(), smokerTemp: 212, food1Temp: 32 });
     expect(state()).toBe('live');
@@ -308,7 +312,7 @@ describe('live cook panel', () => {
   it('shows the reading time and its age, updated every second', async () => {
     fakeTimers();
     const { hubs } = await openCook({ cook: COOK, device: device({ pollingInterval: 10 }) });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
 
     const readingAt = nowIso(-12_000);
     push(hubs, { timestamp: readingAt });
@@ -321,13 +325,13 @@ describe('live cook panel', () => {
     expect(screen.getByTestId('live-reading-time').textContent).not.toBe(before);
   });
 
-  it('goes stale once the reading is older than 3 × the device pollingInterval', async () => {
+  it('is no longer Live once the reading is older than 3 × the device pollingInterval', async () => {
     fakeTimers();
     const { hubs, gets } = await openCook({
       cook: COOK,
-      device: device({ pollingInterval: 10 }),
+      device: { ...device({ pollingInterval: 10 }), liveness: ONLINE },
     });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('online'));
     // Wait until the panel has applied GET /devices/{id}, so the 10 s interval is in effect.
     await waitFor(() => expect(gets('/devices/{id}')).not.toHaveLength(0));
     await act(async () => {
@@ -340,29 +344,157 @@ describe('live cook panel', () => {
     act(() => jest.advanceTimersByTime(29_000));
     expect(state()).toBe('live');
     act(() => jest.advanceTimersByTime(2_000));
-    expect(state()).toBe('stale');
-    expect(badge()).toMatch(/^No reading for 3[01] s$/);
+    expect(state()).toBe('online');
+    expect(badge()).toMatch(/^Online · last Reading 3[01] s ago$/);
 
     // A new reading makes it live again.
     push(hubs, { timestamp: nowIso() });
     expect(state()).toBe('live');
   });
 
-  it('uses a 30 s polling interval (90 s stale threshold) when the device sets none', async () => {
+  it('uses a 30 s polling interval (Live for 90 s) when the device sets none', async () => {
     fakeTimers();
     const { hubs } = await openCook({ cook: COOK, device: device() });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
 
     push(hubs, { timestamp: nowIso() });
     act(() => jest.advanceTimersByTime(89_000));
     expect(state()).toBe('live');
     act(() => jest.advanceTimersByTime(2_000));
-    expect(state()).toBe('stale');
+    expect(state()).toBe('unknown');
     act(() => jest.advanceTimersByTime(9_000));
-    expect(badge()).toMatch(/^No reading for 1 min (39|40) s$/);
+    expect(badge()).toMatch(/^Status unknown · last Reading 1 min (39|40) s ago$/);
   });
 
-  it('is stale with "Reconnecting…" during an automatic reconnect, then live again after a backfill', async () => {
+  it.each([
+    ['online', ONLINE, 'Online · no Readings yet'],
+    ['offline', OFFLINE, 'Offline · no Readings yet'],
+    ['unknown', undefined, 'Status unknown'],
+    // The API judged it Live, but no Reading is on screen: not Live here.
+    ['unknown', { state: 'live' as const, latestReadingAt: null }, 'Status unknown'],
+  ])(
+    'with no reading yet is %s, as GET /devices/{id} says (#297)',
+    async (expected, liveness, words) => {
+      await openCook({ cook: COOK, device: { ...device(), liveness } });
+      await waitFor(() => expect(state()).toBe(expected));
+      expect(badge()).toBe(words);
+      expect(panel().textContent).toContain('Waiting for the first reading…');
+    }
+  );
+
+  it('while not Live reads the Device again every 30 s, and not while Live (#297)', async () => {
+    fakeTimers();
+    const server: ServerState = {
+      cook: COOK,
+      device: { ...device({ pollingInterval: 10 }), liveness: ONLINE },
+    };
+    const { hubs, gets } = await openCook(server);
+    await waitFor(() => expect(state()).toBe('online'));
+    await waitFor(() => expect(gets('/devices/{id}')).toHaveLength(1));
+
+    push(hubs, { timestamp: nowIso() });
+    expect(state()).toBe('live');
+    act(() => jest.advanceTimersByTime(30_000));
+    expect(state()).toBe('live');
+    expect(gets('/devices/{id}')).toHaveLength(1);
+
+    // At 31 s the Reading is older than 3 × 10 s: the Device is read again at once.
+    server.device = { ...server.device, liveness: OFFLINE };
+    act(() => jest.advanceTimersByTime(1_000));
+    expect(gets('/devices/{id}')).toHaveLength(2);
+    await act(async () => {
+      await gets('/devices/{id}')[1];
+    });
+    expect(state()).toBe('offline');
+    expect(badge()).toMatch(/^Offline · last Reading 3[12] s ago$/);
+    expect(channel('smoker')).toBe('225 °F');
+
+    server.device = { ...server.device, liveness: ONLINE };
+    act(() => jest.advanceTimersByTime(29_000));
+    expect(gets('/devices/{id}')).toHaveLength(2);
+    act(() => jest.advanceTimersByTime(1_000));
+    expect(gets('/devices/{id}')).toHaveLength(3);
+    await act(async () => {
+      await gets('/devices/{id}')[2];
+    });
+    expect(state()).toBe('online');
+
+    // A read again that fails keeps the Device the panel has.
+    server.deviceAnswer = () => Promise.reject(new TypeError('Failed to fetch'));
+    act(() => jest.advanceTimersByTime(30_000));
+    expect(gets('/devices/{id}')).toHaveLength(4);
+    await act(async () => {
+      await gets('/devices/{id}')[3].catch(() => undefined);
+    });
+    expect(state()).toBe('online');
+    expect(channel('smoker')).toBe('225 °F');
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+
+  it('reads the Device again as soon as it stops being Live, even within 30 s of the last read (#297)', async () => {
+    fakeTimers();
+    const { hubs, gets } = await openCook({
+      cook: COOK,
+      device: { ...device({ pollingInterval: 5 }), liveness: ONLINE },
+    });
+    await waitFor(() => expect(gets('/devices/{id}')).toHaveLength(1));
+
+    push(hubs, { timestamp: nowIso() });
+    act(() => jest.advanceTimersByTime(15_000));
+    expect(state()).toBe('live');
+    expect(gets('/devices/{id}')).toHaveLength(1);
+
+    // At 16 s the Reading is older than 3 × 5 s, 16 s after the first read.
+    act(() => jest.advanceTimersByTime(1_000));
+    expect(gets('/devices/{id}')).toHaveLength(2);
+  });
+
+  it("moving to another cook's Device shows no temperature until it is read, and says so when that read fails", async () => {
+    const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
+    const other = deferred<Response>();
+    installFetch(req => {
+      const path = apiPath(req);
+      if (path === `/devices/${BRISKET_BOX.id}`) return jsonResponse(200, device());
+      if (path === `/devices/${OFFSET.id}`) return other.promise;
+      if (path.startsWith('/temperatures/current/')) {
+        return jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
+      }
+      if (req.method === 'POST' && path === '/negotiate') {
+        return jsonResponse(200, {
+          url: 'https://mg.service.signalr.net/client/',
+          accessToken: 't',
+        });
+      }
+      return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
+    });
+    const hubs = createFakeHubs();
+    const client = createTestClient();
+    const panelFor = (cook: Cook) => (
+      <ApiProvider client={client}>
+        <HubFactoryProvider createHub={hubs.createHub}>
+          <LivePanel cook={cook} onCookStopped={jest.fn()} onCookChanged={jest.fn()} />
+        </HubFactoryProvider>
+      </ApiProvider>
+    );
+    const view = render(panelFor(COOK));
+    await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
+    push(hubs, { timestamp: nowIso(), smokerTemp: 225 });
+    await waitFor(() => expect(channel('smoker')).toBe('225 °F'));
+
+    view.rerender(panelFor(OTHER));
+    await waitFor(() => expect(hubs.hubs.length).toBe(2));
+    expect(channel('smoker')).toBe('—');
+
+    await act(async () => {
+      other.reject(new TypeError('Failed to fetch'));
+      await other.promise.catch(() => undefined);
+    });
+    expect(
+      await screen.findByText("Readings are not shown: this cook's Device could not be read.")
+    ).toBeTruthy();
+  });
+
+  it('shows "Reconnecting…" during an automatic reconnect, then live again after a backfill', async () => {
     const reading = { timestamp: nowIso(), smokerTemp: 225 };
     let current: TemperatureReading | undefined;
     const { api, hubs } = await openCook({
@@ -376,7 +508,7 @@ describe('live cook panel', () => {
     expect(state()).toBe('live');
 
     act(() => hubs.latest().reconnecting());
-    expect(state()).toBe('stale');
+    expect(state()).toBe('reconnecting');
     expect(badge()).toBe('Reconnecting…');
     expect(channel('smoker')).toBe('225 °F');
 
@@ -421,11 +553,11 @@ describe('live cook panel', () => {
   it('after a close negotiates again and starts a new connection', async () => {
     fakeTimers();
     const { api, hubs } = await openCook({ cook: COOK, device: device() });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     const first = hubs.latest();
 
     act(() => first.close());
-    expect(state()).toBe('stale');
+    expect(state()).toBe('reconnecting');
     expect(badge()).toBe('Reconnecting…');
 
     await act(async () => {
@@ -435,7 +567,7 @@ describe('live cook panel', () => {
     expect(api.negotiations()).toBe(2);
     expect(hubs.latest().info.accessToken).toBe('tok-2');
     await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     await waitFor(() => expect(api.backfills()).toBe(2));
   });
 
@@ -476,7 +608,7 @@ describe('live cook panel', () => {
     renderPages('/cooks/cook-1', { createHub: hubs.createHub });
     await waitFor(() => expect(api.negotiations()).toBe(1));
     await waitFor(() => expect(badge()).toBe('Reconnecting…'));
-    expect(state()).toBe('stale');
+    expect(state()).toBe('reconnecting');
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(2_000);
@@ -486,7 +618,7 @@ describe('live cook panel', () => {
       await jest.advanceTimersByTimeAsync(5_000);
     });
     await waitFor(() => expect(api.negotiations()).toBe(3));
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     expect(hubs.hubs).toHaveLength(1);
   });
 
@@ -500,8 +632,10 @@ describe('live cook panel', () => {
     });
     renderPages('/cooks/cook-1', { createHub: hubs.createHub });
     await waitFor(() => expect(badge()).toBe('Sign in again'));
-    expect(state()).toBe('stale');
+    expect(state()).toBe('signed-out');
     expect(panel().textContent).toContain('Sign out and sign in again');
+    // The first-reading note is only for a connected panel.
+    expect(panel().textContent).not.toContain('Waiting for the first reading');
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(120_000);
@@ -513,7 +647,7 @@ describe('live cook panel', () => {
   it('on cook_stopped for this cook stops the connection, re-reads the cook and removes the panel', async () => {
     const server: ServerState = { cook: COOK, device: device() };
     const { api, hubs } = await openCook(server);
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     const hub = hubs.latest();
     expect(api.cookReads()).toBe(1);
 
@@ -555,7 +689,7 @@ describe('live cook panel', () => {
       const { sink, metrics } = recordingSink();
       setTelemetrySink(sink);
       const { hubs } = await openCook({ cook: COOK, device: device() });
-      await waitFor(() => expect(state()).toBe('waiting'));
+      await waitFor(() => expect(state()).toBe('unknown'));
 
       push(hubs, { timestamp: nowIso(-2_500), smokerTemp: 225 });
       push(hubs, { timestamp: nowIso(-800), smokerTemp: 226 });
@@ -602,7 +736,7 @@ describe('live cook panel', () => {
       </ApiProvider>
     );
     await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
 
     push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 999 });
     expect(onReading).not.toHaveBeenCalled();
@@ -654,7 +788,7 @@ describe('live cook panel', () => {
     view.rerender(panelFor(OTHER));
     expect(hubs.hubs[0].stop).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(backfillsOf(OFFSET.id)).toBe(1));
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
 
     late.resolve(
       jsonResponse(200, { deviceId: BRISKET_BOX.id, timestamp: nowIso(), smokerTemp: 999 })
@@ -665,7 +799,7 @@ describe('live cook panel', () => {
     });
     expect(answer).toMatchObject({ data: { smokerTemp: 999 } });
     expect(channel('smoker')).toBe('—');
-    expect(state()).toBe('waiting');
+    expect(state()).toBe('unknown');
   });
 
   it('after unmount, messages from the fake hub reach neither the panel nor its callbacks', async () => {
@@ -688,7 +822,7 @@ describe('live cook panel', () => {
         </HubFactoryProvider>
       </ApiProvider>
     );
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     await waitFor(() => expect(api.backfills()).toBe(1));
     const hub = hubs.latest();
 
@@ -730,7 +864,7 @@ describe('live cook panel', () => {
   it('unmount stops the connection and leaves no timers running', async () => {
     fakeTimers();
     const { hubs, view } = await openCook({ cook: COOK, device: device() });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     const hub = hubs.latest();
 
     view.unmount();
@@ -741,7 +875,7 @@ describe('live cook panel', () => {
   it('unmount while waiting to negotiate again cancels the retry', async () => {
     fakeTimers();
     const { api, hubs, view } = await openCook({ cook: COOK, device: device() });
-    await waitFor(() => expect(state()).toBe('waiting'));
+    await waitFor(() => expect(state()).toBe('unknown'));
     act(() => hubs.latest().close());
     expect(badge()).toBe('Reconnecting…');
 

@@ -1,26 +1,58 @@
-import { correlationIdCanIncludeCorrelationHeader } from '@microsoft/applicationinsights-core-js';
+import {
+  correlationIdCanIncludeCorrelationHeader,
+  createDistributedTraceContext,
+} from '@microsoft/applicationinsights-core-js';
 import { DistributedTracingModes } from '@microsoft/applicationinsights-web';
 import { TEST_CONFIG } from '../test/fakes';
 import { recordingSink } from '../test/fakes';
 import { rumSdkConfig, startRum, type RumSdk, type RumSdkConfig } from './rum';
-import { setTelemetrySink, trackEvent, trackMetric } from './telemetry';
+import { setTelemetrySink, trackEvent, trackMetric, trackPageView } from './telemetry';
 
 const RUM =
   'InstrumentationKey=00000000-0000-0000-0000-000000000001;' +
   'IngestionEndpoint=https://westus2-0.in.applicationinsights.azure.com/';
+const ORIGIN = window.location.origin;
 
+/**
+ * The SDK's slice, recording each call in order. `core.getTraceCtx` makes a
+ * real new trace context each time, kept in `traces`.
+ */
 function fakeSdk() {
-  const calls: string[] = [];
+  const calls: unknown[] = [];
+  const traces: unknown[] = [];
   const recorded = recordingSink();
   const sdk: RumSdk = {
-    ...recorded.sink,
+    trackEvent: recorded.sink.trackEvent,
+    trackMetric: recorded.sink.trackMetric,
     loadAppInsights: () => calls.push('loadAppInsights'),
-    trackPageView: () => calls.push('trackPageView'),
+    trackPageView: pageView => calls.push(['trackPageView', pageView]),
+    setTraceCtx: traceCtx => calls.push(['setTraceCtx', traceCtx]),
+    core: {
+      getTraceCtx: createNew => {
+        const traceCtx = createDistributedTraceContext();
+        traces.push(traceCtx);
+        calls.push(['getTraceCtx', createNew]);
+        return traceCtx;
+      },
+    },
   };
-  return { sdk, calls, ...recorded };
+  return { sdk, calls, traces, ...recorded };
 }
 
-afterEach(() => setTelemetrySink(undefined));
+/** Starts RUM on `sdk` with the page at `url`. */
+async function startAt(url: string, sdk: RumSdk) {
+  window.history.replaceState(null, '', url);
+  await startRum(
+    { ...TEST_CONFIG, rumConnectionString: RUM },
+    async () => sdk,
+    async () => undefined
+  );
+}
+
+afterEach(() => {
+  setTelemetrySink(undefined);
+  window.history.replaceState(null, '', '/');
+});
 
 describe('startRum', () => {
   it('loads nothing, and records nothing, when config.json has no connection string', async () => {
@@ -31,14 +63,54 @@ describe('startRum', () => {
     expect(vitals).not.toHaveBeenCalled();
   });
 
-  it('loads the SDK with the connection string, starts it, then records the first page view', async () => {
+  it('loads the SDK with the connection string, starts it, then records the page load without its hash', async () => {
+    window.history.replaceState(null, '', '/cooks?status=active#code=from-sign-in');
     const { sdk, calls } = fakeSdk();
     const load = jest.fn(async (_config: RumSdkConfig) => sdk);
     await expect(
       startRum({ ...TEST_CONFIG, rumConnectionString: RUM }, load, async () => undefined)
     ).resolves.toBe(true);
     expect(load).toHaveBeenCalledWith(rumSdkConfig(RUM, TEST_CONFIG.apiBaseUrl));
-    expect(calls).toEqual(['loadAppInsights', 'trackPageView']);
+    expect(calls).toEqual([
+      'loadAppInsights',
+      ['trackPageView', { uri: `${ORIGIN}/cooks?status=active` }],
+    ]);
+  });
+
+  it('records the page load once: the router arriving at it is not another page view', async () => {
+    const { sdk, calls } = fakeSdk();
+    await startAt('/cooks?status=active', sdk);
+    calls.length = 0;
+
+    trackPageView('/cooks?status=active');
+
+    expect(calls).toEqual([]);
+  });
+
+  it('starts a new trace for each route change, then records it referring back, once per path', async () => {
+    const { sdk, calls, traces } = fakeSdk();
+    await startAt('/', sdk);
+    calls.length = 0;
+
+    trackPageView('/cooks');
+    trackPageView('/cooks');
+    trackPageView('/cooks/c-1');
+
+    expect(calls).toEqual([
+      ['getTraceCtx', true],
+      ['setTraceCtx', traces[0]],
+      [
+        'trackPageView',
+        { uri: `${ORIGIN}/cooks`, refUri: `${ORIGIN}/`, properties: { duration: 0 } },
+      ],
+      ['getTraceCtx', true],
+      ['setTraceCtx', traces[1]],
+      [
+        'trackPageView',
+        { uri: `${ORIGIN}/cooks/c-1`, refUri: `${ORIGIN}/cooks`, properties: { duration: 0 } },
+      ],
+    ]);
+    expect(traces[1]).not.toBe(traces[0]);
   });
 
   it("sends the app's events and metrics to the SDK once it has started", async () => {
@@ -95,14 +167,21 @@ describe('rumSdkConfig', () => {
   // rumSdkConfig is live while the test that checks it runs.
   const sdkConfig = () => rumSdkConfig(RUM, 'https://meatgeek-v2-dev-func-1.azurewebsites.net/api');
 
-  it('sends to the connection string, tracking routes, fetches and unhandled rejections', () => {
+  it('sends to the connection string, tracking fetches and unhandled rejections', () => {
     expect(sdkConfig()).toMatchObject({
       connectionString: RUM,
-      enableAutoRouteTracking: true,
       enableUnhandledPromiseRejectionTracking: true,
       disableFetchTracking: false,
       disableAjaxTracking: false,
       samplingPercentage: 100,
+    });
+  });
+
+  // #787: rum-page-views.spec.tsx shows what each one changes.
+  it('leaves page views to the router, and keeps no unanswered batch for the next page', () => {
+    expect(sdkConfig()).toMatchObject({
+      enableAutoRouteTracking: false,
+      enableSessionStorageBuffer: false,
     });
   });
 

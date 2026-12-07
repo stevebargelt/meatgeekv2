@@ -60,8 +60,8 @@ public final class SharedAccessToken {
     public nonisolated static let refreshMargin: TimeInterval = 300
     /// How long one call to the identity provider may take. A silent token
     /// comes from the keychain in milliseconds and a refresh in well under
-    /// this; it is below `StartCookModel.attemptTimeout` (#482), so a
-    /// resent start finds a fresh call, not the stalled one.
+    /// this; it is below `Resend.attemptTimeout` (#482), so a resent start
+    /// or stop finds a fresh call, not the stalled one.
     public nonisolated static let stallLimit: Duration = .seconds(5)
 
     /// Each step, for the connection log.

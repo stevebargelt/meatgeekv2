@@ -244,7 +244,11 @@ which exports every 30 s as OTLP/HTTP protobuf to `POST /otlp/v1/metrics`:
 and `error.type`; a cancelled one, or one refused because the User must sign
 in again, is not counted); `sign_in_success` (1 or 0
 per interactive sign-in, none when cancelled); and `reading_to_screen_ms` (a
-pushed Reading's Device timestamp to the live panel showing it). UI test mode
+pushed Reading's Device timestamp to the live panel showing it). An export
+refused because the User is not signed in yet is held in memory, at most 20
+metrics, and goes out with the first export after sign-in, so a launch that
+needs an interactive sign-in still reports `app_launch_ms` (#766); one refused
+for any other reason is dropped. UI test mode
 records nothing. Screens do not hold the client:
 they call it through `SessionModel.perform`, which ends the session on a 401
 (see [Sign-in](#sign-in)). Each operation is a method named after its
@@ -577,7 +581,11 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   "Not acknowledged" notification saying why; tapping it opens the cook. "This cook was not found" on a 404. **Stop
   cook** asks first (`confirmationDialog`, "Yes, stop cook"), then
   `POST /cooks/{id}/stop`; the stopped cook replaces the shown one. A 503
-  says the device was not told and offers Retry. An active cook shows its
+  says the device was not told and offers Retry. #761: Stop gives up an
+  attempt after 10 s and sends it once more, as Start does (`Resend`; stopping
+  a stopped cook answers 200 with it), and when neither answers says
+  "Stopping the cook got no answer…" with each attempt's step, leaving
+  "Stopping…" within 20 s with Stop cook ready to tap again. An active cook shows its
   [live temperatures](#live-temperatures) on top, then its
   [chart](#cook-chart); an ended cook starts with the chart.
 - **One source of truth**: a started or stopped cook goes through
@@ -593,7 +601,7 @@ start a cook from a device, see it active, open it from the device row and
 from the Cooks tab, stop it, with the live panel's path and the chart's in
 between (see [Live temperatures](#live-temperatures) and
 [Cook chart](#cook-chart)). It keeps screenshots (cooks list, start form,
-active cook, the live panel live, reconnecting and stale, and the charts) in
+active cook, the live panel live, reconnecting and no longer Live, and the charts) in
 the result bundle; `xcrun xcresulttool export attachments --path <bundle>
 --output-path <dir>` writes them out.
 
@@ -643,16 +651,21 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
   backfills with `GET /temperatures/current/{deviceId}`, keeping the newer
-  reading. The badge: "Connecting…", "Waiting", "Live", "Reconnecting…",
-  "Sign in again", or "No reading for <duration>" once the reading is older
-  than 3 × the device's `pollingInterval` (30 s when unset). The view re-reads
-  the panel every second (`TimelineView`), so the age advances without a new
-  message. `cook_stopped` for this cook stops the connection and shows the cook
-  as ended, here and in the lists. `cook_changed` for this cook (#737: one of
-  its Milestones was reached by the server's rule or acknowledged) reads the
-  cook again, as a pushed reading does (below), so a reached Milestone shows
-  with its Acknowledge button and an acknowledged one shows acknowledged
-  without a reload. Another cook's `cook_changed` is ignored.
+  reading. The badge (#297) is the Device's state and its latest Reading's
+  age, as on the Devices list: "Live · last Reading 3 s ago" while the shown
+  reading is at most 3 × the device's `pollingInterval` old (30 s when unset);
+  otherwise "Online · …" or "Offline · …" from the Device's `liveness` as
+  `GET /devices` last said it, or "Status unknown · …" when that said Live or
+  nothing. While connected and not Live, the panel re-reads the devices every
+  30 s for it. "Connecting…", "Reconnecting…" and "Sign in again" are the
+  app's own connection. The view re-reads the panel every second
+  (`TimelineView`), so the age advances without a new message. `cook_stopped`
+  for this cook stops the connection and shows the cook as ended, here and in
+  the lists. `cook_changed` for this cook (#737: one of its Milestones was
+  reached by the server's rule or acknowledged) reads the cook again, as a
+  pushed reading does (below), so a reached Milestone shows with its
+  Acknowledge button and an acknowledged one shows acknowledged without a
+  reload. Another cook's `cook_changed` is ignored.
 - **Smoker Target** (#239, #362): with a reading, the smoker shows "Target
   225 °F" under it, in the device's unit, converted and rounded as readings
   are. The probes show no target and no reached mark on the live panel: a

@@ -44,9 +44,33 @@ const ci = yaml.load(text) as Workflow;
 const check = ci.jobs['check'];
 const needs = (j: Job | undefined) =>
   j?.needs === undefined ? [] : ([] as string[]).concat(j.needs);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const jobLabel = (id: string, job: unknown): string => {
+  if (!isRecord(job)) return id;
+  const name = job['name'];
+  return typeof name === 'string' ? name : id;
+};
 const compact = (s: string | undefined) => (s ?? '').replace(/\s+/g, '');
 
 describe('#651: ci.yml check job', () => {
+  // The branch rule requires the context `check` from any workflow. A job of that
+  // name in another workflow passing satisfied it while ci.yml's check was red,
+  // and #752 merged with a staged workflow left uninstalled.
+  it('is the only job reporting the context check', () => {
+    const dir = path.join(REPO_ROOT, '.github/workflows');
+    const offenders = fs
+      .readdirSync(dir)
+      .filter(f => /\.ya?ml$/.test(f) && f !== 'ci.yml')
+      .flatMap(f => {
+        const wf: unknown = yaml.load(fs.readFileSync(path.join(dir, f), 'utf8'));
+        const jobs = isRecord(wf) && isRecord(wf['jobs']) ? wf['jobs'] : {};
+        return Object.entries(jobs)
+          .filter(([id, job]) => jobLabel(id, job) === 'check')
+          .map(([id]) => `${f}: ${id}`);
+      });
+    expect(offenders).toEqual([]);
+  });
+
   it('exists', () => {
     expect(check).toBeDefined();
   });

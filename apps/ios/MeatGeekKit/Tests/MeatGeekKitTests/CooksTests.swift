@@ -1150,6 +1150,208 @@ struct CookDetailModelTests {
         #expect(stop.stopState == .idle)
         #expect(stop.cook == Self.active)
     }
+
+    // #761: Stop sat at "Stopping…" with no POST /cooks/{id}/stop at the API.
+
+    nonisolated static let stopped: Cook = {
+        var stopped = active
+        stopped.status = .completed
+        stopped.endTime = fixedNow
+        return stopped
+    }()
+
+    /// The active cook's screen over `api`, loaded, its Stop timed on `clock`.
+    static func stopping(_ api: StubAPI, clock: VirtualClock) async -> (DevicesModel, CooksModel, CookDetailModel) {
+        let (_, devices, cooks) = await F.models(api)
+        await cooks.start()
+        let model = CookDetailModel(cookID: "c1", cooks: cooks, sleep: clock.sleep)
+        await model.start()
+        return (devices, cooks, model)
+    }
+
+    /// `api()` whose stop goes through the real client (`accessToken`, the
+    /// middlewares, then `transport`), so `RequestProgress` sees each step.
+    static func clientStop(accessToken: @escaping AccessTokenProvider, transport: any ClientTransport) -> StubAPI {
+        let client = APIClientFactory.makeClient(
+            baseURL: URL(string: "https://api.example/api")!, accessToken: accessToken, transport: transport
+        )
+        var api = Self.api()
+        api.stopCookHandler = { input in try await client.stopCook(input) }
+        return api
+    }
+
+    /// Moves `clock` past each attempt's deadline once `hang` holds that
+    /// attempt, then waits for Stop to give up.
+    static func giveUpEachAttempt(_ model: CookDetailModel, hang: Hang, clock: VirtualClock) async {
+        for attempt in 1...Resend.attempts {
+            await until("attempt \(attempt)'s deadline") {
+                hang.waiting == attempt && clock.pending == [Resend.attemptTimeout]
+            }
+            #expect(model.stopState == .stopping)
+            clock.advance(by: Resend.attemptTimeout)
+        }
+        await until("the stop gives up") { model.stopState != .stopping }
+    }
+
+    @Test("#761: a stop whose token never comes (MSAL's silent token) sends nothing, and says the token hung twice")
+    func stopTokenNeverAnswers() async {
+        let hang = Hang()
+        defer { hang.release() }
+        let transport = FakeTransport(response: .init(status: .ok, body: nil))
+        let api = Self.clientStop(
+            accessToken: {
+                await hang.forever()
+                throw TokenUnavailable()
+            },
+            transport: transport
+        )
+        let clock = VirtualClock()
+        let (_, _, model) = await Self.stopping(api, clock: clock)
+        let stop = Task { await model.stop() }
+
+        await Self.giveUpEachAttempt(model, hang: hang, clock: clock)
+        hang.release()
+        await stop.value
+
+        #expect(model.stopState == .failed(APIProblem(
+            message: CookDetailModel.stopNoAnswerMessage + " (Attempt 1: no access token. Attempt 2: no access token.)"
+        )))
+        #expect(await transport.requests.isEmpty)
+        #expect(model.cook == Self.active)
+    }
+
+    @Test("#761: a stop whose request never comes back after its token says so, attempt by attempt")
+    func stopRequestNeverAnswers() async {
+        let hang = Hang()
+        defer { hang.release() }
+        let api = Self.clientStop(accessToken: { "token" }, transport: HangingTransport(hang: hang))
+        let clock = VirtualClock()
+        let (_, _, model) = await Self.stopping(api, clock: clock)
+        let stop = Task { await model.stop() }
+
+        await Self.giveUpEachAttempt(model, hang: hang, clock: clock)
+        hang.release()
+        await stop.value
+
+        #expect(model.stopState == .failed(APIProblem(
+            message: CookDetailModel.stopNoAnswerMessage
+                + " (Attempt 1: no answer from the API. Attempt 2: no answer from the API.)"
+        )))
+    }
+
+    @Test("#761: a stop whose first attempt hangs is sent again, and the resend's 200 shows the stopped cook")
+    func stopResendAnswers() async {
+        let hang = Hang()
+        defer { hang.release() }
+        let stops = Recorder<String>()
+        var api = Self.api()
+        api.stopCookHandler = { input in
+            stops.record(input.path.cookId)
+            if stops.all.count == 1 {
+                await hang.forever()
+                return .internalServerError(.init(body: .json(F.error(.internalServerError, "late"))))
+            }
+            return .ok(.init(body: .json(Self.stopped)))
+        }
+        let clock = VirtualClock()
+        let (devices, cooks, model) = await Self.stopping(api, clock: clock)
+        let stop = Task { await model.stop() }
+
+        await until("the first attempt's deadline") { hang.waiting == 1 && clock.pending == [Resend.attemptTimeout] }
+        clock.advance(by: Resend.attemptTimeout)
+        await until("the stop ends") { model.stopState != .stopping }
+
+        #expect(model.stopState == .idle)
+        #expect(model.cook == Self.stopped)
+        #expect(cooks.cooks.first?.status == .completed)
+        #expect(devices.cookingText(for: DeviceFixtures.box) == nil)
+        #expect(stops.all == ["c1", "c1"])
+        #expect(clock.pending.isEmpty)
+        hang.release()
+        await stop.value
+    }
+
+    @Test("#761: a given-up stop's late answers change nothing, and Stop can be tapped again")
+    func stopLateAnswersDropped() async throws {
+        let hang = Hang()
+        defer { hang.release() }
+        let calls = Box(0)
+        var api = Self.api()
+        api.stopCookHandler = { _ in
+            calls.value += 1
+            if calls.value <= Resend.attempts {
+                await hang.forever()
+                return .forbidden(.init(body: .json(F.error(.deviceNotOwned, "late"))))
+            }
+            return .ok(.init(body: .json(Self.stopped)))
+        }
+        let clock = VirtualClock()
+        let (_, cooks, model) = await Self.stopping(api, clock: clock)
+        let stop = Task { await model.stop() }
+
+        await Self.giveUpEachAttempt(model, hang: hang, clock: clock)
+        // Stubs mark no step (no middleware): the plain message.
+        let noAnswer = CookDetailModel.StopState.failed(APIProblem(message: CookDetailModel.stopNoAnswerMessage))
+        try #require(model.stopState == noAnswer)
+        await stop.value
+
+        hang.release()
+        await until("the late answers") { hang.returned == Resend.attempts }
+        #expect(model.stopState == noAnswer)
+        #expect(model.cook == Self.active)
+
+        await model.stop()
+        #expect(model.stopState == .idle)
+        #expect(model.cook == Self.stopped)
+        #expect(cooks.cooks.first?.status == .completed)
+        #expect(calls.value == Resend.attempts + 1)
+    }
+
+    @Test("#761: cancelling a stop that hangs ends it at once: no resend, nothing shown")
+    func stopCancelledWhileHanging() async {
+        let hang = Hang()
+        defer { hang.release() }
+        var api = Self.api()
+        api.stopCookHandler = { _ in
+            await hang.forever()
+            return .ok(.init(body: .json(Self.stopped)))
+        }
+        let clock = VirtualClock()
+        let (_, _, model) = await Self.stopping(api, clock: clock)
+        let stop = Task { await model.stop() }
+
+        await until("the first attempt's deadline") { hang.waiting == 1 && clock.pending == [Resend.attemptTimeout] }
+        stop.cancel()
+
+        // The clock never moves: only the cancellation can end the stop.
+        await until("the cancelled stop ends") { model.stopState != .stopping }
+        guard model.stopState != .stopping else { return }
+        await stop.value
+        #expect(model.stopState == .idle)
+        #expect(model.cook == Self.active)
+        #expect(hang.waiting == 1)
+        #expect(clock.pending.isEmpty)
+    }
+
+    @Test("a stop whose request URLSession cancelled, with its caller still waiting, says it was interrupted")
+    func stopRequestCancelled() async {
+        var api = Self.api()
+        api.stopCookHandler = { _ in throw URLError(.cancelled) }
+        let (_, _, model) = await Self.stopping(api, clock: VirtualClock())
+        await model.stop()
+        #expect(model.stopState == .failed(APIProblem(message: SessionModel.interruptedMessage)))
+    }
+
+    @Test("#761: Stop's no-answer message says it may have stopped, that Stop is safe again, and each attempt's step")
+    func stopNoAnswerSteps() {
+        #expect(CookDetailModel.stopNoAnswerMessage
+            == "Stopping the cook got no answer. It may have stopped: tap Stop cook again to check, which is safe either way.")
+        #expect(CookDetailModel.stopNoAnswerMessage(waitedFor: [nil, nil]) == CookDetailModel.stopNoAnswerMessage)
+        #expect(
+            CookDetailModel.stopNoAnswerMessage(waitedFor: [.token, .api])
+                == CookDetailModel.stopNoAnswerMessage + " (Attempt 1: no access token. Attempt 2: no answer from the API.)"
+        )
+    }
 }
 
 // MARK: - Changing a running cook's targets

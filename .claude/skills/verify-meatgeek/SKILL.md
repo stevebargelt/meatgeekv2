@@ -130,6 +130,7 @@ $S/scripts/ios.sh launch                 # create + boot this run's simulator, b
 $S/scripts/ios.sh doctor                 # Xcode, az, API, this run's simulator booted, build present
 $S/scripts/ios.sh drive cook-history     # read-only: Cooks tab -> newest completed Cook -> Completed
 $S/scripts/ios.sh drive start-stop       # Verification Device: start, pushed Reading, stop (simdevice env)
+$S/scripts/ios.sh drive cuts-milestones  # Verification Device: open Cook screen follows cook_changed, no reload (#737)
 $S/scripts/ios.sh stop                   # delete this run's simulator (recorded udid only)
 ```
 
@@ -139,6 +140,12 @@ $S/scripts/ios.sh stop                   # delete this run's simulator (recorded
   `start-stop` reads the claim code from simdevice (claims the Device only if it is
   unclaimed), runs simdevice `--twin` in the background for the Readings, and stops any
   Cook it started if a step fails. The Device stays claimed.
+- `cuts-milestones` needs the Device already claimed (run `start-stop` once). It starts a
+  Cook through the API with a Milestone at 140 °F on Food Port 1 and paces the test by its
+  step lines: Readings only once the open screen shows the Milestone Pending, the acknowledge
+  (through the API, as another phone would) only once it shows Reached and the last Reading
+  has landed, so only `cook_changed` can show it Acknowledged. It stops the Cook whatever
+  happens; `runner.log` in the evidence says what it did.
 - Evidence: `$VERIFY_EVIDENCE_DIR/ios-<journey>/` with `N-<name>.png`, `N-<name>.tree.txt`
   (the accessibility tree), `steps.log`, `simdevice.log`; the `.xcresult` and full
   xcodebuild log stay in `$VERIFY_RUN_DIR/state/`. `drive` deletes its evidence and fails

@@ -84,15 +84,33 @@ before the first API call, and loads the SDK as its own chunk only then. It
 sends to the browser-only resource `<prefix>-web-rum`
 ([observability](../monitoring/observability.md)):
 
-- sessions and page views, route changes included (`enableAutoRouteTracking`);
+- sessions, and one page view for each page the app arrives at (below);
 - unhandled exceptions and promise rejections;
 - a dependency for every `fetch`, with its timing.
+
+Page views come from the app, not the SDK's route tracking
+(`enableAutoRouteTracking` is off, #787). `startRum` records the page load,
+and `RoutePageViews` (`src/telemetry/route-page-views.ts`, inside the router)
+reports each path and query the router arrives at, once it has committed it.
+A page view is recorded only when the path or query differs from the last
+one: StrictMode's second effect, a link to the page already shown, and a hash
+change (MSAL taking the sign-in response out of the URL) record none. Its url
+is the origin, path and query, never the hash, so a sign-in return is recorded
+as `/` without its auth response. A route change's page view refers back to
+the page it left (`refUri`) and has no duration; the load's is timed from the
+navigation timing.
+
+The SDK keeps its unsent batch in memory, not in `sessionStorage`
+(`enableSessionStorageBuffer` off, #787). A batch still unanswered when a full
+navigation ends the page is not sent again by the next page, which had
+duplicated every item ingestion had already accepted. Items not yet sent
+still go out on unload (fetch `keepalive` or a beacon).
 
 The SDK's fetch tracking replaces the API client's `traceparent` with its own
 dependency's, so the browser dependency and the API's request share one trace
 id. That trace id is the page view's, with a new span id per call: every API
 call in one page view (and its `X-Request-ID`) has the same trace id, and a
-route change starts a new one. It puts trace headers only on calls to the API's host
+route change starts a new one before its page view. It puts trace headers only on calls to the API's host
 (`correlationHeaderDomains`); sign-in and the SignalR service get none. It never
 fetches its config from `js.monitor.azure.com` (`blkCdnCfg`), which the CSP
 would block. Every trace is sampled.
@@ -272,19 +290,25 @@ re-reads the cook and keeps the connection, so a reached Milestone shows
 Reached, with its Acknowledge button, and a Device Silent Alarm shows, without
 a reload.
 
-**States**, shown as a badge and as `data-state` on the panel:
+**States**, shown as a badge and as `data-state` on the panel (#297). While
+connected the panel shows the Device's state (GLOSSARY.md) and its Reading's
+age, in the Devices list's words (`src/devices/connection.ts`):
 
-| `data-state` | When                                                              | Badge                     |
-| ------------ | ----------------------------------------------------------------- | ------------------------- |
-| `connecting` | The first negotiate and start are in flight                       | Connecting…               |
-| `waiting`    | Connected, no reading yet (the first can take up to about 20 s)   | Waiting                   |
-| `live`       | Connected, and the reading is no older than 3 × `pollingInterval` | Live                      |
-| `stale`      | Reconnecting or closed                                            | Reconnecting…             |
-| `stale`      | Connected, but the reading is older than 3 × `pollingInterval`    | No reading for 1 min 40 s |
-| `stale`      | Negotiate answered 401                                            | Sign in again             |
+| `data-state`   | When                                                                        | Badge                               |
+| -------------- | --------------------------------------------------------------------------- | ----------------------------------- |
+| `connecting`   | The first negotiate and start are in flight                                 | Connecting…                         |
+| `live`         | Connected, and the Reading on screen is no older than 3 × `pollingInterval` | Live · last Reading 3 s ago         |
+| `online`       | Connected, not Live, and `GET /devices/{id}` says IoT Hub has it connected  | Online · last Reading 2 min 0 s ago |
+| `offline`      | Connected, not Live, and IoT Hub has it not connected                       | Offline · no Readings yet           |
+| `unknown`      | Connected, not Live, and the Device's IoT Hub state is not known            | Status unknown                      |
+| `reconnecting` | Reconnecting or closed (the app's own connection, not the Device's)         | Reconnecting…                       |
+| `signed-out`   | Negotiate answered 401                                                      | Sign in again                       |
 
 `pollingInterval` is the device's `configuration.pollingInterval` in seconds,
-30 when unset (the API's default), so the default stale threshold is 90 s.
+30 when unset (the API's default), so by default a Reading is Live for 90 s.
+While the Device is not Live the panel reads `GET /devices/{id}` again at once
+and then every 30 s, keeping the Device it has if a read fails. Connected with
+no Reading yet, it also says the first can take up to about 20 s.
 
 Each `temperature` message the panel accepts (the cook's device only) is also
 passed to its optional `onReading` prop. The detail page uses it to feed the

@@ -48,6 +48,7 @@ final class LiveProofUITests: XCTestCase {
         static let startProblem = "startCook.problem"
         static let startOpenSaved = "startCook.openSaved"
         static let cookStatus = "cookDetail.status"
+        static let cookSmokerTarget = "cookDetail.smokerTarget"
         static let cookStop = "cookDetail.stop"
         static let cookStopProblem = "cookDetail.stopProblem"
         static let confirmStop = "stop.confirm"
@@ -88,20 +89,17 @@ final class LiveProofUITests: XCTestCase {
         }
         // #365: whatever step fails, a cook this run started is stopped
         // before the run ends (after the failure screenshot, which shows
-        // where it stopped).
-        try LiveCleanup.run(
-            {
-                do {
-                    try proof.run()
-                } catch {
-                    proof.failureScreenshot()
-                    throw error
-                }
-            },
-            cookActive: { proof.cookActive },
-            stop: { try proof.stopLeftCook() },
-            note: proof.log
-        )
+        // where it stopped). #761: also when XCTest itself stops the test.
+        let cleanup = LiveCleanup(cookActive: { proof.cookActive }, stop: { try proof.stopLeftCook() }, note: proof.log)
+        cleanup.stopOnTeardown(of: self)
+        try cleanup.run {
+            do {
+                try proof.run()
+            } catch {
+                proof.failureScreenshot()
+                throw error
+            }
+        }
     }
 }
 
@@ -143,10 +141,12 @@ final class Proof {
     private var row: XCUIElement { app.buttons[ID.deviceRow(inputs.deviceID)] }
     private var status: XCUIElement { app.staticTexts[ID.cookStatus] }
     /// The cook's status label, or nil when the row is not in the hierarchy.
-    /// A snapshot, not `status.label`: the List rebuilds the row as the chart
-    /// above it loads, and `.label` on a row that left between `exists` and
-    /// the read fails the test outright ("Failed to get matching snapshot").
-    private var statusLabel: String? { try? status.snapshot().label }
+    /// A snapshot (`Live.label`), not `status.label`: the List rebuilds the
+    /// row as the chart above it loads, and `.label` on a row that left
+    /// between `exists` and the read fails the test outright ("Failed to get
+    /// matching snapshot"). Every label or value on the cook screen is read
+    /// so (#761).
+    private var statusLabel: String? { Live.label(status) }
 
     func run() throws {
         try steps.run("1. sign in on the real Microsoft pages") { try signIn() }
@@ -348,10 +348,13 @@ final class Proof {
         let food1 = app.staticTexts[ID.liveChannel("food1")]
         var first: String?
         let pushed = LivePoll.find(by: startedAt.addingTimeInterval(LiveBound.push)) { () -> Int? in
-            guard badge.exists, badge.value as? String == "live", smoker.exists, !smoker.label.hasSuffix("—") else {
+            // One snapshot per element, never `.exists` then `.label` (#761).
+            guard let live = try? badge.snapshot(), live.value as? String == "live",
+                let reading = Live.label(smoker), !reading.hasSuffix("—")
+            else {
                 return nil
             }
-            let shown = "\(smoker.label); \(food1.exists ? food1.label : "Food 1, —")"
+            let shown = "\(reading); \(Live.label(food1) ?? "Food 1, —")"
             guard let earlier = first else {
                 first = shown
                 log("The cook screen is live, showing \(shown)")
@@ -363,8 +366,8 @@ final class Proof {
         }
         guard let ms = pushed else {
             logConnection()
-            let state = badge.exists ? "\(badge.label) (\(badge.value as? String ?? "?"))" : "no live panel"
-            let seen = smoker.exists ? smoker.label : "no smoker"
+            let state = (try? badge.snapshot()).map { "\($0.label) (\($0.value as? String ?? "?"))" } ?? "no live panel"
+            let seen = Live.label(smoker) ?? "no smoker"
             throw LiveFailure(
                 "the cook screen did not show a pushed reading within \(Int(LiveBound.push)) s of Start "
                     + "(badge \(state), \(seen))"
@@ -386,7 +389,9 @@ final class Proof {
     /// the log. Then taps the cook's status, which does nothing on its own:
     /// an alert neither query found blocks that tap, and the interruption
     /// monitor answers and names it. The tap is at the label's coordinate, so
-    /// it happens even when that alert makes the label not hittable.
+    /// it happens even when that alert makes the label not hittable, and from
+    /// one snapshot of it (`Live.tapOnce`), as the List can drop the row as
+    /// the chart above it loads (#761): a tap beside it does nothing either.
     private func answerNotificationPrompt() {
         if promptAnswered {
             log("Step 4 answered a system alert with Allow: not waiting for the notification prompt")
@@ -396,7 +401,7 @@ final class Proof {
         } else {
             log("No system alert came up within \(Int(LiveBound.alert)) s of the cook screen")
         }
-        if status.exists { status.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        Live.tapOnce(status, in: app)
     }
 
     /// #461: a system alert over the app, if one is up, is named in the
@@ -452,12 +457,12 @@ final class Proof {
         defer {
             if scrollBack { for _ in 0..<swipes { app.swipeDown() } }
         }
-        guard connectionLog.exists else {
+        guard let text = Live.label(connectionLog) else {
             log("No connection log on the cook screen")
             return
         }
         log("The app's connection log:")
-        for line in connectionLog.label.split(separator: "\n") { log("  \(line)") }
+        for line in text.split(separator: "\n") { log("  \(line)") }
     }
 
     /// #469: waits up to `LiveBound.app` for the open cook screen's status to
@@ -493,6 +498,11 @@ final class Proof {
         let stop = app.buttons[ID.cookStop]
         _ = LiveScroll.reveal(limit: 5, shows: { stop.exists }, swipe: { app.swipeUp() })
         try Live.waitFor(stop, "Stop cook on the cook screen")
+        // An element tap, not `Live.tapOnce` (#761): XCTest scrolls Stop cook
+        // into view and taps it where it is now, where a tap from a stale
+        // snapshot could land on Edit targets just above it. A row that left
+        // the hierarchy meanwhile stops the test; LiveCleanup's teardown still
+        // runs.
         stop.tap()
         // iOS lists a confirmation dialog's button twice; either confirms.
         let confirm = app.buttons.matching(identifier: ID.confirmStop).firstMatch
@@ -504,7 +514,7 @@ final class Proof {
             ("refused", { problem.exists }),
         ])
         if outcome == "refused" {
-            throw LiveFailure("stopping the cook failed: \(problem.label)")
+            throw LiveFailure("stopping the cook failed: \(Live.label(problem) ?? "its problem left the screen unread")")
         }
         cookActive = false
         log("Stopped the cook")

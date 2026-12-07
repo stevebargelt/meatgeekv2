@@ -567,7 +567,7 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(liveSmokerTarget, "the Smoker Target on the live screen")
         XCTAssertEqual(liveSmokerTarget.label, "Smoker, Target 230 °F")
         XCTAssertFalse(app.staticTexts[ID.liveTarget("food1")].exists)
-        waitUntilLabel(badge, "Live", "the live badge")
+        waitUntilLabelContains(badge, "Live · last Reading ", "the live badge")
         screenshot(app, "4-live-panel-live")
 
         // Below the live panel, the chart: the stub's chart of an active cook
@@ -587,19 +587,20 @@ final class MeatGeekUITests: XCTestCase {
         screenshot(app, "5-live-panel-reconnecting")
         liveTestHook(app, ID.liveTestReconnect)
         waitUntilLabel(smoker, "Smoker, 226 °F", "a reading on the new connection")
-        waitUntilLabel(badge, "Live", "the live badge after recovering")
+        waitUntilLabelContains(badge, "Live · last Reading ", "the live badge after recovering")
         waitUntilChart(
             app, "value == 'Smoker, Food 1; 2 points; latest Smoker 226 °F, Food 1 151 °F'", "the second pushed point"
         )
         screenshot(app, "7-chart-active-cook")
 
-        // Three minutes with no reading: stale, saying for how long.
+        // Three minutes with no reading: no longer Live (#297), with the
+        // latest Reading's age. The stub stamps its second push 2 ms after
+        // the clock, so 3 min on reads 2 min 59.998 s: "2 min 59 s". The stub
+        // Device list last said Live, which the old Reading contradicts, so
+        // the panel says "Status unknown".
         liveTestHook(app, ID.liveTestAdvanceClock)
-        let stale = app.staticTexts.matching(
-            NSPredicate(format: "identifier == %@ AND label BEGINSWITH 'No reading for '", ID.liveBadge)
-        ).firstMatch
-        waitUntilExists(stale, "the stale badge")
-        screenshot(app, "6-live-panel-stale")
+        waitUntilLabel(badge, "Status unknown · last Reading 2 min 59 s ago", "the not-Live badge")
+        screenshot(app, "6-live-panel-not-live")
 
         // Below the live panel and the chart: the cook's fields and its Cut.
         // Food 1 read 150 and 151 °F, so the 150 °F Milestone is reached.

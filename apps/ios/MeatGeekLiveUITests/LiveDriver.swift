@@ -30,6 +30,15 @@ enum LiveBound {
     /// permission prompt over it (only on a run whose simulator has not
     /// answered it yet). Counts against `push`.
     static let alert: TimeInterval = 5
+    /// `VerifyUITests.testCutsMilestones` (#737): from the screen showing the
+    /// Milestone Pending to it showing Reached. The runner's 20 Readings, 2 s
+    /// apart (40 s), then one `cook_changed` push. Measured 4.2 s (the second
+    /// Reading reached it).
+    static let milestoneReached: TimeInterval = 180
+    /// From Reached to Acknowledged: the rest of the runner's Readings (at
+    /// most 40 s), its 30 s for the last one to land, the acknowledge through
+    /// the API and one `cook_changed` push. Measured 69.6 s.
+    static let milestoneAcknowledged: TimeInterval = 240
     /// A code typed with less than this left in its window can expire before
     /// Microsoft checks it: wait for the next window instead (at most
     /// `totpMargin` + `totpSlack`).
@@ -171,6 +180,30 @@ enum LiveScroll {
 
 @MainActor
 enum Live {
+    /// `element`'s label, read through one snapshot, or nil when it is not in
+    /// the hierarchy. Never `element.exists` then `element.label`: a row of a
+    /// SwiftUI `List` (the cook screen's) can leave the hierarchy between the
+    /// two, as the chart above it loads, and XCTest then stops the test
+    /// ("Failed to get matching snapshot"), past every Swift `catch` (#761).
+    static func label(_ element: XCUIElement) -> String? {
+        (try? element.snapshot())?.label
+    }
+
+    /// #761: taps the centre of `element`'s frame in one snapshot, and returns
+    /// whether it was there to tap. Never `element.exists` then a tap on
+    /// `element` (or on its `coordinate`): the tap first waits for the app to
+    /// go idle, then looks the element up again, and a `List` row dropped
+    /// meanwhile stops the test (run 47305804845: 4 s between the check and
+    /// the tap on the cook's status). The tap lands where the element was in
+    /// the snapshot, and XCTest does not scroll to it: only for a tap that
+    /// does nothing even if it lands beside the element.
+    @discardableResult
+    static func tapOnce(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard let frame = try? element.snapshot().frame else { return false }
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        return true
+    }
+
     /// Waits up to `bound` for `element` to exist; throws naming `what`.
     static func waitFor(_ element: XCUIElement, _ what: String, bound: TimeInterval = LiveBound.app) throws {
         guard LivePoll.holds(by: Date().addingTimeInterval(bound), { element.exists }) else {
@@ -200,9 +233,7 @@ enum Live {
         _ element: XCUIElement, _ label: String, _ what: String, bound: TimeInterval = LiveBound.app,
         clearing: () throws -> Void = {}
     ) throws {
-        // A snapshot, not `element.label`: an element that leaves the hierarchy
-        // between `exists` and the read fails the test outright.
-        let read = { (try? element.snapshot())?.label }
+        let read = { Live.label(element) }
         let held = try LivePoll.find(by: Date().addingTimeInterval(bound), clearing: clearing) {
             read() == label ? true : nil
         }
@@ -317,30 +348,66 @@ enum Live {
 /// is the TOTP acceptance user's, in a partition Deploy Dev App's acceptance
 /// sweep cannot list, so only this proof can stop it.
 ///
-/// `body` runs the proof. If it throws once `cookActive()` is true, `stop`
-/// runs, and the run still fails with `body`'s error: a cleanup that fails
-/// too is reported, never in its place. A run that never started a cook, or
-/// that stopped its own, runs no cleanup.
+/// `run(body)` runs the proof. If it throws once `cookActive()` is true,
+/// `stop` runs, and the run still fails with `body`'s error: a cleanup that
+/// fails too is reported, never in its place. A run that never started a
+/// cook, or that stopped its own, runs no cleanup.
+///
+/// #761: a failure XCTest records itself (a tap on an element no longer in
+/// the hierarchy) does not throw: with `continueAfterFailure` false XCTest
+/// stops the test, past every Swift `catch`, so `run`'s cleanup never ran and
+/// run 47305804845 left its cook active. `stopOnTeardown(of:)` also runs the
+/// cleanup from a teardown block, which XCTest runs after such a stop too.
+/// It reports at most once: after a PASS or FAIL line it does not run again,
+/// and one that XCTest stopped before its line runs again from the teardown.
 @MainActor
-enum LiveCleanup {
-    static func run(
-        _ body: () throws -> Void,
-        cookActive: () -> Bool,
-        stop: () throws -> Void,
-        note: (String) -> Void
-    ) throws {
+final class LiveCleanup {
+    private let cookActive: () -> Bool
+    private let stop: () throws -> Void
+    private let note: (String) -> Void
+    /// A cleanup has reported its PASS or FAIL line.
+    private var reported = false
+
+    init(cookActive: @escaping () -> Bool, stop: @escaping () throws -> Void, note: @escaping (String) -> Void) {
+        self.cookActive = cookActive
+        self.stop = stop
+        self.note = note
+    }
+
+    func run(_ body: () throws -> Void) throws {
         do {
             try body()
         } catch {
-            if cookActive() {
-                do {
-                    try stop()
-                    note("PASS cleanup. stop the cook this run left active")
-                } catch let cleanup {
-                    note("FAIL cleanup. stop the cook this run left active: \(cleanup)")
-                }
-            }
+            stopLeftCook()
             throw error
         }
+    }
+
+    /// Registers the cleanup as one of `test`'s teardown blocks. Register it
+    /// before the run starts a cook: it does nothing unless one is still
+    /// active when the test has ended. There it sets `continueAfterFailure`:
+    /// once XCTest has stopped a test, a failure a teardown block records
+    /// with it false ends that block and is dropped from the result
+    /// (LiveCleanupOfflineTests showed both). With it true, a failure the
+    /// stop records (the test has failed already) is counted, and the
+    /// cleanup goes on to its PASS or FAIL line.
+    func stopOnTeardown(of test: XCTestCase) {
+        test.addTeardownBlock { [weak test] in
+            test?.continueAfterFailure = true
+            self.stopLeftCook()
+        }
+    }
+
+    /// Stops the cook this run left active, if there is one and no cleanup
+    /// has reported yet.
+    private func stopLeftCook() {
+        guard !reported, cookActive() else { return }
+        do {
+            try stop()
+            note("PASS cleanup. stop the cook this run left active")
+        } catch {
+            note("FAIL cleanup. stop the cook this run left active: \(error)")
+        }
+        reported = true
     }
 }
