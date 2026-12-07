@@ -290,9 +290,9 @@ function canonicalJson(value: unknown): string {
 /** The request-derived fields of a cook: what a retry must repeat exactly. A
  *  Milestone's state is the server's, so only what the Owner wrote compares.
  *  #799: no Cuts is one request whether the stored Cook has no `cuts` or the
- *  `cuts: []` a Readings write (Smoker Ready on the first Reading) stores on a
- *  Cook started without them, so an empty list compares as none (as #784 reads
- *  it). */
+ *  `cuts: []` a later write stores on a Cook started without them (a Readings
+ *  write such as Smoker Ready on the first Reading, or a Cuts edit that leaves
+ *  none), so an empty list compares as none (as #784 reads it). */
 function startFields(cook: Cook): unknown {
   return {
     deviceId: cook.deviceId,

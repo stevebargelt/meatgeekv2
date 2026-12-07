@@ -130,9 +130,11 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
       deviceHolder.delete(cook.deviceId);
     },
     /** #799: an Active Cook write, as CooksRepository.updateActiveCook makes
-     *  it: the change's fields over the stored document, replaced whole. */
-    apply(id: string, event: ActiveCookEvent): 'updated' | 'unchanged' {
+     *  it: the change's fields over the stored document, replaced whole, and
+     *  only while the Cook is active. */
+    apply(id: string, event: ActiveCookEvent): 'updated' | 'unchanged' | 'notActive' {
       const cook = storedCook(id);
+      if (cook.status !== 'active') return 'notActive';
       const fields = changeOn(event)(cook);
       if (fields === undefined) return 'unchanged';
       store({ ...cook, ...fields });
@@ -154,7 +156,7 @@ function fakeRepository(opts: { echoResource?: boolean } = {}) {
       // As CooksRepository.startCook: projected by toCook.
       return {
         outcome: 'created',
-        cook: toCook(echoResource ? { ...cook } : cook),
+        cook: toCook(echoResource ? storedCook(cook.id) : cook),
         requestCharge: 7.42,
       };
     },
@@ -596,7 +598,10 @@ describe('startCookHandler', () => {
           expect(apns.calls).toEqual(['create channel-1', 'create channel-2', 'delete channel-2']);
         });
 
-        it('a Milestone rule write stores no Cuts on a Cook without them, so the replay is 200', async () => {
+        // The Milestone rule's write on a Cook with no Cuts is the Readings
+        // write above (its `cuts: []`); an acknowledgement has no Milestone to
+        // act on, so it writes nothing.
+        it('a Milestone acknowledgement on a Cook without Cuts writes nothing, so the replay is 200', async () => {
           const repo = fakeRepository();
           const { deps } = authedDeps(repo);
           await startCookHandler(mockRequest(body), mockContext().ctx, deps);
@@ -1137,6 +1142,31 @@ describe('startCookHandler', () => {
           message: expect.any(String),
           requestId: INVOCATION_ID,
         });
+        expect(reuse.messages()).toBeUndefined();
+        expect(repo.writes).toHaveLength(1);
+      }
+    );
+
+    // #799: each Cut and Milestone the Owner wrote compares, not only how many.
+    it.each([
+      ['Cut name', [{ ...CUTS[0], name: 'Point' }]],
+      [
+        'Milestone temperature',
+        [{ ...CUTS[0], milestones: [{ ...CUTS[0].milestones[0], temperature: 170 }] }],
+      ],
+    ])(
+      'the same id with as many Cuts but another %s returns 422 COOK_ID_REUSED',
+      async (_field, cuts) => {
+        const repo = fakeRepository();
+        const { deps } = authedDeps(repo);
+        const body = { ...validBody, smokerTarget: 225, cuts: CUTS };
+        await startCookHandler(mockRequest(body), mockContext().ctx, deps);
+
+        const reuse = mockContext();
+        const res = await startCookHandler(mockRequest({ ...body, cuts }), reuse.ctx, deps);
+
+        expect(res.status).toBe(422);
+        expect(res.jsonBody).toMatchObject({ error: 'COOK_ID_REUSED' });
         expect(reuse.messages()).toBeUndefined();
         expect(repo.writes).toHaveLength(1);
       }
