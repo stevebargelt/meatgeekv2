@@ -2,10 +2,14 @@
  * HAR-57 (MG-30) — the SignalR data-plane client, with a stubbed credential and
  * a stubbed fetch. No Azure, no network.
  */
+import * as fs from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import * as path from 'node:path';
 
 import type { AccessToken, TokenCredential } from '@azure/core-auth';
+
+import { HUB_NAME } from '../../functions/signalr/envelope';
 
 import {
   CLIENT_TOKEN_MINUTES,
@@ -394,5 +398,51 @@ describe('resolveSignalRServiceUri', () => {
     if (value?.trim()) {
       expect((caught as Error).message).not.toContain(value.trim());
     }
+  });
+});
+
+// Stryker instruments source files in its sandbox, so a test that reads files
+// from the repository would fail for reasons unrelated to a mutant (see #416).
+const itOnSourceText = process.env['STRYKER_MUTATOR_WORKER'] ? it.skip : it;
+
+const DOCS = path.resolve(__dirname, '../../../../../docs');
+
+function markdownFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : markdownFiles(full);
+    return entry.name.endsWith('.md') ? [full] : [];
+  });
+}
+
+/** The hub each `/api/hubs/<hub>` path in `text` names; a placeholder (`{hub}`, `<hub>`) names none. */
+function hubsNamedIn(text: string): string[] {
+  return [...text.matchAll(/\/api\/hubs\/([^/\s`]+)/g)]
+    .map(match => match[1] ?? '')
+    .filter(hub => !hub.startsWith('{') && !hub.startsWith('<'));
+}
+
+describe('the docs name the hub the API calls (#821)', () => {
+  it('reads the hub from each path and skips a placeholder', () => {
+    expect(
+      hubsNamedIn(
+        '`POST /api/hubs/meatgeek/:generateToken`, /api/hubs/{hub}/:generateToken, /api/hubs/<hub>/users and /api/hubs/temperatureHub'
+      )
+    ).toEqual(['meatgeek', 'temperatureHub']);
+  });
+
+  // A dependency row or a query a reader copies from the docs finds nothing
+  // when the doc names another hub: observability.md once said `meatgeek`.
+  // apps/api/project.json lists docs/**/*.md in test's inputs, so a docs-only
+  // change makes `api` affected and reruns this test.
+  itOnSourceText('every /api/hubs/<hub>/ path in docs/ names HUB_NAME', () => {
+    const found: string[] = [];
+    for (const file of markdownFiles(DOCS)) {
+      for (const hub of hubsNamedIn(fs.readFileSync(file, 'utf8'))) {
+        found.push(`${path.relative(DOCS, file)}: ${hub}`);
+      }
+    }
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.filter(entry => !entry.endsWith(`: ${HUB_NAME}`))).toEqual([]);
   });
 });

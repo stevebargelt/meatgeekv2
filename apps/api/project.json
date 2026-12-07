@@ -78,7 +78,8 @@
         "default",
         "^production",
         "{workspaceRoot}/jest.preset.js",
-        "{workspaceRoot}/libs/api-specs/spec/**/*"
+        "{workspaceRoot}/libs/api-specs/spec/**/*",
+        "{workspaceRoot}/docs/**/*.md"
       ],
       "options": {
         "jestConfig": "apps/api/jest.config.ts",
