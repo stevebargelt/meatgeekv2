@@ -205,6 +205,43 @@ describe('restartDueCookActivities with one lockScreen port (#830)', () => {
     );
   });
 
+  it('logs one count line for a tick with due Cooks, and none for a tick without', async () => {
+    const due = invocation();
+    await restartCookActivitiesHandler(
+      TIMER,
+      due.context,
+      world(recording(restarted('channel-cook-1', 'channel-new'))).deps
+    );
+    const idle = invocation();
+    await restartCookActivitiesHandler(
+      TIMER,
+      idle.context,
+      world(recording(restarted('channel-cook-1', 'channel-new')), []).deps
+    );
+
+    expect(due.lines).toEqual([
+      'information activity-restart: due=1 restarted=1 activityStarts=1 accepted=1',
+    ]);
+    expect(idle.lines).toEqual([]);
+  });
+
+  it('a listing that fails is one warning, and asks the module nothing', async () => {
+    const w = world(recording(restarted('channel-cook-1', 'channel-new')));
+    const { getRepository } = w.deps;
+    const repository = getRepository();
+    jest
+      .spyOn(repository, 'listActivityRestartsDue')
+      .mockRejectedValue(new Error('https://acct.documents.azure.com 503'));
+    const { lines, context } = invocation();
+
+    await restartCookActivitiesHandler(TIMER, context, w.deps);
+
+    expect(lines).toEqual([
+      'warning activity-restart: the due cooks could not be listed; retried next minute',
+    ]);
+    expect(w.asked).toEqual([]);
+  });
+
   it('defaults to `defaultLockScreenActivity`', () => {
     expect(defaultRestartCookActivitiesDeps.lockScreen).toBe(defaultLockScreenActivity);
   });
