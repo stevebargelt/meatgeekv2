@@ -14,7 +14,7 @@ import { metricsCodec, tracesCodec } from './otlp-codec';
 import { forwardOtlp, type FetchLike, type ForwardResult } from './otlp-forwarder';
 import { scrubMetrics, scrubTraces, type ScrubReport } from './otlp-scrub';
 import { FixedWindowRateLimiter, type RateDecision } from './rate-limiter';
-import { tracedFetch } from '../../shared/telemetry/traced-fetch';
+import { tracedGlobalFetch } from '../../shared/telemetry/traced-fetch';
 
 /**
  * #595 (#433 decision 9): POST /otlp/v1/traces and POST /otlp/v1/metrics, the
@@ -74,8 +74,7 @@ export function defaultOtlpIngestDeps(): OtlpIngestDeps {
       maxTrackedUsers: 10_000,
     });
     const credential = new ManagedIdentityCredential();
-    const traced = tracedFetch((input, init) => fetch(input, init));
-    const fetchLike: FetchLike = (url, init) => traced(url, init);
+    const fetchLike: FetchLike = tracedGlobalFetch();
     defaultDeps = {
       resolvePrincipal: principalFromRequest,
       takeRequest: userId => limiter.take(userId),

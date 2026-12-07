@@ -23,8 +23,6 @@ export interface TracedFetchOptions {
   readonly pathTemplate?: (pathname: string) => string;
 }
 
-const TRACER_NAME = 'meatgeek-api/fetch';
-
 function requestUrl(input: Parameters<typeof fetch>[0]): URL | undefined {
   try {
     if (typeof input === 'string') return new URL(input);
@@ -47,20 +45,18 @@ export function tracedFetch(inner: typeof fetch, options: TracedFetchOptions = {
   return async (input, init) => {
     const method = requestMethod(input, init);
     const url = requestUrl(input);
-    const path = url ? pathTemplate(url.pathname) : '';
     const attributes: Attributes = { 'http.request.method': method };
+    let name = method;
     if (url) {
+      const path = pathTemplate(url.pathname);
+      name = `${method} ${path}`;
       attributes['server.address'] = url.hostname;
       if (url.port) attributes['server.port'] = Number(url.port);
       attributes['url.full'] = `${url.protocol}//${url.host}${path}`;
     }
     const span = trace
-      .getTracer(TRACER_NAME)
-      .startSpan(
-        url ? `${method} ${path}` : method,
-        { kind: SpanKind.CLIENT, attributes },
-        context.active()
-      );
+      .getTracer('meatgeek-api/fetch')
+      .startSpan(name, { kind: SpanKind.CLIENT, attributes }, context.active());
     try {
       const response = await inner(input, init);
       span.setAttribute('http.response.status_code', response.status);
@@ -74,4 +70,13 @@ export function tracedFetch(inner: typeof fetch, options: TracedFetchOptions = {
       span.end();
     }
   };
+}
+
+/**
+ * The API's one reader of Node's global `fetch` ("Global APIs have one owner",
+ * docs/agents/coding-standards.md): the global fetch, traced. Every production
+ * client builds its fetch from this; tests pass their own through each seam.
+ */
+export function tracedGlobalFetch(options: TracedFetchOptions = {}): typeof fetch {
+  return tracedFetch((input, init) => fetch(input, init), options);
 }

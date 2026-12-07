@@ -2,7 +2,7 @@ import { ManagedIdentityCredential } from '@azure/identity';
 import type { TokenCredential } from '@azure/core-auth';
 
 import { HUB_NAME } from '../../functions/signalr/envelope';
-import { tracedFetch } from '../telemetry/traced-fetch';
+import { tracedGlobalFetch } from '../telemetry/traced-fetch';
 
 /**
  * HAR-57 (MG-30) — the API's client for the Azure SignalR Service data-plane
@@ -244,23 +244,24 @@ export class SignalRManagementClient implements SignalRManagementPort {
   }
 }
 
-/** The data-plane path segments whose next segment names a user, group or connection. */
-const SIGNALR_PATH_PLACEHOLDERS: Readonly<Record<string, string>> = {
-  users: '{userId}',
-  groups: '{group}',
-  connections: '{connectionId}',
-};
-
 /**
  * #819: the path a SignalR management call records in telemetry. A User id
  * (`/users/{tid:oid}`), a group or a connection id in the path becomes a
- * placeholder, so no dependency row carries one.
+ * placeholder, so no dependency row carries one. An action segment
+ * (`:send`) is kept.
  */
 export function signalRPathTemplate(pathname: string): string {
+  // The segments whose next segment names a user, group or connection. A Map,
+  // so a segment such as `constructor` finds nothing.
+  const placeholders = new Map([
+    ['users', '{userId}'],
+    ['groups', '{group}'],
+    ['connections', '{connectionId}'],
+  ]);
   const segments = pathname.split('/');
   return segments
     .map((segment, i) => {
-      const placeholder = i > 0 ? SIGNALR_PATH_PLACEHOLDERS[segments[i - 1]] : undefined;
+      const placeholder = placeholders.get(segments[i - 1]);
       return placeholder && segment !== '' && !segment.startsWith(':') ? placeholder : segment;
     })
     .join('/');
@@ -278,9 +279,8 @@ export function getSignalRManagementClient(): SignalRManagementClient {
   if (!shared) {
     shared = new SignalRManagementClient(resolveSignalRServiceUri(), HUB_NAME, {
       credential: new ManagedIdentityCredential(),
-      fetch: tracedFetch((input, init) => fetch(input, init), {
-        pathTemplate: signalRPathTemplate,
-      }),
+      // Stryker disable next-line ObjectLiteral: equivalent today, as the client's only call (generateToken) has no users/, groups/ or connections/ segment; traced-fetch.spec.ts's source-text test pins this option
+      fetch: tracedGlobalFetch({ pathTemplate: signalRPathTemplate }),
     });
   }
   return shared;

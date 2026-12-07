@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { TokenCredential } from '@azure/core-auth';
 
-import { tracedFetch } from '../telemetry/traced-fetch';
+import { tracedGlobalFetch } from '../telemetry/traced-fetch';
 
 /**
  * #243 — signs an ES256 message with a Key Vault key, under the caller's
@@ -50,7 +50,7 @@ export class KeyVaultSigner implements MessageSigner {
   private readonly fetchFn: typeof fetch;
 
   constructor(private readonly options: KeyVaultSignerOptions) {
-    this.fetchFn = options.fetchFn ?? tracedFetch((input, init) => fetch(input, init));
+    this.fetchFn = options.fetchFn ?? tracedGlobalFetch();
   }
 
   async signEs256(message: string): Promise<Buffer> {

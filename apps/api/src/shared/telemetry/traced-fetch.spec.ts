@@ -182,6 +182,12 @@ describe('signalRPathTemplate', () => {
     ['/api/hubs/meatgeek/users/a:b/:send', '/api/hubs/meatgeek/users/{userId}/:send'],
     ['/api/hubs/meatgeek/connections/c1', '/api/hubs/meatgeek/connections/{connectionId}'],
     ['/api/hubs/meatgeek/groups/g1/users/u1', '/api/hubs/meatgeek/groups/{group}/users/{userId}'],
+    // An empty segment or an action after users/ or groups/ is not an id.
+    ['/api/hubs/meatgeek/users/', '/api/hubs/meatgeek/users/'],
+    ['/api/hubs/meatgeek/groups/:send', '/api/hubs/meatgeek/groups/:send'],
+    // Only the three named segments, never an inherited object key.
+    ['/constructor/x', '/constructor/x'],
+    ['users/u1', 'users/{userId}'],
   ])('%s -> %s', (path, template) => {
     expect(signalRPathTemplate(path)).toBe(template);
   });
@@ -218,6 +224,49 @@ describe('tracedFetch', () => {
 
     expect(clientSpans()[0].parentSpanContext).toBeUndefined();
   });
+
+  it('records GET when no method is given, under its own tracer name', async () => {
+    await tracedFetch(respond(200, {}))('https://h.example.net/a');
+
+    const [span] = clientSpans();
+    expect(span.name).toBe('GET /a');
+    expect(span.attributes['http.request.method']).toBe('GET');
+    expect(span.instrumentationScope.name).toBe('meatgeek-api/fetch');
+  });
+
+  it('marks a 400 as failed and a 399 as not', async () => {
+    await tracedFetch(respond(400, {}))('https://h.example.net/a');
+    await tracedFetch(respond(399, {}))('https://h.example.net/b');
+
+    expect(clientSpans().map(s => [s.name, s.status.code])).toEqual([
+      ['GET /a', SpanStatusCode.ERROR],
+      ['GET /b', SpanStatusCode.UNSET],
+    ]);
+  });
+
+  it('records only the method when the URL does not parse', async () => {
+    const inner = respond(200, {});
+
+    await tracedFetch(inner)('not a url', { method: 'post' });
+
+    const [span] = clientSpans();
+    expect(span.name).toBe('POST');
+    expect(span.attributes).toEqual({
+      'http.request.method': 'POST',
+      'http.response.status_code': 200,
+    });
+    expect(inner).toHaveBeenCalledWith('not a url', { method: 'post' });
+  });
+
+  it('records error.type unknown when the fetch rejects with a non-Error', async () => {
+    const traced = tracedFetch(jest.fn(() => Promise.reject('boom')));
+
+    await expect(traced('https://h.example.net/a')).rejects.toBe('boom');
+
+    const [span] = clientSpans();
+    expect(span.attributes['error.type']).toBe('unknown');
+    expect(span.status.code).toBe(SpanStatusCode.ERROR);
+  });
 });
 
 // Stryker instruments source files in its sandbox, so the source-text test
@@ -236,30 +285,35 @@ function productionSources(dir: string): string[] {
 
 describe('the production fetch callers', () => {
   // The wiring a unit test cannot see: each default client builds its fetch
-  // from the global one. Every use of the global fetch must be wrapped.
-  itOnSourceText('wrap every use of the global fetch in tracedFetch', () => {
-    const unwrapped: string[] = [];
-    const wrapped: string[] = [];
+  // with tracedGlobalFetch, and traced-fetch.ts is the only reader of the
+  // global fetch ("Global APIs have one owner").
+  itOnSourceText('read the global fetch only through tracedGlobalFetch', () => {
+    const readers: string[] = [];
+    const callers: string[] = [];
     for (const file of productionSources(API_SRC)) {
+      const relative = path.relative(API_SRC, file);
       const lines = fs
         .readFileSync(file, 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .split('\n')
         .filter(line => !/^\s*\/\//.test(line));
       for (const line of lines) {
-        const callsGlobal = /(?<![.\w])fetch\(/.test(line);
-        const passesGlobal = /(\?\?|=|return)\s*fetch\s*[;,)]/.test(line);
-        if (!callsGlobal && !passesGlobal) continue;
-        const where = `${path.relative(API_SRC, file)}: ${line.trim()}`;
-        (/tracedFetch\(/.test(line) ? wrapped : unwrapped).push(where);
+        const callsGlobal = /(?<![.\w])fetch\(|globalThis\.fetch\b/.test(line);
+        const passesGlobal = /(\?\?|=|return|:|\{|,)\s*fetch\s*[;,)}]/.test(line);
+        if (callsGlobal || passesGlobal) readers.push(`${relative}: ${line.trim()}`);
+        if (/tracedGlobalFetch\(/.test(line) && !/function tracedGlobalFetch/.test(line)) {
+          callers.push(`${relative}: ${line.trim()}`);
+        }
       }
     }
-    expect(unwrapped).toEqual([]);
-    expect(wrapped.map(w => w.split(':')[0]).sort()).toEqual([
-      'functions/otlp/otlp-ingest.ts',
-      'shared/apns/key-vault-signer.ts',
-      'shared/iothub/device-twin.ts',
-      'shared/signalr/signalr-management.ts',
+    expect(readers).toEqual([
+      'shared/telemetry/traced-fetch.ts: return tracedFetch((input, init) => fetch(input, init), options);',
+    ]);
+    expect(callers.sort()).toEqual([
+      'functions/otlp/otlp-ingest.ts: const fetchLike: FetchLike = tracedGlobalFetch();',
+      'shared/apns/key-vault-signer.ts: this.fetchFn = options.fetchFn ?? tracedGlobalFetch();',
+      'shared/iothub/device-twin.ts: fetch: tracedGlobalFetch(),',
+      'shared/signalr/signalr-management.ts: fetch: tracedGlobalFetch({ pathTemplate: signalRPathTemplate }),',
     ]);
   });
 });

@@ -106,7 +106,8 @@ The refusal reason is never returned to the caller (it gets 403 `CLAIM_REFUSED`)
 ### One dependency per outbound `fetch` (#819)
 
 The distro instruments `node:http`/`node:https` (Cosmos DB, managed-identity tokens) but not Node's global `fetch`.
-So every client the API builds on `fetch` wraps it in `tracedFetch` (`apps/api/src/shared/telemetry/traced-fetch.ts`),
+So every client the API builds on `fetch` takes it from `tracedGlobalFetch` (`apps/api/src/shared/telemetry/traced-fetch.ts`,
+the one module that reads the global `fetch`),
 which records each call as one CLIENT span in the active request's or trigger's trace. Each lands as one
 `dependencies` row of type `HTTP`, with the request's `operation_Id`:
 
@@ -118,13 +119,18 @@ which records each call as one CLIENT span in the active request's or trigger's 
 | Key Vault sign for the APNs provider token (`shared/apns/key-vault-signer.ts`) | `<vault>.vault.azure.net`       | `POST /keys/<key>//sign`                 | when the provider token is minted                             |
 | OTLP forward (`functions/otlp/otlp-ingest.ts`)                                 | the ingestion endpoint's host   | `POST <path>`                            | `POST /otlp/v1/{traces,metrics}`                              |
 
-`resultCode` is the HTTP status (`0` when no answer came: a network failure or the 10 s timeout, with `error.type` in
-`customDimensions`); `success` is false on a throw or a status of 400 or more. Readings reach the web app through the
-Functions SignalR output binding, which the host sends, so a Reading push makes no row here.
+`resultCode` is the HTTP status (`0` when no answer came: a network failure, or the 10 s timeout of the twin, SignalR
+and Key Vault clients; the OTLP forward has none; with `error.type` in `customDimensions`). `success` is false on a
+throw or any status of 400 or more, including the ones the caller handles: a twin read's `404` (no such Device) and a
+twin write's `412` (etag conflict) are failed rows too. Each attempt is its own row, so a SignalR call retried on `429`
+or `503` makes one row per attempt. Readings reach the web app through the Functions SignalR output binding, which the
+host sends, so a Reading push makes no row here.
 
 What a row carries: method, host, a non-default port, the URL without its query, the status. Never a header (so no
 `Authorization`), never the query (the SignalR `userId`, the `api-version`), never an error message. A SignalR path
-segment after `users/`, `groups/` or `connections/` is recorded as `{userId}`, `{group}` or `{connectionId}`. A Device
+segment after `users/`, `groups/` or `connections/` is recorded as `{userId}`, `{group}` or `{connectionId}` (in `data`;
+the exporter rebuilds `name` from the URL, so there it reads `%7BuserId%7D`). Today the API's only SignalR management
+call is `:generateToken`, whose `userId` is in the query, so no row has such a segment yet. A Device
 id may appear in a twin path, as it does in the API's log lines.
 
 ```kql
