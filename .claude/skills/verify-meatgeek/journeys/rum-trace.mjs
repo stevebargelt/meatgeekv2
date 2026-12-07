@@ -8,7 +8,7 @@
 //   - a failed Claim's "Trace ID: <32 hex>" message (433.31);
 //   - a Cook on the Verification Device with Readings pushed to its open page, for
 //     reading_to_screen_ms (433.32); then stops it.
-// Writes evidence/rum-trace.json with the ids to look up. Needs the Device claimed by this
+// Writes <evidence>/rum-trace/rum-trace.json with the ids to look up. Needs the Device claimed by this
 // User with no Active Cook.
 import { expect } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
@@ -48,6 +48,10 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
   const tp = /^00-([0-9a-f]{32})-([0-9a-f]{16})-01$/.exec(out.devices.traceparent ?? '');
   if (!tp) throw new Error(`GET /devices traceparent ${JSON.stringify(out.devices.traceparent)}`);
   if (out.devices.requestXRequestId) throw new Error('GET /devices sent an X-Request-ID header');
+  if (out.devices.responseXRequestId !== tp[1])
+    throw new Error(
+      `GET /devices x-request-id ${out.devices.responseXRequestId} is not the trace id ${tp[1]}`
+    );
   out.devicesTraceId = tp[1];
   step(
     `GET ${out.devices.url}: traceparent ${out.devices.traceparent}, no X-Request-ID request ` +
@@ -85,6 +89,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
   const repo = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
   const simdevice = resolve(repo, 'apps/data-pusher/dist/simdevice');
   let cookId;
+  let sender;
   try {
     await page.getByRole('link', { name: 'Devices', exact: true }).click();
     const row = page.getByRole('row').filter({ hasText: device.name });
@@ -101,7 +106,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     await expect(live).not.toHaveAttribute('data-state', 'connecting', { timeout: 30_000 });
     const seen = new Set();
     const log = createWriteStream(resolve(evidenceDir, 'simdevice.log'));
-    const sender = spawn(simdevice, ['--twin', '--count', '6', '--interval', '5s'], {
+    sender = spawn(simdevice, ['--twin', '--count', '6', '--interval', '5s'], {
       env: process.env,
     });
     sender.stdout.pipe(log);
@@ -131,6 +136,7 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     step(`stopped ${cookId}`);
     cookId = undefined;
   } finally {
+    sender?.kill();
     if (cookId) {
       const r = await api('POST', `/cooks/${cookId}/stop`);
       step(`cleanup: stopped ${cookId} through the API (status ${r.status})`);
