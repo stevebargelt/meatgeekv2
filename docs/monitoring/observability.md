@@ -281,7 +281,7 @@ retrying once`, and `iothub: hub assigned` and `iothub: connected` when that pub
 
 ## Lock-screen activity: refused APNs channel calls (#329)
 
-Each cook's lock-screen activity is fed through one APNs broadcast channel (`apps/api/src/functions/cooks/cook-activity.ts`). The API makes three channel calls: `create` (at `startCook`, on the first reading of a cook that has none, and at the 8-hour restart), `broadcast` (each update and the end), and `delete` (after the end). When Apple refuses one, or it gets no answer, the API logs one warning that starts with `activity channel call failed`:
+Each cook's lock-screen activity is fed through one APNs broadcast channel (`apps/api/src/functions/cooks/lock-screen/cook-activity.ts`). The API makes three channel calls: `create` (at `startCook`, on the first reading of a cook that has none, and at the 8-hour restart), `broadcast` (each update and the end), and `delete` (after the end). When Apple refuses one, or it gets no answer, the API logs one warning that starts with `activity channel call failed`:
 
 ```
 activity channel call failed op=create cookId=<cook id> status=400 reason=BroadcastFeatureNotEnabled
@@ -321,7 +321,7 @@ activity channel call op=delete cookId=<cook id> status=204
 
 `status` is `none` when Apple did not answer (the warning then gives the reason). `channel=none` is a create that made no channel. `event=update` at `priority=5` is the minute update; at `priority=10`, a target reached since the last one. `event=end` is the stop's end, or the 8-hour restart's end of the old activity. `apnsId` is Apple's `apns-id` for that push (`none` if Apple sent none), to quote to Apple or match in the phone's Console. The line never carries a channel id, a token or a key.
 
-A due update that fails before any channel call is one warning, `activity update failed cookId=<cook id> step=<unit|write> reason=<code>` from the reading stream (the device's unit could not be read, or the cook write after the send failed), or `activity update failed cookId=<cook id> reason=<APNS_..._missing>` when an APNs setting is missing. An update that is not due yet (the last accepted one is under a minute old) logs nothing.
+A due update that fails before any channel call is one warning, `activity update failed cookId=<cook id> step=<unit|write> reason=<code>` from the reading stream (the device's unit could not be read, or the cook write after the send failed), or `activity update failed cookId=<cook id> reason=<APNS_..._missing>` when an APNs setting is missing. An update that is not due yet (the last accepted one is under a minute old) logs nothing. Since #829, a start's `create`, its #334 `delete` and the stop's end each log one warning when an APNs setting is missing, `activity channel call failed op=<create|delete|broadcast> cookId=<cook id> status=none reason=<APNS_..._missing>`, with no `activity channel call op=` line, because no call was made.
 
 Did a cook's minute updates go out, and what did Apple answer:
 

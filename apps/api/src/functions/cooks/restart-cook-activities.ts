@@ -14,7 +14,7 @@ import {
   activityRestartAfterMs,
   restartCookActivity,
   restartCutoff,
-} from './cook-activity-restart';
+} from './lock-screen/cook-activity-restart';
 import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
 
 /**

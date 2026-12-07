@@ -12,7 +12,6 @@ import {
   principalFromRequest,
   unauthenticatedResponse,
 } from '../../shared/auth/principal';
-import type { ActivityChannels } from '../../shared/apns/apns-client';
 import type { CooksRepository, StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
@@ -24,10 +23,9 @@ import {
   startedFields,
   toCook,
 } from './active-cook/active-cook';
-import { startCookActivities, type ActivityStartOutcome } from './cook-activity-start';
-import { watchChannels } from './cook-activity';
+import { defaultLockScreenActivity } from './lock-screen/default-lock-screen-activity';
+import type { LockScreenActivity, LockScreenLogger } from './lock-screen/lock-screen-activity';
 import { validateStartCook } from './cook-requests';
-import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 
@@ -105,103 +103,18 @@ export interface StartCookDeps {
   getDeviceOwnership(userId: string, deviceId: string): Promise<DeviceOwnership>;
   /** HAR-66: bring the device twin in line with Cosmos after the write. */
   syncDeviceTwin: SyncDeviceTwin;
-  /** #250: creates the cook's lock-screen broadcast channel, so the app can
-   *  start its activity subscribed to it. Absent, or answering undefined: the
-   *  cook starts without one, and its first reading creates it. A refused
-   *  or unanswered call is warned through `warn` (#329), and the call is
-   *  logged through `log` (#510). */
-  createActivityChannel?: (
-    cookId: string,
-    warn: (message: string) => void,
-    log?: (message: string) => void
-  ) => Promise<string | undefined>;
-  /** #334: deletes a channel `createActivityChannel` made for a start that
-   *  stored no cook (409, a replay or 422), so it does not
-   *  count against Apple's per-app channel limit. A refused or unanswered
-   *  call is warned through `warn`, and the call logged through `log`
-   *  (#510); a throw is ignored. */
-  deleteActivityChannel?: (
-    channelId: string,
-    cookId: string,
-    warn: (message: string) => void,
-    log?: (message: string) => void
-  ) => Promise<void>;
+  /** #829: the Lock-screen Activity (./lock-screen/), given the invocation's
+   *  logger. `prepare` makes the Cook's broadcast channel before the write
+   *  (#250); `settleStart` sends push-to-start to the Owner's other phones on
+   *  creation (#251), or deletes that channel when the start stored no Cook
+   *  (#334). Absent: the Cook starts with no channel and no push. Neither
+   *  call ever fails the start. */
+  lockScreen?: (logger: LockScreenLogger) => LockScreenActivity;
   /** #368: the Owner's default Smoker Range (`preferences.defaultSmokerRange`),
    *  or `undefined` when they set none. Absent, throwing, or answering a value
    *  that is not a Smoker Range: the Cook starts with ±25 °F. */
   ownerDefaultSmokerRange?: (userId: string) => Promise<number | undefined>;
-  /** #251: starts the new cook's lock-screen activity by push on the owner's
-   *  phones, except `exceptTokenId` (the calling phone). Never throws. */
-  startActivities?: (
-    cook: Cook,
-    unit: TemperatureUnit,
-    exceptTokenId?: string
-  ) => Promise<ActivityStartOutcome>;
 }
-
-/** #251: push-to-start on each of the owner's phones; nothing on any failure. */
-async function startActivities(
-  cook: Cook,
-  unit: TemperatureUnit,
-  exceptTokenId?: string
-): Promise<ActivityStartOutcome> {
-  try {
-    const { getSharedApnsClient } =
-      require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client');
-    const { getPushTokensRepository } =
-      require('../../shared/cosmos/push-tokens-repository') as typeof import('../../shared/cosmos/push-tokens-repository');
-    const { tokens } = await getPushTokensRepository().listTokens(cook.userId);
-    return await startCookActivities(
-      cook,
-      tokens,
-      unit,
-      { getApns: getSharedApnsClient, now: () => new Date() },
-      exceptTokenId
-    );
-  } catch {
-    return { attempted: 0, accepted: 0 };
-  }
-}
-
-/**
- * #250: the APNs channel, or undefined on any failure (missing settings
- * included). #329: a call Apple refused or did not answer is one warning.
- */
-export function activityChannelCreator(
-  getChannels: () => ActivityChannels
-): NonNullable<StartCookDeps['createActivityChannel']> {
-  return async (cookId, warn, log) => {
-    try {
-      return (await watchChannels(getChannels(), cookId, warn, log).createChannel()).channelId;
-    } catch {
-      return undefined;
-    }
-  };
-}
-
-/**
- * #334: deletes the channel; any failure (missing settings included) is
- * swallowed. A call Apple refused or did not answer is one warning.
- */
-export function activityChannelDeleter(
-  getChannels: () => ActivityChannels
-): NonNullable<StartCookDeps['deleteActivityChannel']> {
-  return async (channelId, cookId, warn, log) => {
-    try {
-      await watchChannels(getChannels(), cookId, warn, log).deleteChannel(channelId);
-    } catch {
-      // The channel is left; nothing else depends on it.
-    }
-  };
-}
-
-const sharedChannels = (): ActivityChannels =>
-  (
-    require('../../shared/apns/shared-client') as typeof import('../../shared/apns/shared-client')
-  ).getSharedApnsClient();
-
-const createActivityChannel = activityChannelCreator(sharedChannels);
-const deleteActivityChannel = activityChannelDeleter(sharedChannels);
 
 /**
  * Resolve the adapter-backed cooks repository at INVOCATION time rather than at
@@ -248,14 +161,12 @@ async function readOwnerDefaultRange(
   }
 }
 
-const defaultDeps: StartCookDeps = {
+export const defaultStartCookDeps: StartCookDeps = {
   resolvePrincipal: principalFromRequest,
   getRepository: resolveCooksRepository,
   getDeviceOwnership,
   syncDeviceTwin,
-  createActivityChannel,
-  deleteActivityChannel,
-  startActivities,
+  lockScreen: defaultLockScreenActivity,
   ownerDefaultSmokerRange,
 };
 
@@ -336,7 +247,7 @@ function jsonResponse(
 export async function startCookHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: StartCookDeps = defaultDeps
+  deps: StartCookDeps = defaultStartCookDeps
 ): Promise<HttpResponseInit> {
   context.log('Processing startCook request');
   // Correlation id propagates from the inbound request when present, else the
@@ -405,16 +316,16 @@ export async function startCookHandler(
         at: startTime,
       }),
     };
-    if (deps.createActivityChannel) {
+    const lockScreen = deps.lockScreen?.({
+      warn: message => context.warn(message),
+      log: message => context.log(message),
+    });
+    if (lockScreen) {
       let channelId: string | undefined;
       try {
-        channelId = await deps.createActivityChannel(
-          newCook.id,
-          message => context.warn(message),
-          message => context.log(message)
-        );
+        channelId = await lockScreen.prepare(newCook.id);
       } catch {
-        channelId = undefined;
+        // The Cook starts without a channel; its first Reading makes one.
       }
       if (channelId !== undefined) {
         newCook.liveActivityChannelId = channelId;
@@ -433,15 +344,9 @@ export async function startCookHandler(
     // and a retry's replay would then hand the client a deleted channel. A
     // throw that did not commit leaks that one channel.
     const result = await deps.getRepository().startCook(newCook);
-    const madeChannel = newCook.liveActivityChannelId;
-    if (result.outcome !== 'created' && madeChannel !== undefined && deps.deleteActivityChannel) {
+    if (result.outcome !== 'created' && lockScreen) {
       try {
-        await deps.deleteActivityChannel(
-          madeChannel,
-          newCook.id,
-          message => context.warn(message),
-          message => context.log(message)
-        );
+        await lockScreen.settleStart(newCook, result.outcome);
       } catch {
         // Cleanup never changes the answer.
       }
@@ -507,16 +412,15 @@ export async function startCookHandler(
       // runs alongside the twin step below, so a slow APNs never holds up the
       // device's twin; it is awaited before the response, so the invocation
       // outlives it.
-      if (deps.startActivities) {
-        const start = deps.startActivities;
-        // The ownership read above, not a second one.
-        const unit = await deviceTemperatureUnit(userId, body.deviceId, async () => ownership);
-        const origin = request.headers.get('x-push-token-id') ?? undefined;
-        const exceptTokenId =
-          origin !== undefined && /^[0-9a-f]{64}$/.test(origin) ? origin : undefined;
+      if (lockScreen) {
+        const pushTokenId = request.headers.get('x-push-token-id');
         activityStarts = (async () => {
           try {
-            const started = await start(storedCook, unit, exceptTokenId);
+            // The ownership read above, not a second one.
+            const started = await lockScreen.settleStart(storedCook, result.outcome, {
+              pushTokenId,
+              ownership,
+            });
             context.log(
               `startCook activityStarts=${started.attempted} accepted=${started.accepted}`
             );

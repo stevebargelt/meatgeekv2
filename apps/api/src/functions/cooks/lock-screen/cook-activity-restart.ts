@@ -1,13 +1,14 @@
-import type { ActivityChannels, ApnsClient } from '../../shared/apns/apns-client';
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
+import type { ActivityChannels, ApnsClient } from '../../../shared/apns/apns-client';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import type { StoredPushToken } from '../../../shared/cosmos/push-tokens-repository';
 import {
   type CookActivityContentState,
   activityContentState,
+  endThenDelete,
   watchChannels,
 } from './cook-activity';
 import { startCookActivities } from './cook-activity-start';
-import type { TemperatureUnit } from './temperature-unit';
+import type { TemperatureUnit } from '../temperature-unit';
 
 /**
  * #252 — a cook past 8 hours stays on the lock screen (spec #237, "The
@@ -192,7 +193,7 @@ export async function restartCookActivity(
   if (!recorded) {
     // No one will update the new channel: its fresh activities leave the
     // lock screen at once.
-    await endChannel(channels, channelId, {
+    await endThenDelete(channels, channelId, {
       timestamp: seconds,
       event: 'end',
       'content-state': { ...state, ended: true, endedAt: now.toISOString() },
@@ -204,33 +205,14 @@ export async function restartCookActivity(
   let endedOld = false;
   const oldChannel = cook.liveActivityChannelId;
   if (oldChannel !== undefined) {
-    endedOld = await endChannel(channels, oldChannel, {
-      timestamp: seconds,
-      event: 'end',
-      'content-state': { ...state, replaced: true },
-    });
+    endedOld = (
+      await endThenDelete(channels, oldChannel, {
+        timestamp: seconds,
+        event: 'end',
+        'content-state': { ...state, replaced: true },
+      })
+    ).sent;
   }
 
   return { started: fresh.attempted, accepted: fresh.accepted, endedOld, recorded, write };
-}
-
-/** Sends `aps` to the channel's activities, then deletes it. True when Apple took the end. Never throws. */
-async function endChannel(
-  channels: ActivityChannels,
-  channelId: string,
-  aps: Record<string, unknown>
-): Promise<boolean> {
-  let accepted = false;
-  try {
-    const result = await channels.broadcast({ channelId, payload: { aps }, priority: 10 });
-    accepted = result.accepted;
-  } catch {
-    // The activity goes stale, then iOS ends it at 8 hours.
-  }
-  try {
-    await channels.deleteChannel(channelId);
-  } catch {
-    // Left to Apple.
-  }
-  return accepted;
 }

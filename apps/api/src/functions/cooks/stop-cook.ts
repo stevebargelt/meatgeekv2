@@ -13,14 +13,13 @@ import {
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import { CooksRepository, type StoredCookDocument } from '../../shared/cosmos/cooks-repository';
+import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
-import { getSharedApnsClient } from '../../shared/apns/shared-client';
-import { endCookActivity } from './cook-activity';
-import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
+import { defaultLockScreenActivity } from './lock-screen/default-lock-screen-activity';
+import type { LockScreenActivity, LockScreenLogger } from './lock-screen/lock-screen-activity';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';
 
@@ -51,7 +50,7 @@ import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-ste
  *
  * #250: when this call made the transition, the cook's lock-screen activity
  * is sent its end ("Cook ended", dismissed 15 minutes later) through the cook's
- * broadcast channel, which is then deleted (./cook-activity.ts). A failure
+ * broadcast channel, which is then deleted (./lock-screen/, #829). A failure
  * there never fails the stop.
  *
  * Sanitization (MG-51 discipline): a dependency error can carry the account host,
@@ -80,66 +79,19 @@ export interface StopCookDeps {
   getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
   /** HAR-66: bring the device twin in line with Cosmos after the write. */
   syncDeviceTwin: SyncDeviceTwin;
-  /** #250: ends the stopped cook's lock-screen activity on every phone. Absent:
-   *  nothing is ended. Its failure never fails the stop. A failed channel
-   *  call is warned through `warn` (#329); every channel call is logged
-   *  through `log` (#510). */
-  endActivity?: (
-    userId: string,
-    cookId: string,
-    warn: (message: string) => void,
-    log?: (message: string) => void
-  ) => Promise<void>;
+  /** #829: the Lock-screen Activity (./lock-screen/), given the invocation's
+   *  logger. Its `end` reads the stored Cook, sends "Cook ended" to every phone
+   *  (#250) and deletes the channel. Absent: nothing is ended. Its failure
+   *  never fails the stop. */
+  lockScreen?: (logger: LockScreenLogger) => LockScreenActivity;
 }
 
-/** The seams {@link endStoppedCookActivity} reads the cook, its Device and APNs through. */
-export interface EndStoppedCookActivityDeps {
-  getStoredCook: (userId: string, cookId: string) => Promise<StoredCookDocument | undefined>;
-  getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
-  end: (
-    cook: StoredCookDocument,
-    unit: TemperatureUnit,
-    warn: (message: string) => void,
-    log?: (message: string) => void
-  ) => Promise<unknown>;
-}
-
-const defaultEndStoppedCookActivityDeps: EndStoppedCookActivityDeps = {
-  getStoredCook: (userId, cookId) => getCooksRepository().getStoredCook(userId, cookId),
-  getDeviceOwnership,
-  end: (cook, unit, warn, log) =>
-    endCookActivity(
-      cook,
-      { getChannels: getSharedApnsClient, now: () => new Date(), warn, log },
-      unit
-    ),
-};
-
-/**
- * #250: "Cook ended" to the cook's broadcast channel, then the channel is
- * deleted. The end is in the owned Device's unit; when the Device is not the
- * caller's, or its lookup fails, it goes in °F.
- */
-export async function endStoppedCookActivity(
-  userId: string,
-  cookId: string,
-  warn: (message: string) => void,
-  log?: (message: string) => void,
-  deps: EndStoppedCookActivityDeps = defaultEndStoppedCookActivityDeps
-): Promise<void> {
-  const cook = await deps.getStoredCook(userId, cookId);
-  if (cook) {
-    const unit = await deviceTemperatureUnit(userId, cook.deviceId, deps.getDeviceOwnership);
-    await deps.end(cook, unit, warn, log);
-  }
-}
-
-const defaultDeps: StopCookDeps = {
+export const defaultStopCookDeps: StopCookDeps = {
   resolvePrincipal: principalFromRequest,
   getRepository: getCooksRepository,
   getDeviceOwnership,
   syncDeviceTwin,
-  endActivity: (userId, cookId, warn, log) => endStoppedCookActivity(userId, cookId, warn, log),
+  lockScreen: defaultLockScreenActivity,
 };
 
 function jsonResponse(
@@ -162,7 +114,7 @@ function jsonResponse(
 export async function stopCookHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: StopCookDeps = defaultDeps
+  deps: StopCookDeps = defaultStopCookDeps
 ): Promise<HttpResponseInit> {
   context.log('Processing stopCook request');
 
@@ -283,15 +235,19 @@ export async function stopCookHandler(
 
     // #250: the lock screen shows "Cook ended" at once. Best effort: a failure
     // leaves the activity to go stale on its own, never fails the stop.
-    if (deps.endActivity) {
+    if (deps.lockScreen) {
+      let ended: { failed?: true };
       try {
-        await deps.endActivity(
-          userId,
-          stopped.id,
-          message => context.warn(message),
-          message => context.log(message)
-        );
+        ended = await deps
+          .lockScreen({
+            warn: message => context.warn(message),
+            log: message => context.log(message),
+          })
+          .end(userId, stopped.id);
       } catch {
+        ended = { failed: true };
+      }
+      if (ended.failed) {
         context.warn('stopCook: lock-screen activity not ended');
       }
     }

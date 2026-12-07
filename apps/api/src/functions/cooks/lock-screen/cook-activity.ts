@@ -1,11 +1,11 @@
 import type { AlarmKind, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
-import type { ActivityChannels, PushResult } from '../../shared/apns/apns-client';
-import { ApnsConfigError } from '../../shared/apns/apns-config';
-import { ApnsTransportError } from '../../shared/apns/apns-transport';
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import type { TemperatureUnit } from './temperature-unit';
-import { activityCutsOf, openSmokerAlarm, smokerRangeOf } from './active-cook/active-cook';
+import type { ActivityChannels, PushResult } from '../../../shared/apns/apns-client';
+import { ApnsConfigError } from '../../../shared/apns/apns-config';
+import { ApnsTransportError } from '../../../shared/apns/apns-transport';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import type { TemperatureUnit } from '../temperature-unit';
+import { activityCutsOf, openSmokerAlarm, smokerRangeOf } from '../active-cook/active-cook';
 
 /**
  * #250 — the server keeps each running cook's lock-screen activity current
@@ -175,15 +175,13 @@ function activityUpdatePayload(
   };
 }
 
-/** The APNs payload of the end: "Cook ended", dismissed 15 minutes later. */
-function activityEndPayload(state: CookActivityContentState, now: Date): Record<string, unknown> {
+/** The `aps` of the end: "Cook ended", dismissed 15 minutes later. */
+function activityEndAps(state: CookActivityContentState, now: Date): Record<string, unknown> {
   return {
-    aps: {
-      timestamp: seconds(now.getTime()),
-      event: 'end',
-      'content-state': state,
-      'dismissal-date': seconds(now.getTime() + ACTIVITY_DISMISS_AFTER_MS),
-    },
+    timestamp: seconds(now.getTime()),
+    event: 'end',
+    'content-state': state,
+    'dismissal-date': seconds(now.getTime() + ACTIVITY_DISMISS_AFTER_MS),
   };
 }
 
@@ -252,7 +250,7 @@ export type ChannelOperation = 'create' | 'broadcast' | 'delete';
  * code (e.g. `ECONNRESET`) when it is a bare code word, and `error` for
  * anything else, such as a provider token that could not be signed.
  */
-function errorCode(error: unknown): string {
+export function errorCode(error: unknown): string {
   if (error instanceof ApnsTransportError) {
     return 'apns_unreachable';
   }
@@ -496,14 +494,13 @@ export async function endCookActivity(
   if (channelId === undefined) {
     return { sent: false, deleted: false };
   }
-  let sent = false;
-  let deleted = false;
   let channels: ActivityChannels;
   try {
     channels = watchChannels(deps.getChannels(), cook.id, deps.warn, deps.log);
   } catch {
-    return { sent, deleted };
+    return { sent: false, deleted: false };
   }
+  let aps: Record<string, unknown> | undefined;
   try {
     const now = deps.now();
     const last = cook.activityState as CookActivityContentState | undefined;
@@ -516,16 +513,33 @@ export async function endCookActivity(
       ended: true,
       ...(cook.endTime ? { endedAt: cook.endTime } : {}),
     };
-    const result = await channels.broadcast({
-      channelId,
-      payload: activityEndPayload(state, now),
-      priority: 10,
-    });
-    sent = result.accepted;
+    aps = activityEndAps(state, now);
   } catch {
-    // The activity goes stale on its own, and iOS ends it after 8 hours.
+    // No end to send; the channel is still deleted.
   }
-  // Deleted whether or not the end went out: nothing would delete it later.
+  return endThenDelete(channels, channelId, aps);
+}
+
+/**
+ * #829: the one "end, then delete" step, for the stop's end and the
+ * restart's: `aps` goes to the channel's activities at high priority, then
+ * the channel is deleted, whether or not the end went out (nothing would
+ * delete it later). Without `aps` only the delete is made. Never throws.
+ */
+export async function endThenDelete(
+  channels: ActivityChannels,
+  channelId: string,
+  aps: Record<string, unknown> | undefined
+): Promise<{ sent: boolean; deleted: boolean }> {
+  let sent = false;
+  let deleted = false;
+  if (aps !== undefined) {
+    try {
+      sent = (await channels.broadcast({ channelId, payload: { aps }, priority: 10 })).accepted;
+    } catch {
+      // The activity goes stale on its own, and iOS ends it after 8 hours.
+    }
+  }
   try {
     deleted = (await channels.deleteChannel(channelId)).deleted;
   } catch {

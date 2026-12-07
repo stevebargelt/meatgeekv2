@@ -1,9 +1,9 @@
-import type { ApnsRequest } from '../../shared/apns/apns-transport';
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import type { recordTargetsReachedHandler } from './record-targets-reached';
+import type { ApnsRequest } from '../../../shared/apns/apns-transport';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import type { recordTargetsReachedHandler } from '../record-targets-reached';
 import { activityContentState, endCookActivity, updatePriority } from './cook-activity';
-import { phoneToken } from './notifications/fake-apns.testing';
-import { at, COOK, Harness, logsOf, OWNER } from './targets-harness.testing';
+import { phoneToken } from '../notifications/fake-apns.testing';
+import { at, COOK, Harness, logsOf, OWNER } from '../targets-harness.testing';
 
 /**
  * #250 — the lock-screen activity's updates, through the reading-batch
@@ -26,7 +26,7 @@ function freshEndCookActivity(): typeof endCookActivity {
 function freshRecordTargetsReachedHandler(): typeof recordTargetsReachedHandler {
   let handler!: typeof recordTargetsReachedHandler;
   jest.isolateModules(() => {
-    const module: typeof import('./record-targets-reached') = require('./record-targets-reached');
+    const module: typeof import('../record-targets-reached') = require('../record-targets-reached');
     handler = module.recordTargetsReachedHandler;
   });
   return handler;
@@ -179,10 +179,10 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
   it('missing APNs settings send no update and do not fail the batch', async () => {
     const h = new Harness();
     h.startCook({});
-    const { events, context } = await import('./targets-harness.testing').then(m =>
+    const { events, context } = await import('../targets-harness.testing').then(m =>
       m.batchOf([{ n: 1, smokerTemp: 225 }])
     );
-    const { recordTargetsReachedHandler } = await import('./record-targets-reached');
+    const { recordTargetsReachedHandler } = await import('../record-targets-reached');
 
     await expect(
       recordTargetsReachedHandler(events, context, {
@@ -246,50 +246,6 @@ describe('#250: the lock screen is kept current through the cook broadcast chann
     const deleted = last(h.lockScreen.sent)!;
     expect(deleted.method).toBe('DELETE');
     expect(deleted.headers['apns-channel-id']).toBe('channel-1');
-  });
-
-  it('deletes the channel even when the end gets no answer', async () => {
-    const h = new Harness();
-    h.startCook({});
-    await h.send({ n: 1, smokerTemp: 224 });
-    h.lockScreen.broadcastAnswer = 'no-answer';
-
-    const stored = await h.repository.getStoredCook(OWNER, COOK);
-    const result = await endCookActivity(
-      { ...stored!, status: 'completed', endTime: at(20) },
-      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
-    );
-
-    expect(result).toEqual({ sent: false, deleted: true });
-    expect(last(h.lockScreen.sent)!.method).toBe('DELETE');
-  });
-
-  it('an end with no update before it carries the device unit', async () => {
-    const h = new Harness();
-    h.startCook({});
-    const stored = await h.repository.getStoredCook(OWNER, COOK);
-
-    await endCookActivity(
-      { ...stored!, liveActivityChannelId: 'channel-9', status: 'completed' },
-      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now },
-      'celsius'
-    );
-
-    expect(broadcasts(h.lockScreen.sent)[0].state['temperatureUnit']).toBe('celsius');
-  });
-
-  it('a cook with no channel has no end to send', async () => {
-    const h = new Harness();
-    h.startCook({});
-    const stored = await h.repository.getStoredCook(OWNER, COOK);
-
-    const result = await endCookActivity(stored!, {
-      getChannels: () => h.deps.getActivityChannels(),
-      now: () => h.now,
-    });
-
-    expect(result).toEqual({ sent: false, deleted: false });
-    expect(h.lockScreen.sent).toHaveLength(0);
   });
 });
 
@@ -527,5 +483,79 @@ describe('#296: the open Alarm on the lock screen', () => {
       [secondsAt(39), '5'],
     ]);
     expect(updates[4].state['alarm']).toMatchObject({ acknowledgedAt: at(28) });
+  });
+});
+
+describe('#829: the one "end, then delete" step', () => {
+  const ENDED_COOK: StoredCookDocument = {
+    id: 'cook-1',
+    userId: 'owner-a',
+    deviceId: 'smoker-a',
+    name: 'Brisket',
+    status: 'completed',
+    startTime: '2026-12-07T12:00:00.000Z',
+    liveActivityChannelId: 'channel-1',
+  };
+
+  function channels(options: { deleteThrows?: boolean } = {}) {
+    const calls: string[] = [];
+    return {
+      calls,
+      client: {
+        createChannel: async () => ({ status: 201, channelId: 'unused' }),
+        broadcast: async (push: { channelId: string }) => {
+          calls.push(`broadcast ${push.channelId}`);
+          return { accepted: true, status: 200 };
+        },
+        deleteChannel: async (channelId: string) => {
+          calls.push(`delete ${channelId}`);
+          if (options.deleteThrows) throw new Error('socket hang up');
+          return { deleted: true, status: 204 };
+        },
+      },
+    };
+  }
+
+  it('an end that cannot be built is not sent, and the channel is still deleted', async () => {
+    const apple = channels();
+
+    const result = await endCookActivity(ENDED_COOK, {
+      getChannels: () => apple.client,
+      now: () => {
+        throw new Error('no clock');
+      },
+    });
+
+    expect(result).toStrictEqual({ sent: false, deleted: true });
+    expect(apple.calls).toEqual(['delete channel-1']);
+  });
+
+  it('a delete that throws answers not deleted', async () => {
+    const apple = channels({ deleteThrows: true });
+
+    const result = await endCookActivity(ENDED_COOK, {
+      getChannels: () => apple.client,
+      now: () => new Date('2026-12-07T13:00:00.000Z'),
+    });
+
+    expect(result).toStrictEqual({ sent: true, deleted: false });
+  });
+
+  it('no channels (APNs not configured), or no channel on the cook, sends nothing', async () => {
+    const apple = channels();
+    const unconfigured = await endCookActivity(ENDED_COOK, {
+      getChannels: () => {
+        throw new Error('APNS_KEY_ID_missing');
+      },
+      now: () => new Date('2026-12-07T13:00:00.000Z'),
+    });
+    const noChannel = await endCookActivity(
+      { ...ENDED_COOK, liveActivityChannelId: undefined },
+      { getChannels: () => apple.client, now: () => new Date('2026-12-07T13:00:00.000Z') }
+    );
+
+    expect(unconfigured).toStrictEqual({ sent: false, deleted: false });
+    expect(noChannel).toStrictEqual({ sent: false, deleted: false });
+    expect(apple.calls).toEqual([]);
   });
 });

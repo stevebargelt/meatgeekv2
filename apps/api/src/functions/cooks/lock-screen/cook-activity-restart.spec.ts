@@ -2,9 +2,13 @@
  * #252 — a long cook's lock-screen activity is restarted before iOS's 8 hours,
  * with a fake clock and fake APNs; no test waits on real time.
  */
-import type { ActivityChannels, BroadcastRequest, PushResult } from '../../shared/apns/apns-client';
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
+import type {
+  ActivityChannels,
+  BroadcastRequest,
+  PushResult,
+} from '../../../shared/apns/apns-client';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import type { StoredPushToken } from '../../../shared/cosmos/push-tokens-repository';
 import {
   ACTIVITY_RESTART_AFTER_MS,
   ACTIVITY_RESTART_SCHEDULE,
@@ -12,14 +16,14 @@ import {
   restartCookActivity,
   restartCutoff,
 } from './cook-activity-restart';
-import { activityRestartDue } from './active-cook/active-cook';
+import { activityRestartDue } from '../active-cook/active-cook';
 import type { InvocationContext, Timer } from '@azure/functions';
 
 import {
   restartCookActivitiesHandler,
   restartDueCookActivities,
   type RestartCookActivitiesDeps,
-} from './restart-cook-activities';
+} from '../restart-cook-activities';
 
 const START = '2026-11-28T06:00:00.000Z';
 const at = (hours: number) => new Date(Date.parse(START) + hours * 60 * 60 * 1000);
@@ -294,7 +298,12 @@ describe('restartDueCookActivities (the timer)', () => {
         ) => {
           const fields = change(current);
           if (fields) current = { ...current, ...fields };
-          return { outcome: fields ? 'updated' : 'unchanged', cook: current, stored: current, requestCharge: 0 } as never;
+          return {
+            outcome: fields ? 'updated' : 'unchanged',
+            cook: current,
+            stored: current,
+            requestCharge: 0,
+          } as never;
         },
       }),
       getPushTokens: () => ({ listTokens: async () => ({ tokens: [phone(1)], requestCharge: 0 }) }),

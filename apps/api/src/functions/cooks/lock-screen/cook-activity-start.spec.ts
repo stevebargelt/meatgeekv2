@@ -3,12 +3,12 @@
  * screen, sent through the real ApnsClient over the fake APNs transport.
  */
 
-import { ApnsClient } from '../../shared/apns/apns-client';
-import type { StoredCookDocument } from '../../shared/cosmos/cooks-repository';
-import type { StoredPushToken } from '../../shared/cosmos/push-tokens-repository';
-import { pushTokenId } from '../../shared/cosmos/push-tokens-repository';
+import { ApnsClient } from '../../../shared/apns/apns-client';
+import type { StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
+import type { StoredPushToken } from '../../../shared/cosmos/push-tokens-repository';
+import { pushTokenId } from '../../../shared/cosmos/push-tokens-repository';
 import { startCookActivities } from './cook-activity-start';
-import { FakeApnsTransport, phoneToken } from './notifications/fake-apns.testing';
+import { FakeApnsTransport, phoneToken } from '../notifications/fake-apns.testing';
 
 const NOW = new Date('2026-11-28T18:00:00.000Z');
 
@@ -131,21 +131,6 @@ describe('startCookActivities', () => {
     expect(pushes()[0].aps).not.toHaveProperty('input-push-channel');
   });
 
-  it('skips the phone that started the cook in the app', async () => {
-    const { deps, pushes } = world();
-
-    const outcome = await startCookActivities(
-      cook,
-      [phone(1), phone(2)],
-      'fahrenheit',
-      deps,
-      phone(1).id
-    );
-
-    expect(outcome.attempted).toBe(1);
-    expect(pushes().map(p => p.token)).toEqual([phoneToken(102)]);
-  });
-
   it('two entries holding one start token (a rotated device token) get one push, and none when that phone started the cook', async () => {
     const shared = phoneToken(150);
     const old: StoredPushToken = { ...phone(1), activityStartToken: shared };
@@ -186,15 +171,5 @@ describe('startCookActivities', () => {
 
     expect(outcome).toEqual({ attempted: 3, accepted: 1 });
     expect(pushes()).toHaveLength(3);
-  });
-
-  it('missing APNs settings cost the pushes, never the caller', async () => {
-    const outcome = await startCookActivities(cook, [phone(1)], 'fahrenheit', {
-      getApns: () => {
-        throw new Error('ApnsConfigError');
-      },
-      now: () => NOW,
-    });
-    expect(outcome).toEqual({ attempted: 0, accepted: 0 });
   });
 });

@@ -35,7 +35,7 @@ import { join } from 'path';
 import type { SignalROutputMessage } from '../signalr/envelope';
 import type { HeaderReader, PrincipalResult } from '../../shared/auth/principal';
 import type { DeviceOwnership } from '../../shared/cosmos/devices-repository';
-import type { EndStoppedCookActivityDeps } from './stop-cook';
+import type { LockScreenActivity, LockScreenLogger } from './lock-screen/lock-screen-activity';
 
 type CookMessage = SignalROutputMessage<Cook>;
 
@@ -57,8 +57,7 @@ const VALID_ENV = {
 for (const [key, value] of Object.entries(VALID_ENV)) {
   process.env[key] = value;
 }
-const { stopCookHandler, endStoppedCookActivity } =
-  require('./stop-cook') as typeof import('./stop-cook');
+const { stopCookHandler } = require('./stop-cook') as typeof import('./stop-cook');
 const { signalROutput } = require('../signalr/envelope') as typeof import('../signalr/envelope');
 const { principalFromRequest } =
   require('../../shared/auth/principal') as typeof import('../../shared/auth/principal');
@@ -333,7 +332,7 @@ describe('stopCookHandler', () => {
     expect(messages()).toBeUndefined();
   });
 
-  describe('#250: the lock-screen activity ends with the cook', () => {
+  describe('#250: the lock-screen activity ends with the cook (#829: one `lockScreen` port)', () => {
     const stoppedBy = (transitioned: boolean) =>
       fakeRepository((userId, id, endTime) => ({
         cook: { ...storedCook(), userId, id, status: 'completed', endTime },
@@ -341,42 +340,88 @@ describe('stopCookHandler', () => {
         transitioned,
       }));
 
-    it('ends the activity of the cook this call stopped', async () => {
-      const { ctx } = mockContext();
+    /** The warnings the handler writes to `ctx`. */
+    function warningsOf(ctx: InvocationContext): string[] {
+      const warnings: string[] = [];
+      (ctx as unknown as { warn: (m: string) => void }).warn = message =>
+        void warnings.push(message);
+      return warnings;
+    }
+
+    /** One faked port: `end` records its arguments, and `order` the step it ran at. */
+    function fakeLockScreen(end?: LockScreenActivity['end']) {
       const ended: Array<[string, string]> = [];
+      const order: string[] = [];
+      const loggers: LockScreenLogger[] = [];
+      const port: LockScreenActivity = {
+        prepare: async () => {
+          throw new Error('Stop never prepares');
+        },
+        settleStart: async () => {
+          throw new Error('Stop never starts');
+        },
+        update: async () => {
+          throw new Error('Stop never updates');
+        },
+        restart: async () => {
+          throw new Error('Stop never restarts');
+        },
+        end: async (userId, cookId) => {
+          ended.push([userId, cookId]);
+          order.push('end');
+          return end ? end(userId, cookId) : { sent: true, deleted: true };
+        },
+      };
+      return {
+        ended,
+        order,
+        loggers,
+        lockScreen: (logger: LockScreenLogger) => {
+          loggers.push(logger);
+          return port;
+        },
+      };
+    }
+
+    it('ends the activity of the cook this call stopped, before the twin step', async () => {
+      const { ctx } = mockContext();
+      const port = fakeLockScreen();
+      const twin = fakeTwinSync();
 
       const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
         resolvePrincipal: authenticatedAs(AUTH_USER_ID),
         getRepository: () => stoppedBy(true),
-        syncDeviceTwin: noTwinSync,
-        getDeviceOwnership: owned,
-        endActivity: async (userId, cookId) => {
-          ended.push([userId, cookId]);
+        syncDeviceTwin: async (...args) => {
+          port.order.push('twin');
+          return twin.sync(...args);
         },
+        getDeviceOwnership: owned,
+        lockScreen: port.lockScreen,
       });
 
       expect(res.status).toBe(200);
-      expect(ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
+      expect(port.ended).toEqual([[AUTH_USER_ID, 'cook-abc']]);
+      expect(port.order).toEqual(['end', 'twin']);
     });
 
-    it("#510: the end's channel calls are logged and warned through the invocation", async () => {
+    it("#510: the module logs and warns through the invocation's context", async () => {
       const { ctx } = mockContext();
       const logs: string[] = [];
       const warnings: string[] = [];
       const seen = ctx as unknown as { log: (m: string) => void; warn: (m: string) => void };
       seen.log = message => void logs.push(message);
       seen.warn = message => void warnings.push(message);
+      const port = fakeLockScreen();
 
       await stopCookHandler(mockRequest('cook-abc'), ctx, {
         resolvePrincipal: authenticatedAs(AUTH_USER_ID),
         getRepository: () => stoppedBy(true),
         syncDeviceTwin: noTwinSync,
         getDeviceOwnership: owned,
-        endActivity: async (_userId, _cookId, warn, log) => {
-          log?.('a channel call');
-          warn('a refused channel call');
-        },
+        lockScreen: port.lockScreen,
       });
+      port.loggers[0].log('a channel call');
+      port.loggers[0].warn('a refused channel call');
 
       expect(logs).toContain('a channel call');
       expect(warnings).toEqual(['a refused channel call']);
@@ -384,46 +429,74 @@ describe('stopCookHandler', () => {
 
     it('does not end it again for a retried stop', async () => {
       const { ctx } = mockContext();
-      const ended: string[] = [];
+      const port = fakeLockScreen();
 
       await stopCookHandler(mockRequest('cook-abc'), ctx, {
         resolvePrincipal: authenticatedAs(AUTH_USER_ID),
         getRepository: () => stoppedBy(false),
         syncDeviceTwin: noTwinSync,
         getDeviceOwnership: owned,
-        endActivity: async (_userId, cookId) => {
-          ended.push(cookId);
-        },
+        lockScreen: port.lockScreen,
       });
 
-      expect(ended).toEqual([]);
+      expect(port.ended).toEqual([]);
     });
 
-    it('a failure to end it never fails the stop nor drops cook_stopped', async () => {
-      const { ctx, messages } = mockContext();
-      const warnings: string[] = [];
-      (ctx as unknown as { warn: (m: string) => void }).warn = message =>
-        void warnings.push(message);
-      const repo = stoppedBy(true);
-      const twin = fakeTwinSync();
-
-      const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
-        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-        getRepository: () => repo,
-        syncDeviceTwin: twin.sync,
-        getDeviceOwnership: owned,
-        endActivity: async () => {
+    it.each([
+      [
+        'throws',
+        async () => {
           throw new Error('apns_unreachable');
         },
+      ],
+      ['answers failed', async () => ({ sent: false, deleted: false, failed: true as const })],
+    ])(
+      'an end that %s is one warning, and never fails the stop nor drops cook_stopped',
+      async (_how, end) => {
+        const { ctx, messages } = mockContext();
+        const warnings = warningsOf(ctx);
+        const repo = stoppedBy(true);
+        const twin = fakeTwinSync();
+
+        const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
+          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+          getRepository: () => repo,
+          syncDeviceTwin: twin.sync,
+          getDeviceOwnership: owned,
+          lockScreen: fakeLockScreen(end).lockScreen,
+        });
+
+        expect(res.status).toBe(200);
+        expect((res.jsonBody as Cook).status).toBe('completed');
+        expect(repo.calls).toHaveLength(1);
+        expect(messages()).toHaveLength(1);
+        expect(warnings).toEqual(['stopCook: lock-screen activity not ended']);
+        // The stop goes on past the failed end: the twin is still synced.
+        expect(twin.calls).toHaveLength(1);
+      }
+    );
+
+    it('an end Apple refused is no warning of the handler (the module warns)', async () => {
+      const { ctx } = mockContext();
+      const warnings = warningsOf(ctx);
+
+      await stopCookHandler(mockRequest('cook-abc'), ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () => stoppedBy(true),
+        syncDeviceTwin: noTwinSync,
+        getDeviceOwnership: owned,
+        lockScreen: fakeLockScreen(async () => ({ sent: false, deleted: true })).lockScreen,
       });
 
-      expect(res.status).toBe(200);
-      expect((res.jsonBody as Cook).status).toBe('completed');
-      expect(repo.calls).toHaveLength(1);
-      expect(messages()).toHaveLength(1);
-      expect(warnings).toHaveLength(1);
-      // The stop goes on past the failed end: the twin is still synced.
-      expect(twin.calls).toHaveLength(1);
+      expect(warnings).toEqual([]);
+    });
+
+    it('#829: the default `lockScreen` is `defaultLockScreenActivity`', () => {
+      const { defaultStopCookDeps } = require('./stop-cook') as typeof import('./stop-cook');
+      const { defaultLockScreenActivity } =
+        require('./lock-screen/default-lock-screen-activity') as typeof import('./lock-screen/default-lock-screen-activity');
+
+      expect(defaultStopCookDeps.lockScreen).toBe(defaultLockScreenActivity);
     });
   });
 
@@ -596,98 +669,6 @@ describe('stopCookHandler', () => {
         'Content-Type': 'application/json',
         'X-Request-ID': 'corr-2',
       });
-    });
-  });
-
-  describe("#521: the lock-screen end is in the owned Device's unit", () => {
-    function endDeps(
-      ownership: () => Promise<DeviceOwnership>,
-      cook: Cook | undefined = storedCook()
-    ) {
-      const ends: Array<{ cookId: string; unit: string }> = [];
-      const ownershipCalls: Array<[string, string]> = [];
-      const deps: EndStoppedCookActivityDeps = {
-        getStoredCook: async (userId, cookId) =>
-          cook && cook.userId === userId && cook.id === cookId ? cook : undefined,
-        getDeviceOwnership: async (userId, deviceId) => {
-          ownershipCalls.push([userId, deviceId]);
-          return ownership();
-        },
-        end: async (endedCook, unit) => {
-          ends.push({ cookId: endedCook.id, unit });
-        },
-      };
-      return { deps, ends, ownershipCalls };
-    }
-
-    const ownedIn = (configuration?: { temperatureUnit: 'celsius' | 'fahrenheit' }) => async () =>
-      ({
-        status: 'owned',
-        device: { id: 'meatgeek3', userId: AUTH_USER_ID, name: 'meatgeek3', configuration },
-        requestCharge: 1,
-      }) as unknown as DeviceOwnership;
-
-    const end = (deps: EndStoppedCookActivityDeps, cookId = 'cook-abc') =>
-      endStoppedCookActivity(AUTH_USER_ID, cookId, () => undefined, undefined, deps);
-
-    it("uses the owned Device's unit, read for the stored cook's Device", async () => {
-      const { deps, ends, ownershipCalls } = endDeps(ownedIn({ temperatureUnit: 'celsius' }));
-
-      await end(deps);
-
-      expect(ownershipCalls).toEqual([[AUTH_USER_ID, 'meatgeek3']]);
-      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'celsius' }]);
-    });
-
-    it('uses °F when the owned Device has no unit set', async () => {
-      const { deps, ends } = endDeps(ownedIn(undefined));
-
-      await end(deps);
-
-      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'fahrenheit' }]);
-    });
-
-    it.each(['foreign', 'unknown'] as const)('uses °F when the Device is %s', async status => {
-      const { deps, ends } = endDeps(async () => ({ status, requestCharge: 1 }));
-
-      await end(deps);
-
-      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'fahrenheit' }]);
-    });
-
-    it('still ends it, in °F, when the ownership lookup throws', async () => {
-      const { deps, ends } = endDeps(async () => {
-        throw new Error('devices container unreachable');
-      });
-
-      await end(deps);
-
-      expect(ends).toEqual([{ cookId: 'cook-abc', unit: 'fahrenheit' }]);
-    });
-
-    it('ends nothing when the stored cook is not found', async () => {
-      const { deps, ends, ownershipCalls } = endDeps(ownedIn({ temperatureUnit: 'celsius' }));
-
-      await end(deps, 'cook-other');
-
-      expect(ownershipCalls).toEqual([]);
-      expect(ends).toEqual([]);
-    });
-
-    it('passes the warn and log sinks to the end', async () => {
-      const { deps } = endDeps(ownedIn({ temperatureUnit: 'celsius' }));
-      const seen: Array<[unknown, unknown]> = [];
-      const warn = () => undefined;
-      const log = () => undefined;
-
-      await endStoppedCookActivity(AUTH_USER_ID, 'cook-abc', warn, log, {
-        ...deps,
-        end: async (_cook, _unit, w, l) => {
-          seen.push([w, l]);
-        },
-      });
-
-      expect(seen).toEqual([[warn, log]]);
     });
   });
 

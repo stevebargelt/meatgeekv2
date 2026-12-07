@@ -24,9 +24,12 @@ import { createNoopMeter } from '@opentelemetry/api';
 import { ERROR_CODES, type Cook } from '@meatgeekv2/api-interfaces';
 import type { OpenAPIV3 } from 'openapi-types';
 
-import { activityContentState, endCookActivity } from '../functions/cooks/cook-activity';
-import { activityStartPayload } from '../functions/cooks/cook-activity-start';
-import { restartCookActivity } from '../functions/cooks/cook-activity-restart';
+import {
+  activityContentState,
+  endCookActivity,
+} from '../functions/cooks/lock-screen/cook-activity';
+import { activityStartPayload } from '../functions/cooks/lock-screen/cook-activity-start';
+import { restartCookActivity } from '../functions/cooks/lock-screen/cook-activity-restart';
 import { DEVICE_NOT_OWNED } from '../functions/cooks/device-ownership';
 import { at, COOK, Harness, OWNER } from '../functions/cooks/targets-harness.testing';
 import { broadcastTemperatureHandler } from '../functions/signalr/broadcast-temperature';
