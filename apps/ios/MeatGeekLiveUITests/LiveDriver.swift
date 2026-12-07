@@ -15,7 +15,7 @@ enum LiveBound {
     /// #825: from the tap on Continue on the system sign-in alert to
     /// Microsoft's first page (the UPN page), the app's sign-in error or its
     /// signed-out screen. The sheet's first load, on CI's cold simulator: over
-    /// 20 scheduled runs (46541326135–47730718423) the UPN page came 12.8–41.2 s
+    /// 20 runs (46541326135–47730718423) the UPN page came 12.8–41.2 s
     /// after MSAL's alert, five of them within 4 s of the old 30 s bound or
     /// past it; 47789700187 failed at 30 s with the page still loading.
     static let upnPage: TimeInterval = 90
