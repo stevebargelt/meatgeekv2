@@ -415,14 +415,31 @@ function markdownFiles(dir: string): string[] {
   });
 }
 
+/** The hub each `/api/hubs/<hub>` path in `text` names; a placeholder (`{hub}`, `<hub>`) names none. */
+function hubsNamedIn(text: string): string[] {
+  return [...text.matchAll(/\/api\/hubs\/([^/\s`]+)/g)]
+    .map(match => match[1] ?? '')
+    .filter(hub => !hub.startsWith('{') && !hub.startsWith('<'));
+}
+
 describe('the docs name the hub the API calls (#821)', () => {
+  it('reads the hub from each path and skips a placeholder', () => {
+    expect(
+      hubsNamedIn(
+        '`POST /api/hubs/meatgeek/:generateToken`, /api/hubs/{hub}/:generateToken, /api/hubs/<hub>/users and /api/hubs/temperatureHub'
+      )
+    ).toEqual(['meatgeek', 'temperatureHub']);
+  });
+
   // A dependency row or a query a reader copies from the docs finds nothing
   // when the doc names another hub: observability.md once said `meatgeek`.
+  // apps/api/project.json lists docs/**/*.md in test's inputs, so a docs-only
+  // change makes `api` affected and reruns this test.
   itOnSourceText('every /api/hubs/<hub>/ path in docs/ names HUB_NAME', () => {
     const found: string[] = [];
     for (const file of markdownFiles(DOCS)) {
-      for (const match of fs.readFileSync(file, 'utf8').matchAll(/\/api\/hubs\/([^/\s`]+)/g)) {
-        found.push(`${path.relative(DOCS, file)}: ${match[1]}`);
+      for (const hub of hubsNamedIn(fs.readFileSync(file, 'utf8'))) {
+        found.push(`${path.relative(DOCS, file)}: ${hub}`);
       }
     }
     expect(found.length).toBeGreaterThan(0);
