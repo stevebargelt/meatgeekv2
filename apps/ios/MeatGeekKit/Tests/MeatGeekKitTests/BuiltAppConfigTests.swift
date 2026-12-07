@@ -71,8 +71,26 @@ struct CrashReportWiringTests {
         #expect(appTarget.contains("/* MeatGeekCrashReports */"))
         #expect(appTarget.contains("/* Upload dSYMs to Sentry */"))
         #expect(project.contains("\\\"$SRCROOT/scripts/sentry-upload-dsyms.sh\\\""))
-        #expect(project.contains("DEBUG_INFORMATION_FORMAT = \"dwarf-with-dsym\";"))
-        #expect(project.contains("ENABLE_USER_SCRIPT_SANDBOXING = NO;"))
+    }
+
+    /// Each build configuration's settings block, split on `isa = XCBuildConfiguration;`.
+    static func buildConfigurations(_ project: String) -> [Substring] {
+        project.components(separatedBy: "isa = XCBuildConfiguration;").dropFirst().map {
+            Substring($0.prefix(upTo: $0.range(of: "name = ")?.lowerBound ?? $0.endIndex))
+        }
+    }
+
+    @Test("dSYMs in Debug and Release, and script sandboxing off, on the app target only")
+    func appTargetSettings() throws {
+        let configs = Self.buildConfigurations(try Self.read("MeatGeek.xcodeproj/project.pbxproj"))
+        let app = configs.filter { $0.contains("INFOPLIST_FILE = \"Config/MeatGeek-Info.plist\";") }
+        #expect(app.count == 2)
+        for config in app {
+            #expect(config.contains("DEBUG_INFORMATION_FORMAT = \"dwarf-with-dsym\";"))
+            #expect(config.contains("ENABLE_USER_SCRIPT_SANDBOXING = NO;"))
+        }
+        let unsandboxed = configs.filter { $0.contains("ENABLE_USER_SCRIPT_SANDBOXING = NO;") }
+        #expect(unsandboxed.count == app.count)
     }
 
     @Test("Base.xcconfig sets the Sentry settings empty, then lets the local file win")

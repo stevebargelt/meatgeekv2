@@ -57,7 +57,8 @@ public enum APIClientFactory {
     /// throws a `ClientError` wrapping it and sends nothing;
     /// `SessionModel.perform(_:)` turns that into a signed-out session.
     /// `tracer`, `metrics` and `breadcrumbs` are required: the app's sessions
-    /// come through here, and one left out would silently export nothing.
+    /// come through here, and one left out would silently export or record
+    /// nothing.
     public static func makeClient(
         baseURL: URL,
         tokenProvider: any TokenProvider,

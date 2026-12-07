@@ -45,9 +45,9 @@ public struct CrashReportingOptions: Sendable, Equatable {
 
 /// When the app starts Sentry, and with what.
 public enum CrashReporting {
-    /// The Info.plist key the DSN is read from, and the build setting filling it.
+    /// The Info.plist key the DSN is read from; the build setting
+    /// `MEATGEEK_SENTRY_DSN` fills it.
     public static let dsnKey = "MeatGeekSentryDSN"
-    public static let dsnBuildSetting = "MEATGEEK_SENTRY_DSN"
     /// Debug builds only: launched with this argument, the app makes one API
     /// call and then crashes in `meatGeekCrashTest()`.
     public static let crashTestArgument = "-MeatGeekCrashTest"

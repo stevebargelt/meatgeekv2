@@ -1,0 +1,282 @@
+name: iOS
+
+# The iOS app's build and tests (apps/ios), out of CI/CD Pipeline so the
+# post-merge dev apply and deploys, which wait on that pipeline, never wait on
+# an iPhone simulator. It runs only when something the app is built from
+# changes: the app itself, or the OpenAPI spec its client is generated from.
+#
+# It runs every test target. The stub UI tests (MeatGeekUITests) run on a push
+# to main, and on a pull request only when it changes apps/ios/MeatGeek/ or
+# apps/ios/MeatGeekUITests/. Not a required check.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/ios/**'
+      - 'libs/api-specs/spec/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/ios/**'
+      - 'libs/api-specs/spec/**'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+# One run per branch or pull request: a newer push to main cancels main's
+# older run that has not finished, and a new commit on a pull request cancels
+# that pull request's older run (#643). Only the newest commit's result
+# matters, and macOS runners are the pipeline's scarcest.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The Node scripts under apps/ios/scripts (the Live Activity test-push kit,
+  # #248) and their tests: Node built-ins only, so no install. On Linux, not
+  # the macOS runner, so it is done in seconds. Skips while there are none.
+  ios-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Test the iOS scripts
+        if: hashFiles('apps/ios/scripts/test/**/*.test.mjs') != ''
+        run: node --test 'apps/ios/scripts/test/**/*.test.mjs'
+
+  # Builds the iOS app and runs the `MeatGeek` scheme's tests in the simulator.
+  # No signing, no secret, no OIDC, so it runs on fork pull requests. Path
+  # filtered: a skipped workflow reports no check at all, so nothing shows green
+  # in its place. macos-26 is arm64; when its image drops XCODE_APP or
+  # IOS_SIMULATOR (see the runner-images macos-26-arm64 readme), change both here
+  # and in apps/ios/README.md.
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      XCODE_APP: /Applications/Xcode_26.6.app
+      IOS_SIMULATOR: iPhone 17
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Cache SwiftPM checkouts
+        # Keyed on the committed Package.resolved (HAR-161: the
+        # swift-openapi-* packages). Skipped if the project has none.
+        # Only the resolved packages: checkouts, binary artifacts and
+        # workspace-state.json, tens of MB. Never the git clones SwiftPM
+        # resolved them from (hundreds of MB): with the checkouts and workspace
+        # state present, resolving reads neither the clones nor the network.
+        # The clones live in two places, and neither is cached:
+        # SourcePackages/repositories, and SwiftPM's shared cache
+        # ~/Library/Caches/org.swift.swiftpm, which every xcodebuild that can
+        # resolve packages here turns off with -disablePackageRepositoryCache.
+        # "Size the SwiftPM paths" prints what this step saves.
+        # Before every simctl step: a new simulator's first boot slows
+        # unpacking this entry's ~6,500 files from seconds to minutes (#709).
+        if: hashFiles('apps/ios/**/Package.resolved') != ''
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/DerivedData/SourcePackages/checkouts
+            ${{ runner.temp }}/DerivedData/SourcePackages/artifacts
+            ${{ runner.temp }}/DerivedData/SourcePackages/workspace-state.json
+          key: swiftpm-checkouts-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ios/**/Package.resolved') }}
+
+      # The stub UI tests (MeatGeekUITests) run on every push to main, and on a pull
+      # request that changes the app's screens or the UI tests themselves: #373 broke
+      # main through a UI test its pull request never ran, and #377 changed only UI
+      # tests. A pull request touching only MeatGeekKit or the spec skips them.
+      - name: Decide whether the UI tests run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [ "$EVENT" = push ]; then
+            run=true
+          elif gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' \
+              | grep -qE '^apps/ios/(MeatGeek|MeatGeekUITests)/'; then
+            run=true
+          fi
+          echo "RUN_UI_TESTS=$run" >> "$GITHUB_ENV"
+          echo "UI tests: $run"
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Pick the simulator
+        # The named iPhone on the iOS runtime that matches the selected Xcode's
+        # simulator SDK (what `OS=latest` means locally). Fails, listing what
+        # the image has, rather than falling back to another device or runtime.
+        id: simulator
+        run: |
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          runtime="$(xcrun simctl list runtimes -j | jq -r --arg sdk "$sdk" '
+            [.runtimes[] | select(.platform == "iOS" and .isAvailable
+               and (.version == $sdk or (.version | startswith($sdk + "."))))]
+            | first | .identifier // empty')"
+          if [ -z "$runtime" ]; then
+            echo "::error::No available iOS $sdk simulator runtime for $(xcodebuild -version | head -1). Installed runtimes:"
+            xcrun simctl list runtimes
+            exit 1
+          fi
+          udid="$(xcrun simctl list devices available -j | jq -r --arg rt "$runtime" --arg name "$IOS_SIMULATOR" '
+            [.devices[$rt][]? | select(.name == $name)] | first | .udid // empty')"
+          if [ -z "$udid" ]; then
+            echo "::error::No available '$IOS_SIMULATOR' simulator on $runtime. Available devices:"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Simulator: $IOS_SIMULATOR, iOS $sdk ($runtime), id $udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Start booting the simulator
+        # The boot runs while the app compiles; "Wait for the simulator" below
+        # holds the tests until it has finished.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl boot "$SIMULATOR_UDID"
+
+      - name: Build for testing (MeatGeek scheme)
+        # -skipPackagePluginValidation: MeatGeekKit's MeatGeekAPI target runs
+        # the swift-openapi-generator build plugin (HAR-161), and xcodebuild
+        # otherwise refuses an unapproved plugin ("Validate plug-in
+        # OpenAPIGenerator", exit 65). The plugin is pinned in Package.resolved.
+        # Default simulator signing ("Sign to Run Locally", no team): HAR-171's
+        # MeatGeekMSALTests creates MSAL in the app, and MSAL's keychain cache
+        # needs the build's entitlements, which CODE_SIGNING_ALLOWED=NO drops.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild build-for-testing \
+            -project apps/ios/MeatGeek.xcodeproj \
+            -scheme MeatGeek \
+            -destination "id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -disablePackageRepositoryCache \
+            -skipPackagePluginValidation
+
+      - name: Size the SwiftPM paths
+        # A log for a person to read, never a check: it does not fail. The
+        # first three lines are what "Cache SwiftPM checkouts" saves at the end
+        # of the job; the last two are the clones it leaves out. A path that
+        # does not exist prints "No such file or directory" (on a cache hit,
+        # SourcePackages/repositories).
+        run: |
+          du -sh \
+            "$RUNNER_TEMP/DerivedData/SourcePackages/checkouts" \
+            "$RUNNER_TEMP/DerivedData/SourcePackages/artifacts" \
+            "$RUNNER_TEMP/DerivedData/SourcePackages/workspace-state.json" \
+            "$RUNNER_TEMP/DerivedData/SourcePackages/repositories" \
+            ~/Library/Caches/org.swift.swiftpm 2>&1 || true
+
+      - name: Wait for the simulator
+        # Returns once the device reports boot finished. A boot that overlaps
+        # the tests lets SpringBoard refuse the app launch ("denied by service
+        # delegate (SBMainWorkspace)"): seen on this job's third PR run.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+
+      - name: Test (MeatGeek scheme)
+        id: test
+        # The stub UI tests (MeatGeekUITests) cost about 5.5 of this job's minutes;
+        # "Decide whether the UI tests run" sets RUN_UI_TESTS.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          skip=()
+          if [ "$RUN_UI_TESTS" != "true" ]; then skip=(-skip-testing:MeatGeekUITests); fi
+          xcodebuild test-without-building \
+            -project apps/ios/MeatGeek.xcodeproj \
+            -scheme MeatGeek \
+            -destination "id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/MeatGeek.xcresult" \
+            -disablePackageRepositoryCache \
+            "${skip[@]}"
+
+      - name: Check every test target ran
+        # A scheme or test plan edit that drops a target would otherwise still
+        # pass. Writes each target's count and result to the run summary.
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          if [ ! -d "$RUNNER_TEMP/MeatGeek.xcresult" ]; then
+            echo "::error::No result bundle at $RUNNER_TEMP/MeatGeek.xcresult: xcodebuild did not get as far as testing."
+            exit 1
+          fi
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/MeatGeek.xcresult" --compact > "$RUNNER_TEMP/tests.json"
+          counts="$(jq -r '
+            [.testNodes[] | .. | objects
+              | select(.nodeType == "Unit test bundle" or .nodeType == "UI test bundle")
+              | "\(.name)\t\(.nodeType)\t\([.. | objects | select(.nodeType == "Test Case")] | length)\t\(.result)"]
+            | .[]' "$RUNNER_TEMP/tests.json")"
+          {
+            echo '### iOS tests'
+            echo
+            echo '| Target | Kind | Tests | Result |'
+            echo '|---|---|---|---|'
+            printf '%s\n' "$counts" | awk -F'\t' 'NF == 4 { printf "| %s | %s | %s | %s |\n", $1, $2, $3, $4 }'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$counts"
+          code=0
+          targets="MeatGeekKitTests MeatGeekLiveTests MeatGeekActivityTests MeatGeekTelemetryTests MeatGeekCrashReportsTests MeatGeekMSALTests"
+          if [ "$RUN_UI_TESTS" = "true" ]; then targets="$targets MeatGeekUITests"; fi
+          for target in $targets; do
+            n="$(printf '%s\n' "$counts" | awk -F'\t' -v t="$target" '$1 == t { print $3 }')"
+            if [ -z "$n" ] || [ "$n" -eq 0 ]; then
+              echo "::error::$target ran no tests."
+              code=1
+            fi
+          done
+          # HAR-169: the live iOS proof signs in to dev; it must never run here.
+          if printf '%s\n' "$counts" | awk -F'\t' '$1 == "MeatGeekLiveUITests" { found = 1 } END { exit !found }'; then
+            echo "::error::MeatGeekLiveUITests ran in the MeatGeek test plan; it belongs to Live.xctestplan only."
+            code=1
+          fi
+          exit "$code"
+
+      - name: Build the live UI tests (compile only, never run)
+        # HAR-169: MeatGeekLiveUITests, the live iOS proof, runs only from the
+        # Live test plan, in ios-live-proof.yml's ios-acceptance job, against
+        # dev and with the acceptance user's secrets. Here it is compiled, so a
+        # change that breaks it fails the PR; nothing here runs it.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild build-for-testing \
+            -project apps/ios/MeatGeek.xcodeproj \
+            -scheme MeatGeek \
+            -testPlan Live \
+            -destination "id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -disablePackageRepositoryCache \
+            -skipPackagePluginValidation
+
+      - name: Upload the test result bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-xcresult
+          path: ${{ runner.temp }}/MeatGeek.xcresult
+          if-no-files-found: warn
+          retention-days: 7

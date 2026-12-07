@@ -157,8 +157,8 @@ xcodebuild test -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek \
 ```
 
 The `MeatGeek` scheme's test action runs the `MeatGeek` test plan, which runs
-the six test targets: `MeatGeekKitTests`, `MeatGeekLiveTests`,
-`MeatGeekActivityTests` and `MeatGeekTelemetryTests` (Swift Testing, each reported as `✔ Test run with N tests … passed`),
+the seven test targets: `MeatGeekKitTests`, `MeatGeekLiveTests`,
+`MeatGeekActivityTests`, `MeatGeekTelemetryTests` and `MeatGeekCrashReportsTests` (Swift Testing, each reported as `✔ Test run with N tests … passed`),
 `MeatGeekMSALTests` and `MeatGeekUITests` (XCTest, reported as
 `Executed N tests, with 0 failures`). The command exits 0 only if all pass.
 Do not add `CODE_SIGNING_ALLOWED=NO`: `MeatGeekMSALTests` runs inside the app

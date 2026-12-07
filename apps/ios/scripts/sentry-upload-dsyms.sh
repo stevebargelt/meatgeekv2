@@ -29,7 +29,13 @@ if ! command -v sentry >/dev/null 2>&1; then
   exit 0
 fi
 
-if ! sentry debug-files upload --include-sources "${DWARF_DSYM_FOLDER_PATH:?}"; then
+# `${VAR:?}` would exit the shell non-zero and fail the build; a warning instead.
+if [ -z "${DWARF_DSYM_FOLDER_PATH:-}" ]; then
+  echo "warning: Sentry dSYM upload skipped: DWARF_DSYM_FOLDER_PATH is empty."
+  exit 0
+fi
+
+if ! sentry debug-files upload --include-sources "$DWARF_DSYM_FOLDER_PATH"; then
   echo "warning: Sentry dSYM upload failed; crash reports from this build will not be symbolicated."
 fi
 exit 0
