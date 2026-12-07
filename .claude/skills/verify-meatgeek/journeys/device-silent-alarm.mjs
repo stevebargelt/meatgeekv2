@@ -8,7 +8,8 @@
 //      shows it Acknowledged (#760: acknowledgeAlarm announces);
 //   4. the Device sends again: the Alarm clears from the page (the Readings handler announces).
 // Then it stops the Cook. Needs the Device claimed by this User with no Active Cook, and an API
-// build with #760 (Deploy Dev App after dbf1a8c1). Takes about 7 minutes: 2 minutes of
+// build with #785 (Deploy Dev App after 8660428d): #760 announces the Alarm, and #785 keeps
+// ordinary Readings quiet (phase 1 fails before it). Takes about 7 minutes: 2 minutes of
 // Readings, then the Device must stop being Live (3 reading intervals after its last Reading),
 // stay that way 2 minutes, and the timer runs every 30 s.
 //
@@ -56,11 +57,15 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
       const child = spawn(simdevice, ['--twin', '--count', String(count), '--interval', '2s'], {
         env: process.env,
       });
-      child.stdout.pipe(out);
-      child.stderr.pipe(out);
+      // One file, two pipes: neither may end it, or the other's late chunk is a write after end.
+      child.stdout.pipe(out, { end: false });
+      child.stderr.pipe(out, { end: false });
+      out.on('error', fail);
       child.on('error', fail);
       child.on('close', code =>
-        code === 0 ? done() : fail(new Error(`simdevice (${label}) exited ${code}`))
+        out.end(() =>
+          code === 0 ? done() : fail(new Error(`simdevice (${label}) exited ${code}`))
+        )
       );
     });
   const silentAlarm = async id =>
@@ -146,8 +151,10 @@ export default async function ({ page, shot, step, api, evidenceDir }) {
     });
     noNavigation('before the Alarm cleared');
     const cleared = await silentAlarm(cookId);
+    if (!cleared?.clearedAt)
+      throw new Error(`GET /cooks/${cookId}: the page hides the Alarm, but it has no clearedAt`);
     step(
-      `phase 4: the Alarm cleared from the page (clearedAt ${cleared?.clearedAt}); ` +
+      `phase 4: the Alarm cleared from the page (clearedAt ${cleared.clearedAt}); ` +
         `${readsSince(mark)} Cook read(s)`
     );
     await shot('alarm-cleared');
