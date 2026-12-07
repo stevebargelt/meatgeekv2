@@ -1,6 +1,8 @@
 import { ManagedIdentityCredential } from '@azure/identity';
 import type { TokenCredential } from '@azure/core-auth';
 
+import { tracedGlobalFetch } from '../telemetry/traced-fetch';
+
 /**
  * HAR-66 (goal HAR-55) — the API's client for the IoT Hub service REST API's
  * device twin operations. The active cook is device state: the API writes it to
@@ -248,7 +250,7 @@ export function getDeviceTwinClient(): DeviceTwinClient {
   if (!shared) {
     shared = new DeviceTwinClient(resolveIotHubHostname(), {
       credential: new ManagedIdentityCredential(),
-      fetch: (input, init) => fetch(input, init),
+      fetch: tracedGlobalFetch(),
     });
   }
   return shared;
