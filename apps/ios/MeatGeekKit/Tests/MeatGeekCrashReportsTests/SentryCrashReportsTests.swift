@@ -26,6 +26,7 @@ struct SentryCrashReportsTests {
         #expect(!sentry.enableNetworkTracking)
         #expect(sentry.tracePropagationTargets.isEmpty)
         #expect(!sentry.enableNetworkBreadcrumbs)
+        #expect(!sentry.enableCaptureFailedRequests)
         #expect(!sentry.sendDefaultPii)
         #expect(!sentry.attachScreenshot)
         #expect(!sentry.attachViewHierarchy)

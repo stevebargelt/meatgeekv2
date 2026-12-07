@@ -24,6 +24,7 @@ public enum SentryCrashReports {
         sentry.enableNetworkTracking = options.enableNetworkTracking
         sentry.tracePropagationTargets = options.tracePropagationTargets
         sentry.enableNetworkBreadcrumbs = options.enableNetworkBreadcrumbs
+        sentry.enableCaptureFailedRequests = options.enableCaptureFailedRequests
         sentry.sendDefaultPii = options.sendDefaultPii
         sentry.attachScreenshot = options.attachScreenshot
         sentry.attachViewHierarchy = options.attachViewHierarchy

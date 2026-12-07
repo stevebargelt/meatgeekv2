@@ -1137,7 +1137,8 @@ active cook, a seeded cook's buckets, the reload after Stop);
 
 The app sends its crashes, app hangs and watchdog terminations to Sentry
 (#223), in the project `meatgeek-ios`. Nothing else: no traces, no
-`sentry-trace` or `baggage` header, no session replay, screenshots, view
+`sentry-trace` or `baggage` header, no failed-request events (Sentry's
+default sends every 5xx answer), no session replay, screenshots, view
 hierarchy, default PII or user identity. OpenTelemetry stays the app's
 tracing. Each API call leaves a breadcrumb with its method, path, status (or
 "no answer") and the trace id its `traceparent` carried, so a crash report
@@ -1168,7 +1169,12 @@ Sentry is off and the app builds and runs exactly as before; CI has neither.
 - **Crash test.** A Debug build launched with `-MeatGeekCrashTest` reads the
   signed-in User's profile (one API call) and then crashes in
   `meatGeekCrashTest()`. Sentry sends the report on the next launch. Release
-  builds compile none of it.
+  builds compile none of it. Launch it without a debugger: under Xcode's Run,
+  lldb stops on the crash and Sentry's crash handler and hang tracking are
+  off, so nothing is reported. After building the app once in Xcode
+  (simulator, signed in), run
+  `xcrun simctl terminate booted com.meatgeek.ios; xcrun simctl launch booted com.meatgeek.ios -MeatGeekCrashTest`,
+  then `xcrun simctl launch booted com.meatgeek.ios` once to send it.
 
 ## Signing for a physical iPhone
 

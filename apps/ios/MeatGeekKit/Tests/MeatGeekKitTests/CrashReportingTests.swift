@@ -61,6 +61,8 @@ struct CrashReportingTests {
         #expect(!options.enableAutoPerformanceTracing)
         #expect(!options.enableNetworkTracking)
         #expect(options.tracePropagationTargets.isEmpty)
+        #expect(!options.enableNetworkBreadcrumbs)
+        #expect(!options.enableCaptureFailedRequests)
         #expect(!options.sendDefaultPii)
         #expect(!options.attachScreenshot)
         #expect(!options.attachViewHierarchy)

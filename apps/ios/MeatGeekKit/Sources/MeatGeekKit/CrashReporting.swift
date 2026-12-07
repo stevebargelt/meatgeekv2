@@ -28,6 +28,10 @@ public struct CrashReportingOptions: Sendable, Equatable {
     /// Sentry's own network breadcrumbs: off. Each API call adds its own
     /// (`APICallBreadcrumb`), with the trace id App Insights finds it by.
     public let enableNetworkBreadcrumbs = false
+    /// HTTP failures as error events: off. Sentry's default sends every 5xx
+    /// answer (the API's and `/otlp`'s) as an event; reports are crashes and
+    /// hangs only.
+    public let enableCaptureFailedRequests = false
 
     /// Privacy: no default PII, screenshot, view hierarchy or session replay.
     /// No user identity is ever set.
