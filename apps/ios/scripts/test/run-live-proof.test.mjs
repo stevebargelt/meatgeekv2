@@ -46,7 +46,7 @@ function runFailing(step, stderr) {
   spawnSync('mkfifo', [fifo]);
   const sendDuring =
     step === 'during'
-      ? `echo $PPID > '${pidFile}'; echo '{"reading":1}'; read _ < '${fifo}'; ${failIf('during')}`
+      ? `echo $$ $PPID > '${pidFile}'; echo '{"reading":1}'; read _ < '${fifo}'; ${failIf('during')}`
       : failIf('send');
   executable(
     join(bin, 'simdevice'),
@@ -77,7 +77,11 @@ function runFailing(step, stderr) {
           'case "$1" in',
           '  test-without-building)',
           `    echo go > '${fifo}'`,
-          `    pid=$(cat '${pidFile}')`,
+          // The script's $! is the stand-in's parent subshell (bash 3.2), or
+          // the stand-in itself when bash execs the subshell's last command
+          // (newer bash): then the parent is the script, xcodebuild's parent.
+          `    read self parent < '${pidFile}'`,
+          '    pid=$parent; [ "$parent" != "$PPID" ] || pid=$self',
           '    while kill -0 "$pid" 2>/dev/null; do :; done ;;',
           'esac',
           'exit 0',
