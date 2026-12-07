@@ -348,10 +348,9 @@ describe('stopCookHandler', () => {
       return warnings;
     }
 
-    /** One faked port: `end` records its arguments, and `order` the step it ran at. */
+    /** One faked port: `end` records its arguments. */
     function fakeLockScreen(end?: LockScreenActivity['end']) {
       const ended: Array<[string, string]> = [];
-      const order: string[] = [];
       const loggers: LockScreenLogger[] = [];
       const port: LockScreenActivity = {
         prepare: async () => {
@@ -368,13 +367,11 @@ describe('stopCookHandler', () => {
         },
         end: async (userId, cookId) => {
           ended.push([userId, cookId]);
-          order.push('end');
           return end ? end(userId, cookId) : { sent: true, deleted: true };
         },
       };
       return {
         ended,
-        order,
         loggers,
         lockScreen: (logger: LockScreenLogger) => {
           loggers.push(logger);
