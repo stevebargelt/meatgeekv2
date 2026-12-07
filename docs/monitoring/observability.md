@@ -111,13 +111,13 @@ the one module that reads the global `fetch`),
 which records each call as one CLIENT span in the active request's or trigger's trace. Each lands as one
 `dependencies` row of type `HTTP`, with the request's `operation_Id`:
 
-| Caller                                                                         | `target`                        | `name`                                   | When                                                          |
-| ------------------------------------------------------------------------------ | ------------------------------- | ---------------------------------------- | ------------------------------------------------------------- |
-| IoT Hub twin read (`shared/iothub/device-twin.ts`)                             | `<hub>.azure-devices.net`       | `GET /twins/<deviceId>`                  | `GET /devices` (connection), claim, release, active-Cook sync |
-| IoT Hub twin write                                                             | the same                        | `PATCH /twins/<deviceId>`                | claim, release, active-Cook sync                              |
-| SignalR management (`shared/signalr/signalr-management.ts`)                    | `<service>.service.signalr.net` | `POST /api/hubs/meatgeek/:generateToken` | `POST /negotiate`                                             |
-| Key Vault sign for the APNs provider token (`shared/apns/key-vault-signer.ts`) | `<vault>.vault.azure.net`       | `POST /keys/<key>//sign`                 | when the provider token is minted                             |
-| OTLP forward (`functions/otlp/otlp-ingest.ts`)                                 | the ingestion endpoint's host   | `POST <path>`                            | `POST /otlp/v1/{traces,metrics}`                              |
+| Caller                                                                         | `target`                        | `name`                                         | When                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
+| IoT Hub twin read (`shared/iothub/device-twin.ts`)                             | `<hub>.azure-devices.net`       | `GET /twins/<deviceId>`                        | `GET /devices` (connection), claim, release, active-Cook sync |
+| IoT Hub twin write                                                             | the same                        | `PATCH /twins/<deviceId>`                      | claim, release, active-Cook sync                              |
+| SignalR management (`shared/signalr/signalr-management.ts`)                    | `<service>.service.signalr.net` | `POST /api/hubs/temperatureHub/:generateToken` | `POST /negotiate`                                             |
+| Key Vault sign for the APNs provider token (`shared/apns/key-vault-signer.ts`) | `<vault>.vault.azure.net`       | `POST /keys/<key>//sign`                       | when the provider token is minted                             |
+| OTLP forward (`functions/otlp/otlp-ingest.ts`)                                 | the ingestion endpoint's host   | `POST <path>`                                  | `POST /otlp/v1/{traces,metrics}`                              |
 
 `resultCode` is the HTTP status (`0` when no answer came: a network failure, or the 10 s timeout of the twin, SignalR
 and Key Vault clients; the OTLP forward has none; with `error.type` in `customDimensions`). `success` is false on a
