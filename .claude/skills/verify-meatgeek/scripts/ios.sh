@@ -123,6 +123,9 @@ cmd_drive() {
     run_test testCookHistory "$out"
   elif [ "$journey" = start-stop ]; then
     local env
+    # Checked before anything changes, as device.mjs does. A missing binary made the silenced first call
+    # below exit 127 with no output.
+    [ -x "$SIMDEVICE" ] || { echo "precondition unmet: $SIMDEVICE is not built (make -C apps/data-pusher build)" >&2; exit 1; }
     env=$("$HERE/device.sh") || exit 1
     eval "$env"
     "$SIMDEVICE" --twin --count 0 >/dev/null 2>&1
