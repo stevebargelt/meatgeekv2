@@ -44,7 +44,7 @@ Preconditions:
 - Claim codes last 24 h. `expiresAt` and `claimCode` are present only while `state` is `unclaimed`; an expired code reports `state: "expired"` with neither field. A new code is minted when simdevice starts (`--twin --count 0` does it).
 - A Device claimed by another User gets the same 403 text as a wrong code; the UI cannot tell the two apart. Other answers: 409 `You already have a device with that name.`, 503 `The device service is busy — try again.`
 - A 400 (malformed code) or 500 shows the API's own message in the alert, not the refusal text. A wrong but well-formed code, such as `0000-0000-0000`, gets the 403 refusal.
-- While an inline message shows, it is part of its field's accessible name: `Name` becomes `NameName is required.`, so `getByRole('textbox', { name: 'Name', exact: true })` times out. Find fields by `{ name: /^Name/ }`, or fill them before any submit. #814 asks for the error to become the field's description instead.
+- An inline message is its field's accessible description, not part of its name (#816, for #814), so `getByRole('textbox', { name: 'Name', exact: true })` finds the field after a failed submit, and `toHaveAccessibleDescription('Name is required.')` checks the message. Seen on dev on 2026-12-07, on the Claim form and the Start a cook form. Before #816 the message joined the name (`NameName is required.`).
 
 ## iOS
 
