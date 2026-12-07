@@ -98,10 +98,10 @@ views {
   view observability of meatgeek.cloud.observability {
     title 'Observability'
     description '''
-      The API exports straight to Application Insights at a 0.5 sampling ratio. The Go
+      The API exports straight to Application Insights at a 1.0 sampling ratio in dev (0.5 in prod). The Go
       services sample every span (`AlwaysSample`) and export to the telemetry collector on
-      their Pi (127.0.0.1:4318), which onboarding installs (#584) and which sends to Azure
-      Monitor's native OTLP ingestion (DCE and DCR, on in dev). Three metric alerts, three log search alerts and three activity-log
+      their Pi (127.0.0.1:4318), which onboarding installs (#584) to send to Azure Monitor's
+      native OTLP ingestion (DCE and DCR, on in dev); no span from a Pi has arrived yet. Three metric alerts, seven log search alerts and three activity-log
       alerts notify one action group; the budgets email through their own `contact_emails`.
     '''
     include *
@@ -222,7 +222,8 @@ views {
       The iOS app's cook screen takes the same steps through its own components
       (`mobile.cooks`, `mobile.chart`, `mobile.livePanel`, `mobile.shell`), with MSAL for iOS
       and SignalR-Client-Swift: the same requests, the same backfill after every connect and
-      reconnect, the same `waiting`, `live` and `stale` states. It also stops the connection
+      reconnect, the same `live`, `online`, `offline` and `unknown` Device states and `connecting`,
+      `reconnecting` and `signed-out` connection states. It also stops the connection
       when the app leaves the foreground and negotiates again on return. Proven live by the
       daily iOS Live Proof, in a simulator: `METRIC ios-push-ms` 10918 (run 45429145737), from
       the tap on Start to the pushed reading on screen, so it includes the cook start.
@@ -248,7 +249,8 @@ views {
     meatgeek.cloud.realtime -> meatgeek.web.livePanel 'temperature' {
       notes '''
         `METRIC web-push-ms` 510 (run 44837747351), from the reading timestamp to the browser
-        showing it. The panel goes `stale` after 3 x the device `pollingInterval` with no reading.
+        showing it. The panel is Live while the Reading is at most 3 x the device `pollingInterval` old;
+        otherwise it shows Online or Offline from the API with the Reading's age.
       '''
     }
     meatgeek.web.livePanel -> meatgeek.cloud.api.temperatures 'GET current (backfill after reconnect)' {

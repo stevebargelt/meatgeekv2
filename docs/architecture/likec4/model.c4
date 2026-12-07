@@ -56,7 +56,8 @@ model {
           averages the latest 100 samples of each (about 1 s), and serves the current status on a
           local HTTP API. At startup it writes a fixed banner to a 20x4 I2C LCD, then every 5 s rewrites it with the four probes, the Smoker Probe,
           and the time. Its OpenTelemetry Go
-          SDK samples every span (AlwaysSample) and exports only when
+          SDK samples every span (AlwaysSample), records RED metrics (HTTP requests, probe reads)
+          and exports only when
           OTEL_EXPORTER_OTLP_ENDPOINT is set. The HTTP API (internal/deviceapi, HAR-148)
           supplies an empty {} body when a command request has none, so the pusher's body-less
           GET works, and turns any handler panic into a 500 instead of a dropped connection; a
@@ -140,7 +141,7 @@ model {
         }
         tracing = component 'telemetry' {
           technology 'OpenTelemetry Go SDK, OTLP/HTTP, AlwaysSample'
-          description 'Starts a publisher.publish span per message and injects its traceparent into the message properties. Exports spans only when OTEL_EXPORTER_OTLP_ENDPOINT is set.'
+          description 'Starts a publisher.publish span per message and injects its traceparent into the message properties. Exports spans and RED metrics (operations, queue depth and oldest age, IoT Hub connected) only when OTEL_EXPORTER_OTLP_ENDPOINT is set.'
         }
 
         collector -> queue 'enqueues readings'
@@ -322,6 +323,7 @@ model {
         }
         otel = component 'telemetry' {
           technology '@azure/monitor-opentelemetry, parent-based samplingRatio (dev 1.0, prod 0.5)'
+          description 'Exports traces, logs and metrics to Application Insights. Every outbound fetch (IoT Hub twin, SignalR generateToken, Key Vault sign, OTLP forward) is one dependency span through shared/telemetry/traced-fetch.ts (#819); APNs over node:http2 is not.'
         }
         broadcast = component 'realtime broadcast' {
           technology 'Event Hub trigger, cardinality many; SignalR output binding'
@@ -443,7 +445,7 @@ model {
         temperatures -> ownership 'current, history: 404 DEVICE_NOT_FOUND'
         cooks -> repos 'write cook'
         cooks -> repos 'chart: cook point read + one single-partition rollup query'
-        devices -> repos 'list by userId, claim (create), update, release (delete)'
+        devices -> repos 'list by userId, claim (create), update, release (delete); each Device\'s latest Reading (liveness, #297)'
         temperatures -> repos 'query readings'
         recipes -> repos
         users -> repos
@@ -513,7 +515,7 @@ model {
       }
 
       keyvault = store 'Key Vault: APNs key' {
-        #scaffold
+        #live
         technology 'standard SKU, RBAC only, soft delete 7 days, dev only'
         description '''
           Holds the APNs signing key (#241, spec #237): the owner's Apple `.p8`, imported by hand as
@@ -652,8 +654,8 @@ model {
           automatic reconnect; when that gives up and the connection closes, it negotiates again
           after 2, 5, 10, then every 30 s. After every start and reconnect it backfills from
           `GET /temperatures/current/{deviceId}`. States: the Device's `live` (a Reading within 3 x the
-          device `pollingInterval`), else `online`, `offline` or `unknown` from GET /devices/{id},
-          and the app's own `connecting`, `reconnecting` and `signed-out`. Connected
+          device `pollingInterval`), else `online`, `offline` or `unknown` from GET /devices (read again every 30 s while
+          the Device is not Live), and the app's own `connecting`, `reconnecting` and `signed-out`. Connected
           only while the cook screen shows and the app is in the foreground: it stops in the
           background and negotiates again on return. A pushed reading or a `cook_changed` for the
           shown cook (#737) makes the cook screen read the cook again.
@@ -699,7 +701,7 @@ model {
       technology 'React 18, Vite, TypeScript; MSAL (auth code + PKCE); openapi-fetch with types generated from libs/api-specs/spec; @microsoft/signalr 8.0.17; recharts'
       description '''
         Sign in with Entra; claim a device with its code, list, rename and release devices, and
-        see whether each is connected; start and stop a cook; list cooks,
+        see each Device's state (Live, Online or Offline) and its latest Reading's age; start and stop a cook; list cooks,
         paged by continuation token; a cook's detail page with a live panel by push and a chart of
         the whole cook. Hosted on Vercel production (`https://meatgeekv2-web.vercel.app`), built on
         a GitHub runner and uploaded by `web-deploy-prod.yml` when a `main` merge changes the web
@@ -791,7 +793,7 @@ model {
       technology 'HTTP/2, channel management API; apns-push-type liveactivity, event start'
       description 'Subscribed to the cook\'s channel; the banner "Cook started: <name>" makes no sound (#251).'
     }
-    cloud.api.silentAlarms -> cloud.api.repos "running cooks, their Devices' newest Reading; the Alarm, If-Match replace"
+    cloud.api.silentAlarms -> cloud.api.repos "running cooks, their Devices (reading interval) and newest Reading; the Alarm, If-Match replace"
     cloud.api.alarmNotify -> cloud.api.repos "running cooks with an open, unacknowledged Alarm; the owner's phones"
     cloud.api.alarmNotify -> apns 'an Alarm Notification when raised, then every 2 minutes until acknowledged' {
       technology 'HTTP/2, apns-push-type alert, interruption-level time-sensitive, category ALARM_RAISED'
@@ -831,7 +833,7 @@ model {
     // The GETs read each device's connection from it (HAR-143).
     cloud.api.devices -> cloud.ingest.iothub 'GET reads connectionState, lastActivityTime and the reported $lastUpdated; claim reads the twin claim hash and sets desired claim properties' {
       technology 'IoT Hub service REST, managed identity (IoT Hub Twin Contributor)'
-      description 'GET /devices and GET /devices/{id} (HAR-143) read the twin of each device, one GET /twins/{id} per device and at most 8 at once (never an IoT Hub query), for its top-level connectionState (Connected / Disconnected), returned as connection.state, and for connection.lastActivityAt the later of its top-level lastActivityTime (0001-01-01 means never) and properties.reported.$metadata.$lastUpdated, when the device last wrote its reported properties (lastActivityTime alone did not move when an MQTT device synced its twin); never stored; a twin that cannot be read (404, a failure, the 10 s timeout) makes that device unknown and never fails the request; the reads together get 3 s, after which a device still unread is unknown and the request answers without it (#806); the summary log line carries counts, and each failed or timed-out read logs its device id and a fixed code (the DeviceTwinError code or timeout), never the text of the error. POST /devices/claim reads the twin and compares the reported claimCodeHash (written only by the device, with its own credential) to the hash of the submitted code, in constant time, and checks reported claimGeneration against desired and claimExpiresAt against the clock. It then patches desired claimConsumedCodeHash and claimClaimantHash under the read etag (If-Match), before the Cosmos create, so a code is single-use under concurrency; a 412 re-reads once. A twin read or write failure answers 503 DEVICE_TWIN_UPDATE_FAILED; every refusal is the same 403 CLAIM_REFUSED. Release (DELETE /devices/{id}, HAR-136) reads the twin and patches desired claimGeneration to its value + 1 and claimClaimantHash to null under If-Match (a 412 re-reads once), keeping claimConsumedCodeHash, before the document is deleted, so the device mints a fresh code and the old one can never claim again; a device with no twin (IoT Hub 404) skips it, and any other twin failure answers 503 DEVICE_TWIN_UPDATE_FAILED with the document kept.'
+      description 'GET /devices and GET /devices/{id} (HAR-143) read the twin of each device, one GET /twins/{id} per device and at most 8 at once (never an IoT Hub query), for its top-level connectionState (Connected / Disconnected), returned as connection.state, and for connection.lastActivityAt the later of its top-level lastActivityTime (0001-01-01 means never) and properties.reported.$metadata.$lastUpdated, when the device last wrote its reported properties (lastActivityTime alone did not move when an MQTT device synced its twin); never stored; a twin that cannot be read (404, a failure, the 10 s timeout) makes that device unknown and never fails the request; the reads together get 3 s, after which a device still unread is unknown and the request answers without waiting for it (#806); the summary log line carries counts, and each failed or timed-out read logs its device id and a fixed code (the DeviceTwinError code or timeout), never the text of the error. POST /devices/claim reads the twin and compares the reported claimCodeHash (written only by the device, with its own credential) to the hash of the submitted code, in constant time, and checks reported claimGeneration against desired and claimExpiresAt against the clock. It then patches desired claimConsumedCodeHash and claimClaimantHash under the read etag (If-Match), before the Cosmos create, so a code is single-use under concurrency; a 412 re-reads once. A twin read or write failure answers 503 DEVICE_TWIN_UPDATE_FAILED; every refusal is the same 403 CLAIM_REFUSED. Release (DELETE /devices/{id}, HAR-136) reads the twin and patches desired claimGeneration to its value + 1 and claimClaimantHash to null under If-Match (a 412 re-reads once), keeping claimConsumedCodeHash, before the document is deleted, so the device mints a fresh code and the old one can never claim again; a device with no twin (IoT Hub 404) skips it, and any other twin failure answers 503 DEVICE_TWIN_UPDATE_FAILED with the document kept.'
     }
     cloud.ingest.iothub -> edge.pusher.twin 'desired properties' {
       description 'Read in full on every connect and patched on every change, so a Pi that was offline when the cook started gets it on reconnect.'
@@ -869,7 +871,7 @@ model {
     cloud.api.repos -> cloud.data.users 'point read, write; id = caller, or push-tokens:<caller>'
     cloud.api.repos -> cloud.data.recipes 'read, write; caller partition'
     cloud.api.repos -> cloud.data.temperatures 'read only; partition = deviceId' {
-      description 'Current: newest reading by iothub-enqueuedtime. History: one page per request by continuation token (maxItemCount = limit, at most 1000), with no COUNT and no OFFSET (HAR-75).'
+      description 'Current: newest reading by iothub-enqueuedtime. History: one page per request by continuation token (maxItemCount = limit, at most 1000), with no COUNT and no OFFSET (HAR-75). Liveness: GET /devices and GET /devices/{id} read each Device\'s latest Reading the same way (from its claimedAt), at most 8 at once (#297).'
     }
 
     // Observability.
@@ -911,8 +913,8 @@ model {
       technology 'HTTP/2, node:http2, authorization: bearer <provider token>'
       description 'One transport seam. Apple answers BadDeviceToken to a made-up device token when it accepts the provider token; GET /health/apns reports that (#243).'
     }
-    operator -[decided]-> cloud.keyvault 'imports the APNs key, sign only' {
-      #decided
+    operator -> cloud.keyvault 'imported the APNs key, sign only' {
+      #live
       description 'One-off, by hand, under a temporary Key Vault Crypto Officer grant (docs/infrastructure/apns-key-vault.md).'
     }
 
@@ -937,7 +939,7 @@ model {
     web.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)' {
       description 'Operations: getCurrentTemperatures.'
     }
-    web.livePanel -> cloud.api.devices 'GET /devices/{id} (unit and polling interval)' {
+    web.livePanel -> cloud.api.devices 'GET /devices/{id} (unit, polling interval and Device state, read again every 30 s while not Live)' {
       description 'Operations: getDevice.'
     }
     web.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)' {
@@ -1115,7 +1117,8 @@ model {
         TOTP, pasted, never typed), claims `<sim>-ios` with the code the device minted, starts a
         cook, sees a reading pushed over SignalR in the live panel, stops the cook and releases
         the device. Prints `METRIC ios-push-ms` (10918 in run 45429145737, from the tap on Start
-        to the pushed reading). The leak check runs over the raw log before anything is
+        to the pushed reading). On a failure it prints the app's request log (each API request's
+        method, path, status and times, never a header, body or query; #656). The leak check runs over the raw log before anything is
         uploaded; the `ios-acceptance-screenshots` artifact (named screenshots only, never the
         result bundle) is kept 30 days, on success too.
       '''
