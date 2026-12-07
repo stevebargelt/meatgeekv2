@@ -93,13 +93,17 @@ struct MicrosoftSignIn {
         try failOnAppOutcome(first)
         if first == "the system sign-in alert" {
             allow.tap()
+            let continued = Date()
             note("Accepted the system alert to sign in with login.microsoftonline.com")
             let page = try Live.firstOf(
-                "Microsoft's UPN page", bound: LiveBound.signInStep,
+                "Microsoft's UPN page", bound: LiveBound.upnPage,
                 [("Microsoft's UPN page", { textField.exists }), mustDecide[2], cancelled], onScreen: screen
             )
             try failOnAppOutcome(page)
-            note("Microsoft's UPN page after \(LiveSteps.seconds(since: started)) s")
+            note(
+                "Microsoft's UPN page after \(LiveSteps.seconds(since: started)) s"
+                    + " (\(LiveSteps.seconds(since: continued)) s after Continue)"
+            )
         }
     }
 

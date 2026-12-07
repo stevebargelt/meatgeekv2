@@ -8,8 +8,17 @@ enum LiveBound {
     /// One app screen or one API round trip after sign-in: a list, a form
     /// closing, a status changing. A dev Function App cold start is about 10 s.
     static let app: TimeInterval = 30
-    /// One of Microsoft's sign-in pages showing its element.
+    /// One of Microsoft's sign-in pages after the first (password, second
+    /// factor, "Stay signed in?", the return to the app) showing its element:
+    /// warm navigations in a sheet that has already loaded a page.
     static let signInStep: TimeInterval = 30
+    /// #825: from the tap on Continue on the system sign-in alert to
+    /// Microsoft's first page (the UPN page), the app's sign-in error or its
+    /// signed-out screen. The sheet's first load, on CI's cold simulator: over
+    /// 20 runs (46541326135–47730718423) the UPN page came 12.8–41.2 s
+    /// after MSAL's alert, five of them within 4 s of the old 30 s bound or
+    /// past it; 47789700187 failed at 30 s with the page still loading.
+    static let upnPage: TimeInterval = 90
     /// MSAL's outcome once the app shows "Signing in…" after the tap on Sign
     /// in with Microsoft: the system "wants to use … to sign in" alert,
     /// Microsoft's first page, the app's sign-in error or its signed-out
