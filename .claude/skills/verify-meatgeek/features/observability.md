@@ -46,9 +46,10 @@ Expected:
 - one-trace: an `AppDependencies` row on `meatgeek-v2-dev-web-rum` for the devices call, plus `AppRequests getDevices` on
   `meatgeek-v2-dev-appinsights`.
 - failed-call-trace-id: one row, `claimDevice 403`.
-- page-views (`pageViews | where timestamp between (datetime(<startedAt>) - 1m .. datetime(<endedAt>)) | order by
-  timestamp asc | project timestamp, url`): one row per navigation. The run on 2026-12-07 had 7: web.mjs's load and
-  reload of `/`, the journey's reload of `/`, then `/cooks`, `/devices/claim`, `/` and `/cooks/<cookId>`.
+- page-views: one row per navigation, read with
+  `pageViews | where timestamp between (datetime(<startedAt>) - 1m .. datetime(<endedAt>)) | order by timestamp asc | project timestamp, url`.
+  The run on 2026-12-07 had 7: web.mjs's load and reload of `/`, the journey's reload of `/`, then `/cooks`,
+  `/devices/claim`, `/` and `/cooks/<cookId>`.
 - reading-to-screen: count 6, average a few hundred ms. The run on 2026-12-05 had average 294, max 360; on
   2026-12-07, average 264, max 332.
 
