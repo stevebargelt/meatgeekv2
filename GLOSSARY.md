@@ -51,7 +51,7 @@ A **Device** connected to MeatGeek but not **Live**. It can still learn that a *
 _Avoid_: Connected, idle
 
 **Offline**:
-A **Device** not connected to MeatGeek.
+A **Device** not connected to MeatGeek. A **Device** keeps the **Readings** it takes while **Offline** and sends them, oldest first, when it is back; after days without a connection it drops the oldest.
 _Avoid_: Disconnected, unknown
 
 **Smoker**:

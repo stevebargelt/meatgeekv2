@@ -75,7 +75,8 @@ model {
         #live
         technology 'Go'
         description '''
-          Polls the controller, queues readings on disk and publishes them to IoT Hub.
+          Polls the controller and hands each reading to its Reading outbox, which queues it on
+          disk and publishes it to IoT Hub.
           Learns its active cook from the IoT Hub device twin over the same MQTT connection
           (HAR-58); it has no SignalR client and makes no REST API call.
           Runs only in DPS mode (`MEATGEEK_DPS_ID_SCOPE`, `MEATGEEK_DEVICE_ID`, `MEATGEEK_STATE_DIR`:
@@ -87,16 +88,24 @@ model {
 
         collector = component 'collector' {
           description '''
-            Polls the controller status endpoint every 5 s (POLL_INTERVAL) and stamps each reading
-            with the active cook id and the current correlation id. The V1 to V2 mapping
-            (`internal/wire`, HAR-151) turns a Smoker Probe or food probe temperature outside -40 to 800 °F into
-            `null`, and the enqueuer counts those in one `out_of_range` log line per poll, with the
-            field names only, never the values.
+            Polls the controller status endpoint every 5 s (POLL_INTERVAL) and hands each reading,
+            with its time and the poll's traceparent, to the Reading outbox. It owns no cook
+            state and mints no message id.
           '''
         }
-        queue = component 'disk queue' {
-          technology '/var/lib/meatgeek-pusher/queue'
-          description 'Segment files on disk (QUEUE_DIR), so readings survive a restart or an outage.'
+        outbox = component 'Reading outbox' {
+          technology 'internal/outbox over internal/queue, /var/lib/meatgeek-pusher/queue'
+          description '''
+            Owns a Reading from collection to IoT Hub's acceptance. Add stamps each Reading with
+            the Active Cook's id and correlation id from one `cooksession` snapshot, maps it V1 to
+            V2 (`internal/wire`, HAR-151: a Smoker Probe or food probe temperature outside -40 to
+            800 °F becomes `null`, counted in one `out_of_range` log line with the field names
+            only, never the values) and persists it to the disk queue: segment files in
+            QUEUE_DIR that survive a restart or an outage, capped at 100 MB (past it the oldest
+            segments are dropped). Run publishes head first, acknowledging a record only once
+            IoT Hub accepts it, and retries a refused publish after 2 s. Every wait is on an
+            injected clock.
+          '''
         }
         iot = component 'iothub client' {
           technology 'MQTT on 8883 (paho), device X.509 certificate, QoS 1'
@@ -144,12 +153,12 @@ model {
           description 'Starts a publisher.publish span per message and injects its traceparent into the message properties. Exports spans and RED metrics (operations, queue depth and oldest age, IoT Hub connected) only when OTEL_EXPORTER_OTLP_ENDPOINT is set.'
         }
 
-        collector -> queue 'enqueues readings'
-        queue -> iot 'drains in order'
+        collector -> outbox 'adds readings'
+        outbox -> iot 'publishes head first, with retry'
         tracing -> iot 'traceparent per message'
         twin -> iot 'shares the MQTT connection'
         twin -> session 'persists active cook, correlation id, applied version'
-        session -> collector 'cook id and correlation id'
+        session -> outbox 'cook id and correlation id, one snapshot per Reading'
       }
 
       otelcol = app 'telemetry collector' {
@@ -1135,8 +1144,11 @@ model {
         `internal/iothub` code: MQTT on 8883 with its own X.509 client certificate (no
         password), QoS 1, with `messageId`,
         `$.ct=application/json`, `$.ce=utf-8` and a per-reading `traceparent` (span
-        `simdevice.publish`), as the Pi's readings carry. Unlike the Pi, it sends no
-        `correlation.id` and no cook id: it has no cook. Readings carry the wall-clock time unless
+        `simdevice.publish`), as the Pi's readings carry. Without `--twin` it sends no
+        `correlation.id` and no cook id. With `--twin` it first syncs the device twin through the
+        Pi's twin code into an in-memory `cooksession` and stamps the Active Cook's id and
+        correlation id from that one snapshot on every reading it sends. Unlike the Pi, it sends
+        straight to IoT Hub, with no Reading outbox and no disk queue. Readings carry the wall-clock time unless
         `--start/--step` stamps synthetic timestamps (reading i at start + i x step). Built and
         spawned per run by the acceptance and web-acceptance jobs and the iOS Live Proof. Its credential is an X.509 key
         and certificate it makes per run in a fresh state dir (`simdevice identity init`), whose
@@ -1196,7 +1208,7 @@ model {
   // Simulated device (dev acceptance).
   delivery.simdevice -[event]-> meatgeek.cloud.ingest.iothub 'telemetry as <sim>, <sim>-chart, <sim>-web or <sim>-ios: messageId, $.ct=application/json, $.ce=utf-8, traceparent' {
     technology 'MQTT 8883, X.509 client certificate, QoS 1'
-    description 'Built by the internal/publish builders of the data-pusher over the same internal/iothub transport, so messageId, $.ct, $.ce and traceparent match the readings of the Pi. No correlation.id and no cook id: simdevice passes an empty correlation and a nil cook id.'
+    description 'Built by the internal/publish builders of the data-pusher over the same internal/iothub transport, so messageId, $.ct, $.ce and traceparent match the readings of the Pi. correlation.id and the cook id only with --twin: simdevice stamps the Active Cook it read from the twin, and without --twin passes an empty correlation and a nil cook id.'
   }
   delivery.acceptance -> meatgeek.cloud.ingest.iothub 'enrol each simulated device through DPS (enrol-device.sh), register it with simdevice' {
     technology 'enrol-device.sh (az iot dps, --auth-type login, OIDC); simdevice X.509 over DPS'
