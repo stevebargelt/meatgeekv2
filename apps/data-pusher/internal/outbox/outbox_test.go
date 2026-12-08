@@ -74,14 +74,17 @@ func (c *cooks) Snapshot() cooksession.Session {
 
 // publisher records every publish (as iothub.MockClient does), signals after
 // each, and refuses the first `refuse` of them. With block set, it waits for
-// its ctx to end and returns ctx.Err().
+// its ctx to end and returns ctx.Err(). With release set, it waits for
+// release to close and then returns ctx.Err(): nil unless its ctx ended
+// meanwhile, as the IoT Hub client abandons a send whose ctx is cancelled.
 type publisher struct {
 	await.Signal
-	mock   *iothub.MockClient
-	mu     sync.Mutex
-	refuse int
-	block  bool
-	errs   []error
+	mock    *iothub.MockClient
+	mu      sync.Mutex
+	refuse  int
+	block   bool
+	release chan struct{}
+	errs    []error
 }
 
 func newPublisher() *publisher { return &publisher{mock: iothub.NewMockClient()} }
@@ -99,6 +102,10 @@ func (p *publisher) PublishTelemetry(ctx context.Context, payload []byte, props 
 	p.mu.Unlock()
 	if block {
 		<-ctx.Done()
+		err = ctx.Err()
+	}
+	if p.release != nil {
+		<-p.release
 		err = ctx.Err()
 	}
 	p.mu.Lock()
@@ -595,6 +602,105 @@ func TestRun_ReturnsWhenCtxEnds(t *testing.T) {
 	waitPending(t, h.clk)
 	if got := len(p.calls()); got != 1 {
 		t.Errorf("publishes = %d, want 1", got)
+	}
+}
+
+// runCancellable starts o.Run(p) and returns its cancel, which does not wait,
+// and a channel closed when Run returns.
+func (h *harness) runCancellable(o *outbox.Outbox, p outbox.Publisher) (cancel context.CancelFunc, done <-chan struct{}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	d := make(chan struct{})
+	go func() {
+		o.Run(ctx, p)
+		close(d)
+	}()
+	h.t.Cleanup(func() { cancel(); <-d })
+	return cancel, d
+}
+
+// reopenDepth closes o and reports how many records a reopen of the
+// directory finds.
+func (h *harness) reopenDepth(o *outbox.Outbox) int {
+	h.t.Helper()
+	if err := o.Close(); err != nil {
+		h.t.Fatal(err)
+	}
+	return h.open().State().Depth
+}
+
+// A stop during a publish lets that attempt finish (#851): the publish
+// reached IoT Hub, so its record is acknowledged and not published again on
+// the next start. Run then returns without another attempt or a retry wait,
+// and logs no "will retry" for it.
+func TestRun_AStopDuringAPublishLetsItFinishAndAcknowledges(t *testing.T) {
+	h := newHarness(t)
+	o := h.open()
+	p := newPublisher()
+	p.release = make(chan struct{})
+	h.add(o, reading(t0, 225))
+	h.add(o, reading(t0.Add(time.Second), 226))
+	cancel, done := h.runCancellable(o, p)
+
+	waitCalls(t, p, 1)
+	cancel()
+	close(p.release)
+	<-done
+
+	if got := p.results(); len(got) != 1 || got[0] != nil {
+		t.Fatalf("publish results = %v, want one success (the stop did not cancel it)", got)
+	}
+	if got := len(p.calls()); got != 1 {
+		t.Errorf("publishes = %d, want 1 (none after the stop)", got)
+	}
+	if got := h.clk.Pending(); len(got) != 0 {
+		t.Errorf("pending timers = %v, want none (no retry wait)", got)
+	}
+	if got := h.logs.lines(t, "publisher: PublishTelemetry failed, will retry"); len(got) != 0 {
+		t.Errorf("will-retry lines = %v, want none", got)
+	}
+	// The attempt kept its span: the message names the publisher.publish span.
+	pub := waitSpans(t, h.spans, "publisher.publish", 1)[0]
+	if got := p.calls()[0].Properties[telemetry.TraceParentKey]; !strings.Contains(got, "-"+pub.SpanContext().SpanID().String()+"-") {
+		t.Errorf("traceparent = %q, want the publish span %s", got, pub.SpanContext().SpanID())
+	}
+	noAckFailures(t, h)
+	if got := h.reopenDepth(o); got != 1 {
+		t.Errorf("depth after a reopen = %d, want 1 (only the unpublished second Reading)", got)
+	}
+}
+
+// A stop during a publish that never answers waits out the publish timeout
+// on the fake clock, then returns with the record still on disk and no retry
+// wait.
+func TestRun_AStopDuringAHungPublishReturnsAtTheTimeout(t *testing.T) {
+	h := newHarness(t)
+	o := h.open()
+	p := newPublisher()
+	p.block = true
+	h.add(o, reading(t0, 225))
+	cancel, done := h.runCancellable(o, p)
+
+	waitPending(t, h.clk, publishTimeout)
+	cancel()
+	h.clk.Advance(publishTimeout - time.Nanosecond)
+	if got := p.results(); len(got) != 0 {
+		t.Fatalf("publish returned %v before the timeout; the stop cut it off", got)
+	}
+	h.clk.Advance(time.Nanosecond)
+	<-done
+
+	if got := p.results(); len(got) != 1 || !errors.Is(got[0], context.DeadlineExceeded) {
+		t.Errorf("publish results = %v, want one context.DeadlineExceeded", got)
+	}
+	if got := len(p.calls()); got != 1 {
+		t.Errorf("publishes = %d, want 1", got)
+	}
+	waitPending(t, h.clk)
+	if got := len(h.logs.lines(t, "publisher: PublishTelemetry failed, will retry")); got != 1 {
+		t.Errorf("will-retry lines = %d, want 1 (the timeout is a failure)", got)
+	}
+	if got := h.reopenDepth(o); got != 1 {
+		t.Errorf("depth after a reopen = %d, want 1 (a timed-out publish is not acknowledged)", got)
 	}
 }
 

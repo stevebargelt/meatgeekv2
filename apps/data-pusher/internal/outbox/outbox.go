@@ -211,6 +211,11 @@ func (o *Outbox) State() telemetry.QueueState {
 // acknowledged only when its publish succeeds; after a refused publish Run
 // waits RetryDelay and tries the same record again. An undecodable record is
 // logged and skipped. On an empty queue Run waits for Add's wake-up.
+//
+// When ctx ends during a publish, that attempt still runs to its own end (a
+// success, a refusal or PublishTimeout); a success is acknowledged. Run then
+// returns without another attempt or a retry wait. When ctx ends while Run
+// is idle or waiting out a retry, Run returns at once.
 func (o *Outbox) Run(ctx context.Context, p Publisher) {
 	for ctx.Err() == nil {
 		id, payload, ok := o.q.Peek()
@@ -235,6 +240,9 @@ func (o *Outbox) Run(ctx context.Context, p Publisher) {
 		}
 
 		if err := o.publish(ctx, p, rec); err != nil {
+			if ctx.Err() != nil {
+				return // stopping: the record waits on disk for the next start
+			}
 			timer := o.opts.Clock.NewTimer(o.opts.RetryDelay)
 			select {
 			case <-ctx.Done():
@@ -267,7 +275,12 @@ func (o *Outbox) publish(ctx context.Context, p Publisher, rec record) error {
 		ProcessingPath: "queue-publish",
 	}.Attributes()...)
 
-	timeoutCtx, cancel := clock.WithTimeout(publishCtx, o.opts.Clock, o.opts.PublishTimeout)
+	// A stop does not cut off an attempt under way (#851): the message may
+	// already be at IoT Hub, and abandoning the wait for its acknowledgement
+	// would leave the record on disk to be published, and stored, again. Only
+	// the publish timeout or the Publisher ends it. WithoutCancel keeps the
+	// span and the other values.
+	timeoutCtx, cancel := clock.WithTimeout(context.WithoutCancel(publishCtx), o.opts.Clock, o.opts.PublishTimeout)
 	done := o.opts.Metrics.Start(telemetry.OpPublish)
 	err := p.PublishTelemetry(timeoutCtx, rec.Payload, props)
 	done(err)

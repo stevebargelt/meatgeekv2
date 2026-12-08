@@ -383,7 +383,10 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 	}()
 
 	// Wait for ctx cancellation. The collector closes its samples channel on
-	// ctx.Done(), which ends addReadings; Run returns on ctx.Done().
+	// ctx.Done(), which ends addReadings; Run returns on ctx.Done(), after
+	// letting a publish already under way finish (up to its timeout, #851).
+	// The deferred iotClient.Close runs only after wg.Wait, so that publish
+	// still has its connection.
 	<-ctx.Done()
 	logrus.Info("Shutting down gracefully...")
 
