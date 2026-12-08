@@ -32,8 +32,13 @@ done
 if [[ -z "${names// /}" ]]; then names="${WAIT_CHECKS:-}"; fi
 if [[ -z "${names// /}" ]]; then
   base=$(gh pr view "$pr" --json baseRefName --jq .baseRefName)
-  names=$(gh api "repos/{owner}/{repo}/branches/$base/protection/required_status_checks" \
-    --jq '[.contexts[]] | join(" ")' 2>/dev/null || true)
+  # A failed `gh api` (an App token gets 403 here) prints its error body to stdout and ignores
+  # --jq: use the answer only when the call succeeds and it reads as check names (no `{`, `"`
+  # or `:`), so an error falls through to `check` instead of waiting on JSON until the deadline.
+  if out=$(gh api "repos/{owner}/{repo}/branches/$base/protection/required_status_checks" \
+    --jq '[.contexts[]] | join(" ")' 2>/dev/null) && [[ "$out" != *['{":']* ]]; then
+    names="$out"
+  fi
 fi
 if [[ -z "${names// /}" ]]; then names="check"; fi
 echo "waiting on: $names (limit ${limit} min)"

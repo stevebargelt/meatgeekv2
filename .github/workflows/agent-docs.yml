@@ -118,7 +118,7 @@ jobs:
           refuse() { echo "azread: $*" >&2; exit 2; }
 
           if [ -n "${AZREAD_CI_DIR:-}" ]; then
-            # In a GitHub Actions agent run. bin/install-agent-action copies this file into the
+            # In a GitHub Actions agent run. the Kit's install-agent-action copies this file into the
             # workflow, which writes the run's OIDC request URL and token, the identity's client
             # id and its tenant to $AZREAD_CI_DIR/oidc.env (bin/azure-reader trust lets the repo
             # sign in). A GitHub OIDC token lasts minutes and az cannot renew a federated
@@ -197,7 +197,7 @@ jobs:
           # agent-verify-token — print a fresh access token for an app's own API, as that app's
           # zero-role "agent verify" identity, inside a GitHub Actions agent run.
           #
-          # bin/install-agent-action copies this file into agent.yml for a repository that holds the
+          # the Kit's install-agent-action copies this file into agent.yml for a repository that holds the
           # variables AZURE_AGENT_VERIFY_CLIENT_ID, AZURE_AGENT_VERIFY_TENANT_ID and
           # AZURE_AGENT_VERIFY_SCOPE (the app's bootstrap sets them). The workflow writes the run's
           # OIDC request URL and token, and those three values, to $AGENT_VERIFY_DIR/oidc.env; this
@@ -268,7 +268,7 @@ jobs:
           claude_args: |
             --model opus
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then add the install-workflows label. The label moves it into .github/workflows/ and turns on auto-merge; until then the staged file has not run, so the pull request's Checks after merge say the change first runs once it is installed. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: the label refuses a staged file written before main's change, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
           prompt: |
             You are the weekly docs pass of ${{ github.repository }}. No one is here to answer questions: make
             the call. Load the stevieb-kit:maintain-docs skill and follow it on docs/doc-map.md, walking every
@@ -286,6 +286,50 @@ jobs:
             Write the outcome and one line per map entry to "$GITHUB_STEP_SUMMARY" (a file path in the
             environment), and say the same in your reply.
 
+      # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
+      - name: Report the usage
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          python3 - "$EXECUTION_FILE" <<'PY' || true
+          import json
+          import math
+          import sys
+          # Prints one agent-usage annotation from claude-code-action's execution file, a JSON array of the
+          # Agent SDK's messages whose last "result" message holds the run's totals (num_turns,
+          # total_cost_usd, duration_ms, usage). Tokens in count input plus cache reads and cache writes.
+          # A missing or unreadable file, or a field that is not there or not a finite number, prints
+          # nothing; it always exits 0.
+
+
+          def num(v):
+              if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                  return v
+              return None
+
+
+          try:
+              with open(sys.argv[1]) as f:
+                  messages = json.load(f)
+              result = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"][-1]
+              u = result["usage"]
+              usage = {
+                  "turns": num(result["num_turns"]),
+                  "costUsd": num(result["total_cost_usd"]),
+                  "input": num(u["input_tokens"]),
+                  "output": num(u["output_tokens"]),
+                  "durationMs": num(result["duration_ms"]),
+              }
+              cache = [num(u.get(k, 0)) for k in ("cache_read_input_tokens", "cache_creation_input_tokens")]
+              if None in usage.values() or None in cache:
+                  sys.exit(0)
+              usage["input"] += sum(cache)
+              print("::notice title=agent-usage::" + json.dumps(usage, separators=(",", ":")))
+          except Exception:
+              pass
+          PY
       # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
       - name: Save the transcript
         if: always() && steps.claude.outputs.execution_file != ''
