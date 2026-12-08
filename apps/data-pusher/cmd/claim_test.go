@@ -24,7 +24,6 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub/iothubtest"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/provision"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/queue"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/simdevice"
 )
 
@@ -125,7 +124,7 @@ func captureLogs(t *testing.T) *syncBuffer {
 // TestClaimCycle_NoSecretInLogsSpansOrTelemetry runs the pusher's DPS-mode
 // client through a whole claim cycle against a fake hub (mint and report at
 // start, a claim, a release and its new code) and publishes a reading through
-// the real enqueuer and publisher, with every log at debug level and every
+// addReadings and the Reading outbox, with every log at debug level and every
 // span recorded. Neither claim code, in any form, nor the claimant hash the
 // API wrote appears in a log line, a span, a telemetry message or a reported
 // patch.
@@ -187,25 +186,14 @@ func TestClaimCycle_NoSecretInLogsSpansOrTelemetry(t *testing.T) {
 		t.Fatalf("no second code: %+v, %v", second, err)
 	}
 
-	// A reading through the real enqueuer and publisher.
-	q, err := queue.Open(t.TempDir(), queue.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer q.Close()
-	samples := make(chan collector.Sample, 1)
-	samples <- collector.Sample{Status: simdevice.SyntheticStatus(deviceID, 0), Timestamp: clk.Now()}
-	close(samples)
-	runEnqueuer(ctx, samples, sess, q, deviceID, tracer)
-	pubDone := make(chan struct{})
-	go func() {
-		runPublisher(ctx, q, client, deviceID, tracer, testMetrics(t))
-		close(pubDone)
-	}()
+	// A reading through the Pi's path: addReadings into the Reading outbox,
+	// whose Run publishes it through the client.
+	ob, stop := startOutbox(t, sess, clk, tracer, deviceID, client)
+	sendSamples(ctx, ob, collector.Sample{Status: simdevice.SyntheticStatus(deviceID, 0), Timestamp: clk.Now()})
 	await.Until(t, "one telemetry message", func() bool { return len(broker.Telemetry()) == 1 },
 		func() any { return broker.Telemetry() }, broker)
+	stop()
 	cancel()
-	<-pubDone
 
 	secrets := []string{claimantHash}
 	for _, s := range []claim.State{first, second} {

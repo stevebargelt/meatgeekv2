@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/collector"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
@@ -18,25 +17,27 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// TestTraceContinuity_EndToEnd_OneTracePerReading is the MG-33 F2 JOIN test.
-//
-// The pre-existing tests only prove each HALF independently: collector_test.go
-// proves the outbound device-controller request carries the poll span's
-// traceparent, and publisher_test.go manufactures its OWN enqueue root and
-// proves that root rides through queue -> publish -> IoT message. Neither
-// proves the two halves share ONE trace id. This test wires the REAL collector
-// (against an httptest device-controller) into the REAL publisher and asserts a
-// SINGLE trace id spans every hop of one reading:
+// traceIDOf extracts the 32-hex trace-id field from a W3C traceparent string
+// (form "00-<traceid>-<spanid>-<flags>"). Returns "" for malformed input.
+func traceIDOf(traceparent string) string {
+	if len(traceparent) < 35 {
+		return ""
+	}
+	return traceparent[3:35]
+}
+
+// TestTraceContinuity_EndToEnd_OneTracePerReading is the MG-33 F2 join test,
+// through run's own wiring: the REAL collector (against an httptest
+// device-controller) feeds addReadings, which hands each sample to the Reading
+// outbox, whose Run publishes it. ONE trace id spans every hop of a reading:
 //
 //	poll span
 //	  == traceparent injected on the device-controller request
-//	  == sample.Traceparent (the collector -> enqueuer carrier, the F2 gap)
-//	  == traceparent persisted in the recovered queue record (disk round-trip)
-//	  == publish span
+//	  == the Reading's traceparent (addReadings' mapping of the sample)
 //	  == IoT Hub message traceparent property
 //
-// It also guards the per-reading property (two polls -> two DISTINCT traces):
-// the fix must NOT regress into one-giant-trace-per-process.
+// The outbox's own tests cover the hops inside it (the persisted record, a
+// reopen). Two polls give two DISTINCT traces, not one per process.
 func TestTraceContinuity_EndToEnd_OneTracePerReading(t *testing.T) {
 	shutdown, err := telemetry.SetupTracing(context.Background())
 	if err != nil {
@@ -45,25 +46,29 @@ func TestTraceContinuity_EndToEnd_OneTracePerReading(t *testing.T) {
 	defer shutdown()
 	tracer := otel.Tracer("meatgeek-pusher-trace-continuity-test")
 
-	const deviceID = "meatgeek3"
-
 	// device-controller stand-in: it records the `traceparent` the collector
 	// injects on each get_status request and replies with a valid gobot
 	// {"result":"<V1Status json>"} envelope so the poll succeeds.
-	var reqTraceparents []string
+	var (
+		mu             sync.Mutex
+		reqTraceparent []string
+	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reqTraceparents = append(reqTraceparents, r.Header.Get("traceparent"))
-		// Minimal but valid V1Status payload; the poll only needs it to decode.
+		mu.Lock()
+		reqTraceparent = append(reqTraceparent, r.Header.Get("traceparent"))
+		mu.Unlock()
 		_, _ = w.Write([]byte(`{"result":"{}"}`))
 	}))
 	defer server.Close()
 
-	// pollAndPublish drives one full reading through the real code paths and
-	// returns the trace ids observed at each hop. A fresh collector per call:
-	// Start closes its samples channel on return, so it is single-use. The
-	// large poll interval means Start's immediate initial poll is the only tick
-	// we depend on — we read that one sample and cancel.
-	pollAndPublish := func() (pollTP, reqTP, recordTP, messageTP string) {
+	client := newSignalingClient()
+	ob, _ := startOutbox(t, noCook{}, clocktest.New(time.Unix(0, 0)), tracer, "meatgeek3", client)
+
+	// pollAndPublish runs one poll of a fresh collector through addReadings
+	// into the outbox, and returns the request's and the message's
+	// traceparents. The hour-long poll interval leaves Start's first poll as
+	// the only one.
+	pollAndPublish := func(n int) (reqTP, messageTP string) {
 		c, err := collector.New(server.URL, time.Hour, tracer, telemetrytest.New(t).Metrics("meatgeek3", clocktest.New(time.Unix(0, 0))))
 		if err != nil {
 			t.Fatalf("collector.New: %v", err)
@@ -71,96 +76,41 @@ func TestTraceContinuity_EndToEnd_OneTracePerReading(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		startErr := make(chan error, 1)
 		go func() { startErr <- c.Start(ctx) }()
+		added := make(chan struct{})
+		go func() {
+			addReadings(context.Background(), c.Samples(), ob)
+			close(added)
+		}()
 
-		var sample collector.Sample
-		select {
-		case sample = <-c.Samples():
-		case <-await.Context(t).Done(): // hang guard: the test binary's deadline
-			cancel()
-			<-startErr
-			t.Fatal("collector emitted no sample before the test binary's deadline")
-		}
+		calls := waitPublishes(t, client, n)
 		cancel()
 		<-startErr
+		<-added
 
-		if sample.Traceparent == "" {
-			t.Fatal("sample carries no traceparent — the collector->enqueuer trace link is missing")
+		mu.Lock()
+		defer mu.Unlock()
+		if len(reqTraceparent) != n {
+			t.Fatalf("device-controller requests = %d, want %d", len(reqTraceparent), n)
 		}
-
-		// --- enqueuer step: call the REAL production helper the enqueuer
-		// goroutine uses, so a regression to trace.WithNewRoot here is caught.
-		readingCtx, readingSpan := startReadingSpan(ctx, tracer, sample.Traceparent)
-		rec := queueRecord{
-			Timestamp:   sample.Timestamp,
-			Correlation: "corr-1",
-			Traceparent: telemetry.ExtractTraceparent(readingCtx),
-			Payload:     mustReading(t, "cook-1"),
-		}
-		readingSpan.End()
-
-		// --- durable queue round-trip: marshal + recover, as a restart would.
-		onDisk, mErr := json.Marshal(rec)
-		if mErr != nil {
-			t.Fatalf("marshal record: %v", mErr)
-		}
-		var recovered queueRecord
-		if uErr := json.Unmarshal(onDisk, &recovered); uErr != nil {
-			t.Fatalf("unmarshal record: %v", uErr)
-		}
-
-		// --- publish step: the REAL publisher loop drains the recovered record.
-		props := drainOnePublish(t, tracer, recovered, deviceID)
-		messageTP = props[iothub.TraceParentPropertyName]
+		messageTP = calls[n-1].Properties[iothub.TraceParentPropertyName]
 		if messageTP == "" {
 			t.Fatal("published IoT Hub message carried no traceparent property")
 		}
-
-		lastReq := reqTraceparents[len(reqTraceparents)-1]
-		return sample.Traceparent, lastReq, recovered.Traceparent, messageTP
+		return reqTraceparent[n-1], messageTP
 	}
 
-	pollTP, reqTP, recordTP, messageTP := pollAndPublish()
+	req1, msg1 := pollAndPublish(1)
+	req2, msg2 := pollAndPublish(2)
 
-	pollTrace := traceIDOf(pollTP)
-	if pollTrace == "" {
-		t.Fatalf("poll traceparent %q has no trace id", pollTP)
-	}
-
-	// THE JOIN: one trace id across all five hops.
-	for _, tc := range []struct {
-		hop string
-		tp  string
-	}{
-		{"device-controller request header", reqTP},
-		{"recovered queue record", recordTP},
-		{"IoT Hub message property", messageTP},
-	} {
-		if got := traceIDOf(tc.tp); got != pollTrace {
-			t.Errorf("%s trace id = %q, want poll trace %q (traceparent=%q)", tc.hop, got, pollTrace, tc.tp)
+	for _, c := range []struct{ name, req, msg string }{{"reading 1", req1, msg1}, {"reading 2", req2, msg2}} {
+		if traceIDOf(c.req) == "" {
+			t.Fatalf("%s: the device-controller request carried no traceparent (%q)", c.name, c.req)
+		}
+		if got, want := traceIDOf(c.msg), traceIDOf(c.req); got != want {
+			t.Errorf("%s: message trace id = %q, want the poll's %q", c.name, got, want)
 		}
 	}
-
-	// Per-reading guard: a SECOND poll must produce a DIFFERENT trace id end to
-	// end (fresh collector.poll span per tick), not fold into one process trace.
-	pollTP2, reqTP2, recordTP2, messageTP2 := pollAndPublish()
-	pollTrace2 := traceIDOf(pollTP2)
-	if pollTrace2 == "" {
-		t.Fatalf("second poll traceparent %q has no trace id", pollTP2)
-	}
-	if pollTrace2 == pollTrace {
-		t.Fatalf("two readings shared trace id %q — regressed to one-giant-trace-per-process", pollTrace)
-	}
-	// ...and the second reading's chain is internally consistent on its own trace.
-	for _, tc := range []struct {
-		hop string
-		tp  string
-	}{
-		{"device-controller request header (reading 2)", reqTP2},
-		{"recovered queue record (reading 2)", recordTP2},
-		{"IoT Hub message property (reading 2)", messageTP2},
-	} {
-		if got := traceIDOf(tc.tp); got != pollTrace2 {
-			t.Errorf("%s trace id = %q, want reading-2 poll trace %q (traceparent=%q)", tc.hop, got, pollTrace2, tc.tp)
-		}
+	if traceIDOf(req1) == traceIDOf(req2) {
+		t.Errorf("two readings shared trace id %q: regressed to one trace per process", traceIDOf(req1))
 	}
 }

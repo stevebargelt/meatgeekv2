@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/collector"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/dpsmode"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/publish"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/queue"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/simdevice"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry"
 
@@ -30,10 +31,10 @@ func keysOf(m map[string]string) []string {
 }
 
 // TestPusherAndSimdeviceMessagesMatch asserts that for the same V1Status,
-// timestamp and sequence number, the data-pusher's own publish path and
-// simdevice publish byte-identical payloads, the same messageId, and the same
-// property key set — i.e. a simdevice message is indistinguishable from a
-// Pi's.
+// timestamp and sequence number, the data-pusher's own path (addReadings into
+// the Reading outbox) and simdevice publish byte-identical payloads, the same
+// messageId, and the same property key set — i.e. a simdevice message is
+// indistinguishable from a Pi's.
 func TestPusherAndSimdeviceMessagesMatch(t *testing.T) {
 	shutdown, err := telemetry.SetupTracing(context.Background())
 	if err != nil {
@@ -45,16 +46,11 @@ func TestPusherAndSimdeviceMessagesMatch(t *testing.T) {
 	const deviceID = "meatgeek3"
 	status := simdevice.SyntheticStatus(deviceID, 4)
 	ts := time.Date(2026, 11, 19, 10, 30, 15, 123_000_000, time.UTC)
-	const seq uint64 = 42
+	// The first Reading of a fresh outbox has sequence number 1.
+	const seq uint64 = 1
 
-	// --- data-pusher path: enqueuer record -> disk queue -> runPublisher.
-	readingCtx, readingSpan := startReadingSpan(context.Background(), tracer, "")
-	rec, err := buildQueueRecord(readingCtx, status, ts, nil, seq, "")
-	readingSpan.End()
-	if err != nil {
-		t.Fatalf("buildQueueRecord: %v", err)
-	}
-	pusherCall := publishRecord(t, tracer, rec, deviceID)
+	// --- data-pusher path: addReadings -> outbox.Add -> outbox.Run.
+	pusherCall := pusherMessages(t, tracer, deviceID, collector.Sample{Status: status, Timestamp: ts})[0]
 
 	// --- simdevice path, one Send.
 	mock := iothub.NewMockClient()
@@ -93,14 +89,16 @@ func TestPusherAndSimdeviceMessagesMatchForEveryInflight(t *testing.T) {
 	ts := start.Add(i * time.Millisecond)
 	const seq uint64 = i + 1
 
-	readingCtx, readingSpan := startReadingSpan(context.Background(), tracer, "")
-	rec, err := buildQueueRecord(readingCtx, simdevice.SyntheticStatus(deviceID, i), ts, nil, seq, "")
-	readingSpan.End()
-	if err != nil {
-		t.Fatalf("buildQueueRecord: %v", err)
+	// The Pi takes the same i+1 Readings, so its i-th has sequence number i+1.
+	var samples []collector.Sample
+	for j := 0; j <= i; j++ {
+		samples = append(samples, collector.Sample{Status: simdevice.SyntheticStatus(deviceID, j), Timestamp: start.Add(time.Duration(j) * time.Millisecond)})
 	}
-	pusherCall := publishRecord(t, tracer, rec, deviceID)
+	pusherCall := pusherMessages(t, tracer, deviceID, samples...)[i]
 	wantID := publish.MessageID(deviceID, ts, seq)
+	if got := pusherCall.Properties["messageId"]; got != wantID {
+		t.Fatalf("the Pi's reading %d has messageId %q, want %q", i, got, wantID)
+	}
 
 	for _, inflight := range []int{1, 2, 8, 32} {
 		t.Run(fmt.Sprintf("inflight=%d", inflight), func(t *testing.T) {
@@ -159,14 +157,15 @@ func assertSameMessage(t *testing.T, pusherCall, simCall iothub.MockPublishCall)
 	}
 }
 
-// publishRecord enqueues rec as-is (keeping its Seq) and runs the real
-// publisher loop until it publishes exactly that one record.
-func publishRecord(t *testing.T, tracer oteltrace.Tracer, rec queueRecord, deviceID string) iothub.MockPublishCall {
+// pusherMessages sends samples through the Pi's path, addReadings into the
+// Reading outbox with no Cook Active, and returns the messages its Run
+// publishes.
+func pusherMessages(t *testing.T, tracer oteltrace.Tracer, deviceID string, samples ...collector.Sample) []iothub.MockPublishCall {
 	t.Helper()
-	q, err := queue.Open(t.TempDir(), queue.Options{})
-	if err != nil {
-		t.Fatalf("queue.Open: %v", err)
-	}
-	defer q.Close()
-	return enqueueAndPublish(t, tracer, q, rec, deviceID)
+	client := newSignalingClient()
+	ob, stop := startOutbox(t, noCook{}, clocktest.New(time.Unix(0, 0)), tracer, deviceID, client)
+	sendSamples(context.Background(), ob, samples...)
+	calls := waitPublishes(t, client, len(samples))
+	stop()
+	return calls
 }

@@ -5,9 +5,9 @@
 // a refused publish after a delay. Every wait goes through an injected
 // clock.Clock, so tests drive it with clocktest.Fake.
 //
-// It ports cmd/main.go's runEnqueuer and runPublisher (#837): the payload,
-// message id, properties, spans, attributes, log lines and metrics are the
-// same. The one difference is that an empty queue waits for Add's wake-up
+// It replaced cmd/main.go's enqueuer and publisher loops (#837, #840): the
+// payload, message id, properties, spans, attributes, log lines and metrics are
+// theirs. The one difference is that an empty queue waits for Add's wake-up
 // instead of polling every 100 ms.
 package outbox
 
@@ -76,8 +76,9 @@ type Outbox struct {
 }
 
 // record is the queue record: the rendered TemperatureReading plus what Run
-// needs to mint the message id and properties. Its JSON shape is cmd/main.go's
-// queueRecord exactly, so records already on a Pi's disk drain unchanged.
+// needs to mint the message id and properties. Its JSON shape is the one
+// cmd/main.go's queueRecord wrote before #840, so records already on a Pi's
+// disk drain unchanged.
 type record struct {
 	Timestamp   time.Time `json:"ts"`
 	Seq         uint64    `json:"seq"`
