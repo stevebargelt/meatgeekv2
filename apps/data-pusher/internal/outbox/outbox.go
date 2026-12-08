@@ -30,13 +30,6 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/wire"
 )
 
-// DefaultRetryDelay is how long Run waits after a refused publish before it
-// tries the same record again.
-const DefaultRetryDelay = 2 * time.Second
-
-// DefaultPublishTimeout bounds one publish attempt.
-const DefaultPublishTimeout = 30 * time.Second
-
 // Reading is one collected status: what the device-controller reported, when,
 // and the W3C traceparent of the poll that read it ("" when there is none).
 type Reading struct {
@@ -63,9 +56,10 @@ type Options struct {
 	Metrics  *telemetry.Metrics
 	DeviceID string
 	Cooks    Cooks
-	// RetryDelay is the wait after a refused publish; DefaultRetryDelay when 0.
+	// RetryDelay is the wait after a refused publish before the same record
+	// is tried again; 2 s when 0.
 	RetryDelay time.Duration
-	// PublishTimeout bounds each publish; DefaultPublishTimeout when 0.
+	// PublishTimeout bounds each publish attempt; 30 s when 0.
 	PublishTimeout time.Duration
 }
 
@@ -103,10 +97,10 @@ func Open(dir string, opts Options) (*Outbox, error) {
 		return nil, fmt.Errorf("outbox: open queue: %w", err)
 	}
 	if opts.RetryDelay == 0 {
-		opts.RetryDelay = DefaultRetryDelay
+		opts.RetryDelay = 2 * time.Second
 	}
 	if opts.PublishTimeout == 0 {
-		opts.PublishTimeout = DefaultPublishTimeout
+		opts.PublishTimeout = 30 * time.Second
 	}
 	return &Outbox{opts: opts, q: q, wake: make(chan struct{}, 1)}, nil
 }

@@ -35,6 +35,12 @@ import (
 
 const deviceID = "meatgeek3"
 
+// The defaults Options leaves to Open.
+const (
+	retryDelay     = 2 * time.Second
+	publishTimeout = 30 * time.Second
+)
+
 var t0 = time.Date(2026, 12, 8, 15, 4, 6, 0, time.UTC)
 
 // The W3C propagator SetupTracing installs: traceparents round-trip.
@@ -299,6 +305,17 @@ func decode(t *testing.T, payload []byte) body {
 	return b
 }
 
+// noAckFailures fails when an acknowledgement was logged as failed. Call it
+// after a later publish: the earlier records' Acks have then happened.
+func noAckFailures(t *testing.T, h *harness) {
+	t.Helper()
+	for _, msg := range []string{"publisher: Ack failed", "publisher: Ack after skip failed"} {
+		if got := h.logs.lines(t, msg); len(got) != 0 {
+			t.Errorf("%q lines = %v, want none", msg, got)
+		}
+	}
+}
+
 // --- Cook stamping ---------------------------------------------------------
 
 // A Reading added while a Cook is Active is published with its cookId and
@@ -378,6 +395,10 @@ func TestAdd_StampsTheActiveCookFromOneSnapshot(t *testing.T) {
 	}
 	await.Until(t, "one successful publish counted", func() bool { return h.metrics.Count(telemetry.OpPublish, telemetry.OutcomeSuccess) == 1 },
 		func() any { return h.metrics.Operations() }, h.metrics)
+	// Run acknowledges a record before it publishes the next.
+	h.add(o, reading(t0.Add(time.Second), 226))
+	waitCalls(t, p, 2)
+	noAckFailures(t, h)
 }
 
 // A Reading added with no Cook is published with cookId null and no
@@ -417,7 +438,7 @@ func TestRun_RetriesARefusedPublishAfterTheRetryDelay(t *testing.T) {
 
 	h.add(o, reading(t0, 225))
 	waitCalls(t, p, 1)
-	waitPending(t, h.clk, outbox.DefaultRetryDelay)
+	waitPending(t, h.clk, retryDelay)
 	if got := o.State().Depth; got != 1 {
 		t.Fatalf("depth after a refused publish = %d, want 1 (not acknowledged)", got)
 	}
@@ -426,7 +447,7 @@ func TestRun_RetriesARefusedPublishAfterTheRetryDelay(t *testing.T) {
 		t.Errorf("refusal lines = %v, want one naming the message id", refusal)
 	}
 
-	h.clk.Advance(outbox.DefaultRetryDelay - time.Nanosecond)
+	h.clk.Advance(retryDelay - time.Nanosecond)
 	if got := len(p.calls()); got != 1 {
 		t.Fatalf("publishes before the retry delay = %d, want 1", got)
 	}
@@ -557,7 +578,7 @@ func TestRun_ReturnsWhenCtxEnds(t *testing.T) {
 	p.refuse = 1
 	stop = h.run(o, p)
 	h.add(o, reading(t0, 225))
-	waitPending(t, h.clk, outbox.DefaultRetryDelay)
+	waitPending(t, h.clk, retryDelay)
 	stop() // waiting out the retry
 	waitPending(t, h.clk)
 	if got := len(p.calls()); got != 1 {
@@ -608,6 +629,7 @@ func TestRun_SkipsAnUndecodableRecord(t *testing.T) {
 	if got := len(h.logs.lines(t, "publisher: skipping unparseable record")); got != 1 {
 		t.Errorf("skip lines = %d, want 1", got)
 	}
+	noAckFailures(t, h)
 }
 
 // Records written by today's cmd/main.go, as literal bytes, drain unchanged:
@@ -718,8 +740,8 @@ func TestRun_CutsOffAPublishAtTheTimeout(t *testing.T) {
 	h.run(o, p)
 
 	h.add(o, reading(t0, 225))
-	waitPending(t, h.clk, outbox.DefaultPublishTimeout)
-	h.clk.Advance(outbox.DefaultPublishTimeout - time.Nanosecond)
+	waitPending(t, h.clk, publishTimeout)
+	h.clk.Advance(publishTimeout - time.Nanosecond)
 	if got := p.results(); len(got) != 0 {
 		t.Fatalf("publish returned %v before the timeout", got)
 	}
@@ -729,7 +751,7 @@ func TestRun_CutsOffAPublishAtTheTimeout(t *testing.T) {
 	if got := p.results()[0]; !errors.Is(got, context.DeadlineExceeded) {
 		t.Errorf("publish ended with %v, want context.DeadlineExceeded", got)
 	}
-	waitPending(t, h.clk, outbox.DefaultRetryDelay)
+	waitPending(t, h.clk, retryDelay)
 	if got := o.State().Depth; got != 1 {
 		t.Errorf("depth = %d, want 1 (a cut-off publish is not acknowledged)", got)
 	}
