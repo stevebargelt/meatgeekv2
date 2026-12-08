@@ -89,9 +89,17 @@ make build-windows
 make dev
 ```
 
-This runs `test-main.go` (build tag `testserver`): a mock of get_status and
-get_temps on http://localhost:3000 with made-up temperatures. It does not run
-`main.go`, which needs the ADC and the LCD.
+This runs `test-main.go` (build tag `testserver`): the real controller's HTTP
+layer (`internal/deviceapi`) on http://localhost:3000, over made-up
+temperatures (smoker 215–235 °F, Food 1 and 2 moving, Food Ports 3 and 4
+empty). It serves the same two commands, in the same gobot envelope, so the
+data-pusher can poll it:
+
+- `GET /api/robots/MeatGeekBot/commands/get_status`
+- `GET /api/robots/MeatGeekBot/commands/get_temps`
+
+It does not run `main.go`, which needs the ADC and the LCD. `test_main_test.go`
+(in `make test`) checks the mock's get_status against the golden file's shape.
 
 ### Testing
 
