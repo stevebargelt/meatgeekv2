@@ -1,12 +1,17 @@
 import type { Cook, TemperatureReading } from '@meatgeekv2/api-interfaces';
 
 import type { ActivityChannels, ApnsClient } from '../../../shared/apns/apns-client';
+import { getSharedApnsClient } from '../../../shared/apns/shared-client';
 import type { StartCookResult, StoredCookDocument } from '../../../shared/cosmos/cooks-repository';
 import type { DeviceOwnership } from '../../../shared/cosmos/devices-repository';
-import type { StoredPushToken } from '../../../shared/cosmos/push-tokens-repository';
+import {
+  getPushTokensRepository,
+  type StoredPushToken,
+} from '../../../shared/cosmos/push-tokens-repository';
 import { activityRestartDue } from '../active-cook/active-cook';
 import type { ActiveCookEvent } from '../active-cook/active-cook';
-import type { TemperatureUnit } from '../temperature-unit';
+import { getCooksRepository } from '../get-cooks-repository';
+import { deviceTemperatureUnit, type TemperatureUnit } from '../temperature-unit';
 import {
   ACTIVITY_CHANNEL_FAILED,
   endCookActivity,
@@ -16,8 +21,25 @@ import {
   watchChannels,
   type ChannelOperation,
 } from './cook-activity';
-import { restartCookActivity, type ActivityRestartOutcome } from './cook-activity-restart';
+import {
+  activityRestartAfterMs,
+  restartCookActivity,
+  type ActivityRestartOutcome,
+} from './cook-activity-restart';
 import { startCookActivities, type ActivityStartOutcome } from './cook-activity-start';
+
+/*
+ * #830 — this is the module's interface file: code outside lock-screen/
+ * imports this file and no other in the folder (lock-screen-boundary.spec.ts).
+ * What callers need from the mechanics is re-exported here.
+ */
+export {
+  ACTIVITY_RESTART_AFTER_MS,
+  ACTIVITY_RESTART_SCHEDULE,
+  activityRestartAfterMs,
+  restartCutoff,
+} from './cook-activity-restart';
+export { updateFailedMessage } from './cook-activity';
 
 /**
  * #829 — the Lock-screen Activity: one module whose interface follows the
@@ -103,7 +125,16 @@ export interface LockScreenActivity {
     cook: StoredCookDocument,
     reading: Partial<TemperatureReading> | undefined
   ): Promise<LockScreenUpdate>;
-  restart(cook: StoredCookDocument): Promise<LockScreenRestart>;
+  /**
+   * `record`, when given, stores the returned event and answers whether it
+   * landed. The module calls it after the fresh activities start and before
+   * the old channel is ended; when it does not land (false, or it throws),
+   * the fresh activities are ended instead and the old channel is left.
+   */
+  restart(
+    cook: StoredCookDocument,
+    record?: (event: ActiveCookEvent) => Promise<boolean>
+  ): Promise<LockScreenRestart>;
   end(userId: string, cookId: string): Promise<LockScreenEnd>;
 }
 
@@ -238,7 +269,7 @@ export function lockScreenActivity(deps: LockScreenActivityDeps): LockScreenActi
       };
     },
 
-    async restart(cook) {
+    async restart(cook, record) {
       try {
         const now = deps.now();
         if (!activityRestartDue(cook, now, deps.restartAfterMs())) {
@@ -248,25 +279,24 @@ export function lockScreenActivity(deps: LockScreenActivityDeps): LockScreenActi
           deps.listPushTokens(cook.userId),
           deps.temperatureUnitOf(cook.userId, cook.deviceId),
         ]);
+        const eventOf = (write: NonNullable<ActivityRestartOutcome['write']>): ActiveCookEvent => ({
+          kind: 'activityRestarted',
+          // Only onto the channel the restart replaced.
+          channelId: cook.liveActivityChannelId,
+          fields: write,
+        });
         const outcome = await restartCookActivity(cook, tokens, unit, {
           getChannels: () => deps.getApns(),
           getApns: () => deps.getApns(),
           now: () => now,
           warn,
           log,
+          ...(record === undefined ? {} : { record: write => record(eventOf(write)) }),
         });
         if (outcome.write === undefined) {
           return { outcome };
         }
-        return {
-          outcome,
-          event: {
-            kind: 'activityRestarted',
-            // Only onto the channel the restart replaced.
-            channelId: cook.liveActivityChannelId,
-            fields: outcome.write,
-          },
-        };
+        return { outcome, event: eventOf(outcome.write) };
       } catch {
         return { outcome: notRestarted() };
       }
@@ -302,4 +332,23 @@ export function lockScreenActivity(deps: LockScreenActivityDeps): LockScreenActi
       return result;
     },
   };
+}
+
+/**
+ * #829 — the one production wiring of the Lock-screen Activity: the shared
+ * APNs client, the push-tokens and cooks repositories, the Device's unit
+ * (`deviceTemperatureUnit`), the real clock, and the invocation's logger.
+ * Nothing here is reached until a call needs it, so importing a handler
+ * reads no settings.
+ */
+export function defaultLockScreenActivity(logger: LockScreenLogger): LockScreenActivity {
+  return lockScreenActivity({
+    getApns: getSharedApnsClient,
+    listPushTokens: async userId => (await getPushTokensRepository().listTokens(userId)).tokens,
+    temperatureUnitOf: deviceTemperatureUnit,
+    getStoredCook: (userId, cookId) => getCooksRepository().getStoredCook(userId, cookId),
+    restartAfterMs: () => activityRestartAfterMs(process.env),
+    now: () => new Date(),
+    logger,
+  });
 }

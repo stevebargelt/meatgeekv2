@@ -1,6 +1,7 @@
 import { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { broadcastTemperatureHandler } from '../signalr/broadcast-temperature';
 import {
+  defaultRecordTargetsReachedDeps,
   recordTargetsReachedHandler,
   TargetsNotRecordedError,
   type RecordTargetsReachedDeps,
@@ -20,6 +21,13 @@ import { phoneToken } from './notifications/fake-apns.testing';
 import type { NotifyOutcome, NotifyRequest } from './notifications/notifications';
 import { storedCookRules } from './active-cook/active-cook';
 import { COOK_CHANGED, signalROutput } from '../signalr/envelope';
+import type { ActiveCookEvent } from './active-cook/active-cook';
+import {
+  defaultLockScreenActivity,
+  type LockScreenActivity,
+  type LockScreenLogger,
+} from './lock-screen/lock-screen-activity';
+import { lockScreenPort } from './lock-screen-port.testing';
 
 /**
  * The target rule, driven the way the Functions host drives the Event Hub
@@ -358,15 +366,13 @@ describe('recordTargetsReachedHandler', () => {
     const h = new Harness();
     h.startCook({ probe1: 203 });
     const { events, context } = batchOf([{ n: 1, food1Temp: 204 }]);
+    h.activityUnitOf = async () => {
+      throw Object.assign(new Error('https://acct.documents.azure.com 503'), {
+        code: 'ServiceUnavailable',
+      });
+    };
 
-    await recordTargetsReachedHandler(events, context, {
-      ...h.deps,
-      temperatureUnitOf: async () => {
-        throw Object.assign(new Error('https://acct.documents.azure.com 503'), {
-          code: 'ServiceUnavailable',
-        });
-      },
-    });
+    await recordTargetsReachedHandler(events, context, h.deps);
 
     const logs = (context as unknown as { logs: string[] }).logs;
     expect(logs).toContain(`activity update failed cookId=${COOK} step=unit reason=error`);
@@ -701,5 +707,152 @@ describe('recordTargetsReachedHandler', () => {
       expect(pushed).toHaveLength(1);
       expect((pushed[0] as Array<{ userId: string }>).map(m => m.userId)).toEqual([OWNER, OWNER]);
     });
+  });
+});
+
+describe('#830: the Lock-screen Activity is one `lockScreen` port', () => {
+  /** A port whose `update` answers what the test says; every other call is unused here. */
+  function fakeLockScreen(update: LockScreenActivity['update']) {
+    const loggers: LockScreenLogger[] = [];
+    const updates: Array<{ cookId: string; smokerTemp: number | undefined }> = [];
+    const lockScreen = (logger: LockScreenLogger): LockScreenActivity => {
+      loggers.push(logger);
+      return lockScreenPort({
+        update: async (cook, reading) => {
+          updates.push({ cookId: cook.id, smokerTemp: reading?.smokerTemp });
+          return update(cook, reading);
+        },
+      });
+    };
+    return { lockScreen, loggers, updates };
+  }
+
+  const updated = (fields: {
+    liveActivityChannelId?: string;
+    activityUpdatedAt: string;
+  }): ActiveCookEvent => ({ kind: 'activityUpdated', channelId: undefined, fields });
+
+  it("is given the stored Cook and the batch's newest counted Reading", async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    const port = fakeLockScreen(async () => ({}));
+    const { events, context } = batchOf([
+      { n: 2, smokerTemp: 222 },
+      { n: 1, smokerTemp: 221 },
+    ]);
+
+    await recordTargetsReachedHandler(events, context, { ...h.deps, lockScreen: port.lockScreen });
+
+    expect(port.updates).toEqual([{ cookId: COOK, smokerTemp: 222 }]);
+  });
+
+  it('records the returned event as returned, and counts the update sent', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    const port = fakeLockScreen(async () => ({
+      sent: 5,
+      event: updated({ liveActivityChannelId: 'channel-port', activityUpdatedAt: at(1) }),
+    }));
+    const { events, context } = batchOf([{ n: 1, smokerTemp: 221 }]);
+
+    await recordTargetsReachedHandler(events, context, { ...h.deps, lockScreen: port.lockScreen });
+
+    expect(h.container.peek(OWNER, COOK)).toMatchObject({
+      liveActivityChannelId: 'channel-port',
+      activityUpdatedAt: at(1),
+    });
+    expect(logsOf(context).join('\n')).toContain(' activityUpdates=1');
+  });
+
+  it('records nothing when no event comes back', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    const port = fakeLockScreen(async () => ({ sent: 5 }));
+    const { events, context } = batchOf([{ n: 1, smokerTemp: 221 }]);
+    const before = { ...h.container.peek(OWNER, COOK) };
+
+    await recordTargetsReachedHandler(events, context, { ...h.deps, lockScreen: port.lockScreen });
+
+    const after = h.container.peek(OWNER, COOK);
+    for (const field of ['liveActivityChannelId', 'activityUpdatedAt', 'activityState']) {
+      expect(after[field]).toBe(before[field]);
+      expect(after[field]).toBeUndefined();
+    }
+  });
+
+  it.each([
+    [
+      'its update rejects',
+      () =>
+        fakeLockScreen(async () => {
+          throw new Error('https://acct.documents.azure.com boom');
+        }).lockScreen,
+    ],
+    [
+      'it cannot be built',
+      () => (): LockScreenActivity => {
+        throw new Error('https://acct.documents.azure.com boom');
+      },
+    ],
+  ])('a lockScreen failure never fails the handler (%s): one warning', async (_name, port) => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    const { events, context } = batchOf([{ n: 1, smokerTemp: 221 }]);
+
+    await expect(
+      recordTargetsReachedHandler(events, context, { ...h.deps, lockScreen: port() })
+    ).resolves.toBeUndefined();
+
+    expect(logsOf(context)).toContain(`activity update failed cookId=${COOK} reason=error`);
+    expect(logsOf(context).join('\n')).not.toContain('documents.azure.com');
+    expect(logsOf(context).join('\n')).toContain(' activityUpdates=0');
+  });
+
+  it('a write of the returned event that fails is the step=write warning, and never fails the handler', async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    const port = fakeLockScreen(async () => ({
+      sent: 5,
+      event: updated({ activityUpdatedAt: at(1) }),
+    }));
+    const { events, context } = batchOf([{ n: 1, smokerTemp: 221 }]);
+    const write = h.repository.updateActiveCook.bind(h.repository);
+    let writes = 0;
+    jest.spyOn(h.repository, 'updateActiveCook').mockImplementation((...args) => {
+      writes += 1;
+      // The first write is the Readings' rule write; the second is the event.
+      if (writes > 1) return Promise.reject(new Error('https://acct.documents.azure.com 503'));
+      return write(...args);
+    });
+
+    await expect(
+      recordTargetsReachedHandler(events, context, {
+        ...h.deps,
+        lockScreen: port.lockScreen,
+      })
+    ).resolves.toBeUndefined();
+
+    expect(logsOf(context)).toContain(
+      `activity update failed cookId=${COOK} step=write reason=error`
+    );
+  });
+
+  it("passes the invocation's logger", async () => {
+    const h = new Harness();
+    h.startCook({ grill: 225 });
+    const port = fakeLockScreen(async () => ({}));
+    const { events, context } = batchOf([{ n: 1, smokerTemp: 221 }]);
+
+    await recordTargetsReachedHandler(events, context, { ...h.deps, lockScreen: port.lockScreen });
+    port.loggers[0].warn('from the module: warn');
+    port.loggers[0].log('from the module: log');
+
+    expect(logsOf(context)).toEqual(
+      expect.arrayContaining(['from the module: warn', 'from the module: log'])
+    );
+  });
+
+  it('defaults to `defaultLockScreenActivity`', () => {
+    expect(defaultRecordTargetsReachedDeps.lockScreen).toBe(defaultLockScreenActivity);
   });
 });

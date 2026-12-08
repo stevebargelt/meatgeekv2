@@ -608,7 +608,7 @@ describe('stopCookHandler', () => {
     it('#829: the default `lockScreen` is `defaultLockScreenActivity`', () => {
       const { defaultStopCookDeps } = require('./stop-cook') as typeof import('./stop-cook');
       const { defaultLockScreenActivity } =
-        require('./lock-screen/default-lock-screen-activity') as typeof import('./lock-screen/default-lock-screen-activity');
+        require('./lock-screen/lock-screen-activity') as typeof import('./lock-screen/lock-screen-activity');
 
       expect(defaultStopCookDeps.lockScreen).toBe(defaultLockScreenActivity);
     });

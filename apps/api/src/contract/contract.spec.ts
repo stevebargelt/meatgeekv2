@@ -756,7 +756,7 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
     const stored = await h.repository.getStoredCook(OWNER, COOK);
     await endCookActivity(
       { ...stored!, status: 'completed', endTime: at(4) },
-      { getChannels: () => h.deps.getActivityChannels(), now: () => h.now }
+      { getChannels: () => h.activityApns(), now: () => h.now }
     );
 
     const states = contentStates(h.lockScreen.sent);
@@ -857,7 +857,7 @@ describe('#250: the lock-screen activity pushes carry the spec content state', (
     const starts: unknown[] = [];
     const phone = { id: 'p1', token: 'aa', registeredAt: at(0), activityStartToken: 'bb' };
     const outcome = await restartCookActivity(stored!, [phone], 'fahrenheit', {
-      getChannels: () => h.deps.getActivityChannels(),
+      getChannels: () => h.activityApns(),
       getApns: () => ({
         startActivity: async (_token: string, payload: unknown) => {
           starts.push(payload);

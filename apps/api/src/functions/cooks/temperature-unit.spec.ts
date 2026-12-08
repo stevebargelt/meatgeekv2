@@ -99,10 +99,9 @@ describe('the temperature unit rule', () => {
   // temperatureUnitOf is deviceTemperatureUnit itself.
   itOnSourceText.each([
     'notifications/notifications.ts',
-    'record-targets-reached.ts',
-    'restart-cook-activities.ts',
-    // #829: Start's and Stop's Activity unit comes through the module.
-    'lock-screen/default-lock-screen-activity.ts',
+    // #829, #830: Start's, Stop's, the Readings' and the restart timer's
+    // Activity unit comes through the module.
+    'lock-screen/lock-screen-activity.ts',
   ])('is the default temperatureUnitOf of %s', file => {
     const source = fs.readFileSync(path.join(COOKS, file), 'utf8');
 

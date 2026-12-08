@@ -23,8 +23,11 @@ import {
   startedFields,
   toCook,
 } from './active-cook/active-cook';
-import { defaultLockScreenActivity } from './lock-screen/default-lock-screen-activity';
-import type { LockScreenActivity, LockScreenLogger } from './lock-screen/lock-screen-activity';
+import {
+  defaultLockScreenActivity,
+  type LockScreenActivity,
+  type LockScreenLogger,
+} from './lock-screen/lock-screen-activity';
 import { validateStartCook } from './cook-requests';
 import { deviceNotOwnedBody } from './device-ownership';
 import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-step';

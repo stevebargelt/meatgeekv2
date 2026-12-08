@@ -1,8 +1,6 @@
 import type { InvocationContext, RetryOptions } from '@azure/functions';
 import type { TemperatureReading } from '@meatgeekv2/api-interfaces';
 
-import type { ActivityChannels } from '../../shared/apns/apns-client';
-import { getSharedApnsClient } from '../../shared/apns/shared-client';
 import type { CooksRepository, StoredCookDocument } from '../../shared/cosmos/cooks-repository';
 import { getCooksRepository } from './get-cooks-repository';
 import { getDevicesRepository } from '../../shared/cosmos/devices-repository';
@@ -11,8 +9,12 @@ import { readingsOfCook, smokerReadyAndMilestonesDue } from './active-cook/activ
 import { applyToActiveCook, cookChangedMessage } from './active-cook/active-cook-write';
 import { signalROutput, type SignalROutputMessage } from '../signalr/envelope';
 import { notifyOwner, type NotifyOutcome, type NotifyRequest } from './notifications/notifications';
-import { deviceTemperatureUnit, type TemperatureUnit } from './temperature-unit';
-import { updateCookActivity, updateFailedMessage } from './lock-screen/cook-activity';
+import {
+  defaultLockScreenActivity,
+  updateFailedMessage,
+  type LockScreenActivity,
+  type LockScreenLogger,
+} from './lock-screen/lock-screen-activity';
 
 /**
  * The rules on the reading stream: records on each running cook whether the
@@ -63,8 +65,9 @@ import { updateCookActivity, updateFailedMessage } from './lock-screen/cook-acti
  * batch whose last retry fails too loses it; the page then shows the Milestone
  * on its next read.
  *
- * LOCK SCREEN (#250). After the Notifications, the cook's lock-screen activity is
- * sent its update through the cook's broadcast channel (./cook-activity.ts):
+ * LOCK SCREEN (#250, #830). After the Notifications, the cook's lock-screen
+ * activity is sent its update by the Lock-screen Activity module
+ * (./lock-screen/), which answers the `activityUpdated` event recorded here:
  * about once a minute at low priority, at once at high priority when a probe
  * has reached its target since the last update. It runs after the Notifications, so
  * it never delays one, and a failure in it never throws: it costs that
@@ -111,21 +114,18 @@ export interface RecordTargetsReachedDeps {
   getRepository(): CooksRepository;
   /** Sends the due Notifications (#705, ./notifications/). Never throws. */
   notifyOwner(request: NotifyRequest): Promise<NotifyOutcome>;
-  /** The lock-screen activity's broadcast channels (#250). Throws when the
-   *  APNs settings are missing. */
-  getActivityChannels(): ActivityChannels;
-  /** The unit the cook's device shows temperatures in, for the lock screen. */
-  temperatureUnitOf(userId: string, deviceId: string): Promise<TemperatureUnit>;
-  /** When the batch arrived, when a Notification is recorded, the lock screen's clock. */
+  /** #830: the Lock-screen Activity (./lock-screen/), given the invocation's
+   *  logger. Its update answers the event this handler records. */
+  lockScreen(logger: LockScreenLogger): LockScreenActivity;
+  /** When the batch arrived, when a Notification is recorded. */
   now(): Date;
 }
 
-const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
+export const defaultRecordTargetsReachedDeps: RecordTargetsReachedDeps = {
   ownerOf: async deviceId => (await getDevicesRepository().getDeviceOwner(deviceId)).userId,
   getRepository: getCooksRepository,
   notifyOwner: request => notifyOwner(request),
-  getActivityChannels: getSharedApnsClient,
-  temperatureUnitOf: deviceTemperatureUnit,
+  lockScreen: defaultLockScreenActivity,
   now: () => new Date(),
 };
 
@@ -191,30 +191,27 @@ async function updateActivity(
   deps: RecordTargetsReachedDeps,
   context: InvocationContext
 ): Promise<number> {
-  // #510: a step that throws is one warning naming the step, never its text.
-  let step: 'unit' | 'write' = 'unit';
+  // #510: a step that throws is one warning, never its text. The module
+  // warns for its own steps (step=unit) and never throws; this handler names
+  // the write, and a lockScreen that throws anyway is the line with no step.
+  let step: 'write' | undefined;
   try {
-    const unit = await deps.temperatureUnitOf(group.userId, group.deviceId);
-    const outcome = await updateCookActivity(cook, newest(group.readings), unit, {
-      getChannels: () => deps.getActivityChannels(),
-      now: () => deps.now(),
-      warn: message => context.warn(message),
-      log: message => context.log(message),
-    });
-    if (outcome.write) {
-      const write = outcome.write;
-      // Only onto the channel the update used: another writer may have
-      // stored a different one since the cook was read.
-      const used = cook.liveActivityChannelId;
+    const update = await deps
+      .lockScreen({
+        warn: message => context.warn(message),
+        log: message => context.log(message),
+      })
+      .update(cook, newest(group.readings));
+    if (update.event) {
       step = 'write';
       // Bookkeeping: the Owner sees no change, so it never announces (#760).
       await applyToActiveCook(
         { userId: group.userId, cookId: group.cookId, correlationId: group.cookId },
-        { kind: 'activityUpdated', channelId: used, fields: write },
+        update.event,
         { repository }
       );
     }
-    return outcome.sent === undefined ? 0 : 1;
+    return update.sent === undefined ? 0 : 1;
   } catch (error) {
     try {
       context.warn(updateFailedMessage(group.cookId, error, step));

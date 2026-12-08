@@ -15,6 +15,7 @@ import type { TemperatureUnit } from './temperature-unit';
 import { TARGETS_RETRY } from './record-targets-reached';
 import { storedCookRules } from './active-cook/active-cook';
 import { FakeApnsTransport, RecordingMeter } from './notifications/fake-apns.testing';
+import { ACTIVITY_RESTART_AFTER_MS, lockScreenActivity } from './lock-screen/lock-screen-activity';
 import { notifyOwner, type NotificationDeps } from './notifications/notifications';
 
 /**
@@ -126,18 +127,35 @@ export class Harness {
     now: () => this.now,
     meter: this.meter.asMeter(),
   };
+  /** #250: thrown in place of the lock-screen APNs client (settings missing). */
+  activityApnsError: Error | undefined;
+  /** The lock-screen unit lookup; a test may make it fail. */
+  activityUnitOf: () => Promise<TemperatureUnit> = async () => this.unit;
+  /** #250: the APNs client over the lock-screen transport. */
+  activityApns(): ApnsClient {
+    if (this.activityApnsError) throw this.activityApnsError;
+    return new ApnsClient({
+      transport: this.lockScreen,
+      tokens: { get: async () => 'provider.jwt.token' },
+      host: 'api.sandbox.push.apple.com',
+      bundleId: 'com.meatgeek.ios',
+    });
+  }
+  /** #830: the real Lock-screen Activity module over the harness's fakes. */
   readonly deps: RecordTargetsReachedDeps = {
     ownerOf: async deviceId => (deviceId === DEVICE ? OWNER : undefined),
     getRepository: () => this.repository,
     notifyOwner: request => notifyOwner(request, this.notificationDeps),
-    getActivityChannels: () =>
-      new ApnsClient({
-        transport: this.lockScreen,
-        tokens: { get: async () => 'provider.jwt.token' },
-        host: 'api.sandbox.push.apple.com',
-        bundleId: 'com.meatgeek.ios',
+    lockScreen: logger =>
+      lockScreenActivity({
+        getApns: () => this.activityApns(),
+        listPushTokens: async userId => (await this.pushTokens.listTokens(userId)).tokens,
+        temperatureUnitOf: () => this.activityUnitOf(),
+        getStoredCook: (userId, cookId) => this.repository.getStoredCook(userId, cookId),
+        restartAfterMs: () => ACTIVITY_RESTART_AFTER_MS,
+        now: () => this.now,
+        logger,
       }),
-    temperatureUnitOf: async () => this.unit,
     now: () => this.now,
   };
 

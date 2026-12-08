@@ -17,6 +17,7 @@ import {
   restartCutoff,
 } from './cook-activity-restart';
 import { activityRestartDue } from '../active-cook/active-cook';
+import { lockScreenActivity } from './lock-screen-activity';
 import type { InvocationContext, Timer } from '@azure/functions';
 
 import {
@@ -280,6 +281,7 @@ describe('restartCookActivity', () => {
 describe('restartDueCookActivities (the timer)', () => {
   function world(stored: StoredCookDocument, now: Date, env: Record<string, string> = {}) {
     const apple = fakeApple();
+    let source = apple;
     let current = { ...stored };
     const cutoffs: string[] = [];
     const deps: RestartCookActivitiesDeps = {
@@ -306,14 +308,24 @@ describe('restartDueCookActivities (the timer)', () => {
           } as never;
         },
       }),
-      getPushTokens: () => ({ listTokens: async () => ({ tokens: [phone(1)], requestCharge: 0 }) }),
-      getChannels: () => apple.channels,
-      getApns: () => apple.apns,
-      temperatureUnitOf: async () => 'fahrenheit',
+      // #830: the real module over the fake Apple.
+      lockScreen: logger =>
+        lockScreenActivity({
+          getApns: () => ({ ...source.channels, ...source.apns }),
+          listPushTokens: async () => [phone(1)],
+          temperatureUnitOf: async () => 'fahrenheit',
+          getStoredCook: async () => current,
+          restartAfterMs: () => activityRestartAfterMs(env),
+          now: () => now,
+          logger,
+        }),
       restartAfterMs: () => activityRestartAfterMs(env),
       now: () => now,
     };
-    return { apple, deps, cutoffs, current: () => current };
+    const use = (other: ReturnType<typeof fakeApple>) => {
+      source = other;
+    };
+    return { apple, deps, cutoffs, use, current: () => current };
   }
 
   it('restarts a due cook with no readings arriving, and stores the new channel', async () => {
@@ -400,7 +412,7 @@ describe('restartDueCookActivities (the timer)', () => {
     it('a refused channel call is one warning', async () => {
       const w = world(cook(), at(7.5));
       const refusing = fakeApple({ channel: undefined });
-      w.deps.getChannels = () => refusing.channels;
+      w.use(refusing);
       const { context, warnings } = invocation();
 
       await restartCookActivitiesHandler({} as Timer, context, w.deps);
