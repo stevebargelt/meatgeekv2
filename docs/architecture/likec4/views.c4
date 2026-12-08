@@ -165,14 +165,14 @@ views {
     meatgeek.edge.pusher.collector -> meatgeek.edge.controller 'GET get_status' {
       notes 'Local HTTP poll of `/api/robots/MeatGeekBot/commands/get_status`, every 5 s.'
     }
-    meatgeek.edge.pusher.session -> meatgeek.edge.pusher.collector 'active cook id, correlation id' {
+    meatgeek.edge.pusher.collector -> meatgeek.edge.pusher.outbox 'add'
+    meatgeek.edge.pusher.session -> meatgeek.edge.pusher.outbox 'active cook id, correlation id' {
       notes '''
         The cook id and correlation id come from one `cooksession` snapshot, the values the twin
         client last applied from the device twin's desired properties (see `cookStart`).
       '''
     }
-    meatgeek.edge.pusher.collector -> meatgeek.edge.pusher.queue 'enqueue'
-    meatgeek.edge.pusher.queue -> meatgeek.edge.pusher.iot 'drain'
+    meatgeek.edge.pusher.outbox -> meatgeek.edge.pusher.iot 'publish head first'
     meatgeek.edge.pusher.tracing -> meatgeek.edge.pusher.iot 'publisher.publish span, traceparent' {
       notes 'Every message gets its own span and `traceparent` (W3C Trace Context), sampled always.'
     }
