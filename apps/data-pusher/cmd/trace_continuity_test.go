@@ -84,7 +84,9 @@ func TestTraceContinuity_EndToEnd_OneTracePerReading(t *testing.T) {
 
 		calls := waitPublishes(t, client, n)
 		cancel()
-		<-startErr
+		if err := <-startErr; err != nil && ctx.Err() == nil {
+			t.Errorf("collector.Start: %v", err)
+		}
 		<-added
 
 		mu.Lock()
