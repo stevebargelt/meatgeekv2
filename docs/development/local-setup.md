@@ -266,7 +266,7 @@ nx e2e web-e2e
 
 ```bash
 # Local testing with the mock controller API
-nx serve device-controller       # Runs test-main.go, the mock API on :3000
+nx serve device-controller       # Runs test-main.go, the mock API on :3000 (get_status, get_temps)
 
 # Direct Make for debugging builds
 cd apps/device-controller
