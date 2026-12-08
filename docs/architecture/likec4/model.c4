@@ -103,8 +103,9 @@ model {
             only, never the values) and persists it to the disk queue: segment files in
             QUEUE_DIR that survive a restart or an outage, capped at 100 MB (past it the oldest
             segments are dropped). Run publishes head first, acknowledging a record only once
-            IoT Hub accepts it, and retries a refused publish after 2 s. Every wait is on an
-            injected clock.
+            IoT Hub accepts it, and retries a refused publish after 2 s. On an empty queue it
+            waits for Add's wake-up; the retry delay and the publish timeout run on an injected
+            clock.
           '''
         }
         iot = component 'iothub client' {
