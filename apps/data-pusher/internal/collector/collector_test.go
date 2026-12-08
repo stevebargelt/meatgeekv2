@@ -303,9 +303,9 @@ func TestEndToEnd_CollectorQueueMockClient(t *testing.T) {
 	}
 }
 
-// queueRecord matches the on-the-wire JSON envelope cmd/main.go's
-// enqueuer/publisher uses. Mirrored here so the e2e test exercises the
-// exact shape; production type lives in cmd/main.go.
+// queueRecord mirrors the JSON envelope the Reading outbox stores, so the e2e
+// test exercises the exact shape; the production type is internal/outbox's
+// record.
 type queueRecord struct {
 	Timestamp   time.Time       `json:"ts"`
 	Seq         uint64          `json:"seq"`

@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,8 +13,6 @@ import (
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/queue"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry/telemetrytest"
 )
@@ -25,108 +21,6 @@ import (
 func testMetrics(t *testing.T) *telemetry.Metrics {
 	t.Helper()
 	return telemetrytest.New(t).Metrics("test-device", clocktest.New(time.Unix(0, 0)))
-}
-
-// refusingClient stands in for iothub.AzureClient while IoT Hub refuses
-// publishes: PublishTelemetry fails with err, and Connected is false as the
-// real client's is when it cannot publish.
-type refusingClient struct {
-	*iothub.MockClient
-	err error
-}
-
-func (c *refusingClient) PublishTelemetry(context.Context, []byte, map[string]string) error {
-	return c.err
-}
-
-func (c *refusingClient) Connected() bool { return false }
-
-// publishOnce runs runPublisher over a queue holding one reading until it has
-// recorded one publish with outcome, then stops it. It never waits out
-// publishRetryDelay, which is real time.
-func publishOnce(t *testing.T, client publishClient, outcome string) *telemetrytest.Reader {
-	t.Helper()
-	q, err := queue.Open(t.TempDir(), queue.Options{})
-	if err != nil {
-		t.Fatalf("queue.Open: %v", err)
-	}
-	defer q.Close()
-	rec, _ := json.Marshal(queueRecord{Timestamp: time.Unix(1_700_000_000, 0).UTC(), Seq: 1, Payload: mustReading(t, "")})
-	if err := q.Enqueue(rec); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-
-	r := telemetrytest.New(t)
-	ctx, cancel := context.WithCancel(await.Context(t))
-	done := make(chan struct{})
-	go func() {
-		runPublisher(ctx, q, client, "meatgeek3", noop.NewTracerProvider().Tracer(""), r.Metrics("meatgeek3", clocktest.New(time.Unix(0, 0))))
-		close(done)
-	}()
-	defer func() { cancel(); <-done }()
-
-	await.Until(t, "a publish with outcome "+outcome, func() bool { return r.Count(telemetry.OpPublish, outcome) >= 1 },
-		func() any { return r.Operations() }, r)
-	for _, p := range r.Operations() {
-		if p.DeviceID != "meatgeek3" {
-			t.Errorf("data point %+v not tagged with the Device id", p)
-		}
-	}
-	return r
-}
-
-// Each publish attempt is one publish operation: one IoT Hub refuses counts
-// as an error, one it takes as a success.
-func TestRunPublisher_RecordsREDMetrics(t *testing.T) {
-	t.Run("refused", func(t *testing.T) {
-		r := publishOnce(t, &refusingClient{MockClient: iothub.NewMockClient(), err: errors.New("iothub: not connected")}, telemetry.OutcomeError)
-		if n := r.Count(telemetry.OpPublish, telemetry.OutcomeSuccess); n != 0 {
-			t.Errorf("successes = %d, want 0", n)
-		}
-	})
-	t.Run("taken", func(t *testing.T) {
-		r := publishOnce(t, iothub.NewMockClient(), telemetry.OutcomeSuccess)
-		if n := r.Count(telemetry.OpPublish, telemetry.OutcomeError); n != 0 {
-			t.Errorf("errors = %d, want 0", n)
-		}
-	})
-}
-
-func TestQueueState_DepthAndTheOldestReadingsTime(t *testing.T) {
-	q, err := queue.Open(t.TempDir(), queue.Options{})
-	if err != nil {
-		t.Fatalf("queue.Open: %v", err)
-	}
-	defer q.Close()
-	if got := queueState(q); got != (telemetry.QueueState{}) {
-		t.Errorf("empty queue: %+v, want the zero state", got)
-	}
-
-	first := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	for i, ts := range []time.Time{first, first.Add(5 * time.Second)} {
-		rec, _ := json.Marshal(queueRecord{Timestamp: ts, Seq: uint64(i + 1), Payload: mustReading(t, "")})
-		if err := q.Enqueue(rec); err != nil {
-			t.Fatalf("Enqueue: %v", err)
-		}
-	}
-	got := queueState(q)
-	if got.Depth != 2 || !got.Oldest.Equal(first) {
-		t.Errorf("queueState = %+v, want depth 2 and oldest %v", got, first)
-	}
-}
-
-func TestQueueState_UndecodableHeadHasNoAge(t *testing.T) {
-	q, err := queue.Open(t.TempDir(), queue.Options{})
-	if err != nil {
-		t.Fatalf("queue.Open: %v", err)
-	}
-	defer q.Close()
-	if err := q.Enqueue([]byte("not json")); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	if got := queueState(q); got.Depth != 1 || !got.Oldest.IsZero() {
-		t.Errorf("queueState = %+v, want depth 1 and a zero Oldest", got)
-	}
 }
 
 // run wires the metrics end to end: a poll, a publish, and the three gauges,

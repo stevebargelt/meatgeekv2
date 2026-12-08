@@ -1,22 +1,23 @@
 // Command meatgeek-pusher is the data-pusher service. It polls the
-// local device-controller, maps each reading V1 -> V2, persists it to a
-// disk-backed FIFO queue, and drains the queue to Azure IoT Hub. The active
+// local device-controller and hands each Reading to the Reading outbox
+// (internal/outbox), which maps it V1 -> V2, persists it to a disk-backed FIFO
+// queue and drains the queue to Azure IoT Hub. The active
 // cook comes from the IoT Hub device twin: its desired properties carry the
 // cook id and correlation id, which ride on every outbound reading (the
 // `cookId` body field and the `correlation.id` message property).
 //
 // Architectural model (ticket #5): single-writer-through-queue.
 //
-//	[collector] --samples--> [enqueuer] --bytes--> [queue.Queue] --bytes--> [publisher] --> iothub.AzureClient
-//	                              ^                                                              |
-//	                              | Snapshot                         one MQTT connection: telemetry + twin
-//	                              |                                                              |
+//	[collector] --samples--> [outbox.Add] --> [disk queue] --> [outbox.Run] --> iothub.AzureClient
+//	                              ^                                                  |
+//	                              | Snapshot             one MQTT connection: telemetry + twin
+//	                              |                                                  |
 //	                       cooksession.Store <------ApplyDesired------ [twin: GET on connect, desired patches]
 //
-// The collector is a pure producer; the publisher is the sole writer of
+// The collector is a pure producer; the outbox's Run is the sole writer of
 // telemetry. Cook-session state lives only in cooksession.Store (persisted,
 // so a boot with no network still stamps the last cook); the twin is its only
-// writer, and the enqueuer reads both ids in one snapshot. The IoT Hub client
+// writer, and the outbox reads both ids in one snapshot per Reading. The IoT Hub client
 // connects at startup and stays connected, so desired patches arrive while the
 // device is idle; every (re)connect re-reads the twin, which is how a device
 // that was offline when a cook started picks it up (HAR-58).
@@ -32,7 +33,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -48,11 +48,9 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/cooksession"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/dpsmode"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/outbox"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/provision"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/publish"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/queue"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/telemetry"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/wire"
 
 	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel"
@@ -70,15 +68,6 @@ var (
 // `chown meatgeek-pusher /var/lib/meatgeek-pusher` once and have both
 // pieces of state co-located.
 const defaultQueueDir = "/var/lib/meatgeek-pusher/queue"
-
-// publishPollInterval is how long the publisher waits between Peek
-// attempts when the queue is empty. Small enough that a fresh enqueue is
-// drained promptly, large enough that an idle pusher does not burn CPU.
-const publishPollInterval = 100 * time.Millisecond
-
-// publishRetryDelay is the backoff between failed publish attempts when
-// the queue still has the same record at the head.
-const publishRetryDelay = 2 * time.Second
 
 type Config struct {
 	DeviceURL string
@@ -236,41 +225,6 @@ func setupLogging(debug bool) {
 	}
 }
 
-// queueRecord is the on-the-wire envelope the enqueuer writes and the
-// publisher reads. It carries the rendered TemperatureReading payload
-// plus the metadata the publisher needs to mint a deterministic
-// IoT Hub message id and stamp the correlation property.
-type queueRecord struct {
-	Timestamp   time.Time `json:"ts"`
-	Seq         uint64    `json:"seq"`
-	Correlation string    `json:"corr,omitempty"`
-	// Traceparent is the W3C trace context of the per-reading span opened at
-	// enqueue time. It is persisted INTO the record (and thus to disk) so the
-	// publish span can continue the same per-reading trace even after a process
-	// restart between enqueue and publish. Empty for legacy records; the
-	// publisher then starts its span from the process context (F3).
-	Traceparent string          `json:"tp,omitempty"`
-	Payload     json.RawMessage `json:"payload"`
-}
-
-// startReadingSpan opens the per-reading `reading.enqueue` span as a
-// CONTINUATION of the trace the collector began at poll time. sampleTraceparent
-// is the `collector.poll` span's W3C trace context, captured on the Sample; the
-// same context was injected onto the device-controller request, so continuing
-// from it keeps ONE trace id spanning poll -> device request -> queue record ->
-// publish -> IoT message per reading (MG-33 F2).
-//
-// It deliberately does NOT use trace.WithNewRoot: a new root would mint a
-// second, disconnected trace id per reading (the F2 bug). Per-reading isolation
-// is instead preserved upstream — the collector starts a fresh `collector.poll`
-// span every tick, so each reading already rides its own trace. When
-// sampleTraceparent is empty (no-op tracing / legacy), ContextFromTraceparent
-// returns ctx unchanged and the span descends from ctx.
-func startReadingSpan(ctx context.Context, tracer trace.Tracer, sampleTraceparent string) (context.Context, trace.Span) {
-	parent := telemetry.ContextFromTraceparent(ctx, sampleTraceparent)
-	return tracer.Start(parent, "reading.enqueue")
-}
-
 // run is the service. meters receives its RED metrics (#433 decision 7): each
 // poll, publish and twin apply, the queue and the IoT Hub connection, tagged
 // with the Device id.
@@ -278,7 +232,7 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 	// No long-lived process-scoped span is opened here. Rooting every worker's
 	// work in a single "main.run" span is exactly what produced one giant
 	// trace per process lifetime (F3). Instead, each reading opens its own
-	// ROOT span at enqueue time (a per-reading trace), the publisher continues
+	// span at enqueue time (in its poll's trace), the outbox's Run continues
 	// that trace from the persisted traceparent, and the collector's poll spans
 	// — started from this span-less ctx — become their own roots per poll.
 
@@ -289,7 +243,7 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 		"queueDir":     config.QueueDir,
 	}).Info("Starting data collection service")
 
-	// Cook session store: the twin writes it, the enqueuer reads it. Falls
+	// Cook session store: the twin writes it, the outbox reads it. Falls
 	// back to a user-home path if the configured path is not writable, so
 	// this works under `go run`.
 	sess, err := cooksession.Open(config.CookSessionStatePath)
@@ -311,7 +265,7 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 	// IoT Hub client. The deviceId is DPS mode's device id in production;
 	// for --mock-iot it is the configured mock id.
 	var (
-		iotClient publishClient
+		iotClient hubClient
 		deviceID  string
 	)
 
@@ -351,44 +305,36 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 		}
 	}()
 
-	// Disk-backed outbound queue. The dir must exist; cooksession's
-	// resolveWritablePath helper isn't shared, so we mkdir here directly.
-	if err := os.MkdirAll(config.QueueDir, 0o755); err != nil {
-		// Per the architect's note on operator-friendly fallback, if the
-		// configured dir isn't writable (typical under `go run` as a
-		// non-root user), fall back to a temp dir within the user's home.
-		home, herr := os.UserHomeDir()
-		if herr != nil {
-			return fmt.Errorf("mkdir queue dir %s: %w", config.QueueDir, err)
-		}
-		fallback := filepath.Join(home, ".meatgeek-pusher", "queue")
-		if mkErr := os.MkdirAll(fallback, 0o755); mkErr != nil {
-			return fmt.Errorf("mkdir fallback queue dir %s: %w", fallback, mkErr)
-		}
-		logrus.WithFields(logrus.Fields{
-			"requested": config.QueueDir,
-			"fallback":  fallback,
-		}).Warn("queue dir not writable, falling back to user-home location")
-		config.QueueDir = fallback
-	}
-	q, err := queue.Open(config.QueueDir, queue.Options{})
+	// The Reading outbox: every Reading is stamped with the Cook, kept on
+	// disk and published from there, so an Offline Device loses nothing.
+	dir, err := queueDir(config.QueueDir, os.UserHomeDir)
 	if err != nil {
-		return fmt.Errorf("open queue: %w", err)
+		return err
+	}
+	ob, err := outbox.Open(dir, outbox.Options{
+		Clock:    clock.Real(),
+		Tracer:   tracer,
+		Metrics:  metrics,
+		DeviceID: deviceID,
+		Cooks:    sess,
+	})
+	if err != nil {
+		return err
 	}
 	defer func() {
-		if err := q.Close(); err != nil {
+		if err := ob.Close(); err != nil {
 			logrus.WithError(err).Warn("queue: close returned error")
 		}
 	}()
 
 	unobserve, err := metrics.ObserveGauges(telemetry.GaugeSources{
-		Queue:     func() telemetry.QueueState { return queueState(q) },
+		Queue:     ob.State,
 		Connected: iotClient.Connected,
 	})
 	if err != nil {
 		return fmt.Errorf("observe gauges: %w", err)
 	}
-	// Runs before the queue's deferred Close: a closed queue reads as empty.
+	// Runs before the outbox's deferred Close: a closed queue reads as empty.
 	defer func() {
 		if err := unobserve(); err != nil {
 			logrus.WithError(err).Warn("metrics: unregistering the gauges failed")
@@ -411,7 +357,7 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 	var wg sync.WaitGroup
 
 	// Goroutine 1: collector producer. Closes its samples channel on
-	// shutdown, which terminates the enqueuer goroutine cleanly.
+	// shutdown, which ends addReadings cleanly.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -420,31 +366,28 @@ func run(ctx context.Context, config Config, tracer trace.Tracer, meters metric.
 		}
 	}()
 
-	// Goroutine 2: enqueuer. Drains the collector's Samples channel and
-	// writes each reading to the queue with the cook session current at
-	// collection time.
+	// Goroutine 2: each collected sample goes into the outbox as a Reading,
+	// stamped with the Cook current at that moment.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		runEnqueuer(ctx, tempCollector.Samples(), sess, q, deviceID, tracer)
+		addReadings(ctx, tempCollector.Samples(), ob)
 	}()
 
-	// Goroutine 3: publisher. Drains the queue, mints messageId, stamps
-	// IoT Hub message properties, publishes. Failure to publish does NOT
-	// Ack — the record sits at the head and is retried after a delay.
+	// Goroutine 3: the outbox publishes head-first, acknowledging a Reading
+	// only once IoT Hub takes it and retrying a refused one after a delay.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		runPublisher(ctx, q, iotClient, deviceID, tracer, metrics)
+		ob.Run(ctx, iotClient)
 	}()
 
-	// Wait for ctx cancellation. The collector closes its samples
-	// channel on ctx.Done(); that drains the enqueuer; the publisher
-	// loop exits on ctx.Done() but only after attempting one more pass.
+	// Wait for ctx cancellation. The collector closes its samples channel on
+	// ctx.Done(), which ends addReadings; Run returns on ctx.Done().
 	<-ctx.Done()
 	logrus.Info("Shutting down gracefully...")
 
-	// Wait for all goroutines to finish. The deferred q.Close() then
+	// Wait for all goroutines to finish. The deferred ob.Close() then
 	// flushes pending fsyncs durably.
 	wg.Wait()
 
@@ -466,224 +409,51 @@ func newIoTHubClient(config Config, sess iothub.CookState, clk clock.Clock, metr
 	return dpsmode.NewClient(config.DPS, clk, provOpts, opts...)
 }
 
-// runEnqueuer drains samples until the channel closes. Each reading is mapped
-// V1->V2 with the cook id and correlation id from ONE cooksession snapshot
-// taken at enqueue time, so both always come from the same applied twin
-// version, and is written to q.
-func runEnqueuer(ctx context.Context, samples <-chan collector.Sample, sess *cooksession.Store, q *queue.Queue, deviceID string, tracer trace.Tracer) {
-	var outOfRangeTotal uint64
+// addReadings hands each collected sample to the Reading outbox until samples
+// closes. Add logs its own failures inside the Reading's span, so its error is
+// not logged again here.
+func addReadings(ctx context.Context, samples <-chan collector.Sample, ob *outbox.Outbox) {
 	for sample := range samples {
-		// CONTINUE the per-reading trace that began at poll time (see
-		// startReadingSpan): the collector captured its `collector.poll`
-		// span's traceparent onto the Sample and injected the SAME context
-		// onto the device-controller request, so continuing from it keeps
-		// ONE trace id across poll -> device -> queue -> publish -> IoT.
-		readingCtx, readingSpan := startReadingSpan(ctx, tracer, sample.Traceparent)
-		// Every line below is logged inside the reading's span, with its ids.
-		log := logrus.WithContext(readingCtx)
-		logOutOfRange(log, sample.Status.Temps, &outOfRangeTotal)
-
-		snap := sess.Snapshot()
-		rec, mErr := buildQueueRecord(readingCtx, sample.Status, sample.Timestamp, snap.CookID, q.NextSeq(), derefOrEmpty(snap.CorrelationID))
-		if mErr != nil {
-			log.WithError(mErr).Error("build queue record failed; dropping sample")
-			readingSpan.End()
-			continue
-		}
-		readingSpan.SetAttributes(telemetry.Dimensions{
-			DeviceID:       deviceID,
-			CookID:         cookIDFromPayload(rec.Payload),
-			CorrelationID:  rec.Correlation,
-			ProcessingPath: "reading-enqueue",
-		}.Attributes()...)
-		recBytes, mErr := json.Marshal(rec)
-		if mErr != nil {
-			log.WithError(mErr).Error("marshal queueRecord failed; dropping sample")
-			readingSpan.End()
-			continue
-		}
-		if eErr := q.Enqueue(recBytes); eErr != nil {
-			log.WithError(eErr).Error("queue.Enqueue failed; dropping sample")
-		}
-		readingSpan.End()
+		_ = ob.Add(ctx, outbox.Reading{
+			Status:      sample.Status,
+			TakenAt:     sample.Timestamp,
+			Traceparent: sample.Traceparent,
+		})
 	}
 	logrus.Info("enqueuer: samples channel closed, exiting")
 }
 
-// logOutOfRange counts the smoker and probe temperatures in one poll that the
-// mapper publishes as "no reading" because they are outside the plausible
-// range (wire.OutOfRangeFields, HAR-151), and logs them in ONE line per poll:
-// `out_of_range` with the field names, this poll's count and the running
-// total. Never the values: they are noise, and a field name is what the
-// owner needs to find the unplugged or faulty probe.
-func logOutOfRange(log *logrus.Entry, temps wire.V1Temps, total *uint64) {
-	fields := wire.OutOfRangeFields(temps)
-	if len(fields) == 0 {
-		return
+// queueDir is where the Reading outbox keeps its disk queue: requested when it
+// can be created, else ~/.meatgeek-pusher/queue (typical under `go run` as a
+// non-root user), with a warning naming both. home is os.UserHomeDir in
+// production.
+func queueDir(requested string, home func() (string, error)) (string, error) {
+	err := os.MkdirAll(requested, 0o755)
+	if err == nil {
+		return requested, nil
 	}
-	*total += uint64(len(fields))
-	log.WithFields(logrus.Fields{
-		"fields": fields,
-		"count":  len(fields),
-		"total":  *total,
-	}).Warn("out_of_range")
+	h, herr := home()
+	if herr != nil {
+		return "", fmt.Errorf("mkdir queue dir %s: %w", requested, err)
+	}
+	fallback := filepath.Join(h, ".meatgeek-pusher", "queue")
+	if mkErr := os.MkdirAll(fallback, 0o755); mkErr != nil {
+		return "", fmt.Errorf("mkdir fallback queue dir %s: %w", fallback, mkErr)
+	}
+	logrus.WithFields(logrus.Fields{
+		"requested": requested,
+		"fallback":  fallback,
+	}).Warn("queue dir not writable, falling back to user-home location")
+	return fallback, nil
 }
 
-// buildQueueRecord renders one collected reading into the queue record the
-// enqueuer persists: the TemperatureReading payload (built by the shared
-// publish.ReadingPayload, the same builder simdevice uses) plus the metadata
-// the publisher needs. readingCtx is the per-reading span's context; its
-// traceparent is persisted INTO the record so the publish span (even after a
-// restart/recover) continues the same per-reading trace.
-func buildQueueRecord(readingCtx context.Context, status wire.V1Status, ts time.Time, cookID *string, seq uint64, correlation string) (queueRecord, error) {
-	payload, err := publish.ReadingPayload(status, ts, cookID)
-	if err != nil {
-		return queueRecord{}, err
-	}
-	return queueRecord{
-		Timestamp:   ts,
-		Seq:         seq,
-		Correlation: correlation,
-		Traceparent: telemetry.ExtractTraceparent(readingCtx),
-		Payload:     payload,
-	}, nil
-}
-
-// cookIDFromPayload best-effort extracts the cookId from a rendered
-// TemperatureReading payload so it can be stamped as the cook.id custom
-// dimension. Returns "" when the payload is unparseable or cookId is
-// absent (the V2 nullable behavior); dimension stamping is non-critical
-// so parse failure is swallowed rather than dropping the publish.
-func cookIDFromPayload(payload json.RawMessage) string {
-	var reading struct {
-		CookID *string `json:"cookId"`
-	}
-	if err := json.Unmarshal(payload, &reading); err != nil {
-		return ""
-	}
-	if reading.CookID == nil {
-		return ""
-	}
-	return *reading.CookID
-}
-
-// publishClient is how the publisher reaches IoT Hub: the AzureClient, or
-// iothub.MockClient under --mock-iot.
-type publishClient interface {
-	PublishTelemetry(ctx context.Context, payload []byte, properties map[string]string) error
+// hubClient is the IoT Hub client run holds: the AzureClient, or
+// iothub.MockClient under --mock-iot. The outbox publishes through it and the
+// connected gauge reads it.
+type hubClient interface {
+	outbox.Publisher
 	Connected() bool
 	Close() error
-}
-
-// queueState is what the queue gauges read: how many readings wait and when
-// the oldest of them was read. Oldest is zero (age unknown) when the head
-// record cannot be read or decoded.
-func queueState(q *queue.Queue) telemetry.QueueState {
-	state := telemetry.QueueState{Depth: q.Len()}
-	if state.Depth == 0 {
-		return state
-	}
-	if _, payload, ok := q.Peek(); ok {
-		var rec queueRecord
-		if json.Unmarshal(payload, &rec) == nil {
-			state.Oldest = rec.Timestamp
-		}
-	}
-	return state
-}
-
-// runPublisher drains the queue head-first, publishing each record and
-// only Ack'ing on success. On publish failure the record stays at the
-// head; the loop sleeps publishRetryDelay before trying again. On a fully
-// empty queue the loop polls every publishPollInterval. Each publish attempt
-// is counted and timed on metrics as a telemetry.OpPublish.
-func runPublisher(
-	ctx context.Context,
-	q *queue.Queue,
-	client publishClient,
-	deviceID string,
-	tracer trace.Tracer,
-	metrics *telemetry.Metrics,
-) {
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		id, payload, ok := q.Peek()
-		if !ok {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(publishPollInterval):
-				continue
-			}
-		}
-
-		var rec queueRecord
-		if err := json.Unmarshal(payload, &rec); err != nil {
-			// Unparseable record: Ack to skip rather than block forever.
-			logrus.WithError(err).
-				WithField("queueId", id).
-				Error("publisher: skipping unparseable record")
-			if aErr := q.Ack(id); aErr != nil {
-				logrus.WithError(aErr).Error("publisher: Ack after skip failed")
-			}
-			continue
-		}
-
-		// Continue the per-reading trace persisted at enqueue time. The stored
-		// traceparent rode on disk, so this linkage survives a process restart
-		// between enqueue and publish: the publish span shares the reading's
-		// trace id rather than descending from the long-lived process span.
-		// When the record carries no traceparent (legacy), parentCtx == ctx.
-		parentCtx := telemetry.ContextFromTraceparent(ctx, rec.Traceparent)
-
-		// Start a per-record publish span within that per-reading trace. Its
-		// context is what we inject as the W3C traceparent property, so the IoT
-		// Hub message carries a traceparent tied to the reading that produced
-		// it (not the process span). span.End fires on every loop-continue path.
-		publishCtx, span := tracer.Start(parentCtx, "publisher.publish")
-
-		messageID := publish.MessageID(deviceID, rec.Timestamp, rec.Seq)
-		props := publish.Properties(publishCtx, messageID, rec.Correlation)
-		// Stamp the six standard custom dimensions on the span so the
-		// exported trace is pivotable on device/cook/correlation/path.
-		span.SetAttributes(telemetry.Dimensions{
-			DeviceID:       deviceID,
-			CookID:         cookIDFromPayload(rec.Payload),
-			CorrelationID:  rec.Correlation,
-			ProcessingPath: "queue-publish",
-		}.Attributes()...)
-
-		timeoutCtx, cancel := context.WithTimeout(publishCtx, 30*time.Second)
-		done := metrics.Start(telemetry.OpPublish)
-		err := client.PublishTelemetry(timeoutCtx, rec.Payload, props)
-		done(err)
-		cancel()
-		if err != nil {
-			// Logged before the span ends, so the line joins its trace.
-			logrus.WithContext(publishCtx).WithError(err).
-				WithField("messageId", messageID).
-				Warn("publisher: PublishTelemetry failed, will retry")
-		}
-		span.End()
-
-		if err != nil {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(publishRetryDelay):
-				continue
-			}
-		}
-
-		if aErr := q.Ack(id); aErr != nil {
-			logrus.WithError(aErr).
-				WithField("queueId", id).
-				Error("publisher: Ack failed")
-		}
-	}
 }
 
 // derefOrEmpty returns the dereferenced string or "" so log fields stay

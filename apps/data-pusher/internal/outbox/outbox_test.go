@@ -444,7 +444,19 @@ func TestRun_RetriesARefusedPublishAfterTheRetryDelay(t *testing.T) {
 	}
 	refusal := h.logs.lines(t, "publisher: PublishTelemetry failed, will retry")
 	if len(refusal) != 1 || refusal[0]["messageId"] != publish.MessageID(deviceID, t0, 1) {
-		t.Errorf("refusal lines = %v, want one naming the message id", refusal)
+		t.Fatalf("refusal lines = %v, want one naming the message id", refusal)
+	}
+	// The line is logged inside the refused publisher.publish span, the span
+	// the message's traceparent names.
+	refused := waitSpans(t, h.spans, "publisher.publish", 1)[0]
+	if got, want := refusal[0][telemetry.LogFieldTraceID], refused.SpanContext().TraceID().String(); got != want {
+		t.Errorf("refusal trace_id = %v, want the publish span's %s", got, want)
+	}
+	if got, want := refusal[0][telemetry.LogFieldSpanID], refused.SpanContext().SpanID().String(); got != want {
+		t.Errorf("refusal span_id = %v, want the publish span's %s", got, want)
+	}
+	if got := p.calls()[0].Properties[telemetry.TraceParentKey]; !strings.Contains(got, "-"+refused.SpanContext().SpanID().String()+"-") {
+		t.Errorf("refused message's traceparent = %q, want it to name the publish span %s", got, refused.SpanContext().SpanID())
 	}
 
 	h.clk.Advance(retryDelay - time.Nanosecond)
@@ -809,7 +821,8 @@ func TestOpen_FailsWithoutARequiredOption(t *testing.T) {
 }
 
 // out_of_range is logged once per Reading inside its span, with the fields,
-// this Reading's count and the running total; an in-range Reading logs none.
+// this Reading's count and the running total, never a value; an in-range
+// Reading logs none.
 func TestAdd_LogsOutOfRangeWithARunningTotal(t *testing.T) {
 	h := newHarness(t)
 	o := h.open()
@@ -840,6 +853,14 @@ func TestAdd_LogsOutOfRangeWithARunningTotal(t *testing.T) {
 		}
 		if got := l[telemetry.LogFieldSpanID]; got != want.span.SpanContext().SpanID().String() {
 			t.Errorf("line %d span_id = %v, want its reading.enqueue span's", i, got)
+		}
+	}
+	h.logs.mu.Lock()
+	all := h.logs.buf.String()
+	h.logs.mu.Unlock()
+	for _, v := range []string{"2409", "5000", "-900"} {
+		if strings.Contains(all, v) {
+			t.Errorf("a refused value (%s) reached the logs:\n%s", v, all)
 		}
 	}
 }

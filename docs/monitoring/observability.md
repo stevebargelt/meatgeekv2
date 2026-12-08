@@ -268,7 +268,7 @@ Both services write one JSON object per line, with the same keys: `time` (RFC 33
 (32 and 16 lowercase hex), the ids of that span, so it joins its trace: the line is the log record's body, and those
 two fields match the span's trace id and span id. Which lines are inside a span:
 
-- data-pusher: a failed poll (`Poll failed`, inside `collector.poll`), every line the enqueuer writes for a Reading
+- data-pusher: a failed poll (`Poll failed`, inside `collector.poll`), every line the Reading outbox's `Add` writes for a Reading
   (`out_of_range` and the drop errors, inside `reading.enqueue`), a refused publish (`publisher: PublishTelemetry
 failed, will retry`, inside `publisher.publish`) and the IoT Hub client's lines under it: `iothub: publish failed,
 retrying once`, and `iothub: hub assigned` and `iothub: connected` when that publish finds the hub or connects.

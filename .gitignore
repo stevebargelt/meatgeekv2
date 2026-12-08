@@ -44,6 +44,8 @@ testem.log
 # repository, and the reports and incremental results it writes per project.
 .stryker-tmp/
 /reports/stryker/
+# Gremlins (`node tools/mutation/ci.mjs`): the report it writes per Go module.
+/reports/gremlins/
 
 # System Files
 .DS_Store

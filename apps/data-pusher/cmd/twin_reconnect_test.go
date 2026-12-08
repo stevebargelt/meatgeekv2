@@ -16,7 +16,6 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/iothub/iothubtest"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/provision"
-	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/queue"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/simdevice"
 
 	"go.opentelemetry.io/otel"
@@ -28,7 +27,7 @@ import (
 // $version: 2}) while the device is disconnected, so no patch reaches it.
 // When the client reconnects, the twin GET applies the cook to the persisted
 // cook session and reports appliedDesiredVersion 2, and the next reading the
-// enqueuer writes and the publisher sends carries cookId c1 in its body and
+// Reading outbox stamps and publishes carries cookId c1 in its body and
 // correlation.id r1 as a message property.
 func TestTwin_CookStartedWhileDisconnectedReachesTheNextReading(t *testing.T) {
 	tracer := otel.Tracer("twin-reconnect-test")
@@ -105,26 +104,13 @@ func TestTwin_CookStartedWhileDisconnectedReachesTheNextReading(t *testing.T) {
 		t.Fatalf("persisted session = %+v", got)
 	}
 
-	// The next reading goes through the real enqueuer and publisher.
-	q, err := queue.Open(t.TempDir(), queue.Options{})
-	if err != nil {
-		t.Fatalf("queue.Open: %v", err)
-	}
-	defer q.Close()
-	samples := make(chan collector.Sample, 1)
-	samples <- collector.Sample{Status: simdevice.SyntheticStatus("pi-1", 0), Timestamp: clk.Now().UTC()}
-	close(samples)
-	runEnqueuer(ctx, samples, sess, q, client.DeviceID(), tracer)
-
-	pubDone := make(chan struct{})
-	go func() {
-		runPublisher(ctx, q, client, client.DeviceID(), tracer, testMetrics(t))
-		close(pubDone)
-	}()
+	// The next reading goes through addReadings and the Reading outbox.
+	ob, stop := startOutbox(t, sess, clk, tracer, client.DeviceID(), client)
+	sendSamples(ctx, ob, collector.Sample{Status: simdevice.SyntheticStatus("pi-1", 0), Timestamp: clk.Now().UTC()})
 	await.Until(t, "one telemetry message", func() bool { return len(broker.Telemetry()) == 1 },
 		func() any { return broker.Telemetry() }, broker)
+	stop()
 	cancel()
-	<-pubDone
 
 	msg := broker.Telemetry()[0]
 	var body struct {

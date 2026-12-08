@@ -244,9 +244,10 @@ Defaults are sized for the ARM64 Pi flash budget:
 | `FlushInterval`   | 2s      | Background fsync cadence.                                           |
 | `FlushEveryN`     | 64      | Force fsync after N enqueues since the last sync.                   |
 
-Tune via the queue's `Options` struct in `cmd/main.go`. For long-disconnect
-scenarios on devices with ample storage, raising `MaxBytes` lowers eviction
-risk; for low-write devices you can stretch `FlushInterval` to reduce wear.
+Tune via the `queue.Options` the Reading outbox (`internal/outbox`) opens the
+queue with. For long-disconnect scenarios on devices with ample storage, raising
+`MaxBytes` lowers eviction risk; for low-write devices you can stretch
+`FlushInterval` to reduce wear.
 
 ### IoT Hub message properties
 
@@ -496,7 +497,7 @@ nullable `*float64` (i.e. JSON `null`) in V2.
 
 A smoker or probe temperature outside −40…800 °F is also published as no reading
 (`null`), whatever controller sent it (`wire.OutOfRangeFields`, HAR-151). The
-enqueuer logs one `out_of_range` warning per poll that had any, with the field
+Reading outbox (`internal/outbox`) logs one `out_of_range` warning per poll that had any, with the field
 names (`fields: ["food3"]`), that poll's `count` and the running `total`, never
 the value.
 
