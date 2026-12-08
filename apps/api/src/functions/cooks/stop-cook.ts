@@ -51,7 +51,8 @@ import { deviceTwinUpdateFailedBody, runDeviceTwinStep } from './device-twin-ste
  * #250: when this call made the transition, the cook's lock-screen activity
  * is sent its end ("Cook ended", dismissed 15 minutes later) through the cook's
  * broadcast channel, which is then deleted (./lock-screen/, #829). A failure
- * there never fails the stop.
+ * there never fails the stop. #831: the end runs alongside the twin sync, not
+ * before it, and the response waits for both.
  *
  * Sanitization (MG-51 discipline): a dependency error can carry the account host,
  * the database/container name, or token fragments. None of it reaches a response
@@ -225,6 +226,7 @@ export async function stopCookHandler(
   // userId, whose ownership of the device was checked above (HAR-57, MG-30).
   // The envelope's deviceId and payload (MG-31: name, startTime, ...) come from
   // the persisted cook, not the caller.
+  let activityEnd: Promise<void> = Promise.resolve();
   if (transitioned) {
     const message: SignalROutputMessage = {
       target: COOK_STOPPED,
@@ -235,34 +237,42 @@ export async function stopCookHandler(
 
     // #250: the lock screen shows "Cook ended" at once. Best effort: a failure
     // leaves the activity to go stale on its own, never fails the stop.
-    if (deps.lockScreen) {
-      let ended: { failed?: true };
-      try {
-        ended = await deps
-          .lockScreen({
+    // #831: it runs alongside the twin step below, so a slow APNs never holds
+    // up telling the Device the cook stopped; it is awaited before the
+    // response, so the invocation outlives it (as start-cook's push-to-start).
+    const lockScreen = deps.lockScreen;
+    if (lockScreen) {
+      const cookId = stopped.id;
+      activityEnd = (async () => {
+        let ended: { failed?: true };
+        try {
+          ended = await lockScreen({
             warn: message => context.warn(message),
             log: message => context.log(message),
-          })
-          .end(userId, stopped.id);
-      } catch {
-        ended = { failed: true };
-      }
-      if (ended.failed) {
-        context.warn('stopCook: lock-screen activity not ended');
-      }
+          }).end(userId, cookId);
+        } catch {
+          ended = { failed: true };
+        }
+        if (ended.failed) {
+          context.warn('stopCook: lock-screen activity not ended');
+        }
+      })();
     }
   }
 
   // HAR-66: the twin follows Cosmos. Runs on every successful stop, transitioned
   // or not, so retrying a stop whose sync failed heals the twin.
-  const twin = await runDeviceTwinStep(
-    deps.syncDeviceTwin,
-    context,
-    'stopCook',
-    userId,
-    stopped.deviceId,
-    correlationId
-  );
+  const [twin] = await Promise.all([
+    runDeviceTwinStep(
+      deps.syncDeviceTwin,
+      context,
+      'stopCook',
+      userId,
+      stopped.deviceId,
+      correlationId
+    ),
+    activityEnd,
+  ]);
   spent += twin.requestCharge;
   if (!twin.ok) {
     return jsonResponse(

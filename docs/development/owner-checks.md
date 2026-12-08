@@ -69,6 +69,7 @@ export default {
     { sim: { count: 3, interval: '10s' }, why: '…' }, // simdevice --twin --count 3 --interval 10s
     { sim: { count: 2, smoker: 150 }, why: 'lid lifted' }, // … --smoker 150
     { waitSeconds: 120, why: '…' }, // a wait
+    { stop: true, why: '…' }, // POST /cooks/{cookId}/stop on the check's Cook, so a question can follow
     { ask: 'Do you see …?', look: 'Exactly what to look for …', timeoutMinutes: 10 },
   ],
 };
@@ -76,7 +77,7 @@ export default {
 
 - `cook` takes any field of `StartCookRequest` (`libs/api-specs/spec/components/schemas/cook.yaml`): `cuts` with
   their Milestones, `notes`. The runner adds `id` and `deviceId`.
-- Each step has exactly one of `say`, `sim`, `waitSeconds` or `ask`. `sim.interval` defaults to `10s`.
+- Each step has exactly one of `say`, `sim`, `waitSeconds`, `stop` or `ask`. `sim.interval` defaults to `10s`.
 - Write every question so that **yes means the check passed**. Turn "did anything else arrive?" into "is it still
   the only one?". `look` is shown on `?`, and a `n` puts `look` in the bug as the expected text. So say there what
   the phone shows, word for word.

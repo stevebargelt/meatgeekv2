@@ -1,5 +1,5 @@
 // Drives one scenario: starts its Cook through the API, runs its steps
-// (simdevice runs, waits, pauses, questions), and always stops every Cook on
+// (simdevice runs, waits, pauses, a stop, questions), and always stops every Cook on
 // the Device at the end, also when a step fails or the owner presses Ctrl-C.
 import { devicePaths, stopCooks } from './setup.mjs';
 
@@ -76,14 +76,14 @@ export async function runScenario(ctx, api, scenario) {
   const answers = [];
   try {
     cookId = await startCook(ctx, api, scenario);
-    result = await runSteps(ctx, scenario, cookId, answers);
+    result = await runSteps(ctx, api, scenario, cookId, answers);
   } finally {
     cleanedUp = await cleanUp(ctx, api, cookId);
   }
   return { ...result, cookId, cleanedUp };
 }
 
-async function runSteps(ctx, scenario, cookId, answers) {
+async function runSteps(ctx, api, scenario, cookId, answers) {
   for (const step of scenario.steps) {
     ctx.signal?.throwIfAborted();
     if (step.sim) await runSim(ctx, step, cookId);
@@ -93,6 +93,13 @@ async function runSteps(ctx, scenario, cookId, answers) {
     } else if (step.waitSeconds) {
       ctx.out(`Waiting ${step.waitSeconds} s${step.why ? ` (${step.why})` : ''}…`);
       await ctx.sleep(step.waitSeconds * 1000, { signal: ctx.signal });
+    } else if (step.stop) {
+      // Stops the scenario's Cook where the check needs it, so a question can
+      // follow (what the phone shows once it stopped). Cleanup stops it again,
+      // which a stopped Cook answers 200.
+      ctx.out(`Stopping cook ${cookId} through the dev API${step.why ? ` (${step.why})` : ''}…`);
+      await api.stopCook(cookId);
+      ctx.out(`Stopped cook ${cookId}.`);
     } else if (step.ask) {
       const answer = await askStep(ctx, step);
       answers.push({ ask: step.ask, look: step.look, answer, at: ctx.now().toISOString() });
