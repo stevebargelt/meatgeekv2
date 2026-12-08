@@ -776,6 +776,38 @@ func TestOpen_CreatesItsDirectoryOrFails(t *testing.T) {
 	}
 }
 
+// Open refuses Options missing a required dependency, naming it, and creates
+// nothing: without the check the Pi would start and panic at the first Add or
+// publish instead.
+func TestOpen_FailsWithoutARequiredOption(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []struct {
+		name  string
+		clear func(*outbox.Options)
+	}{
+		{"Clock", func(o *outbox.Options) { o.Clock = nil }},
+		{"Tracer", func(o *outbox.Options) { o.Tracer = nil }},
+		{"Metrics", func(o *outbox.Options) { o.Metrics = nil }},
+		{"Cooks", func(o *outbox.Options) { o.Cooks = nil }},
+	} {
+		opts := h.opts
+		c.clear(&opts)
+		dir := filepath.Join(t.TempDir(), "queue")
+		o, err := outbox.Open(dir, opts)
+		if err == nil {
+			_ = o.Close()
+			t.Errorf("Open without %s succeeded, want an error", c.name)
+			continue
+		}
+		if want := "Options." + c.name + " is required"; !strings.Contains(err.Error(), want) {
+			t.Errorf("Open without %s = %q, want it to say %q", c.name, err, want)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("Open without %s created %s", c.name, dir)
+		}
+	}
+}
+
 // out_of_range is logged once per Reading inside its span, with the fields,
 // this Reading's count and the running total; an in-range Reading logs none.
 func TestAdd_LogsOutOfRangeWithARunningTotal(t *testing.T) {

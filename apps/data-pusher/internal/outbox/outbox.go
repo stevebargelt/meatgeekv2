@@ -14,6 +14,7 @@ package outbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -49,7 +50,8 @@ type Cooks interface {
 	Snapshot() cooksession.Session
 }
 
-// Options configures an Outbox. Clock, Tracer, Metrics and Cooks are required.
+// Options configures an Outbox. Clock, Tracer, Metrics and Cooks are required:
+// Open fails without them.
 type Options struct {
 	Clock    clock.Clock
 	Tracer   trace.Tracer
@@ -87,8 +89,20 @@ type record struct {
 	Payload     json.RawMessage `json:"payload"`
 }
 
-// Open creates dir if needed and opens the disk queue in it.
+// Open creates dir if needed and opens the disk queue in it. It fails when
+// Options lacks Clock, Tracer, Metrics or Cooks, rather than panicking at the
+// first Add or publish.
 func Open(dir string, opts Options) (*Outbox, error) {
+	switch {
+	case opts.Clock == nil:
+		return nil, errors.New("outbox: Options.Clock is required")
+	case opts.Tracer == nil:
+		return nil, errors.New("outbox: Options.Tracer is required")
+	case opts.Metrics == nil:
+		return nil, errors.New("outbox: Options.Metrics is required")
+	case opts.Cooks == nil:
+		return nil, errors.New("outbox: Options.Cooks is required")
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("outbox: mkdir %s: %w", dir, err)
 	}
