@@ -212,8 +212,8 @@ the whole module); one changed line of `data-pusher` took 17s.
 `.github/workflows/mutation.yml` runs the two commands above on pull requests
 and nightly. #413 wrote the workflow; #417 added its Go steps. An agent's token
 cannot push workflow files, so a change to the workflow is written at
-`.github/staged-workflows/mutation.yml` first, and the `install-workflows`
-label moves it over the installed one.
+`.github/staged-workflows/mutation.yml` first, and the pull request's merge
+moves it over the installed one (`agent-install-workflows.yml`).
 `libs/api-interfaces/src/lib/mutation-workflow.spec.ts` reads the staged copy
 while it exists, and otherwise the installed one.
 
