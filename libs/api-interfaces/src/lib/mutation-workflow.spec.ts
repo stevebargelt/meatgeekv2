@@ -5,8 +5,9 @@
  * ci-toolchain-pin.spec.ts: api-interfaces runs in CI's lint-and-test matrix.
  *
  * An agent's token cannot push workflow files, so a change to the workflow is
- * written at .github/staged-workflows/mutation.yml until the install-workflows
- * label moves it over .github/workflows/mutation.yml. While the staged copy
+ * written at .github/staged-workflows/mutation.yml until the pull request's
+ * merge moves it over .github/workflows/mutation.yml (agent-install-workflows.yml
+ * installs it on main). While the staged copy
  * exists it is the workflow's next version, and this reads it; otherwise
  * this reads the installed one.
  */
