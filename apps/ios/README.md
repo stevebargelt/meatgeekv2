@@ -1184,8 +1184,11 @@ Sentry is off and the app builds and runs exactly as before; CI has neither.
   tracking off in widgets itself, and watchdog termination tracking needs the
   app lifecycle an extension lacks. The extension builds dSYMs in Debug too;
   they land in the folder the app's upload reads, so one upload covers both.
-  The extension's process does not inherit the app's launch environment, so a
-  UI test run on a Mac with `Sentry.local.xcconfig` can still start it.
+  The extension's process does not inherit the app's launch environment. UI
+  tests never start the extension (`MEATGEEK_UI_TEST` uses fake activities),
+  but a live-proof or verify run (`MEATGEEK_LIVE_LOG`,
+  `MEATGEEK_VERIFY_ACCESS_TOKEN`) uses real Live Activities, so on a Mac with
+  `Sentry.local.xcconfig` its extension starts Sentry while the app's stays off.
 - **Widget test event.** A Debug build with
   `MEATGEEK_WIDGETS_SENTRY_TEST_EVENT = YES` in `Config/Sentry.local.xcconfig`
   sends one message event from the extension each time its process starts
