@@ -14,6 +14,8 @@
 		A10000000000000000000060 /* MeatGeekTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000061 /* MeatGeekTelemetry */; };
 		A10000000000000000000070 /* MeatGeekCrashReports in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000071 /* MeatGeekCrashReports */; };
 		A10000000000000000000043 /* MeatGeekActivity in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000044 /* MeatGeekActivity */; };
+		A10000000000000000000073 /* MeatGeekKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000074 /* MeatGeekKit */; };
+		A10000000000000000000075 /* MeatGeekCrashReports in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000076 /* MeatGeekCrashReports */; };
 		A10000000000000000000050 /* MeatGeekWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000045 /* MeatGeekWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -147,6 +149,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000043 /* MeatGeekActivity in Frameworks */,
+				A10000000000000000000073 /* MeatGeekKit in Frameworks */,
+				A10000000000000000000075 /* MeatGeekCrashReports in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -315,6 +319,8 @@
 			name = MeatGeekWidgets;
 			packageProductDependencies = (
 				A10000000000000000000044 /* MeatGeekActivity */,
+				A10000000000000000000074 /* MeatGeekKit */,
+				A10000000000000000000076 /* MeatGeekCrashReports */,
 			);
 			productName = MeatGeekWidgets;
 			productReference = A10000000000000000000045 /* MeatGeekWidgets.appex */;
@@ -430,7 +436,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# #223: upload the app's dSYMs to Sentry (scripts/sentry-upload-dsyms.sh).\n# Skipped without Config/Sentry.local.xcconfig; a failure is only a warning.\n\"$SRCROOT/scripts/sentry-upload-dsyms.sh\"\n";
+			shellScript = "# #223, #845: upload the app's and its widget extension's dSYMs to Sentry (scripts/sentry-upload-dsyms.sh).\n# Skipped without Config/Sentry.local.xcconfig; a failure is only a warning.\n\"$SRCROOT/scripts/sentry-upload-dsyms.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -632,6 +638,7 @@
 		A1000000000000000000004C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/MeatGeekWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = MeatGeek;
@@ -649,6 +656,7 @@
 		A1000000000000000000004D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/MeatGeekWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = MeatGeek;
@@ -748,6 +756,14 @@
 			productName = MeatGeekTelemetry;
 		};
 		A10000000000000000000071 /* MeatGeekCrashReports */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MeatGeekCrashReports;
+		};
+		A10000000000000000000074 /* MeatGeekKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MeatGeekKit;
+		};
+		A10000000000000000000076 /* MeatGeekCrashReports */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MeatGeekCrashReports;
 		};

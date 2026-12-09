@@ -3,6 +3,10 @@
 # frames show a function, file and line. The app target's "Upload dSYMs to
 # Sentry" Run Script phase runs it after the build.
 #
+# - The widget extension's dSYM is in the same folder (#845): MeatGeekWidgets
+#   builds dSYMs in Debug and Release into the build directory the app shares,
+#   and the app target depends on it, so MeatGeekWidgets.appex.dSYM is there
+#   before this runs and the one upload of the folder covers both.
 # - It does nothing when SENTRY_ORG or SENTRY_PROJECT is empty: they come from
 #   the gitignored Config/Sentry.local.xcconfig, so CI and any Mac without
 #   that file skip the upload.

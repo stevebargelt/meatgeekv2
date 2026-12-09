@@ -14,10 +14,25 @@ public struct CrashReportingOptions: Sendable, Equatable {
     /// Always `dev`: the app has no other environment yet.
     public let environment = "dev"
 
-    /// Crash reporting, app hang and watchdog termination tracking: on.
+    /// Which process sends the events (#845): the `process` tag on each one.
+    public let process: CrashReportingProcess
+    /// The tags every event carries: `process` (`app` or `widgets`), so
+    /// `meatgeek-ios` tells the app's events from the widget extension's.
+    public var tags: [String: String] { ["process": process.rawValue] }
+
+    /// Crash reporting: on, in the app and the widget extension.
     public let enableCrashHandler = true
-    public let enableAppHangTracking = true
-    public let enableWatchdogTerminationTracking = true
+    /// App hang tracking: on in the app, off in the widget extension. Sentry
+    /// turns it off in widgets and Live Activities itself, because their
+    /// separate process misreports hangs (sentry-cocoa 9.0.0, #6670); off
+    /// here too says so where the options are read.
+    public var enableAppHangTracking: Bool { process == .app }
+    /// Watchdog termination tracking: on in the app, off in the widget
+    /// extension. Sentry infers a watchdog kill from the app's lifecycle
+    /// (`UIApplication` becoming active and terminating), which an app
+    /// extension never sees, while the system ends an extension's process
+    /// whenever it likes; Sentry documents it for applications only.
+    public var enableWatchdogTerminationTracking: Bool { process == .app }
 
     /// Tracing and performance: off. No span is sampled and no request gets
     /// a Sentry header (an empty `tracePropagationTargets`).
@@ -41,13 +56,21 @@ public struct CrashReportingOptions: Sendable, Equatable {
     public let sessionReplaySampleRate: Float = 0
     public let sessionReplayOnErrorSampleRate: Float = 0
 
-    public init(dsn: String, release: String) {
+    public init(dsn: String, release: String, process: CrashReportingProcess = .app) {
         self.dsn = dsn
         self.release = release
+        self.process = process
     }
 }
 
-/// When the app starts Sentry, and with what.
+/// The process that starts Sentry (#845): the app, or the MeatGeekWidgets
+/// extension that draws the lock-screen activity.
+public enum CrashReportingProcess: String, Sendable, Equatable {
+    case app
+    case widgets
+}
+
+/// When the app (or its widget extension) starts Sentry, and with what.
 public enum CrashReporting {
     /// The Info.plist key the DSN is read from; the build setting
     /// `MEATGEEK_SENTRY_DSN` fills it.
@@ -55,15 +78,22 @@ public enum CrashReporting {
     /// Debug builds only: launched with this argument, the app makes one API
     /// call and then crashes in `meatGeekCrashTest()`.
     public static let crashTestArgument = "-MeatGeekCrashTest"
+    /// Debug builds only (#845): the widget extension's Info.plist key that
+    /// the build setting `MEATGEEK_WIDGETS_SENTRY_TEST_EVENT` fills. `YES`
+    /// makes each extension process send one test event after Sentry starts.
+    public static let widgetsTestEventKey = "MeatGeekWidgetsSentryTestEvent"
 
     /// The options to start Sentry with, or nil to leave it off: when the
     /// Info.plist has no DSN (no `Sentry.local.xcconfig`: CI and any Mac
     /// without it), when the DSN is not an http(s) URL with a host (an
     /// unescaped `//` in an xcconfig leaves `https:`), or when the process
     /// is a test (`isTest`).
+    /// `process` is the process asking: the widget extension's events carry
+    /// the app's release (see `release(infoDictionary:process:)`).
     public static func options(
         infoDictionary: [String: Any]?,
-        environment: [String: String]
+        environment: [String: String],
+        process: CrashReportingProcess = .app
     ) -> CrashReportingOptions? {
         let info = infoDictionary ?? [:]
         guard !isTest(environment),
@@ -72,7 +102,14 @@ public enum CrashReporting {
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = url.host, !host.isEmpty
         else { return nil }
-        return CrashReportingOptions(dsn: dsn, release: release(infoDictionary: info))
+        return CrashReportingOptions(dsn: dsn, release: release(infoDictionary: info, process: process), process: process)
+    }
+
+    /// Whether the widget extension sends its test event: its Info.plist's
+    /// `MeatGeekWidgetsSentryTestEvent` is `YES`. Only Debug builds ask.
+    public static func sendsWidgetsTestEvent(infoDictionary: [String: Any]?) -> Bool {
+        (infoDictionary?[widgetsTestEventKey] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "YES"
     }
 
     /// Whether this process runs under a test: the unit-test host
@@ -86,9 +123,15 @@ public enum CrashReporting {
             || environment["MEATGEEK_VERIFY_ACCESS_TOKEN"] != nil
     }
 
-    /// `<bundle id>@<version>+<build>`, Sentry's release format.
-    static func release(infoDictionary info: [String: Any]) -> String {
-        let bundleID = info["CFBundleIdentifier"] as? String ?? "com.meatgeek.ios"
+    /// `<bundle id>@<version>+<build>`, Sentry's release format, always with
+    /// the app's bundle id, so one release's dSYMs serve both processes. An
+    /// app extension's bundle id is its app's plus one component
+    /// (`com.meatgeek.ios.widgets`); the extension drops that component.
+    static func release(infoDictionary info: [String: Any], process: CrashReportingProcess = .app) -> String {
+        var bundleID = info["CFBundleIdentifier"] as? String ?? "com.meatgeek.ios"
+        if process != .app, let dot = bundleID.lastIndex(of: ".") {
+            bundleID = String(bundleID[..<dot])
+        }
         let version = info["CFBundleShortVersionString"] as? String ?? "0"
         let build = info["CFBundleVersion"] as? String ?? "0"
         return "\(bundleID)@\(version)+\(build)"

@@ -34,6 +34,39 @@ struct SentryCrashReportsTests {
         #expect(sentry.sessionReplay.onErrorSampleRate == 0)
     }
 
+    @Test("the app's events carry process: app")
+    func appTag() throws {
+        let sentry = Options()
+        SentryCrashReports.apply(CrashReportingOptions(dsn: "https://public@o0.ingest.example.test/1", release: "r"), to: sentry)
+        #expect(try Self.tags(sentry) == ["process": "app"])
+    }
+
+    @Test("#845: the widget extension's Sentry options: crashes on; hangs, watchdog and tracing off; process: widgets")
+    func widgetsOptions() throws {
+        let sentry = Options()
+        SentryCrashReports.apply(
+            CrashReportingOptions(
+                dsn: "https://public@o0.ingest.example.test/1", release: "com.meatgeek.ios@0.1.0+1", process: .widgets
+            ),
+            to: sentry
+        )
+        #expect(sentry.releaseName == "com.meatgeek.ios@0.1.0+1")
+        #expect(sentry.enableCrashHandler)
+        #expect(!sentry.enableAppHangTracking)
+        #expect(!sentry.enableWatchdogTerminationTracking)
+        #expect(!sentry.isTracingEnabled)
+        #expect(!sentry.attachScreenshot)
+        #expect(!sentry.attachViewHierarchy)
+        #expect(sentry.sessionReplay.sessionSampleRate == 0)
+        #expect(try Self.tags(sentry) == ["process": "widgets"])
+    }
+
+    /// The tags `initialScope` puts on a fresh scope.
+    static func tags(_ sentry: Options) throws -> [String: String] {
+        let scope = sentry.initialScope(Scope())
+        return try #require(scope.serialize()["tags"] as? [String: String])
+    }
+
     @Test("an API call's breadcrumb carries its method, path, status and trace id")
     func breadcrumb() {
         let crumb = SentryBreadcrumbs.sentryBreadcrumb(

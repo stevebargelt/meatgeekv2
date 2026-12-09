@@ -75,8 +75,11 @@ COPY_PHASE_STRIP = NO
 // the dSYM upload is skipped. Copy Sentry.local.xcconfig.example to
 // Sentry.local.xcconfig (gitignored) to set them; it is included after these
 // lines, so its values win. The upload token is never a build setting: the
-// `sentry` CLI reads it from ~/.sentryclirc.
+// `sentry` CLI reads it from ~/.sentryclirc. The widget extension reads the
+// same DSN (#845); MEATGEEK_WIDGETS_SENTRY_TEST_EVENT = YES makes a Debug
+// build's extension send one test event per process.
 MEATGEEK_SENTRY_DSN =
+MEATGEEK_WIDGETS_SENTRY_TEST_EVENT =
 SENTRY_ORG =
 SENTRY_PROJECT =
 #include? "Sentry.local.xcconfig"
