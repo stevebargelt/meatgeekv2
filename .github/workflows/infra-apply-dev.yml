@@ -689,9 +689,11 @@ jobs:
             exit 1
           fi
 
-      # 13. Live shared-throughput gate on the created database: one 400 RU/s
-      #     database offer, no container offers, temperatures on /deviceId
-      #     (docs/adr/0006-every-container-shares-one-400-rus-offer.md, docs/adr/0007-readings-are-partitioned-by-the-authenticated-device.md).
+      # 13. Live shared-throughput gate on the created database: one manual
+      #     database offer of the RU/s Terraform declares (the
+      #     destination_database_throughput output, 1000 in dev), no container
+      #     offers, temperatures on /deviceId
+      #     (docs/adr/0006-every-container-shares-one-database-offer.md, docs/adr/0007-readings-are-partitioned-by-the-authenticated-device.md).
       #     The collector makes every az call; its bundle (names and RU/s only)
       #     goes only to the gate's stdin.
       - name: Live shared-throughput gate (fail-closed, on the CREATED destination)
@@ -738,9 +740,15 @@ jobs:
             echo "Could not resolve destination_database_name from terraform output — failing closed." >&2
             cat "$ERR" >&2; rm -f "$ERR"; exit 1
           fi
+          # The offer's RU/s too: the gate expects what Terraform declares, so it
+          # stays right whenever dev.tfvars resizes the offer (#844).
+          if ! EXPECTED_RU="$(terraform output -raw destination_database_throughput 2>"$ERR")" || [ -z "$EXPECTED_RU" ]; then
+            echo "Could not resolve destination_database_throughput from terraform output — failing closed." >&2
+            cat "$ERR" >&2; rm -f "$ERR"; exit 1
+          fi
           rm -f "$ERR"
 
-          echo "Asserting the live MG-53 destination: account $ACCT, destination db $DEST_DB (resource group $RG)."
+          echo "Asserting the live MG-53 destination: account $ACCT, destination db $DEST_DB (resource group $RG), a $EXPECTED_RU RU/s shared offer."
 
           # The bundle goes only to the gate's stdin. Keep both exit codes: a
           # collector that could not read is not a gate that found a violation.
@@ -749,7 +757,7 @@ jobs:
             --account-name "$ACCT" --resource-group "$RG" \
             --database-name "$DEST_DB" \
             | scripts/assert-live-shared-throughput.sh \
-                --expected-throughput 400 --database-name "$DEST_DB" -
+                --expected-throughput "$EXPECTED_RU" --database-name "$DEST_DB" -
           RC=("${PIPESTATUS[@]}")
           set -e
           COLLECT_RC="${RC[0]}"
@@ -761,11 +769,11 @@ jobs:
           fi
 
           if [ "$GATE_RC" -eq 0 ]; then
-            echo "LIVE SHARED-THROUGHPUT DESTINATION VALID — a manual 400 RU/s database-level offer exists on $DEST_DB, no destination container holds a dedicated offer, and temperatures is on /deviceId."
+            echo "LIVE SHARED-THROUGHPUT DESTINATION VALID — a manual $EXPECTED_RU RU/s database-level offer exists on $DEST_DB, no destination container holds a dedicated offer, and temperatures is on /deviceId."
           elif [ "$GATE_RC" -eq 3 ]; then
             echo "The MG-53 destination is PROVABLY WRONG (gate exit 3) — the named violation(s) are above (they name containers/fields/RU integers only, never values)." >&2
             echo "A container's partition key path is CREATE-ONLY: a mis-partitioned temperatures container must be REBUILT, not edited. A missing database-level offer or a stray dedicated container offer means the destination was not created as a shared-throughput database." >&2
-            echo "Read: docs/adr/0006-every-container-shares-one-400-rus-offer.md for the shared-throughput decision, and scripts/assert-live-shared-throughput.sh's header for the authority split with tf-static-checks check 20." >&2
+            echo "Read: docs/adr/0006-every-container-shares-one-database-offer.md for the shared-throughput decision, and scripts/assert-live-shared-throughput.sh's header for the authority split with tf-static-checks check 20." >&2
             exit 1
           else
             echo "The live shared-throughput gate could not run an assertion to a definite answer (gate exit $GATE_RC) — an operational/assembly failure, NOT a clean destination. Its reasons are above. Failing closed." >&2
