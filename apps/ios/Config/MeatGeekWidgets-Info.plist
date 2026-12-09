@@ -5,9 +5,22 @@
   generate (GENERATE_INFOPLIST_FILE merges this file with the generated keys):
   NSExtension marks it a WidgetKit extension. It holds the lock-screen
   activity (#271).
+
+  - MeatGeekSentryDSN: where the extension's crash reports go (#845), the
+    same DSN as the app's, from the gitignored Config/Sentry.local.xcconfig;
+    empty without it, which leaves Sentry off. Read by MeatGeekKit's
+    CrashReporting.
+  - MeatGeekWidgetsSentryTestEvent: YES makes a Debug build's extension send
+    one Sentry test event per process (#845); empty unless
+    Sentry.local.xcconfig sets MEATGEEK_WIDGETS_SENTRY_TEST_EVENT. Release
+    builds compile no code that reads it.
 -->
 <plist version="1.0">
 <dict>
+	<key>MeatGeekSentryDSN</key>
+	<string>$(MEATGEEK_SENTRY_DSN)</string>
+	<key>MeatGeekWidgetsSentryTestEvent</key>
+	<string>$(MEATGEEK_WIDGETS_SENTRY_TEST_EVENT)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

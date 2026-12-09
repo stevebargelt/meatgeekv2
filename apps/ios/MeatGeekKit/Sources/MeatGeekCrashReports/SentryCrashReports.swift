@@ -2,7 +2,7 @@ public import MeatGeekKit
 public import Sentry
 
 /// Starts Sentry with `CrashReportingOptions` (#223): crashes, app hangs and
-/// watchdog terminations only. No tracing, no Sentry header on any request,
+/// watchdog terminations only (the widget extension: crashes only, #845). No tracing, no Sentry header on any request,
 /// no session replay, screenshots, view hierarchy or PII.
 public enum SentryCrashReports {
     /// Starts Sentry. Call once, at launch, only with options
@@ -30,6 +30,20 @@ public enum SentryCrashReports {
         sentry.attachViewHierarchy = options.attachViewHierarchy
         sentry.sessionReplay.sessionSampleRate = options.sessionReplaySampleRate
         sentry.sessionReplay.onErrorSampleRate = options.sessionReplayOnErrorSampleRate
+        // #845: every event carries `process` (`app` or `widgets`).
+        let tags = options.tags
+        sentry.initialScope = { scope in
+            scope.setTags(tags)
+            return scope
+        }
+    }
+
+    /// Debug builds only (#845): sends one message event, with the calling
+    /// thread's stack trace, to prove a process's path to Sentry without
+    /// crashing it. The widget extension calls it when its Info.plist asks
+    /// (`CrashReporting.sendsWidgetsTestEvent`).
+    public static func captureTestEvent(_ message: String) {
+        SentrySDK.capture(message: message)
     }
 }
 

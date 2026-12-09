@@ -1175,6 +1175,23 @@ Sentry is off and the app builds and runs exactly as before; CI has neither.
   (simulator, signed in), run
   `xcrun simctl terminate booted com.meatgeek.ios; xcrun simctl launch booted com.meatgeek.ios -MeatGeekCrashTest`,
   then `xcrun simctl launch booted com.meatgeek.ios` once to send it.
+- **Widget extension (#845).** `MeatGeekWidgets` links `MeatGeekCrashReports`
+  and starts Sentry from `MeatGeekWidgetsBundle.init()`, once per process
+  (`WidgetsCrashReports.startOnce()`), with
+  `CrashReporting.options(..., process: .widgets)`: the same DSN (its
+  Info.plist's `MeatGeekSentryDSN`), the app's release (its bundle id less
+  `.widgets`) and the tag `process: widgets`. Crashes only: Sentry turns hang
+  tracking off in widgets itself, and watchdog termination tracking needs the
+  app lifecycle an extension lacks. The extension builds dSYMs in Debug too;
+  they land in the folder the app's upload reads, so one upload covers both.
+  The extension's process does not inherit the app's launch environment, so a
+  UI test run on a Mac with `Sentry.local.xcconfig` can still start it.
+- **Widget test event.** A Debug build with
+  `MEATGEEK_WIDGETS_SENTRY_TEST_EVENT = YES` in `Config/Sentry.local.xcconfig`
+  sends one message event from the extension each time its process starts
+  (the lock-screen activity appears): `MeatGeek widgets test event`, its stack
+  trace in `meatGeekWidgetsTestEvent()`. Release builds compile none of it.
+  Remove the line after the check.
 
 ## Signing for a physical iPhone
 

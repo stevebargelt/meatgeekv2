@@ -70,6 +70,95 @@ struct CrashReportingTests {
         #expect(options.sessionReplayOnErrorSampleRate == 0)
     }
 
+    @Test("the app's events carry the tag process: app, with hang and watchdog tracking on")
+    func appProcess() throws {
+        let options = try #require(CrashReporting.options(infoDictionary: Self.info, environment: [:]))
+        #expect(options.process == .app)
+        #expect(options.tags == ["process": "app"])
+        #expect(options.enableAppHangTracking)
+        #expect(options.enableWatchdogTerminationTracking)
+    }
+
+    /// The widget extension's Info.plist: its own bundle id, the app's
+    /// version and build (both from Base.xcconfig).
+    static var widgetsInfo: [String: Any] {
+        var info = Self.info
+        info["CFBundleIdentifier"] = "com.meatgeek.ios.widgets"
+        return info
+    }
+
+    @Test("#845: the widget extension gets the app's release and the tag process: widgets")
+    func widgetsProcess() throws {
+        let app = try #require(CrashReporting.options(infoDictionary: Self.info, environment: [:]))
+        let widgets = try #require(
+            CrashReporting.options(infoDictionary: Self.widgetsInfo, environment: [:], process: .widgets)
+        )
+        #expect(widgets.release == "com.meatgeek.ios@0.1.0+7")
+        #expect(widgets.release == app.release)
+        #expect(widgets.dsn == app.dsn)
+        #expect(widgets.environment == app.environment)
+        #expect(widgets.process == .widgets)
+        #expect(widgets.tags == ["process": "widgets"])
+    }
+
+    @Test(
+        "#845: in the widget extension, without a usable DSN Sentry stays off",
+        arguments: [nil, "", "https:"] as [String?]
+    )
+    func widgetsOffWithoutDSN(dsn: String?) {
+        var info = Self.widgetsInfo
+        info["MeatGeekSentryDSN"] = dsn
+        #expect(CrashReporting.options(infoDictionary: info, environment: [:], process: .widgets) == nil)
+    }
+
+    @Test(
+        "#845: in the widget extension, under any test Sentry stays off",
+        arguments: [
+            ["XCTestConfigurationFilePath": "/tmp/x.xctestconfiguration"],
+            ["MEATGEEK_UI_TEST": "1"],
+            ["MEATGEEK_LIVE_LOG": "1"],
+            ["MEATGEEK_VERIFY_ACCESS_TOKEN": "token"],
+        ]
+    )
+    func widgetsOffUnderTests(environment: [String: String]) {
+        #expect(CrashReporting.options(infoDictionary: Self.widgetsInfo, environment: environment, process: .widgets) == nil)
+    }
+
+    @Test("#845: the widget extension's options differ from the app's only in the process, hangs and watchdog")
+    func widgetsDifferOnlyAsDocumented() {
+        let app = CrashReportingOptions(dsn: Self.dsn, release: "r")
+        let widgets = CrashReportingOptions(dsn: Self.dsn, release: "r", process: .widgets)
+        // Off in the extension: Sentry misreports hangs in widgets and has
+        // no app lifecycle there to infer a watchdog kill from.
+        #expect(!widgets.enableAppHangTracking)
+        #expect(!widgets.enableWatchdogTerminationTracking)
+        // Everything else is the app's.
+        #expect(widgets.enableCrashHandler == app.enableCrashHandler)
+        #expect(widgets.tracesSampleRate == app.tracesSampleRate)
+        #expect(widgets.enableAutoPerformanceTracing == app.enableAutoPerformanceTracing)
+        #expect(widgets.enableNetworkTracking == app.enableNetworkTracking)
+        #expect(widgets.tracePropagationTargets == app.tracePropagationTargets)
+        #expect(widgets.enableNetworkBreadcrumbs == app.enableNetworkBreadcrumbs)
+        #expect(widgets.enableCaptureFailedRequests == app.enableCaptureFailedRequests)
+        #expect(widgets.sendDefaultPii == app.sendDefaultPii)
+        #expect(widgets.attachScreenshot == app.attachScreenshot)
+        #expect(widgets.attachViewHierarchy == app.attachViewHierarchy)
+        #expect(widgets.sessionReplaySampleRate == app.sessionReplaySampleRate)
+        #expect(widgets.sessionReplayOnErrorSampleRate == app.sessionReplayOnErrorSampleRate)
+    }
+
+    @Test(
+        "#845: the widget extension sends its test event only when its Info.plist says YES",
+        arguments: [
+            ("YES", true), ("yes", true), (" YES ", true), ("", false), ("NO", false), (nil, false),
+        ] as [(String?, Bool)]
+    )
+    func widgetsTestEvent(value: String?, sends: Bool) {
+        var info = Self.widgetsInfo
+        info["MeatGeekWidgetsSentryTestEvent"] = value
+        #expect(CrashReporting.sendsWidgetsTestEvent(infoDictionary: info) == sends)
+    }
+
     @Test("the breadcrumb names the call, its status or no answer, and its trace id")
     func breadcrumbText() {
         let answered = APICallBreadcrumb(method: "GET", path: "/api/users/me", status: 200, traceID: "abc")

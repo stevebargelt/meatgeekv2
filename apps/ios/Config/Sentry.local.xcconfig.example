@@ -1,5 +1,6 @@
 // Copy this file to Sentry.local.xcconfig (same folder) to send the app's
-// crashes and hangs to Sentry and upload its dSYMs (#223).
+// crashes and hangs, and its widget extension's crashes, to Sentry and upload
+// their dSYMs (#223, #845).
 // Sentry.local.xcconfig is gitignored: never commit it. Without it, Sentry is
 // off and the build skips the dSYM upload.
 //
@@ -14,3 +15,8 @@ MEATGEEK_SENTRY_DSN = https:/$()/YOUR_PUBLIC_KEY@YOUR_INGEST_HOST/YOUR_PROJECT_I
 // The organization and project slugs the dSYM upload script passes on.
 SENTRY_ORG = YOUR_ORG_SLUG
 SENTRY_PROJECT = YOUR_PROJECT_SLUG
+
+// Debug builds only (#845): uncomment to make the widget extension send one
+// test event each time its process starts (the lock-screen activity appears).
+// Comment it out again after the check.
+// MEATGEEK_WIDGETS_SENTRY_TEST_EVENT = YES
