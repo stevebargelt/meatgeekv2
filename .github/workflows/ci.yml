@@ -837,32 +837,9 @@ jobs:
   # red instead of skipped. A needed job that was skipped counts as passing.
   # libs/api-interfaces/src/lib/ci-check-job.spec.ts fails when a job is
   # missing from `needs`.
-  staged-workflows:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      # An agent cannot push .github/workflows/, so it stages a workflow under
-      # .github/staged-workflows/ for the owner to install (agent-install-workflows.yml).
-      # Merged while still staged, the change lands on main and never runs (#712, #731,
-      # #743). So nothing merges with a staged file in its tree.
-      - name: No staged workflow left uninstalled
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if ! staged=$(gh api "repos/$REPO/contents/.github/staged-workflows?ref=$SHA" --jq '.[].path' 2>&1); then
-            grep -q '"status":"404"' <<<"$staged" && { echo "no staged workflows"; exit 0; }
-            echo "::error::Could not list .github/staged-workflows: $staged"; exit 1
-          fi
-          [[ -z "$staged" ]] && { echo "no staged workflows"; exit 0; }
-          echo "::error::Staged workflows not installed: $(tr '\n' ' ' <<<"$staged")"
-          echo "Read them in the diff, then add the install-workflows label (or approve the pull request)."
-          echo "agent-install-workflows.yml moves them into .github/workflows/ and this check passes on the new commit."
-          exit 1
-
+  # A staged workflow (.github/staged-workflows/) is the Kit's agent-install-workflows.yml's
+  # business: its merge is the owner's approval, and that workflow's push job installs it on
+  # main; its pull_request job fails a stale copy. Nothing in this pipeline gates on it.
   check:
     if: always()
     needs:
@@ -880,7 +857,6 @@ jobs:
       - workflow-lint
       - shell-changes
       - shell-portability
-      - staged-workflows
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

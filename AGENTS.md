@@ -178,7 +178,7 @@ with a check in the same change.
 
 | Rule                                                                                  | Enforced by                                                                                                         | Broke on                         |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| A staged workflow is installed before its pull request merges                         | CI job `staged-workflows`                                                                                           | #731, #712, #743, #742           |
+| A staged workflow is installed by its pull request's merge, never left staged         | the Kit's `agent-install-workflows.yml`: installs on the push to `main`; its pull request job fails a stale copy    | #731, #712, #743, #742, #857     |
 | A Prometheus alert rule's `for` is `PT1M` or more (Azure rejects less, at apply only) | `tf-static-checks.sh` check 22                                                                                      | #742 (fixed in #753)             |
 | A delete or forced replace in Terraform is named and authorised                       | `infra-apply-dev.yml` destroy guard, plus a `needs-owner` issue when it refuses; review rule in CODING_STANDARDS.md | #720, MG-76                      |
 | No unused export; `crypto` only in its owner modules                                  | `nx lint` (knip)                                                                                                    | #754 found 2; #756 added 2       |
