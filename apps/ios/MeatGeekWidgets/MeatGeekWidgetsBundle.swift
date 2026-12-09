@@ -6,6 +6,11 @@ import WidgetKit
 /// Everything it draws is in MeatGeekKit's MeatGeekActivity target.
 @main
 struct MeatGeekWidgetsBundle: WidgetBundle {
+    /// #845: crashes to Sentry, started before WidgetKit asks for any view.
+    init() {
+        WidgetsCrashReports.startOnce()
+    }
+
     var body: some Widget {
         CookActivityWidget()
     }

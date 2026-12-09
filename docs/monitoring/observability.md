@@ -348,8 +348,27 @@ Each API call the app makes adds a breadcrumb (category `api`) with its method, 
 `trace_id`, the W3C trace id its `traceparent` carried. To find a crashed session's calls in App Insights, take a
 breadcrumb's `trace_id` and query `requests | where operation_Id == "<trace_id>"` in `meatgeek-v2-dev-appinsights`.
 
+The `MeatGeekWidgets` extension (the lock-screen activity) sends its crashes to the same project (#845). It makes the
+same decision as the app (a DSN, and not a test) when WidgetKit first builds its widget bundle, once per process; it
+sees only its own environment, not the app's, so a live-proof or verify run of a build with the DSN starts Sentry in
+the extension while the app's stays off (UI tests use fake activities and never start the extension). Its
+events carry the app's release (`com.meatgeek.ios@<version>+<build>`) and the tag `process: widgets` (the app's carry
+`process: app`); search `process:widgets` in `meatgeek-ios` to see only the extension's. It reports crashes only:
+Sentry turns app hang tracking off in widgets (its hangs are misreported there), and watchdog termination tracking is
+off because an extension has no app lifecycle to infer one from.
+
 The build uploads the app's dSYMs with the `sentry` CLI (token in `~/.sentryclirc`), so a report's frames show the
-function, file and line. Setup and the crash test (`-MeatGeekCrashTest`): [iOS app: Crash and hang reports](../../apps/ios/README.md#crash-and-hang-reports-sentry).
+function, file and line; the widget extension's dSYM is in the same folder and goes in the same upload.
+
+Two deliberate tests, both in Debug builds only (Release builds compile neither):
+
+- **The app's crash test.** Launch with `-MeatGeekCrashTest`: one API call, then a crash in `meatGeekCrashTest()`.
+- **The widget extension's test event.** A widget gets no launch arguments, so a build setting asks for it: add
+  `MEATGEEK_WIDGETS_SENTRY_TEST_EVENT = YES` to `apps/ios/Config/Sentry.local.xcconfig` and build. Each time the
+  extension's process starts (the lock-screen activity appears), it sends one message event, "MeatGeek widgets test
+  event", whose stack trace shows `meatGeekWidgetsTestEvent()` in `WidgetsCrashReports.swift`. Remove the line after.
+
+Setup and both tests step by step: [iOS app: Crash and hang reports](../../apps/ios/README.md#crash-and-hang-reports-sentry).
 
 ## The MeatGeek health workbook
 
