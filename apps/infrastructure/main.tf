@@ -236,7 +236,8 @@ module "cosmos_db" {
   resource_group_name = azurerm_resource_group.main.name
   location            = azurerm_resource_group.main.location
 
-  enable_free_tier = var.cosmos_enable_free_tier
+  enable_free_tier  = var.cosmos_enable_free_tier
+  shared_throughput = var.cosmos_shared_throughput
 
   tags = local.common_tags
 }

@@ -73,7 +73,7 @@ views {
   view data of meatgeek.cloud.data {
     title 'Cosmos DB'
     description '''
-      Seven containers in one shared-throughput database (400 RU/s), their partition keys, and
+      Seven containers in one shared-throughput database (1,000 RU/s in dev), their partition keys, and
       who touches each: `devices /id`, `temperatures /deviceId`, `cooks /userId`, `users /id`,
       `recipes /userId`, `temperature-rollups /deviceId` and `leases /id`. The ownership check
       `getDeviceOwnership` is one point read on `devices`. IoT Hub's `cosmos-storage-route` is

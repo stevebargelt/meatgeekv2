@@ -30,6 +30,10 @@ cosmos_enable_free_tier = false
 # Readings retention is 7 days in every environment, a constant in the cosmos-db
 # module (readings_default_ttl_seconds, ADR 0001), not set here.
 
+# The shared database offer stays 400 RU/s; prod is not free-tier, so its size
+# is decided with prod activation (#221, ADR 0006).
+cosmos_shared_throughput = 400
+
 # Flex scale knobs, as in dev, except prod keeps always_ready = 1 warm instance to
 # avoid cold starts: billed continuously, well below an EP1 Premium floor. Raise
 # always_ready if steady concurrency demands it.

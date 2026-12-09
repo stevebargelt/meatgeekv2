@@ -16,7 +16,7 @@
 #   * `throughput` is asserted against the module's OWN SOURCE: the resource block
 #     for each container, read from main.tf with file(), must contain no
 #     `throughput` or `autoscale_settings` argument. A non-vacuity run proves the
-#     same detector DOES find the `throughput = 400` argument on the shared
+#     same detector DOES find the `throughput` argument on the shared
 #     database block, so a broken regex cannot pass by matching nothing.
 #
 # The live, authoritative check that neither container holds an offer is
@@ -33,6 +33,7 @@ variables {
   cosmos_account_name = "mgv2-dev-f640e19ae7ab"
   resource_group_name = "meatgeek-v2-dev-rg"
   location            = "westus2"
+  shared_throughput   = 400
 }
 
 run "rollups_and_leases_have_the_decided_partition_keys" {
@@ -68,7 +69,7 @@ run "rollups_and_leases_have_the_decided_partition_keys" {
       azurerm_cosmosdb_sql_container.temperature_rollups_shared.database_name == azurerm_cosmosdb_sql_database.meatgeek_shared.name,
       azurerm_cosmosdb_sql_container.leases_shared.database_name == azurerm_cosmosdb_sql_database.meatgeek_shared.name,
     ])
-    error_message = "Both containers must live under the shared-throughput database azurerm_cosmosdb_sql_database.meatgeek_shared, so they draw on its single 400 RU/s offer."
+    error_message = "Both containers must live under the shared-throughput database azurerm_cosmosdb_sql_database.meatgeek_shared, so they draw on its single shared offer."
   }
 }
 
@@ -135,7 +136,7 @@ run "neither_container_has_throughput_of_its_own" {
 }
 
 # Non-vacuity control for the source-block detector above: the shared database
-# block DOES declare `throughput = 400`, so the same regexes must find exactly one
+# block DOES declare `throughput = var.shared_throughput`, so the same regexes must find exactly one
 # match there. If the block extraction or the argument pattern breaks, this fails
 # instead of the two assertions above passing on nothing.
 run "throughput_source_detector_is_not_vacuous" {
@@ -146,7 +147,7 @@ run "throughput_source_detector_is_not_vacuous" {
       "(?m)^[ \\t]*(throughput|autoscale_settings)\\b",
       regex("(?ms)^resource \"azurerm_cosmosdb_sql_database\" \"meatgeek_shared\" \\{\\n(.*?)^\\}", file("${path.module}/main.tf"))[0]
     )) == 1
-    error_message = "The source-block throughput detector no longer finds the shared database's `throughput = 400`. The no-throughput assertions for temperature-rollups and leases would then pass vacuously; fix the regex before trusting them."
+    error_message = "The source-block throughput detector no longer finds the shared database's `throughput = var.shared_throughput`. The no-throughput assertions for temperature-rollups and leases would then pass vacuously; fix the regex before trusting them."
   }
 
   assert {

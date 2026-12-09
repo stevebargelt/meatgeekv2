@@ -45,8 +45,15 @@ output "cosmos_account_name" {
 }
 
 output "destination_database_name" {
-  description = "Name of the MG-53 shared-throughput destination database (non-secret; the live post-create assertion asserts THIS database carries the single 400 RU/s database-level offer)"
+  description = "Name of the MG-53 shared-throughput destination database (non-secret; the live post-create assertion asserts THIS database carries the single database-level offer)"
   value       = module.cosmos_db.destination_database_name
+}
+
+# The RU/s the live post-create assertion expects on that offer
+# (--expected-throughput): what Terraform declares, never a literal (#844).
+output "destination_database_throughput" {
+  description = "Manual RU/s of the shared database-level offer on the destination database (non-secret)"
+  value       = module.cosmos_db.destination_database_throughput
 }
 
 # HAR-74 cook chart read-model containers (non-secret names). Published so the

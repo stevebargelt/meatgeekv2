@@ -61,6 +61,22 @@ variable "enable_free_tier" {
   default     = false
 }
 
+# The shared database's manual offer, per environment (#844, ADR 0006).
+variable "shared_throughput" {
+  description = "Manual RU/s of the one database-level offer every container shares (azurerm_cosmosdb_sql_database.meatgeek_shared). A multiple of 100, at least 400, and no more than the account cap (local.account_throughput_limit, 1000). Never autoscale, never a container offer: ADR 0006."
+  type        = number
+
+  validation {
+    condition     = var.shared_throughput >= 400 && var.shared_throughput % 100 == 0
+    error_message = "shared_throughput must be a multiple of 100 and at least 400 RU/s: Cosmos's minimum manual database offer, set in steps of 100."
+  }
+
+  validation {
+    condition     = var.shared_throughput <= local.account_throughput_limit
+    error_message = "shared_throughput is over the account's total_throughput_limit (local.account_throughput_limit): the account would refuse the offer at apply."
+  }
+}
+
 variable "enable_container_auto_scale" {
   description = "Enable auto-scaling for containers"
   type        = bool

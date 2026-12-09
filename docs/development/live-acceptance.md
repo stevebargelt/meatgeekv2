@@ -296,7 +296,7 @@ the owner decided on HAR-140:
   on the simulated device, and `volume-cook-chart.proof.ts` keeps 12 h of
   rollups under the chart device's chart cook. Reads are bounded by the
   owner's `claimedAt` (HAR-136), so a release and a new claim would hide all
-  of it and force a full top-up every run (~86k RU on the shared 400 RU/s
+  of it and force a full top-up every run (~86k RU on the shared database
   offer).
 
 Each standing device runs in DPS mode (the only mode, HAR-146). In CI its state
@@ -353,10 +353,11 @@ registered the device to the caller.
   to fit this (the third argument of the one `test(...)` in
   `apps/api/acceptance/live.acceptance.ts`), under the job's 40.
 - **Why 50 ms.** The `temperatures` container has no throughput of its own: it
-  shares one 400 RU/s database-level offer with the other four containers
+  shares one database-level offer with the other containers
   (`apps/infrastructure/modules/cosmos-db/main.tf`), and IoT Hub's routed
-  writes are paid from it. The top-up may use at most half: 200 RU/s at ~10 RU
-  per routed write is 20 writes/s, a 50 ms gap. Waiting for the top-up's end
+  writes are paid from it. The top-up may use at most half of a 400 RU/s offer,
+  the smallest one any environment runs (prod's; dev's is 1,000 since #844):
+  200 RU/s at ~10 RU per routed write is 20 writes/s, a 50 ms gap. Waiting for the top-up's end
   also drains the routing backlog before the measuring walk and later groups
   run on the same offer.
 

@@ -74,6 +74,16 @@ variable "cosmos_enable_free_tier" {
   default     = false
 }
 
+# The one database-level Cosmos offer every container shares (ADR 0006), manual
+# RU/s. The cosmos-db module refuses a value under 400, off a multiple of 100, or
+# over the account cap (1000). dev.tfvars sets 1000, the free-tier grant (#844);
+# prod.tfvars sets 400, until prod activation (#221) sizes it.
+variable "cosmos_shared_throughput" {
+  description = "Manual RU/s of the shared Cosmos database offer (module.cosmos_db's shared_throughput)."
+  type        = number
+  default     = 400
+}
+
 # Flex Consumption (FC1) for dev and prod, tuned by these knobs rather than a plan SKU.
 variable "instance_memory_in_mb" {
   description = "Per-instance memory (MB) for the Flex Consumption plan. Allowed Flex tiers: 512, 2048, 4096."

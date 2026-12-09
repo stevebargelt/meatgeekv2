@@ -6,7 +6,7 @@ The change feed delivers each Reading at least once. A batch that was written bu
 
 ## Consequences
 
-- One write per touched hour document per batch, not per Reading. Writes are paced well inside the shared 400 RU/s offer ([0006](0006-every-container-shares-one-400-rus-offer.md)).
+- One write per touched hour document per batch, not per Reading. Writes are paced well inside the shared offer ([0006](0006-every-container-shares-one-database-offer.md)).
 - A chart average can be slightly off after a host crash. Because Readings expire after 7 days, a chart cannot be rebuilt once they are gone ([0001](0001-readings-are-short-lived-charts-are-permanent.md)).
 
 History: HAR-74, HAR-86.

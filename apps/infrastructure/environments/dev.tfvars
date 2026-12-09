@@ -31,6 +31,11 @@ cosmos_enable_free_tier = true
 # Readings retention is 7 days in every environment, a constant in the cosmos-db
 # module (readings_default_ttl_seconds, ADR 0001), not set here.
 
+# The shared database offer is the whole free-tier grant, 1000 RU/s, at no cost:
+# the API's one-second bursts reached ~660 RU, over 400 (#844, ADR 0006). It is
+# also the account cap, which the module will not let it exceed.
+cosmos_shared_throughput = 1000
+
 # Flex scale knobs (functionAppConfig.scaleAndConcurrency): per-instance memory
 # (2048 MB is the smallest widely available tier), the scale-out ceiling, and
 # always-ready instances. Dev scales to zero (always_ready = 0), so idle costs ~$0.

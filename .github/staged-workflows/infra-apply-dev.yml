@@ -1,0 +1,787 @@
+name: Apply Dev Infrastructure
+
+# Applies dev infrastructure after every green CI run of a push to main. Pull
+# requests hold no Azure identity and plan against no remote state, so this is the
+# only plan that touches dev state. Prod stays plan-only (infra-deploy-prod.yml).
+# See docs/adr/0015-ci-applies-dev-infrastructure-after-merge.md.
+#
+# Every job skips until an operator sets vars.DEV_TF_BACKEND_READY; activation is
+# docs/infrastructure/mg23-live-acceptance.md.
+#
+# The apply identity's reach rests on three closed paths: NO Microsoft Graph
+# permissions, NO subscription-scoped role assignments, and state in its own
+# resource group (meatgeek-v2-tfstate-rg). A change that opens one INVALIDATES THIS
+# THREAT MODEL. See docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md.
+
+on:
+  # workflow_run, so the default-branch copy of this file runs, never a pull
+  # request's. workflow_run supports no `paths:` filter, so every green push to
+  # main re-applies: a decision, not an oversight. An unchanged tree applies as a
+  # no-op that the final drift plan still checks.
+  workflow_run:
+    workflows: ['CI/CD Pipeline']
+    types: [completed]
+
+  # Recovery only (see recovery_approval). It enters the same apply job and gates.
+  workflow_dispatch:
+    inputs:
+      authorized_changes:
+        description: >-
+          EXACT comma-separated list of ACTION-QUALIFIED change TOKENS authorized
+          on this run, each of the form <action>:<address>[#deposed=<key>] (e.g.
+          delete:module.native_otlp.azurerm_container_app.collector,forget:module.cosmos_db.azurerm_cosmosdb_account.main).
+          Leave empty for the normal case (any destructive change then fails the
+          run; a recovery run never reads the committed
+          apps/infrastructure/destroy-authorization.txt). Run the gate once with this empty and paste the token list it
+          prints, after reviewing every token. THE ACTION IS PART OF THE
+          AUTHORIZATION: `delete:X` destroys X, `forget:X` drops X out of
+          Terraform management and leaves it running, and neither authorizes the
+          other. THE DEPOSED KEY IS TOO: a failed create-before-destroy leaves
+          deposed objects sharing one address, and each is separately authorized.
+          It is a token SET, never a count: a count is satisfied by a DIFFERENT
+          set of the same size, so an authorization issued for two disposable
+          resources would also clear the Cosmos account and the IoT Hub. There is
+          no wildcard or boolean form by design — see
+          scripts/tf-plan-destroy-guard.sh.
+        required: false
+        default: ''
+
+# Read-only at workflow level; only the apply job gets id-token: write.
+permissions:
+  contents: read
+
+# No workflow-level concurrency: a recovery run parked on its reviewer would hold
+# the group and stall every automatic apply. The group is on the apply job.
+
+jobs:
+  # Recovery approval, on the recovery path only. The automatic apply has no
+  # reviewer: the change was reviewed before it merged. Protection rules are per
+  # environment, so the reviewer lives on its own approval-only environment
+  # (development-infra-apply-recovery: no federated credential, no Azure access).
+  # The job id uses an underscore: `recovery-approval` parses as a subtraction.
+  recovery_approval:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      vars.DEV_TF_BACKEND_READY == 'true'
+    runs-on: ubuntu-latest
+    environment: development-infra-apply-recovery
+    permissions:
+      contents: read
+    steps:
+      - name: Record the recovery approval
+        # The input is bound through env:, never `${{ }}` inside run: (template
+        # injection). The same holds for every input and github.event value here.
+        env:
+          AUTHORIZED_CHANGES: ${{ github.event.inputs.authorized_changes }}
+        run: |
+          echo "Recovery apply approved by a reviewer on the development-infra-apply-recovery environment."
+          echo "Requested authorization (exact action-qualified token set): '${AUTHORIZED_CHANGES}' (empty = none)."
+
+  # The apply. Both entry paths run this one job, so neither can skip a gate.
+  apply:
+    needs: [recovery_approval]
+    # conclusion, event and head_branch are all required: workflow_run also fires
+    # for pull-request, branch and fork CI, which must never apply. always() lets
+    # the automatic path's skipped recovery_approval through, !cancelled() keeps a
+    # rejected recovery from applying, and the dispatch branch re-requires
+    # 'success'. Use it on the job only: on a step, !cancelled() would skip work
+    # after a timeout. DEV_TF_BACKEND_READY makes an unactivated repo skip.
+    if: >-
+      always() &&
+      !cancelled() &&
+      (
+        needs.recovery_approval.result == 'success' ||
+        needs.recovery_approval.result == 'skipped'
+      ) &&
+      vars.DEV_TF_BACKEND_READY == 'true' &&
+      (
+        (
+          github.event_name == 'workflow_run' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main'
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          needs.recovery_approval.result == 'success'
+        )
+      )
+    runs-on: ubuntu-latest
+    # Serialises applies and never cancels one mid-run. Scoped to the job so a
+    # parked recovery approval holds nothing, which also needs
+    # development-infra-apply to have no required reviewer. GitHub keeps one
+    # pending run per group, so a burst of merges drops intermediate SHAs:
+    # convergence holds when the surviving run executes, per-commit auditability
+    # does not, and a red CI on the newest commit leaves them unapplied (MG-38).
+    # See docs/infrastructure/mg23-live-acceptance.md §10, "Concurrency".
+    concurrency:
+      group: infra-apply-dev-development-infra-apply
+      cancel-in-progress: false
+
+    # 90-minute ceiling. Nothing runs terraform force-unlock on timeout: clearing
+    # a held state lease is an operator action (docs/infrastructure/mg23-live-acceptance.md).
+    timeout-minutes: 90
+
+    # Its own environment, so its OIDC subject differs from the app-deploy
+    # identity's. The subject prefix is the repo's customized one, from
+    # bootstrap's resolve_oidc_subject_prefix. See docs/adr/0016-one-azure-identity-per-github-environment.md.
+    environment: development-infra-apply
+    permissions:
+      # The ONLY job in this workflow with `id-token: write`.
+      id-token: write
+      contents: read
+      # Only for the blocked-apply issue (step 7a).
+      issues: write
+    env:
+      # From the authenticated OIDC context (a per-environment GitHub Environment
+      # variable), never a hardcoded literal. The azurerm backend and provider
+      # both read it from the environment.
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # OIDC for terraform's backend and provider: the azurerm backend refuses
+      # az CLI auth for a service principal.
+      ARM_USE_OIDC: 'true'
+      ARM_CLIENT_ID: ${{ vars.AZURE_INFRA_APPLY_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: '0'
+      # The APNs key id and Apple team id name the owner's Apple account, so they live in
+      # this environment's secrets (bin/apns-key-vault-import in the home repo sets them),
+      # not in dev.tfvars. Published to the Function App as APNS_KEY_ID / APNS_TEAM_ID.
+      TF_VAR_apns_key_id: ${{ secrets.APNS_KEY_ID }}
+      TF_VAR_apns_team_id: ${{ secrets.APNS_TEAM_ID }}
+      # Destroy authorization, an exact set of action-qualified tokens, never a
+      # (sticky) variable. Recovery: from the reviewed dispatch input, here (empty
+      # on the automatic path). Automatic: from the committed
+      # apps/infrastructure/destroy-authorization.txt, and only when the applied
+      # commit changed its tokens (step 7, TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE). See
+      # docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
+      TF_DESTROY_GUARD_AUTHORIZED_CHANGES: ${{ github.event.inputs.authorized_changes }}
+    steps:
+      # 1. Stale-SHA guard, before azure/login. If main has moved past the pinned
+      #    SHA, an automatic run skips (not red) and a recovery run fails, so the
+      #    operator knows the reviewed plan never applied. A superseded commit whose
+      #    successor's CI is red stays unapplied; infra-dev-apply-watch.yml goes red
+      #    for that, and relies on the "Terraform apply ..." step name. The tip
+      #    lookup retries; running out of retries fails closed.
+      - name: Stale-SHA guard (never apply superseded trunk)
+        id: freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          # The SHA CI went green on (automatic path). Empty on dispatch.
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          # `main`'s tip as of the dispatch (recovery path) — the startup pin.
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            PINNED="$CI_SHA"
+          else
+            PINNED="$DISPATCH_SHA"
+          fi
+
+          # Fail closed on an unusable pin rather than comparing empty strings —
+          # "" = "" would read as fresh and wave the run straight through.
+          printf '%s' "$PINNED" | grep -Eq '^[0-9a-f]{40}$' || {
+            echo "Could not resolve the commit this run is pinned to — refusing to apply." >&2
+            exit 1
+          }
+
+          # 5 tries with backoff; a malformed answer counts as a failed try.
+          TIP=''
+          for delay in 0 2 5 10 20; do
+            [ "$delay" -eq 0 ] || {
+              echo "main-tip lookup was inconclusive; retrying in ${delay}s." >&2
+              sleep "$delay"
+            }
+            if TIP="$(gh api "repos/${REPO_SLUG}/commits/main" --jq .sha 2>/dev/null)" &&
+               printf '%s' "$TIP" | grep -Eq '^[0-9a-f]{40}$'; then
+              break
+            fi
+            TIP=''
+          done
+          # FAIL CLOSED on exhaustion. Not "assume fresh": a gate that cannot see
+          # main's tip cannot rule out applying superseded trunk.
+          [ -n "$TIP" ] || {
+            echo "Could not resolve the current main tip after 5 attempts — refusing to apply." >&2
+            exit 1
+          }
+
+          echo "pinned to:    $PINNED"
+          echo "current main: $TIP"
+
+          if [ "$PINNED" = "$TIP" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+            echo "Pinned commit IS the current main tip — proceeding."
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "main has advanced past the commit this recovery run pinned at startup." >&2
+            echo "Applying now would roll main back to a superseded tree. Start a NEW" >&2
+            echo "recovery run so the plan and any destroy authorization are reviewed" >&2
+            echo "against current main." >&2
+            exit 1
+          else
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            echo "main advanced past the CI'd commit — this run is SUPERSEDED."
+            echo "Skipping cleanly. The next reconcile off a GREEN-required-CI main SHA converges."
+            echo "MG-38 residual: if the superseding commit's CI is RED, NEITHER commit is applied"
+            echo "and nothing here goes red; infra-dev-apply-watch.yml alerts if dev stays behind a green main SHA."
+          fi
+
+      # 2. The exact SHA CI went green on, never a floating ref. A recovery run
+      #    uses the dispatched ref, already pinned to main by step 1. Depth 2, so
+      #    step 7 can tell whether this commit changed the committed destroy
+      #    authorization.
+      - name: Checkout the exact CI'd commit
+        if: steps.freshness.outputs.fresh == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      # 2. Toolchain before login, to keep the token window short. No terraform
+      #    wrapper, so plan output never lands in step outputs.
+      - name: Setup Terraform
+        if: steps.freshness.outputs.fresh == 'true'
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+          terraform_wrapper: false
+
+      # 3. The apply identity (bootstrap.sh): Contributor and a conditioned RBAC
+      #    Administrator on the dev resource group, Storage Blob Data Contributor on
+      #    tfstate-dev, no secret. The app-deploy identity holds Storage Blob Data
+      #    Reader on it too (narrowing that is MG-36). No PR-reachable identity
+      #    holds any role on tfstate-dev.
+      #    See docs/adr/0017-the-dev-apply-identity-is-bounded-by-its-resource-group.md.
+      - name: Azure login (OIDC — dev infra-apply identity)
+        if: steps.freshness.outputs.fresh == 'true'
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_INFRA_APPLY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # 4. Init the dev backend. -lockfile=readonly makes the committed lock
+      #    authoritative (init would otherwise rewrite it silently), and there is
+      #    no -upgrade: provider bumps go through a reviewed lock change. See
+      #    docs/adr/0013-azurerm-stays-on-4x-until-a-deliberate-upgrade.md.
+      - name: Terraform init (persistent dev backend — meatgeek-v2/dev.tfstate)
+        if: steps.freshness.outputs.fresh == 'true'
+        run: |
+          cd apps/infrastructure
+          STATE_ACCOUNT="$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"
+          terraform init -input=false -reconfigure -lockfile=readonly \
+            -backend-config=environments/backend-dev.hcl \
+            -backend-config="storage_account_name=$STATE_ACCOUNT"
+
+      # 5. Plan to a saved file; both gates and the apply use this exact plan.
+      #    -lock-timeout waits out an operator's workstation run or a finishing
+      #    apply. Never -lock=false.
+      - name: Terraform plan (save the exact plan that will be applied)
+        if: steps.freshness.outputs.fresh == 'true'
+        run: |
+          cd apps/infrastructure
+          terraform plan -input=false -lock-timeout=5m -var-file=environments/dev.tfvars -out=tfplan.bin
+
+      # 6. Pre-apply secret gate on the saved plan. Fails closed on any credential
+      #    value and on any inspection it could not finish.
+      - name: Pre-apply secret gate (fail-closed, on the saved plan)
+        if: steps.freshness.outputs.fresh == 'true'
+        run: |
+          cd apps/infrastructure
+          scripts/tf-plan-secret-inspection.sh tfplan.bin
+
+      # 7. Destroy circuit-breaker on the same plan: fails on any delete, replace,
+      #    deposed object or forget that the authorization does not name exactly.
+      #    On the automatic path the authorization is the committed
+      #    apps/infrastructure/destroy-authorization.txt, and only when this
+      #    commit changed its token set: the pull request that caused the destroy
+      #    reviewed those tokens with it, and every later commit leaves the set as
+      #    it was, so it gets nothing from them. A recovery run never reads the file. See
+      #    docs/adr/0018-destroys-need-an-exact-set-of-reviewed-change-tokens.md.
+      - name: Committed destroy authorization (this commit only)
+        id: committed_auth
+        if: steps.freshness.outputs.fresh == 'true' && github.event_name == 'workflow_run'
+        run: |
+          set -eu
+          file="$(apps/infrastructure/scripts/committed-destroy-authorization.sh)"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Destroy circuit-breaker (fail-closed, on the saved plan)
+        id: guard
+        if: steps.freshness.outputs.fresh == 'true'
+        env:
+          # Empty on a recovery run (the step above skips) and on any commit that
+          # did not change the file's tokens.
+          TF_DESTROY_GUARD_AUTHORIZED_CHANGES_FILE: ${{ steps.committed_auth.outputs.file }}
+        run: |
+          cd apps/infrastructure
+          scripts/tf-plan-destroy-guard.sh tfplan.bin
+
+      # 7a. A destroy the guard refused blocks every later automatic apply, and with it every
+      #     dev deploy, until the owner runs the recovery path (#720 stalled dev for 90
+      #     minutes before anyone looked). Say so where the owner looks: one open
+      #     needs-owner issue, commented on by each further blocked run.
+      - name: Open or update the blocked-apply issue
+        if: failure() && steps.freshness.outputs.fresh == 'true' && steps.guard.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          title="Dev apply blocked: the destroy guard refused a delete or replace"
+          body="The dev apply for ${SHA:0:8} stopped at the destroy guard: run $RUN_URL. Every later automatic apply, and so every dev deploy, stops there too until this is resolved.
+
+          1. Open the run's step **Destroy circuit-breaker** and read the paste-ready token list.
+          2. If the change is intended: put that exact list in apps/infrastructure/destroy-authorization.txt (one token per line) in a pull request; its merge applies with no further step. If the file already holds that list, its merge changes no token and authorizes nothing: use the recovery run instead. Or: Actions → Infra Apply Dev → Run workflow on main, with authorized_changes set to that list; approve the recovery gate.
+          3. If not: revert or fix the change that caused it.
+
+          Close this issue once an apply on main succeeds."
+          n=$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [[ -n "$n" ]]; then
+            gh issue comment "$n" --repo "$REPO" --body "Blocked again for ${SHA:0:8}: $RUN_URL"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body "$body" --label needs-owner
+          fi
+
+      # 8. Re-check main's tip just before apply, with step 1's split (automatic
+      #    skips, recovery fails) and its retry, which matters more here because
+      #    the state lease is held.
+      - name: Re-verify main tip (final freshness gate before apply)
+        id: freshness_final
+        if: steps.freshness.outputs.fresh == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            PINNED="$CI_SHA"
+          else
+            PINNED="$DISPATCH_SHA"
+          fi
+
+          printf '%s' "$PINNED" | grep -Eq '^[0-9a-f]{40}$' || {
+            echo "Could not resolve the commit this run is pinned to — refusing to apply." >&2
+            exit 1
+          }
+
+          # 5 tries with backoff; a malformed answer counts as a failed try.
+          TIP=''
+          for delay in 0 2 5 10 20; do
+            [ "$delay" -eq 0 ] || {
+              echo "main-tip lookup was inconclusive; retrying in ${delay}s." >&2
+              sleep "$delay"
+            }
+            if TIP="$(gh api "repos/${REPO_SLUG}/commits/main" --jq .sha 2>/dev/null)" &&
+               printf '%s' "$TIP" | grep -Eq '^[0-9a-f]{40}$'; then
+              break
+            fi
+            TIP=''
+          done
+          # FAIL CLOSED on exhaustion. Not "assume fresh": a gate that cannot see
+          # main's tip cannot rule out applying superseded trunk.
+          [ -n "$TIP" ] || {
+            echo "Could not resolve the current main tip after 5 attempts — refusing to apply." >&2
+            exit 1
+          }
+
+          echo "pinned to:    $PINNED"
+          echo "current main: $TIP"
+
+          if [ "$PINNED" = "$TIP" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+            echo "Still the current main tip — applying."
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "main advanced while this recovery run was planning. NOTHING WAS APPLIED." >&2
+            echo "Start a NEW recovery run so the plan and any destroy authorization are" >&2
+            echo "reviewed against current main." >&2
+            exit 1
+          else
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            echo "main advanced while this run was planning — SUPERSEDED, nothing applied."
+            echo "Skipping cleanly. The next reconcile off a GREEN-required-CI main SHA converges."
+            echo "MG-38 residual: if the superseding commit's CI is RED, NEITHER commit is applied"
+            echo "and nothing here goes red; infra-dev-apply-watch.yml alerts if dev stays behind a green main SHA."
+          fi
+
+      # 9. APPLY THAT EXACT SAVED PLAN. `tfplan.bin` — never a bare
+      #    `terraform apply`, which would discard the reviewed change set and
+      #    compute a new one after both gates had already passed.
+      - name: Terraform apply (the exact saved, gated plan)
+        if: steps.freshness.outputs.fresh == 'true' && steps.freshness_final.outputs.fresh == 'true'
+        run: |
+          cd apps/infrastructure
+          terraform apply -input=false -lock-timeout=5m -auto-approve tfplan.bin
+
+      # 10. Post-apply state secret gate: reads state, where values computed at
+      #     apply time become visible. always(): a failed or timed-out apply has
+      #     still written state, and that is the run most likely to hold a new
+      #     credential (CODING_STANDARDS.md "Every check can fail"). Empty state
+      #     passes; unreadable state fails and prints terraform's stderr. State
+      #     JSON goes only to the gate's stdin, never to a file or the log.
+      - name: Post-apply state secret gate (fail-closed, on live state)
+        # always(), not gated on the freshness outputs, which a timeout may never
+        # have written. No .terraform/ means no backend was reached, so nothing
+        # to inspect. It does not detect a held state lease.
+        if: always()
+        run: |
+          set -eu
+          if [ ! -d apps/infrastructure/.terraform ]; then
+            echo "No initialized backend in the workspace — this run never bound state, so it cannot have mutated it. Nothing to inspect."
+            exit 0
+          fi
+          cd apps/infrastructure
+          # STDERR to a file so the diagnostic survives; STDOUT stays captured in
+          # STATE_ADDRS and is never printed — it is the state read.
+          STATE_ERR="$(mktemp)"
+          if ! STATE_ADDRS="$(terraform state list 2>"$STATE_ERR")"; then
+            echo "Could not read state to inspect it — failing closed." >&2
+            echo "terraform state list reported:" >&2
+            # The error text ONLY. No state contents, no resource values — those
+            # went to stdout, which was captured and discarded with the shell.
+            cat "$STATE_ERR" >&2
+            rm -f "$STATE_ERR"
+            exit 1
+          fi
+          rm -f "$STATE_ERR"
+          if [ -z "$STATE_ADDRS" ]; then
+            echo "State holds no resources — nothing was written, so there is nothing to inspect."
+            exit 0
+          fi
+          terraform show -json | scripts/tf-plan-secret-inspection.sh -
+
+      # 11. Final drift plan: fails the run on any drift (exit 2). It proves
+      #     convergence of Terraform-managed control-plane resources only; role
+      #     assignments, Cosmos sqlRoleAssignments and identities made out-of-band
+      #     are caught by the Activity Log alerts in modules/monitoring. A
+      #     perpetual provider diff: fix it at the resource, never by tolerating
+      #     exit 2.
+      - name: Final drift plan (FAILS the run on any drift)
+        if: steps.freshness.outputs.fresh == 'true' && steps.freshness_final.outputs.fresh == 'true'
+        run: |
+          cd apps/infrastructure
+          set +e
+          terraform plan -input=false -lock-timeout=5m -detailed-exitcode -var-file=environments/dev.tfvars
+          code=$?
+          set -e
+          case "$code" in
+            0)
+              echo "CONVERGED — post-apply plan reports no changes."
+              ;;
+            2)
+              echo "DRIFT — the post-apply plan still reports changes." >&2
+              echo "The apply did not converge. Reality and meatgeek-v2/dev.tfstate disagree;" >&2
+              echo "investigate before merging anything else. See" >&2
+              echo "docs/infrastructure/mg23-live-acceptance.md." >&2
+              exit 1
+              ;;
+            *)
+              echo "Final drift plan errored (exit $code) — treating as a failure." >&2
+              exit 1
+              ;;
+          esac
+
+      # 12. LIVE HOST-STORAGE GATE. Asserts the deployed Function App carries no
+      #     scalar `AzureWebJobsStorage` setting. The Functions host reads that form
+      #     before the identity form (`AzureWebJobsStorage__accountName`), and with
+      #     shared-key access off host storage then dies. The azurerm provider used
+      #     to inject the key on every update without showing it in plan or state
+      #     (MG-58); since azapi became the only writer of the site (HAR-15) nothing
+      #     writes it, so this is a regression fence on the one surface where the
+      #     key would be visible: the live settings.
+      #
+      #     Runs after the final drift plan, which must measure state this step has
+      #     not touched, and before the shred. If the gate reports the key (exit 3)
+      #     the step deletes exactly that key on exactly this app (both from
+      #     `terraform output`), re-asserts, and fails the run anyway: a silent
+      #     self-heal would hide the defect behind a green run. `appsettings delete`
+      #     is a whole-collection read-modify-write, so the setting NAMES before
+      #     and after must differ by exactly that key. The settings document goes
+      #     only to the gate's stdin; only names and stderr are ever printed. It
+      #     uses the apply job's existing login and role; prod has no such step.
+      - name: Live host-storage gate (fail-closed, on the DEPLOYED site)
+        # always(), not gated on the freshness outputs (a timeout may never have
+        # written them). Nothing bound or no Function App: exit 0. Settings
+        # unreadable: fail closed with the CLI's stderr. Otherwise assert.
+        if: always()
+        run: |
+          set -eu
+
+          # No .terraform/: this run reached no backend, so it changed nothing.
+          if [ ! -d apps/infrastructure/.terraform ]; then
+            echo "No initialized backend in the workspace — this run never bound state and never reached the Function App, so it cannot have caused a host-storage injection. Nothing to assert."
+            exit 0
+          fi
+          cd apps/infrastructure
+
+          ERR="$(mktemp)"
+
+          # Is there a Function App at all? A state read that FAILS is not the same
+          # question, and is not an answer: fail closed and say why.
+          if ! TF_ADDRS="$(terraform state list 2>"$ERR")"; then
+            echo "Could not read state to resolve the Function App — failing closed." >&2
+            echo "terraform state list reported:" >&2
+            cat "$ERR" >&2
+            rm -f "$ERR"
+            exit 1
+          fi
+          # The site is azapi_resource.function_app (since HAR-15); the pattern
+          # still matches the old azurerm address.
+          if ! printf '%s\n' "$TF_ADDRS" | grep -qE '(azurerm_function_app|azapi_resource\.function_app$)'; then
+            echo "No Function App in state — the provider has not created one, so it cannot have injected a host-storage connection string into one. Nothing to assert."
+            rm -f "$ERR"
+            exit 0
+          fi
+
+          # Names come from desired state, never literals: live versus desired.
+          if ! RG="$(terraform output -raw resource_group_name 2>"$ERR")" || [ -z "$RG" ]; then
+            echo "Could not resolve resource_group_name from terraform output — failing closed." >&2
+            cat "$ERR" >&2
+            rm -f "$ERR"
+            exit 1
+          fi
+          if ! APP="$(terraform output -raw function_app_name 2>"$ERR")" || [ -z "$APP" ]; then
+            echo "Could not resolve function_app_name from terraform output — failing closed." >&2
+            cat "$ERR" >&2
+            rm -f "$ERR"
+            exit 1
+          fi
+          if ! SA="$(terraform output -raw storage_account_name 2>"$ERR")" || [ -z "$SA" ]; then
+            echo "Could not resolve storage_account_name from terraform output — failing closed." >&2
+            cat "$ERR" >&2
+            rm -f "$ERR"
+            exit 1
+          fi
+
+          echo "Asserting live host storage on $APP (resource group $RG; expected storage account $SA)."
+
+          # The settings document reaches the gate's stdin and nowhere else. The
+          # gate writes the setting NAME list (--names-out) for the comparison.
+          NAMES_BEFORE="$(mktemp)"
+          NAMES_AFTER="$(mktemp)"
+          # Swept on every exit path, so a later edit never reads a stale set.
+          trap 'rm -f "$NAMES_BEFORE" "$NAMES_AFTER"' EXIT
+
+          set +e
+          az functionapp config appsettings list \
+            --resource-group "$RG" --name "$APP" \
+            --only-show-errors --output json 2>"$ERR" \
+            | scripts/assert-live-host-storage.sh --account-name "$SA" --names-out "$NAMES_BEFORE"
+          RC=("${PIPESTATUS[@]}")
+          set -e
+          AZ_RC="${RC[0]}"
+          GATE_RC="${RC[1]}"
+
+          if [ "$AZ_RC" -ne 0 ]; then
+            echo "Could not READ the live app settings for $APP — failing closed. An unreadable site is not a clean site; 'cannot tell' is never 'nothing to see'." >&2
+            echo "az functionapp config appsettings list reported:" >&2
+            cat "$ERR" >&2
+            rm -f "$ERR"
+            exit 1
+          fi
+          rm -f "$ERR"
+
+          if [ "$GATE_RC" -eq 0 ]; then
+            echo "LIVE HOST STORAGE CLEAN — the scalar AzureWebJobsStorage setting is absent from $APP and the identity form names $SA."
+          elif [ "$GATE_RC" -eq 3 ]; then
+            echo "The scalar AzureWebJobsStorage setting is PRESENT on $APP. Deleting exactly that one setting on exactly that one app." >&2
+
+            # appsettings delete is a client-side read-modify-write of the whole
+            # collection (no ETag), so collateral loss is detected: the gate's NAME
+            # sets before and after must differ by exactly this key
+            # (CODING_STANDARDS.md "Shared data: concurrent writes, every page"). No
+            # pre-deletion set means no way to detect loss, so no delete.
+            if [ ! -s "$NAMES_BEFORE" ]; then
+              echo "The gate did not produce a pre-deletion setting NAME set for $APP — failing closed rather than deleting with no way to detect collateral loss." >&2
+              rm -f "$NAMES_BEFORE" "$NAMES_AFTER"
+              exit 1
+            fi
+
+            DEL_ERR="$(mktemp)"
+            # stdout DISCARDED: this command echoes the app's FULL settings list,
+            # values included, on success.
+            if ! az functionapp config appsettings delete \
+                 --resource-group "$RG" --name "$APP" \
+                 --setting-names AzureWebJobsStorage \
+                 --only-show-errors --output none >/dev/null 2>"$DEL_ERR"; then
+              echo "The one-key deletion FAILED — the shadowing setting is still on $APP and host storage is still dead." >&2
+              echo "az functionapp config appsettings delete reported:" >&2
+              cat "$DEL_ERR" >&2
+              rm -f "$DEL_ERR" "$NAMES_BEFORE" "$NAMES_AFTER"
+              exit 1
+            fi
+            rm -f "$DEL_ERR"
+
+            # RE-READ AND RE-ASSERT. A delete that reported success is not proof
+            # the site is clean; only reading it back is. This same read also
+            # produces the post-deletion NAME set for the comparison below.
+            RE_ERR="$(mktemp)"
+            set +e
+            az functionapp config appsettings list \
+              --resource-group "$RG" --name "$APP" \
+              --only-show-errors --output json 2>"$RE_ERR" \
+              | scripts/assert-live-host-storage.sh --account-name "$SA" --names-out "$NAMES_AFTER"
+            RE_RC=("${PIPESTATUS[@]}")
+            set -e
+            if [ "${RE_RC[0]}" -ne 0 ]; then
+              echo "Deleted the setting but could not RE-READ $APP to confirm — failing closed." >&2
+              cat "$RE_ERR" >&2
+              rm -f "$RE_ERR" "$NAMES_BEFORE" "$NAMES_AFTER"
+              exit 1
+            fi
+            rm -f "$RE_ERR"
+
+            # The NAME sets must differ by exactly the removed key; any other loss
+            # or gain is red. Lowercased, because App Service folds name case.
+            if [ ! -s "$NAMES_AFTER" ]; then
+              echo "The gate did not produce a post-deletion setting NAME set for $APP — failing closed. Collateral loss cannot be ruled out." >&2
+              rm -f "$NAMES_BEFORE" "$NAMES_AFTER"
+              exit 1
+            fi
+            BEFORE_SORTED="$(mktemp)"
+            AFTER_SORTED="$(mktemp)"
+            tr '[:upper:]' '[:lower:]' < "$NAMES_BEFORE" | sort > "$BEFORE_SORTED"
+            tr '[:upper:]' '[:lower:]' < "$NAMES_AFTER" | sort > "$AFTER_SORTED"
+            LOST="$(comm -23 "$BEFORE_SORTED" "$AFTER_SORTED")"
+            GAINED="$(comm -13 "$BEFORE_SORTED" "$AFTER_SORTED")"
+            EXPECTED_LOSS="$(printf '%s' 'AzureWebJobsStorage' | tr '[:upper:]' '[:lower:]')"
+            rm -f "$NAMES_BEFORE" "$NAMES_AFTER" "$BEFORE_SORTED" "$AFTER_SORTED"
+
+            if [ "$LOST" != "$EXPECTED_LOSS" ] || [ -n "$GAINED" ]; then
+              echo "COLLATERAL SETTING LOSS DETECTED on $APP — the one-key deletion changed MORE than the one key." >&2
+              echo "  expected to lose exactly: $EXPECTED_LOSS" >&2
+              echo "  actually lost:" >&2
+              printf '%s\n' "$LOST" | sed 's/^/      /' >&2
+              echo "  gained:" >&2
+              printf '%s\n' "$GAINED" | sed 's/^/      /' >&2
+              echo "CAUSE: the app-settings sub-resource is replace-the-whole-collection, and 'az functionapp config appsettings delete' performs a CLIENT-SIDE read-modify-write with no ETag and no If-Match. A concurrent writer between its GET and its PUT loses whatever it wrote. Settings the module never declares (health-check ping-failure, App Insights connection string and instrumentation key, deployment storage) are the ones most likely lost, and their loss is invisible in HCL." >&2
+              echo "DO NOT re-run this workflow to 'fix' it — re-apply Terraform and inspect the live settings against docs/infrastructure/mg58-host-storage-verification.md first." >&2
+              exit 1
+            fi
+            echo "Bounded: the deletion removed exactly one setting name and added none." >&2
+            # Keep the outcomes apart: exit 3 means the key survived the delete;
+            # anything else is a different violation the gate already named.
+            if [ "${RE_RC[1]}" -eq 3 ]; then
+              echo "REMEDIATION DID NOT TAKE — the scalar AzureWebJobsStorage setting is STILL PRESENT on $APP after the deletion reported success. The shadowing setting is live and host storage is still dead. Do NOT restore shared keys and do NOT remove AzureWebJobsStorage__accountName; that rollback is strictly worse than the defect." >&2
+              exit 1
+            elif [ "${RE_RC[1]}" -ne 0 ]; then
+              echo "The scalar AzureWebJobsStorage setting WAS REMOVED from $APP, but the gate still rejects it for another reason — see the violations above (exit ${RE_RC[1]}). The shadowing defect is fixed; a DIFFERENT host-storage violation remains, most likely the identity form being absent, duplicated, or naming the wrong storage account. Do NOT restore shared keys and do NOT remove AzureWebJobsStorage__accountName; that rollback is strictly worse than the defect." >&2
+              exit 1
+            fi
+
+            echo "Remediated: the scalar setting is gone and the gate now passes on $APP." >&2
+            echo "FAILING THE RUN ANYWAY, deliberately. The cause is hashicorp/azurerm v4.81.0 composing and writing the scalar AzureWebJobsStorage connection string on every Function App create AND Update, and hiding it on read — it is NOT drift and NOT a human edit, and no HCL, plan or state surface can represent it. A silent self-heal here would reproduce the exact invisibility that let a non-fix ship past eleven green checks." >&2
+            echo "Read: docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md (why authority splits, and the rejected alternatives)." >&2
+            echo "Then: docs/infrastructure/mg58-host-storage-verification.md (the operator proof sequence — restart, host lock lease, storageHeartbeat, then the exact-SHA publish)." >&2
+            exit 1
+          else
+            echo "The live host-storage gate REJECTED $APP (exit $GATE_RC). Its reasons are above; they name setting NAMES only, never values." >&2
+            echo "Read: docs/adr/0004-azapi-is-the-only-writer-of-the-function-app.md and docs/infrastructure/mg58-host-storage-verification.md." >&2
+            exit 1
+          fi
+
+      # 13. Live shared-throughput gate on the created database: one manual
+      #     database offer of the RU/s Terraform declares (the
+      #     destination_database_throughput output, 1000 in dev), no container
+      #     offers, temperatures on /deviceId
+      #     (docs/adr/0006-every-container-shares-one-database-offer.md, docs/adr/0007-readings-are-partitioned-by-the-authenticated-device.md).
+      #     The collector makes every az call; its bundle (names and RU/s only)
+      #     goes only to the gate's stdin.
+      - name: Live shared-throughput gate (fail-closed, on the CREATED destination)
+        # Runs only for a run that reached apply: it checks what this run
+        # created. always() is still needed, because a step if: without a status
+        # function implies success(), which would skip it after a partial apply
+        # (CODING_STANDARDS.md "Every check can fail").
+        if: always() && steps.freshness.outputs.fresh == 'true' && steps.freshness_final.outputs.fresh == 'true'
+        run: |
+          set -eu
+
+          if [ ! -d apps/infrastructure/.terraform ]; then
+            echo "No initialized backend in the workspace — this run never bound state and never reached Cosmos, so it cannot have created the MG-53 destination. Nothing to assert."
+            exit 0
+          fi
+          cd apps/infrastructure
+
+          ERR="$(mktemp)"
+
+          # Not in state: this run created nothing to check. An unreadable state
+          # is not an answer: fail closed and say why.
+          if ! TF_ADDRS="$(terraform state list 2>"$ERR")"; then
+            echo "Could not read state to resolve the shared-throughput destination — failing closed." >&2
+            cat "$ERR" >&2
+            rm -f "$ERR"
+            exit 1
+          fi
+          if ! printf '%s\n' "$TF_ADDRS" | grep -q 'azurerm_cosmosdb_sql_database\.meatgeek_shared'; then
+            echo "No MG-53 shared-throughput destination database in state — it has not been created, so there is nothing to assert live."
+            rm -f "$ERR"
+            exit 0
+          fi
+
+          # Names come from desired state, never literals. Names, not secrets.
+          if ! RG="$(terraform output -raw resource_group_name 2>"$ERR")" || [ -z "$RG" ]; then
+            echo "Could not resolve resource_group_name from terraform output — failing closed." >&2
+            cat "$ERR" >&2; rm -f "$ERR"; exit 1
+          fi
+          if ! ACCT="$(terraform output -raw cosmos_account_name 2>"$ERR")" || [ -z "$ACCT" ]; then
+            echo "Could not resolve cosmos_account_name from terraform output — failing closed." >&2
+            cat "$ERR" >&2; rm -f "$ERR"; exit 1
+          fi
+          if ! DEST_DB="$(terraform output -raw destination_database_name 2>"$ERR")" || [ -z "$DEST_DB" ]; then
+            echo "Could not resolve destination_database_name from terraform output — failing closed." >&2
+            cat "$ERR" >&2; rm -f "$ERR"; exit 1
+          fi
+          # The offer's RU/s too: the gate expects what Terraform declares, so it
+          # stays right whenever dev.tfvars resizes the offer (#844).
+          if ! EXPECTED_RU="$(terraform output -raw destination_database_throughput 2>"$ERR")" || [ -z "$EXPECTED_RU" ]; then
+            echo "Could not resolve destination_database_throughput from terraform output — failing closed." >&2
+            cat "$ERR" >&2; rm -f "$ERR"; exit 1
+          fi
+          rm -f "$ERR"
+
+          echo "Asserting the live MG-53 destination: account $ACCT, destination db $DEST_DB (resource group $RG), a $EXPECTED_RU RU/s shared offer."
+
+          # The bundle goes only to the gate's stdin. Keep both exit codes: a
+          # collector that could not read is not a gate that found a violation.
+          set +e
+          scripts/collect-live-shared-throughput.sh \
+            --account-name "$ACCT" --resource-group "$RG" \
+            --database-name "$DEST_DB" \
+            | scripts/assert-live-shared-throughput.sh \
+                --expected-throughput "$EXPECTED_RU" --database-name "$DEST_DB" -
+          RC=("${PIPESTATUS[@]}")
+          set -e
+          COLLECT_RC="${RC[0]}"
+          GATE_RC="${RC[1]}"
+
+          if [ "$COLLECT_RC" -ne 0 ]; then
+            echo "Could not COLLECT the live destination read-backs (collector exit $COLLECT_RC) — failing closed. An unreadable destination is not a healthy destination; 'cannot tell' is never 'nothing wrong'. The collector's reasons are above; they name containers and fields only, never values." >&2
+            exit 1
+          fi
+
+          if [ "$GATE_RC" -eq 0 ]; then
+            echo "LIVE SHARED-THROUGHPUT DESTINATION VALID — a manual $EXPECTED_RU RU/s database-level offer exists on $DEST_DB, no destination container holds a dedicated offer, and temperatures is on /deviceId."
+          elif [ "$GATE_RC" -eq 3 ]; then
+            echo "The MG-53 destination is PROVABLY WRONG (gate exit 3) — the named violation(s) are above (they name containers/fields/RU integers only, never values)." >&2
+            echo "A container's partition key path is CREATE-ONLY: a mis-partitioned temperatures container must be REBUILT, not edited. A missing database-level offer or a stray dedicated container offer means the destination was not created as a shared-throughput database." >&2
+            echo "Read: docs/adr/0006-every-container-shares-one-database-offer.md for the shared-throughput decision, and scripts/assert-live-shared-throughput.sh's header for the authority split with tf-static-checks check 20." >&2
+            exit 1
+          else
+            echo "The live shared-throughput gate could not run an assertion to a definite answer (gate exit $GATE_RC) — an operational/assembly failure, NOT a clean destination. Its reasons are above. Failing closed." >&2
+            exit 1
+          fi
+
+      # 14. The saved plan embeds planned values. It is never uploaded; remove it
+      #     rather than rely on runner teardown.
+      - name: Shred the saved plan
+        if: always()
+        run: rm -f apps/infrastructure/tfplan.bin

@@ -47,7 +47,7 @@ $ErrorActionPreference = 'Stop'
 $PinnedVersions = @('2.14.29.0')
 # One partition per Terraform container the tier creates (7, in one shared
 # database) plus headroom. Each container gets one partition, as a container in
-# the deployed 400 RU/s shared database has one physical partition.
+# the deployed shared database (1,000 RU/s at most) has one physical partition.
 $PartitionCount = 10
 $DefaultPartitionCount = 1
 

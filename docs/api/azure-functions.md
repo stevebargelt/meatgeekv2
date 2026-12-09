@@ -92,7 +92,7 @@ on the shared output binding (hub `temperatureHub`):
 
 `rollupTemperatures` and `getCookChart` are the cook chart (HAR-86). A 12-hour
 cook is about 8,640 readings, and reading them all would cost hundreds of RU per
-chart against the shared 400 RU/s offer, so the chart reads a reduced series
+chart against the shared offer, so the chart reads a reduced series
 instead.
 
 - **The trigger.** `app.cosmosDB` on the `temperatures` container

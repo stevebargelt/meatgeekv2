@@ -26,6 +26,7 @@ variables {
   cosmos_account_name = "mgv2-dev-f640e19ae7ab"
   resource_group_name = "meatgeek-v2-dev-rg"
   location            = "westus2"
+  shared_throughput   = 400
 }
 
 # The three parent names, each derivable from input variables alone, so each

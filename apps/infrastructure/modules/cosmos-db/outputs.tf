@@ -35,7 +35,7 @@ output "destination_database_name" {
 }
 
 output "destination_database_throughput" {
-  description = "Database-level shared throughput (RU/s) on the destination database — the single 400 RU/s offer every destination container shares"
+  description = "Database-level shared throughput (RU/s) on the destination database: the single manual offer every destination container shares (var.shared_throughput)"
   value       = azurerm_cosmosdb_sql_database.meatgeek_shared.throughput
 }
 
