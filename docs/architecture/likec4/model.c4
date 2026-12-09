@@ -588,7 +588,7 @@ model {
             24 hours passes 80% of the daily cap (1600 MB in dev), checked hourly. The cap rule
             was proven to fire on 2026-11-25 (HAR-179). device-silent-during-cook (#231) fires
             when the API's deviceSilence timer line in FunctionAppLogs shows silent= above 0 in
-            10 minutes, checked every 5 minutes; not yet shown to fire on dev. The User-journey
+            10 minutes, checked every 5 minutes; proven to fire on dev's real Cooks (#847). The User-journey
             objectives (#598): api-success, lock-screen-activity-updates, reading-to-screen and,
             with browser RUM, sign-in-success. The iOS app's are a Prometheus rule group (ios-rum:
             ios-sign-in-success, ios-reading-to-screen) on the Device metrics workspace, dev only. Each one's query, threshold and
