@@ -68,7 +68,7 @@ PRESENT 0 dash -
 "
 
 # Raise the floor whenever a case is added.
-MIN_CHECKS_PER_SHELL=35
+MIN_CHECKS_PER_SHELL=37
 
 # Resolve each shell to an ABSOLUTE path.
 SHELL_BINS=""
@@ -99,6 +99,13 @@ LEASES_DEDICATED="${WORK}/leases-dedicated-offer.json"
 jq '(.containers[] | select(.name=="leases") | .throughputProbe) = {"queryOk": true, "offerFound": true}' \
    "${NO_OFFER}" > "${LEASES_DEDICATED}" \
   || { echo "FATAL: could not derive the leases dedicated-offer control" >&2; exit 2; }
+
+# Dev's 1000 RU/s shared offer (#844): the clean bundle with only the database
+# offer's RU/s changed. The apply passes Terraform's declared value, so the gate
+# must pass it at 1000 and reject it against the 400 default.
+OFFER_1000="${WORK}/db-offer-1000.json"
+jq '.database.offerProbe.document.resource.throughput = 1000' "${PRESENT}" > "${OFFER_1000}" \
+  || { echo "FATAL: could not derive the 1000 RU/s offer" >&2; exit 2; }
 
 # --- Run-time derived OPERATIONAL-FAILURE documents (fail-closed, exit 1) -----
 # The database probe could not run: fatal, never "it exists".
@@ -290,6 +297,24 @@ for shell_bin in ${SHELL_BINS}; do
       echo "    · the RU comparison provably ran: 400 != 800 named as a database-offer violation"
     else
       echo "  ✗ [non-vacuous] exit 3 but did NOT name database-offer for the RU mismatch" >&2
+      sed 's/^/      /' "${OUT}" >&2
+      failures=$((failures + 1))
+    fi
+  fi
+
+  # A 1000 RU/s offer passes when 1000 is expected, and fails the 400 default.
+  checks=$((checks + 1))
+  "${shell_bin}" "${GATE}" --expected-throughput 1000 --database-name "${DB_NAME}" "${OFFER_1000}" >"${OUT}" 2>&1
+  assert_code "[derived] 1000 RU/s offer vs expected 1000 RU/s" "${EX_PASS}" "$?"
+
+  checks=$((checks + 1))
+  "${shell_bin}" "${GATE}" "${OFFER_1000}" >"${OUT}" 2>&1
+  code=$?
+  if assert_code "[derived] 1000 RU/s offer vs the 400 default" "${EX_VIOLATION}" "${code}"; then
+    if grep -q "VIOLATION \[database-offer\]" "${OUT}"; then
+      echo "    · named the violating subject 'database-offer' (1000 != 400)"
+    else
+      echo "  ✗ [derived] 1000 vs 400: exit 3 but did NOT name database-offer" >&2
       sed 's/^/      /' "${OUT}" >&2
       failures=$((failures + 1))
     fi

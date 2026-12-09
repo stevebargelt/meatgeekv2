@@ -3,8 +3,10 @@
 # creation:
 #   1. The temperatures container's partition key stays ["/deviceId"], matching
 #      the IoT Hub endpoint (docs/adr/0007-readings-are-partitioned-by-the-authenticated-device.md).
-#   2. The 400 RU/s offer is on the DATABASE: `throughput == 400` fails closed if it
-#      is removed (a removed optional value plans as unknown, and the condition errors).
+#   2. The shared offer is on the DATABASE and is var.shared_throughput: the
+#      equality fails closed if it is removed (a removed optional value plans as
+#      unknown, and the condition errors). The input is a manual RU/s that is a
+#      multiple of 100, at least 400 and at most the account cap (#844).
 # It cannot assert that no container has its own throughput: an unset Optional+
 # Computed `throughput` is unknown at plan, which aborts any condition, and `apply`
 # is banned. scripts/assert-live-shared-throughput.sh checks that after each apply.
@@ -23,15 +25,21 @@ variables {
   cosmos_account_name = "mgv2-dev-f640e19ae7ab"
   resource_group_name = "meatgeek-v2-dev-rg"
   location            = "westus2"
+  shared_throughput   = 400
 }
 
 # The single database-level offer: fails closed if removed (unknown errors) or changed.
-run "destination_database_carries_a_single_400_rus_database_level_offer" {
+run "destination_database_carries_a_single_database_level_offer" {
   command = plan
 
   assert {
     condition     = azurerm_cosmosdb_sql_database.meatgeek_shared.throughput == 400
-    error_message = "The destination database azurerm_cosmosdb_sql_database.meatgeek_shared must carry a 400 RU/s DATABASE-level offer (throughput = 400). This single shared offer is what lets the destination containers run with no throughput of their own; remove it and each container silently falls back to its own 400 RU/s minimum — the exact ~2000 RU/s defect MG-53 exists to correct."
+    error_message = "The destination database azurerm_cosmosdb_sql_database.meatgeek_shared must carry a DATABASE-level offer of var.shared_throughput RU/s (400 here). This single shared offer is what lets the destination containers run with no throughput of their own; remove it and each container silently falls back to its own 400 RU/s minimum — the exact ~2000 RU/s defect MG-53 exists to correct."
+  }
+
+  assert {
+    condition     = output.destination_database_throughput == 400
+    error_message = "destination_database_throughput must report the database's offer: the dev apply's live gate expects exactly this value."
   }
 
   # The destination is a NEW database inside the EXISTING account — not a second
@@ -116,4 +124,62 @@ run "destination_containers_reproduce_the_source_definition_shape" {
     condition     = one(azurerm_cosmosdb_sql_container.users_shared.unique_key).paths == toset(["/email"])
     error_message = "The destination users container must reproduce the source unique_key policy (path /email)."
   }
+}
+
+# #844: the offer is sized per environment. Dev's is the whole free-tier grant,
+# 1000 RU/s, which is also the account cap: it must plan, and on the database.
+run "shared_offer_follows_the_input_up_to_the_account_cap" {
+  command = plan
+
+  variables {
+    shared_throughput = 1000
+  }
+
+  assert {
+    condition     = azurerm_cosmosdb_sql_database.meatgeek_shared.throughput == 1000
+    error_message = "shared_throughput = 1000 must reach the database-level offer."
+  }
+
+  assert {
+    condition     = output.destination_database_throughput == 1000
+    error_message = "destination_database_throughput must report 1000 when the offer is 1000."
+  }
+
+  assert {
+    condition     = one(azurerm_cosmosdb_account.main.capacity).total_throughput_limit == 1000
+    error_message = "Raising the shared offer must not move the account cap: it stays at the free-tier grant, 1000 RU/s."
+  }
+}
+
+# Over the account cap: the account would refuse the offer at apply, so the plan refuses it.
+run "shared_offer_over_the_account_cap_is_refused" {
+  command = plan
+
+  variables {
+    shared_throughput = 1100
+  }
+
+  expect_failures = [var.shared_throughput]
+}
+
+# Under Cosmos's 400 RU/s database minimum.
+run "shared_offer_under_400_is_refused" {
+  command = plan
+
+  variables {
+    shared_throughput = 300
+  }
+
+  expect_failures = [var.shared_throughput]
+}
+
+# Manual offers are set in steps of 100 RU/s.
+run "shared_offer_off_a_multiple_of_100_is_refused" {
+  command = plan
+
+  variables {
+    shared_throughput = 450
+  }
+
+  expect_failures = [var.shared_throughput]
 }

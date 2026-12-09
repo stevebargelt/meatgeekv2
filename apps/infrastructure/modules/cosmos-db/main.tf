@@ -23,6 +23,11 @@ locals {
   # Every Reading's TTL, 7 days. See the comment on the temperatures
   # container's default_ttl and ADR 0001.
   readings_default_ttl_seconds = 604800
+
+  # The account's total provisioned throughput cap, the free-tier grant.
+  # var.shared_throughput's validation reads it: an offer above it would fail at
+  # apply, so the plan refuses it first.
+  account_throughput_limit = 1000
 }
 
 resource "azurerm_cosmosdb_account" "main" {
@@ -74,7 +79,7 @@ resource "azurerm_cosmosdb_account" "main" {
   # capped at 1000 RU/s, the free-tier grant. total_throughput_limit updates the
   # account in place; it never replaces it.
   capacity {
-    total_throughput_limit = 1000
+    total_throughput_limit = local.account_throughput_limit
   }
 
   tags = var.tags
@@ -87,9 +92,11 @@ resource "azurerm_cosmosdb_account" "main" {
 # =============================================================================
 # meatgeek_shared — the shared-throughput database
 # =============================================================================
-# One 400 RU/s offer at the database level, shared by every container; none
-# declares its own. A database created without a shared offer cannot acquire one
-# later (docs/adr/0006-every-container-shares-one-400-rus-offer.md).
+# One manual offer at the database level, shared by every container; none
+# declares its own. Its size is var.shared_throughput, per environment: dev 1000
+# RU/s (the free-tier grant), prod 400. A database created without a shared
+# offer cannot acquire one later
+# (docs/adr/0006-every-container-shares-one-database-offer.md).
 # scripts/assert-live-shared-throughput.sh checks the offers and the temperatures
 # partition key after each apply. The composite indexes were copied from the V1
 # containers and not redesigned for the routed envelope.
@@ -99,9 +106,9 @@ resource "azurerm_cosmosdb_sql_database" "meatgeek_shared" {
   resource_group_name = azurerm_cosmosdb_account.main.resource_group_name
   account_name        = azurerm_cosmosdb_account.main.name
 
-  # One database-level offer: up to 25 containers share this 400 RU/s pool, so
-  # the seven containers below carry no throughput of their own.
-  throughput = 400
+  # One database-level offer: up to 25 containers share this pool, so the seven
+  # containers below carry no throughput of their own. Manual, never autoscale.
+  throughput = var.shared_throughput
 
   # Reaches the account by configured name: `.id` trigger (docs/adr/0014-replacement-triggers-name-the-parents-id.md).
   lifecycle {

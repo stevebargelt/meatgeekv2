@@ -232,7 +232,8 @@ refuses the run otherwise.
 **Shared-throughput destination database (MG-53), repointed by the MG-62
 cutover.** The module also creates a second, parallel database,
 `azurerm_cosmosdb_sql_database.meatgeek_shared` (`${resource_prefix}-shared-db`),
-with a single 400 RU/s offer at the **database** level shared by five
+with a single offer at the **database** level (400 RU/s then; dev's is 1,000
+since #844) shared by five
 definition-faithful twin containers (`*_shared`). This corrects a wrong mental
 model in the original per-container comments — Cosmos has no mechanism for one
 container to draw on a sibling's throughput, so a database with no shared
@@ -253,10 +254,10 @@ ceiling) to the account as an in-place update — see the mandatory two-phase
 apply runbook in
 [COSMOS-COST-STRATEGY.md](../../apps/infrastructure/COSMOS-COST-STRATEGY.md#mg-54-cleanup-mandatory-two-phase-apply-delete-before-limit).
 The destination twins and every `destination_*` output are untouched. See the
-[MG-53 shared-throughput destination ADR](../../docs/adr/0006-every-container-shares-one-400-rus-offer.md)
+[MG-53 shared-throughput destination ADR](../../docs/adr/0006-every-container-shares-one-database-offer.md)
 for the create-only partition-key reasoning for `temperatures_shared` and the
 live post-create gate that proves the destination once it exists, and the
-[MG-62 cutover ADR](../../docs/adr/0006-every-container-shares-one-400-rus-offer.md)
+[MG-62 cutover ADR](../../docs/adr/0006-every-container-shares-one-database-offer.md)
 for the repoint itself and the accompanying `tf-static-checks` check 20
 re-keying.
 
@@ -563,7 +564,7 @@ and authenticated-smoke-test procedure.
 > the IoT ingest path cannot drift onto two different names (**MG-51**). Both
 > consumers were repointed from the source database onto the MG-53
 > shared-throughput destination as a matched pair by the **MG-62** cutover —
-> see the [MG-62 cutover ADR](../../docs/adr/0006-every-container-shares-one-400-rus-offer.md).
+> see the [MG-62 cutover ADR](../../docs/adr/0006-every-container-shares-one-database-offer.md).
 >
 > The cooks **container** name travels the same way, as its own plain app
 > setting, `COSMOSDB_COOKS_CONTAINER_NAME` (**MG-59**): required with no

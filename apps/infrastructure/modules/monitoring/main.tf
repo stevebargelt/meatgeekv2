@@ -182,7 +182,7 @@ resource "azurerm_monitor_metric_alert" "function_failure_rate" {
 }
 
 # Cosmos throttling fires only when sustained: more than 50 429s in 15 minutes.
-# Single 429s are expected on the 400 RU/s free tier (the SDK retries them), and
+# Single 429s are expected on the free-tier shared offer (the SDK retries them), and
 # 50 in 15 minutes is 8x the worst 15-minute window seen across a week of deploys.
 resource "azurerm_monitor_metric_alert" "cosmos_429_rate" {
   name                = "${var.resource_prefix}-cosmos-429-rate"

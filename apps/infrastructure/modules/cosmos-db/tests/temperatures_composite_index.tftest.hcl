@@ -21,6 +21,7 @@ variables {
   cosmos_account_name = "mgv2-dev-f640e19ae7ab"
   resource_group_name = "meatgeek-v2-dev-rg"
   location            = "westus2"
+  shared_throughput   = 400
 }
 
 run "temperatures_has_the_device_then_enqueued_time_composite_index" {

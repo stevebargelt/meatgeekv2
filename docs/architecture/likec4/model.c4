@@ -465,7 +465,7 @@ model {
       data = store 'Cosmos DB' {
         #live
         technology 'Cosmos DB for NoSQL, one shared-throughput database'
-        description 'Seven containers in one shared-throughput database (400 RU/s), its name Terraform-owned (COSMOSDB_DATABASE_NAME = module.cosmos_db.destination_database_name, the MG-53 shared-throughput destination that the MG-62 cutover moved both dev consumers onto). The setting has no default, so the app can never be deployed pointed at a database that does not exist (MG-51). Access by managed identity only.'
+        description 'Seven containers in one shared-throughput database (1,000 RU/s in dev, 400 in prod), its name Terraform-owned (COSMOSDB_DATABASE_NAME = module.cosmos_db.destination_database_name, the MG-53 shared-throughput destination that the MG-62 cutover moved both dev consumers onto). The setting has no default, so the app can never be deployed pointed at a database that does not exist (MG-51). Access by managed identity only.'
 
         devices = collection 'devices' {
           technology 'partition /id'

@@ -50,11 +50,12 @@ import { defineProofs, ProofFailure } from '../lib/proof';
  * the self-test keeps their live values.
  *
  * `intervalMs` — the gap simdevice leaves between send starts. The `temperatures`
- * container has no throughput of its own: it shares ONE 400 RU/s
- * database-level offer with the other four containers
- * (`apps/infrastructure/modules/cosmos-db/main.tf`, `throughput = 400` on the
- * shared database), and IoT Hub's routed writes are paid from that same offer.
- * The top-up may use at most half of it: 200 RU/s. At ~10 RU per routed write
+ * container has no throughput of its own: it shares ONE database-level offer
+ * with the other containers (`apps/infrastructure/modules/cosmos-db/main.tf`,
+ * `throughput = var.shared_throughput` on the shared database: 1000 RU/s in dev,
+ * 400 in prod, #844), and IoT Hub's routed writes are paid from that same
+ * offer. The top-up may use at most half of the smaller one, 400 RU/s:
+ * 200 RU/s. At ~10 RU per routed write
  * that is at most 20 writes/s, so at least 1000 ms / 20 = 50 ms between sends.
  * With `--inflight` above 1 simdevice starts a send at most once per interval,
  * whatever the acknowledgement latency, so the rate never exceeds 20/s.

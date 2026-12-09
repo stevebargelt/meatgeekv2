@@ -4,7 +4,8 @@
  * Every emulator spec, in every run and every concurrent copy of the suite, uses
  * ONE database and ONE container per Terraform container: a shared-throughput
  * database, as the deployed one is (`meatgeek_shared` in
- * apps/infrastructure/modules/cosmos-db/main.tf: one 400 RU/s offer, containers
+ * apps/infrastructure/modules/cosmos-db/main.tf: one manual offer, 1000 RU/s in
+ * dev and 400 in prod, containers
  * with no throughput of their own), holding containers under their Terraform
  * names. They are created on first use and never deleted; the CI emulator is
  * thrown away with its job.

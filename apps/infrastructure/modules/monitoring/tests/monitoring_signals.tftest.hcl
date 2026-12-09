@@ -132,7 +132,7 @@ run "function_failure_alert_targets_app_insights_requests_failed" {
 }
 
 # HAR-155 — the Cosmos throttling alert fires only on sustained throttling.
-# A single 429 is expected on the 400 RU/s free tier during deploys (the SDK
+# A single 429 is expected on the free-tier shared offer during deploys (the SDK
 # retries it); the alert needs more than 50 throttled requests in 15 minutes.
 run "cosmos_429_alert_fires_only_on_sustained_throttling" {
   command = plan

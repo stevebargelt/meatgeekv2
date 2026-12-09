@@ -415,8 +415,8 @@ These are the alerts live in dev today. All of them except the subscription budg
 ### `cosmos-429-rate` (severity 2)
 
 - **Condition:** Cosmos `TotalRequests` with `StatusCode` = `429`, `Count` > `50` over a 15-minute window (`PT15M`), checked every 5 minutes (`PT5M`).
-- **Means:** throttling is sustained, beyond the brief bursts a deploy's live acceptance suite causes, which the SDK retries. Dev runs on the Cosmos free tier at 400 RU/s, and single 429s there are normal.
-- **Do:** check `NormalizedRUConsumption`, and the 429s split by collection and operation (`TotalRequests` split by `CollectionName` and `OperationType`, filtered to `StatusCode` 429). Check `function-failure-rate` for requests that failed after retries. Find the caller that is hot. Do not raise dev throughput; dev stays on the free tier.
+- **Means:** throttling is sustained, beyond the brief bursts a deploy's live acceptance suite causes, which the SDK retries. Dev runs on the Cosmos free tier with a 1,000 RU/s shared offer (#844), and single 429s there are normal: a one-second burst can still pass it.
+- **Do:** check `NormalizedRUConsumption`, and the 429s split by collection and operation (`TotalRequests` split by `CollectionName` and `OperationType`, filtered to `StatusCode` 429). Check `function-failure-rate` for requests that failed after retries. Find the caller that is hot. Do not raise dev throughput: its offer is already the whole free-tier grant and the account cap.
 - **Tuning evidence (HAR-155):** over 2026-11-16 to 2026-11-23, the old rule (any 429 in 5 minutes) would have fired 59 times and the new rule 0 times. The worst 15-minute window had 6 throttles.
 
 ### `function-failure-rate` (severity 2)
