@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -964,9 +965,96 @@ func TestAdd_LogsOutOfRangeWithARunningTotal(t *testing.T) {
 	h.logs.mu.Lock()
 	all := h.logs.buf.String()
 	h.logs.mu.Unlock()
-	for _, v := range []string{"2409", "5000", "-900"} {
-		if strings.Contains(all, v) {
-			t.Errorf("a refused value (%s) reached the logs:\n%s", v, all)
+	if found := refusedValuesIn(t, all, refusedTemps); len(found) > 0 {
+		t.Errorf("a refused value reached the logs: %v\n%s", found, all)
+	}
+}
+
+// refusedTemps are the out-of-range temperatures the test above adds; none
+// may reach a log line.
+var refusedTemps = []string{"2409", "5000", "-900"}
+
+// logIDFields are the fields a log line's own machinery fills with random or
+// clock-derived text. A refused value cannot reach the logs through them, so
+// refusedValuesIn skips them: a trace_id may hold "5000" by chance (#860).
+var logIDFields = map[string]bool{
+	telemetry.LogFieldTraceID: true,
+	telemetry.LogFieldSpanID:  true,
+	"time":                    true,
+}
+
+// refusedValuesIn returns each needle found in the values of the JSON log
+// lines in logs, nested values and keys included, numbers written the way
+// strconv writes them, and the top-level ID and time fields skipped.
+func refusedValuesIn(t *testing.T, logs string, needles []string) []string {
+	t.Helper()
+	var texts []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				texts = append(texts, k)
+				walk(e)
+			}
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		case float64:
+			texts = append(texts, strconv.FormatFloat(v, 'f', -1, 64))
+		case string:
+			texts = append(texts, v)
 		}
+	}
+	for _, l := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if l == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("log line is not JSON: %q", l)
+		}
+		for k, v := range m {
+			if logIDFields[k] {
+				continue
+			}
+			texts = append(texts, k)
+			walk(v)
+		}
+	}
+	var found []string
+	for _, n := range needles {
+		for _, s := range texts {
+			if strings.Contains(s, n) {
+				found = append(found, n)
+				break
+			}
+		}
+	}
+	return found
+}
+
+// The check above looks at a log line's values, not its raw text: an ID that
+// happens to hold a refused value's digits passes, and the value itself in
+// any field, nested or inside a string, fails (#860).
+func TestRefusedValuesIn(t *testing.T) {
+	for _, c := range []struct {
+		name, line string
+		want       []string
+	}{
+		{"an ID holds the digits", `{"msg":"out_of_range","count":2,"total":3,"fields":["smoker","food1"],"trace_id":"75d774b596ae5000319f10ee6d071369","span_id":"fb02-9002409c","time":"2026-12-10T05:00:00Z"}`, nil},
+		{"a number field", `{"msg":"out_of_range","temp":5000,"trace_id":"00"}`, []string{"5000"}},
+		{"a decimal", `{"msg":"out_of_range","temp":2409.9}`, []string{"2409"}},
+		{"a negative inside a string", `{"msg":"smoker at -900F"}`, []string{"-900"}},
+		{"nested", `{"msg":"x","reading":{"temps":[225,{"food1":5000}]}}`, []string{"5000"}},
+		{"a nested trace_id is not skipped", `{"msg":"x","reading":{"trace_id":"5000"}}`, []string{"5000"}},
+		{"a key", `{"msg":"x","5000":true}`, []string{"5000"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := refusedValuesIn(t, c.line+"\n", refusedTemps); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("refusedValuesIn = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
