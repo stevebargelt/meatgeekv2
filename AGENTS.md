@@ -101,8 +101,8 @@ terraform -chdir=modules/cosmos-db test
 The job also runs each tested module, the bootstrap tests and the gate fixtures: `node tools/test-repeat/test-repeat.mjs
 list` prints each with its command. The `infrastructure` Nx targets `init`, `plan`, `apply`, `destroy` use real state.
 
-iOS (needs a Mac with Xcode 26 and an iPhone 17 simulator; the `ios` workflow, `ios.yml`, runs on `macos-26` only when
-a pull request or push touches `apps/ios/**` or `libs/api-specs/spec/**`):
+iOS (needs a Mac with Xcode 26 and an iPhone 17 simulator; the `iOS` workflow, `ios.yml`, starts on every pull request
+and builds on `macos-26` only when it or a push touches `apps/ios/**`, `libs/api-specs/spec/**` or `ios.yml`):
 
 ```sh
 xcodebuild test -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek \
@@ -160,14 +160,20 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   with `-lockfile=readonly`, so a provider change updates the lock file in the same pull request.
 - Secrets never enter the repository. Local API settings go in the untracked `apps/api/local.settings.json` or in
   environment variables.
-- Check required to merge (branch protection on `main`): `check` alone, the last job in `ci.yml`. It needs every other
+- Checks required to merge (branch protection on `main`): `check`, the last job in `ci.yml`, and `ios`, the last job
+  in `ios.yml` (#869). `check` needs every other
   CI/CD Pipeline job and fails when any of them failed or was cancelled; a skipped job counts as passing
   (`shell-portability` runs on a pull request or a push to `main` only when it changes a shell script; see
   [shell checks](docs/development/ci-cd.md#shell-and-workflow-checks)). A new job in `ci.yml` goes in `check`'s
   `needs` (`libs/api-interfaces/src/lib/ci-check-job.spec.ts` fails until it does), and `check` is never renamed.
-  Outside CI/CD Pipeline nothing gates the merge: `ios.yml` runs on the iOS paths only (one run per pull request or
-  per push to `main`: a newer push cancels the older run), and `mutation.yml` (a comment of surviving mutants) on
-  changes to `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` only.
+  `ios.yml` stays outside CI/CD Pipeline, so dev apply and the deploys never wait on a simulator. It starts on every
+  pull request: its `changes` job decides on Linux whether `apps/ios/**`, `libs/api-specs/spec/**` or `ios.yml`
+  changed, the macOS jobs skip when none did, and `ios` (always runs) passes then, and otherwise only when every iOS
+  job passed (`libs/api-interfaces/src/lib/ios-workflow-gate.spec.ts`). A newer push cancels the older run. A pull
+  request that touches those paths waits on both checks: `.github/agent-runner/wait-checks.sh <pr> --check check
+--check ios` (the script cannot read branch protection with the runner's token, so without `--check` it waits on
+  `check` alone). `mutation.yml` (a comment of surviving mutants) gates nothing; it runs on changes to
+  `apps/api/src`, `apps/web/src`, or a `.go` file of `apps/data-pusher` or `apps/device-controller` only.
   `security-scan`'s `npm audit` and Snyk steps are `continue-on-error`; Snyk
   runs only on push to `main`, so `SNYK_TOKEN` never reaches a pull request run.
 

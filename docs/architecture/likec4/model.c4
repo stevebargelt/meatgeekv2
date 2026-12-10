@@ -1041,9 +1041,11 @@ model {
         (actionlint and zizmor) and `shell-portability` (macOS bash 3.2 and dash, only when a change
         touches a shell script); and last `check`, the one job branch protection requires: it
         needs every other job and fails when any failed or was cancelled (a skipped job passes).
-        Also here, though in its own workflow (`ios.yml`) that runs only when a change touches
-        `apps/ios` or `libs/api-specs/spec`, that no required check waits on, and that nothing after
-        a merge waits on: `ios` (HAR-160, HAR-169, HAR-171): on `macos-26` with Xcode 26.6, the
+        Also here, though in its own workflow (`ios.yml`) that nothing after a merge waits on: it
+        starts on every pull request, its `changes` job decides on Linux whether `apps/ios`,
+        `libs/api-specs/spec` or `ios.yml` changed, and its last job `ios`, the second check
+        branch protection requires (#869), passes when none did and otherwise only when every iOS
+        job passed. `build-and-test` (HAR-160, HAR-169, HAR-171): on `macos-26` with Xcode 26.6, the
         `MeatGeek` scheme built while the iPhone simulator boots, then MeatGeekKitTests,
         MeatGeekLiveTests, MeatGeekTelemetryTests and MeatGeekCrashReportsTests (Swift Testing),
         MeatGeekActivityTests and MeatGeekMSALTests (XCTest, hosted in the app, real MSAL), and
