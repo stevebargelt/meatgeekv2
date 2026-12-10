@@ -2,12 +2,20 @@ name: iOS
 
 # The iOS app's build and tests (apps/ios), out of CI/CD Pipeline so the
 # post-merge dev apply and deploys, which wait on that pipeline, never wait on
-# an iPhone simulator. It runs only when something the app is built from
-# changes: the app itself, or the OpenAPI spec its client is generated from.
+# an iPhone simulator. It builds and tests only when something the app is
+# built from changes: the app itself, the OpenAPI spec its client is generated
+# from, or this workflow.
+#
+# #869: on a pull request it starts every time, so its last job, `ios`, always
+# reports, and main's branch rule can require it next to `check`. A path filter
+# on pull_request would leave a required `ios` pending for ever on a pull
+# request that touches no iOS path. `changes` decides on Linux in seconds; with
+# no iOS path changed, every macOS job skips and `ios` passes. A push to main is
+# still path filtered: nothing requires a check there.
 #
 # It runs every test target. The stub UI tests (MeatGeekUITests) run on a push
 # to main, and on a pull request only when it changes apps/ios/MeatGeek/ or
-# apps/ios/MeatGeekUITests/. Not a required check.
+# apps/ios/MeatGeekUITests/.
 on:
   push:
     branches: [main]
@@ -17,10 +25,6 @@ on:
       - '.github/workflows/ios.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'apps/ios/**'
-      - 'libs/api-specs/spec/**'
-      - '.github/workflows/ios.yml'
 
 permissions:
   contents: read
@@ -34,10 +38,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # #869: whether an iOS path changed. On a push it is always true (the push
+  # trigger's path filter already decided). On a pull request, the checkout is
+  # GitHub's merge commit of the pull request into the base branch's tip, so
+  # its first parent is that tip and `git diff HEAD^1 HEAD` lists exactly the
+  # files the pull request changes. Keep IOS_PATHS and the push paths the same.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ios: ${{ steps.diff.outputs.ios }}
+    steps:
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Did an iOS path change
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          IOS_PATHS: '^(apps/ios/|libs/api-specs/spec/|\.github/workflows/ios\.yml$)'
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then
+            ios=true
+          else
+            files="$(git diff --name-only HEAD^1 HEAD)"
+            matched="$(printf '%s\n' "$files" | grep -E "$IOS_PATHS" || true)"
+            if [ -n "$matched" ]; then ios=true; else ios=false; fi
+            echo "iOS paths changed:"
+            printf '%s\n' "${matched:-  (none)}"
+          fi
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios"
+
   # The Node scripts under apps/ios/scripts (the Live Activity test-push kit,
   # #248) and their tests: Node built-ins only, so no install. On Linux, not
   # the macOS runner, so it is done in seconds. Skips while there are none.
   ios-scripts:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -56,12 +101,14 @@ jobs:
         run: node --test 'apps/ios/scripts/test/**/*.test.mjs'
 
   # Builds the iOS app and runs the `MeatGeek` scheme's tests in the simulator.
-  # No signing, no secret, no OIDC, so it runs on fork pull requests. Path
-  # filtered: a skipped workflow reports no check at all, so nothing shows green
-  # in its place. macos-26 is arm64; when its image drops XCODE_APP or
-  # IOS_SIMULATOR (see the runner-images macos-26-arm64 readme), change both here
-  # and in apps/ios/README.md.
-  ios:
+  # No signing, no secret, no OIDC, so it runs on fork pull requests. Skips when
+  # `changes` finds no iOS path; the `ios` gate below reports either way.
+  # macos-26 is arm64; when its image drops XCODE_APP or IOS_SIMULATOR (see the
+  # runner-images macos-26-arm64 readme), change both here and in
+  # apps/ios/README.md.
+  build-and-test:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
@@ -280,3 +327,36 @@ jobs:
           path: ${{ runner.temp }}/MeatGeek.xcresult
           if-no-files-found: warn
           retention-days: 7
+
+  # `ios` is the context main's branch rule requires next to `check` (#869). Do not rename it; a new job goes in its `needs`.
+  # It always runs, on Linux, and reads the other jobs' results: it passes
+  # when `changes` found no iOS path (every other job skipped), and otherwise
+  # only when every job it needs succeeded. A failed or cancelled `changes`
+  # fails it.
+  ios:
+    needs: [changes, ios-scripts, build-and-test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every iOS job passed, or no iOS path changed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if [ "$(printf '%s\n' "$NEEDS" | jq -r '.changes.result')" != success ]; then
+            echo "::error::changes did not succeed, so whether an iOS path changed is unknown."
+            exit 1
+          fi
+          if [ "$(printf '%s\n' "$NEEDS" | jq -r '.changes.outputs.ios')" != true ]; then
+            echo "No iOS path changed: nothing to build."
+            exit 0
+          fi
+          failed="$(printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success") | "\(.key) (\(.value.result))"')"
+          if [ -n "$failed" ]; then
+            echo "::error::iOS jobs that did not pass: $(printf '%s' "$failed" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "Every iOS job passed."
