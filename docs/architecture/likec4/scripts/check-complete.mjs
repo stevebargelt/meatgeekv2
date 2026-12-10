@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Completeness check for the LikeC4 model: everything the API runs on its own, and every
-// message it pushes, is named somewhere in the model.
+// Completeness check for the LikeC4 model: everything the API runs on its own, every
+// message it pushes, and every GitHub Actions workflow is named somewhere in the model.
 //
 // Usage: node scripts/check-complete.mjs [workspace-dir] [repo-root]
 //   (defaults: this package's directory, and the repository three levels above it)
@@ -10,12 +10,18 @@
 //
 //   1. every non-HTTP function apps/api/src/main.ts registers (app.timer, app.eventHub,
 //      app.cosmosDB, …): they run with no request, so no route list shows them;
-//   2. every SignalR message under `x-signalr.messages` in libs/api-specs/spec/openapi.yaml.
+//   2. every SignalR message under `x-signalr.messages` in libs/api-specs/spec/openapi.yaml;
+//   3. every workflow file in .github/workflows/, by its file name (`ci.yml`): the Delivery
+//      pipeline names each on the element that is that workflow (#867). A file name counts
+//      only whole: `ios.yml` inside `agent-ios.yml` or `ios.yml.bak` does not. A file staged in
+//      .github/staged-workflows/ counts too, so the pull request that adds a workflow fails,
+//      not main after the merge installs it.
 //
 // HTTP routes are left out: the model groups them by area, and contract.spec.ts already keeps
-// routes and the contract in step. Exit codes: 0 clean, 1 missing names, 2 a source unreadable.
+// routes and the contract in step. Exit codes: 0 clean, 1 missing names, 2 a source unreadable
+// or empty.
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,22 +60,50 @@ export function signalrMessages(openapiYaml) {
   return names;
 }
 
-/** The names no model text mentions as a whole word and the allowlist does not excuse. */
+/** The workflow files among a directory's entries, as [{ kind, name, fileName: true }], sorted. */
+export function workflowFiles(entries) {
+  return entries
+    .filter(f => /^[^.].*\.ya?ml$/.test(f))
+    .sort()
+    .map(name => ({ kind: 'workflow', name, fileName: true }));
+}
+
+const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A pattern that finds `name` as a whole word or, for a file name, as a whole file name. */
+function wholeName({ name, fileName }) {
+  if (fileName)
+    // A file name ends at anything but a name character, or a dot that ends a sentence.
+    return new RegExp(`(^|[^A-Za-z0-9_.-])${escape(name)}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`);
+  return new RegExp(`(^|[^A-Za-z0-9_])${escape(name)}([^A-Za-z0-9_]|$)`);
+}
+
+/** The names no model text mentions whole and the allowlist does not excuse. */
 export function missingNames(required, modelText, allowlist) {
-  return required.filter(({ name }) => {
-    if (Object.hasOwn(allowlist, name)) return false;
-    const word = new RegExp(`(^|[^A-Za-z0-9_])${name}([^A-Za-z0-9_]|$)`);
-    return !word.test(modelText);
+  return required.filter(item => {
+    if (Object.hasOwn(allowlist, item.name)) return false;
+    return !wholeName(item).test(modelText);
   });
 }
 
 function main() {
   const workspace = resolve(process.argv[2] ?? join(SCRIPTS, '..'));
   const repo = resolve(process.argv[3] ?? join(workspace, '..', '..', '..'));
-  let mainTs, openapi, modelText, allowlist;
+  let mainTs, openapi, modelText, allowlist, workflows;
   try {
     mainTs = readFileSync(join(repo, 'apps/api/src/main.ts'), 'utf8');
     openapi = readFileSync(join(repo, 'libs/api-specs/spec/openapi.yaml'), 'utf8');
+    const staged = join(repo, '.github/staged-workflows');
+    workflows = [
+      ...workflowFiles(readdirSync(join(repo, '.github/workflows'))).map(w => ({
+        ...w,
+        from: '.github/workflows',
+      })),
+      ...(existsSync(staged) ? workflowFiles(readdirSync(staged)) : []).map(w => ({
+        ...w,
+        from: '.github/staged-workflows',
+      })),
+    ].filter((w, i, all) => all.findIndex(o => o.name === w.name) === i);
     modelText = readdirSync(workspace)
       .filter(f => f.endsWith('.c4'))
       .map(f => readFileSync(join(workspace, f), 'utf8'))
@@ -85,25 +119,32 @@ function main() {
     name,
     from: 'libs/api-specs/spec/openapi.yaml x-signalr',
   }));
-  if (triggers.length === 0 || messages.length === 0) {
+  if (triggers.length === 0 || messages.length === 0 || workflows.length === 0) {
     console.error(
-      `check-complete: found ${triggers.length} API triggers and ${messages.length} SignalR messages; ` +
+      `check-complete: found ${triggers.length} API triggers, ${messages.length} SignalR messages ` +
+        `and ${workflows.length} workflow files; ` +
         'a source moved or its shape changed, so this check would pass by finding nothing'
     );
     process.exit(2);
   }
-  const missing = missingNames([...triggers, ...messages], modelText, allowlist);
+  const missing = missingNames([...triggers, ...messages, ...workflows], modelText, allowlist);
   if (missing.length > 0) {
     for (const m of missing)
       console.error(
-        `check-complete: ${m.kind} '${m.name}' (${m.from}) is not named in the model. ` +
-          `Name it in model.c4 on the element that runs or carries it, or add it to ` +
-          `scripts/complete-allowlist.json with the reason it does not belong.`
+        m.kind === 'workflow'
+          ? `check-complete: workflow file '${m.from}/${m.name}' is not named in the model. ` +
+              `Name it by its file name in model.c4 on its element in the Delivery pipeline ` +
+              `(delivery), or add '${m.name}' to scripts/complete-allowlist.json with the reason ` +
+              `it does not belong.`
+          : `check-complete: ${m.kind} '${m.name}' (${m.from}) is not named in the model. ` +
+              `Name it in model.c4 on the element that runs or carries it, or add it to ` +
+              `scripts/complete-allowlist.json with the reason it does not belong.`
       );
     process.exit(1);
   }
   console.log(
-    `check-complete: OK (${triggers.length} API triggers, ${messages.length} SignalR messages named)`
+    `check-complete: OK (${triggers.length} API triggers, ${messages.length} SignalR messages, ` +
+      `${workflows.length} workflow files named)`
   );
 }
 

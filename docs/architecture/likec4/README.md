@@ -58,10 +58,17 @@ the first that exits `1`:
 3. `scripts/selftest-complete.mjs`, the completeness check's own tests;
 4. `scripts/check-complete.mjs`, which fails when something the API runs on its own
    (each non-HTTP function `apps/api/src/main.ts` registers: timers, Event Hub and
-   Cosmos change-feed triggers) or a SignalR message in `libs/api-specs/spec/openapi.yaml`
-   (`x-signalr.messages`) is named nowhere in the model. Name it on the element that
-   runs or carries it. Something that does not belong in the model goes in
-   `scripts/complete-allowlist.json` with the reason as its value.
+   Cosmos change-feed triggers), a SignalR message in `libs/api-specs/spec/openapi.yaml`
+   (`x-signalr.messages`), or a workflow file in `.github/workflows/` is named nowhere in
+   the model. Name a trigger or message on the element that runs or carries it, and a
+   workflow by its file name (`ci.yml`) on its element in the Delivery pipeline
+   (`delivery`); a file name counts only whole (`ios.yml` inside `agent-ios.yml` does
+   not). A workflow staged in `.github/staged-workflows/` counts too, so the pull request
+   that adds one fails, not `main` after the merge installs it. It names each missing one;
+   a missing workflow by its path. Something that does
+   not belong in the model goes in `scripts/complete-allowlist.json` with the reason as
+   its value (a workflow by its file name). It exits `2` when it finds no triggers, no
+   messages or no workflow files, so a moved source cannot make it pass.
 5. `scripts/selftest-operations.mjs`, the operations check's own tests;
 6. `scripts/check-operations.mjs`, which names operations by their `operationId` and fails,
    naming each one and the file and line it was found at, when:

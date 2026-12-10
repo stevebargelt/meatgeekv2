@@ -3,7 +3,7 @@
 // Exits 0 only when every case gives the expected answer.
 
 import assert from 'node:assert/strict';
-import { apiTriggers, missingNames, signalrMessages } from './check-complete.mjs';
+import { apiTriggers, missingNames, signalrMessages, workflowFiles } from './check-complete.mjs';
 
 const mainTs = `
 app.http('getCook', { route: 'cooks/{id}' });
@@ -68,6 +68,60 @@ const cases = [
   [
     'an allowlisted name passes without a mention',
     () => assert.deepEqual(missingNames([{ name: 'x' }], '', { x: 'reason' }), []),
+  ],
+  [
+    'workflow files: only .yml and .yaml files, by file name, sorted',
+    () =>
+      assert.deepEqual(
+        workflowFiles(['web.yaml', 'README.md', 'ci.yml', '.keep']).map(w => w.name),
+        ['ci.yml', 'web.yaml']
+      ),
+  ],
+  [
+    'a workflow file named nowhere is missing, by its file name',
+    () =>
+      assert.deepEqual(
+        missingNames(
+          workflowFiles(['ci.yml', 'mutation.yml']),
+          'ci.yml runs on a pull request',
+          {}
+        ).map(m => m.name),
+        ['mutation.yml']
+      ),
+  ],
+  [
+    'a workflow file counts as a path, in a list, or at the end of a sentence',
+    () =>
+      assert.deepEqual(
+        missingNames(
+          workflowFiles(['ci.yml', 'ios.yml', 'hat.yml']),
+          "technology '.github/workflows/ci.yml, ios.yml'\nhat.yml.",
+          {}
+        ),
+        []
+      ),
+  ],
+  [
+    'a workflow file inside a longer file name does not count (ios.yml in agent-ios.yml, ios.yml.bak)',
+    () =>
+      assert.deepEqual(
+        missingNames(workflowFiles(['ios.yml']), 'agent-ios.yml and ios.yml.bak', {}).map(
+          m => m.name
+        ),
+        ['ios.yml']
+      ),
+  ],
+  [
+    'the dot in a file name is literal (ciXyml is not ci.yml)',
+    () =>
+      assert.deepEqual(
+        missingNames(workflowFiles(['ci.yml']), 'ciXyml', {}).map(m => m.name),
+        ['ci.yml']
+      ),
+  ],
+  [
+    'an allowlisted workflow file passes without a mention',
+    () => assert.deepEqual(missingNames(workflowFiles(['x.yml']), '', { 'x.yml': 'reason' }), []),
   ],
 ];
 

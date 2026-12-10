@@ -41,6 +41,20 @@ model {
     '''
   }
 
+  sentry = external 'Sentry' {
+    #live
+    description '''
+      Crash reporting for the iOS app (#223, #845): the project `meatgeek-ios` in the owner's
+      organization on sentry.io, free Developer plan. Receives the app's crashes, app hangs and
+      watchdog terminations and its widget extension's crashes, and the dSYMs the build uploads.
+      Nothing else of MeatGeek reports to it; OpenTelemetry stays the tracing. Code on `main`
+      since #807 and #859; no event has been recorded arriving yet: the owner checks 223.1 (an
+      app crash, symbolicated, its breadcrumb's trace id found in App Insights) and 845.1 (the
+      widget extension's test event) prove it (docs/monitoring/observability.md).
+    '''
+    link https://github.com/stevebargelt/meatgeekv2/blob/main/docs/monitoring/observability.md#ios-crashes-and-hangs-sentry 'iOS crashes and hangs (Sentry)'
+  }
+
   meatgeek = system 'MeatGeek V2' {
     description 'BBQ temperature monitoring: readings from the smoker to the cloud, cooks, devices and recipes per user.'
 
@@ -624,7 +638,7 @@ model {
 
     mobile = mobileapp 'iOS app' {
       #live
-      technology 'Swift 6, SwiftUI, iOS 18.0+; MSAL for iOS 2.18.1 (auth code + PKCE, system browser); swift-openapi-generator client from libs/api-specs/spec; SignalR-Client-Swift 1.2.1; Swift Charts'
+      technology 'Swift 6, SwiftUI, iOS 18.0+; MSAL for iOS 2.18.1 (auth code + PKCE, system browser); swift-openapi-generator client from libs/api-specs/spec; SignalR-Client-Swift 1.2.1; Swift Charts; OpenTelemetry Swift 3.0.0 (#714); Sentry Cocoa 9.9.0 (#223)'
       description '''
         Sign in with Entra (MSAL in the system browser, tokens in MSAL's keychain cache, no
         secret; registration `meatgeek-v2-dev-ios`, HAR-159, HAR-162); a Devices tab (each
@@ -1007,8 +1021,9 @@ model {
     description 'GitHub Actions on meatgeekv2. Credentials never meet unmerged code.'
 
     ci = workflow 'CI/CD Pipeline' {
+      technology '.github/workflows/ci.yml; ios.yml'
       description '''
-        On every pull request and push to main: lint and test (including `nx test api-specs`,
+        `ci.yml`, on every pull request and push to main: lint and test (including `nx test api-specs`,
         which fails when the iOS app's committed OpenAPI bundle has drifted from
         `libs/api-specs/spec`, HAR-161); the Cosmos emulator tests on the
         Windows-native emulator (`api-cosmos-emulator` on `windows-2025`; emulator 2.14.29.0,
@@ -1020,14 +1035,21 @@ model {
         wall-clock read, a per-wait deadline, a fixed port, or a `| grep -q` under pipefail, with
         a reviewed exception list (HAR-127, HAR-128); and `web-e2e`: Playwright drives the web
         app's main path against the built app, with Entra, the API and SignalR faked at the
-        network edge, so it needs no secret and no environment (`contents: read` only). Also here,
-        though in its own workflow (`ios.yml`) that runs only when a change touches `apps/ios` or
-        `libs/api-specs/spec`, and that nothing after a merge waits on: `ios` (HAR-160, HAR-169,
-        HAR-171): on `macos-26` with Xcode 26.6, the `MeatGeek` scheme built while the iPhone
-        simulator boots, then MeatGeekKitTests and MeatGeekLiveTests (Swift Testing),
-        MeatGeekActivityTests and MeatGeekMSALTests (XCTest, hosted in the app, real MSAL), and on
-        main only MeatGeekUITests (XCUITest) against the in-process stub API, then a build-only of MeatGeekLiveUITests (the
-        live proof, which never runs here); simulator signing only (no team, no certificate), no
+        network edge, so it needs no secret and no environment (`contents: read` only);
+        `architecture-model` (this model's `npm run check`); `shellcheck`, `workflow-lint`
+        (actionlint and zizmor) and `shell-portability` (macOS bash 3.2 and dash, only when a change
+        touches a shell script); and last `check`, the one job branch protection requires: it
+        needs every other job and fails when any failed or was cancelled (a skipped job passes).
+        Also here, though in its own workflow (`ios.yml`) that runs only when a change touches
+        `apps/ios` or `libs/api-specs/spec`, that no required check waits on, and that nothing after
+        a merge waits on: `ios` (HAR-160, HAR-169, HAR-171): on `macos-26` with Xcode 26.6, the
+        `MeatGeek` scheme built while the iPhone simulator boots, then MeatGeekKitTests,
+        MeatGeekLiveTests, MeatGeekTelemetryTests and MeatGeekCrashReportsTests (Swift Testing),
+        MeatGeekActivityTests and MeatGeekMSALTests (XCTest, hosted in the app, real MSAL), and
+        MeatGeekUITests (XCUITest) against the in-process stub API on every push to main and on a
+        pull request that changes `apps/ios/MeatGeek/` or `apps/ios/MeatGeekUITests/`; it fails
+        when a target it ran ran no tests; then a build-only of MeatGeekLiveUITests (the live
+        proof, which never runs here); simulator signing only (no team, no certificate), no
         secret, `contents: read`, and $0 because the repository is public. Never receives a
         device credential.
       '''
@@ -1047,9 +1069,19 @@ model {
       link https://github.com/stevebargelt/meatgeekv2/tree/main/tools/test-repeat 'Source'
     }
     apply = workflow 'Apply Dev Infrastructure' {
-      description 'Started by a green CI run on main. A run for a superseded commit succeeds without applying.'
+      technology '.github/workflows/infra-apply-dev.yml, Terraform, environment development'
+      description '''
+        Started by a green CI run on main. A run for a superseded commit succeeds without applying.
+        Plans against dev state, then the destroy guard (`scripts/tf-plan-destroy-guard.sh`, fail
+        closed, on the saved plan; #720, #805, ADR 0018) refuses any delete, forced replace or
+        forget that `apps/infrastructure/destroy-authorization.txt` does not authorise by an exact
+        action-qualified token committed in that same commit (or, on a by-hand recovery run, the
+        `authorized_changes` input), and opens a `needs-owner` issue when it refuses. Then it
+        applies to `meatgeek-v2-dev-rg` and fails on drift (a second plan that must be empty).
+      '''
     }
     deploy = workflow 'Deploy Dev App' {
+      technology '.github/workflows/app-deploy-dev.yml'
       description 'Started by a successful apply. Publishes the API bundle for the commit that was applied, then runs the acceptance and web-acceptance jobs in parallel. The live iOS proof is not one of its jobs (HAR-170).'
     }
     acceptance = workflow 'Acceptance' {
@@ -1161,7 +1193,117 @@ model {
       link https://github.com/stevebargelt/meatgeekv2/tree/main/apps/data-pusher/cmd/simdevice 'Source'
     }
 
+    webDeploy = workflow 'Deploy Web Production' {
+      #live
+      technology '.github/workflows/web-deploy-prod.yml, Vercel CLI, environment vercel-production'
+      description '''
+        The only path to the web app's production (#568). After a green CI run of a push to main,
+        for the newest green main commit: deploys only when a commit since the one production
+        serves (`/version.json`) changed a web build input (`tools/vercel/web-inputs.txt`;
+        `tools/vercel/should-deploy.sh` decides), so a failed or skipped deploy is caught up by the
+        next. Builds `apps/web` on the runner and uploads it with the Vercel CLI. By hand
+        (`workflow_dispatch`) it deploys main's tip whatever changed.
+      '''
+    }
+
+    prodDeploy = workflow 'Prod deploys (off)' {
+      #scaffold
+      technology '.github/workflows/app-deploy-prod.yml, infra-deploy-prod.yml, environment production'
+      description '''
+        Prod is API-only, and nothing deploys it today. `app-deploy-prod.yml` (Deploy Prod App)
+        would publish the Function App after a green CI run of a push to main, but only when the
+        repository variable `PROD_DEPLOY_ENABLED` is `true`; it is not set, so the job skips.
+        `infra-deploy-prod.yml` (Deploy Prod Infrastructure) is dispatched by hand and only plans:
+        prod's apply is not activated. Both sign in by OIDC through the production environment's
+        own identity, never a stored secret.
+      '''
+    }
+
+    applyWatch = workflow 'Watch Dev Apply' {
+      #live
+      technology '.github/workflows/infra-dev-apply-watch.yml, scripts/dev-apply-lag-check.sh'
+      description '''
+        Every 6 hours (at :41) and on demand. Goes red when a green main commit has been left
+        unapplied to dev for over 2 hours after its CI finished (a superseded skip behind a red CI
+        applies nothing, and nothing else goes red; MG-38), or when the APIs cannot be read. It
+        never applies; the owner runs the apply's recovery path. The read-only GITHUB_TOKEN only:
+        no Azure login, no secret.
+      '''
+    }
+
+    mutation = workflow 'Mutation testing' {
+      #live
+      technology '.github/workflows/mutation.yml, StrykerJS, Gremlins'
+      description '''
+        A review signal, never a gate (#413, #417): no required check waits on it. On a pull
+        request that changes `apps/api/src`, `apps/web/src` or a Go file of the data-pusher or the
+        device-controller, it mutates only the changed lines and posts or updates one comment
+        listing the uncovered and surviving mutants. Nightly at 06:47 UTC and by hand, each whole
+        TypeScript project, incrementally, and uploads the StrykerJS reports. The repository
+        variable `MUTATION_TESTING_DISABLED` turns it off.
+      '''
+    }
+
+    architectureSite = workflow 'Publish Architecture Site' {
+      #live
+      technology '.github/workflows/architecture-site.yml, likec4 build, GitHub Pages'
+      description '''
+        On every push to main: runs this model's `npm run check`, builds it and publishes it to
+        https://stevebargelt.github.io/meatgeekv2/. A model that fails its check is never
+        published. No Azure login, no secret.
+      '''
+      link https://stevebargelt.github.io/meatgeekv2/ 'Architecture site'
+    }
+
+    collectorRelease = workflow 'Collector' {
+      #live
+      technology '.github/workflows/collector.yml, OCB, Go'
+      description '''
+        Runs when `apps/collector` or the workflow changes: checks the Device's collector manifest
+        and sample config, builds the linux arm64 and armv7 binaries with SHA256SUMS, and measures
+        the arm64 binary idle. On a push to main it publishes them as the GitHub release
+        `collector-v<version>`, which onboarding installs from. A release is never replaced: a
+        rebuild must match its SHA256SUMS. Not a required check.
+      '''
+    }
+
+    hardware = workflow 'HAT and Case' {
+      #live
+      technology '.github/workflows/hat.yml, case.yml; KiCad 10, CadQuery'
+      description '''
+        The Device's hardware as code, each only when its files change; neither is a required
+        check. `hat.yml` (HAT): `apps/hat/check.sh` regenerates the schematic and netlist, runs the
+        netlist, board and CPL tests, the KiCad round trip and the electrical rules check, and
+        writes the JLCPCB BOM. `case.yml` (Case): `apps/case/check.sh` tests the case against the
+        HAT's board file and `apps/case/build.sh` builds the print files (artifact
+        `case-print-files`).
+      '''
+    }
+
+    agents = workflow 'Agent runner' {
+      #live
+      technology '.github/workflows/agent*.yml, Claude Code; installed from the Kit (stevieb-kit)'
+      description '''
+        The coding agents that work for the owner. `agent.yml` implements an issue labelled
+        `ready-for-agent` once nothing blocks it and ends in a draft pull request (or a comment and
+        `ready-for-human`); `agent-review.yml` reviews each draft, pushes fixes, marks it ready and,
+        unless something holds it for the owner, turns on auto-merge; `agent-docs.yml` is the
+        weekly docs pass over `docs/doc-map.md`; `agent-checks.yml` keeps the one Owner checks issue
+        and proves its `[dev]` items after each deploy and daily; `agent-mention.yml` answers an
+        `@claude` comment; `agent-update-branch.yml` merges main into an agent pull request that no
+        longer merges cleanly; `agent-install-workflows.yml` moves a merged
+        `.github/staged-workflows/` file into `.github/workflows/` (the agent's token cannot write
+        there) and fails a stale staged copy; `agent-architecture.yml` proposes one deepening
+        opportunity each weekday, where its repository variable allows. Each file is installed
+        from the Kit; change the template there.
+      '''
+    }
+
     ci -[event]-> apply 'workflow_run, main only'
+    ci -[event]-> webDeploy 'workflow_run, main only'
+    ci -[event]-> prodDeploy 'workflow_run, main only (skips: PROD_DEPLOY_ENABLED unset)'
+    applyWatch -> apply 'compares the last applied SHA with the newest green main SHA'
+    agents -> ci 'opens and updates pull requests'
     apply -[event]-> deploy 'workflow_run'
     deploy -> acceptance 'needs: deploy'
     deploy -> webAcceptance 'needs: deploy'
@@ -1247,10 +1389,32 @@ model {
   owner -> meatgeek.mobile 'watches a cook live, reviews cooks' {
     description 'Also claims a device with its claim code, and releases it, as in the web app.'
   }
+  meatgeek.mobile -> sentry 'crashes, app hangs and watchdog terminations; the widget extension\'s crashes; dSYMs' {
+    #live
+    technology 'Sentry Cocoa 9.9.0 (MeatGeekCrashReports, the only code that links it); sentry CLI for dSYMs'
+    description '''
+      Started at launch by `AppComposition.make`, and in the `MeatGeekWidgets` extension (the
+      lock-screen activity, #845) by `MeatGeekWidgetsBundle.init()`, only when the build has a DSN
+      and the process is not a test. The DSN lives in the untracked
+      `apps/ios/Config/Sentry.local.xcconfig`, so CI's builds and every test run (unit, stub UI,
+      live proof, verify) have Sentry off. Environment `dev`, release
+      `com.meatgeek.ios@<version>+<build>`, tag `process: app` or `process: widgets`. The extension
+      reports crashes only (no hang or watchdog tracking in an extension). Each API call adds a
+      breadcrumb (category `api`: method, path, status, and the `trace_id` its `traceparent`
+      carried). Sends no traces, no `sentry-trace` or `baggage` header, no failed-request events,
+      no session replay, screenshots, view hierarchy or PII. The app's "Upload dSYMs to Sentry"
+      build phase (`apps/ios/scripts/sentry-upload-dsyms.sh`) uploads the app's and the
+      extension's dSYMs; it skips without `SENTRY_ORG` and `SENTRY_PROJECT`, as in CI. Delivery not
+      proven yet: owner checks 223.1 and 845.1.
+    '''
+  }
   smoker -> meatgeek.edge.controller 'RTD sensor readings'
   meatgeek.cloud.api.easyauth -> entra 'validates access tokens'
   team -> delivery.ci 'pull requests'
   team -> delivery.testRepeat 'pull requests'
+  team -> delivery.agents 'labels issues ready-for-agent, reads and merges the agents\' pull requests'
+  delivery.webDeploy -> vercel 'vercel build --prod, then vercel deploy --prebuilt --prod'
+  delivery.collectorRelease -> meatgeek.edge.otelcol 'release collector-v<version>, installed by onboarding (onboard-pi.sh)'
   delivery.apply -> meatgeek 'terraform apply (dev)'
   delivery.deploy -> meatgeek.cloud.api 'publishes the bundle'
   delivery.acceptance -> meatgeek.cloud.api 'live acceptance probes'

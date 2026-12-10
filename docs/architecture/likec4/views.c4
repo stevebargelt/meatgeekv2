@@ -33,7 +33,7 @@ views {
     description 'Everything that runs. Both apps are live: the web app on Vercel, the iOS app from Xcode against dev (not distributed). The API signs for the Apple push service through the dev Key Vault. Grey dotted is not built, with no decision.'
     include *
     include edge.*, cloud.*, cloud.ingest.*, cloud.observability.*
-    include owner, smoker, entra, vercel, apns
+    include owner, smoker, entra, vercel, apns, sentry
     include delivery.simdevice
   }
 
@@ -114,9 +114,11 @@ views {
     description '''
       CI/CD Pipeline runs on every pull request and push to main: lint and test, the Cosmos
       emulator tests on `windows-2025`, builds, Terraform validation, the security scan, the
-      `no-real-time` guard and `web-e2e`. `ios` runs in its own workflow on `macos-26`, only
+      `no-real-time` guard, `web-e2e`, the architecture model and the shell and workflow checks;
+      its last job, `check`, is the one branch protection requires. `ios` runs in its own workflow on `macos-26`, only
       when a change touches the iOS app or the API spec: the iOS app's tests in a simulator
-      against the in-process stub, the UI tests on main only; nothing waits on it. Test repeat
+      against the in-process stub, the UI tests on every push to main and on a pull request
+      that changes the app or its UI tests; nothing waits on it. Test repeat
       (`test-repeat.yml`) runs nightly on main: each non-live suite changed since its last run 50
       times in a row, every suite on Sundays; a failing suite opens an issue, and it starts
       nothing. A green CI run on main starts the apply, then the deploy and its two
@@ -127,10 +129,16 @@ views {
       whatever dev is serving, and a failure of it blocks no deploy. It never runs at the same
       time as `web-acceptance` (both sign in as the same TOTP user; one concurrency group). It
       runs the same leak check over its raw log before it uploads `ios-acceptance-screenshots`.
+      The apply's destroy guard refuses any unauthorised delete or forced replace. A green CI
+      run on main also starts the web deploy to Vercel (only when the web changed) and the prod
+      deploy, which skips (off). Beside the path: the dev-apply watch, mutation testing, the
+      architecture site, the collector release, the HAT and case checks, and the agent runner,
+      which opens the pull requests CI checks. Every file in `.github/workflows/` is named on one
+      of these elements (`check-complete.mjs`).
     '''
     include *
     include acceptance.*
-    include team, meatgeek, meatgeek.web, meatgeek.mobile, entra, vercel
+    include team, meatgeek, meatgeek.web, meatgeek.mobile, entra, vercel, meatgeek.edge.otelcol
   }
 
   view deviceUpdates {
