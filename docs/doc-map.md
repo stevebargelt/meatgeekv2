@@ -25,7 +25,7 @@ The docs that describe the running system, each with the source it must agree wi
     edge saying what is sent and what is not.
 - **Watch:** `apps/api/src/**`, `apps/web/src/**`, `apps/ios/**`, `apps/data-pusher/**`,
   `apps/device-controller/**`, `apps/infrastructure/**`, `libs/api-specs/spec/**`,
-  `.github/workflows/**`
+  `.github/workflows/**`, `docs/monitoring/observability.md`
 - **Enforced by:** `npm --prefix docs/architecture/likec4 run check`: the model is valid, live
   and decided are kept apart, and every API timer, trigger, SignalR message and workflow file
   is named (`check-complete.mjs`; workflow files since #867). `check-operations.mjs` (#810) fails when an operationId in

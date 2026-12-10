@@ -133,8 +133,8 @@ views {
       run on main also starts the web deploy to Vercel (only when the web changed) and the prod
       deploy, which skips (off). Beside the path: the dev-apply watch, mutation testing, the
       architecture site, the collector release, the HAT and case checks, and the agent runner,
-      which opens the pull requests CI checks. Every file in `.github/workflows/` is named on one
-      of these elements (`check-complete.mjs`).
+      which opens the pull requests CI checks. Each file in `.github/workflows/` is named on its
+      element here; `check-complete.mjs` fails when one is named nowhere in the model.
     '''
     include *
     include acceptance.*

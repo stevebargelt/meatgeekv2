@@ -50,7 +50,8 @@ model {
       Nothing else of MeatGeek reports to it; OpenTelemetry stays the tracing. Code on `main`
       since #807 and #859; no event has been recorded arriving yet: the owner checks 223.1 (an
       app crash, symbolicated, its breadcrumb's trace id found in App Insights) and 845.1 (the
-      widget extension's test event) prove it (docs/monitoring/observability.md).
+      widget extension's test event), open in the Owner checks issue (#645), prove it; the tests
+      themselves are in docs/monitoring/observability.md.
     '''
     link https://github.com/stevebargelt/meatgeekv2/blob/main/docs/monitoring/observability.md#ios-crashes-and-hangs-sentry 'iOS crashes and hangs (Sentry)'
   }
@@ -1051,7 +1052,8 @@ model {
         when a target it ran ran no tests; then a build-only of MeatGeekLiveUITests (the live
         proof, which never runs here); simulator signing only (no team, no certificate), no
         secret, `contents: read`, and $0 because the repository is public. Never receives a
-        device credential.
+        device credential. Beside it, `ios-scripts` runs the Node tests of `apps/ios/scripts` on
+        Linux.
       '''
     }
     testRepeat = workflow 'Test repeat' {
@@ -1396,8 +1398,10 @@ model {
       Started at launch by `AppComposition.make`, and in the `MeatGeekWidgets` extension (the
       lock-screen activity, #845) by `MeatGeekWidgetsBundle.init()`, only when the build has a DSN
       and the process is not a test. The DSN lives in the untracked
-      `apps/ios/Config/Sentry.local.xcconfig`, so CI's builds and every test run (unit, stub UI,
-      live proof, verify) have Sentry off. Environment `dev`, release
+      `apps/ios/Config/Sentry.local.xcconfig`, so CI's builds and every test run have Sentry off
+      in the app. The extension sees only its own environment, so a live-proof or verify run of a
+      build with the DSN (a Mac holding that file) starts Sentry in the extension while the app's
+      stays off; UI tests never start the extension. Environment `dev`, release
       `com.meatgeek.ios@<version>+<build>`, tag `process: app` or `process: widgets`. The extension
       reports crashes only (no hang or watchdog tracking in an extension). Each API call adds a
       breadcrumb (category `api`: method, path, status, and the `trace_id` its `traceparent`

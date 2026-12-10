@@ -68,6 +68,20 @@ export function workflowFiles(entries) {
     .map(name => ({ kind: 'workflow', name, fileName: true }));
 }
 
+/**
+ * The workflow files of a repository: .github/workflows/ and, when it exists,
+ * .github/staged-workflows/, each with the directory it came from (`from`). A file in both counts
+ * once, from .github/workflows/. Throws when .github/workflows/ is unreadable.
+ */
+export function repoWorkflows(repo) {
+  const dirs = ['.github/workflows', '.github/staged-workflows'].filter(
+    (dir, i) => i === 0 || existsSync(join(repo, dir))
+  );
+  return dirs
+    .flatMap(from => workflowFiles(readdirSync(join(repo, from))).map(w => ({ ...w, from })))
+    .filter((w, i, all) => all.findIndex(o => o.name === w.name) === i);
+}
+
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A pattern that finds `name` as a whole word or, for a file name, as a whole file name. */
@@ -93,17 +107,7 @@ function main() {
   try {
     mainTs = readFileSync(join(repo, 'apps/api/src/main.ts'), 'utf8');
     openapi = readFileSync(join(repo, 'libs/api-specs/spec/openapi.yaml'), 'utf8');
-    const staged = join(repo, '.github/staged-workflows');
-    workflows = [
-      ...workflowFiles(readdirSync(join(repo, '.github/workflows'))).map(w => ({
-        ...w,
-        from: '.github/workflows',
-      })),
-      ...(existsSync(staged) ? workflowFiles(readdirSync(staged)) : []).map(w => ({
-        ...w,
-        from: '.github/staged-workflows',
-      })),
-    ].filter((w, i, all) => all.findIndex(o => o.name === w.name) === i);
+    workflows = repoWorkflows(repo);
     modelText = readdirSync(workspace)
       .filter(f => f.endsWith('.c4'))
       .map(f => readFileSync(join(workspace, f), 'utf8'))
