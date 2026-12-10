@@ -9,24 +9,31 @@ The docs that describe the running system, each with the source it must agree wi
 - **Doc:** `docs/architecture/likec4/*.c4`
 - **Source:** `apps/api/src/main.ts`, `apps/api/src/functions/**`, `libs/api-specs/spec/**`,
   `apps/web/src/**`, `apps/ios/MeatGeek*/**`, `apps/data-pusher/**`, `apps/device-controller/**`,
-  `apps/infrastructure/**/*.tf`
+  `apps/infrastructure/**/*.tf`, `.github/workflows/**`, `docs/monitoring/observability.md`
+  (external services such as Sentry)
 - **Claims:**
   - every part of the API, web app, iOS app and Device the model draws exists, and each
     relationship (what it reads, writes, pushes or calls) is what the code does;
   - every Azure resource drawn exists in Terraform under the name the model gives it;
   - `#live` only on what is on `main` and deployed; `#decided`, `#notBuilt`, `#scaffold` as
     README.md's honesty convention says;
-  - issue numbers and figures in descriptions (intervals, thresholds, sampling) match the code.
+  - issue numbers and figures in descriptions (intervals, thresholds, sampling) match the code;
+  - the Delivery pipeline (`delivery`) names every workflow file in `.github/workflows/` on the
+    element that is that workflow, or `scripts/complete-allowlist.json` gives the reason it
+    does not, and each element's triggers, jobs and gates are what its workflow does;
+  - every external service the apps send to (Sentry from the iOS app) is an element with an
+    edge saying what is sent and what is not.
 - **Watch:** `apps/api/src/**`, `apps/web/src/**`, `apps/ios/**`, `apps/data-pusher/**`,
-  `apps/device-controller/**`, `apps/infrastructure/**`, `libs/api-specs/spec/**`
+  `apps/device-controller/**`, `apps/infrastructure/**`, `libs/api-specs/spec/**`,
+  `.github/workflows/**`, `docs/monitoring/observability.md`
 - **Enforced by:** `npm --prefix docs/architecture/likec4 run check`: the model is valid, live
-  and decided are kept apart, and every API timer, trigger and SignalR message is named
-  (`check-complete.mjs`). `check-operations.mjs` (#810) fails when an operationId in
+  and decided are kept apart, and every API timer, trigger, SignalR message and workflow file
+  is named (`check-complete.mjs`; workflow files since #867). `check-operations.mjs` (#810) fails when an operationId in
   `libs/api-specs/spec/` is not named inside the API element, or an operation the web
   (`api.<METHOD>('<path>')`) or iOS (`api.<operationId>(`) client calls is not named on that
   client's edges to the API.
   Check by hand what it does not: relationships, resources, figures.
-- **Last verified:** 2026-12-07 (weekly pass), changed in #824 (Devices' liveness read, live panel states, Key Vault live, traced-fetch, Device RED metrics, observability view figures)
+- **Last verified:** 2026-12-10, changed in #867 (Sentry and its edge from the iOS app; the iOS app's OpenTelemetry Swift and Sentry Cocoa versions; the Delivery pipeline checked against every workflow: `ci`'s jobs and iOS targets, the apply's destroy guard, and the web and prod deploys, dev-apply watch, mutation testing, architecture site, collector release, HAT and case, and agent runner drawn)
 
 ## Observability
 
