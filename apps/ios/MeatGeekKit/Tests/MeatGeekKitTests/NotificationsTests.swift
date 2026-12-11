@@ -628,13 +628,40 @@ struct NotificationDeliveryTests {
                 NotificationDelivery.onMain({
                     await Task.yield()
                     log.add(Self.onMainThread() ? "work on main" : "work off main")
-                }, then: {
+                }, keepingAlive: .none, then: {
                     log.add(Self.onMainThread() ? "done on main" : "done off main")
                     finished.resume(returning: log.entries)
                 })
             }
         }
         #expect(seen == ["work on main", "done on main"])
+    }
+
+    /// #884: iOS suspended an app it started in the background for
+    /// Acknowledge while the acknowledge still waited (on the session's
+    /// restore, the API, the Notification it adds), with the completion
+    /// handler not yet called. Background time held across the whole of it
+    /// keeps the app running until iOS is told the response is handled.
+    @Test("the background time is held from before the work starts until after the completion handler, and the same one is ended")
+    func holdsBackgroundTime() async {
+        let log = Log()
+        let time = BackgroundTime(
+            begin: { log.add("begin"); return 7 },
+            end: { held in log.add("end \(held)") }
+        )
+        let seen = await withCheckedContinuation { (finished: CheckedContinuation<[String], Never>) in
+            NotificationDelivery.onMain({
+                log.add("work starts")
+                await Task.yield()
+                log.add("work ends")
+            }, keepingAlive: time, then: {
+                log.add("done")
+                // `end` runs right after this, on the main actor: hop on to
+                // it so the log includes it.
+                Task { @MainActor in finished.resume(returning: log.entries) }
+            })
+        }
+        #expect(seen == ["begin", "work starts", "work ends", "done", "end 7"])
     }
 
     @Test("a tap on the alert opens its cook; Acknowledge acknowledges its Milestone or Alarm; anything else does nothing")
