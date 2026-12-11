@@ -474,7 +474,8 @@ Notification titled "Stub API" (`POST /cooks/<id>/milestones/<id>/acknowledge
 `MEATGEEK_UI_TEST_POST_MILESTONE=<cook id>/<milestone id>/<seconds>` schedules
 a Milestone Notification with the push's category and payload keys. iOS starts
 a swiped-away app for an action without the test's environment, so a Debug
-build keeps these two keys in `UserDefaults` until a UI-test launch without
+build keeps `MEATGEEK_UI_TEST=1` and `MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS=1`
+(not the Milestone to post) in `UserDefaults` until a UI-test launch without
 them. The `testAcknowledgeMilestoneFromNotification…` UI tests use it with the
 app open, swiped away, and after the cook stopped (owner checks 293.6 and
 293.5). Delivery by APNs and how a Focus shows a Notification are Apple's, not

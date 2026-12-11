@@ -24,9 +24,10 @@ public import MeatGeekAPI
 ///   due that many seconds later, then shows one titled `scheduledTitle`.
 ///
 /// iOS starts a swiped-away app for an action without the test's launch
-/// environment, so the two keys above are kept in `UserDefaults` while they
-/// are set (`environment(launched:defaults:)`); a UI-test launch without
-/// them removes them.
+/// environment, so the mode's two keys (`MEATGEEK_UI_TEST` and `systemKey`,
+/// not `postMilestoneKey`) are kept in `UserDefaults` while they are set
+/// (`environment(launched:defaults:)`); a UI-test launch without them
+/// removes them.
 public enum UITestNotifications {
     public static let systemKey = "MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS"
     public static let postMilestoneKey = "MEATGEEK_UI_TEST_POST_MILESTONE"

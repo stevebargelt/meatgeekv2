@@ -95,8 +95,11 @@ struct UITestNotificationsTests {
         }
         await port.chooseAcknowledge(MilestoneAlert(cookID: "seeded-cook-1", milestoneID: "seeded-milestone-1"))
         #expect(app.notifications.lastAcknowledgement == nil)
-        let (api, _) = StubAPI.uiTestWithLive(clock: StubClock())
-        let output = try await api.getCook(.init(path: .init(cookId: N.notifiedCookID)))
+        // The app's own stub, once signed in, has no notified cook.
+        await app.session.signIn()
+        let output = try await app.session.perform { api in
+            try await api.getCook(.init(path: .init(cookId: N.notifiedCookID)))
+        }
         guard case .notFound = output else {
             Issue.record("the notified cook is served: \(output)")
             return
