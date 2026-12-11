@@ -21,6 +21,9 @@ import {
   minuteStart,
   smokerText,
   storedChartHoldsSmoker,
+  CHART_CLAIM_SKEW_MS,
+  firstChartMinute,
+  waitForFirstChartMinute,
   waitForStoredDip,
   waitForPanelLeftLive,
   PROOF_READING_INTERVAL_S,
@@ -922,6 +925,82 @@ describe('the dropped connection (#878)', () => {
     expect(storedChartHoldsSmoker({ points: [{}] }, 150)).toBe(false);
     expect(storedChartHoldsSmoker({ points: [] }, 150)).toBe(false);
     expect(storedChartHoldsSmoker({}, 150)).toBe(false);
+  });
+
+  describe('waitForFirstChartMinute (#891)', () => {
+    function clock(start: number) {
+      let t = start;
+      const sleeps: number[] = [];
+      return {
+        sleeps,
+        now: () => t,
+        sleep: async (ms: number) => {
+          sleeps.push(ms);
+          t += ms;
+        },
+      };
+    }
+
+    it('the chart starts at the first whole minute at or after the claim', () => {
+      expect(firstChartMinute(Date.parse('2026-12-11T05:08:13.300Z'))).toBe(
+        Date.parse('2026-12-11T05:09:00.000Z')
+      );
+      expect(firstChartMinute(Date.parse('2026-12-11T05:09:00.000Z'))).toBe(
+        Date.parse('2026-12-11T05:09:00.000Z')
+      );
+    });
+
+    it('a claim and a drop in the same minute: waits past the next minute, so every dip Reading is in a minute the chart shows', async () => {
+      // Run 48717403241: claimDevice 201 at 05:08:13.30, the dip stamped from 05:08:28.9.
+      const claimedAt = Date.parse('2026-12-11T05:08:13.300Z');
+      const c = clock(Date.parse('2026-12-11T05:08:28.900Z'));
+      const result = await waitForFirstChartMinute({ ...c, claimedAt });
+      expect(CHART_CLAIM_SKEW_MS).toBe(2_000);
+      expect(c.sleeps).toEqual([31_100]);
+      expect(result).toEqual({ waitedMs: 31_100 });
+      const args = dipSimDeviceArgs(c.now(), 6);
+      const start = Date.parse(args[args.indexOf('--start') + 1]);
+      expect(start).toBe(Date.parse('2026-12-11T05:09:00.000Z'));
+      expect(start).toBeGreaterThanOrEqual(firstChartMinute(claimedAt));
+    });
+
+    it('a drop already in the first chart minute does not wait', async () => {
+      const claimedAt = Date.parse('2026-12-11T05:08:13.300Z');
+      const c = clock(Date.parse('2026-12-11T05:09:00.000Z'));
+      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 0 });
+      expect(c.sleeps).toEqual([]);
+    });
+
+    it("a runner clock behind the API's: a claim just before a boundary on the runner waits for the minute after it", async () => {
+      // The runner saw the 201 at 05:08:59.000; with its clock 1.5 s behind,
+      // the API stored claimedAt at 05:09:00.500, so the chart starts at 05:10.
+      const claimedAt = Date.parse('2026-12-11T05:08:59.000Z');
+      const c = clock(Date.parse('2026-12-11T05:09:00.000Z'));
+      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 60_000 });
+      expect(c.now()).toBe(firstChartMinute(claimedAt + 1_500));
+    });
+
+    it('a claim on a minute boundary waits for the next minute, since the API may have stored it just after', async () => {
+      const claimedAt = Date.parse('2026-12-11T05:09:00.000Z');
+      const c = clock(Date.parse('2026-12-11T05:09:00.500Z'));
+      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 59_500 });
+    });
+
+    it('never waits longer than a minute and the skew allowance', async () => {
+      const claimedAt = Date.parse('2026-12-11T05:07:58.001Z');
+      const c = clock(claimedAt);
+      const { waitedMs } = await waitForFirstChartMinute({ ...c, claimedAt });
+      expect(waitedMs).toBeLessThanOrEqual(60_000 + CHART_CLAIM_SKEW_MS);
+      expect(waitedMs).toBe(61_999);
+    });
+
+    it('refuses a claim time ahead of the clock it is waited on', async () => {
+      const c = clock(Date.parse('2026-12-11T05:08:00.000Z'));
+      await expect(
+        waitForFirstChartMinute({ ...c, claimedAt: Date.parse('2026-12-11T05:08:30.000Z') })
+      ).rejects.toThrow("the claim's time is 30000 ms ahead of the clock it is waited on");
+      expect(c.sleeps).toEqual([]);
+    });
   });
 
   describe('waitForStoredDip', () => {
