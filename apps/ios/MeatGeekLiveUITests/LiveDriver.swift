@@ -167,6 +167,16 @@ enum LivePoll {
         }
     }
 
+    /// #899: a wait between looks that keeps the test's main run loop turning,
+    /// for a look that reads `XCUIApplication.state`. XCTest delivers the
+    /// app's state changes on that run loop, so behind `Thread.sleep` (the
+    /// default) `state` stays at its last value: after Home it read
+    /// `.runningForeground` for 20 s, while one turn of the run loop read
+    /// `.runningBackground` within 1.3 s (iPhone 17, iOS 26.5).
+    static func turningRunLoop(_ interval: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(interval))
+    }
+
     /// `find` for a condition: whether `holds` became true by `deadline`.
     static func holds(
         by deadline: Date, every: TimeInterval = LiveBound.poll,
