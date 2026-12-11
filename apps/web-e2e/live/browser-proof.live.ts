@@ -1,6 +1,11 @@
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
+import { ConnectionSwitch } from './connection-switch';
 import {
+  DIP_SMOKER_F,
+  dipSimDeviceArgs,
+  displayTemperature,
   distinctiveSmokerF,
+  minuteStart,
   smokerText,
   heardSince,
   isAncestorCommit,
@@ -10,7 +15,9 @@ import {
   newestWebCommit,
   readLiveEnv,
   waitForBuild,
+  waitForStoredDip,
   type LiveEnv,
+  type StoredChart,
 } from './helpers';
 import { expectLivePanelConnected } from './live-panel';
 import { signInWithMicrosoft } from './microsoft-sign-in';
@@ -39,6 +46,17 @@ const DEVICE_NAME = 'Web acceptance smoker';
  * docs/development/live-acceptance.md, with the runs it was measured on.
  */
 const PUSH_TIMEOUT_MS = 60_000;
+/** #878: the page's connection back after the release. While it is down, the
+ *  SignalR client's own reconnect tries after 0, 2, 10 and 30 s, then the app
+ *  negotiates again after 2, 5, 10, then every 30 s (live-connection.ts), so
+ *  the next try after the release comes within about 30 s. */
+const RECONNECT_TIMEOUT_MS = 45_000;
+/** #878: one GET /cooks/{cookId}/chart of the stored-dip wait. */
+const CHART_READ_TIMEOUT_MS = 10_000;
+/** #878: the dip's simdevice run, killed after this. */
+const DIP_SEND_TIMEOUT_MS = 60_000;
+/** #878: how many Readings are sent while the page is down. */
+const DIP_COUNT = 6;
 /** The app-side waits after sign-in: the header, GET /devices, GET /cooks, a claim, a release,
  *  the device row's connection text. */
 const APP_TIMEOUT_MS = 30_000;
@@ -131,6 +149,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
   let sim: SimDeviceRun | undefined;
   let api: ApiWatch | undefined;
   let apiBaseUrl = '';
+  let connection: ConnectionSwitch | undefined;
 
   try {
     await test.step('1. wait for the build', async () => {
@@ -166,6 +185,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(config.ok, `GET ${appOrigin}/config.json answered ${config.status}`).toBe(true);
       apiBaseUrl = ((await config.json()) as { apiBaseUrl: string }).apiBaseUrl.replace(/\/+$/, '');
       api = new ApiWatch(page, apiBaseUrl);
+      // #878: before the cook page opens its connection, so step 8 can drop it.
+      connection = await ConnectionSwitch.install(page, apiBaseUrl);
     });
     const watch = api as ApiWatch;
 
@@ -226,7 +247,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     });
 
     let device: DeviceSummary | undefined;
-    /** When step 4's twin sync began, on the runner's clock (HAR-143, step 8). */
+    /** When step 4's twin sync began, on the runner's clock (HAR-143, step 10). */
     let syncedFrom: number | undefined;
     await test.step('4. claim the web device with its code', async () => {
       const credential = env.simdevice;
@@ -317,9 +338,12 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       await expectLivePanelConnected(panel, APP_TIMEOUT_MS);
     });
 
+    /** Step 6's Smoker Probe value (°F). */
+    let pushedSmokerF = 0;
     await test.step('6. a pushed reading reaches the screen', async () => {
       const unit = device?.configuration?.temperatureUnit;
       const smokerF = distinctiveSmokerF(Date.now());
+      pushedSmokerF = smokerF;
       const expected = smokerText(smokerF, unit);
       log(`Sending 10 readings as ${env.deviceId} with smoker ${smokerF} °F`);
 
@@ -435,13 +459,93 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(await page.evaluate(() => 'proofNoReload' in window), 'the page reloaded').toBe(true);
     });
 
-    await test.step('8. stop the cook', async () => {
+    await test.step('8. the open page catches up after its connection drops and comes back (#878)', async () => {
+      const unit = device?.configuration?.temperatureUnit;
+      const frame = page.getByTestId('cook-chart').locator('.chart-frame');
+      const badge = panel.getByTestId('live-badge');
+      // Step 7 set the mark; a reload in this step would drop it too.
+      await expect(
+        frame,
+        "before the drop, the chart does not draw step 6's Readings"
+      ).toHaveAttribute('data-smoker-hi', String(displayTemperature(pushedSmokerF, unit)));
+      // Read as text: a missing attribute must fail here, not pass as Number(null) = 0.
+      const loBefore = await frame.getAttribute('data-smoker-lo');
+      expect(loBefore, 'before the drop, the chart frame has no data-smoker-lo').not.toBeNull();
+      expect(Number(loBefore), 'before the drop, the chart already reaches the dip').not.toBe(
+        displayTemperature(DIP_SMOKER_F, unit)
+      );
+
+      const droppedAt = Date.now();
+      const sw = connection;
+      if (sw === undefined) throw new Error('step 1 did not install the connection switch');
+      const dropped = await sw.drop();
+      expect(dropped, 'the page had no WebSocket open to drop').toBeGreaterThan(0);
+      await expect(badge, 'the live panel did not say Reconnecting… after the drop').toHaveText(
+        'Reconnecting…',
+        { timeout: APP_TIMEOUT_MS }
+      );
+      log(`Dropped the page's connection (${dropped} WebSocket); the panel says Reconnecting…`);
+
+      log(`Sending ${DIP_COUNT} readings as ${env.deviceId} with smoker ${DIP_SMOKER_F} °F`);
+      const run = startSimDevice(
+        env.simdeviceBin,
+        env.simdevice,
+        dipSimDeviceArgs(droppedAt, DIP_COUNT)
+      );
+      sim = run;
+      const killer = setTimeout(() => run.kill(), DIP_SEND_TIMEOUT_MS);
+      const exit = await run.exit.finally(() => clearTimeout(killer));
+      expect(exit.code, `sending the dip: ${simError(exit).message}`).toBe(0);
+      expect(exit.lines, `simdevice did not report ${DIP_COUNT} sent readings`).toBe(DIP_COUNT);
+
+      const chartUrl = `${apiBaseUrl}/cooks/${encodeURIComponent(String(cookId))}/chart`;
+      const stored = await waitForStoredDip({
+        readChart: async () => {
+          const response = await fetch(chartUrl, {
+            headers: { authorization: watch.bearer ?? '' },
+            // A hung read fails as one failed read, so the wait's 60 s cap holds.
+            signal: AbortSignal.timeout(CHART_READ_TIMEOUT_MS),
+          });
+          if (!response.ok) return { status: response.status };
+          const chart: StoredChart = await response.json();
+          return { status: response.status, chart };
+        },
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      });
+      log(`The stored chart held the dip after ${stored.waitedMs} ms (${stored.reads} reads)`);
+      await expect(badge, 'the live panel came back while the connection was down').toHaveText(
+        'Reconnecting…'
+      );
+
+      sw.restore();
+      await expectLivePanelConnected(panel, RECONNECT_TIMEOUT_MS);
+      await expect(
+        frame,
+        'after the reconnect, the chart does not draw the Readings stored while the page was down'
+      ).toHaveAttribute('data-smoker-lo', String(displayTemperature(DIP_SMOKER_F, unit)));
+      await expect(
+        frame,
+        "after the reconnect, the chart lost step 6's Readings before the dip"
+      ).toHaveAttribute('data-smoker-hi', String(displayTemperature(pushedSmokerF, unit)));
+      // data-smoker-lo above is the catch-up's proof. This one only adds that,
+      // when the dip lands in a later minute than step 6, that minute is drawn.
+      const lastT = Number(await frame.getAttribute('data-last-t'));
+      expect(
+        lastT,
+        "after the reconnect, the chart does not reach the dip's minute"
+      ).toBeGreaterThanOrEqual(minuteStart(droppedAt));
+      log(`Back in ${Math.round((Date.now() - droppedAt) / 1000)} s, the chart draws the dip`);
+      expect(await page.evaluate(() => 'proofNoReload' in window), 'the page reloaded').toBe(true);
+    });
+
+    await test.step('9. stop the cook', async () => {
       await stopThroughUi(page);
       cookStopped = true;
       await expect(panel, 'the live panel is still on screen after the stop').toHaveCount(0);
     });
 
-    await test.step('9. the devices page says the Device state and its latest Reading age', async () => {
+    await test.step('10. the devices page says the Device state and its latest Reading age', async () => {
       // #297: a fresh GET /devices, which reads the device's IoT Hub twin and
       // its latest Reading. The device sent Readings in step 6, so the row
       // must say Live, Online or Offline with a Reading since step 4 began,
@@ -465,7 +569,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       ).toBe(true);
     });
 
-    await test.step('10. release the device', async () => {
+    await test.step('11. release the device', async () => {
       await releaseThroughUi(page, row, apiBaseUrl, env.deviceId);
       claimed = false;
       log(`Released device ${env.deviceId}`);
@@ -473,12 +577,12 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
   } finally {
     sim?.kill();
     if (cookId && !cookStopped) {
-      await test.step('11. cleanup: stop the cook through the API', async () => {
+      await test.step('12. cleanup: stop the cook through the API', async () => {
         await stopThroughApi(apiBaseUrl, cookId as string, api?.bearer);
       });
     }
     if (claimed) {
-      await test.step('11. cleanup: release the device through the API', async () => {
+      await test.step('12. cleanup: release the device through the API', async () => {
         await releaseThroughApi(apiBaseUrl, env.deviceId, api?.bearer);
       });
     }
