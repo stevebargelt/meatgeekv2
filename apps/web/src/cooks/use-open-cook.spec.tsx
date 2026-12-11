@@ -303,6 +303,33 @@ describe('useOpenCook', () => {
     expect(calls.chart).toBe(2);
   });
 
+  it('a Cook read that answers after the page moved to another Cook is dropped', async () => {
+    const late = deferred<Response>();
+    fakeServer({ cook: () => late.promise });
+    const client = createTestClient();
+    const hubs = createFakeHubs();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ApiProvider client={client}>
+        <HubFactoryProvider createHub={hubs.createHub}>{children}</HubFactoryProvider>
+      </ApiProvider>
+    );
+    const view = renderHook(({ id }: { id: string }) => useOpenCook(id), {
+      wrapper,
+      initialProps: { id: 'cook-1' },
+    });
+
+    // The fake server answers no other Cook: cook-2 reads as a problem.
+    view.rerender({ id: 'cook-2' });
+    await waitFor(() => expect(view.result.current.cook.status).toBe('error'));
+    await act(async () => {
+      late.resolve(jsonResponse(200, COOK));
+      await late.promise;
+    });
+    await act(async () => {});
+    expect(view.result.current.cook.status).toBe('error');
+    expect(hubs.hubs).toHaveLength(0);
+  });
+
   it('after unmount, a chart or Cook answer and hub messages change nothing', async () => {
     const chart = deferred<Response>();
     const { calls } = fakeServer({ chart: () => chart.promise });
