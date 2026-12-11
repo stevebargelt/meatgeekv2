@@ -30,6 +30,7 @@ interface Step {
   run?: string;
   uses?: string;
   env?: Record<string, string>;
+  with?: Record<string, unknown>;
 }
 interface Job {
   if?: string;
@@ -242,5 +243,151 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
     it('says ios=true on a push, which the push paths already filtered', () => {
       expect(decide('push')).toBe('ios=true');
     });
+  });
+});
+
+/**
+ * #896: the stub UI tests (MeatGeekUITests) were skipped on a pull request
+ * that changed them, because the decision read the pull request files API,
+ * which can answer stale or fail, and every failure meant "no UI tests". The
+ * decision reads the merge commit's own diff and fails closed.
+ */
+describe('#896: "Decide whether the UI tests run" fails closed', () => {
+  const buildAndTest = wf.jobs['build-and-test'];
+  const steps = buildAndTest?.steps ?? [];
+  const decideStep = steps.find(s => s.name === 'Decide whether the UI tests run');
+  const checkout = steps.find(s => s.name === 'Checkout code');
+
+  it('never asks the API for the pull request’s files, and holds no pull request token', () => {
+    expect(decideStep?.run).toBeDefined();
+    expect(decideStep?.run).not.toMatch(/pulls\//);
+    expect(decideStep?.run).not.toMatch(/\bgh\b/);
+    expect(decideStep?.env?.['GH_TOKEN']).toBeUndefined();
+    expect(buildAndTest?.permissions).toEqual({ contents: 'read' });
+  });
+
+  it('checks out both parents of the merge commit', () => {
+    expect(checkout?.with?.['fetch-depth']).toBe(2);
+  });
+
+  let repo: string;
+  let envFile: string;
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  };
+  const write = (f: string) => {
+    fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+    fs.writeFileSync(path.join(repo, f), f);
+  };
+  function init() {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 't@example.invalid');
+    git('config', 'user.name', 't');
+    write('README.md');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+  }
+  // GitHub's merge ref: the pull request merged into a base that moved on, so
+  // the file only the base changed must not count.
+  function mergeCommitTouching(prFiles: string[], baseFile: string) {
+    init();
+    git('checkout', '-q', '-b', 'pr');
+    prFiles.forEach(write);
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', 'pr');
+    git('checkout', '-q', 'main');
+    write(baseFile);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base moves on');
+    git('merge', '-q', '--no-ff', '-m', 'merge pr into main', 'pr');
+  }
+  function decide(event = 'pull_request', extraEnv: Record<string, string> = {}) {
+    const r = bash(
+      decideStep?.run ?? 'exit 99',
+      {
+        ...(decideStep?.env ?? {}),
+        ...extraEnv,
+        EVENT: event,
+        GITHUB_ENV: envFile,
+        GIT_CEILING_DIRECTORIES: path.dirname(repo),
+      },
+      repo
+    );
+    if (r.status !== 0) throw new Error(`exit ${String(r.status)}: ${r.stderr}`);
+    return { env: fs.readFileSync(envFile, 'utf8').trim(), out: r.stdout };
+  }
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-ui-tests-'));
+    envFile = path.join(repo, '..', `${path.basename(repo)}.env`);
+    fs.writeFileSync(envFile, '');
+  });
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(envFile, { force: true });
+  });
+
+  it.each([
+    'apps/ios/MeatGeekUITests/MeatGeekUITests.swift',
+    'apps/ios/MeatGeek/MeatGeekApp.swift',
+  ])('runs them, naming the path, when the pull request changes %s', f => {
+    mergeCommitTouching([f, 'apps/ios/MeatGeekKit/Sources/X.swift'], 'apps/web/src/x.ts');
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=true');
+    expect(out).toContain(f);
+    expect(out).not.toContain('apps/ios/MeatGeekKit/Sources/X.swift');
+  });
+
+  it.each(['apps/ios/MeatGeekKit/Sources/X.swift', 'libs/api-specs/spec/openapi.yaml'])(
+    'skips them, saying so, when the pull request changes only %s',
+    f => {
+      mergeCommitTouching([f], 'apps/ios/MeatGeekUITests/OnlyOnMain.swift');
+      const { env, out } = decide();
+      expect(env).toBe('RUN_UI_TESTS=false');
+      expect(out).toContain('(none)');
+    }
+  );
+
+  it('runs them when the merge commit lists no changed files', () => {
+    mergeCommitTouching([], 'apps/web/src/x.ts');
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=true');
+    expect(out).toMatch(/no changed files/i);
+  });
+
+  it('runs them when the checkout has no first parent to diff against', () => {
+    init();
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=true');
+    expect(out).toMatch(/could not read/i);
+  });
+
+  it('runs them when HEAD is not a merge commit (not the pull request’s merge ref)', () => {
+    init();
+    write('apps/web/src/x.ts');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'one parent');
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=true');
+    expect(out).toMatch(/not a merge commit/i);
+  });
+
+  it('runs them when there is no git repository at all', () => {
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=true');
+    expect(out).toMatch(/could not read|not a merge commit/i);
+  });
+
+  it('runs them when grep fails rather than finding no match', () => {
+    mergeCommitTouching(['apps/ios/MeatGeekKit/Sources/X.swift'], 'apps/web/src/x.ts');
+    // An invalid pattern makes grep exit 2, not 1 ("no match").
+    const { env, out } = decide('pull_request', { UI_PATHS: '(' });
+    expect(env).toBe('RUN_UI_TESTS=true');
+    expect(out).toMatch(/grep failed \(exit 2\)/);
+  });
+
+  it('runs them on a push to main', () => {
+    expect(decide('push').env).toBe('RUN_UI_TESTS=true');
   });
 });
