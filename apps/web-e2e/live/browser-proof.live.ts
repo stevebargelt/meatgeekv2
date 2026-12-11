@@ -46,9 +46,13 @@ const DEVICE_NAME = 'Web acceptance smoker';
  * docs/development/live-acceptance.md, with the runs it was measured on.
  */
 const PUSH_TIMEOUT_MS = 60_000;
-/** #878: the page's connection back after the drop: the SignalR client's own
- *  reconnect waits up to 30 s between tries, then the app's 2 s. */
+/** #878: the page's connection back after the release. While it is down, the
+ *  SignalR client's own reconnect tries after 0, 2, 10 and 30 s, then the app
+ *  negotiates again after 2, 5, 10, then every 30 s (live-connection.ts), so
+ *  the next try after the release comes within about 30 s. */
 const RECONNECT_TIMEOUT_MS = 45_000;
+/** #878: one GET /cooks/{cookId}/chart of the stored-dip wait. */
+const CHART_READ_TIMEOUT_MS = 10_000;
 /** #878: the dip's simdevice run, killed after this. */
 const DIP_SEND_TIMEOUT_MS = 60_000;
 /** #878: how many Readings are sent while the page is down. */
@@ -459,13 +463,15 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       const unit = device?.configuration?.temperatureUnit;
       const frame = page.getByTestId('cook-chart').locator('.chart-frame');
       const badge = panel.getByTestId('live-badge');
-      const lo = async () => Number(await frame.getAttribute('data-smoker-lo'));
       // Step 7 set the mark; a reload in this step would drop it too.
       await expect(
         frame,
         "before the drop, the chart does not draw step 6's Readings"
       ).toHaveAttribute('data-smoker-hi', String(displayTemperature(pushedSmokerF, unit)));
-      expect(await lo(), 'before the drop, the chart already reaches the dip').not.toBe(
+      // Read as text: a missing attribute must fail here, not pass as Number(null) = 0.
+      const loBefore = await frame.getAttribute('data-smoker-lo');
+      expect(loBefore, 'before the drop, the chart frame has no data-smoker-lo').not.toBeNull();
+      expect(Number(loBefore), 'before the drop, the chart already reaches the dip').not.toBe(
         displayTemperature(DIP_SMOKER_F, unit)
       );
 
@@ -497,6 +503,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         readChart: async () => {
           const response = await fetch(chartUrl, {
             headers: { authorization: watch.bearer ?? '' },
+            // A hung read fails as one failed read, so the wait's 60 s cap holds.
+            signal: AbortSignal.timeout(CHART_READ_TIMEOUT_MS),
           });
           if (!response.ok) return { status: response.status };
           const chart: StoredChart = await response.json();
@@ -520,6 +528,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         frame,
         "after the reconnect, the chart lost step 6's Readings before the dip"
       ).toHaveAttribute('data-smoker-hi', String(displayTemperature(pushedSmokerF, unit)));
+      // data-smoker-lo above is the catch-up's proof. This one only adds that,
+      // when the dip lands in a later minute than step 6, that minute is drawn.
       const lastT = Number(await frame.getAttribute('data-last-t'));
       expect(
         lastT,

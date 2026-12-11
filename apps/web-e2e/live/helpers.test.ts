@@ -821,7 +821,7 @@ describe('livePanelConnection (step 5)', () => {
   });
 });
 
-describe('LAST_READING_TEXT (#297, step 8)', () => {
+describe('LAST_READING_TEXT (#297, step 10)', () => {
   it.each([
     'Live · last Reading 0 s ago',
     'Live · last Reading 12 s ago',
@@ -843,7 +843,7 @@ describe('LAST_READING_TEXT (#297, step 8)', () => {
   });
 });
 
-describe('lastReadingAgeMs (#297, step 8)', () => {
+describe('lastReadingAgeMs (#297, step 10)', () => {
   it.each([
     ['Live · last Reading 0 s ago', 0],
     ['Live · last Reading 12 s ago', 12_000],
@@ -859,7 +859,7 @@ describe('lastReadingAgeMs (#297, step 8)', () => {
   });
 });
 
-describe('heardSince (HAR-143, step 8)', () => {
+describe('heardSince (HAR-143, step 10)', () => {
   const since = Date.parse('2026-11-23T09:28:00Z');
   const readAt = Date.parse('2026-11-23T09:30:20Z');
 
