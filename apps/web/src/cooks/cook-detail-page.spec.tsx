@@ -844,6 +844,8 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     await waitFor(() => expect(field('Device')).toBe('Brisket Box'));
     const region = screen.getByRole('region', { name: 'Cuts' });
     await waitFor(() => expect(hubs.hubs).toHaveLength(1));
+    // Opening, then the first connect's catch-up (#872).
+    await waitFor(() => expect(requests()).toHaveLength(2));
     expect(within(region).queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
 
     // The Milestone rule reached Wrap: the page reads the cook again.
@@ -853,7 +855,7 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     expect(await within(region).findByRole('button', { name: 'Acknowledge wrap' })).toBeTruthy();
     expect(within(region).getByText(`Reached ${formatDateTime(REACHED_AT)}`)).toBeTruthy();
     expect(region.querySelector('li.milestone[data-state="reached"]')).not.toBeNull();
-    expect(requests()).toHaveLength(2);
+    expect(requests()).toHaveLength(3);
     // The same connection carries on: the page was not reloaded.
     expect(hubs.createHub).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('cook-live-panel')).toBeTruthy();

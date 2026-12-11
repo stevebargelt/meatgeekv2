@@ -101,6 +101,12 @@ export class FakeApi {
   readonly cooks = new Map<string, Cook>();
   /** Whether the device is the user's: listed, and its routes answer. */
   claimed: boolean;
+  /**
+   * Buckets the API stored after a cook's first CHART_BUCKETS, as when the
+   * Device kept sending while the page was away (#872). Set it to change what
+   * the next GET /cooks/{cookId}/chart answers.
+   */
+  bucketsStoredSince = 0;
   constructor(private readonly options: FakeApiOptions) {
     this.claimed = options.claimCode === undefined;
   }
@@ -388,7 +394,10 @@ export class FakeApi {
     return cook;
   }
 
-  /** CHART_BUCKETS one-minute buckets of the Smoker Probe and Food 1 from the cook's start. */
+  /**
+   * CHART_BUCKETS one-minute buckets of the Smoker Probe and Food 1 from the
+   * cook's start, then `bucketsStoredSince` more.
+   */
   private chart(cook: Cook): Json<'getCookChart', 200> {
     const start = Date.parse(cook.startTime);
     return {
@@ -397,7 +406,7 @@ export class FakeApi {
       startTime: cook.startTime,
       ...(cook.endTime ? { endTime: cook.endTime } : {}),
       bucketSeconds: BUCKET_SECONDS,
-      points: Array.from({ length: CHART_BUCKETS }, (_, i) => ({
+      points: Array.from({ length: CHART_BUCKETS + this.bucketsStoredSince }, (_, i) => ({
         t: new Date(start + i * BUCKET_SECONDS * 1000).toISOString(),
         smoker: { min: 218 + i, max: 226 + i, avg: 222 + i },
         food1: { min: 120 + 5 * i, max: 124 + 5 * i, avg: 122 + 5 * i },

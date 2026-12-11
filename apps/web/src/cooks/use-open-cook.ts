@@ -60,13 +60,21 @@ type StoredChartState =
  *   `cook_stopped` push for this Cook. The read started last wins; a re-read
  *   that fails falls back to the Cook the push carried.
  * - While the Cook is Active, one connection for pushed updates (the
- *   connection module, with its reconnect and backoff). After every connect,
- *   GET /temperatures/current backfills the latest Reading. A Reading older
- *   than the one shown never replaces it. The connection closes on
- *   `cook_stopped`, when the Cook is no longer Active, and on unmount.
- * - GET /cooks/{cookId}/chart once the Cook is read, again when its status
- *   changes and on Retry. A chart read answered after a newer one started is
- *   ignored. The Cook's Device's pushed Readings are kept for the chart.
+ *   connection module, with its reconnect and backoff). The connection closes
+ *   on `cook_stopped`, when the Cook is no longer Active, and on unmount.
+ * - Catch-up (#872): on every connect, the first one included, the Cook, the
+ *   latest Reading (GET /temperatures/current) and the chart are read again,
+ *   so what was stored while the page was away shows. The first connect's
+ *   re-read covers what was stored between the opening reads and the
+ *   connection coming up. A catch-up Cook read that fails keeps the Cook on
+ *   screen: no notice, no extra retry; the next connect or push corrects it.
+ *   A Reading older than the one shown never replaces it.
+ * - GET /cooks/{cookId}/chart once the Cook is read (never waiting on the
+ *   connection), again on every connect, when the Cook's status changes and
+ *   on Retry. A chart read answered after a newer one started is ignored; one
+ *   that fails keeps a chart already drawn. The Cook's Device's pushed
+ *   Readings are kept for the chart; those older than the end of the stored
+ *   chart's last minute are not drawn, so a re-read chart draws each once.
  * - The reading-to-screen metric is recorded once a pushed Reading is the
  *   latest, never for a backfilled one.
  * - Nothing changes after unmount.
@@ -79,6 +87,8 @@ export function useOpenCook(cookId: string): OpenCook {
   const [pushed, setPushed] = useState<TemperatureMessage[]>([]);
   const [stored, setStored] = useState<StoredChartState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  // Counts connects; each one reads the chart again.
+  const [connects, setConnects] = useState(0);
   const [connection, setConnection] = useState<ConnectionStatus>('connecting');
   // The Cook read started last; a read that is not it when it answers is dropped.
   const latestRead = useRef<object>({});
@@ -124,8 +134,10 @@ export function useOpenCook(cookId: string): OpenCook {
     };
   }, [api, cookId]);
 
+  // Reads the Cook again. One that fails shows `fallback`: the Cook a push
+  // carried, or, for a catch-up, none, which keeps the Cook on screen.
   const reread = useCallback(
-    async (fallback: Cook) => {
+    async (fallback?: Cook) => {
       const read = {};
       latestRead.current = read;
       let next = fallback;
@@ -135,7 +147,9 @@ export function useOpenCook(cookId: string): OpenCook {
       } catch {
         // keep the fallback
       }
-      if (read === latestRead.current) setCook({ status: 'loaded', cook: next });
+      if (read === latestRead.current && next !== undefined) {
+        setCook({ status: 'loaded', cook: next });
+      }
     },
     [api, cookId]
   );
@@ -182,7 +196,12 @@ export function useOpenCook(cookId: string): OpenCook {
       createHub,
       // A stopped connection calls nothing, so only the backfill needs `mounted`.
       onStatus: setConnection,
-      onConnected: () => void backfill(),
+      // Catch-up: whatever was stored while the page was not connected.
+      onConnected: () => {
+        void backfill();
+        void reread();
+        setConnects(n => n + 1);
+      },
       onTemperature: message => {
         if (message.deviceId !== deviceId) return;
         pushedRef.current = message;
@@ -212,6 +231,11 @@ export function useOpenCook(cookId: string): OpenCook {
   useEffect(() => {
     if (cookStatus === undefined) return;
     let current = true;
+    // A failed read again keeps the chart already drawn.
+    const fail = (problem: ApiProblem) =>
+      setStored(previous =>
+        previous.status === 'loaded' ? previous : { status: 'error', problem }
+      );
     void (async () => {
       try {
         const { data, error, response } = await api.GET('/cooks/{cookId}/chart', {
@@ -220,15 +244,15 @@ export function useOpenCook(cookId: string): OpenCook {
         if (!current) return;
         if (data !== undefined) setStored({ status: 'loaded', chart: data });
         else if (response.status === 404) setStored({ status: 'not-available' });
-        else setStored({ status: 'error', problem: problemFromResponse(error, response) });
+        else fail(problemFromResponse(error, response));
       } catch (err) {
-        if (current) setStored({ status: 'error', problem: problemFromError(err) });
+        if (current) fail(problemFromError(err));
       }
     })();
     return () => {
       current = false;
     };
-  }, [api, cookId, cookStatus, attempt]);
+  }, [api, cookId, cookStatus, attempt, connects]);
 
   // Stryker disable ArrayDeclaration: equivalent. A constant dependency list keeps the callback as stable as an empty one.
   const retry = useCallback(() => {
