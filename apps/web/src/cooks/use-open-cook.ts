@@ -200,6 +200,7 @@ export function useOpenCook(cookId: string): OpenCook {
       onConnected: () => {
         void backfill();
         void reread();
+        // Stryker disable next-line ArithmeticOperator: equivalent. Any new value reads the chart again.
         setConnects(n => n + 1);
       },
       onTemperature: message => {

@@ -534,7 +534,13 @@ describe('useOpenCook: catching up on every connect (#872)', () => {
     // Pushed before the drop, inside what becomes the new chart's minute 14:01.
     const beforeDrop = makeTemperature({ timestamp: '2026-11-20T14:01:10.000Z', smokerTemp: 230 });
     act(() => hubs.latest().emit('temperature', beforeDrop));
-    expect(rows(open())).toHaveLength(2);
+    // And one inside what becomes the new chart's last minute, 14:03.
+    const inLastMinute = makeTemperature({
+      timestamp: '2026-11-20T14:03:20.000Z',
+      smokerTemp: 239,
+    });
+    act(() => hubs.latest().emit('temperature', inLastMinute));
+    expect(rows(open())).toHaveLength(3);
 
     act(() => hubs.latest().reconnecting());
     act(() => hubs.latest().reconnected());
