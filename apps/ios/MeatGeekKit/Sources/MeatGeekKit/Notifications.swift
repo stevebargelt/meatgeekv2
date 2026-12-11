@@ -174,13 +174,21 @@ public enum NotificationDelivery {
     /// completion handler) on the main thread. `time` is held from before
     /// `work` starts until after `done` (#884). It has no default: a caller
     /// that left it out would silently lose the background time.
+    ///
+    /// The time is asked for before this returns (#903): asked for in the
+    /// work's `Task`, it waited for the main actor, and iOS suspended an app
+    /// it had started in the background for Acknowledge once the delegate
+    /// call returned, before the `Task` ran (the app's launch held the main
+    /// actor first), so the acknowledge never started.
     public nonisolated static func onMain(
         _ work: @escaping @MainActor () async -> Void,
         keepingAlive time: BackgroundTime,
         then done: @escaping @Sendable () -> Void
     ) {
+        let held = Thread.isMainThread
+            ? MainActor.assumeIsolated { time.begin() }
+            : DispatchQueue.main.sync { MainActor.assumeIsolated { time.begin() } }
         Task { @MainActor in
-            let held = time.begin()
             await work()
             done()
             time.end(held)
