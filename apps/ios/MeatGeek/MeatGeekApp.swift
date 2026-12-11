@@ -167,7 +167,7 @@ enum AppComposition {
     @MainActor
     static func makeSession(
         bundle: Bundle, log: LiveConnectionLog? = nil, requests: RequestLog? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
+        environment: [String: String],
         breadcrumbs: any APICallBreadcrumbs
     ) -> SessionModel {
         switch AppConfig.parse(infoDictionary: bundle.infoDictionary) {

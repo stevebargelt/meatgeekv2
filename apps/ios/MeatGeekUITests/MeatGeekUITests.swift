@@ -1011,13 +1011,15 @@ final class MeatGeekUITests: XCTestCase {
         }
     }
 
-    /// Long-presses the Notification whose text contains `text`, found afresh
-    /// and hittable right before the press. #905: after Notification Center
-    /// opened, the press waited 9 s for SpringBoard to idle while the list
-    /// settled, then failed with `Failed to compute hit point`: the element it
-    /// had found was no longer where it was. So a press that fails only that
-    /// way is excused once and tried again on the Notification found anew; any
-    /// other failure, or a second hit-point failure, fails the test.
+    /// Long-presses the Notification whose text contains `text`, once it is
+    /// hittable. #905: after Notification Center opened, the press waited 9 s
+    /// for SpringBoard to idle while the list settled, then failed with
+    /// `Failed to compute hit point`: the element it had found was no longer
+    /// where it was. The hittable wait cannot close that gap (the press does
+    /// its own wait for idle after it), so the retry is what fixes it: a press
+    /// that fails only that way is excused once and tried again, after a new
+    /// hittable wait; any other failure, or a second hit-point failure, fails
+    /// the test.
     @MainActor
     func longPressNotification(_ text: String) {
         let lostHitPoint = Flag()
