@@ -734,10 +734,11 @@ if [ -d "$WF_DIR" ]; then
     for wf in "$WF_DIR"/*.yml "$STAGED_WF_DIR"/*.yml; do
       [ -f "$wf" ] || continue
       # #908: a staged copy is the version its merge installs, so it replaces
-      # the installed file of the same name.
-      case "$wf" in
-        "$WF_DIR"/*) [ -f "$STAGED_WF_DIR/$(basename "$wf")" ] && continue ;;
-      esac
+      # the installed file of the same name. An if, not a case: bash 3.2 cannot
+      # parse a case pattern inside this command substitution.
+      if [ "${wf%/*}" = "$WF_DIR" ] && [ -f "$STAGED_WF_DIR/${wf##*/}" ]; then
+        continue
+      fi
       grep -vE '^[[:space:]]*#' "$wf" | awk -v file="$(basename "$wf")" '
         function emit() { if (job != "" && env != "") printf "%s|%s|%s|%d\n", file, job, env, azure }
         /^jobs:/ { injobs = 1; next }
