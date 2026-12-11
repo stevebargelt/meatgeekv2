@@ -61,7 +61,7 @@ A scenario is one file, `tools/owner-checks/scenarios/<id>.mjs`, plus its line i
 
 ```js
 export default {
-  id: '293.19', // the check's id on the Owner checks issue
+  id: '<id>', // the check's id on the Owner checks issue, e.g. '293.19'
   title: 'Smoker Ready sends …', // its first line there
   cook: { name: 'Ready test', smokerTarget: 225 }, // the StartCookRequest, without id and deviceId
   steps: [
