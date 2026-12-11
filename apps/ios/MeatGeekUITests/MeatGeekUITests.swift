@@ -1079,8 +1079,23 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    // 293.5, the app swiped away (iOS starts it in the background for
-    // Acknowledge), is #903's test.
+    /// 293.5: the app swiped away, Acknowledge on the Milestone's Notification
+    /// starts it in the background, which acknowledges that cook's Milestone
+    /// at the API.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationWithTheAppSwipedAway() throws {
+        // Real time: the banner must show after the terminate is done, and a
+        // terminate has taken 8 s on a simulator, so it is due 30 s later
+        // (the banner shows for a few seconds only).
+        let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 30)
+        app.terminate()
+        acknowledgeFromNotification()
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
+            "the stub API's acknowledge of the notified cook's Milestone"
+        )
+        XCTAssertNotEqual(app.state, .runningForeground, "Acknowledge opened the app")
+    }
 
     /// #293, #378: the cook has stopped; Acknowledge on the Milestone's
     /// Notification gets the API's 409, and the app says the cook has ended.
