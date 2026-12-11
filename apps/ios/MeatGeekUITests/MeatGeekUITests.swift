@@ -916,7 +916,9 @@ final class MeatGeekUITests: XCTestCase {
         static let cookEnded = "This cook has ended, so its Milestones can no longer be acknowledged."
     }
 
-    static let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    /// The home screen, which shows the Notifications and iOS's permission prompt.
+    @MainActor
+    static var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
     /// A Notification on screen whose text contains `text`.
     @MainActor
