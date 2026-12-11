@@ -45,7 +45,11 @@
           {
             "patterns": [
               {
-                "group": ["**/active-cook/*", "!**/active-cook/active-cook", "!**/active-cook/active-cook-write"],
+                "group": [
+                  "**/active-cook/*",
+                  "!**/active-cook/active-cook",
+                  "!**/active-cook/active-cook-write"
+                ],
                 "message": "The Active Cook module's rules and stored-only types are private (#669): import from active-cook/active-cook, or write through active-cook/active-cook-write (#760)."
               }
             ]
@@ -88,6 +92,7 @@
         "acceptance/proofs/device-twin.proof.ts",
         "acceptance/proofs/history-cookid.proof.ts",
         "acceptance/proofs/milestone-reached.proof.ts",
+        "acceptance/proofs/notification-rules.proof.ts",
         "acceptance/proofs/signalr-isolation.proof.ts",
         "acceptance/proofs/smoker-ready.proof.ts",
         "acceptance/proofs/volume-cook-chart.proof.ts"

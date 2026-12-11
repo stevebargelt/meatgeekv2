@@ -14,18 +14,14 @@ import {
   MADE_UP_PHONE_TOKEN,
   MADE_UP_PHONE_TOKEN_ID,
   phoneIds,
+  sendTagged,
   stopCook,
   TOKEN_GONE_POLL,
 } from '../lib/notification-steps';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { defineProofs, ProofFailure } from '../lib/proof';
 import type { SentReading } from '../lib/telemetry';
-import {
-  expectSimDeviceExit0,
-  parseSentReading,
-  registerSimulatedDevice,
-  sameInstant,
-} from '../lib/telemetry';
+import { registerSimulatedDevice, sameInstant } from '../lib/telemetry';
 
 /**
  * Smoker Ready for a changed Smoker Target on dev (#295, #370): the Owner
@@ -80,8 +76,9 @@ import {
  *  15. always, whatever failed before: no Cook is left active on the device,
  *      and the made-up token is removed if it is still there.
  *
- * The Alarm's Notification is not proved here: the made-up token is gone
- * after step 9, and the timer (alarm-notifications.ts) has its own unit tests.
+ * The Alarm's Notification and its repeat are proved by
+ * notification-rules.proof.ts (#883): the made-up token is gone here after
+ * step 9.
  */
 
 /** °F: the Smoker Target the Cook starts with. */
@@ -154,9 +151,6 @@ export const ALARM_POLL: { readonly intervalMs: number; readonly capMs: number }
 
 const show = (value: unknown) => (value === undefined ? 'absent' : JSON.stringify(value));
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
 /** Fail unless the Cook's Smoker Target history is `temperatures`, in order. */
 function expectHistory(
   api: AcceptanceApi,
@@ -214,35 +208,6 @@ function readyAtSecondReading(
     `Smoker Ready is ready at ${show(ready!.temperature)} °F, not the readings' ${NEW_SMOKER_TARGET} °F`
   );
   return true;
-}
-
-/** Runs `simdevice --twin <args>` and returns its `count` readings; fails
- *  unless it applied cook `id` and printed the twin line and those readings. */
-async function sendTagged(
-  api: AcceptanceApi,
-  id: string,
-  args: string[],
-  count: number,
-  timeoutMs: number
-): Promise<SentReading[]> {
-  const run = await api.runSimDevice(args, { timeoutMs });
-  expectSimDeviceExit0(run);
-  const [twin, ...readings] = run.messages;
-  if (run.unparsedLines !== 0 || readings.length !== count) {
-    throw new ProofFailure(
-      `simdevice printed ${run.messages.length} JSON line(s) and ${run.unparsedLines} ` +
-        `other line(s) on stdout, expected the twin line and ${count} reading lines`
-    );
-  }
-  const applied =
-    isObject(twin) && isObject(twin['reported']) ? twin['reported']['activeCookId'] : undefined;
-  if (applied !== id) {
-    throw new ProofFailure(
-      `the device applied cook ${show(applied)}, not ${id}: its readings are not tagged ` +
-        'with the cook'
-    );
-  }
-  return readings.map(reading => parseSentReading(api, reading));
 }
 
 /** Polls `GET /cooks/{cookId}` until `done` holds for it, at most `ALARM_POLL.capMs`. */

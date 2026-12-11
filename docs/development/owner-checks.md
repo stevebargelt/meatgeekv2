@@ -14,7 +14,7 @@ From the repository root on the Mac (an up-to-date `main`), with the MeatGeek ap
 notifications allowed:
 
 ```sh
-tools/owner-checks/run 293.7          # one check
+tools/owner-checks/run 293.18         # one check
 tools/owner-checks/run --sitting phone   # every open phone check that has a scenario, in a row
 ```
 
@@ -56,12 +56,12 @@ The API calls are made as the owner with a token from `az account get-access-tok
 
 ## Adding a scenario
 
-A scenario is one file, `tools/owner-checks/scenarios/<id>.mjs`, plus its line in `scenarios/index.mjs`. Copy
-`293.7.mjs`:
+A scenario is one file, `tools/owner-checks/scenarios/<id>.mjs`, plus its line in `scenarios/index.mjs`. Copy the runner's worked example,
+`tools/owner-checks/test/example-scenario.mjs` (once check 293.7, which the live acceptance suite now proves):
 
 ```js
 export default {
-  id: '293.7', // the check's id on the Owner checks issue
+  id: '293.18', // the check's id on the Owner checks issue
   title: 'Smoker Ready sends …', // its first line there
   cook: { name: 'Ready test', smokerTarget: 225 }, // the StartCookRequest, without id and deviceId
   steps: [
