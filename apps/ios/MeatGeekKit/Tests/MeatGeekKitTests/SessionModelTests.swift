@@ -33,6 +33,33 @@ struct SessionModelTests {
         #expect(await provider.signInCount == 0)
     }
 
+    @Test("restoreIfNotStarted waits for a restore already running, as a background launch's Acknowledge must (#884)")
+    func restoreIfNotStartedWaits() async {
+        let provider = FakeTokenProvider(account: Self.pat)
+        let session = SessionModel(tokenProvider: provider, api: StubAPI())
+        // The scene's restore starts first and suspends at the token provider.
+        let scene = Task { await session.restore() }
+        await Task.yield()
+
+        await session.restoreIfNotStarted()
+
+        #expect(session.state == .signedIn(Self.pat))
+        await scene.value
+        #expect(await provider.tokenRequestCount == 1)
+    }
+
+    @Test("restoreIfNotStarted restores when nothing has, and does not restore again")
+    func restoreIfNotStartedOnce() async {
+        let provider = FakeTokenProvider(account: Self.pat)
+        let session = SessionModel(tokenProvider: provider, api: StubAPI())
+
+        await session.restoreIfNotStarted()
+        await session.restoreIfNotStarted()
+
+        #expect(session.state == .signedIn(Self.pat))
+        #expect(await provider.tokenRequestCount == 1)
+    }
+
     @Test("restore with no cached account is signed out, with no message")
     func restoreNoAccount() async {
         let provider = FakeTokenProvider()
