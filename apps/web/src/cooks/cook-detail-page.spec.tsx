@@ -14,10 +14,10 @@ import {
   installFetch,
   jsonResponse,
   makeCook,
-  trackGets,
+  makeCookChanged,
   type RecordedRequest,
 } from '../test/fakes';
-import { afterAnswer, createTestClient, renderPages } from '../test/render';
+import { createTestClient, renderPages } from '../test/render';
 import { formatDateTime } from './time';
 
 const COOK = makeCook({
@@ -63,7 +63,8 @@ function fakeApi(
         points: [],
       });
     }
-    // The live panel's calls (src/live/live-panel.spec.tsx tests the panel).
+    // The connection's calls and the live panel's Device read (src/cooks/use-open-cook.spec.tsx
+    // and src/live/live-panel.spec.tsx test them).
     if (path === `/devices/${BRISKET_BOX.id}`) return jsonResponse(200, BRISKET_BOX);
     if (req.method === 'POST' && path === '/negotiate') {
       return jsonResponse(200, { url: 'https://mg.service.signalr.net/client/', accessToken: 't' });
@@ -817,6 +818,9 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     expect(within(region).queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
   });
 
+  // The one wiring case: the page draws what useOpenCook reads and is pushed.
+  // The pushes, the re-reads and their ordering rules are
+  // src/cooks/use-open-cook.spec.tsx's.
   it('#734: a cook_changed push shows a Milestone Reached, with Acknowledge, without a reload', async () => {
     const pending: Cook = {
       ...CUT_COOK,
@@ -841,30 +845,10 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     const region = screen.getByRole('region', { name: 'Cuts' });
     await waitFor(() => expect(hubs.hubs).toHaveLength(1));
     expect(within(region).queryByRole('button', { name: /^Acknowledge/ })).toBeNull();
-    const envelope = {
-      type: 'cook_changed' as const,
-      timestamp: REACHED_AT,
-      messageId: '0b5d8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11',
-      deviceId: BRISKET_BOX.id,
-      userId: COOK.userId,
-      correlation: { id: 'targets-inv' },
-    };
-
-    // Another cook's change reads nothing.
-    act(() =>
-      hubs.latest().emit('cook_changed', {
-        ...envelope,
-        cookId: 'cook-2',
-        payload: { ...CUT_COOK, id: 'cook-2' },
-      })
-    );
-    expect(requests()).toHaveLength(1);
 
     // The Milestone rule reached Wrap: the page reads the cook again.
     stored = CUT_COOK;
-    act(() =>
-      hubs.latest().emit('cook_changed', { ...envelope, cookId: 'cook-1', payload: CUT_COOK })
-    );
+    act(() => hubs.latest().emit('cook_changed', makeCookChanged(CUT_COOK)));
 
     expect(await within(region).findByRole('button', { name: 'Acknowledge wrap' })).toBeTruthy();
     expect(within(region).getByText(`Reached ${formatDateTime(REACHED_AT)}`)).toBeTruthy();
@@ -873,76 +857,6 @@ describe('cook detail: Change cuts and Acknowledge a Milestone (#624)', () => {
     // The same connection carries on: the page was not reloaded.
     expect(hubs.createHub).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('cook-live-panel')).toBeTruthy();
-  });
-
-  it('#734: when the read after cook_changed fails, shows the cook the push carried', async () => {
-    let fail = false;
-    withRoute({ ...CUT_COOK, cuts: [] }, 'GET', '/cooks/cook-1', () =>
-      fail ? jsonResponse(500, {}) : jsonResponse(200, { ...CUT_COOK, cuts: [] })
-    );
-    const hubs = createFakeHubs();
-    renderPages('/cooks/cook-1', { createHub: hubs.createHub });
-    await screen.findByRole('heading', { name: 'Saturday brisket' });
-    await waitFor(() => expect(hubs.hubs).toHaveLength(1));
-
-    fail = true;
-    act(() =>
-      hubs.latest().emit('cook_changed', {
-        type: 'cook_changed',
-        timestamp: REACHED_AT,
-        messageId: '0b5d8a43-8d9b-4f4f-9d3e-2b1d7a1f0c12',
-        deviceId: BRISKET_BOX.id,
-        userId: COOK.userId,
-        cookId: 'cook-1',
-        correlation: { id: 'targets-inv' },
-        payload: CUT_COOK,
-      })
-    );
-
-    expect(await screen.findByRole('button', { name: 'Acknowledge wrap' })).toBeTruthy();
-  });
-
-  it("#734: a cook_changed read that answers after cook_stopped's does not bring the stopped cook back", async () => {
-    const completed: Cook = { ...CUT_COOK, status: 'completed', endTime: REACHED_AT };
-    const slow = deferred<Response>();
-    const answers: (() => Response | Promise<Response>)[] = [
-      () => jsonResponse(200, CUT_COOK),
-      () => slow.promise,
-      () => jsonResponse(200, completed),
-    ];
-    withRoute(CUT_COOK, 'GET', '/cooks/cook-1', () =>
-      (answers.shift() ?? (() => jsonResponse(500, {})))()
-    );
-    const hubs = createFakeHubs();
-    renderPages('/cooks/cook-1', { createHub: hubs.createHub });
-    await screen.findByRole('heading', { name: 'Saturday brisket' });
-    await waitFor(() => expect(hubs.hubs).toHaveLength(1));
-    const hub = hubs.latest();
-    const envelope = {
-      timestamp: REACHED_AT,
-      messageId: '0b5d8a43-8d9b-4f4f-9d3e-2b1d7a1f0c13',
-      deviceId: BRISKET_BOX.id,
-      userId: COOK.userId,
-      correlation: { id: 'targets-inv' },
-    };
-
-    act(() =>
-      hub.emit('cook_changed', {
-        ...envelope,
-        type: 'cook_changed',
-        cookId: 'cook-1',
-        payload: CUT_COOK,
-      })
-    );
-    act(() => hub.emit('cook_stopped', { ...envelope, type: 'cook_stopped', payload: completed }));
-    await waitFor(() => expect(field('Status')).toBe('completed'));
-
-    await act(async () => {
-      slow.resolve(jsonResponse(200, CUT_COOK));
-      await slow.promise;
-    });
-    expect(field('Status')).toBe('completed');
-    expect(answers).toHaveLength(0);
   });
 
   it('shows the problem when acknowledging fails, keeps the button, and disables it while sending', async () => {
@@ -1188,7 +1102,7 @@ describe('cook detail: Alarms (#296)', () => {
   });
 });
 
-describe('cook detail: an answer for a cook the user has left', () => {
+describe('cook detail: a problem, and another cook loading', () => {
   const FIRST = makeCook({
     id: 'cook-1',
     name: 'Saturday brisket',
@@ -1272,36 +1186,5 @@ describe('cook detail: an answer for a cook the user has left', () => {
 
     second.resolve(jsonResponse(200, SECOND));
     expect(await screen.findByRole('heading', { name: 'Pork butt' })).toBeTruthy();
-  });
-
-  it('a cook that answers after the user opened another never replaces it', async () => {
-    const first = deferred<Response>();
-    fakeCooks(id => (id === 'cook-1' ? first.promise : jsonResponse(200, SECOND)));
-    const { client, gets } = trackGets(createTestClient());
-    renderFirstCook(client);
-    expect(screen.getByText('Loading cook…')).toBeTruthy();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Open cook-2' }));
-    await screen.findByRole('heading', { name: 'Pork butt' });
-
-    first.resolve(jsonResponse(200, FIRST));
-    await afterAnswer(gets('/cooks/{cookId}')[0]);
-    expect(screen.getByRole('heading', { name: 'Pork butt' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Saturday brisket' })).toBeNull();
-  });
-
-  it('a cook that fails after the user opened another shows no problem', async () => {
-    const first = deferred<Response>();
-    fakeCooks(id => (id === 'cook-1' ? first.promise : jsonResponse(200, SECOND)));
-    const { client, gets } = trackGets(createTestClient());
-    renderFirstCook(client);
-
-    await userEvent.click(screen.getByRole('button', { name: 'Open cook-2' }));
-    await screen.findByRole('heading', { name: 'Pork butt' });
-
-    first.reject(new TypeError('Failed to fetch'));
-    await afterAnswer(gets('/cooks/{cookId}')[0]);
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Pork butt' })).toBeTruthy();
   });
 });
