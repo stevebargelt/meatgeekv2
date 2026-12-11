@@ -132,6 +132,11 @@ public struct LivePanelDisplay: Equatable, Sendable {
 /// opens a new one (negotiate again) and backfills, so a trip to the
 /// background leaves neither a dead socket nor two connections.
 ///
+/// #873: every connect (the first start, every automatic reconnect, and
+/// the new connection after a return from the background) calls
+/// `onConnected`, so the cook screen catches up: it reads the chart and the
+/// cook again.
+///
 /// Shows `temperature` messages for the cook's device only, and after every
 /// start and reconnect backfills with `GET /temperatures/current/{deviceId}`,
 /// keeping whichever reading is newer. On `cook_stopped` for this cook it
@@ -178,6 +183,7 @@ public final class LivePanelModel {
     @ObservationIgnored private let onCookStopped: @MainActor (Cook) -> Void
     @ObservationIgnored private let onCookChanged: @MainActor () -> Void
     @ObservationIgnored private let onReading: @MainActor (TemperatureMessage) -> Void
+    @ObservationIgnored private let onConnected: @MainActor () -> Void
     @ObservationIgnored private var connection: LiveConnection?
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var inForeground = true
@@ -200,6 +206,9 @@ public final class LivePanelModel {
     ///   - onReading: called with each pushed `temperature` message the
     ///     panel accepts (the cook's device's), as the web's `onReading`:
     ///     the chart appends them. Backfilled readings are not passed on.
+    ///   - onConnected: called on every connect: the first start, every
+    ///     automatic reconnect and the new connection after a return from
+    ///     the background (#873), so the screen can catch up.
     public init(
         cook: Cook,
         session: SessionModel,
@@ -209,7 +218,8 @@ public final class LivePanelModel {
         rereadDevice: (@MainActor () async -> Void)? = nil,
         onCookStopped: @escaping @MainActor (Cook) -> Void = { _ in },
         onCookChanged: @escaping @MainActor () -> Void = {},
-        onReading: @escaping @MainActor (TemperatureMessage) -> Void = { _ in }
+        onReading: @escaping @MainActor (TemperatureMessage) -> Void = { _ in },
+        onConnected: @escaping @MainActor () -> Void = {}
     ) {
         self.cookID = cook.id
         self.deviceID = cook.deviceId
@@ -222,6 +232,7 @@ public final class LivePanelModel {
         self.onCookStopped = onCookStopped
         self.onCookChanged = onCookChanged
         self.onReading = onReading
+        self.onConnected = onConnected
     }
 
     /// The UI test mode controls, when the app runs on the stub.
@@ -314,6 +325,7 @@ public final class LivePanelModel {
                 onConnected: { [weak self] in
                     guard let self else { return }
                     Task { await self.backfill() }
+                    self.onConnected()
                 },
                 onTemperature: { [weak self] message in
                     guard let self, message.deviceId == deviceID else { return }

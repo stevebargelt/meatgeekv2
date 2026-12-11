@@ -407,8 +407,9 @@ public final class CookDetailModel {
     /// and shows the cook as it stopped.
     public private(set) var live: LivePanelModel?
     /// The cook's chart, once the cook has loaded: shown for active and
-    /// ended cooks, reloaded when the cook's status changes, with the live
-    /// panel's pushed readings appended.
+    /// ended cooks, reloaded when the cook's status changes and on every
+    /// connect of the live panel (#873), with the live panel's pushed
+    /// readings appended.
     public private(set) var chart: CookChartModel?
 
     @ObservationIgnored private let cooks: CooksModel
@@ -684,7 +685,8 @@ public final class CookDetailModel {
                 onReading: { [weak self] message in
                     self?.chart?.append(message)
                     self?.reReadAfterPush()
-                }
+                },
+                onConnected: { [weak self] in self?.catchUp() }
             )
             live?.setScenePhase(scenePhase)
             if visible { live?.appear() }
@@ -693,6 +695,22 @@ public final class CookDetailModel {
             self.live = nil
         }
     }
+
+    /// #873: the live panel's connection came up (the first start, an
+    /// automatic reconnect, or a return from the background). The chart and
+    /// the cook are read again, so what was stored while the screen was
+    /// away shows: the chart's newer load wins over an older one, and the
+    /// cook's re-read follows `reReadAfterPush()`'s rules (a failure keeps
+    /// the cook on screen; one answered after a newer cook was shown is
+    /// dropped).
+    private func catchUp() {
+        catchUps += 1
+        chart?.reload()
+        reReadAfterPush()
+    }
+
+    /// Catch-ups started, for tests.
+    @ObservationIgnored public private(set) var catchUps = 0
 
     /// A pushed reading or a `cook_changed` for this cook (#737: a Milestone
     /// reached or acknowledged on the server) arrived: `GET /cooks/{cookId}`
