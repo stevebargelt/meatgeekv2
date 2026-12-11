@@ -1092,7 +1092,22 @@ final class MeatGeekUITests: XCTestCase {
             notification(Notified.stubAcknowledge(Stub.newestSeededCookID, "seeded-milestone-1", 409)),
             "the stub API's acknowledge of the stopped cook's Milestone"
         )
-        waitUntilExists(notification(Notified.cookEnded), "the app's answer that the cook has ended")
+        waitUntilDelivered(Notified.cookEnded, "the app's answer that the cook has ended")
+    }
+
+    /// Waits for a Notification containing `text`, as a banner or else in
+    /// Notification Center. #905: the app's answer came right behind the stub's
+    /// 409 banner and was never seen as a banner of its own in 5 minutes;
+    /// Notification Center lists it either way. Real time, bounded: 10 s is
+    /// longer than a banner shows, and the wait in Notification Center is
+    /// bounded by the test plan's allowance. Home closes Notification Center,
+    /// so the next test's launch starts from the home screen.
+    @MainActor
+    func waitUntilDelivered(_ text: String, _ what: String) {
+        if notification(text).waitForExistence(timeout: 10) { return }
+        openNotificationCenter()
+        waitUntilExists(notification(text), "\(what), in Notification Center")
+        XCUIDevice.shared.press(.home)
     }
 
     @MainActor
