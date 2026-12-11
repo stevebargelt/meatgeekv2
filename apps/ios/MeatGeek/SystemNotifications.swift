@@ -244,7 +244,10 @@ extension BackgroundTime {
         begin: {
             let held = HeldBackgroundTask()
             held.id = UIApplication.shared.beginBackgroundTask(withName: "Notification action") {
-                MainActor.assumeIsolated { held.end() }
+                MainActor.assumeIsolated {
+                    mg884.log("backgroundTask expired")
+                    held.end()
+                }
             }
             // iOS can refuse the time (.invalid): then there is nothing to end.
             mg884.log("beginBackgroundTask id=\(held.id.rawValue, privacy: .public)")
