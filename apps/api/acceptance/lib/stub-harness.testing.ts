@@ -411,6 +411,29 @@ export interface StubOptions {
    *  the second. `never`: no Alarm is raised; `last-reading`: it is raised at
    *  the last reading; `not-cleared`: it never clears. */
   readonly alarmFault?: 'never' | 'last-reading' | 'not-cleared';
+  /** #883: the notification-rules group's stamped runs (`simdevice --twin
+   *  --start <t> --step <n>s --smoker <°F>`) and the Alarm timer. By default
+   *  the stub applies the Smoker Ready rule (two Readings inside in a row) and
+   *  the Smoker out of Range rule (2 minutes outside, only while ready) to the
+   *  stamped Readings, and each Notification deletes the made-up token; the
+   *  Alarm timer, run on each `GET /users/me/push-tokens`, notifies an open,
+   *  unacknowledged Alarm when raised and every 2 minutes of the fake clock.
+   *  `ready-after-dip`: Smoker Ready notifies again when the Smoker comes back
+   *  after a dip; `warm-up-alarm`: the Alarm rule runs while warming up;
+   *  `no-repeat`: the Alarm notifies once; `early-repeat`: it repeats every
+   *  30 s; `repeat-after-ack`: an acknowledged Alarm keeps repeating;
+   *  `ready-silent`: no Smoker Ready sends a Notification;
+   *  `raised-ready-silent`: only the first Smoker Ready does; `alarm-silent`:
+   *  no Alarm Notification is sent. */
+  readonly notificationFault?:
+    | 'ready-silent'
+    | 'raised-ready-silent'
+    | 'alarm-silent'
+    | 'ready-after-dip'
+    | 'warm-up-alarm'
+    | 'no-repeat'
+    | 'early-repeat'
+    | 'repeat-after-ack';
   /** #296: POST /cooks/{cookId}/alarms/{alarmId}/acknowledge answers 200
    *  without acknowledging (`ignored`), or 404 NOT_FOUND (`refused`). */
   readonly alarmAcknowledgeFault?: 'ignored' | 'refused';
@@ -751,6 +774,36 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
   const devices = new Map<string, StubDevice>();
   /** #244: the owner's registered phones, token id → registeredAt. */
   const phones = new Map<string, string>();
+  /** #883: per cook of a stamped run, the Smoker Ready run of Readings
+   *  inside, the excursion's first Reading time, whether the Smoker left
+   *  the range since it was ready, and how many times it became ready. */
+  const stamped = new Map<
+    string,
+    { inside: number; outsideFrom?: number; dipped: boolean; readies: number }
+  >();
+  /** #883: per Alarm of a stamped run, when the stub's timer last notified it. */
+  const alarmNotifiedAt = new Map<string, number>();
+  /** #883: the Alarm timer (alarm-notifications.ts) over the stamped runs' cooks. */
+  const alarmTimer = () => {
+    const repeatMs = options.notificationFault === 'early-repeat' ? 30_000 : 120_000;
+    for (const cook of cooks) {
+      if (cook.status !== 'active' || !stamped.has(cook.id)) continue;
+      deviceSilentTimer(cook);
+      for (const alarm of cook.alarms ?? []) {
+        if (alarm.clearedAt !== undefined || options.notificationFault === 'alarm-silent') continue;
+        if (alarm.acknowledgedAt !== undefined && options.notificationFault !== 'repeat-after-ack')
+          continue;
+        const last = alarmNotifiedAt.get(alarm.id);
+        const due =
+          last === undefined ||
+          (options.notificationFault !== 'no-repeat' && fakeClock.now() - last >= repeatMs);
+        if (due) {
+          alarmNotifiedAt.set(alarm.id, fakeClock.now());
+          phones.delete(MADE_UP_PHONE_TOKEN_ID);
+        }
+      }
+    }
+  };
   for (const id of options.devicesAtStart ?? []) {
     devices.set(id, {
       id,
@@ -910,6 +963,29 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
    *  sent it a reading. Only those cooks fall silent, so no other group's
    *  cook gets a Device Silent Alarm however long its fake time runs. */
   const deviceSilentHeard = new Map<string, number>();
+  /** #297: stands in for the Device Silent timer (device-silent-alarms.ts),
+   *  run on `GET /cooks/{cookId}` and, for #883's cooks, with the Alarm timer. */
+  const deviceSilentTimer = (cook: StubCook) => {
+    const heard = deviceSilentHeard.get(cook.id);
+    if (
+      heard !== undefined &&
+      cook.status === 'active' &&
+      fakeClock.now() - heard >= STUB_DEVICE_SILENT_AFTER_MS &&
+      !cook.alarms?.some(a => a.clearedAt === undefined && a.kind === 'deviceSilent') &&
+      options.deviceSilentFault !== 'never'
+    ) {
+      // `early`: 1 minute after the reading the fake simdevice stamps.
+      const raisedAt = new Date(
+        options.deviceSilentFault === 'early'
+          ? Date.parse(TWIN_TIMESTAMP) + 60_000
+          : fakeClock.now()
+      ).toISOString();
+      cook.alarms = [
+        ...(cook.alarms ?? []),
+        { id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt },
+      ];
+    }
+  };
   let foodAlarmReadingsAt = FOOD_ALARM_READINGS_FROM;
   let simPolls = 0;
   const simVisibleFromPoll = options.simVisibleFromPoll ?? 3;
@@ -1356,10 +1432,14 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
         const tagged = cooks.find(c => c.id === reported.activeCookId && c.status === 'active');
         // #296: an --interval 30s run is the smoker-ready group's excursion or
         // return; the stub stamps its readings and runs only the Alarm rule.
-        const alarmRun = args.includes('30s');
+        const alarmRun = args.includes('30s') && !args.includes('--start');
+        // #883: a --start/--step run is the notification-rules group's: the
+        // stub stamps its readings and applies both Smoker rules to them.
+        const notifyRun = args.includes('--start');
         // #297: the device-silent group's reading arrives: the Device is
-        // heard, and an open Device Silent Alarm clears at its arrival.
-        if (tagged && args.join(' ') === DEVICE_SILENT_RUN) {
+        // heard, and an open Device Silent Alarm clears at its arrival. #883:
+        // so does each notification-rules run, whose cook falls silent too.
+        if (tagged && (args.join(' ') === DEVICE_SILENT_RUN || notifyRun)) {
           const arrivedAt = fakeClock.now();
           deviceSilentHeard.set(tagged.id, arrivedAt);
           const silent = tagged.alarms?.find(
@@ -1376,6 +1456,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
         if (
           args.join(' ').includes('--count 2') &&
           !alarmRun &&
+          !notifyRun &&
           tagged &&
           options.milestoneFault !== 'never'
         ) {
@@ -1415,6 +1496,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
         if (
           args.join(' ').includes('--count 2') &&
           !alarmRun &&
+          !notifyRun &&
           tagged &&
           probe !== undefined &&
           judged !== undefined &&
@@ -1451,6 +1533,65 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
             ...(cookId ? { cookId } : {}),
           };
           windowRunReport();
+        } else if (notifyRun) {
+          // #883: Smoker Ready (smoker-rule.ts) and Smoker out of Range
+          // (alarm-rule.ts) on readings stamped --start + i × --step.
+          const count = Number(args[args.indexOf('--count') + 1]);
+          const start = Date.parse(args[args.indexOf('--start') + 1]);
+          const stepMs = Number(args[args.indexOf('--step') + 1].replace(/s$/, '')) * 1000;
+          timestamps = Array.from({ length: count }, (_, i) =>
+            new Date(start + i * stepMs).toISOString()
+          );
+          if (tagged && probe !== undefined) {
+            const state = stamped.get(tagged.id) ?? { inside: 0, dipped: false, readies: 0 };
+            stamped.set(tagged.id, state);
+            for (const timestamp of timestamps) {
+              const at = Date.parse(timestamp);
+              const inside =
+                tagged.smokerTarget !== undefined &&
+                Math.abs(probe - tagged.smokerTarget) <= tagged.smokerRange;
+              if (tagged.smokerReady.state === 'pending') {
+                state.inside = inside ? state.inside + 1 : 0;
+                if (state.inside >= 2) {
+                  tagged.smokerReady = { state: 'ready', readyAt: timestamp, temperature: probe };
+                  state.inside = 0;
+                  state.dipped = false;
+                  state.readies += 1;
+                  const silent =
+                    options.notificationFault === 'ready-silent' ||
+                    (options.notificationFault === 'raised-ready-silent' && state.readies > 1);
+                  if (!silent) phones.delete(MADE_UP_PHONE_TOKEN_ID);
+                }
+              } else if (!inside) {
+                state.dipped = true;
+              } else if (state.dipped && options.notificationFault === 'ready-after-dip') {
+                state.dipped = false;
+                phones.delete(MADE_UP_PHONE_TOKEN_ID);
+              }
+              const judged =
+                tagged.smokerReady.state === 'ready' ||
+                options.notificationFault === 'warm-up-alarm';
+              if (!judged || inside) {
+                state.outsideFrom = undefined;
+                continue;
+              }
+              state.outsideFrom ??= at;
+              const open = tagged.alarms?.some(
+                a => a.clearedAt === undefined && a.kind === 'smokerOutOfRange'
+              );
+              if (!open && at - state.outsideFrom >= 120_000) {
+                tagged.alarms = [
+                  ...(tagged.alarms ?? []),
+                  {
+                    id: `smokerOutOfRange:${timestamp}`,
+                    kind: 'smokerOutOfRange',
+                    raisedAt: timestamp,
+                    temperature: probe,
+                  },
+                ];
+              }
+            }
+          }
         } else if (alarmRun) {
           // #296: the Alarm rule (alarm-rule.ts) on readings 30 s apart.
           const count = Number(args[args.indexOf('--count') + 1]);
@@ -1685,6 +1826,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
           phones.set(id, registeredAt);
           reply(created ? 201 : 200, { id, registeredAt });
         } else if (request.method === 'GET' && !phoneMatch) {
+          alarmTimer();
           reply(200, { items: [...phones].map(([id, registeredAt]) => ({ id, registeredAt })) });
         } else if (request.method === 'DELETE' && phoneMatch) {
           phones.delete(phoneMatch[1]);
@@ -2310,26 +2452,8 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
             candidate.id === id &&
             (candidate.userId === userId || options.cookItemFault === 'peer-reads')
         );
-        // #297: stands in for the Device Silent timer (device-silent-alarms.ts).
-        const heard = cook ? deviceSilentHeard.get(cook.id) : undefined;
-        if (
-          cook &&
-          heard !== undefined &&
-          cook.status === 'active' &&
-          fakeClock.now() - heard >= STUB_DEVICE_SILENT_AFTER_MS &&
-          !cook.alarms?.some(a => a.clearedAt === undefined && a.kind === 'deviceSilent') &&
-          options.deviceSilentFault !== 'never'
-        ) {
-          // `early`: 1 minute after the reading the fake simdevice stamps.
-          const raisedAt = new Date(
-            options.deviceSilentFault === 'early'
-              ? Date.parse(TWIN_TIMESTAMP) + 60_000
-              : fakeClock.now()
-          ).toISOString();
-          cook.alarms = [
-            ...(cook.alarms ?? []),
-            { id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt },
-          ];
+        if (cook) {
+          deviceSilentTimer(cook);
         }
         if (cook) {
           send(200, cook, route);
@@ -2636,7 +2760,7 @@ const chartHandedOver = dpsHandedOver && dpsDevice === ${JSON.stringify(CHART_DE
 // HAR-87: a chart top-up, stamped start + i × step.
 const chartTopup = /^--count ([1-9][0-9]*) --start ([^ ]+) --step ([1-9][0-9]*)s --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
 const topup = /^--count ([1-9][0-9]*) --inflight [1-9][0-9]* --interval [0-9]+ms$/.exec(args);
-const twin = /^--twin --count ([0-9]+)(?: --interval (?:1s|2s|30s))?(?: --smoker [0-9]+)?(?: --no-food [1-4])? --timeout 60s$/.exec(args);
+const twin = /^--twin --count ([0-9]+)(?: --interval (?:1s|2s|30s))?(?: --start [^ ]+ --step [1-9][0-9]*s)?(?: --smoker [0-9]+)?(?: --no-food [1-4])? --timeout 60s$/.exec(args);
 // HAR-140: a fresh device. identity init makes a state dir; in DPS mode a
 // --twin --count 0 registers through the stub's fake DPS (which mints the
 // claim code); claim-code prints the stub's claim state. In every mode.

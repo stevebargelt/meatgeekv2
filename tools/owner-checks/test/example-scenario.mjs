@@ -1,8 +1,11 @@
-// 293.7 (#293, #381): Smoker Ready sends exactly one Time Sensitive
-// notification, and none again after a short dip. simdevice's synthetic smoker
-// reads 221–229 °F, inside 225 ± 25, so the second reading makes it Ready.
+// The runner's worked example: once owner check 293.7 (Smoker Ready sends
+// exactly one notification, none after a short dip). The live acceptance
+// suite proves that rule now (apps/api/acceptance/proofs/notification-rules.proof.ts,
+// #883), so this is a test fixture, not a scenario: its id is on no Owner
+// checks issue. simdevice's synthetic smoker reads 221–229 °F, inside 225 ± 25,
+// so the second reading makes it Ready.
 export default {
-  id: '293.7',
+  id: '0.1',
   title:
     'Smoker Ready sends exactly one Time Sensitive notification, and none again after a short dip',
   cook: { name: 'Ready test', smokerTarget: 225 },

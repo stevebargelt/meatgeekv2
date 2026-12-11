@@ -3,10 +3,13 @@ import { test } from 'node:test';
 import { main } from '../lib/main.mjs';
 import { bugBody } from '../lib/record.mjs';
 import { NoAnswer, runScenario, simArgs } from '../lib/runner.mjs';
-import { SCENARIOS } from '../scenarios/index.mjs';
+import { SCENARIOS as REAL_SCENARIOS } from '../scenarios/index.mjs';
+import EXAMPLE from './example-scenario.mjs';
 import { fakeApi, fakeCtx, fakeShell } from './fakes.mjs';
 
-const SCENARIO = SCENARIOS['293.7'];
+// The real scenarios plus the worked example, whose id is on no Owner checks issue.
+const SCENARIOS = { ...REAL_SCENARIOS, [EXAMPLE.id]: EXAMPLE };
+const SCENARIO = EXAMPLE;
 const SCRIPT = '/repo/.github/agent-runner/owner-checks.py';
 const READY = {
   '/repo/apps/data-pusher/dist/simdevice': 60,
@@ -21,7 +24,7 @@ function world({ answers, onSleep, owned = true, files = READY } = {}) {
   return { f, shell, ...c };
 }
 
-test('293.7: the Cook the check needs, the readings in order, then the two questions', async () => {
+test('0.1: the Cook the check needs, the readings in order, then the two questions', async () => {
   const w = world({ answers: ['y', 'y'] });
   const result = await runScenario(w.ctx, w.f.api, SCENARIO);
   assert.equal(result.passed, true);
@@ -62,7 +65,7 @@ test('n stops the check there and reports the step; the Cook is stopped', async 
 
 test('Ctrl-C during the wait: no Cook left running, nothing recorded', async () => {
   const w = world({ answers: ['y'], onSleep: a => a.abort() });
-  await assert.rejects(main(['293.7'], w.ctx, w.f.api, SCENARIOS), { name: 'AbortError' });
+  await assert.rejects(main(['0.1'], w.ctx, w.f.api, SCENARIOS), { name: 'AbortError' });
   assert.equal(w.f.state.cooks.size, 1);
   assert.deepEqual(w.f.active(), []);
   assert.ok(!w.shell.calls.some(c => c.startsWith('python3 /') || c.startsWith('gh issue')));
@@ -112,22 +115,22 @@ test('an expired token is refreshed once', async () => {
   assert.equal(w.f.state.tokensIssued, 2);
 });
 
-test('all yes: 293.7 is set done with the answers and time', async () => {
+test('all yes: 0.1 is set done with the answers and time', async () => {
   const w = world({ answers: ['y', 'y'] });
-  assert.equal(await main(['293.7'], w.ctx, w.f.api, SCENARIOS), 0);
+  assert.equal(await main(['0.1'], w.ctx, w.f.api, SCENARIOS), 0);
   const set = w.shell.calls.find(c => c.startsWith('python3 /'));
   assert.equal(
     set,
-    `python3 ${SCRIPT} set 293.7 done --note owner-checks runner: y,y at 2026-12-02 18:30 UTC`
+    `python3 ${SCRIPT} set 0.1 done --note owner-checks runner: y,y at 2026-12-02 18:30 UTC`
   );
   assert.ok(!w.shell.calls.some(c => c.startsWith('gh issue')));
-  assert.ok(w.out.includes('293.7 is done on the Owner checks issue.'));
-  assert.equal(w.out.at(-1), '\nDone. 293.7: done');
+  assert.ok(w.out.includes('0.1 is done on the Owner checks issue.'));
+  assert.equal(w.out.at(-1), '\nDone. 0.1: done');
 });
 
-test('a no: files a ready-for-agent bug with the step, expected text and answer, then marks 293.7 failed', async () => {
+test('a no: files a ready-for-agent bug with the step, expected text and answer, then marks 0.1 failed', async () => {
   const w = world({ answers: ['y', 'n'] });
-  assert.equal(await main(['293.7'], w.ctx, w.f.api, SCENARIOS), 0);
+  assert.equal(await main(['0.1'], w.ctx, w.f.api, SCENARIOS), 0);
   const gh = w.shell.calls.find(c => c.startsWith('gh issue create'));
   assert.match(gh, /--label ready-for-agent/);
   assert.match(gh, /\*\*Step:\*\* Is that first notification still the only one/);
@@ -136,9 +139,9 @@ test('a no: files a ready-for-agent bug with the step, expected text and answer,
     /\*\*Expected:\*\* Since "Ready test: Smoker ready at …", no other MeatGeek notification arrived/
   );
   assert.match(gh, /\*\*Owner's answer:\*\* no/);
-  assert.ok(w.shell.calls.includes(`python3 ${SCRIPT} set 293.7 failed --note #999`));
-  assert.ok(w.out.includes('293.7 is failed on the Owner checks issue.'));
-  assert.equal(w.out.at(-1), '\nDone. 293.7: failed (bug #999)');
+  assert.ok(w.shell.calls.includes(`python3 ${SCRIPT} set 0.1 failed --note #999`));
+  assert.ok(w.out.includes('0.1 is failed on the Owner checks issue.'));
+  assert.equal(w.out.at(-1), '\nDone. 0.1: failed (bug #999)');
 });
 
 test('Ctrl-C during setup: no Cook is started, nothing recorded', async () => {
@@ -148,7 +151,7 @@ test('Ctrl-C during setup: no Cook is started, nothing recorded', async () => {
     if (args[0]?.endsWith('enrol-device.sh')) w.aborter.abort();
     return exec(cmd, args, o);
   };
-  await assert.rejects(main(['293.7'], w.ctx, w.f.api, SCENARIOS), { name: 'AbortError' });
+  await assert.rejects(main(['0.1'], w.ctx, w.f.api, SCENARIOS), { name: 'AbortError' });
   assert.equal(w.f.state.cooks.size, 0);
   assert.ok(!w.shell.calls.some(c => c.startsWith('python3 /') || c.startsWith('gh issue')));
 });
@@ -158,10 +161,10 @@ test('a Cook that cannot be stopped: the answers are still recorded, and the run
   w.f.api.stopCook = async id => {
     throw new Error(`stop cook ${id}: HTTP 500`);
   };
-  assert.equal(await main(['293.7'], w.ctx, w.f.api, SCENARIOS), 1);
+  assert.equal(await main(['0.1'], w.ctx, w.f.api, SCENARIOS), 1);
   assert.equal(w.out.filter(l => l.startsWith('Could not stop the Cook')).length, 1);
-  assert.ok(w.shell.calls.some(c => c.includes('set 293.7 done')));
-  assert.match(w.out.at(-1), /293\.7: done \(a Cook is still running\)/);
+  assert.ok(w.shell.calls.some(c => c.includes('set 0.1 done')));
+  assert.match(w.out.at(-1), /0\.1: done \(a Cook is still running\)/);
 });
 
 test('every step done and the Cook stopped: the result says it was cleaned up', async () => {
@@ -178,7 +181,7 @@ test('--sitting phone runs every open phone check that has a scenario, after one
     args[1] === 'list'
       ? {
           code: 0,
-          stdout: '{"id":"293.5","kind":"phone"}\n{"id":"293.7","kind":"phone"}\n',
+          stdout: '{"id":"293.5","kind":"phone"}\n{"id":"0.1","kind":"phone"}\n',
           stderr: '',
         }
       : exec(cmd, args, o);
@@ -187,7 +190,7 @@ test('--sitting phone runs every open phone check that has a scenario, after one
     w.out.includes('No scenario yet for 293.5; do it by hand from the Owner checks issue.')
   );
   assert.equal(w.shell.calls.filter(c => c.includes('enrol-device.sh')).length, 1);
-  assert.ok(w.shell.calls.some(c => c.includes('set 293.7 done')));
+  assert.ok(w.shell.calls.some(c => c.includes('set 0.1 done')));
 });
 
 test('an unknown id or no argument prints usage and exits 2', async () => {
