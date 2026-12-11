@@ -18,10 +18,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const STAGED = '.github/staged-workflows/ios.yml';
-const INSTALLED = '.github/workflows/ios.yml';
 
 interface Step {
   id?: string;
@@ -48,12 +47,11 @@ interface Workflow {
   jobs: Record<string, Job>;
 }
 
-const file = [STAGED, INSTALLED].find(p => fs.existsSync(path.join(REPO_ROOT, p))) ?? INSTALLED;
-const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+const text = readWorkflow('ios.yml');
 const isWorkflow = (v: unknown): v is Workflow =>
   typeof v === 'object' && v !== null && 'on' in v && 'jobs' in v;
 const loaded: unknown = yaml.load(text);
-if (!isWorkflow(loaded)) throw new Error(`${file} has no on: or jobs:`);
+if (!isWorkflow(loaded)) throw new Error('ios.yml has no on: or jobs:');
 const wf = loaded;
 const needs = (j: Job | undefined): string[] =>
   j?.needs === undefined ? [] : typeof j.needs === 'string' ? [j.needs] : j.needs;

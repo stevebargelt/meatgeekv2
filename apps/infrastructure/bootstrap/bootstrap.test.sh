@@ -725,13 +725,19 @@ done
 # Cross-check the workflow YAML: every `environment:` a job declares must be one
 # the bootstrap federates. Globbed, so a new workflow is covered automatically.
 WF_DIR="$DIR/../../../.github/workflows"
+STAGED_WF_DIR="$DIR/../../../.github/staged-workflows"
 if [ -d "$WF_DIR" ]; then
   # Per job: a job that calls azure/login must bind a federated environment, or its
   # subject matches nothing; a job that never logs in should not need one. Comment
   # lines are stripped first, so prose cannot flip either verdict.
   wf_pairs="$(
-    for wf in "$WF_DIR"/*.yml; do
+    for wf in "$WF_DIR"/*.yml "$STAGED_WF_DIR"/*.yml; do
       [ -f "$wf" ] || continue
+      # #908: a staged copy is the version its merge installs, so it replaces
+      # the installed file of the same name.
+      case "$wf" in
+        "$WF_DIR"/*) [ -f "$STAGED_WF_DIR/$(basename "$wf")" ] && continue ;;
+      esac
       grep -vE '^[[:space:]]*#' "$wf" | awk -v file="$(basename "$wf")" '
         function emit() { if (job != "" && env != "") printf "%s|%s|%s|%d\n", file, job, env, azure }
         /^jobs:/ { injobs = 1; next }

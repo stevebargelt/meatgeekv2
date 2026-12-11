@@ -28,6 +28,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
 
@@ -50,7 +51,7 @@ interface CiWorkflow {
   jobs?: Record<string, { steps?: CiStep[] }>;
 }
 
-const WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/app-deploy-prod.yml'];
+const WORKFLOWS = ['ci.yml', 'app-deploy-prod.yml'];
 
 describe('MG-24 Flex: Node 24 runtime floor is consistent (API + CI/deploy runners)', () => {
   it('apps/api/package.json requires Node >= 24 (matches Flex runtime_version="24")', () => {
@@ -64,8 +65,8 @@ describe('MG-24 Flex: Node 24 runtime floor is consistent (API + CI/deploy runne
     expect(pkg.engines?.['node']).not.toMatch(/\b(18|20|22)\b/);
   });
 
-  it.each(WORKFLOWS)('%s sets NODE_VERSION to 24 and every setup-node uses the env var', rel => {
-    const wf = yaml.load(readRepo(rel)) as CiWorkflow;
+  it.each(WORKFLOWS)('%s sets NODE_VERSION to 24 and every setup-node uses the env var', name => {
+    const wf = yaml.load(readWorkflow(name)) as CiWorkflow;
     // The workflow-level env pins Node 24 as a single source of truth.
     expect(String(wf.env?.['NODE_VERSION'])).toBe('24');
     // No setup-node step hardcodes a stale literal version — each references the
@@ -79,8 +80,8 @@ describe('MG-24 Flex: Node 24 runtime floor is consistent (API + CI/deploy runne
   });
 
   it('no workflow pins a stale Node 20 literal anywhere', () => {
-    for (const rel of WORKFLOWS) {
-      const raw = readRepo(rel);
+    for (const name of WORKFLOWS) {
+      const raw = readWorkflow(name);
       expect(raw).not.toMatch(/node-version:\s*['"]?20['"]?/);
       expect(raw).not.toMatch(/NODE_VERSION:\s*['"]?20['"]?/);
     }

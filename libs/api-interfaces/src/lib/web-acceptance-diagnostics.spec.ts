@@ -24,9 +24,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const WORKFLOW = path.join(REPO_ROOT, '.github', 'workflows', 'app-deploy-dev.yml');
 const SCRIPT = path.join(REPO_ROOT, '.github', 'scripts', 'web-acceptance-leak-check.cjs');
 
 const DIAGNOSTIC_GLOB = 'dist/.playwright/web-e2e-live/test-results/**/sign-in-diagnostic.txt';
@@ -45,7 +45,7 @@ interface Workflow {
   jobs: Record<string, { steps?: WfStep[] }>;
 }
 
-const WF = yaml.load(fs.readFileSync(WORKFLOW, 'utf8')) as Workflow;
+const WF = yaml.load(readWorkflow('app-deploy-dev.yml')) as Workflow;
 const STEPS = WF.jobs['web-acceptance']?.steps ?? [];
 
 function stepIndex(pred: (s: WfStep) => boolean, what: string): number {
@@ -512,8 +512,7 @@ interface ConcurrencyJob {
   concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
   steps?: WfStep[];
 }
-const IOS_WORKFLOW = path.join(REPO_ROOT, '.github', 'workflows', 'ios-live-proof.yml');
-const IOS_WF = yaml.load(fs.readFileSync(IOS_WORKFLOW, 'utf8')) as {
+const IOS_WF = yaml.load(readWorkflow('ios-live-proof.yml')) as {
   on: Record<string, unknown>;
   concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
   jobs: Record<string, ConcurrencyJob>;
@@ -528,8 +527,11 @@ describe('ios-live-proof.yml: off the deploy gate, never alongside the web proof
     expect(Object.keys(DEPLOY_WF.jobs).sort()).toEqual(['acceptance', 'deploy', 'web-acceptance']);
   });
 
-  it('runs on a daily schedule and on demand, nothing else', () => {
-    expect(Object.keys(IOS_WF.on).sort()).toEqual(['schedule', 'workflow_dispatch']);
+  it('runs on a daily schedule, on demand and on a push to main, nothing else', () => {
+    expect(Object.keys(IOS_WF.on).sort()).toEqual(['push', 'schedule', 'workflow_dispatch']);
+    // #900: a push to main only, never a pull request. Which paths start it is
+    // ios-live-proof-triggers.spec.ts's to check.
+    expect(IOS_WF.on['push']).toEqual(expect.objectContaining({ branches: ['main'] }));
     const schedule = IOS_WF.on['schedule'] as { cron: string }[];
     expect(schedule).toHaveLength(1);
     // minute hour * * *: once a day.

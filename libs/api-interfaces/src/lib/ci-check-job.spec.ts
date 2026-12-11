@@ -12,13 +12,8 @@
  * Reads .github/staged-workflows/ci.yml while one exists (the next version of
  * ci.yml, before agent-install-workflows.yml moves it), else the installed one.
  */
-import * as fs from 'fs';
-import * as path from 'path';
 import * as yaml from 'js-yaml';
-
-const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const STAGED = '.github/staged-workflows/ci.yml';
-const INSTALLED = '.github/workflows/ci.yml';
+import { readWorkflow, workflowNames } from './workflow-file.testing';
 
 interface Step {
   name?: string;
@@ -38,8 +33,7 @@ interface Workflow {
   jobs: Record<string, Job>;
 }
 
-const file = [STAGED, INSTALLED].find(p => fs.existsSync(path.join(REPO_ROOT, p))) ?? INSTALLED;
-const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+const text = readWorkflow('ci.yml');
 const ci = yaml.load(text) as Workflow;
 const check = ci.jobs['check'];
 const needs = (j: Job | undefined) =>
@@ -57,12 +51,10 @@ describe('#651: ci.yml check job', () => {
   // name in another workflow passing satisfied it while ci.yml's check was red,
   // and #752 merged with a staged workflow left uninstalled.
   it('is the only job reporting the context check', () => {
-    const dir = path.join(REPO_ROOT, '.github/workflows');
-    const offenders = fs
-      .readdirSync(dir)
-      .filter(f => /\.ya?ml$/.test(f) && f !== 'ci.yml')
+    const offenders = workflowNames()
+      .filter(f => f !== 'ci.yml')
       .flatMap(f => {
-        const wf: unknown = yaml.load(fs.readFileSync(path.join(dir, f), 'utf8'));
+        const wf: unknown = yaml.load(readWorkflow(f));
         const jobs = isRecord(wf) && isRecord(wf['jobs']) ? wf['jobs'] : {};
         return Object.entries(jobs)
           .filter(([id, job]) => jobLabel(id, job) === 'check')

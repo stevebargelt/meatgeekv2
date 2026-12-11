@@ -74,9 +74,9 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow as readWorkflowText, workflowNames } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const WORKFLOWS = path.join(REPO_ROOT, '.github', 'workflows');
 const BOOTSTRAP = path.join(REPO_ROOT, 'apps', 'infrastructure', 'bootstrap', 'bootstrap.sh');
 
 interface WfStep {
@@ -93,7 +93,7 @@ interface Workflow {
 }
 
 function readWorkflow(file: string): Workflow {
-  return yaml.load(fs.readFileSync(path.join(WORKFLOWS, file), 'utf8')) as Workflow;
+  return yaml.load(readWorkflowText(file)) as Workflow;
 }
 
 /**
@@ -187,10 +187,7 @@ function azureAuthedJobs(file: string): Array<{ job: string; environment?: strin
  * exactly the drift this suite exists to catch, and a hardcoded list would
  * silently exempt it. (MG-23's infra-apply-dev.yml is picked up this way.)
  */
-const AZURE_WORKFLOWS = fs
-  .readdirSync(WORKFLOWS)
-  .filter(f => f.endsWith('.yml') || f.endsWith('.yaml'))
-  .sort();
+const AZURE_WORKFLOWS = workflowNames();
 
 describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federated credentials)', () => {
   it('globs the workflow directory rather than trusting a hardcoded file list', () => {
@@ -384,7 +381,7 @@ describe('MG-24/MG-23: OIDC subject consistency (workflow ↔ bootstrap federate
     // an Azure token being minted; asserting all four means a single-line edit
     // cannot quietly restore the credential path.
     const ci = readWorkflow('ci.yml');
-    const raw = fs.readFileSync(path.join(WORKFLOWS, 'ci.yml'), 'utf8');
+    const raw = readWorkflowText('ci.yml');
 
     // 1. No job binds a GitHub Environment at all.
     const ciEnvs = Object.values(ci.jobs ?? {})

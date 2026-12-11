@@ -63,14 +63,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { workflowPath } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
 // The staged copy while one exists (the next version, before
 // agent-install-workflows.yml moves it), else the installed one.
-const STAGED_FILE = path.join(REPO_ROOT, '.github', 'staged-workflows', 'infra-apply-dev.yml');
-const WORKFLOW_FILE = fs.existsSync(STAGED_FILE)
-  ? STAGED_FILE
-  : path.join(REPO_ROOT, '.github', 'workflows', 'infra-apply-dev.yml');
+const WORKFLOW_FILE = workflowPath('infra-apply-dev.yml');
 
 interface WfStep {
   name?: string;
