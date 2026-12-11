@@ -1004,6 +1004,14 @@ final class MeatGeekUITests: XCTestCase {
             waitUntilExists(delivered, "the Milestone Notification, delivered, in Notification Center")
             longPressNotification(Notified.milestoneText)
             let acknowledge = Self.springboard.buttons["Acknowledge"]
+            // #903: with no app open, Notification Center is the cover sheet,
+            // which stacks the Milestone over the "scheduled" Notification
+            // (whatever their threads). The press then only expands the stack,
+            // so a second press, on the expanded Milestone, opens its actions.
+            // Real time, bounded: the menu shows within a second of a press.
+            if !acknowledge.waitForExistence(timeout: 5) {
+                longPressNotification(Notified.milestoneText)
+            }
             waitUntilExists(acknowledge, "the Notification's Acknowledge action")
             // Choosing an action closes Notification Center: no swipe up
             // after it, which would go to the home screen instead.

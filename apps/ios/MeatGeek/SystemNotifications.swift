@@ -294,6 +294,15 @@ extension SystemNotifications {
                 identifier: "ui-test-milestone-\(scheduled.alert.milestoneID)", content: content, trigger: trigger
             ))
             await Self.show(title: UITestNotifications.scheduledTitle, body: scheduled.alert.milestoneID)
+            for category in await center.notificationCategories() {
+                mg884.log("category \(category.identifier, privacy: .public) actions=\(category.actions.map { "\($0.identifier):\($0.options.rawValue)" }.description, privacy: .public)")
+            }
+            for pending in await center.pendingNotificationRequests() {
+                mg884.log("pending \(pending.identifier, privacy: .public) category=\(pending.content.categoryIdentifier, privacy: .public) thread=\(pending.content.threadIdentifier, privacy: .public)")
+            }
+            for delivered in await center.deliveredNotifications() {
+                mg884.log("delivered \(delivered.request.identifier, privacy: .public) category=\(delivered.request.content.categoryIdentifier, privacy: .public) thread=\(delivered.request.content.threadIdentifier, privacy: .public)")
+            }
         }
     }
 
