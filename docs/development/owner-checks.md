@@ -14,7 +14,7 @@ From the repository root on the Mac (an up-to-date `main`), with the MeatGeek ap
 notifications allowed:
 
 ```sh
-tools/owner-checks/run 293.18         # one check
+tools/owner-checks/run 293.19         # one check
 tools/owner-checks/run --sitting phone   # every open phone check that has a scenario, in a row
 ```
 
@@ -61,7 +61,7 @@ A scenario is one file, `tools/owner-checks/scenarios/<id>.mjs`, plus its line i
 
 ```js
 export default {
-  id: '293.18', // the check's id on the Owner checks issue
+  id: '293.19', // the check's id on the Owner checks issue
   title: 'Smoker Ready sends …', // its first line there
   cook: { name: 'Ready test', smokerTarget: 225 }, // the StartCookRequest, without id and deviceId
   steps: [
