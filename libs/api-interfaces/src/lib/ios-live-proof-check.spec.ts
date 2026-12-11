@@ -240,6 +240,21 @@ describe('#907: the `ios` gate and the live proof', () => {
     expect(r.stdout).toContain(`live-proof (${result})`);
   });
 
+  // A passing proof never stands in for the iOS build: both are required when
+  // both kinds of path changed.
+  it.each(['ios-scripts', 'build-and-test'])('fails when the proof passed but %s did not', job => {
+    const r = run({
+      changes: changes('true', 'true'),
+      'ios-scripts': ok,
+      'build-and-test': ok,
+      'live-proof': ok,
+      [job]: { result: 'failure' },
+    });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain(`${job} (failure)`);
+    expect(r.stdout).not.toContain('live-proof (');
+  });
+
   it('fails a fork’s pull request that changes the proof, saying why', () => {
     const r = run({
       changes: changes('true', 'fork'),

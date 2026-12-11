@@ -169,7 +169,11 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   `ios.yml` stays outside CI/CD Pipeline, so dev apply and the deploys never wait on a simulator. It starts on every
   pull request: its `changes` job decides on Linux whether `apps/ios/**`, `libs/api-specs/spec/**` or `ios.yml`
   changed, the macOS jobs skip when none did, and `ios` (always runs) passes then, and otherwise only when every iOS
-  job passed (`libs/api-interfaces/src/lib/ios-workflow-gate.spec.ts`). A newer push cancels the older run. A pull
+  job passed (`libs/api-interfaces/src/lib/ios-workflow-gate.spec.ts`). When a pull request from a branch of this
+  repository changes the live iOS proof (`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh`,
+  `ios-live-proof.yml`), `ios` also waits for its `live-proof` job, which runs that proof on the branch against dev and
+  can take over an hour while it queues; `wait-checks.sh` gives up at 45 minutes (exit 2), so wait again
+  (`libs/api-interfaces/src/lib/ios-live-proof-check.spec.ts`; #907). A newer push cancels the older run. A pull
   request that touches those paths waits on both checks: `.github/agent-runner/wait-checks.sh <pr> --check check
 --check ios` (the script cannot read branch protection with the runner's token, so without `--check` it waits on
   `check` alone). `mutation.yml` (a comment of surviving mutants) gates nothing; it runs on changes to
