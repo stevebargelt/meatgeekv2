@@ -1084,9 +1084,9 @@ final class MeatGeekUITests: XCTestCase {
     /// at the API.
     @MainActor
     func testAcknowledgeMilestoneFromNotificationWithTheAppSwipedAway() throws {
-        // Real time: the banner must show after the terminate is done, and a
-        // terminate has taken 8 s on a simulator, so it is due 30 s later
-        // (the banner shows for a few seconds only).
+        // Real time: the Notification must be delivered after the terminate
+        // is done, and a terminate has taken 8 s on a simulator, so it is due
+        // 30 s later.
         let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 30)
         app.terminate()
         acknowledgeFromNotification()

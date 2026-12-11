@@ -211,7 +211,9 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        mg884.log("didReceive \(response.actionIdentifier, privacy: .public) main=\(Thread.isMainThread, privacy: .public) state=\(UIApplication.shared.applicationState.rawValue, privacy: .public)")
+        // Not `UIApplication.shared` here: iOS may call this off the main
+        // thread; the state is logged once on it, in the work below.
+        mg884.log("didReceive \(response.actionIdentifier, privacy: .public) main=\(Thread.isMainThread, privacy: .public)")
         let chosen = AlertResponse(
             action: response.actionIdentifier,
             userInfo: response.notification.request.content.userInfo
@@ -219,7 +221,7 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         // iOS calls its handler once; the hop only moves it to the main thread.
         nonisolated(unsafe) let completionHandler = completionHandler
         NotificationDelivery.onMain({
-            mg884.log("didReceive work start")
+            mg884.log("didReceive work start state=\(UIApplication.shared.applicationState.rawValue, privacy: .public)")
             defer { mg884.log("didReceive work end") }
             switch chosen {
             case .open(let cookID): self.tapped(cookID: cookID)
