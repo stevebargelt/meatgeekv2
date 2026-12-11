@@ -945,6 +945,8 @@ final class MeatGeekUITests: XCTestCase {
         static func stubAcknowledge(_ cookID: String, _ milestoneID: String, _ status: Int) -> String {
             "POST /cooks/\(cookID)/milestones/\(milestoneID)/acknowledge \(status)"
         }
+        /// `UITestNotifications.acknowledgedDarwinName`.
+        static let acknowledgedDarwinName = "com.meatgeek.uitest.acknowledged"
         /// `MilestoneAcknowledgement.notActiveMessage`: the app's answer for a stopped cook.
         static let cookEnded = "This cook has ended, so its Milestones can no longer be acknowledged."
     }
@@ -1103,7 +1105,15 @@ final class MeatGeekUITests: XCTestCase {
         // the press shows Acknowledge (run E2).
         openNotificationCenter()
         app.terminate()
+        // #903: from the press until the app has acknowledged, the test
+        // waits on a Darwin notification only. Each element query snapshots
+        // SpringBoard at a high priority, and iOS runs the background-
+        // launched app at priority 4, so a polling test took the CPU the app
+        // needed, and RunningBoard killed it when its 30 s ran out (S4 in #915).
+        let acknowledged = XCTDarwinNotificationExpectation(notificationName: Notified.acknowledgedDarwinName)
         acknowledgeInNotificationCenter()
+        // Bounded by the test plan's allowance, like `waitUntilExists`.
+        wait(for: [acknowledged], timeout: 24 * 60 * 60)
         waitUntilExists(
             notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
             "the stub API's acknowledge of the notified cook's Milestone"

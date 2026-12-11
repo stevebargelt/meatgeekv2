@@ -316,6 +316,11 @@ extension SystemNotifications {
             title: UITestNotifications.stubAPITitle,
             body: UITestNotifications.acknowledgeRecord(cookID: cookID, milestoneID: milestoneID, status: status)
         )
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(UITestNotifications.acknowledgedDarwinName as CFString), nil, nil, true
+        )
+        mg884.log("stub acknowledge darwin posted")
     }
 
     private nonisolated static func show(title: String, body: String) async {
