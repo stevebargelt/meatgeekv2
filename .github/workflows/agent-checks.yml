@@ -387,6 +387,8 @@ jobs:
                  Then `set <id> failed --note "#<bug>"`.
                - Not provable from here (it needs a device, a workflow dispatched, the owner's account, or data that
                  is not there): `move <id> <phone|browser|device|account|judgement> --note "<why, and what you saw>"`.
+                 When a browser or a simulator could show it (Playwright, XCUITest), also file a `ready-for-agent`
+                 issue to add it to the app's automated live proof, and name that issue in the note.
                Post one comment on issue #${{ steps.todo.outputs.issue }} with, for each item you settled, its id, the
                query or command you ran, and the result that decided it. That comment is the evidence.
             2. Owner checks: `list --state open` and `list --state waiting`.
