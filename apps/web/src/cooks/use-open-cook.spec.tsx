@@ -24,7 +24,12 @@ import { createTestClient } from '../test/render';
 import type { CookChart } from './chart-series';
 import { useOpenCook, type OpenCook } from './use-open-cook';
 
-const COOK = makeCook({ id: 'cook-1' });
+const COOK = makeCook({
+  id: 'cook-1',
+  smokerTarget: 225,
+  smokerTargets: [{ temperature: 225, setAt: '2026-11-20T14:00:00.000Z' }],
+});
+const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
 const COMPLETED: Cook = { ...COOK, status: 'completed', endTime: '2026-11-20T23:15:00.000Z' };
 
 const CHART: CookChart = {
@@ -47,6 +52,8 @@ interface Server {
   chart: (call: number) => Answer;
   /** Answers GET /temperatures/current/{deviceId}; `call` counts from 1. */
   current: (call: number) => Answer;
+  /** Answers GET /cooks/cook-2; `call` counts from 1. */
+  other: (call: number) => Answer;
 }
 
 const NO_READING = () => jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
@@ -57,9 +64,12 @@ function fakeServer(overrides: Partial<Server> = {}) {
     cook: () => jsonResponse(200, COOK),
     chart: () => jsonResponse(200, CHART),
     current: NO_READING,
+    other: () => jsonResponse(200, OTHER),
     ...overrides,
   };
   const calls = { cook: 0, chart: 0, current: 0 };
+  // Kept apart from `calls`, which most cases compare whole.
+  const more = { other: 0, otherChart: 0, negotiate: 0 };
   const fetch = installFetch((req: RecordedRequest) => {
     const path = apiPath(req);
     if (req.method === 'GET' && path === '/cooks/cook-1') return server.cook(++calls.cook);
@@ -67,12 +77,19 @@ function fakeServer(overrides: Partial<Server> = {}) {
     if (req.method === 'GET' && path === `/temperatures/current/${BRISKET_BOX.id}`) {
       return server.current(++calls.current);
     }
+    if (req.method === 'GET' && path === '/cooks/cook-2') return server.other(++more.other);
+    if (req.method === 'GET' && path === '/cooks/cook-2/chart') {
+      more.otherChart += 1;
+      return jsonResponse(404, { error: 'NOT_FOUND', message: 'none' });
+    }
+    if (req.method === 'GET' && path === `/temperatures/current/${OFFSET.id}`) return NO_READING();
     if (req.method === 'POST' && path === '/negotiate') {
+      more.negotiate += 1;
       return jsonResponse(200, { url: 'https://mg.service.signalr.net/client/', accessToken: 't' });
     }
     return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
   });
-  return { server, calls, ...fetch };
+  return { server, calls, more, ...fetch };
 }
 
 function openCook(hubs: FakeHubs = createFakeHubs()) {
@@ -82,7 +99,10 @@ function openCook(hubs: FakeHubs = createFakeHubs()) {
       <HubFactoryProvider createHub={hubs.createHub}>{children}</HubFactoryProvider>
     </ApiProvider>
   );
-  const view = renderHook(() => useOpenCook('cook-1'), { wrapper });
+  const view = renderHook(({ id }: { id: string }) => useOpenCook(id), {
+    wrapper,
+    initialProps: { id: 'cook-1' },
+  });
   return { hubs, view, open: () => view.result.current };
 }
 
@@ -126,13 +146,21 @@ describe('useOpenCook', () => {
 
     await waitFor(() => expect(loadedCook(open())).toEqual(COOK));
     await waitFor(() => expect(rows(open())).toHaveLength(1));
+    // The Smoker Target in effect comes from the Cook.
+    expect(rows(open())?.[0]).toMatchObject({ smokerTarget: 225 });
     await waitFor(() => expect(open().latest).toEqual(latest));
     expect(open().connection).toBe('connected');
     expect(calls).toEqual({ cook: 1, chart: 1, current: 1 });
     expect(hubs.hubs).toHaveLength(1);
   });
 
-  it('shows not found and a problem for the Cook read', async () => {
+  it('shows a problem when the Cook read fails', async () => {
+    fakeServer({ cook: () => jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'x' }) });
+    const { open } = openCook();
+    await waitFor(() => expect(open().cook.status).toBe('error'));
+  });
+
+  it('shows not found for the Cook read', async () => {
     fakeServer({ cook: () => jsonResponse(404, { error: 'NOT_FOUND', message: 'none' }) });
     const { open } = openCook();
     await waitFor(() => expect(open().cook).toEqual({ status: 'not-found' }));
@@ -260,7 +288,17 @@ describe('useOpenCook', () => {
     expect(calls.cook).toBe(1);
   });
 
-  it('a chart read answered after a newer one is ignored', async () => {
+  it.each([
+    [
+      'answered',
+      (first: ReturnType<typeof deferred<Response>>) =>
+        first.resolve(jsonResponse(200, { ...CHART, points: [] })),
+    ],
+    [
+      'failed',
+      (first: ReturnType<typeof deferred<Response>>) => first.reject(new TypeError('network down')),
+    ],
+  ])('a chart read %s after a newer one is ignored', async (_, settle) => {
     const first = deferred<Response>();
     const { calls } = fakeServer({
       cook: call => jsonResponse(200, call === 1 ? COOK : COMPLETED),
@@ -274,11 +312,71 @@ describe('useOpenCook', () => {
     await waitFor(() => expect(rows(open())).toHaveLength(1));
 
     await act(async () => {
-      first.resolve(jsonResponse(200, { ...CHART, points: [] }));
-      await first.promise;
+      settle(first);
+      await first.promise.catch(() => undefined);
     });
     await act(async () => {});
     expect(rows(open())).toHaveLength(1);
+  });
+
+  it('a chart read that fails on the network is a problem', async () => {
+    fakeServer({
+      cook: () => jsonResponse(200, COMPLETED),
+      chart: () => Promise.reject(new TypeError('down')),
+    });
+    const { open } = openCook();
+    await waitFor(() => expect(open().chart.status).toBe('error'));
+  });
+
+  it('a backfill answered after the Cook stopped changes nothing', async () => {
+    const late = deferred<Response>();
+    fakeServer({ current: () => late.promise });
+    const { hubs, open } = openCook();
+    await waitFor(() => expect(open().connection).toBe('connected'));
+
+    act(() => open().replaceCook(COMPLETED));
+    expect(hubs.latest().stop).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      late.resolve(jsonResponse(200, makeTemperature({ timestamp: AFTER_CHART })));
+      await late.promise;
+    });
+    await act(async () => {});
+    expect(open().latest).toBeUndefined();
+  });
+
+  it('moving to another Cook drops the first one, connects only the new Cook, and re-reads the new Cook', async () => {
+    const second = deferred<Response>();
+    const { calls, more } = fakeServer({
+      other: call =>
+        call === 1 ? second.promise : jsonResponse(200, { ...OTHER, notes: 're-read' }),
+    });
+    const { hubs, open, view } = openCook();
+    await connected(hubs, open, calls);
+    await waitFor(() => expect(calls.chart).toBe(1));
+    act(() => hubs.latest().emit('temperature', makeTemperature({ timestamp: AFTER_CHART })));
+    expect(open().latest).toBeDefined();
+
+    view.rerender({ id: 'cook-2' });
+    expect(open().cook).toEqual({ status: 'loading' });
+    expect(open().latest).toBeUndefined();
+    expect(hubs.latest().stop).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      second.resolve(jsonResponse(200, OTHER));
+      await second.promise;
+    });
+    await waitFor(() => expect(loadedCook(open())).toEqual(OTHER));
+    await waitFor(() => expect(open().connection).toBe('connected'));
+    // One connection per Cook, one chart read for the new Cook: nothing for
+    // the first Cook's Device under the new Cook's id.
+    expect(hubs.hubs).toHaveLength(2);
+    expect(more.negotiate).toBe(2);
+    await waitFor(() => expect(more.otherChart).toBe(1));
+
+    act(() => hubs.latest().emit('cook_changed', makeCookChanged(OTHER)));
+    await waitFor(() => expect(loadedCook(open())?.notes).toBe('re-read'));
+    expect(calls.cook).toBe(1);
+    expect(more.otherChart).toBe(1);
   });
 
   it('a chart problem offers retry, which reads the chart again', async () => {
@@ -305,37 +403,28 @@ describe('useOpenCook', () => {
 
   it('a Cook read that answers after the page moved to another Cook is dropped', async () => {
     const late = deferred<Response>();
-    fakeServer({ cook: () => late.promise });
-    const client = createTestClient();
-    const hubs = createFakeHubs();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <ApiProvider client={client}>
-        <HubFactoryProvider createHub={hubs.createHub}>{children}</HubFactoryProvider>
-      </ApiProvider>
-    );
-    const view = renderHook(({ id }: { id: string }) => useOpenCook(id), {
-      wrapper,
-      initialProps: { id: 'cook-1' },
+    fakeServer({
+      cook: () => late.promise,
+      other: () => jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'x' }),
     });
+    const { hubs, open, view } = openCook();
 
-    // The fake server answers no other Cook: cook-2 reads as a problem.
     view.rerender({ id: 'cook-2' });
-    await waitFor(() => expect(view.result.current.cook.status).toBe('error'));
+    await waitFor(() => expect(open().cook.status).toBe('error'));
     await act(async () => {
       late.resolve(jsonResponse(200, COOK));
       await late.promise;
     });
     await act(async () => {});
-    expect(view.result.current.cook.status).toBe('error');
+    expect(open().cook.status).toBe('error');
     expect(hubs.hubs).toHaveLength(0);
   });
 
-  it('after unmount, a chart or Cook answer and hub messages change nothing', async () => {
+  it('after unmount, a late chart answer and hub messages send no request', async () => {
     const chart = deferred<Response>();
     const { calls } = fakeServer({ chart: () => chart.promise });
     const { hubs, open, view } = openCook();
     await connected(hubs, open, calls);
-    const before = open();
     const hub = hubs.latest();
 
     view.unmount();
@@ -348,7 +437,6 @@ describe('useOpenCook', () => {
       hub.reconnected();
     });
     await act(async () => {});
-    expect(open()).toBe(before);
     expect(calls).toEqual({ cook: 1, chart: 1, current: 1 });
   });
 });

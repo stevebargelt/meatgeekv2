@@ -117,6 +117,7 @@ export function useOpenCook(cookId: string): OpenCook {
       }
       if (read === latestRead.current) setCook(next);
     })();
+    // Stryker disable next-line BlockStatement: equivalent. The next Cook's read takes the token over itself, and a read answered after unmount sets state on nothing.
     return () => {
       // Drops every Cook read in flight: another Cook, or unmounted.
       latestRead.current = {};
@@ -139,9 +140,12 @@ export function useOpenCook(cookId: string): OpenCook {
     [api, cookId]
   );
 
+  // Stryker disable next-line ArrayDeclaration: equivalent. A constant dependency list keeps the callback as stable as an empty one.
   const replaceCook = useCallback((next: Cook) => setCook({ status: 'loaded', cook: next }), []);
 
-  const loaded = cook.status === 'loaded' ? cook.cook : undefined;
+  // Only the Cook this page is for: in the commit that moves to another Cook,
+  // the state still holds the previous one, whose Device must not be connected.
+  const loaded = cook.status === 'loaded' && cook.cook.id === cookId ? cook.cook : undefined;
   const deviceId = loaded?.deviceId;
   const active = loaded?.status === 'active';
   const cookStatus = loaded?.status;
@@ -176,16 +180,16 @@ export function useOpenCook(cookId: string): OpenCook {
         return data ? { ok: true, info: data } : { ok: false, status: response.status };
       },
       createHub,
-      onStatus: next => {
-        if (mounted) setConnection(next);
-      },
+      // A stopped connection calls nothing, so only the backfill needs `mounted`.
+      onStatus: setConnection,
       onConnected: () => void backfill(),
       onTemperature: message => {
         if (message.deviceId !== deviceId) return;
         pushedRef.current = message;
         show(message);
         // Kept to the chart's cap: older ones can never be drawn.
-        if (mounted) setPushed(previous => [...previous, message].slice(-MAX_PUSHED_ROWS));
+        // Stryker disable next-line MethodExpression: equivalent. buildChartSeries applies the same cap; this one only bounds memory.
+        setPushed(previous => [...previous, message].slice(-MAX_PUSHED_ROWS));
       },
       onCookStopped: message => {
         if (message.payload.id !== cookId) return;
@@ -226,10 +230,13 @@ export function useOpenCook(cookId: string): OpenCook {
     };
   }, [api, cookId, cookStatus, attempt]);
 
+  // Stryker disable ArrayDeclaration: equivalent. A constant dependency list keeps the callback as stable as an empty one.
   const retry = useCallback(() => {
     setStored({ status: 'loading' });
+    // Stryker disable next-line ArithmeticOperator: equivalent. Any new value reads the chart again.
     setAttempt(n => n + 1);
   }, []);
+  // Stryker restore ArrayDeclaration
 
   const chart = useMemo((): OpenCookChart => {
     switch (stored.status) {

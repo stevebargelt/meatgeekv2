@@ -266,9 +266,12 @@ channel with no value shows "—". Readings arrive in °F (the spec's
 `celsius` (from `GET /devices/{id}`) has them converted to °C.
 
 **Connection** (`src/live/live-connection.ts`, `src/live/hub.ts`). One
-connection per page: opened on mount, stopped on unmount.
+connection per page, owned by `useOpenCook` (`src/cooks/use-open-cook.ts`,
+#871), not by the panel: opened once the Cook is read and active, stopped when
+it is no longer active, on `cook_stopped` and on unmount. The panel draws the
+Reading and the connection state the hook gives it.
 
-1. `POST /negotiate` returns `{url, accessToken}`. The panel builds a
+1. `POST /negotiate` returns `{url, accessToken}`. The hook builds a
    `@microsoft/signalr` `HubConnection` with `.withUrl(url, {accessTokenFactory})`
    (the factory returns the negotiate token) and `.withAutomaticReconnect()`.
 2. After every successful start and every automatic reconnect it calls
@@ -310,9 +313,9 @@ While the Device is not Live the panel reads `GET /devices/{id}` again at once
 and then every 30 s, keeping the Device it has if a read fails. Connected with
 no Reading yet, it also says the first can take up to about 20 s.
 
-Each `temperature` message the panel accepts (the cook's device only) is also
-passed to its optional `onReading` prop. The detail page uses it to feed the
-chart, so the page has exactly one hub connection.
+Each `temperature` message the hook accepts (the cook's device only) becomes
+the panel's Reading and is also kept for the chart, so the page has exactly one
+hub connection.
 
 Tests inject a fake hub through `HubFactoryProvider` (`src/live/hub-context.tsx`,
 `FakeHub` in `src/test/fakes.ts`); no test opens a real connection.
@@ -327,10 +330,12 @@ is local time; the y axis and the tooltip (avg, min and max of each Probe Line a
 the hovered time) are in the device's unit (`configuration.temperatureUnit`
 from `GET /devices`, °F when unset).
 
-**Data.** `GET /cooks/{cookId}/chart` once when the page opens: the
+**Data.** `useOpenCook` reads `GET /cooks/{cookId}/chart` once the Cook is read
+(the chart is drawn once `GET /devices` gives the unit): the
 server-reduced series (at most 720 buckets, each Probe Line's `{min, max, avg}`,
 in °F; see the API's `getCookChart`). It is read again once when the cook goes
-from active to completed (stopped here, or a `cook_stopped` push).
+from active to completed (stopped here, or a `cook_stopped` push), and on Retry.
+A read answered after a newer one is ignored.
 
 | Answer          | The chart region                  |
 | --------------- | --------------------------------- |
@@ -339,8 +344,8 @@ from active to completed (stopped here, or a `cook_stopped` push).
 | 404             | "Chart not available"             |
 | anything else   | The problem message and **Retry** |
 
-**Live appending.** While the cook is active, the readings the live panel
-receives (`onReading`) are appended after the server series: a reading becomes
+**Live appending.** While the cook is active, the Readings the hook's
+connection receives are appended after the server series: a reading becomes
 its own point (`avg = min = max`) if its timestamp is at or after the last
 bucket's end (`t + bucketSeconds`); earlier ones are already in that bucket and
 are dropped. At most 2,000 pushed points are kept, the newest. The server
