@@ -13,8 +13,11 @@ import {
   LAST_READING_TEXT,
   lastReadingAgeMs,
   newestWebCommit,
+  PROOF_LIVE_WINDOW_MS,
+  PROOF_READING_INTERVAL_S,
   readLiveEnv,
   waitForBuild,
+  waitForPanelLeftLive,
   waitForStoredDip,
   type LiveEnv,
   type StoredChart,
@@ -27,7 +30,8 @@ import { readClaimCode, startSimDevice, type SimDeviceRun } from './simdevice';
  * The live browser proof (HAR-99): on the production web app, the acceptance
  * user signs in through Microsoft's real pages with a TOTP code, claims the
  * web device with the code it reports (HAR-141), starts a cook on it, sees a
- * reading simdevice pushes through IoT Hub and SignalR, stops the cook, sees
+ * reading simdevice pushes through IoT Hub and SignalR, sees the live panel go
+ * from Live to Online or Offline once the Readings stop (#880), stops the cook, sees
  * on the devices page the Device's state and latest Reading's age (#297) and
  * releases the device. See "Live browser proof" in
  * docs/development/live-acceptance.md.
@@ -72,7 +76,7 @@ const log = (line: string) => console.log(line);
 interface DeviceSummary {
   id: string;
   name: string;
-  configuration?: { temperatureUnit?: 'fahrenheit' | 'celsius' };
+  configuration?: { temperatureUnit?: 'fahrenheit' | 'celsius'; pollingInterval?: number };
 }
 interface CookSummary {
   id: string;
@@ -185,7 +189,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(config.ok, `GET ${appOrigin}/config.json answered ${config.status}`).toBe(true);
       apiBaseUrl = ((await config.json()) as { apiBaseUrl: string }).apiBaseUrl.replace(/\/+$/, '');
       api = new ApiWatch(page, apiBaseUrl);
-      // #878: before the cook page opens its connection, so step 8 can drop it.
+      // #878: before the cook page opens its connection, so step 9 can drop it.
       connection = await ConnectionSwitch.install(page, apiBaseUrl);
     });
     const watch = api as ApiWatch;
@@ -247,9 +251,9 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     });
 
     let device: DeviceSummary | undefined;
-    /** When step 4's twin sync began, on the runner's clock (HAR-143, step 10). */
+    /** When step 4's twin sync began, on the runner's clock (HAR-143, step 11). */
     let syncedFrom: number | undefined;
-    await test.step('4. claim the web device with its code', async () => {
+    await test.step('4. claim the web device with its code, and set its reading interval to 10 s', async () => {
       const credential = env.simdevice;
       // A full twin sync: a device released since its last sync (step 3, or
       // an earlier run's end) sees the new claim generation and mints a code.
@@ -316,6 +320,28 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       // Read now: Chromium may drop a response body once the page moves on.
       const devices = ((await watch.devices?.json()) as { devices: DeviceSummary[] }).devices;
       device = devices.find(d => d.id === env.deviceId);
+
+      // #880: Live lasts 3 reading intervals after the last Reading, so step 7
+      // waits 30 s, not 90 s. Set before step 5 opens the Cook page, whose live
+      // panel reads the interval once. A claim stores the default again, so
+      // the next run starts from 30 s.
+      const patched = await fetch(`${apiBaseUrl}/devices/${encodeURIComponent(env.deviceId)}`, {
+        method: 'PATCH',
+        headers: { authorization: watch.bearer ?? '', 'content-type': 'application/json' },
+        body: JSON.stringify({ configuration: { pollingInterval: PROOF_READING_INTERVAL_S } }),
+        signal: AbortSignal.timeout(APP_TIMEOUT_MS),
+      });
+      expect(
+        patched.status,
+        `PATCH /devices/${env.deviceId} (its reading interval) answered ${patched.status}, expected 200`
+      ).toBe(200);
+      const stored: DeviceSummary = await patched.json();
+      device = stored;
+      expect(
+        stored.configuration?.pollingInterval,
+        `PATCH /devices/${env.deviceId} did not store a ${PROOF_READING_INTERVAL_S} s reading interval`
+      ).toBe(PROOF_READING_INTERVAL_S);
+      log(`Set ${env.deviceId}'s reading interval to ${PROOF_READING_INTERVAL_S} s`);
     });
 
     const cookName = `acceptance web ${env.runId}`;
@@ -340,9 +366,13 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
 
     /** Step 6's Smoker Probe value (°F). */
     let pushedSmokerF = 0;
+    /** The badge when step 6 saw the panel Live, and when step 6 began (runner's clock). */
+    let liveBadge = '';
+    let pushFrom = 0;
     await test.step('6. a pushed reading reaches the screen', async () => {
       const unit = device?.configuration?.temperatureUnit;
-      const smokerF = distinctiveSmokerF(Date.now());
+      pushFrom = Date.now();
+      const smokerF = distinctiveSmokerF(pushFrom);
       pushedSmokerF = smokerF;
       const expected = smokerText(smokerF, unit);
       log(`Sending 10 readings as ${env.deviceId} with smoker ${smokerF} °F`);
@@ -356,26 +386,27 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         String(smokerF),
       ]);
       sim = run;
-      // The browser's own clock when the panel first showed the value.
+      // The browser's own clock when the panel first showed the value, and its badge then.
       const shown = page
         .waitForFunction(
           text => {
             const live = document.querySelector('[data-testid="cook-live-panel"]');
             const smoker = live?.querySelector('[data-channel="smoker"] dd');
+            const badge = live?.querySelector('[data-testid="live-badge"]')?.textContent ?? '';
             return live?.getAttribute('data-state') === 'live' && smoker?.textContent === text
-              ? Date.now()
+              ? { at: Date.now(), badge }
               : false;
           },
           expected,
           { polling: 100, timeout: PUSH_TIMEOUT_MS }
         )
-        .then(handle => handle.jsonValue() as Promise<number>);
+        .then(handle => handle.jsonValue() as Promise<{ at: number; badge: string }>);
       const failedSend = run.exit.then(result =>
         result.code === 0 ? new Promise<never>(() => undefined) : Promise.reject(simError(result))
       );
       let shownAt: number;
       try {
-        shownAt = await Promise.race([shown, failedSend]);
+        ({ at: shownAt, badge: liveBadge } = await Promise.race([shown, failedSend]));
       } catch (error) {
         const smoker = await panel
           .locator('[data-channel="smoker"] dd')
@@ -396,7 +427,40 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(exit.lines, 'simdevice did not report 10 sent readings').toBe(10);
     });
 
-    await test.step('7. edits made through the API show on the open page without a reload (#760)', async () => {
+    await test.step('7. the live panel goes from Live to Online or Offline once the Readings stop (#880)', async () => {
+      // Step 6 saw the panel Live; its badge then said so with the Reading's age.
+      expect(
+        liveBadge,
+        'while the Readings arrived, the badge did not say "Live · last Reading <age> ago"'
+      ).toMatch(/^Live · last Reading .+ ago$/);
+      expect(
+        lastReadingAgeMs(liveBadge),
+        `the Live badge "${liveBadge}" has no Reading age`
+      ).not.toBeNull();
+      // Step 6's simdevice has exited: no more Readings. The panel stops being
+      // Live 30 s after the last one, then reads the Device's state.
+      const left = await waitForPanelLeftLive({
+        readPanel: async () => ({
+          state: await panel.getAttribute('data-state', { timeout: 1_000 }),
+          badge: await panel.getByTestId('live-badge').textContent({ timeout: 1_000 }),
+        }),
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      });
+      const readAt = Date.now();
+      log(`After ${Math.round(left.waitedMs / 1000)} s the live panel says: ${left.badge}`);
+      // The app floors the age, and stops calling the Device Live only past the window.
+      expect(
+        left.ageMs,
+        `the badge "${left.badge}" left Live before the Reading was ${PROOF_LIVE_WINDOW_MS / 1000} s old`
+      ).toBeGreaterThanOrEqual(PROOF_LIVE_WINDOW_MS);
+      expect(
+        heardSince(left.ageMs, readAt, pushFrom),
+        `the badge "${left.badge}" is about a Reading from before step 6, not step 6's`
+      ).toBe(true);
+    });
+
+    await test.step('8. edits made through the API show on the open page without a reload (#760)', async () => {
       // A reload would drop this mark: each change must arrive as cook_changed.
       await page.evaluate(() => {
         Object.assign(window, { proofNoReload: true });
@@ -459,11 +523,11 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(await page.evaluate(() => 'proofNoReload' in window), 'the page reloaded').toBe(true);
     });
 
-    await test.step('8. the open page catches up after its connection drops and comes back (#878)', async () => {
+    await test.step('9. the open page catches up after its connection drops and comes back (#878)', async () => {
       const unit = device?.configuration?.temperatureUnit;
       const frame = page.getByTestId('cook-chart').locator('.chart-frame');
       const badge = panel.getByTestId('live-badge');
-      // Step 7 set the mark; a reload in this step would drop it too.
+      // Step 8 set the mark; a reload in this step would drop it too.
       await expect(
         frame,
         "before the drop, the chart does not draw step 6's Readings"
@@ -539,15 +603,15 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(await page.evaluate(() => 'proofNoReload' in window), 'the page reloaded').toBe(true);
     });
 
-    await test.step('9. stop the cook', async () => {
+    await test.step('10. stop the cook', async () => {
       await stopThroughUi(page);
       cookStopped = true;
       await expect(panel, 'the live panel is still on screen after the stop').toHaveCount(0);
     });
 
-    await test.step('10. the devices page says the Device state and its latest Reading age', async () => {
+    await test.step('11. the devices page says the Device state and its latest Reading age', async () => {
       // #297: a fresh GET /devices, which reads the device's IoT Hub twin and
-      // its latest Reading. The device sent Readings in step 6, so the row
+      // its latest Reading. The device sent Readings in steps 6 and 9, so the row
       // must say Live, Online or Offline with a Reading since step 4 began,
       // not an earlier run's Reading, "no Readings yet" or "Status unknown"
       // (the twin could not be read).
@@ -569,7 +633,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       ).toBe(true);
     });
 
-    await test.step('11. release the device', async () => {
+    await test.step('12. release the device', async () => {
       await releaseThroughUi(page, row, apiBaseUrl, env.deviceId);
       claimed = false;
       log(`Released device ${env.deviceId}`);
@@ -577,12 +641,12 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
   } finally {
     sim?.kill();
     if (cookId && !cookStopped) {
-      await test.step('12. cleanup: stop the cook through the API', async () => {
+      await test.step('13. cleanup: stop the cook through the API', async () => {
         await stopThroughApi(apiBaseUrl, cookId as string, api?.bearer);
       });
     }
     if (claimed) {
-      await test.step('12. cleanup: release the device through the API', async () => {
+      await test.step('13. cleanup: release the device through the API', async () => {
         await releaseThroughApi(apiBaseUrl, env.deviceId, api?.bearer);
       });
     }
