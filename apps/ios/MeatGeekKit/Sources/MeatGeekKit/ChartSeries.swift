@@ -174,13 +174,19 @@ public struct ChartSeries: Equatable, Sendable {
 
     /// The chart in words, for VoiceOver: the Probe Lines drawn, how many points,
     /// and each Probe Line's latest value ("Smoker, Food 1; 2 points; latest
-    /// Smoker 229.5 °F, Food 1 135 °F").
+    /// Smoker 229.5 °F, Food 1 135 °F"), then, with a Smoker line, its lowest
+    /// value anywhere on the chart ("; lowest Smoker 220 °F"). The live proof
+    /// (#879) reads the lowest to see a dip stored while the app was in the
+    /// background, which neither the latest value nor the count shows.
     public func summary(unit: TemperatureUnit) -> String {
         let latest = lines.compactMap { line in
             rows.last { $0[line] != nil }?[line].map { "\(line.label) \(Self.temperature($0.avg, unit: unit))" }
         }
         let count = rows.count == 1 ? "1 point" : "\(rows.count) points"
-        return "\(lines.map(\.label).joined(separator: ", ")); \(count); latest \(latest.joined(separator: ", "))"
+        let lowest = rows.compactMap { $0[.smoker]?.lo }.min().map {
+            "; lowest \(ProbeLine.smoker.label) \(Self.temperature($0, unit: unit))"
+        } ?? ""
+        return "\(lines.map(\.label).joined(separator: ", ")); \(count); latest \(latest.joined(separator: ", "))\(lowest)"
     }
 
     static func temperature(_ value: Double, unit: TemperatureUnit) -> String {

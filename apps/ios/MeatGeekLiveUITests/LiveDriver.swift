@@ -39,6 +39,23 @@ enum LiveBound {
     /// permission prompt over it (only on a run whose simulator has not
     /// answered it yet). Counts against `push`.
     static let alert: TimeInterval = 5
+    /// #879: from the Home press to the app's state reading background.
+    /// The system moves it within a second; this is room for a slow CI
+    /// simulator.
+    static let background: TimeInterval = 10
+    /// #879: from writing `backgrounded` to the runner's `sent`: it notices
+    /// within a second, stops its sender, connects simdevice to IoT Hub
+    /// through DPS (a few seconds; the runner's twin sync allows 60 s) and
+    /// sends 5 Readings with no gap.
+    static let burst: TimeInterval = 30
+    /// #879: from the burst's `sent` to the stored chart holding it, waited
+    /// out in full (the proof holds no API token to ask the chart). The
+    /// rollup's change feed polls every 30 s once drained
+    /// (`feedPollDelay` in apps/api/src/functions/temperatures/rollup-temperatures.ts),
+    /// then folds the batch in one write; 5 s is room for IoT Hub's route to
+    /// Cosmos and that write. A run that comes back too early says so: the
+    /// proof's pull to refresh then does not show the burst either.
+    static let rollup: TimeInterval = 35
     /// `VerifyUITests.testCutsMilestones` (#737): from the screen showing the
     /// Milestone Pending to it showing Reached. The runner's 20 Readings, 2 s
     /// apart (40 s), then one `cook_changed` push. Measured 4.2 s (the second

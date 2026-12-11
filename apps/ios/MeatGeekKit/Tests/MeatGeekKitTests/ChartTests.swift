@@ -183,13 +183,27 @@ struct ChartSeriesTests {
         #expect(ChartSeries(chart: F.chart([]), pushed: [], unit: .fahrenheit).row(nearest: F.t0) == nil)
     }
 
-    @Test("the summary names the Probe Lines, counts the points, and gives each Probe Line's latest value")
+    @Test("the summary names the Probe Lines, counts the points, gives each Probe Line's latest value and the Smoker's lowest")
     func summary() {
         let pushed = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), smoker: 231, food1: nil)]
         let series = ChartSeries(chart: F.twoHours, pushed: pushed, unit: .fahrenheit)
-        #expect(series.summary(unit: .fahrenheit) == "Smoker, Food 1; 3 points; latest Smoker 231 °F, Food 1 135 °F")
+        #expect(
+            series.summary(unit: .fahrenheit)
+                == "Smoker, Food 1; 3 points; latest Smoker 231 °F, Food 1 135 °F; lowest Smoker 220 °F"
+        )
         let one = ChartSeries(chart: F.chart([]), pushed: [F.reading(at: F.t0, smoker: 212, food1: nil)], unit: .celsius)
-        #expect(one.summary(unit: .celsius) == "Smoker; 1 point; latest Smoker 100 °C")
+        #expect(one.summary(unit: .celsius) == "Smoker; 1 point; latest Smoker 100 °C; lowest Smoker 100 °C")
+    }
+
+    /// #879: the live proof reads the Smoker's lowest value to see a dip
+    /// stored while the app was in the background.
+    @Test("the Smoker's lowest is the lowest min of any row, pushed rows included; no Smoker line, no lowest")
+    func summaryLowest() {
+        let dip = [F.reading(at: F.t0.addingTimeInterval(2 * F.hour), smoker: 150, food1: nil)]
+        let dipped = ChartSeries(chart: F.twoHours, pushed: dip, unit: .fahrenheit)
+        #expect(dipped.summary(unit: .fahrenheit).hasSuffix("; lowest Smoker 150 °F"))
+        let foodOnly = ChartSeries(chart: F.chart([]), pushed: [F.reading(at: F.t0, smoker: nil, food1: 140)], unit: .fahrenheit)
+        #expect(foodOnly.summary(unit: .fahrenheit) == "Food 1; 1 point; latest Food 1 140 °F")
     }
 }
 
@@ -587,7 +601,10 @@ struct StubChartTests {
         )))
         await until("the first push on the chart") { (chart.series?.rows.count ?? 0) >= 1 }
         #expect(chart.series?.rows.count == 1)
-        #expect(chart.series?.summary(unit: .fahrenheit) == "Smoker, Food 1; 1 point; latest Smoker 225 °F, Food 1 150 °F")
+        #expect(
+            chart.series?.summary(unit: .fahrenheit)
+                == "Smoker, Food 1; 1 point; latest Smoker 225 °F, Food 1 150 °F; lowest Smoker 225 °F"
+        )
         live.dropConnection()
         live.reconnectNow()
         await until("the second push on the chart") { (chart.series?.rows.count ?? 0) >= 2 }
@@ -602,6 +619,9 @@ struct StubChartTests {
         #expect(series.rows[0].t == cook.startTime)
         #expect(series.rows[0][.smoker] == ProbeLineValue(avg: 225.5, lo: 225, hi: 226))
         #expect(series.rows[0][.food1] == ProbeLineValue(avg: 150.5, lo: 150, hi: 151))
-        #expect(series.summary(unit: .fahrenheit) == "Smoker, Food 1; 1 point; latest Smoker 225.5 °F, Food 1 150.5 °F")
+        #expect(
+            series.summary(unit: .fahrenheit)
+                == "Smoker, Food 1; 1 point; latest Smoker 225.5 °F, Food 1 150.5 °F; lowest Smoker 225 °F"
+        )
     }
 }

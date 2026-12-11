@@ -126,6 +126,34 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertFalse(error.description.contains("ABCD-EFGH"))
     }
 
+    /// #879: the handshake directory is optional; empty is absent.
+    func testInputsReadTheHandshakeDirectoryWhenSet() throws {
+        XCTAssertNil(try LiveInputs.read(Self.complete).get().handshakeDir)
+        var with = Self.complete
+        with[LiveInputs.handshakeDirKey] = " /tmp/live-handshake "
+        XCTAssertEqual(try LiveInputs.read(with).get().handshakeDir, "/tmp/live-handshake")
+        with[LiveInputs.handshakeDirKey] = "  "
+        XCTAssertNil(try LiveInputs.read(with).get().handshakeDir)
+    }
+
+    /// #879: the chart's lowest Smoker, from `ChartSeries.summary`.
+    func testLowestSmokerReadsTheChartSummary() {
+        let summary = "Smoker, Food 1; 40 points; latest Smoker 226 °F, Food 1 151 °F; lowest Smoker 150 °F"
+        XCTAssertEqual(BackgroundHandshake.lowestSmoker(in: summary), 150)
+        XCTAssertEqual(BackgroundHandshake.lowestSmoker(in: "Smoker; 1 point; latest Smoker 221.5 °F; lowest Smoker 221.5 °F"), 221.5)
+        XCTAssertNil(BackgroundHandshake.lowestSmoker(in: "Food 1; 1 point; latest Food 1 140 °F"))
+        XCTAssertNil(BackgroundHandshake.lowestSmoker(in: nil))
+        XCTAssertEqual(Proof.degrees(150), "150")
+        XCTAssertEqual(Proof.degrees(221.5), "221.5")
+    }
+
+    /// #879: the runner's answer; `failed` wins over a `sent` beside it.
+    func testHandshakeAnswerPrefersFailed() {
+        XCTAssertNil(BackgroundHandshake.answer(sent: nil, failed: nil))
+        XCTAssertEqual(BackgroundHandshake.answer(sent: "2026-12-11T04:30:01.800Z\n", failed: nil), .sent("2026-12-11T04:30:01.800Z"))
+        XCTAssertEqual(BackgroundHandshake.answer(sent: "x", failed: "simdevice exited 1\n"), .failed("simdevice exited 1"))
+    }
+
     func testInputsReadAClaimCodeOrAlreadyClaimed() throws {
         let inputs = try LiveInputs.read(Self.complete).get()
         XCTAssertEqual(inputs.claim, .code("ABCD-EFGH-JKMN"))
