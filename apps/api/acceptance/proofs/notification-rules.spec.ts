@@ -6,6 +6,7 @@ import notificationRulesGroup, {
   ALARM_REPEAT_POLL,
   COOK_POLL,
   DIP_SMOKER,
+  HEARD_EVERY_MS,
   LONG_STEP_S,
   MIN_REPEAT_GAP_MS,
   OUT_OF_RANGE_SMOKER,
@@ -19,6 +20,7 @@ import notificationRulesGroup, {
 } from './notification-rules.proof';
 import {
   Run,
+  STUB_DEVICE_SILENT_AFTER_MS,
   StubOptions,
   currentStub,
   fakeClock,
@@ -101,6 +103,10 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
     expect(MIN_REPEAT_GAP_MS).toBeLessThan(120_000 - 30_000 + 1);
     // The repeat's cap covers 2 minutes, a 30 s tick and the token's 60 s.
     expect(ALARM_REPEAT_POLL.capMs).toBeGreaterThanOrEqual(120_000 + 30_000 + 60_000);
+    // Through 293.9's waits the Device is heard again before the Device
+    // Silent Alarm (a 90 s Live window, then 2 minutes) could be raised,
+    // even when the send falls just after a poll.
+    expect(HEARD_EVERY_MS + ALARM_REPEAT_POLL.intervalMs).toBeLessThan(STUB_DEVICE_SILENT_AFTER_MS);
   });
 
   it('(a) passes: one Smoker Ready, none after a dip, a second for a raised target with no warm-up Alarm, and an Alarm that repeats until acknowledged', async () => {
@@ -110,8 +116,12 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
     expect(result.exitCode).toBe(0);
     STEPS.forEach(step => expect(result.lines).toContain(`PASS ${GROUP} ${step}`));
     expect(result.lines).toContain('METRIC alarm-repeat-gap-ms 120000');
-    // Six runs, each stamped after the one before.
+    // Six runs, then one Reading at 350 °F a minute through 293.9's waits
+    // (the repeat and the 180 s after the acknowledge), so the stub's Device
+    // Silent rule raises no Alarm whose Notification would delete the token;
+    // each run stamped after the one before.
     const runs = currentStub().twinRuns;
+    const heard = ['1', `${SHORT_STEP_S}s`, String(OUT_OF_RANGE_SMOKER)];
     expect(runs.map(args => [args[2], args[8], args[10]])).toEqual([
       ['2', `${SHORT_STEP_S}s`, String(SMOKER_TARGET)],
       ['2', `${SHORT_STEP_S}s`, String(DIP_SMOKER)],
@@ -119,6 +129,10 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
       ['6', `${LONG_STEP_S}s`, String(WARMING_SMOKER)],
       ['2', `${SHORT_STEP_S}s`, String(RAISED_SMOKER_TARGET)],
       ['6', `${LONG_STEP_S}s`, String(OUT_OF_RANGE_SMOKER)],
+      heard,
+      heard,
+      heard,
+      heard,
     ]);
     const starts = runs.map(args => Date.parse(args[6]));
     starts.slice(1).forEach((start, i) => expect(start).toBeGreaterThan(starts[i]));
@@ -213,7 +227,7 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
     expectFailedAt(
       result,
       7,
-      '293.9 the Alarm Notification repeats every 2 minutes until acknowledged: it repeated 30 s after the first, sooner than 2 minutes'
+      '293.9 the Alarm Notification repeats every 2 minutes until acknowledged: it repeated 30 s after the first, sooner than 90 s (2 minutes, less 30 s for seeing the first late)'
     );
   });
 

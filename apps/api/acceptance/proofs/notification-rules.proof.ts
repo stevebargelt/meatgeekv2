@@ -54,7 +54,9 @@ import { registerSimulatedDevice, sameInstant } from '../lib/telemetry';
  *      {@link MIN_REPEAT_GAP_MS} and within {@link ALARM_REPEAT_POLL}'s cap:
  *      the unacknowledged Alarm repeats;
  *   9. 293.9: the Alarm is acknowledged; registered again, the token stays
- *      for {@link AFTER_ACK_QUIET_MS}: the repeats stopped;
+ *      for {@link AFTER_ACK_QUIET_MS}: the repeats stopped. Through 7–9 a
+ *      Reading at {@link OUT_OF_RANGE_SMOKER} goes every
+ *      {@link HEARD_EVERY_MS}, so no Device Silent Alarm takes the token;
  *  10. the Cook is stopped;
  *  11. always: no Cook left active on the device, and no made-up token left.
  */
@@ -115,6 +117,16 @@ export const MIN_REPEAT_GAP_MS = 90_000;
  *  last send), a 30 s tick and 30 s for its push. */
 export const AFTER_ACK_QUIET_MS = 180_000;
 
+/** While 293.9 waits on the Alarm's Notifications (up to about 8 minutes
+ *  after its last run), one more Reading at {@link OUT_OF_RANGE_SMOKER} is
+ *  sent once this long has passed since the last send. Without it the
+ *  Device stops being Live 90 s after the last Reading arrived and a Device
+ *  Silent Alarm is raised 2 minutes later (device-silent-rule.ts). Its
+ *  Notification would delete the token, which would read as a repeat or as
+ *  a repeat after the acknowledge. Each Reading keeps the open Smoker out of
+ *  Range Alarm open and raises no other. */
+export const HEARD_EVERY_MS = 60_000;
+
 /** Each run sends a Reading a second; the stamps carry the Reading time. */
 const SEND_INTERVAL = '1s';
 const SIMDEVICE_KILL_MS = 120_000;
@@ -146,6 +158,8 @@ export default defineProofs('notification rules', () => {
   let cookId: string | undefined;
   /** The next Reading time: after every Reading sent, and never before the Cook. */
   let cursor = 0;
+  /** This runner's clock when the last run's Readings had been sent. */
+  let lastSentAt = 0;
   let firstReady: Cook['smokerReady'] | undefined;
   let secondReady = false;
   let alarm: Alarm | undefined;
@@ -171,7 +185,15 @@ export default defineProofs('notification rules', () => {
     const args = stampedArgs(count, smoker, new Date(start).toISOString(), stepS);
     const readings = await sendTagged(api, startedCook(), args, count, SIMDEVICE_KILL_MS);
     cursor = start + count * stepS * 1000;
+    lastSentAt = clock().now();
     return readings;
+  };
+
+  /** Keeps the Device heard while 293.9 waits ({@link HEARD_EVERY_MS}). */
+  const keepHeard = async (api: AcceptanceApi): Promise<void> => {
+    if (clock().now() - lastSentAt >= HEARD_EVERY_MS) {
+      await send(api, 1, OUT_OF_RANGE_SMOKER, SHORT_STEP_S);
+    }
   };
 
   const getCook = async (api: AcceptanceApi): Promise<AcceptanceResponse<Cook>> => {
@@ -227,11 +249,13 @@ export default defineProofs('notification rules', () => {
   };
 
   /** Polls until the token is gone, at most `poll.capMs`; `rule` names the
-   *  Notification that was not sent. Returns when it was seen gone. */
+   *  Notification that was not sent. Returns when it was seen gone. With
+   *  `heard`, keeps the Device heard between polls ({@link keepHeard}). */
   const tokenGone = async (
     api: AcceptanceApi,
     poll: { readonly intervalMs: number; readonly capMs: number },
-    rule: string
+    rule: string,
+    heard = false
   ): Promise<number> => {
     const deadline = clock().now() + poll.capMs;
     for (;;) {
@@ -246,12 +270,21 @@ export default defineProofs('notification rules', () => {
           response
         );
       }
+      if (heard) {
+        await keepHeard(api);
+      }
       await clock().sleep(poll.intervalMs);
     }
   };
 
-  /** Fails, naming `rule`, if the token goes within `ms`. */
-  const tokenStays = async (api: AcceptanceApi, ms: number, rule: string): Promise<void> => {
+  /** Fails, naming `rule`, if the token goes within `ms`. With `heard`, keeps
+   *  the Device heard between polls ({@link keepHeard}). */
+  const tokenStays = async (
+    api: AcceptanceApi,
+    ms: number,
+    rule: string,
+    heard = false
+  ): Promise<void> => {
     const deadline = clock().now() + ms;
     for (;;) {
       const { ids, response } = await phoneIds(api);
@@ -264,7 +297,10 @@ export default defineProofs('notification rules', () => {
       if (clock().now() >= deadline) {
         return;
       }
-      await clock().sleep(Math.min(QUIET_POLL_MS, deadline - clock().now()));
+      if (heard) {
+        await keepHeard(api);
+      }
+      await clock().sleep(Math.max(0, Math.min(QUIET_POLL_MS, deadline - clock().now())));
     }
   };
 
@@ -456,7 +492,8 @@ export default defineProofs('notification rules', () => {
         firstAlarmSeenAt = await tokenGone(
           api,
           ALARM_FIRST_POLL,
-          '293.9 the Smoker out of Range Alarm sends a Notification'
+          '293.9 the Smoker out of Range Alarm sends a Notification',
+          true
         );
       },
     },
@@ -468,11 +505,12 @@ export default defineProofs('notification rules', () => {
         }
         await register(api);
         const rule = '293.9 the Alarm Notification repeats every 2 minutes until acknowledged';
-        const seenAt = await tokenGone(api, ALARM_REPEAT_POLL, rule);
+        const seenAt = await tokenGone(api, ALARM_REPEAT_POLL, rule, true);
         const gap = seenAt - firstAlarmSeenAt;
         if (gap < MIN_REPEAT_GAP_MS) {
           throw new ProofFailure(
-            `${rule}: it repeated ${gap / 1000} s after the first, sooner than 2 minutes`
+            `${rule}: it repeated ${gap / 1000} s after the first, sooner than ` +
+              `${MIN_REPEAT_GAP_MS / 1000} s (2 minutes, less 30 s for seeing the first late)`
           );
         }
         api.metric('alarm-repeat-gap-ms', gap);
@@ -494,7 +532,12 @@ export default defineProofs('notification rules', () => {
         api.expectStatus(response, 200);
         acknowledged = true;
         await register(api);
-        await tokenStays(api, AFTER_ACK_QUIET_MS, '293.9 an acknowledged Alarm stops repeating');
+        await tokenStays(
+          api,
+          AFTER_ACK_QUIET_MS,
+          '293.9 an acknowledged Alarm stops repeating',
+          true
+        );
       },
     },
     {

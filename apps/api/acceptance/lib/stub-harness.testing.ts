@@ -788,6 +788,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     const repeatMs = options.notificationFault === 'early-repeat' ? 30_000 : 120_000;
     for (const cook of cooks) {
       if (cook.status !== 'active' || !stamped.has(cook.id)) continue;
+      deviceSilentTimer(cook);
       for (const alarm of cook.alarms ?? []) {
         if (alarm.clearedAt !== undefined || options.notificationFault === 'alarm-silent') continue;
         if (alarm.acknowledgedAt !== undefined && options.notificationFault !== 'repeat-after-ack')
@@ -962,6 +963,29 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
    *  sent it a reading. Only those cooks fall silent, so no other group's
    *  cook gets a Device Silent Alarm however long its fake time runs. */
   const deviceSilentHeard = new Map<string, number>();
+  /** #297: stands in for the Device Silent timer (device-silent-alarms.ts),
+   *  run on `GET /cooks/{cookId}` and, for #883's cooks, with the Alarm timer. */
+  const deviceSilentTimer = (cook: StubCook) => {
+    const heard = deviceSilentHeard.get(cook.id);
+    if (
+      heard !== undefined &&
+      cook.status === 'active' &&
+      fakeClock.now() - heard >= STUB_DEVICE_SILENT_AFTER_MS &&
+      !cook.alarms?.some(a => a.clearedAt === undefined && a.kind === 'deviceSilent') &&
+      options.deviceSilentFault !== 'never'
+    ) {
+      // `early`: 1 minute after the reading the fake simdevice stamps.
+      const raisedAt = new Date(
+        options.deviceSilentFault === 'early'
+          ? Date.parse(TWIN_TIMESTAMP) + 60_000
+          : fakeClock.now()
+      ).toISOString();
+      cook.alarms = [
+        ...(cook.alarms ?? []),
+        { id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt },
+      ];
+    }
+  };
   let foodAlarmReadingsAt = FOOD_ALARM_READINGS_FROM;
   let simPolls = 0;
   const simVisibleFromPoll = options.simVisibleFromPoll ?? 3;
@@ -1413,8 +1437,9 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
         // stub stamps its readings and applies both Smoker rules to them.
         const notifyRun = args.includes('--start');
         // #297: the device-silent group's reading arrives: the Device is
-        // heard, and an open Device Silent Alarm clears at its arrival.
-        if (tagged && args.join(' ') === DEVICE_SILENT_RUN) {
+        // heard, and an open Device Silent Alarm clears at its arrival. #883:
+        // so does each notification-rules run, whose cook falls silent too.
+        if (tagged && (args.join(' ') === DEVICE_SILENT_RUN || notifyRun)) {
           const arrivedAt = fakeClock.now();
           deviceSilentHeard.set(tagged.id, arrivedAt);
           const silent = tagged.alarms?.find(
@@ -2427,26 +2452,8 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
             candidate.id === id &&
             (candidate.userId === userId || options.cookItemFault === 'peer-reads')
         );
-        // #297: stands in for the Device Silent timer (device-silent-alarms.ts).
-        const heard = cook ? deviceSilentHeard.get(cook.id) : undefined;
-        if (
-          cook &&
-          heard !== undefined &&
-          cook.status === 'active' &&
-          fakeClock.now() - heard >= STUB_DEVICE_SILENT_AFTER_MS &&
-          !cook.alarms?.some(a => a.clearedAt === undefined && a.kind === 'deviceSilent') &&
-          options.deviceSilentFault !== 'never'
-        ) {
-          // `early`: 1 minute after the reading the fake simdevice stamps.
-          const raisedAt = new Date(
-            options.deviceSilentFault === 'early'
-              ? Date.parse(TWIN_TIMESTAMP) + 60_000
-              : fakeClock.now()
-          ).toISOString();
-          cook.alarms = [
-            ...(cook.alarms ?? []),
-            { id: `deviceSilent:${raisedAt}`, kind: 'deviceSilent', raisedAt },
-          ];
+        if (cook) {
+          deviceSilentTimer(cook);
         }
         if (cook) {
           send(200, cook, route);
