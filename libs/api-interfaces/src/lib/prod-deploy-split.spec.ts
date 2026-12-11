@@ -78,9 +78,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow as readWorkflowText } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const WORKFLOWS = path.join(REPO_ROOT, '.github', 'workflows');
 
 interface WfStep {
   name?: string;
@@ -113,7 +113,7 @@ interface Workflow {
 }
 
 function rawWorkflow(file: string): string {
-  return fs.readFileSync(path.join(WORKFLOWS, file), 'utf8');
+  return readWorkflowText(file);
 }
 
 function readWorkflow(file: string): Workflow {

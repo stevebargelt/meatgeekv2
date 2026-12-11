@@ -55,7 +55,8 @@
  *     and a failure that is never swallowed — are each a one-line edit away from
  *     being weakened back into the decorative gate this replaced.
  *
- * SCOPE: this file reads ONLY .github/workflows/infra-apply-dev.yml and the two
+ * SCOPE: this file reads ONLY infra-apply-dev.yml (its staged copy while one
+ * exists, else .github/workflows/infra-apply-dev.yml) and the two
  * gate scripts it invokes. ci.yml, bootstrap.sh and the prod workflows are other
  * suites' territory, deliberately — so this guard stays meaningful regardless of
  * what else is mid-flight.
@@ -63,14 +64,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { workflowPath } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
 // The staged copy while one exists (the next version, before
 // agent-install-workflows.yml moves it), else the installed one.
-const STAGED_FILE = path.join(REPO_ROOT, '.github', 'staged-workflows', 'infra-apply-dev.yml');
-const WORKFLOW_FILE = fs.existsSync(STAGED_FILE)
-  ? STAGED_FILE
-  : path.join(REPO_ROOT, '.github', 'workflows', 'infra-apply-dev.yml');
+const WORKFLOW_FILE = workflowPath('infra-apply-dev.yml');
 
 interface WfStep {
   name?: string;

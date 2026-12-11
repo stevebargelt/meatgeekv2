@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
 const DISPATCH = path.join(REPO_ROOT, '.github/scripts/ios-live-proof-dispatch.sh');
@@ -45,12 +46,8 @@ interface Workflow {
 const isWorkflow = (v: unknown): v is Workflow =>
   typeof v === 'object' && v !== null && 'on' in v && 'jobs' in v;
 function load(name: string): Workflow {
-  const rel = [`.github/staged-workflows/${name}`, `.github/workflows/${name}`].find(p =>
-    fs.existsSync(path.join(REPO_ROOT, p))
-  );
-  if (rel === undefined) throw new Error(`no ${name}`);
-  const loaded: unknown = yaml.load(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
-  if (!isWorkflow(loaded)) throw new Error(`${rel} has no on: or jobs:`);
+  const loaded: unknown = yaml.load(readWorkflow(name));
+  if (!isWorkflow(loaded)) throw new Error(`${name} has no on: or jobs:`);
   return loaded;
 }
 

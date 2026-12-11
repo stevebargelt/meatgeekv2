@@ -16,10 +16,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow, workflowPath } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const STAGED = '.github/staged-workflows/ios-live-proof.yml';
-const INSTALLED = '.github/workflows/ios-live-proof.yml';
 
 interface Step {
   id?: string;
@@ -47,15 +46,14 @@ interface Workflow {
 
 const isWorkflow = (v: unknown): v is Workflow =>
   typeof v === 'object' && v !== null && 'on' in v && 'jobs' in v;
-function load(rel: string): Workflow {
-  const loaded: unknown = yaml.load(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
-  if (!isWorkflow(loaded)) throw new Error(`${rel} has no on: or jobs:`);
+function load(name: string): Workflow {
+  const loaded: unknown = yaml.load(readWorkflow(name));
+  if (!isWorkflow(loaded)) throw new Error(`${name} has no on: or jobs:`);
   return loaded;
 }
 
-const file = [STAGED, INSTALLED].find(p => fs.existsSync(path.join(REPO_ROOT, p))) ?? INSTALLED;
-const wf = load(file);
-const deployDev = load('.github/workflows/app-deploy-dev.yml');
+const wf = load('ios-live-proof.yml');
+const deployDev = load('app-deploy-dev.yml');
 const targetStep = wf.jobs['resolve']?.steps?.find(s => s.id === 'target');
 
 // The paths of the proof itself: its tests, its runner and its workflow.
@@ -121,9 +119,12 @@ describe('#900: ios-live-proof.yml runs on a change to the proof', () => {
 
   it('each proof path names files that exist', () => {
     for (const p of wf.on.push?.paths ?? []) {
-      // The workflow path exists once installed; until then its staged copy does.
-      const real = p === INSTALLED ? file : p.replace(/\/\*\*$/, '');
-      expect([p, fs.existsSync(path.join(REPO_ROOT, real))]).toEqual([p, true]);
+      // The workflow (the one .yml path) exists once installed; until then its
+      // staged copy does.
+      const real = p.endsWith('.yml')
+        ? workflowPath(path.basename(p))
+        : path.join(REPO_ROOT, p.replace(/\/\*\*$/, ''));
+      expect([p, fs.existsSync(real)]).toEqual([p, true]);
     }
   });
 
