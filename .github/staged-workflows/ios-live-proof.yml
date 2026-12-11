@@ -293,6 +293,17 @@ jobs:
           grep -E '^(PASS|FAIL|SKIP) |^METRIC |^run-live-proof: |^ *Executed [0-9]+ tests?' "$LOG" || true
           exit "$rc"
 
+      # #881: logs in again for the metrics check. The first login's OIDC
+      # token expires minutes after it is minted, long before the proof ends,
+      # so az could not then exchange it for a token to a new resource
+      # (prometheus.monitor.azure.com; AADSTS700024).
+      - name: Azure login again for the metrics check (OIDC — dev app-publish identity)
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_APP_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
       # #881 (replaces owner check 433.42): the run's sign-in reached dev's
       # Azure Monitor workspace, and the PromQL of the two iOS rules
       # (ios-sign-in-success, ios-reading-to-screen) reads it, counted from

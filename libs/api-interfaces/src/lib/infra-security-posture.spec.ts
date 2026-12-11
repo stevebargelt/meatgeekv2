@@ -1501,10 +1501,10 @@ describe('MG-23: the Terraform graph is appliable by a resource-group-scoped CI 
     return out;
   }
 
-  it('finds every role assignment in the graph (16 blocks over 11 distinct roles)', () => {
+  it('finds every role assignment in the graph (17 blocks over 12 distinct roles)', () => {
     // Premise guard: if this scan silently matched nothing, the two assertions
     // below would be vacuously green. Pin the shape the MG-23 allowlist is derived
-    // from — 16 azurerm_role_assignment blocks over 11 DISTINCT role definition
+    // from — 17 azurerm_role_assignment blocks over 12 DISTINCT role definition
     // names (Monitoring Metrics Publisher is granted five times: on App Insights
     // to the Function App, on the native-OTLP DCR to the Function App and to the
     // device-telemetry app (#581), and on the device-metrics DCR to the Function
@@ -1521,8 +1521,11 @@ describe('MG-23: the Terraform graph is appliable by a resource-group-scoped CI 
     // the Function App's Storage Queue Data Contributor grant. #582 added the two
     // device-metrics DCR grants, on with device_metrics_enabled (the
     // device-telemetry one also needs device_telemetry_principal_object_id).
+    // #881 added Monitoring Data Reader for the app-deploy identity on the
+    // device-metrics workspace, on with device_metrics_enabled and
+    // app_deploy_principal_object_id.
     const found = roleAssignments();
-    expect(found.length).toBe(16);
+    expect(found.length).toBe(17);
 
     const roles = found.map(r => r.body.match(/role_definition_name\s*=\s*"([^"]+)"/)?.[1] ?? '');
     expect(roles).not.toContain('');
@@ -1534,6 +1537,7 @@ describe('MG-23: the Terraform graph is appliable by a resource-group-scoped CI 
         'IoT Hub Registry Contributor',
         'IoT Hub Twin Contributor',
         'Key Vault Crypto User',
+        'Monitoring Data Reader',
         'Monitoring Metrics Publisher',
         'SignalR Service Owner',
         'Storage Blob Data Contributor',
