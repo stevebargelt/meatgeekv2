@@ -9,11 +9,14 @@ name: iOS Live Proof
 # it and releases the device (apps/ios/MeatGeekLiveUITests via
 # apps/ios/scripts/run-live-proof.sh).
 #
-# #900: a pull request that changes the proof (the push paths below) links a
-# passing run on its branch, made by a dispatch from main that names it:
-#   gh workflow run ios-live-proof.yml --ref main -f ref=<branch>
-# and the push that merges it runs the proof again on main, so a break shows
-# within the hour rather than at the next morning's scheduled run.
+# #900, #907: a pull request that changes the proof (the push paths below) runs
+# it on its branch: ios.yml's `live-proof` job dispatches this workflow from
+# main with its own token,
+#   gh workflow run ios-live-proof.yml --ref main -f ref=<branch> -f request=<id>
+# finds the run by the `(<id>)` its title ends with (run-name below), waits for
+# it, and the required `ios` check passes or fails with it. The push that
+# merges it runs the proof again on main, so a break shows within the hour
+# rather than at the next morning's scheduled run.
 #
 # Never alongside the web proof: both use the same TOTP user, and Microsoft
 # refuses a reused code. `ios-acceptance` and Deploy Dev App's `web-acceptance`
@@ -25,8 +28,16 @@ name: iOS Live Proof
 # a dispatch that names a branch builds unmerged code with the acceptance
 # user's secrets and the app-publish login: that branch's app, live tests,
 # runner script and simdevice. Dispatching needs write access to the
-# repository, which can push that branch anyway; the Claude App's token cannot
-# dispatch. See docs/development/live-acceptance.md and docs/development/ci-cd.md.
+# repository, which can push that branch anyway: a person, or ios.yml's
+# `live-proof` job on a pull request from a branch of this repository (never a
+# fork's). See docs/development/live-acceptance.md and docs/development/ci-cd.md.
+
+# A dispatch with a `request` id (ios.yml's live-proof job) is titled
+# "iOS Live Proof <branch> (<id>)", so that job can find the run it started.
+# Otherwise the title is GitHub's own: the commit message on a push, else the
+# workflow's name.
+run-name: ${{ inputs.request && format('iOS Live Proof {0} ({1})', inputs.ref, inputs.request) || github.event.head_commit.message || 'iOS Live Proof' }}
+
 on:
   schedule:
     # 09:17 UTC daily. Off the hour, as GitHub asks; GitHub may start it late.
@@ -42,6 +53,11 @@ on:
     inputs:
       ref:
         description: 'Branch to build and prove (empty: main). Dispatch from main.'
+        required: false
+        default: ''
+        type: string
+      request:
+        description: 'Id that ends the run title, for the dispatcher to find this run (ios.yml live-proof). Empty: none.'
         required: false
         default: ''
         type: string

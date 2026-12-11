@@ -512,7 +512,13 @@ interface ConcurrencyJob {
   concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
   steps?: WfStep[];
 }
-const IOS_WORKFLOW = path.join(REPO_ROOT, '.github', 'workflows', 'ios-live-proof.yml');
+// The staged copy while one exists (before agent-install-workflows.yml moves it).
+const IOS_WORKFLOW =
+  [
+    path.join(REPO_ROOT, '.github', 'staged-workflows', 'ios-live-proof.yml'),
+    path.join(REPO_ROOT, '.github', 'workflows', 'ios-live-proof.yml'),
+  ].find(p => fs.existsSync(p)) ??
+  path.join(REPO_ROOT, '.github', 'workflows', 'ios-live-proof.yml');
 const IOS_WF = yaml.load(fs.readFileSync(IOS_WORKFLOW, 'utf8')) as {
   on: Record<string, unknown>;
   concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
@@ -528,9 +534,9 @@ describe('ios-live-proof.yml: off the deploy gate, never alongside the web proof
     expect(Object.keys(DEPLOY_WF.jobs).sort()).toEqual(['acceptance', 'deploy', 'web-acceptance']);
   });
 
-  // #900 added the push to main that changes the proof; its paths are pinned in
-  // ios-live-proof-triggers.spec.ts.
-  it('runs on a daily schedule, a push to main that changes the proof, and on demand, nothing else', () => {
+  // #900: and on a push to main that changes the proof itself
+  // (ios-live-proof-triggers.spec.ts holds its paths).
+  it('runs on a daily schedule, on demand and on a push of the proof, nothing else', () => {
     expect(Object.keys(IOS_WF.on).sort()).toEqual(['push', 'schedule', 'workflow_dispatch']);
     expect(IOS_WF.on['push']).toMatchObject({ branches: ['main'] });
     const schedule = IOS_WF.on['schedule'] as { cron: string }[];
