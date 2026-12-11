@@ -4,7 +4,8 @@ public import MeatGeekAPI
 /// #884: UI test mode on the system's notification center, so the UI tests
 /// can work a Milestone's Notification through SpringBoard and reach the
 /// handler a pushed one reaches (`SystemNotifications`, its Acknowledge
-/// action included), with the app open and after it was swiped away.
+/// action included): with the app open and after its cook stopped, and
+/// (#903) after it was swiped away.
 ///
 /// Launched with `MEATGEEK_UI_TEST=1` and `MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS=1`:
 ///

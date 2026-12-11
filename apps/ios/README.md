@@ -477,8 +477,8 @@ a swiped-away app for an action without the test's environment, so a Debug
 build keeps `MEATGEEK_UI_TEST=1` and `MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS=1`
 (not the Milestone to post) in `UserDefaults` until a UI-test launch without
 them. The `testAcknowledgeMilestoneFromNotification…` UI tests use it with the
-app open, swiped away, and after the cook stopped (owner checks 293.6 and
-293.5). Delivery by APNs and how a Focus shows a Notification are Apple's, not
+app open and after the cook stopped (owner check 293.6); the swiped-away case
+(owner check 293.5) is #903. Delivery by APNs and how a Focus shows a Notification are Apple's, not
 tested.
 
 `StubAPI` has one handler per operation, `<operationId>Handler`; an unset one
