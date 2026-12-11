@@ -294,6 +294,9 @@ extension SystemNotifications {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
+        // A thread of its own, so Notification Center never stacks one
+        // under another, where the UI tests could not read it.
+        content.threadIdentifier = UUID().uuidString
         try? await UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         )

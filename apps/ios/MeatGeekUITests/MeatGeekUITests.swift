@@ -953,18 +953,47 @@ final class MeatGeekUITests: XCTestCase {
         return app
     }
 
-    /// Opens the Milestone Notification's actions (a long press on its
-    /// banner) and chooses Acknowledge.
+    /// Chooses Acknowledge on the Milestone Notification from Notification
+    /// Center, not from its banner: a banner shows for a few seconds and then
+    /// goes up into Notification Center, so a long press on it raced its
+    /// leaving (#884: the stopped-Cook test found the banner after 8 s, and
+    /// the press then opened nothing). Notification Center lists the
+    /// Notification from its delivery until it is acted on (the app presents
+    /// it with `.list`), whether a banner showed or not.
     @MainActor
     func acknowledgeFromNotification() {
-        let banner = notification(Notified.milestoneText)
-        // Bounded by the test plan's allowance: the Notification is due a few
-        // seconds after it was scheduled, by SpringBoard's clock.
-        waitUntilExists(banner, "the Milestone Notification")
-        banner.press(forDuration: 1)
-        let acknowledge = Self.springboard.buttons["Acknowledge"]
-        waitUntilExists(acknowledge, "the Notification's Acknowledge action")
-        acknowledge.tap()
+        XCTContext.runActivity(named: "Acknowledge from Notification Center") { _ in
+            openNotificationCenter()
+            let delivered = notification(Notified.milestoneText)
+            // Bounded by the test plan's allowance: the Notification is due a
+            // few seconds after it was scheduled, by SpringBoard's clock, and
+            // Notification Center lists it once it is delivered.
+            waitUntilExists(delivered, "the Milestone Notification, delivered, in Notification Center")
+            delivered.press(forDuration: 1)
+            let acknowledge = Self.springboard.buttons["Acknowledge"]
+            waitUntilExists(acknowledge, "the Notification's Acknowledge action")
+            acknowledge.tap()
+            // Closed again, so the answers that follow show as banners over
+            // the app, and the next test's wait for this one's to go ends.
+            closeNotificationCenter()
+        }
+    }
+
+    /// Notification Center: a swipe down from the top left of the screen
+    /// (the top right opens Control Center).
+    @MainActor
+    func openNotificationCenter() {
+        let springboard = Self.springboard
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
+    }
+
+    /// Closes Notification Center: a swipe up from the bottom of the screen.
+    @MainActor
+    func closeNotificationCenter() {
+        let springboard = Self.springboard
+        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+        bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
     }
 
     /// 293.6: the app open, Acknowledge on the Milestone's Notification
