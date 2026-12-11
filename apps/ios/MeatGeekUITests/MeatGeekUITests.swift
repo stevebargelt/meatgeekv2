@@ -576,7 +576,8 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(chart, "the chart")
         XCTAssertEqual(chart.label, "Temperature chart")
         waitUntilChart(
-            app, "value == 'Smoker, Food 1; 1 point; latest Smoker 225 °F, Food 1 150 °F'", "the pushed point"
+            app, "value == 'Smoker, Food 1; 1 point; latest Smoker 225 °F, Food 1 150 °F; lowest Smoker 225 °F'",
+            "the pushed point"
         )
 
         // The connection drops and automatic reconnect gives up: the panel
@@ -589,7 +590,8 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilLabel(smoker, "Smoker, 226 °F", "a reading on the new connection")
         waitUntilLabelContains(badge, "Live · last Reading ", "the live badge after recovering")
         waitUntilChart(
-            app, "value == 'Smoker, Food 1; 2 points; latest Smoker 226 °F, Food 1 151 °F'", "the second pushed point"
+            app, "value == 'Smoker, Food 1; 2 points; latest Smoker 226 °F, Food 1 151 °F; lowest Smoker 225 °F'",
+            "the second pushed point"
         )
         screenshot(app, "7-chart-active-cook")
 
@@ -664,7 +666,8 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(openedStatus.label, "Status, Active")
         // This screen's own push (the fourth hub start, 228 °F), one point.
         waitUntilChart(
-            app, "value == 'Smoker, Food 1; 1 point; latest Smoker 228 °F, Food 1 153 °F'", "this screen's pushed point"
+            app, "value == 'Smoker, Food 1; 1 point; latest Smoker 228 °F, Food 1 153 °F; lowest Smoker 228 °F'",
+            "this screen's pushed point"
         )
 
         // Change the Smoker Target on the running cook: the live screen
@@ -738,7 +741,8 @@ final class MeatGeekUITests: XCTestCase {
             swipes += 1
         }
         waitUntilChart(
-            app, "value == 'Smoker, Food 1; 2 points; latest Smoker 227.5 °F, Food 1 152.5 °F'", "the reloaded chart"
+            app, "value == 'Smoker, Food 1; 2 points; latest Smoker 227.5 °F, Food 1 152.5 °F; lowest Smoker 225 °F'",
+            "the reloaded chart"
         )
         screenshot(app, "9-chart-after-stop")
     }

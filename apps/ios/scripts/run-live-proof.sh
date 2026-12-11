@@ -16,7 +16,13 @@
 #   5. starts simdevice in the background, sending a reading every 2 s, and
 #      waits for its first one;
 #   6. runs the test plan (`xcodebuild test-without-building -testPlan Live`)
-#      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables;
+#      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables, and
+#      meanwhile answers the proof's background step (#879): once the test
+#      writes `backgrounded` in the handshake directory, stops the steady
+#      sender, sends BURST_COUNT readings with the smoker at BURST_SMOKER °F,
+#      starts the steady sender again and writes `sent` (or `failed`, with
+#      why). The names and numbers are also in
+#      apps/ios/MeatGeekLiveUITests/BackgroundHandshake.swift;
 #   7. when the test failed, prints the app's request log (#656) as
 #      `app-request: ` lines;
 #   8. on exit, whatever happened: stops simdevice, says how many readings it
@@ -59,6 +65,19 @@ SEND_INTERVAL=2s
 # 900 readings 2 s apart: 30 min, longer than the job's timeout.
 SEND_COUNT=900
 FIRST_READING_BOUND_S=60
+# #879: the burst sent while the app is in the background. Its timestamps
+# start at the second it is sent and step 200 ms, so all 5 land within a
+# second, with no gap between sends; 150 °F is far below the synthetic smoker.
+BURST_COUNT=5
+BURST_SMOKER=150
+BURST_STEP=200ms
+# #891: GET /cooks/{cookId}/chart starts at the first whole minute at or
+# after the Device's claimedAt (HAR-136), so a burst stamped in the claim's
+# own minute never reaches the stored chart. The claim came before
+# `backgrounded`, so the burst waits until this clock is this many seconds
+# past the next whole minute (room for it behind the API's, which stamps
+# claimedAt): at most 62 s.
+BURST_MINUTE_SKEW_S=2
 
 note() { printf 'run-live-proof: %s\n' "$*"; }
 fail() { printf 'run-live-proof: %s\n' "$*" >&2; exit 2; }
@@ -106,11 +125,18 @@ RUN_ID="${ACCEPTANCE_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
 [ ! -e "$RESULT_BUNDLE" ] || fail "$RESULT_BUNDLE already exists: remove it or set IOS_LIVE_RESULT_BUNDLE"
 
 work="$(mktemp -d)"
+handshake="$work/handshake"
+mkdir "$handshake"
 sender_pid=""
+test_pid=""
 udid=""
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
   local rc=$?
+  if [ -n "$test_pid" ] && kill -0 "$test_pid" 2>/dev/null; then
+    kill "$test_pid" 2>/dev/null || true
+    wait "$test_pid" 2>/dev/null || true
+  fi
   if [ -n "$sender_pid" ]; then
     if kill -0 "$sender_pid" 2>/dev/null; then
       kill "$sender_pid" 2>/dev/null || true
@@ -192,9 +218,48 @@ xcodebuild build-for-testing -quiet \
   -skipPackagePluginValidation
 note "build: done"
 
+# The steady sender: a reading every SEND_INTERVAL, appended to sent.jsonl.
+start_sender() {
+  simdevice --count "$SEND_COUNT" --interval "$SEND_INTERVAL" >>"$work/sent.jsonl" 2>>"$work/sent.err" &
+  sender_pid=$!
+}
+stop_sender() {
+  [ -n "$sender_pid" ] || return 0
+  kill "$sender_pid" 2>/dev/null || true
+  wait "$sender_pid" 2>/dev/null || true
+  sender_pid=""
+}
+
+# #879: the proof's app is in the background. One device id holds one IoT
+# Hub connection, so the steady sender stops while the burst sends, then
+# starts again. The answer is written whole (a rename), so the test never
+# reads half of it.
+send_burst() {
+  local start now past rc=0
+  # #891: past the claim's minute first (BURST_MINUTE_SKEW_S). `now` is
+  # whole seconds, so +1 covers the fraction date drops.
+  now="$(date -u +%s)"
+  past=$(( (now + 1 + 59) / 60 * 60 + BURST_MINUTE_SKEW_S ))
+  note "burst: waiting $(( past - now )) s, past the minute of the claim (#891)"
+  sleep "$(( past - now ))"
+  stop_sender
+  start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  simdevice --count "$BURST_COUNT" --smoker "$BURST_SMOKER" --start "$start" --step "$BURST_STEP" \
+    >"$work/burst.jsonl" 2>"$work/burst.err" || rc=$?
+  start_sender
+  if [ "$rc" -eq 0 ]; then
+    note "burst: sent $BURST_COUNT readings at $BURST_SMOKER °F stamped from $start, $BURST_STEP apart, while the app was in the background"
+    printf '%s readings from %s, %s apart\n' "$BURST_COUNT" "$start" "$BURST_STEP" >"$handshake/answer.tmp"
+    mv "$handshake/answer.tmp" "$handshake/sent"
+  else
+    { printf 'run-live-proof: burst: simdevice exited %s; its stderr:\n' "$rc"; stderr_lines "$work/burst.err"; } >&2
+    printf 'simdevice exited %s (its stderr is in the runner log)\n' "$rc" >"$handshake/answer.tmp"
+    mv "$handshake/answer.tmp" "$handshake/failed"
+  fi
+}
+
 # 5. Readings, for the length of the test.
-simdevice --count "$SEND_COUNT" --interval "$SEND_INTERVAL" >"$work/sent.jsonl" 2>"$work/sent.err" &
-sender_pid=$!
+start_sender
 waited=0
 while [ ! -s "$work/sent.jsonl" ]; do
   if ! kill -0 "$sender_pid" 2>/dev/null; then
@@ -219,12 +284,26 @@ test_rc=0
   export TEST_RUNNER_MEATGEEK_LIVE_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
   export TEST_RUNNER_MEATGEEK_LIVE_CLAIM_CODE="$claim_code"
   export TEST_RUNNER_MEATGEEK_LIVE_RUN_ID="$RUN_ID"
+  export TEST_RUNNER_MEATGEEK_LIVE_HANDSHAKE_DIR="$handshake"
   exec xcodebuild test-without-building \
     -project "$PROJECT" -scheme MeatGeek -testPlan Live \
     -destination "id=$udid" -derivedDataPath "$DERIVED_DATA" \
     -resultBundlePath "$RESULT_BUNDLE"
-) || test_rc=$?
+) &
+test_pid=$!
 unset claim_code
+# While the test runs: answer its background step once (#879). Looks once a
+# second; the test allows 95 s for the answer (LiveBound.burst), the wait past the claim's minute (#891) included.
+burst_sent=""
+while kill -0 "$test_pid" 2>/dev/null; do
+  if [ -z "$burst_sent" ] && [ -e "$handshake/backgrounded" ]; then
+    burst_sent=1
+    send_burst
+  fi
+  sleep 1
+done
+wait "$test_pid" || test_rc=$?
+test_pid=""
 
 # #656: on a failure, the app's request log (each API request's send, token
 # and answer, with times; MeatGeekKit's RequestLog), from the simulator before
@@ -241,7 +320,7 @@ if [ "$test_rc" -ne 0 ]; then
   fi
 fi
 
-if ! kill -0 "$sender_pid" 2>/dev/null; then
+if [ -n "$sender_pid" ] && ! kill -0 "$sender_pid" 2>/dev/null; then
   sender_rc=0
   wait "$sender_pid" || sender_rc=$?
   sender_pid=""

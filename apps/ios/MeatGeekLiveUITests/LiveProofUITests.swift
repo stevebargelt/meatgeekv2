@@ -56,6 +56,7 @@ final class LiveProofUITests: XCTestCase {
         static func liveChannel(_ channel: String) -> String { "live.channel.\(channel)" }
         static let liveConnectionLog = "live.connectionLog"
         static let waitingRequests = "live.waitingRequests"
+        static let chart = "chart.chart"
     }
 
     static let deviceName = "iOS acceptance smoker"
@@ -163,11 +164,18 @@ final class Proof {
         Live.screenshot(app, "1-devices-tab")
         let startedAt = try steps.run("4. start a cook") { try startCook() }
         try steps.run("5. a pushed reading reaches the cook screen") { try pushedReading(since: startedAt) }
-        try steps.run("6. stop the cook") {
+        if let dir = inputs.handshakeDir {
+            try steps.run("6. back from the background, the cook screen's chart shows the Readings sent meanwhile") {
+                try catchUp(BackgroundHandshake(dir: dir))
+            }
+        } else {
+            print("SKIP 6. back from the background: no \(LiveInputs.handshakeDirKey) (run-live-proof.sh sets it)")
+        }
+        try steps.run("7. stop the cook") {
             try stopCook()
             Live.screenshot(app, "3-cook-ended")
         }
-        try steps.run("7. release the device") { try release() }
+        try steps.run("8. release the device") { try release() }
     }
 
     /// On failure: a screenshot before Microsoft's sign-in sheet is open
@@ -382,6 +390,96 @@ final class Proof {
         // #401: after a pass too, so a run that gave up an attempt and then
         // recovered within the bound still shows which call hung.
         logConnection(scrollBack: true)
+    }
+
+    /// #879 (replaces owner check 873.1): the app goes to the background,
+    /// which drops its live connection; the runner sends a burst of Readings
+    /// with the Smoker Probe at 150 °F (`BackgroundHandshake`); the proof waits
+    /// out the rollup, brings the app back, and the chart, with no pull to
+    /// refresh, shows the burst as its lowest Smoker value. The burst reaches
+    /// the app only through the catch-up read on reconnect (#873): it was
+    /// pushed while the app had no connection. Each failure names its
+    /// sub-step; when the chart misses the burst, a pull to refresh then tells
+    /// the app's catch-up apart from a rollup that had not stored it yet.
+    func catchUp(_ handshake: BackgroundHandshake) throws {
+        let chart = app.descendants(matching: .any)[ID.chart]
+        let lowest = { BackgroundHandshake.lowestSmoker(in: (try? chart.snapshot())?.value as? String) }
+        let swipes = LiveScroll.reveal(limit: 3, shows: { chart.exists }, swipe: { app.swipeUp() })
+        guard let before = LivePoll.find(by: Date().addingTimeInterval(LiveBound.app), look: lowest) else {
+            throw LiveFailure("6a. before the background: the cook screen shows no chart with a Smoker line")
+        }
+        guard before > BackgroundHandshake.burstSmoker else {
+            throw LiveFailure(
+                "6a. before the background: the chart's lowest Smoker is already \(Self.degrees(before)) °F, "
+                    + "so the burst at \(Self.degrees(BackgroundHandshake.burstSmoker)) °F would prove nothing"
+            )
+        }
+        log("Before the background, the chart's lowest Smoker is \(Self.degrees(before)) °F")
+
+        XCUIDevice.shared.press(.home)
+        // A failure from here on leaves the app in the foreground again, so
+        // the cleanup (#365) can stop the cook from its screen.
+        var back: Date?
+        defer { if back == nil { app.activate() } }
+        let away = LivePoll.holds(by: Date().addingTimeInterval(LiveBound.background)) {
+            [.runningBackground, .runningBackgroundSuspended].contains(self.app.state)
+        }
+        guard away else {
+            throw LiveFailure("6b. the app is not in the background \(Int(LiveBound.background)) s after Home")
+        }
+        try handshake.sayBackgrounded(at: Date())
+        log("The app is in the background; the runner sends the burst")
+
+        let answer = LivePoll.find(by: Date().addingTimeInterval(LiveBound.burst)) { handshake.answer() }
+        switch answer {
+        case nil:
+            throw LiveFailure("6c. the runner sent no burst within \(Int(LiveBound.burst)) s (no sent or failed file)")
+        case .failed(let why)?:
+            throw LiveFailure("6c. the runner could not send the burst: \(why)")
+        case .sent(let last)?:
+            log(
+                "The runner sent \(BackgroundHandshake.burstCount) Readings at "
+                    + "\(Self.degrees(BackgroundHandshake.burstSmoker)) °F, the last stamped \(last)"
+            )
+        }
+        // The rollup: waited out in full, its reason at `LiveBound.rollup`.
+        Thread.sleep(forTimeInterval: LiveBound.rollup)
+
+        let returned = Date()
+        back = returned
+        app.activate()
+        let caught = LivePoll.find(by: returned.addingTimeInterval(LiveBound.app)) { () -> Double? in
+            lowest().flatMap { $0 <= BackgroundHandshake.burstSmoker ? $0 : nil }
+        }
+        if let caught {
+            log("Back from the background, the chart's lowest Smoker is \(Self.degrees(caught)) °F after "
+                + "\(LiveSteps.seconds(since: returned)) s, with no pull to refresh")
+            Live.screenshot(app, "2b-chart-caught-up")
+            for _ in 0..<swipes { app.swipeDown() }
+            return
+        }
+        let shown = lowest().map { "\(Self.degrees($0)) °F" } ?? "no Smoker line"
+        logConnection()
+        // Pull to refresh: from the top of the cook screen.
+        let badge = app.staticTexts[ID.liveBadge]
+        _ = LiveScroll.reveal(limit: 5, shows: { badge.exists }, swipe: { app.swipeDown() })
+        app.swipeDown()
+        let refreshed = LivePoll.find(by: Date().addingTimeInterval(LiveBound.app)) { () -> Double? in
+            lowest().flatMap { $0 <= BackgroundHandshake.burstSmoker ? $0 : nil }
+        }
+        throw LiveFailure(
+            "6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s, "
+                + "not the burst's \(Self.degrees(BackgroundHandshake.burstSmoker)) °F: "
+                + (refreshed != nil
+                    ? "a pull to refresh then showed it, so it was stored and the cook screen did not catch up on its own"
+                    : "a pull to refresh did not show it either, so the stored chart did not hold the burst "
+                        + "\(Int(LiveBound.rollup)) s after it was sent (the rollup's lag, not the app)")
+        )
+    }
+
+    /// A temperature as the chart's summary writes it: no ".0".
+    nonisolated static func degrees(_ value: Double) -> String {
+        value == value.rounded() && abs(value) < 1e9 ? String(Int(value)) : String(value)
     }
 
     /// #434: the cook screen asks for notification permission the first time

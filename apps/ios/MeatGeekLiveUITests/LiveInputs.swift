@@ -25,6 +25,10 @@ struct LiveInputs: Sendable {
     /// it, so there is no code, and the device must already be the acceptance
     /// user's.
     static let alreadyClaimed = "already-claimed"
+    /// Optional (#879): a directory on the Mac the runner watches while the
+    /// proof backgrounds the app. The runner sets it; without it the proof
+    /// skips its background step, saying so.
+    static let handshakeDirKey = "MEATGEEK_LIVE_HANDSHAKE_DIR"
 
     enum Claim: Sendable, Equatable {
         case code(String)
@@ -37,6 +41,9 @@ struct LiveInputs: Sendable {
     let deviceID: String
     let claim: Claim
     let runID: String
+    /// #879: the host directory the runner and the proof's background step
+    /// talk through (`BackgroundHandshake`); nil skips that step.
+    var handshakeDir: String?
 
     /// The inputs, or every problem with them: each missing variable, then
     /// any that is set but unusable.
@@ -64,7 +71,8 @@ struct LiveInputs: Sendable {
             totpSecret: secret,
             deviceID: value("MEATGEEK_LIVE_DEVICE_ID"),
             claim: code == alreadyClaimed ? .alreadyClaimed : .code(code),
-            runID: runID.isEmpty ? Self.utcStamp(Date()) : runID
+            runID: runID.isEmpty ? Self.utcStamp(Date()) : runID,
+            handshakeDir: value(handshakeDirKey).isEmpty ? nil : value(handshakeDirKey)
         ))
     }
 

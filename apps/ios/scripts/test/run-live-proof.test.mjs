@@ -4,7 +4,15 @@
 // the failure names the error, and nothing shaped like a claim code is printed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -58,18 +66,7 @@ function runFailing(step, stderr) {
       'esac',
     ].join('\n')
   );
-  // plutil -extract state raw -o - FILE: the stand-in claim-code reports `claimed`.
-  executable(join(bin, 'plutil'), 'echo claimed');
-  executable(
-    join(bin, 'xcrun'),
-    [
-      'case "$*" in',
-      '  *show-sdk-version*) echo 26.0 ;;',
-      '  *"list runtimes"*) echo \'{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"26.0","identifier":"rt"}]}\' ;;',
-      '  *create*) echo SIM-UDID ;;',
-      'esac',
-    ].join('\n')
-  );
+  standIns(bin);
   executable(
     join(bin, 'xcodebuild'),
     step === 'during'
@@ -88,6 +85,27 @@ function runFailing(step, stderr) {
         ].join('\n')
       : 'exit 0'
   );
+  return run(root, bin, state);
+}
+
+/** plutil and xcrun, as every run here needs them. */
+function standIns(bin) {
+  // plutil -extract state raw -o - FILE: the stand-in claim-code reports `claimed`.
+  executable(join(bin, 'plutil'), 'echo claimed');
+  executable(
+    join(bin, 'xcrun'),
+    [
+      'case "$*" in',
+      '  *show-sdk-version*) echo 26.0 ;;',
+      '  *"list runtimes"*) echo \'{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"26.0","identifier":"rt"}]}\' ;;',
+      '  *create*) echo SIM-UDID ;;',
+      'esac',
+    ].join('\n')
+  );
+}
+
+/** The script's environment with the stand-ins in `bin` first on PATH. */
+function run(root, bin, state) {
   const env = {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: root,
@@ -182,5 +200,93 @@ describe('run-live-proof.sh: a failing simdevice step', () => {
     );
     assert.ok(stdout.includes(`run-live-proof:   stderr: ${ERROR_LINE}`), stdout);
     assert.ok(stdout.includes(`run-live-proof:   stderr: ${HUB_ASSIGNED}`), stdout);
+  });
+});
+
+// #879: the proof's background step. The stand-in xcodebuild plays the test:
+// it writes `backgrounded` in the handshake directory the script hands it,
+// then waits for `sent` or `failed`. Stand-in `date` and `sleep` stand for the
+// clock: `date +%s` is 50 s into a minute, and `sleep` only records its
+// argument, so the wait past the claim's minute (#891) is read, not waited.
+const NOW_S = 1765434590; // 2026-12-11T06:29:50Z
+const START = '2026-12-11T06:30:02Z';
+
+function runBurst({ burstFails }) {
+  const root = mkdtempSync(join(tmpdir(), 'run-live-proof-'));
+  roots.push(root);
+  const bin = join(root, 'bin');
+  const state = join(root, 'state');
+  mkdirSync(bin);
+  mkdirSync(state);
+  const calls = join(root, 'simdevice-calls.txt');
+  const sleeps = join(root, 'sleeps.txt');
+  const answer = join(root, 'answer.txt');
+  executable(
+    join(bin, 'simdevice'),
+    [
+      'case "$*" in',
+      '  claim-code*) echo \'{"state":"claimed"}\'; exit 0 ;;',
+      '  --twin*) exit 0 ;;',
+      `  *--smoker*) echo "$*" >> '${calls}'; ${
+        burstFails ? "echo 'iothub: refused' >&2; exit 1" : 'echo \'{"reading":1}\'; exit 0'
+      } ;;`,
+      // The steady sender: one reading, then runs until the script stops it.
+      `  *) echo "$*" >> '${calls}'; echo '{"reading":1}'; exec tail -f /dev/null ;;`,
+      'esac',
+    ].join('\n')
+  );
+  executable(join(bin, 'date'), `case "$*" in *%s*) echo ${NOW_S} ;; *) echo ${START} ;; esac`);
+  executable(join(bin, 'sleep'), `echo "$*" >> '${sleeps}'`);
+  standIns(bin);
+  executable(
+    join(bin, 'xcodebuild'),
+    [
+      'case "$1" in',
+      '  test-without-building)',
+      '    d="$TEST_RUNNER_MEATGEEK_LIVE_HANDSHAKE_DIR"',
+      '    [ -d "$d" ] || exit 3',
+      '    echo now > "$d/backgrounded"',
+      '    while [ ! -e "$d/sent" ] && [ ! -e "$d/failed" ]; do :; done',
+      `    for f in sent failed; do [ ! -e "$d/$f" ] || printf '%s: %s' "$f" "$(cat "$d/$f")" > '${answer}'; done ;;`,
+      'esac',
+      'exit 0',
+    ].join('\n')
+  );
+  const result = run(root, bin, state);
+  const read = path => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+  return {
+    ...result,
+    calls: read(calls).trim().split('\n'),
+    sleeps: read(sleeps).trim().split('\n'),
+    answer: read(answer),
+  };
+}
+
+describe('run-live-proof.sh: the burst while the app is in the background (#879)', () => {
+  it('waits past the next whole minute, sends 5 Readings at 150 °F stamped from then, restarts the sender, answers sent', () => {
+    const { status, output, calls, sleeps, answer } = runBurst({ burstFails: false });
+    assert.equal(status, 0, output);
+    // 06:29:50 (+1 s for the dropped fraction) → 06:30:00 + 2 s skew: 12 s.
+    assert.ok(sleeps.includes('12'), `${sleeps.join(' ')}\n${output}`);
+    assert.deepEqual(
+      calls,
+      [
+        '--count 900 --interval 2s',
+        `--count 5 --smoker 150 --start ${START} --step 200ms`,
+        '--count 900 --interval 2s',
+      ],
+      output
+    );
+    assert.equal(answer, `sent: 5 readings from ${START}, 200ms apart`, output);
+    assert.match(output, /^run-live-proof: burst: sent 5 readings at 150 °F stamped from /m);
+  });
+
+  it('a burst simdevice that fails: answers failed, still restarts the sender, prints its stderr', () => {
+    const { output, calls, answer } = runBurst({ burstFails: true });
+    assert.equal(calls.length, 3, output);
+    assert.equal(calls[2], '--count 900 --interval 2s', output);
+    assert.equal(answer, 'failed: simdevice exited 1 (its stderr is in the runner log)', output);
+    assert.match(output, /^run-live-proof: burst: simdevice exited 1; its stderr:$/m);
+    assert.ok(output.includes('run-live-proof:   stderr: iothub: refused'), output);
   });
 });
