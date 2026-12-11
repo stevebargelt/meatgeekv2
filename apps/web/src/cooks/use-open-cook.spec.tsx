@@ -4,7 +4,9 @@ import { ApiProvider } from '../api/api-context';
 import type { Cook } from '../api/client';
 import { HubFactoryProvider } from '../live/hub-context';
 import type { CookStoppedMessage } from '../live/hub';
+import type { components } from '@meatgeekv2/api-specs/types';
 import { setTelemetrySink } from '../telemetry/telemetry';
+import { TRACEPARENT } from '../telemetry/traceparent';
 import {
   BRISKET_BOX,
   OFFSET,
@@ -23,6 +25,8 @@ import {
 import { createTestClient } from '../test/render';
 import type { CookChart } from './chart-series';
 import { useOpenCook, type OpenCook } from './use-open-cook';
+
+type TemperatureReading = components['schemas']['TemperatureReading'];
 
 const COOK = makeCook({
   id: 'cook-1',
@@ -54,6 +58,8 @@ interface Server {
   current: (call: number) => Answer;
   /** Answers GET /cooks/cook-2; `call` counts from 1. */
   other: (call: number) => Answer;
+  /** Answers POST /negotiate; `call` counts from 1. The default is a token numbered by call. */
+  negotiate: (call: number) => Answer;
 }
 
 const NO_READING = () => jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
@@ -65,6 +71,11 @@ function fakeServer(overrides: Partial<Server> = {}) {
     chart: () => jsonResponse(200, CHART),
     current: NO_READING,
     other: () => jsonResponse(200, OTHER),
+    negotiate: call =>
+      jsonResponse(200, {
+        url: 'https://mg.service.signalr.net/client/',
+        accessToken: `tok-${call}`,
+      }),
     ...overrides,
   };
   const calls = { cook: 0, chart: 0, current: 0 };
@@ -83,10 +94,7 @@ function fakeServer(overrides: Partial<Server> = {}) {
       return jsonResponse(404, { error: 'NOT_FOUND', message: 'none' });
     }
     if (req.method === 'GET' && path === `/temperatures/current/${OFFSET.id}`) return NO_READING();
-    if (req.method === 'POST' && path === '/negotiate') {
-      more.negotiate += 1;
-      return jsonResponse(200, { url: 'https://mg.service.signalr.net/client/', accessToken: 't' });
-    }
+    if (req.method === 'POST' && path === '/negotiate') return server.negotiate(++more.negotiate);
     return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
   });
   return { server, calls, more, ...fetch };
@@ -420,6 +428,22 @@ describe('useOpenCook', () => {
     expect(hubs.hubs).toHaveLength(0);
   });
 
+  it('a Cook read that fails after the page moved to another Cook shows no problem', async () => {
+    const late = deferred<Response>();
+    const second: Cook = { ...OTHER, status: 'completed', endTime: COMPLETED.endTime };
+    fakeServer({ cook: () => late.promise, other: () => jsonResponse(200, second) });
+    const { open, view } = openCook();
+
+    view.rerender({ id: 'cook-2' });
+    await waitFor(() => expect(loadedCook(open())).toEqual(second));
+    await act(async () => {
+      late.reject(new TypeError('Failed to fetch'));
+      await late.promise.catch(() => undefined);
+    });
+    await act(async () => {});
+    expect(loadedCook(open())).toEqual(second);
+  });
+
   it('after unmount, a late chart answer and hub messages send no request', async () => {
     const chart = deferred<Response>();
     const { calls } = fakeServer({ chart: () => chart.promise });
@@ -438,5 +462,241 @@ describe('useOpenCook', () => {
     });
     await act(async () => {});
     expect(calls).toEqual({ cook: 1, chart: 1, current: 1 });
+  });
+});
+
+/** The fake clock's start, for the cases that fake time. */
+const T0 = new Date('2026-11-20T15:00:00.000Z');
+
+/** The fake clock's now, plus `offsetMs`, as an ISO timestamp. */
+const nowIso = (offsetMs = 0) => new Date(Date.now() + offsetMs).toISOString();
+
+describe('useOpenCook: the connection for pushed updates', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('is reconnecting during an automatic reconnect, then connected with a new backfill and no new negotiate', async () => {
+    let current: TemperatureReading | undefined;
+    const { calls, more } = fakeServer({
+      current: () => (current ? jsonResponse(200, current) : NO_READING()),
+    });
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+    const pushed = makeTemperature({ timestamp: AFTER_CHART, smokerTemp: 225 });
+    act(() => hubs.latest().emit('temperature', pushed));
+
+    act(() => hubs.latest().reconnecting());
+    expect(open().connection).toBe('reconnecting');
+    expect(open().latest).toEqual(pushed);
+
+    current = makeTemperature({ timestamp: '2026-11-20T15:00:31.000Z', smokerTemp: 240 });
+    act(() => hubs.latest().reconnected());
+    expect(open().connection).toBe('connected');
+    await waitFor(() => expect(open().latest).toEqual(current));
+    expect(calls.current).toBe(2);
+    expect(more.negotiate).toBe(1);
+    expect(hubs.hubs).toHaveLength(1);
+  });
+
+  it('a backfill after a reconnect that is older than the pushed Reading never replaces it', async () => {
+    const answers: Promise<Response>[] = [];
+    let older = false;
+    const { calls } = fakeServer({
+      current: () => {
+        const answer = Promise.resolve(
+          older
+            ? jsonResponse(200, makeTemperature({ timestamp: '2026-11-20T14:59:00.000Z' }))
+            : NO_READING()
+        );
+        answers.push(answer);
+        return answer;
+      },
+    });
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+    const pushed = makeTemperature({ timestamp: AFTER_CHART, smokerTemp: 215 });
+    act(() => hubs.latest().emit('temperature', pushed));
+
+    older = true;
+    act(() => hubs.latest().reconnected());
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => {
+      await answers[1];
+    });
+    await act(async () => {});
+    expect(open().latest).toEqual(pushed);
+  });
+
+  it('after a close negotiates again for a new token, starts a new connection and backfills', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const { calls, more } = fakeServer();
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+
+    act(() => hubs.latest().close());
+    expect(open().connection).toBe('reconnecting');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2_000);
+    });
+    await waitFor(() => expect(hubs.hubs).toHaveLength(2));
+    expect(more.negotiate).toBe(2);
+    expect(hubs.latest().info.accessToken).toBe('tok-2');
+    await waitFor(() => expect(open().connection).toBe('connected'));
+    await waitFor(() => expect(calls.current).toBe(2));
+  });
+
+  it('sends a traceparent on POST /negotiate, a new trace on each negotiate', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const { calls, more, requests } = fakeServer();
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+    act(() => hubs.latest().close());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2_000);
+    });
+    await waitFor(() => expect(more.negotiate).toBe(2));
+
+    const traceparents = requests
+      .filter(r => r.method === 'POST' && apiPath(r) === '/negotiate')
+      .map(r => r.headers.get('traceparent') ?? '');
+    expect(traceparents).toHaveLength(2);
+    for (const traceparent of traceparents) {
+      expect(traceparent).toMatch(TRACEPARENT);
+    }
+    expect(new Set(traceparents.map(t => t.split('-')[1])).size).toBe(2);
+  });
+
+  it('retries a 503 or 429 from negotiate, and connects when it succeeds', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const { more } = fakeServer({
+      negotiate: call =>
+        call === 1
+          ? jsonResponse(503, { error: 'SIGNALR_UNAVAILABLE', message: 'down' })
+          : call === 2
+            ? jsonResponse(429, { error: 'TOO_MANY_REQUESTS', message: 'slow down' })
+            : jsonResponse(200, {
+                url: 'https://mg.service.signalr.net/client/',
+                accessToken: 't',
+              }),
+    });
+    const { hubs, open } = openCook();
+    await waitFor(() => expect(more.negotiate).toBe(1));
+    await waitFor(() => expect(open().connection).toBe('reconnecting'));
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2_000);
+    });
+    await waitFor(() => expect(more.negotiate).toBe(2));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+    await waitFor(() => expect(more.negotiate).toBe(3));
+    await waitFor(() => expect(open().connection).toBe('connected'));
+    expect(hubs.hubs).toHaveLength(1);
+  });
+
+  it('a 401 from negotiate is signed-out, and nothing more is tried', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const { more } = fakeServer({
+      negotiate: () => jsonResponse(401, { error: 'UNAUTHENTICATED', reason: 'NO_PRINCIPAL' }),
+    });
+    const { hubs, open } = openCook();
+    await waitFor(() => expect(open().connection).toBe('signed-out'));
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(120_000);
+    });
+    expect(more.negotiate).toBe(1);
+    expect(hubs.hubs).toHaveLength(0);
+  });
+
+  it('unmount stops the connection and leaves no timers running', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const { calls } = fakeServer();
+    const { hubs, open, view } = openCook();
+    await connected(hubs, open, calls);
+    const hub = hubs.latest();
+
+    view.unmount();
+    expect(hub.stop).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('unmount while waiting to negotiate again cancels the retry', async () => {
+    jest.useFakeTimers({ now: T0 });
+    const { calls, more } = fakeServer();
+    const { hubs, open, view } = openCook();
+    await connected(hubs, open, calls);
+    act(() => hubs.latest().close());
+    expect(open().connection).toBe('reconnecting');
+
+    view.unmount();
+    expect(jest.getTimerCount()).toBe(0);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    expect(more.negotiate).toBe(1);
+  });
+
+  describe('reading-to-screen latency', () => {
+    /** Stops Date at T0 and leaves the timers real. */
+    beforeEach(() =>
+      jest.useFakeTimers({
+        now: T0,
+        doNotFake: [
+          'hrtime',
+          'nextTick',
+          'performance',
+          'queueMicrotask',
+          'requestAnimationFrame',
+          'cancelAnimationFrame',
+          'requestIdleCallback',
+          'cancelIdleCallback',
+          'setImmediate',
+          'clearImmediate',
+          'setInterval',
+          'clearInterval',
+          'setTimeout',
+          'clearTimeout',
+        ],
+      })
+    );
+    afterEach(() => setTelemetrySink(undefined));
+
+    it('records Device timestamp to screen for each pushed Reading that becomes the latest', async () => {
+      const { sink, metrics } = recordingSink();
+      setTelemetrySink(sink);
+      const { calls } = fakeServer();
+      const { hubs, open } = openCook();
+      await connected(hubs, open, calls);
+
+      act(() => hubs.latest().emit('temperature', makeTemperature({ timestamp: nowIso(-2_500) })));
+      act(() => hubs.latest().emit('temperature', makeTemperature({ timestamp: nowIso(-800) })));
+
+      expect(metrics).toEqual([
+        { name: 'reading_to_screen_ms', value: 2_500, properties: { deviceId: BRISKET_BOX.id } },
+        { name: 'reading_to_screen_ms', value: 800, properties: { deviceId: BRISKET_BOX.id } },
+      ]);
+    });
+
+    it('records nothing for a backfill, another Device, or a push older than the one shown', async () => {
+      const { sink, metrics } = recordingSink();
+      setTelemetrySink(sink);
+      const backfilled = makeTemperature({ timestamp: nowIso(-1_000) });
+      const { calls } = fakeServer({ current: () => jsonResponse(200, backfilled) });
+      const { hubs, open } = openCook();
+      await connected(hubs, open, calls);
+      await waitFor(() => expect(open().latest).toEqual(backfilled));
+
+      act(() =>
+        hubs
+          .latest()
+          .emit('temperature', makeTemperature({ deviceId: OFFSET.id, timestamp: nowIso() }))
+      );
+      act(() => hubs.latest().emit('temperature', makeTemperature({ timestamp: nowIso(-60_000) })));
+
+      expect(open().latest).toEqual(backfilled);
+      expect(metrics).toEqual([]);
+    });
   });
 });
