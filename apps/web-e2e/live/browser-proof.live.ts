@@ -17,6 +17,7 @@ import {
   PROOF_READING_INTERVAL_S,
   readLiveEnv,
   waitForBuild,
+  waitForFirstChartMinute,
   waitForPanelLeftLive,
   waitForStoredDip,
   type LiveEnv,
@@ -253,6 +254,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     let device: DeviceSummary | undefined;
     /** When step 4's twin sync began, on the runner's clock (HAR-143, step 11). */
     let syncedFrom: number | undefined;
+    /** When step 4's claim answered 201, on the runner's clock (#891, step 9). */
+    let claimedAt: number | undefined;
     await test.step('4. claim the web device with its code, and set its reading interval to 10 s', async () => {
       const credential = env.simdevice;
       // A full twin sync: a device released since its last sync (step 3, or
@@ -311,6 +314,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       }
       expect(status, `claiming ${env.deviceId} answered ${status}, expected 201`).toBe(201);
       claimed = true;
+      // #891: after the API stored claimedAt, so step 9 can wait past its minute.
+      claimedAt = Date.now();
       log(`Claimed device ${env.deviceId}`);
 
       await expect(page, 'a successful claim did not open the devices page').toHaveURL(
@@ -538,6 +543,16 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       expect(Number(loBefore), 'before the drop, the chart already reaches the dip').not.toBe(
         displayTemperature(DIP_SMOKER_F, unit)
       );
+
+      // #891: the stored chart starts at the first whole minute after the claim,
+      // and the dip is stamped from the drop, so the drop waits for that minute.
+      if (claimedAt === undefined) throw new Error('step 4 did not record when the claim answered');
+      const pastClaim = await waitForFirstChartMinute({
+        claimedAt,
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      });
+      log(`Waited ${pastClaim.waitedMs} ms for the first minute the stored chart shows`);
 
       const droppedAt = Date.now();
       const sw = connection;
