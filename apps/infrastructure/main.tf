@@ -540,6 +540,20 @@ module "device_metrics" {
   })
 }
 
+# #881: Monitoring Data Reader on the Azure Monitor workspace alone, for the
+# app-deploy identity: the iOS Live Proof workflow (logged in as it) checks that
+# its run's sign-in reached the workspace, with the PromQL of the iOS rules
+# (apps/ios/scripts/sign-in-metrics.mjs). Read only: it cannot write metrics or
+# change the workspace. Re-run bootstrap before enabling, so the apply
+# identity's ABAC allowlist includes the role.
+resource "azurerm_role_assignment" "app_deploy_metrics_reader" {
+  count                = var.device_metrics_enabled && var.app_deploy_principal_object_id != "" ? 1 : 0
+  scope                = module.device_metrics[0].monitor_workspace_id
+  role_definition_name = "Monitoring Data Reader"
+  principal_id         = var.app_deploy_principal_object_id
+  principal_type       = "ServicePrincipal"
+}
+
 module "monitoring" {
   source = "./modules/monitoring"
 
