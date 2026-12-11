@@ -254,83 +254,16 @@ private final class HeldBackgroundTask {
     }
 }
 
-/// #884: what the app does in `UITestNotifications`' mode, over the real
-/// notification center.
-extension SystemNotifications {
-    /// Asks iOS for permission (the UI test answers the prompt) and, when
-    /// `MEATGEEK_UI_TEST_POST_MILESTONE` asks for one, schedules the Milestone
-    /// Notification as the API's push carries it, then says it is scheduled.
-    func startUITest(environment: [String: String]) {
-        Task {
-            let center = UNUserNotificationCenter.current()
-            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-            guard let scheduled = UITestNotifications.scheduledMilestone(environment) else { return }
-            // An earlier test's Notifications are not this one's.
-            center.removeAllDeliveredNotifications()
-            let content = UNMutableNotificationContent()
-            content.title = UITestNotifications.milestoneTitle
-            content.body = UITestNotifications.milestoneBody
-            content.sound = .default
-            content.categoryIdentifier = AlertPayload.milestoneCategory
-            content.threadIdentifier = scheduled.alert.cookID
-            content.userInfo = UITestNotifications.userInfo(scheduled.alert)
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: scheduled.delay, repeats: false)
-            try? await center.add(UNNotificationRequest(
-                identifier: "ui-test-milestone-\(scheduled.alert.milestoneID)", content: content, trigger: trigger
-            ))
-            await Self.show(title: UITestNotifications.scheduledTitle, body: scheduled.alert.milestoneID)
-        }
-    }
-
-    /// Shows one acknowledge the stub answered, for the UI test to read.
-    nonisolated static func showStubAcknowledge(cookID: String, milestoneID: String, status: Int) async {
-        await show(
-            title: UITestNotifications.stubAPITitle,
-            body: UITestNotifications.acknowledgeRecord(cookID: cookID, milestoneID: milestoneID, status: status)
-        )
-    }
-
-    private nonisolated static func show(title: String, body: String) async {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        // A thread of its own, so Notification Center never stacks one
-        // under another, where the UI tests could not read it.
-        content.threadIdentifier = UUID().uuidString
-        try? await UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        )
-    }
-}
-
-/// The environment the app runs on: the launch's, and in Debug builds, when
-/// iOS started the app itself (for a Notification's action), the UI-test keys
-/// `UITestNotifications` kept from the last UI-test launch in its mode.
-enum AppEnvironment {
-    static let current: [String: String] = {
-        #if DEBUG
-        return UITestNotifications.environment(launched: ProcessInfo.processInfo.environment, defaults: .standard)
-        #else
-        return ProcessInfo.processInfo.environment
-        #endif
-    }()
-}
-
 /// Hands the APNs token to `SystemNotifications`, and makes it the
 /// notification center's delegate at launch. In UI test mode it does
-/// nothing, as the app runs on `StubNotifications`, except in
-/// `UITestNotifications`' mode (#884), which runs on `SystemNotifications`.
+/// nothing: the app runs on `StubNotifications`.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        let environment = AppEnvironment.current
-        if !UITestMode.isEnabled(environment) || UITestNotifications.isEnabled(environment) {
+        if !UITestMode.isEnabled(ProcessInfo.processInfo.environment) {
             SystemNotifications.shared.install()
-        }
-        if UITestNotifications.isEnabled(environment) {
-            SystemNotifications.shared.startUITest(environment: environment)
         }
         return true
     }

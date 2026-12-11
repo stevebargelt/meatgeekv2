@@ -46,33 +46,20 @@ public enum UITestMode {
     /// memory (`StubLiveActivities`). The activities follow no readings: a
     /// second stub connection would change the readings the live panel's
     /// tests expect.
-    ///
-    /// #884: given `system` (the app's `SystemNotifications` and what shows
-    /// each stub acknowledge) and launched in `UITestNotifications`' mode,
-    /// alerts run on that port instead, the session starts signed in, and the
-    /// stub serves the notified cook.
     @MainActor
-    public static func makeApp(
-        environment: [String: String],
-        system: (port: any NotificationsPort, onAcknowledge: @Sendable (String, String, Int) async -> Void)? = nil
-    ) -> (
+    public static func makeApp(environment: [String: String]) -> (
         session: SessionModel, now: @Sendable () -> Date, live: LiveServices, notifications: NotificationsModel,
         activities: StubLiveActivities
     ) {
         let clock = StubClock()
-        let onSystem = UITestNotifications.isEnabled(environment) ? system : nil
-        let (api, live) = StubAPI.uiTestWithLive(
-            clock: clock, profile: environment[noProfileKey] != "1",
-            notifiedCook: onSystem != nil, onAcknowledge: onSystem?.onAcknowledge
-        )
+        let (api, live) = StubAPI.uiTestWithLive(clock: clock, profile: environment[noProfileKey] != "1")
         let session: SessionModel = environment[notConfiguredKey] == "1"
             ? .notConfigured()
             : SessionModel(
-                tokenProvider: FakeTokenProvider(account: onSystem == nil ? nil : account, signInAccount: account),
+                tokenProvider: FakeTokenProvider(signInAccount: account),
                 api: api
             )
-        let port: any NotificationsPort = onSystem?.port ?? StubNotifications(environment: environment)
-        let notifications = NotificationsModel(port: port, session: session)
+        let notifications = NotificationsModel(port: StubNotifications(environment: environment), session: session)
         return (session, { clock.now }, live.services, notifications, StubLiveActivities())
     }
 

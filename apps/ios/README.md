@@ -464,23 +464,6 @@ memory. Notifications run on `StubNotifications` (see [Notifications](#notificat
 `MEATGEEK_UI_TEST_TAPPED_ALERT=<cook id>` launches as if from a tap on that
 cook's notification.
 
-`MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS=1` (#884, `UITestNotifications`) runs
-notifications on `SystemNotifications` instead, the handler a pushed
-Notification reaches: the app asks iOS for permission, starts signed in, and
-the stub serves one more cook, `notified-cook`, running, with the reached
-Milestone `notified-milestone`. Each acknowledge the stub answers shows as a
-Notification titled "Stub API" (`POST /cooks/<id>/milestones/<id>/acknowledge
-<status>`), which the UI tests read from SpringBoard.
-`MEATGEEK_UI_TEST_POST_MILESTONE=<cook id>/<milestone id>/<seconds>` schedules
-a Milestone Notification with the push's category and payload keys. iOS starts
-a swiped-away app for an action without the test's environment, so a Debug
-build keeps `MEATGEEK_UI_TEST=1` and `MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS=1`
-(not the Milestone to post) in `UserDefaults` until a UI-test launch without
-them. The `testAcknowledgeMilestoneFromNotification…` UI tests use it with the
-app open and after the cook stopped (owner check 293.6); the swiped-away case
-(owner check 293.5) is #903. Delivery by APNs and how a Focus shows a Notification are Apple's, not
-tested.
-
 `StubAPI` has one handler per operation, `<operationId>Handler`; an unset one
 throws `StubAPI.NotStubbed`. To give a new screen data in UI test mode, set
 its operations' handlers in `StubAPI.uiTest()`. When the spec gains an

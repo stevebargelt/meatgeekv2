@@ -233,15 +233,9 @@ extension StubAPI {
     /// `StubLive`, which pushes readings for the cooks this stub starts. Every
     /// timestamp comes from `clock`. With `profile` false the Owner has no
     /// profile until `PUT /users/me` creates one (`UITestMode.noProfileKey`).
-    /// With `notifiedCook` the cooks include `UITestNotifications.notifiedCookID`,
-    /// and `onAcknowledge` hears each Milestone acknowledge the stub answers,
-    /// with its status code (#884).
     @MainActor
-    public static func uiTestWithLive(
-        clock: StubClock, profile: Bool = true, notifiedCook: Bool = false,
-        onAcknowledge: (@Sendable (_ cookID: String, _ milestoneID: String, _ status: Int) async -> Void)? = nil
-    ) -> (api: StubAPI, live: StubLive) {
-        let parts = uiTestParts(now: { clock.now }, profile: profile, notifiedCook: notifiedCook)
+    public static func uiTestWithLive(clock: StubClock, profile: Bool = true) -> (api: StubAPI, live: StubLive) {
+        let parts = uiTestParts(now: { clock.now }, profile: profile)
         var api = parts.api
         let cooks = parts.cooks
         let live = StubLive(cooks: cooks, clock: clock)
@@ -256,16 +250,13 @@ extension StubAPI {
                case .ok(let old) = before, (try? old.body.json) != after {
                 await live.sendCookChanged(after)
             }
-            await onAcknowledge?(
-                input.path.cookId, input.path.milestoneId, UITestNotifications.status(output)
-            )
             return output
         }
         return (api, live)
     }
 
     private static func uiTestParts(
-        now: @escaping @Sendable () -> Date, profile hasProfile: Bool = true, notifiedCook: Bool = false
+        now: @escaping @Sendable () -> Date, profile hasProfile: Bool = true
     ) -> (api: StubAPI, cooks: StubCooks) {
         var api = StubAPI()
         let devices = StubDevices(now: now)
@@ -273,7 +264,7 @@ extension StubAPI {
         api.claimDeviceHandler = { input in await devices.claim(input) }
         api.updateDeviceHandler = { input in await devices.update(input) }
         api.deleteDeviceHandler = { input in await devices.release(input) }
-        let cooks = StubCooks(now: now, devices: devices, notifiedCook: notifiedCook)
+        let cooks = StubCooks(now: now, devices: devices)
         api.listCooksHandler = { input in await cooks.list(input) }
         api.startCookHandler = { input in await cooks.start(input) }
         api.getCookHandler = { input in await cooks.get(input) }
