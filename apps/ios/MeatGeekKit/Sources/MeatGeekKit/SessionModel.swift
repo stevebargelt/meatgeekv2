@@ -36,7 +36,8 @@ public final class SessionModel {
     /// How many times the session has become signed in. Tells one sign-in
     /// from the next, even for the same account.
     @ObservationIgnored public private(set) var signIns = 0
-    @ObservationIgnored private var restoreStarted = false
+    /// The latest `restore()`, running or done; nil until one starts.
+    @ObservationIgnored private var restoring: Task<Void, Never>?
 
     @ObservationIgnored private let tokenProvider: (any TokenProvider)?
     @ObservationIgnored private let api: (any APIProtocol)?
@@ -77,8 +78,13 @@ public final class SessionModel {
     /// token can be had silently, signed out otherwise.
     public func restore() async {
         guard let tokenProvider else { return }
-        restoreStarted = true
         state = .signingIn
+        let task = Task { [self] in await restore(with: tokenProvider) }
+        restoring = task
+        await task.value
+    }
+
+    private func restore(with tokenProvider: any TokenProvider) async {
         guard let account = await tokenProvider.currentAccount else {
             state = .signedOut(message: nil)
             return
@@ -97,11 +103,16 @@ public final class SessionModel {
 
     /// For work that runs with no screen, such as an alert's action on a
     /// background launch (#357): restores the cached account first when
-    /// nothing has yet (the screens' `restore()` needs a scene, which a
-    /// background launch does not have). Otherwise does nothing.
+    /// nothing has yet, and waits for one that is still running. iOS can
+    /// connect the scene on a background launch too, and the screens'
+    /// `restore()` then starts first (#884): without the wait, the action
+    /// found the session still signing in and was refused as signed out.
     public func restoreIfNotStarted() async {
-        guard !restoreStarted else { return }
-        await restore()
+        if let restoring {
+            await restoring.value
+        } else {
+            await restore()
+        }
     }
 
     /// Interactive sign-in in the system browser. Records `sign_in_success`

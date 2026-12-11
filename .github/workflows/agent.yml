@@ -423,8 +423,10 @@ jobs:
             1. Read the issue with `gh issue view ${{ needs.gate.outputs.issue }} --comments`.
             2. Implement what it asks ("What done looks like", when it has one), test-first where it has
                behaviour to test. Give every behaviour the issue adds or fixes that a User or the owner would
-               notice a named proof: a test, a step in the repository's live or end-to-end proof, or a "Checks
-               after merge" item when only the deployed system can show it. Wiring a unit test cannot see (a
+               notice a named proof: first choice a step in the repository's automated live proof (Playwright
+               against the deployed web app, XCUITest in the simulator, the post-deploy acceptance suite), else
+               a test or a step in its end-to-end proof, or a "Checks after merge" item when only the deployed
+               system can show it. Wiring a unit test cannot see (a
                route, binding, registration or setting) gets a test that reads the registration. The issue's
                Verification section, when it has one, is the minimum. The checks AGENTS.md lists for CI must pass. Before every push, run the pre-push check AGENTS.md
                names, when it names one, and review your own diff against docs/agents/coding-standards.md and,
@@ -462,11 +464,16 @@ jobs:
                ## Checks after merge
                Proofs that can only happen after merging. One `- ` item each, starting with where it happens:
                `[dev]` (an agent can show it from dev's logs, metrics, API, web app or CI), `[phone]`, `[browser]`,
-               `[device]` (the hardware), `[account]` (the owner's accounts or portals) or `[judgement]`. Prefer
-               `[dev]` wherever logs, metrics or the API can show it. A `[dev]` item says what to query or call and
-               what passing looks like. Every other item follows the owner-check format in
-               `python3 .github/agent-runner/owner-checks.py --help` (before you start, numbered steps, passes if),
-               with every command and value written in; never just the check's name. "Nothing" if none.
+               `[device]` (the hardware), `[account]` (the owner's accounts or portals) or `[judgement]`. Automate
+               anything a machine can drive: a page, a screen, a dropped or restored connection, the app in the
+               background and back, what the UI shows after a push are a test in the diff or a step in the live
+               proof, and the item is `[dev]`, reading that proof's PASS line. A `[dev]` item says what to query or
+               call and what passing looks like. A non-`[dev]` item is only for what no machine can do (physical
+               hardware, behaviour only a real device shows, the owner's real accounts or portals, taste or
+               judgement); it carries a `**Why not automated:**` line saying what no machine can do here, or it
+               is refused after the merge, and it follows the owner-check format in
+               `python3 .github/agent-runner/owner-checks.py --help` (why not automated, before you start, numbered
+               steps, passes if), with every command and value written in; never just the check's name. "Nothing" if none.
                After the merge they join the repository's Owner checks issue by themselves.
 
             Once the draft exists, it stays open: if the checks are not green by minute 50, list what is left

@@ -396,6 +396,22 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertEqual(looks, 1)
     }
 
+    /// #899: step 6b's wait between looks lets the main run loop deliver what
+    /// is queued on it, as XCTest delivers an app's state change; a
+    /// `Thread.sleep` there left `app.state` at `.runningForeground`.
+    func testTurningRunLoopDeliversWhatIsQueuedOnIt() {
+        var delivered = false
+        RunLoop.current.perform { delivered = true }
+        LivePoll.turningRunLoop(0)
+        XCTAssertTrue(delivered)
+    }
+
+    func testAppStatesAreNamedInStep6bsLog() {
+        XCTAssertEqual(Proof.name(.runningForeground), "runningForeground")
+        XCTAssertEqual(Proof.name(.runningBackground), "runningBackground")
+        XCTAssertEqual(Proof.name(.runningBackgroundSuspended), "runningBackgroundSuspended")
+    }
+
     func testAPollReturnsAtTheFirstLookThatFindsWithoutSleeping() {
         let clock = FakeClock()
         var slept = 0

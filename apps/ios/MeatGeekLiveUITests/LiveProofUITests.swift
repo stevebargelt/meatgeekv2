@@ -433,11 +433,21 @@ final class Proof {
         // the cleanup (#365) can stop the cook from its screen.
         var back: Date?
         defer { if back == nil { app.activate() } }
-        let away = LivePoll.holds(by: Date().addingTimeInterval(LiveBound.background)) {
-            [.runningBackground, .runningBackgroundSuspended].contains(self.app.state)
+        // #899: each poll logs the state; the wait turns the run loop, or
+        // `state` never changes from `.runningForeground` (`turningRunLoop`).
+        let home = Date()
+        var states: [String] = []
+        let away = LivePoll.holds(by: home.addingTimeInterval(LiveBound.background), sleep: LivePoll.turningRunLoop) {
+            let state = self.app.state
+            log("6b. \(LiveSteps.seconds(since: home)) s after Home, the app's state is \(Self.name(state))")
+            states.append(Self.name(state))
+            return [.runningBackground, .runningBackgroundSuspended].contains(state)
         }
         guard away else {
-            throw LiveFailure("6b. the app is not in the background \(Int(LiveBound.background)) s after Home")
+            throw LiveFailure(
+                "6b. the app is not in the background \(Int(LiveBound.background)) s after Home "
+                    + "(states: \(Set(states).sorted().joined(separator: ", ")))"
+            )
         }
         try handshake.sayBackgrounded(at: Date())
         log("The app is in the background; the runner sends the burst")
@@ -539,6 +549,18 @@ final class Proof {
         }
         log("With no more Readings, the live badge reads \"\(label)\", \(since) s after the run's last Reading was sent")
         Live.screenshot(app, "2c-panel-left-live")
+    }
+
+    /// An app state as step 6b logs it.
+    nonisolated static func name(_ state: XCUIApplication.State) -> String {
+        switch state {
+        case .unknown: "unknown"
+        case .notRunning: "notRunning"
+        case .runningBackgroundSuspended: "runningBackgroundSuspended"
+        case .runningBackground: "runningBackground"
+        case .runningForeground: "runningForeground"
+        @unknown default: "state \(state.rawValue)"
+        }
     }
 
     /// A temperature as the chart's summary writes it: no ".0".

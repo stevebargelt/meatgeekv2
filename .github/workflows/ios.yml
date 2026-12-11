@@ -113,13 +113,17 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: read
     env:
       XCODE_APP: /Applications/Xcode_26.6.app
       IOS_SIMULATOR: iPhone 17
     steps:
       - name: Checkout code
+        # Depth 2: the merge commit and both its parents, for "Decide whether
+        # the UI tests run".
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Cache SwiftPM checkouts
         # Keyed on the committed Package.resolved (HAR-161: the
@@ -148,19 +152,43 @@ jobs:
       # request that changes the app's screens or the UI tests themselves: #373 broke
       # main through a UI test its pull request never ran, and #377 changed only UI
       # tests. A pull request touching only MeatGeekKit or the spec skips them.
+      # #896: it decides from the checkout, GitHub's merge commit of the pull
+      # request into the base tip (`git diff HEAD^1 HEAD`, as `changes` does),
+      # never from the pull request files API, which can answer stale just
+      # after a push. It fails closed: a diff it cannot read, a HEAD that is
+      # not a merge commit, or an empty file list runs the UI tests, and it
+      # prints why and which paths matched.
       - name: Decide whether the UI tests run
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
+          UI_PATHS: '^apps/ios/(MeatGeek|MeatGeekUITests)/'
         run: |
-          set -euo pipefail
-          run=false
+          set -uo pipefail
           if [ "$EVENT" = push ]; then
             run=true
-          elif gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' \
-              | grep -qE '^apps/ios/(MeatGeek|MeatGeekUITests)/'; then
+            echo "A push to main: the UI tests run."
+          elif ! files="$(git diff --name-only HEAD^1 HEAD)"; then
             run=true
+            echo "Could not read the pull request's files (git diff HEAD^1 HEAD failed): running the UI tests."
+          elif ! git rev-parse --verify -q 'HEAD^2' > /dev/null; then
+            run=true
+            echo "HEAD is not a merge commit, so HEAD^1 is not the base tip: running the UI tests."
+          elif [ -z "$files" ]; then
+            run=true
+            echo "The merge commit lists no changed files: running the UI tests."
+          else
+            matched="$(printf '%s\n' "$files" | grep -E "$UI_PATHS")"
+            status=$?
+            if [ "$status" -eq 0 ]; then
+              run=true
+            elif [ "$status" -eq 1 ]; then
+              run=false
+            else
+              run=true
+              echo "grep failed (exit $status): running the UI tests."
+            fi
+            echo "Changed paths under apps/ios/MeatGeek/ or apps/ios/MeatGeekUITests/:"
+            printf '%s\n' "${matched:-  (none)}"
           fi
           echo "RUN_UI_TESTS=$run" >> "$GITHUB_ENV"
           echo "UI tests: $run"
