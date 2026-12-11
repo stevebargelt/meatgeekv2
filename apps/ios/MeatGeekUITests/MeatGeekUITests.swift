@@ -1007,8 +1007,10 @@ final class MeatGeekUITests: XCTestCase {
             // #903: with no app open, Notification Center is the cover sheet,
             // which stacks the Milestone over the "scheduled" Notification
             // (whatever their threads). The press then only expands the stack,
-            // so a second press, on the expanded Milestone, opens its actions.
-            // Real time, bounded: the menu shows within a second of a press.
+            // so the Milestone is pressed again once expanded. Not yet enough:
+            // in the swiped-away test the second press opens no actions either
+            // (#903). Real time, bounded: the menu shows within a second of a
+            // press.
             if !acknowledge.waitForExistence(timeout: 5) {
                 longPressNotification(Notified.milestoneText)
             }
