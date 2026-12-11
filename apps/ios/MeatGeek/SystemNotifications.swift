@@ -196,7 +196,9 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
 
     /// The User tapped a target notification: open its cook. Or chose a
     /// Milestone alert's or Alarm Notification's Acknowledge: acknowledge it,
-    /// before iOS is told the response is handled.
+    /// before iOS is told the response is handled, holding a background task
+    /// until then (#884: without one, iOS suspended an app it started for
+    /// the action mid-acknowledge).
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -215,10 +217,40 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
             case .acknowledgeAlarm(let alarm): await self.alarmAcknowledgeChosen(alarm)
             case nil: break
             }
-        }, then: {
+        }, keepingAlive: .application, then: {
             dispatchPrecondition(condition: .onQueue(.main))
             completionHandler()
         })
+    }
+}
+
+extension BackgroundTime {
+    /// `UIApplication`'s background task (#884), ended when iOS says the
+    /// time is up, or by `end`, whichever comes first.
+    static let application = BackgroundTime(
+        begin: {
+            let held = HeldBackgroundTask()
+            held.id = UIApplication.shared.beginBackgroundTask(withName: "Notification action") {
+                MainActor.assumeIsolated { held.end() }
+            }
+            HeldBackgroundTask.held[held.id.rawValue] = held
+            return held.id.rawValue
+        },
+        end: { raw in HeldBackgroundTask.held[raw]?.end() }
+    )
+}
+
+/// One background task, ended once.
+@MainActor
+private final class HeldBackgroundTask {
+    static var held: [Int: HeldBackgroundTask] = [:]
+    var id = UIBackgroundTaskIdentifier.invalid
+
+    func end() {
+        guard id != .invalid else { return }
+        Self.held[id.rawValue] = nil
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 

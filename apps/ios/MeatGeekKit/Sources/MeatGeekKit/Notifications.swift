@@ -171,16 +171,44 @@ public enum AlertResponse: Equatable, Sendable {
 /// the completion handler it passed is called off the main thread (#508).
 public enum NotificationDelivery {
     /// Runs `work` on the main actor and, once it has finished, `done` (iOS's
-    /// completion handler) on the main thread.
+    /// completion handler) on the main thread. `time` is held from before
+    /// `work` starts until after `done` (#884).
     public nonisolated static func onMain(
         _ work: @escaping @MainActor () async -> Void,
+        keepingAlive time: BackgroundTime = .none,
         then done: @escaping @Sendable () -> Void
     ) {
         Task { @MainActor in
+            let held = time.begin()
             await work()
             done()
+            time.end(held)
         }
     }
+}
+
+/// Time the app asks iOS for to finish work with no screen (#884): the app's
+/// is `UIApplication.beginBackgroundTask`. iOS starts a swiped-away app in the
+/// background for a Notification's Acknowledge, and suspended it within a
+/// second, mid-acknowledge, although the delegate's completion handler had
+/// not been called yet; the acknowledge resumed only if something woke the
+/// app, and otherwise was lost when iOS killed it.
+public struct BackgroundTime: Sendable {
+    /// Asks for the time; returns what `end` takes back.
+    public let begin: @MainActor @Sendable () -> Int
+    /// Gives the time back.
+    public let end: @MainActor @Sendable (Int) -> Void
+
+    public init(
+        begin: @escaping @MainActor @Sendable () -> Int,
+        end: @escaping @MainActor @Sendable (Int) -> Void
+    ) {
+        self.begin = begin
+        self.end = end
+    }
+
+    /// Asks for nothing.
+    public static let none = BackgroundTime(begin: { 0 }, end: { _ in })
 }
 
 /// Alerts on this phone: asks for permission the first time a running
