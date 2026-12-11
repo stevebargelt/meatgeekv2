@@ -1,5 +1,5 @@
 /** #883: the notification-rules group against the stub, a fake simdevice and the fake clock (lib/stub-harness.testing.ts). */
-import { MADE_UP_PHONE_TOKEN_ID } from '../lib/notification-steps';
+import { MADE_UP_PHONE_TOKEN_ID, TOKEN_GONE_POLL } from '../lib/notification-steps';
 import notificationRulesGroup, {
   AFTER_ACK_QUIET_MS,
   ALARM_FIRST_POLL,
@@ -145,6 +145,36 @@ describe('notification rules (#883, against the stub and a fake simdevice)', () 
       'POST /api/users/me/push-tokens',
       `DELETE /api/users/me/push-tokens/${MADE_UP_PHONE_TOKEN_ID}`,
     ]);
+  });
+
+  it('(b) fails naming 293.7 when Smoker Ready sends no Notification', async () => {
+    const result = await run({ notificationFault: 'ready-silent' });
+
+    expectFailedAt(
+      result,
+      2,
+      `293.7 Smoker Ready sends one Notification: the made-up token was still registered after ${TOKEN_GONE_POLL.capMs / 1000} s, so no Notification reached Apple`
+    );
+  });
+
+  it('(b) fails naming 293.8 when the raised Smoker Target’s Smoker Ready sends no Notification', async () => {
+    const result = await run({ notificationFault: 'raised-ready-silent' });
+
+    expectFailedAt(
+      result,
+      5,
+      `293.8 a raised Smoker Target sends a second Smoker Ready: the made-up token was still registered after ${TOKEN_GONE_POLL.capMs / 1000} s`
+    );
+  });
+
+  it('(b) fails naming 293.9 when the Alarm sends no Notification', async () => {
+    const result = await run({ notificationFault: 'alarm-silent' });
+
+    expectFailedAt(
+      result,
+      6,
+      `293.9 the Smoker out of Range Alarm sends a Notification: the made-up token was still registered after ${ALARM_FIRST_POLL.capMs / 1000} s`
+    );
   });
 
   it('(b) fails naming 293.7 when Smoker Ready notifies again after a short dip', async () => {

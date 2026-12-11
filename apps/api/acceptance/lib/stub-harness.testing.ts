@@ -421,8 +421,14 @@ export interface StubOptions {
    *  `ready-after-dip`: Smoker Ready notifies again when the Smoker comes back
    *  after a dip; `warm-up-alarm`: the Alarm rule runs while warming up;
    *  `no-repeat`: the Alarm notifies once; `early-repeat`: it repeats every
-   *  30 s; `repeat-after-ack`: an acknowledged Alarm keeps repeating. */
+   *  30 s; `repeat-after-ack`: an acknowledged Alarm keeps repeating;
+   *  `ready-silent`: no Smoker Ready sends a Notification;
+   *  `raised-ready-silent`: only the first Smoker Ready does; `alarm-silent`:
+   *  no Alarm Notification is sent. */
   readonly notificationFault?:
+    | 'ready-silent'
+    | 'raised-ready-silent'
+    | 'alarm-silent'
     | 'ready-after-dip'
     | 'warm-up-alarm'
     | 'no-repeat'
@@ -769,9 +775,12 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
   /** #244: the owner's registered phones, token id → registeredAt. */
   const phones = new Map<string, string>();
   /** #883: per cook of a stamped run, the Smoker Ready run of Readings
-   *  inside, the excursion's first Reading time, and whether the Smoker left
-   *  the range since it was ready. */
-  const stamped = new Map<string, { inside: number; outsideFrom?: number; dipped: boolean }>();
+   *  inside, the excursion's first Reading time, whether the Smoker left
+   *  the range since it was ready, and how many times it became ready. */
+  const stamped = new Map<
+    string,
+    { inside: number; outsideFrom?: number; dipped: boolean; readies: number }
+  >();
   /** #883: per Alarm of a stamped run, when the stub's timer last notified it. */
   const alarmNotifiedAt = new Map<string, number>();
   /** #883: the Alarm timer (alarm-notifications.ts) over the stamped runs' cooks. */
@@ -780,7 +789,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
     for (const cook of cooks) {
       if (cook.status !== 'active' || !stamped.has(cook.id)) continue;
       for (const alarm of cook.alarms ?? []) {
-        if (alarm.clearedAt !== undefined) continue;
+        if (alarm.clearedAt !== undefined || options.notificationFault === 'alarm-silent') continue;
         if (alarm.acknowledgedAt !== undefined && options.notificationFault !== 'repeat-after-ack')
           continue;
         const last = alarmNotifiedAt.get(alarm.id);
@@ -1509,7 +1518,7 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
             new Date(start + i * stepMs).toISOString()
           );
           if (tagged && probe !== undefined) {
-            const state = stamped.get(tagged.id) ?? { inside: 0, dipped: false };
+            const state = stamped.get(tagged.id) ?? { inside: 0, dipped: false, readies: 0 };
             stamped.set(tagged.id, state);
             for (const timestamp of timestamps) {
               const at = Date.parse(timestamp);
@@ -1522,7 +1531,11 @@ export async function startStub(options: StubOptions = {}): Promise<Stub> {
                   tagged.smokerReady = { state: 'ready', readyAt: timestamp, temperature: probe };
                   state.inside = 0;
                   state.dipped = false;
-                  phones.delete(MADE_UP_PHONE_TOKEN_ID);
+                  state.readies += 1;
+                  const silent =
+                    options.notificationFault === 'ready-silent' ||
+                    (options.notificationFault === 'raised-ready-silent' && state.readies > 1);
+                  if (!silent) phones.delete(MADE_UP_PHONE_TOKEN_ID);
                 }
               } else if (!inside) {
                 state.dipped = true;
