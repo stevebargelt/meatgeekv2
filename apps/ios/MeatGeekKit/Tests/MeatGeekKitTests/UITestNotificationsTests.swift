@@ -27,6 +27,17 @@ struct UITestNotificationsTests {
         #expect(N.environment(launched: [:], defaults: defaults) == [:])
     }
 
+    @Test("a live-proof or verify launch after the mode drops the kept keys and runs on its own environment")
+    func liveLaunchDropsKept() {
+        let (defaults, done) = NotificationFixtures.defaults()
+        defer { done() }
+        _ = N.environment(launched: Self.mode, defaults: defaults)
+
+        let live = ["MEATGEEK_LIVE_LOG": "1"]
+        #expect(N.environment(launched: live, defaults: defaults) == live)
+        #expect(N.environment(launched: ["OTHER": "x"], defaults: defaults) == ["OTHER": "x"])
+    }
+
     @Test("nothing kept: a launch iOS starts runs on its own environment")
     func nothingKept() {
         let (defaults, done) = NotificationFixtures.defaults()

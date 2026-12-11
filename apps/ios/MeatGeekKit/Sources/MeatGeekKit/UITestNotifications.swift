@@ -27,8 +27,9 @@ public import MeatGeekAPI
 /// iOS starts a swiped-away app for an action without the test's launch
 /// environment, so the mode's two keys (`MEATGEEK_UI_TEST` and `systemKey`,
 /// not `postMilestoneKey`) are kept in `UserDefaults` while they are set
-/// (`environment(launched:defaults:)`); a UI-test launch without them
-/// removes them.
+/// (`environment(launched:defaults:)`); a UI-test launch without them, or
+/// any other launch with a `MEATGEEK_` key (the live proof's, the verify
+/// skill's), removes them.
 public enum UITestNotifications {
     public static let systemKey = "MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS"
     public static let postMilestoneKey = "MEATGEEK_UI_TEST_POST_MILESTONE"
@@ -53,12 +54,16 @@ public enum UITestNotifications {
         UITestMode.isEnabled(environment) && environment[systemKey] == "1"
     }
 
-    /// The environment the app runs on: `launched`, or, when it is not a UI
-    /// test launch, `launched` with the kept keys of the last UI-test launch
+    /// The environment the app runs on: `launched`, or, when no test started
+    /// the launch, `launched` with the kept keys of the last UI-test launch
     /// in this mode. A UI-test launch keeps the keys when it is in this
-    /// mode, and removes them when it is not.
+    /// mode, and removes them when it is not. Any other launch a test started
+    /// (one with a `MEATGEEK_` key, such as the live proof's and the verify
+    /// skill's `MEATGEEK_LIVE_LOG`) removes them too, so it never runs on the
+    /// stub after a UI test left the keys on the same simulator.
     public static func environment(launched: [String: String], defaults: UserDefaults) -> [String: String] {
-        if UITestMode.isEnabled(launched) {
+        let testLaunch = launched.keys.contains { $0.hasPrefix("MEATGEEK_") }
+        if testLaunch {
             if isEnabled(launched) {
                 defaults.set([UITestMode.environmentKey: "1", systemKey: "1"], forKey: savedEnvironmentKey)
             } else {
