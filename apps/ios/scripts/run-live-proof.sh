@@ -71,6 +71,13 @@ FIRST_READING_BOUND_S=60
 BURST_COUNT=5
 BURST_SMOKER=150
 BURST_STEP=200ms
+# #891: GET /cooks/{cookId}/chart starts at the first whole minute at or
+# after the Device's claimedAt (HAR-136), so a burst stamped in the claim's
+# own minute never reaches the stored chart. The claim came before
+# `backgrounded`, so the burst waits until this clock is this many seconds
+# past the next whole minute (room for it behind the API's, which stamps
+# claimedAt): at most 62 s.
+BURST_MINUTE_SKEW_S=2
 
 note() { printf 'run-live-proof: %s\n' "$*"; }
 fail() { printf 'run-live-proof: %s\n' "$*" >&2; exit 2; }
@@ -228,7 +235,13 @@ stop_sender() {
 # starts again. The answer is written whole (a rename), so the test never
 # reads half of it.
 send_burst() {
-  local start rc=0
+  local start now past rc=0
+  # #891: past the claim's minute first (BURST_MINUTE_SKEW_S). `now` is
+  # whole seconds, so +1 covers the fraction date drops.
+  now="$(date -u +%s)"
+  past=$(( (now + 1 + 59) / 60 * 60 + BURST_MINUTE_SKEW_S ))
+  note "burst: waiting $(( past - now )) s, past the minute of the claim (#891)"
+  sleep "$(( past - now ))"
   stop_sender
   start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   simdevice --count "$BURST_COUNT" --smoker "$BURST_SMOKER" --start "$start" --step "$BURST_STEP" \
@@ -280,7 +293,7 @@ test_rc=0
 test_pid=$!
 unset claim_code
 # While the test runs: answer its background step once (#879). Looks once a
-# second; the test allows 30 s for the answer (LiveBound.burst).
+# second; the test allows 95 s for the answer (LiveBound.burst), the wait past the claim's minute (#891) included.
 burst_sent=""
 while kill -0 "$test_pid" 2>/dev/null; do
   if [ -z "$burst_sent" ] && [ -e "$handshake/backgrounded" ]; then

@@ -44,10 +44,11 @@ enum LiveBound {
     /// simulator.
     static let background: TimeInterval = 10
     /// #879: from writing `backgrounded` to the runner's `sent`: it notices
-    /// within a second, stops its sender, connects simdevice to IoT Hub
-    /// through DPS (a few seconds; the runner's twin sync allows 60 s) and
-    /// sends 5 Readings with no gap.
-    static let burst: TimeInterval = 30
+    /// within a second, waits until 2 s past the next whole minute (#891: the
+    /// stored chart leaves out the claim's own minute; at most 62 s), stops
+    /// its sender, connects simdevice to IoT Hub through DPS (a few seconds;
+    /// the runner's twin sync allows 60 s) and sends 5 Readings with no gap.
+    static let burst: TimeInterval = 95
     /// #879: from the burst's `sent` to the stored chart holding it, waited
     /// out in full (the proof holds no API token to ask the chart). The
     /// rollup's change feed polls every 30 s once drained
