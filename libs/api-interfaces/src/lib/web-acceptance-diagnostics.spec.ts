@@ -527,10 +527,10 @@ describe('ios-live-proof.yml: off the deploy gate, never alongside the web proof
     expect(Object.keys(DEPLOY_WF.jobs).sort()).toEqual(['acceptance', 'deploy', 'web-acceptance']);
   });
 
-  it('runs on a daily schedule, on demand and on a push to main, nothing else', () => {
+  // #900: and on a push to main that changes the proof itself, never a pull
+  // request (ios-live-proof-triggers.spec.ts holds its paths).
+  it('runs on a daily schedule, on demand and on a push of the proof, nothing else', () => {
     expect(Object.keys(IOS_WF.on).sort()).toEqual(['push', 'schedule', 'workflow_dispatch']);
-    // #900: a push to main only, never a pull request. Which paths start it is
-    // ios-live-proof-triggers.spec.ts's to check.
     expect(IOS_WF.on['push']).toEqual(expect.objectContaining({ branches: ['main'] }));
     const schedule = IOS_WF.on['schedule'] as { cron: string }[];
     expect(schedule).toHaveLength(1);

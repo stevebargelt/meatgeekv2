@@ -78,8 +78,12 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
     ]);
   });
 
-  it('gates every job but `changes` and `ios` on an iOS path having changed', () => {
-    const others = Object.keys(wf.jobs).filter(n => n !== 'changes' && n !== 'ios');
+  // `live-proof` (#907) is gated on the live proof's paths instead:
+  // ios-live-proof-check.spec.ts.
+  it('gates every job but `changes`, `live-proof` and `ios` on an iOS path having changed', () => {
+    const others = Object.keys(wf.jobs).filter(
+      n => n !== 'changes' && n !== 'ios' && n !== 'live-proof'
+    );
     expect(others.length).toBeGreaterThan(0);
     for (const name of others) {
       expect({ name, needs: needs(wf.jobs[name]), if: compact(wf.jobs[name]?.if) }).toEqual({
@@ -204,7 +208,12 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
         repo
       );
       if (r.status !== 0) throw new Error(r.stderr);
-      return fs.readFileSync(out, 'utf8').trim();
+      // Only the ios= line: live_proof= is ios-live-proof-check.spec.ts's.
+      return fs
+        .readFileSync(out, 'utf8')
+        .split('\n')
+        .filter(l => l.startsWith('ios='))
+        .join('\n');
     }
 
     beforeEach(() => {
