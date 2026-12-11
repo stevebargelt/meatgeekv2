@@ -188,7 +188,8 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
     ) {
         // iOS calls its handler once; the hop only moves it to the main thread.
         nonisolated(unsafe) let completionHandler = completionHandler
-        NotificationDelivery.onMain({}, then: {
+        // No work to keep alive: the banner is only shown.
+        NotificationDelivery.onMain({}, keepingAlive: .none, then: {
             dispatchPrecondition(condition: .onQueue(.main))
             completionHandler([.banner, .list, .sound])
         })
@@ -233,7 +234,8 @@ extension BackgroundTime {
             held.id = UIApplication.shared.beginBackgroundTask(withName: "Notification action") {
                 MainActor.assumeIsolated { held.end() }
             }
-            HeldBackgroundTask.held[held.id.rawValue] = held
+            // iOS can refuse the time (.invalid): then there is nothing to end.
+            if held.id != .invalid { HeldBackgroundTask.held[held.id.rawValue] = held }
             return held.id.rawValue
         },
         end: { raw in HeldBackgroundTask.held[raw]?.end() }

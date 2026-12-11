@@ -628,7 +628,7 @@ struct NotificationDeliveryTests {
                 NotificationDelivery.onMain({
                     await Task.yield()
                     log.add(Self.onMainThread() ? "work on main" : "work off main")
-                }, then: {
+                }, keepingAlive: .none, then: {
                     log.add(Self.onMainThread() ? "done on main" : "done off main")
                     finished.resume(returning: log.entries)
                 })

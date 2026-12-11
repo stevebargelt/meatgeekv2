@@ -172,10 +172,11 @@ public enum AlertResponse: Equatable, Sendable {
 public enum NotificationDelivery {
     /// Runs `work` on the main actor and, once it has finished, `done` (iOS's
     /// completion handler) on the main thread. `time` is held from before
-    /// `work` starts until after `done` (#884).
+    /// `work` starts until after `done` (#884). It has no default: a caller
+    /// that left it out would silently lose the background time.
     public nonisolated static func onMain(
         _ work: @escaping @MainActor () async -> Void,
-        keepingAlive time: BackgroundTime = .none,
+        keepingAlive time: BackgroundTime,
         then done: @escaping @Sendable () -> Void
     ) {
         Task { @MainActor in
