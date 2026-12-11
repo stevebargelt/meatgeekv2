@@ -432,7 +432,9 @@ export const DIP_SMOKER_F = 150;
 /**
  * simdevice's arguments for `count` dip Readings, stamped from `fromMs` (when
  * the connection was dropped) 500 ms apart and sent 200 ms apart: inside the
- * down window, and never long ahead of the runner's clock.
+ * down window, and never long ahead of the runner's clock. The proof drops
+ * the connection only after {@link waitForFirstChartMinute} (#891), so
+ * `fromMs` is in a minute the stored chart shows.
  */
 export function dipSimDeviceArgs(fromMs: number, count: number): string[] {
   return [
@@ -452,6 +454,48 @@ export function dipSimDeviceArgs(fromMs: number, count: number): string[] {
 /** The start of the minute `ms` is in: the start of its 60 s chart bucket. */
 export function minuteStart(ms: number): number {
   return Math.floor(ms / 60_000) * 60_000;
+}
+
+/**
+ * The first minute GET /cooks/{cookId}/chart shows for a Device claimed at
+ * `claimedAtMs`: the first whole minute at or after the claim (HAR-136,
+ * `clampWindowToClaim` in apps/api/src/functions/cooks/get-cook-chart.ts).
+ */
+export function firstChartMinute(claimedAtMs: number): number {
+  return Math.ceil(claimedAtMs / 60_000) * 60_000;
+}
+
+/**
+ * #891: how far the runner's clock, which stamps the dip, may be behind the
+ * API's, which stamps `claimedAt`. Both are NTP-synced; 2 s is room for that.
+ */
+export const CHART_CLAIM_SKEW_MS = 2_000;
+
+export interface WaitForFirstChartMinuteOptions {
+  /** When the claim answered 201, on the runner's clock: at or after the stored `claimedAt`. */
+  readonly claimedAt: number;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}
+
+/**
+ * #891: wait, once, until the runner's clock is {@link CHART_CLAIM_SKEW_MS}
+ * past the first minute the stored chart shows ({@link firstChartMinute}), so
+ * the dip stamped from the drop lands in a minute the chart holds. At most a
+ * minute and the skew allowance after the claim; no wait when the clock is
+ * already past it.
+ */
+export async function waitForFirstChartMinute(
+  options: WaitForFirstChartMinuteOptions
+): Promise<{ waitedMs: number }> {
+  const ahead = options.claimedAt - options.now();
+  if (ahead > 0) {
+    throw new Error(`the claim's time is ${ahead} ms ahead of the clock it is waited on`);
+  }
+  const waitMs = firstChartMinute(options.claimedAt) + CHART_CLAIM_SKEW_MS - options.now();
+  if (waitMs <= 0) return { waitedMs: 0 };
+  await options.sleep(waitMs);
+  return { waitedMs: waitMs };
 }
 
 /** The parts of GET /cooks/{cookId}/chart the proof reads. */
