@@ -126,6 +126,35 @@ describe('cook chart', () => {
     expect(chartSection().textContent).toContain('°C');
   });
 
+  it("says the Smoker line's lowest and highest drawn values, in the unit it is given (#878)", async () => {
+    const pushed = [makeTemperature({ timestamp: '2026-11-20T16:00:30.000Z', smokerTemp: 212 })];
+    const { unmount } = draw(ready(COMPLETED, CHART, pushed), 'celsius');
+    await waitFor(() => expect(avgLines()).toHaveLength(2));
+    let frame = chartSection().querySelector('.chart-frame');
+    // 212 °F (the pushed Reading) and 240 °F (the first bucket's max).
+    expect(frame?.getAttribute('data-smoker-lo')).toBe('100');
+    expect(frame?.getAttribute('data-smoker-hi')).toBe('115.6');
+    unmount();
+
+    draw(ready(COMPLETED), 'fahrenheit');
+    await waitFor(() => expect(avgLines()).toHaveLength(2));
+    frame = chartSection().querySelector('.chart-frame');
+    expect(frame?.getAttribute('data-smoker-lo')).toBe('220');
+    expect(frame?.getAttribute('data-smoker-hi')).toBe('240');
+  });
+
+  it('says no Smoker range when no row has a Smoker value (#878)', async () => {
+    const chart: StoredChart = {
+      ...CHART,
+      points: CHART.points.map(({ t, food1 }) => ({ t, food1 })),
+    };
+    draw(ready(COMPLETED, chart));
+    await waitFor(() => expect(chartSection().querySelector('.chart-frame')).not.toBeNull());
+    const frame = chartSection().querySelector('.chart-frame');
+    expect(frame?.hasAttribute('data-smoker-lo')).toBe(false);
+    expect(frame?.hasAttribute('data-smoker-hi')).toBe(false);
+  });
+
   it('shows "Chart not available"', () => {
     draw({ status: 'not-available' });
     expect(within(chartSection()).getByText('Chart not available')).toBeTruthy();

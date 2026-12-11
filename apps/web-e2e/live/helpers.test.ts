@@ -15,7 +15,13 @@ import {
   checkDeployedSha,
   claimCodeResult,
   distinctiveSmokerF,
+  DIP_SMOKER_F,
+  dipSimDeviceArgs,
+  displayTemperature,
+  minuteStart,
   smokerText,
+  storedChartHoldsSmoker,
+  waitForStoredDip,
   isAncestorCommit,
   livePanelConnection,
   livePanelGaveUp,
@@ -868,5 +874,140 @@ describe('heardSince (HAR-143, step 8)', () => {
   it('refuses an earlier run’s activity: the 1 h 39 min of Deploy Dev App run 45146229868', () => {
     expect(heardSince(99 * 60_000, readAt, since)).toBe(false);
     expect(heardSince(readAt - since + LAST_HEARD_SKEW_MS + 1, readAt, since)).toBe(false);
+  });
+});
+
+describe('the dropped connection (#878)', () => {
+  const at = Date.parse('2026-12-11T05:00:07.250Z');
+
+  it('stamps the dip inside the down window: from the drop on, 500 ms apart, at 150 °F', () => {
+    expect(DIP_SMOKER_F).toBe(150);
+    expect(dipSimDeviceArgs(at, 6)).toEqual([
+      '--count',
+      '6',
+      '--interval',
+      '200ms',
+      '--smoker',
+      '150',
+      '--start',
+      '2026-12-11T05:00:07.250Z',
+      '--step',
+      '500ms',
+    ]);
+  });
+
+  it('the minute a time is in, as the chart buckets it', () => {
+    expect(minuteStart(at)).toBe(Date.parse('2026-12-11T05:00:00.000Z'));
+    expect(minuteStart(Date.parse('2026-12-11T05:01:00.000Z'))).toBe(
+      Date.parse('2026-12-11T05:01:00.000Z')
+    );
+  });
+
+  it('shows a temperature as the chart frame says it: the unit, one decimal', () => {
+    expect(displayTemperature(150, 'fahrenheit')).toBe(150);
+    expect(displayTemperature(150, undefined)).toBe(150);
+    expect(displayTemperature(150, 'celsius')).toBe(65.6);
+    expect(displayTemperature(312.3, 'celsius')).toBe(155.7);
+    expect(smokerText(150, 'celsius')).toBe('65.6 °C');
+  });
+
+  it('a stored chart holds the dip when a point reached the dip as its Smoker min', () => {
+    const point = (min: number) => ({ smoker: { min, max: 312.3, avg: 280 } });
+    expect(storedChartHoldsSmoker({ points: [point(312.3), point(150)] }, 150)).toBe(true);
+    expect(storedChartHoldsSmoker({ points: [point(312.3), point(150.04)] }, 150)).toBe(true);
+    expect(storedChartHoldsSmoker({ points: [point(312.3), point(151)] }, 150)).toBe(false);
+    expect(storedChartHoldsSmoker({ points: [{}] }, 150)).toBe(false);
+    expect(storedChartHoldsSmoker({ points: [] }, 150)).toBe(false);
+    expect(storedChartHoldsSmoker({}, 150)).toBe(false);
+  });
+
+  describe('waitForStoredDip', () => {
+    function clock() {
+      let t = 0;
+      return {
+        now: () => t,
+        sleep: async (ms: number) => {
+          t += ms;
+        },
+      };
+    }
+    const dip = { points: [{ smoker: { min: 150 } }] };
+    const before = { points: [{ smoker: { min: 312.3 } }] };
+
+    it('returns at once when the chart already holds it, with the time waited', async () => {
+      const c = clock();
+      const reads: number[] = [];
+      const result = await waitForStoredDip({
+        ...c,
+        readChart: async () => {
+          reads.push(c.now());
+          return { status: 200, chart: dip };
+        },
+      });
+      expect(result).toEqual({ waitedMs: 0, reads: 1 });
+      expect(reads).toEqual([0]);
+    });
+
+    it('reads every second until the chart holds it', async () => {
+      const c = clock();
+      const reads: number[] = [];
+      const result = await waitForStoredDip({
+        ...c,
+        readChart: async () => {
+          reads.push(c.now());
+          return { status: 200, chart: reads.length < 4 ? before : dip };
+        },
+      });
+      expect(reads).toEqual([0, 1000, 2000, 3000]);
+      expect(result).toEqual({ waitedMs: 3000, reads: 4 });
+    });
+
+    it('fails after 60 s, naming the last answer', async () => {
+      const c = clock();
+      let reads = 0;
+      await expect(
+        waitForStoredDip({
+          ...c,
+          readChart: async () => {
+            reads += 1;
+            return { status: 200, chart: before };
+          },
+        })
+      ).rejects.toThrow(
+        'GET /cooks/{cookId}/chart did not hold the 150 °F dip within 60 s ' +
+          '(61 reads; the last answered 200, its lowest Smoker 312.3 °F)'
+      );
+      expect(reads).toBe(61);
+      expect(c.now()).toBe(60_000);
+    });
+
+    it('keeps reading through a failed read, and names it if it was the last', async () => {
+      const c = clock();
+      await expect(
+        waitForStoredDip({
+          ...c,
+          readChart: async () => {
+            throw new Error('fetch failed');
+          },
+        })
+      ).rejects.toThrow('(61 reads; the last failed: fetch failed)');
+      let reads = 0;
+      const result = await waitForStoredDip({
+        ...clock(),
+        readChart: async () => {
+          reads += 1;
+          if (reads === 1) throw new Error('fetch failed');
+          if (reads === 2) return { status: 503 };
+          return { status: 200, chart: dip };
+        },
+      });
+      expect(result.reads).toBe(3);
+    });
+
+    it('names a non-200 answer', async () => {
+      await expect(
+        waitForStoredDip({ ...clock(), readChart: async () => ({ status: 503 }) })
+      ).rejects.toThrow('the last answered 503)');
+    });
   });
 });

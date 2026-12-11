@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo } from 'react';
 import { ProblemMessage } from '../api/problem-message';
 import type { TemperatureUnit } from '../live/format';
+import type { ChartRow } from './chart-series';
 import type { OpenCookChart } from './use-open-cook';
 
 // recharts is only downloaded by the page that draws a chart.
@@ -37,6 +38,7 @@ export function CookChart({ chart, unit }: { chart: OpenCookChart; unit: Tempera
         className="chart-frame"
         data-rows={series.rows.length}
         data-last-t={series.rows[series.rows.length - 1].t}
+        {...smokerRange(series.rows)}
       >
         <Suspense fallback={<p className="muted">Loading chart…</p>}>
           <CookChartView
@@ -61,4 +63,18 @@ export function CookChart({ chart, unit }: { chart: OpenCookChart; unit: Tempera
       {body}
     </section>
   );
+}
+
+/**
+ * The Smoker line's lowest and highest drawn values (its band's `lo` and
+ * `hi`), in the display unit, as `data-smoker-lo` and `data-smoker-hi`; none
+ * when no row has a Smoker value. The live browser proof reads them (#878).
+ */
+function smokerRange(rows: readonly ChartRow[]) {
+  const smoker = rows.flatMap(row => (row.smoker ? [row.smoker] : []));
+  if (smoker.length === 0) return {};
+  return {
+    'data-smoker-lo': Math.min(...smoker.map(value => value.lo)),
+    'data-smoker-hi': Math.max(...smoker.map(value => value.hi)),
+  };
 }
