@@ -384,7 +384,12 @@ jobs:
                would notice, including the issue's Verification section when it has one, and find each one's proof
                (a test in the diff, a step in the live or end-to-end proof, or a "Checks after merge" item). A
                behaviour with no proof is a finding, and so is wiring a unit test cannot see (a route, binding,
-               registration or setting) with no test that reads the registration.
+               registration or setting) with no test that reads the registration. So is a non-`[dev]` "Checks
+               after merge" item whose behaviour a machine could drive (a page, a screen, a dropped or restored
+               connection, the app in the background and back: Playwright, XCUITest or the post-deploy acceptance
+               suite can show it): add the automated step on this branch, or, when that does not fit in this run,
+               file a `ready-for-agent` issue for the automation, link it in Evidence, and remove the owner item
+               (the issue replaces it).
                Then the mutation findings. When AGENTS.md links a mutation testing doc, read it first: it says
                where the findings are (the report comment, any findings file in the run's artifacts) and how to
                suppress an equivalent mutant. Find the mutation run on this commit with
@@ -423,7 +428,9 @@ jobs:
                - "## Checks after merge": proofs that can only happen after merging. These do not hold the merge.
                  (An older body's "Check by hand later" becomes this.) Each item is one `- ` line starting with
                  where it happens: `[dev]`, `[phone]`, `[browser]`, `[device]`, `[account]` or `[judgement]`. Retag as
-                 `[dev]` any item an agent could show from dev's logs, metrics, API, web app or CI. Rewrite every
+                 `[dev]` any item an agent could show from dev's logs, metrics, API, web app or CI. A non-`[dev]`
+                 item is only for what no machine can do, and carries a `**Why not automated:**` line saying what
+                 (after the merge, an owner item without it is refused). Rewrite every
                  other item to the owner-check format in `python3 .github/agent-runner/owner-checks.py --help`,
                  looking up in the code and docs each command, value and click path it needs; never a bare name
                  or a pointer to a doc. Drop an item that only repeats what CI already proves. File nothing yourself: after

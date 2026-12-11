@@ -72,7 +72,7 @@ deployment {
     }
 
     runner macRunner 'GitHub Actions macOS runner' {
-      technology 'macos-26, Xcode 26.6; iOS Live Proof (ios-live-proof.yml, daily) ios-acceptance job, environment development'
+      technology 'macos-26, Xcode 26.6; iOS Live Proof (ios-live-proof.yml, daily and on a merge that changes the proof) ios-acceptance job, environment development'
       description 'Logs in under OIDC as the same dev app-publish identity, only to enrol and register <sim>-ios; the proof calls the API through the app, as the acceptance user. Builds its own simdevice.'
       iosAcceptance = instanceOf delivery.iosAcceptance
       simulator = instanceOf meatgeek.mobile {

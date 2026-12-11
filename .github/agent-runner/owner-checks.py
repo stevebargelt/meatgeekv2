@@ -38,14 +38,26 @@ FIRST, IS IT A CHECK AT ALL, AND WHOSE? The owner never types a sequence of comm
   it needs traffic only a signed-in user or a device can send, the pull request adds that
   traffic to the app's post-deploy acceptance suite, which prints a PASS line, and the dev
   check reads that line. Never a check that breaks dev on purpose to watch what happens.
-- A check that needs the owner's eyes or hands (phone, device, browser, judgement) is a
+- A check of anything a browser or a simulator can show is automated, never the owner's: a
+  page, a screen, a dropped or restored connection, the app sent to the background and back,
+  what the UI shows after a push. The pull request adds that step to the app's automated live
+  proof (Playwright against the deployed web app, XCUITest in the simulator, or the
+  post-deploy acceptance suite), and the check is a dev check that reads that proof's PASS
+  line. A browser and a simulator are not the owner's eyes.
+- Only what no machine can drive goes to the owner: physical hardware, behaviour only a real
+  device shows, the owner's real accounts or portals, taste or judgement. Such a check is a
   scenario for the app's owner-check runner (tools/owner-checks/), when it has one: one
   command that does the setup and asks the owner yes/no. Add the scenario in the pull request.
-- Only when neither exists yet does it fall back to the steps below.
+- Only when no runner exists yet does it fall back to the steps below.
 
 THE FORMAT OF AN OWNER CHECK (every kind but dev). The owner follows it cold, weeks later,
 without opening the pull request, a doc or the code, and without asking anyone:
   <first line: what this proves, in one short sentence>
+  **Why not automated:** what no machine can do here (the physical probe, a real device's
+  radio, the owner's own bank account, a judgement of taste). add-pr and sync refuse an item
+  without this line: they add it as failed, with a note saying why, and print it, so it never
+  reaches the owner unexamined. Automate it instead, or rewrite it with the line
+  (`text <id> --text "..."`) and `set <id> open`.
   **Before you start:** everything that must already be true or running, each with how to get
   it: the exact command and the directory to run it in, the URL, the account, the device.
   Never "on a running Cook" without how to start one; never "with simdevice" without the
@@ -348,7 +360,13 @@ def spec_of(body, pr):
     return int(r.stdout.strip()) if r.stdout.strip().isdigit() else n
 
 
+WHY_NOT = re.compile(r"(?im)^\W*why not automated\W*:")
+REFUSED = "no `Why not automated:` line, so a machine may drive it: automate it, or add the line and set it open"
+
+
 def add_pr(items, pr):
+    """Adds a merged pull request's checks. An owner item (any kind but dev) without a
+    `Why not automated:` line is added failed, with why, and printed: see the format in --help."""
     if any(i.get("pr") == pr for i in items):
         return 0
     d = json.loads(gh("pr", "view", str(pr), "-R", REPO, "--json", "body,mergedAt,number"))
@@ -356,8 +374,12 @@ def add_pr(items, pr):
         return 0
     spec, added = spec_of(d["body"], pr), 0
     for kind, text in parse_checks(d["body"] or ""):
-        items.append({"id": next_id(items, spec), "kind": kind, "spec": spec, "pr": pr,
-                      "at": d["mergedAt"][:10], "state": "open", "text": text})
+        it = {"id": next_id(items, spec), "kind": kind, "spec": spec, "pr": pr,
+              "at": d["mergedAt"][:10], "state": "open", "text": text}
+        if kind != "dev" and not WHY_NOT.search(text):
+            it.update(state="failed", closed=TODAY, note=REFUSED)
+            print(f"refused {it['id']} [{kind}] from #{pr}: {REFUSED}\n" + "\n".join("  " + ln for ln in text.splitlines()))
+        items.append(it)
         added += 1
     return added
 
