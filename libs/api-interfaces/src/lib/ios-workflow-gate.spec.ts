@@ -302,11 +302,12 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     git('commit', '-q', '-m', 'base moves on');
     git('merge', '-q', '--no-ff', '-m', 'merge pr into main', 'pr');
   }
-  function decide(event = 'pull_request') {
+  function decide(event = 'pull_request', extraEnv: Record<string, string> = {}) {
     const r = bash(
       decideStep?.run ?? 'exit 99',
       {
         ...(decideStep?.env ?? {}),
+        ...extraEnv,
         EVENT: event,
         GITHUB_ENV: envFile,
         GIT_CEILING_DIRECTORIES: path.dirname(repo),
@@ -376,6 +377,14 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     const { env, out } = decide();
     expect(env).toBe('RUN_UI_TESTS=true');
     expect(out).toMatch(/could not read|not a merge commit/i);
+  });
+
+  it('runs them when grep fails rather than finding no match', () => {
+    mergeCommitTouching(['apps/ios/MeatGeekKit/Sources/X.swift'], 'apps/web/src/x.ts');
+    // An invalid pattern makes grep exit 2, not 1 ("no match").
+    const { env, out } = decide('pull_request', { UI_PATHS: '(' });
+    expect(env).toBe('RUN_UI_TESTS=true');
+    expect(out).toMatch(/grep failed \(exit 2\)/);
   });
 
   it('runs them on a push to main', () => {
