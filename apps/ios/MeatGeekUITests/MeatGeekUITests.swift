@@ -995,8 +995,15 @@ final class MeatGeekUITests: XCTestCase {
     /// it with `.list`), whether a banner showed or not.
     @MainActor
     func acknowledgeFromNotification() {
+        openNotificationCenter()
+        acknowledgeInNotificationCenter()
+    }
+
+    /// Chooses Acknowledge on the Milestone Notification in Notification
+    /// Center, which is already open.
+    @MainActor
+    func acknowledgeInNotificationCenter() {
         XCTContext.runActivity(named: "Acknowledge from Notification Center") { _ in
-            openNotificationCenter()
             let delivered = notification(Notified.milestoneText)
             // Bounded by the test plan's allowance: the Notification is due a
             // few seconds after it was scheduled, by SpringBoard's clock, and
@@ -1004,16 +1011,6 @@ final class MeatGeekUITests: XCTestCase {
             waitUntilExists(delivered, "the Milestone Notification, delivered, in Notification Center")
             longPressNotification(Notified.milestoneText)
             let acknowledge = Self.springboard.buttons["Acknowledge"]
-            // #903: with no app open, Notification Center is the cover sheet,
-            // which stacks the Milestone over the "scheduled" Notification
-            // (whatever their threads). The press then only expands the stack,
-            // so the Milestone is pressed again once expanded. Not yet enough:
-            // in the swiped-away test the second press opens no actions either
-            // (#903). Real time, bounded: the menu shows within a second of a
-            // press.
-            if !acknowledge.waitForExistence(timeout: 5) {
-                longPressNotification(Notified.milestoneText)
-            }
             waitUntilExists(acknowledge, "the Notification's Acknowledge action")
             // Choosing an action closes Notification Center: no swipe up
             // after it, which would go to the home screen instead.
@@ -1098,8 +1095,15 @@ final class MeatGeekUITests: XCTestCase {
         // is done, and a terminate has taken 8 s on a simulator, so it is due
         // 30 s later.
         let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 30)
+        // #903: Notification Center is opened over the app, before the
+        // terminate. Opened after it, over the home screen or on the lock
+        // screen, it is the cover sheet, where a long press on the delivered
+        // Milestone only expanded its stack and a second press opened no
+        // actions (runs D1, D2, E1 in #915). Kept open across the terminate,
+        // the press shows Acknowledge (run E2).
+        openNotificationCenter()
         app.terminate()
-        acknowledgeFromNotification()
+        acknowledgeInNotificationCenter()
         waitUntilExists(
             notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
             "the stub API's acknowledge of the notified cook's Milestone"
