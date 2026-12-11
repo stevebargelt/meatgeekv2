@@ -62,8 +62,12 @@ const gate = wf.jobs['ios'];
 const changes = wf.jobs['changes'];
 const diffStep = changes?.steps?.find(s => s.id === 'diff');
 
+// #912: the way GitHub runs a `run:` step with no `shell:` (its default on
+// Linux and macOS is `bash --noprofile --norc -eo pipefail {0}`). Plain
+// `bash -c` hid a step that `-e` ended early.
+const GITHUB_BASH = ['--noprofile', '--norc', '-eo', 'pipefail', '-c'];
 function bash(script: string, env: Record<string, string>, cwd: string) {
-  return spawnSync('bash', ['-c', script], {
+  return spawnSync('bash', [...GITHUB_BASH, script], {
     cwd,
     env: { PATH: process.env['PATH'] ?? '', ...env },
     encoding: 'utf8',
@@ -275,6 +279,11 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     expect(buildAndTest?.permissions).toEqual({ contents: 'read' });
   });
 
+  it('runs with GitHub’s default bash -e shell, the one these tests use (#912)', () => {
+    expect(text).not.toMatch(/^\s*shell:/m);
+    expect(text).not.toMatch(/^defaults:/m);
+  });
+
   it('checks out both parents of the merge commit', () => {
     expect(checkout?.with?.['fetch-depth']).toBe(2);
   });
@@ -348,15 +357,16 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     expect(out).not.toContain('apps/ios/MeatGeekKit/Sources/X.swift');
   });
 
-  it.each(['apps/ios/MeatGeekKit/Sources/X.swift', 'libs/api-specs/spec/openapi.yaml'])(
-    'skips them, saying so, when the pull request changes only %s',
-    f => {
-      mergeCommitTouching([f], 'apps/ios/MeatGeekUITests/OnlyOnMain.swift');
-      const { env, out } = decide();
-      expect(env).toBe('RUN_UI_TESTS=false');
-      expect(out).toContain('(none)');
-    }
-  );
+  it.each([
+    'apps/ios/MeatGeekKit/Sources/X.swift',
+    'apps/ios/MeatGeekLiveUITests/LiveProofUITests.swift',
+    'libs/api-specs/spec/openapi.yaml',
+  ])('skips them, saying so, when the pull request changes only %s', f => {
+    mergeCommitTouching([f], 'apps/ios/MeatGeekUITests/OnlyOnMain.swift');
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=false');
+    expect(out).toContain('(none)');
+  });
 
   it('runs them when the merge commit lists no changed files', () => {
     mergeCommitTouching([], 'apps/web/src/x.ts');
