@@ -81,11 +81,15 @@ A test, gate, alert or health check is shown failing at least once: break the th
 "Could not look", "skipped" and "found nothing" are failures, never a pass. An exit code means one thing.
 
 A changed live proof is shown running, not just compiling. A pull request that changes
-`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh` or `.github/workflows/ios-live-proof.yml` links in
-its Evidence a passing iOS Live Proof run on its branch's head, started with
-`gh workflow run ios-live-proof.yml --ref main -f ref=<branch>` (the run summary names the branch and commit). A missing
-run, or one on an older commit than the last that changed those paths, is a finding. Pull request CI only builds that
-proof, so #889's change first ran, and failed (#899), at the next day's scheduled run.
+`apps/ios/MeatGeekLiveUITests/` or `apps/ios/scripts/run-live-proof.sh` needs a passing iOS Live Proof run on its
+branch's head, started with `gh workflow run ios-live-proof.yml --ref main -f ref=<branch>`. The run summary's first
+line names the branch and commit. The reviewer looks for it with
+`gh run list --workflow ios-live-proof.yml --event workflow_dispatch --json url,conclusion,displayTitle` and its
+summary. An agent's token cannot dispatch. So when there is no such run, the owner section's first step is that command,
+then "merge once that run passes". This is the one dispatch that is an owner step. A run on an older commit than the
+last that changed those paths does not count. A change to `.github/staged-workflows/ios-live-proof.yml` is not proven by
+a branch run, which runs main's copy. Its proof is the run that the install's push starts, under Checks after merge.
+Pull request CI only builds that proof, so #889's change first ran, and failed (#899), at the next day's scheduled run.
 
 ## Changed lines kill their mutants
 

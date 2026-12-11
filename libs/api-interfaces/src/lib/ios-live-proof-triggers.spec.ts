@@ -120,8 +120,11 @@ describe('#900: ios-live-proof.yml runs on a change to the proof', () => {
   });
 
   it('each proof path names files that exist', () => {
-    expect(fs.existsSync(path.join(REPO_ROOT, 'apps/ios/MeatGeekLiveUITests'))).toBe(true);
-    expect(fs.existsSync(path.join(REPO_ROOT, 'apps/ios/scripts/run-live-proof.sh'))).toBe(true);
+    for (const p of wf.on.push?.paths ?? []) {
+      // The workflow path exists once installed; until then its staged copy does.
+      const real = p === INSTALLED ? file : p.replace(/\/\*\*$/, '');
+      expect([p, fs.existsSync(path.join(REPO_ROOT, real))]).toEqual([p, true]);
+    }
   });
 
   it('never runs its TOTP sign-in alongside Deploy Dev App’s, and never cancels one', () => {
@@ -147,9 +150,10 @@ describe('#900: ios-live-proof.yml runs on a change to the proof', () => {
 
   it('reports a failed run on a push to main, as it does a scheduled one', () => {
     const cond = wf.jobs['report']?.if ?? '';
-    expect(cond).toContain("github.event_name == 'schedule'");
-    expect(cond).toContain("github.event_name == 'push'");
-    expect(cond).not.toContain("'workflow_dispatch'");
+    expect(cond).toMatch(
+      /^always\(\) && \(github\.event_name == 'schedule' \|\| github\.event_name == 'push'\) && \(/
+    );
+    expect(cond).not.toContain('workflow_dispatch');
   });
 });
 
@@ -193,6 +197,7 @@ describe('#900: the commit the proof builds', () => {
     const missing = resolveTarget({ REF: 'refs/heads/main', BRANCH: 'gone', ghExit: 1 });
     expect(missing.status).not.toBe(0);
     expect(missing.outputs).toEqual({});
+    expect(missing.stderr).toContain("could not read branch 'gone'");
     const odd = resolveTarget({ REF: 'refs/heads/main', BRANCH: 'x', ghSha: 'null' });
     expect(odd.status).not.toBe(0);
     expect(odd.outputs).toEqual({});
