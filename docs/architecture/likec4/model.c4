@@ -1071,7 +1071,10 @@ model {
         proof, which never runs here); simulator signing only (no team, no certificate), no
         secret, `contents: read`, and $0 because the repository is public. Never receives a
         device credential. Beside it, `ios-scripts` runs the Node tests of `apps/ios/scripts` on
-        Linux.
+        Linux. And `live-proof` (#907): on a pull request from a branch of this repository that
+        changes the live iOS proof, it dispatches iOS Live Proof from `main` on that branch with
+        its own token (`actions: write`), waits for the run and passes or fails with it, so `ios`
+        is red until the proof passes; a fork's pull request never dispatches it, and `ios` fails.
       '''
     }
     testRepeat = workflow 'Test repeat' {
@@ -1168,7 +1171,8 @@ model {
       description '''
         The live iOS proof (HAR-169), its own workflow since HAR-170: once a day (09:17 UTC), on a
         push to `main` that changes the proof itself (#900), and on `workflow_dispatch` from `main`
-        (whose `ref` input can name a branch to build), against whatever dev is serving. It is not in the
+        (whose `ref` input can name a branch to build; `ios.yml`'s `live-proof` job dispatches it
+        for a pull request that changes the proof, #907), against whatever dev is serving. It is not in the
         merge-to-deploy path and a failure of it blocks no deploy. Its `ios-acceptance` job runs on
         `macos-26` with Xcode 26.6, never at the same time as Deploy Dev App's `web-acceptance`
         (both sign in as the same TOTP acceptance user; they share the concurrency group
@@ -1334,6 +1338,7 @@ model {
     acceptance.chart -> simdevice 'spawns as <sim>-chart, --start/--step'
     webAcceptance -> simdevice 'spawns as <sim>-web'
     iosAcceptance -> simdevice 'spawns as <sim>-ios'
+    ci -[event]-> iosAcceptance 'ios.yml live-proof: workflow_dispatch from main, ref=<pull request branch> (#907)'
   }
 
   // Device software updates. Today: by hand. Not built: over the air.

@@ -182,17 +182,17 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
 Each row is a mistake agents made here. When a correction repeats a rule that only review enforces, replace review
 with a check in the same change.
 
-| Rule                                                                                  | Enforced by                                                                                                         | Broke on                         |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| A staged workflow is installed by its pull request's merge, never left staged         | the Kit's `agent-install-workflows.yml`: installs on the push to `main`; its pull request job fails a stale copy    | #731, #712, #743, #742, #857     |
-| A Prometheus alert rule's `for` is `PT1M` or more (Azure rejects less, at apply only) | `tf-static-checks.sh` check 22                                                                                      | #742 (fixed in #753)             |
-| A delete or forced replace in Terraform is named and authorised                       | `infra-apply-dev.yml` destroy guard, plus a `needs-owner` issue when it refuses; review rule in CODING_STANDARDS.md | #720, MG-76                      |
-| No unused export; `crypto` only in its owner modules                                  | `nx lint` (knip)                                                                                                    | #754 found 2; #756 added 2       |
-| The review agent's own code changes over 40 lines wait for the owner                  | home `agent-review.yml` hold                                                                                        | #739                             |
-| Every API timer or trigger, SignalR message and workflow file is named in the model   | `architecture-model` job (`check-complete.mjs`)                                                                     | #756, #296, #252; #867 workflows |
-| Every contract operation is named on the API, every client call on its client's edge  | `architecture-model` job (`check-operations.mjs`)                                                                   | #777 (cook routes, client calls) |
-| A pull request doing part of an issue never puts a close word before its number       | review (agent.yml reads `Part of`)                                                                                  | #354                             |
-| A change to the iOS live proof links a passing run on its branch                      | review (CODING_STANDARDS.md, "Every check can fail"); `ios-live-proof.yml` also runs on the merge's push            | #889 (failed first run #899)     |
+| Rule                                                                                  | Enforced by                                                                                                            | Broke on                         |
+| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| A staged workflow is installed by its pull request's merge, never left staged         | the Kit's `agent-install-workflows.yml`: installs on the push to `main`; its pull request job fails a stale copy       | #731, #712, #743, #742, #857     |
+| A Prometheus alert rule's `for` is `PT1M` or more (Azure rejects less, at apply only) | `tf-static-checks.sh` check 22                                                                                         | #742 (fixed in #753)             |
+| A delete or forced replace in Terraform is named and authorised                       | `infra-apply-dev.yml` destroy guard, plus a `needs-owner` issue when it refuses; review rule in CODING_STANDARDS.md    | #720, MG-76                      |
+| No unused export; `crypto` only in its owner modules                                  | `nx lint` (knip)                                                                                                       | #754 found 2; #756 added 2       |
+| The review agent's own code changes over 40 lines wait for the owner                  | home `agent-review.yml` hold                                                                                           | #739                             |
+| Every API timer or trigger, SignalR message and workflow file is named in the model   | `architecture-model` job (`check-complete.mjs`)                                                                        | #756, #296, #252; #867 workflows |
+| Every contract operation is named on the API, every client call on its client's edge  | `architecture-model` job (`check-operations.mjs`)                                                                      | #777 (cook routes, client calls) |
+| A pull request doing part of an issue never puts a close word before its number       | review (agent.yml reads `Part of`)                                                                                     | #354                             |
+| A change to the iOS live proof passes a run on its branch                             | `ios.yml`'s `live-proof` job dispatches it, and the required `ios` fails until it passes (#907); also the merge's push | #889 (failed first run #899)     |
 
 ## What a merge to `main` starts
 
