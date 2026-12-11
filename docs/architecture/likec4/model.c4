@@ -647,7 +647,7 @@ model {
         release; HAR-165); a Cooks tab (list with device and status filters and paging, start
         from a device, open, stop; HAR-166); a cook screen with a live panel by push (HAR-167)
         and a chart of the whole cook (HAR-168). Built and tested in CI on `macos-26`, and
-        proven against dev once a day by the iOS Live Proof workflow (HAR-169, HAR-170), which
+        proven against dev once a day, and on a merge that changes the proof, by the iOS Live Proof workflow (HAR-169, HAR-170), which
         does not gate a deploy. Not distributed (no
         TestFlight): it runs in the simulator or on a developer's iPhone from Xcode. Its config
         (API base URL, tenant, client id, scope) is compiled in from
@@ -1166,13 +1166,15 @@ model {
       #live
       technology '.github/workflows/ios-live-proof.yml, apps/ios/scripts/run-live-proof.sh, Live.xctestplan, macos-26, environment development'
       description '''
-        The live iOS proof (HAR-169), its own workflow since HAR-170: once a day (09:17 UTC) and
-        on `workflow_dispatch` from `main`, against whatever dev is serving. It is not in the
+        The live iOS proof (HAR-169), its own workflow since HAR-170: once a day (09:17 UTC), on a
+        push to `main` that changes the proof itself (#900), and on `workflow_dispatch` from `main`
+        (whose `ref` input can name a branch to build), against whatever dev is serving. It is not in the
         merge-to-deploy path and a failure of it blocks no deploy. Its `ios-acceptance` job runs on
         `macos-26` with Xcode 26.6, never at the same time as Deploy Dev App's `web-acceptance`
         (both sign in as the same TOTP acceptance user; they share the concurrency group
         `acceptance-user-totp`). It reads the dev hub and DPS from Terraform state, enrols
-        `<sim>-ios` through DPS, then builds the real app from `main`'s tip (not its UI test mode)
+        `<sim>-ios` through DPS, then builds the real app from `main`'s tip, or the named branch's
+        head (not its UI test mode)
         for a throwaway iPhone simulator and runs
         `MeatGeekLiveUITests` (`LiveProofUITests.swift`) while `simdevice` sends a reading every
         2 s. In the app it signs in on Microsoft's real pages as `ACCEPTANCE_USER_UPN` (password +

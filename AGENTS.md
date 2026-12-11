@@ -192,6 +192,7 @@ with a check in the same change.
 | Every API timer or trigger, SignalR message and workflow file is named in the model   | `architecture-model` job (`check-complete.mjs`)                                                                     | #756, #296, #252; #867 workflows |
 | Every contract operation is named on the API, every client call on its client's edge  | `architecture-model` job (`check-operations.mjs`)                                                                   | #777 (cook routes, client calls) |
 | A pull request doing part of an issue never puts a close word before its number       | review (agent.yml reads `Part of`)                                                                                  | #354                             |
+| A change to the iOS live proof links a passing run on its branch                      | review (CODING_STANDARDS.md, "Every check can fail"); `ios-live-proof.yml` also runs on the merge's push            | #889 (failed first run #899)     |
 
 ## What a merge to `main` starts
 
@@ -210,13 +211,17 @@ with a check in the same change.
    `vercel-production` environment; see [web deploy](docs/development/ci-cd.md#web-deploy).
 
 Also on a merge that touches `apps/ios/**` or `libs/api-specs/spec/**`: `ios.yml` builds the iOS app and runs every
-test target, the stub UI tests included. Nothing waits on it. On a merge that touches `apps/collector/**`:
+test target, the stub UI tests included. Nothing waits on it. On a merge that touches the live iOS proof
+(`apps/ios/MeatGeekLiveUITests/**`, `apps/ios/scripts/run-live-proof.sh`, `ios-live-proof.yml`): `ios-live-proof.yml`
+runs it against dev, never alongside Deploy Dev App's `web-acceptance`; a failure opens or updates its `needs-triage`
+issue. On a merge that touches `apps/collector/**`:
 `collector.yml` checks and builds the Device's collector and publishes the GitHub release `collector-v<version>`
 when that version has none yet.
 
 Not started by a merge: `infra-deploy-prod.yml` (manual, plan only), `mutation.yml`'s whole-project run (nightly at
 06:47 UTC and on demand; uploads the StrykerJS reports), `ios-live-proof.yml` (daily at 09:17 UTC and on
-demand), `test-repeat.yml` (nightly at 07:17 UTC on what changed since its last run, every suite on Sundays, and on
+demand, besides the merge above; on demand it can build a branch: `gh workflow run ios-live-proof.yml --ref main -f
+ref=<branch>`), `test-repeat.yml` (nightly at 07:17 UTC on what changed since its last run, every suite on Sundays, and on
 demand; a failing suite opens a `needs-triage` issue), `infra-dev-apply-watch.yml` (every 6 hours and on demand; goes
 red when a green `main` SHA has been left unapplied to dev for over 2 hours; see [MG-38](docs/infrastructure/mg23-live-acceptance.md#mg-38--a-superseded-skip-behind-a-red-ci-stalls-reconciliation-silently)).
 
