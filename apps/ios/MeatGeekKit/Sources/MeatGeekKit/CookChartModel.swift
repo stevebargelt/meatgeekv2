@@ -8,8 +8,11 @@ import Observation
 ///
 /// Loads when it first learns the cook's status, again whenever the status
 /// changes (once a cook is completed, the stored series covers all of it),
-/// and on Retry after an error. A load that a newer one has overtaken is
-/// dropped. Pushed readings come from the cook screen's one live connection
+/// on every connect of the live panel (`reload()`, #873: the Readings stored
+/// while the screen was away fill the chart), and on Retry after an error.
+/// A load that a newer one has overtaken is dropped. A pushed reading older
+/// than the end of the loaded chart's last bucket is not drawn twice
+/// (`ChartSeries`). Pushed readings come from the cook screen's one live connection
 /// (`LivePanelModel`'s `onReading`), kept to the chart's cap.
 @MainActor
 @Observable
@@ -82,6 +85,12 @@ public final class CookChartModel {
     public func cookStatus(_ status: Components.Schemas.CookStatus) {
         guard status != self.status else { return }
         self.status = status
+        load()
+    }
+
+    /// The cook screen's live connection came up (#873): the chart again,
+    /// keeping the one on screen until the new one answers.
+    public func reload() {
         load()
     }
 

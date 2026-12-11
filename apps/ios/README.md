@@ -657,7 +657,10 @@ SignalR (HAR-167). It ports the web app's `apps/web/src/live`: `hub.ts`,
   Probes 1–4 in the device's unit, "—" for a channel the device did not send.
   Only the cook's device's messages count. After every start and reconnect it
   backfills with `GET /temperatures/current/{deviceId}`, keeping the newer
-  reading. The badge (#297) is the Device's state and its latest Reading's
+  reading, and calls `onConnected`: the cook screen catches up (#873),
+  reading the chart and the cook again, so a return from the background
+  leaves no gap in the chart and no stale cook. A catch-up cook read that
+  fails keeps the cook on screen. The badge (#297) is the Device's state and its latest Reading's
   age, as on the Devices list: "Live · last Reading 3 s ago" while the shown
   reading is at most 3 × the device's `pollingInterval` old (30 s when unset);
   otherwise "Online · …" or "Offline · …" from the Device's `liveness` as
@@ -1108,9 +1111,12 @@ app's `apps/web/src/cooks/chart-series.ts`, `cook-chart.tsx` and
 - **States** (`CookChartModel`): "Loading chart…", "Chart not available" on
   404, the API's problem with **Retry** on any other failure, "No readings
   yet" when there are no rows, else the chart. It loads once the cook is
-  known and again when the cook's status changes (after Stop or
-  `cook_stopped`), keeping the old chart until the new one answers; an
-  overtaken load is dropped. A 401 ends the session.
+  known, again when the cook's status changes (after Stop or
+  `cook_stopped`), and again on every connect of the live panel (#873: the
+  first start, every automatic reconnect and every return from the
+  background, so Readings stored while the app was away fill the chart),
+  keeping the old chart until the new one answers; an overtaken load is
+  dropped. A 401 ends the session.
 - **Live rows**: the readings come from the screen's one hub connection:
   `LivePanelModel` hands every `temperature` message it accepts (the cook's
   device's) to `onReading`, as the web's `onReading` does, and the chart keeps

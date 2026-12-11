@@ -1298,6 +1298,14 @@ struct CookDetailLiveTests {
         return (cooks, CookDetailModel(cookID: active.id, cooks: cooks), hubs)
     }
 
+    /// #873: the first connect reads the cook again. Waits for that read to
+    /// answer, so a test's own reads count from here.
+    static func caughtUp(_ detail: CookDetailModel, sourceLocation: SourceLocation = #_sourceLocation) async {
+        await until("caught up", sourceLocation: sourceLocation) {
+            detail.live?.status == .connected && detail.catchUps >= 1 && !detail.isReReading
+        }
+    }
+
     @Test("an active cook's screen connects; cook_stopped ends it on the screen and in the lists")
     func cookStopped() async throws {
         let active = CookFixtures.cook("c1", device: "box", status: .active, name: "Brisket")
@@ -1382,7 +1390,9 @@ struct CookDetailLiveTests {
         await detail.start()
         let live = try #require(detail.live)
         await until("connected") { live.status == .connected }
-        #expect(reads.value == 1)
+        await Self.caughtUp(detail)
+        // One read to open the screen, one on the first connect (#873).
+        #expect(reads.value == 2)
         func milestone() throws -> Components.Schemas.Milestone {
             let cook = try #require(detail.cook)
             return try #require(detail.cuts(of: cook).first?.milestones.first)
@@ -1396,14 +1406,14 @@ struct CookDetailLiveTests {
         other.cuts = reached.cuts
         hub.emit(LiveFixtures.cookChanged(other))
         #expect(!detail.isReReading)
-        #expect(reads.value == 1)
+        #expect(reads.value == 2)
         #expect(try milestone().state == .pending)
 
         // This cook's: the cook is read again and the Milestone shows reached.
         served.value = reached
         hub.emit(LiveFixtures.cookChanged(reached))
         await until("the reached Milestone") { detail.cook == reached }
-        #expect(reads.value == 2)
+        #expect(reads.value == 3)
         #expect(try milestone().state == .reached)
         #expect(try detail.canAcknowledge(milestone()))
         #expect(detail.isActive)
@@ -1426,7 +1436,9 @@ struct CookDetailLiveTests {
         await detail.start()
         let live = try #require(detail.live)
         await until("connected") { live.status == .connected }
-        #expect(reads.value == 1)
+        await Self.caughtUp(detail)
+        // One read to open the screen, one on the first connect (#873).
+        #expect(reads.value == 2)
         func smoker() -> String? { live.display().channels[0].target }
 
         served.value = changed
@@ -1434,7 +1446,7 @@ struct CookDetailLiveTests {
         hub.emit(LiveFixtures.temperature(at: 5, smoker: 230, food1: 210))
         #expect(smoker() == "Target 225 °F")
         await until("the changed target") { detail.cook == changed }
-        #expect(reads.value == 2)
+        #expect(reads.value == 3)
         #expect(smoker() == "Target 275 °F")
         #expect(detail.isActive)
         detail.disappear()
@@ -1470,13 +1482,16 @@ struct CookDetailLiveTests {
         let liveA = try #require(phoneA.live)
         let liveB = try #require(phoneB.live)
         await until("both connected") { liveA.status == .connected && liveB.status == .connected }
+        await Self.caughtUp(phoneA)
+        await Self.caughtUp(phoneB)
         try #require(hubsA.latest).emit(LiveFixtures.temperature(at: 5, smoker: 230, food1: 170))
         try #require(hubsB.latest).emit(LiveFixtures.temperature(at: 5, smoker: 230, food1: 170))
         func smoker(_ live: LivePanelModel) -> LivePanelDisplay.Channel { live.display().channels[0] }
         // Each reading re-reads its phone's cook; the edit starts once both have answered.
         await until("both re-read") { !phoneA.isReReading && !phoneB.isReReading }
-        // Two reads to open the screens, one re-read per reading.
-        #expect(reads.value == 4)
+        // Two reads to open the screens, one per first connect (#873), one
+        // re-read per reading.
+        #expect(reads.value == 6)
         #expect(smoker(liveA).target == "Target 225 °F")
 
         let edit = try #require(phoneA.editTargets())
@@ -1502,24 +1517,26 @@ struct CookDetailLiveTests {
         let gate = Gate()
         let (_, detail, hubs) = await Self.models(active: active) { _ in
             reads.value += 1
-            if reads.value == 2 { await gate.pass() }
-            if reads.value == 3 { return .internalServerError(.init(body: .json(CookFixtures.error(.internalServerError, "boom")))) }
+            // Read 1 opens the screen, read 2 is the first connect's (#873).
+            if reads.value == 3 { await gate.pass() }
+            if reads.value == 4 { return .internalServerError(.init(body: .json(CookFixtures.error(.internalServerError, "boom")))) }
             return .ok(.init(body: .json(active)))
         }
         detail.appear()
         await detail.start()
         let live = try #require(detail.live)
         await until("connected") { live.status == .connected }
+        await Self.caughtUp(detail)
         let hub = try #require(hubs.latest)
 
         hub.emit(LiveFixtures.temperature(at: 5))
         await gate.waitUntilEntered()
         hub.emit(LiveFixtures.temperature(at: 10))
         hub.emit(LiveFixtures.temperature(at: 15))
-        #expect(reads.value == 2)
-        gate.open()
-        await until("the re-reads finished") { reads.value >= 3 && !detail.isReReading }
         #expect(reads.value == 3)
+        gate.open()
+        await until("the re-reads finished") { reads.value >= 4 && !detail.isReReading }
+        #expect(reads.value == 4)
         #expect(detail.cook == active)
         #expect(detail.live === live)
         detail.disappear()
@@ -1535,13 +1552,15 @@ struct CookDetailLiveTests {
         let gate = Gate()
         let (_, detail, hubs) = await Self.models(active: active) { _ in
             reads.value += 1
-            if reads.value == 2 { await gate.pass() }
+            // Read 1 opens the screen, read 2 is the first connect's (#873).
+            if reads.value == 3 { await gate.pass() }
             return .ok(.init(body: .json(active)))
         }
         detail.appear()
         await detail.start()
         let live = try #require(detail.live)
         await until("connected") { live.status == .connected }
+        await Self.caughtUp(detail)
 
         try #require(hubs.latest).emit(LiveFixtures.temperature(at: 5))
         await gate.waitUntilEntered()
@@ -1568,13 +1587,14 @@ struct CookDetailLiveTests {
         let gate = Gate()
         let (_, detail, hubs) = await Self.models(active: active) { _ in
             reads.value += 1
+            // Read 1 opens the screen, read 2 is the first connect's (#873).
             switch reads.value {
-            case 2:
+            case 3:
                 // The re-read after the reading: held, then answers with
                 // the cook as it was before the reload.
                 await gate.pass()
                 return .ok(.init(body: .json(served.older)))
-            case 3: return .ok(.init(body: .json(served.newer)))
+            case 4: return .ok(.init(body: .json(served.newer)))
             default: return .ok(.init(body: .json(served.active)))
             }
         }
@@ -1582,6 +1602,7 @@ struct CookDetailLiveTests {
         await detail.start()
         let live = try #require(detail.live)
         await until("connected") { live.status == .connected }
+        await Self.caughtUp(detail)
 
         try #require(hubs.latest).emit(LiveFixtures.temperature(at: 5, food1: 205))
         await gate.waitUntilEntered()
@@ -1589,7 +1610,7 @@ struct CookDetailLiveTests {
         #expect(detail.cook == newer)
         gate.open()
         await until("the re-read answered") { !detail.isReReading }
-        #expect(reads.value == 3)
+        #expect(reads.value == 4)
         #expect(detail.cook == newer)
         #expect(detail.live === live)
         #expect(live.smokerTarget == newer.smokerTarget)

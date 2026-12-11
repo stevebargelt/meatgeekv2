@@ -460,12 +460,15 @@ struct CookDetailChartTests {
         await detail.start()
         let chart = try #require(detail.chart)
         await chart.waitForLoad()
-        #expect(chartCalls.value == 1)
         #expect(try #require(chart.series).rows.count == 2)
 
         let live = try #require(detail.live)
         await until("connected and backfilled") { live.status == .connected && live.backfillsAnswered >= 1 }
         #expect(live.backfillsAnswered == 1)
+        // #873: the first connect reads the chart again, beside the read that
+        // opened the screen.
+        await until("caught up") { chart.loadsAnswered == chart.loadsStarted && !detail.isReReading }
+        #expect(chartCalls.value == 2)
         // The backfill is not a push: the chart does not draw it.
         #expect(chart.pushed.isEmpty)
 
@@ -481,7 +484,7 @@ struct CookDetailChartTests {
         #expect(detail.cook?.status == .completed)
         #expect(detail.chart === chart)
         await chart.waitForLoad()
-        #expect(chartCalls.value == 2)
+        #expect(chartCalls.value == 3)
         #expect(hubs.hubs.count == 1)
     }
 
