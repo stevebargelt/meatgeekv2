@@ -1,26 +1,50 @@
 name: iOS Live Proof
 
-# The live iOS proof, the web proof's twin, daily and on demand against whatever
-# dev serves. Never part of Deploy Dev App and never blocks a deploy: on the
-# macOS runner Microsoft's real sign-in pages make its result say as much about
-# the runner as the commit. The real app, built from main's tip, signs in as the
-# acceptance user with a TOTP code, claims <simulated_device_id>-ios, starts a
-# cook, sees a reading, stops it and releases the device
-# (apps/ios/MeatGeekLiveUITests via apps/ios/scripts/run-live-proof.sh).
+# The live iOS proof, the web proof's twin, against whatever dev serves: daily,
+# on a push to main that changes the proof itself, and on demand. Never part of
+# Deploy Dev App and never blocks a deploy: on the macOS runner Microsoft's real
+# sign-in pages make its result say as much about the runner as the commit. The
+# real app, built from main's tip, signs in as the acceptance user with a TOTP
+# code, claims <simulated_device_id>-ios, starts a cook, sees a reading, stops
+# it and releases the device (apps/ios/MeatGeekLiveUITests via
+# apps/ios/scripts/run-live-proof.sh).
+#
+# #900: a pull request that changes the proof (the push paths below) links a
+# passing run on its branch, made by a dispatch from main that names it:
+#   gh workflow run ios-live-proof.yml --ref main -f ref=<branch>
+# and the push that merges it runs the proof again on main, so a break shows
+# within the hour rather than at the next morning's scheduled run.
 #
 # Never alongside the web proof: both use the same TOTP user, and Microsoft
 # refuses a reused code. `ios-acceptance` and Deploy Dev App's `web-acceptance`
 # share the job-level group `acceptance-user-totp`; each workflow admits one run
 # at a time, so the group never holds two pending and neither is cancelled.
 #
-# Credentials never meet unmerged code: schedule runs use the default branch,
-# and a dispatch from any ref but main is refused. See
-# docs/development/live-acceptance.md and docs/development/ci-cd.md.
+# Credentials: this file always runs as main holds it. A dispatch from any ref
+# but main is refused (and the development environment admits only main). Only
+# a dispatch that names a branch builds unmerged code with the acceptance
+# user's secrets and the app-publish login: that branch's app, live tests,
+# runner script and simdevice. Dispatching needs write access to the
+# repository, which can push that branch anyway; the Claude App's token cannot
+# dispatch. See docs/development/live-acceptance.md and docs/development/ci-cd.md.
 on:
   schedule:
     # 09:17 UTC daily. Off the hour, as GitHub asks; GitHub may start it late.
     - cron: '17 9 * * *'
+  # The proof's own files: a merge that changes them is proven on main at once.
+  push:
+    branches: [main]
+    paths:
+      - 'apps/ios/MeatGeekLiveUITests/**'
+      - 'apps/ios/scripts/run-live-proof.sh'
+      - '.github/workflows/ios-live-proof.yml'
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch to build and prove (empty: main). Dispatch from main.'
+        required: false
+        default: ''
+        type: string
 
 # id-token: write  — azure/login mints an OIDC token for the dev app-publish
 #                    identity (development environment), to read dev Terraform
@@ -50,6 +74,7 @@ jobs:
     environment: development
     outputs:
       sha: ${{ steps.target.outputs.sha }}
+      branch: ${{ steps.target.outputs.branch }}
       iot_hub_hostname: ${{ steps.tfout.outputs.iot_hub_hostname }}
       simulated_device_id: ${{ steps.tfout.outputs.simulated_device_id }}
       dps_name: ${{ steps.tfout.outputs.dps_name }}
@@ -64,25 +89,44 @@ jobs:
       TF_IN_AUTOMATION: 'true'
       TF_INPUT: '0'
     steps:
-      # schedule: the default branch's tip. workflow_dispatch: the dispatched
-      # ref, which must be main.
-      - name: Resolve the commit to build (main only)
+      # schedule: the default branch's tip. push: the pushed commit on main.
+      # workflow_dispatch: the dispatched ref, which must be main, or, when the
+      # `ref` input names a branch, that branch's head (#900).
+      # libs/api-interfaces/src/lib/ios-live-proof-triggers.spec.ts runs this.
+      - name: Resolve the commit to build (main, or a branch named from main)
         id: target
         env:
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
+          BRANCH: ${{ inputs.ref }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$REF" != "refs/heads/main" ]; then
-            echo "Refusing: this proof runs from main only (got $REF)." >&2
+            echo "Refusing: this proof runs from main only (got $REF). To prove a branch, dispatch from main with -f ref=<branch>." >&2
             exit 1
+          fi
+          name=main
+          if [ -n "$BRANCH" ]; then
+            if ! printf '%s' "$BRANCH" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' \
+              || printf '%s' "$BRANCH" | grep -Eq '\.\.'; then
+              echo "Refusing: '$BRANCH' is not a branch name." >&2
+              exit 1
+            fi
+            SHA="$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq .object.sha)" || {
+              echo "Refusing: could not read branch '$BRANCH' in $REPO (gh's error above: no such branch, or the API failed)." >&2
+              exit 1
+            }
+            name="$BRANCH"
           fi
           printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || {
             echo "Could not resolve the commit to build — refusing." >&2
             exit 1
           }
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "Commit: $SHA"
+          echo "branch=$name" >> "$GITHUB_OUTPUT"
+          echo "Branch: $name, commit: $SHA"
 
       - name: Checkout the commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -290,13 +334,16 @@ jobs:
         if: always()
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
+          BRANCH: ${{ needs.resolve.outputs.branch }}
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/ios-acceptance.log"
           {
             echo "## Live iOS proof — the app in the simulator, against dev"
             echo
-            echo "Commit \`$SHA\`"
+            # A pull request's Evidence links this run; this line shows it
+            # proved that branch's head.
+            echo "Branch \`$BRANCH\`, commit \`$SHA\`"
             echo
             if [ -s "$LOG" ]; then
               echo '```'
@@ -390,11 +437,13 @@ jobs:
 
   # #365: a scheduled run that fails opens an issue labelled needs-triage, or
   # comments on the open one, as test-repeat.yml's report job does. Before
-  # this, the proof failed four days running and nothing said so. A manual
-  # run is watched by whoever started it, so it reports nothing here.
+  # this, the proof failed four days running and nothing said so. A run on a
+  # push to main (#900) reports the same way: nobody started it by hand. A
+  # manual run is watched by whoever started it, so it reports nothing here.
+  # The title stays the one #761 was opened under, so both find that issue.
   report:
     needs: [resolve, ios-acceptance]
-    if: always() && github.event_name == 'schedule' && ((needs.resolve.result != 'success' && needs.resolve.result != 'skipped') || (needs.ios-acceptance.result != 'success' && needs.ios-acceptance.result != 'skipped'))
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'push') && ((needs.resolve.result != 'success' && needs.resolve.result != 'skipped') || (needs.ios-acceptance.result != 'success' && needs.ios-acceptance.result != 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -405,10 +454,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           title="ios-live-proof: the scheduled live iOS proof failed on main"
-          body="The scheduled live iOS proof on \`${GITHUB_SHA:0:7}\` failed: $RUN_URL. The run summary has the failing step's FAIL line, and the screenshots artifact shows the screen it stopped on. A cook the run started is stopped by the proof's cleanup (its \`PASS\`/\`FAIL cleanup.\` line in the job log)."
+          if [ "$EVENT" = "push" ]; then kind="live iOS proof on the push of"; else kind="scheduled live iOS proof on"; fi
+          body="The $kind \`${GITHUB_SHA:0:7}\` failed: $RUN_URL. The run summary has the failing step's FAIL line, and the screenshots artifact shows the screen it stopped on. A cook the run started is stopped by the proof's cleanup (its \`PASS\`/\`FAIL cleanup.\` line in the job log)."
           number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg t "$title" 'map(select(.title == $t)) | .[0].number // empty')"
           if [ -n "$number" ]; then
