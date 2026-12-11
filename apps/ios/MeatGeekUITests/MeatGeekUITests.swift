@@ -972,10 +972,9 @@ final class MeatGeekUITests: XCTestCase {
             delivered.press(forDuration: 1)
             let acknowledge = Self.springboard.buttons["Acknowledge"]
             waitUntilExists(acknowledge, "the Notification's Acknowledge action")
+            // Choosing an action closes Notification Center: no swipe up
+            // after it, which would go to the home screen instead.
             acknowledge.tap()
-            // Closed again, so the answers that follow show as banners over
-            // the app, and the next test's wait for this one's to go ends.
-            closeNotificationCenter()
         }
     }
 
@@ -986,14 +985,6 @@ final class MeatGeekUITests: XCTestCase {
         let springboard = Self.springboard
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
-    }
-
-    /// Closes Notification Center: a swipe up from the bottom of the screen.
-    @MainActor
-    func closeNotificationCenter() {
-        let springboard = Self.springboard
-        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
-        bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
     }
 
     /// 293.6: the app open, Acknowledge on the Milestone's Notification
