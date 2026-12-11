@@ -479,11 +479,13 @@ export interface WaitForFirstChartMinuteOptions {
 }
 
 /**
- * #891: wait, once, until the runner's clock is {@link CHART_CLAIM_SKEW_MS}
- * past the first minute the stored chart shows ({@link firstChartMinute}), so
- * the dip stamped from the drop lands in a minute the chart holds. At most a
- * minute and the skew allowance after the claim; no wait when the clock is
- * already past it.
+ * #891: wait, once, until the runner's clock reaches the first minute the
+ * stored chart shows ({@link firstChartMinute}), so the dip stamped from the
+ * drop lands in a minute the chart holds. The API's `claimedAt` may be up to
+ * {@link CHART_CLAIM_SKEW_MS} after `claimedAt` on the runner's clock, and
+ * that can carry it past a minute boundary, so the allowance is added before
+ * rounding up. At most a minute and the skew allowance after the claim; no
+ * wait when the clock is already past it.
  */
 export async function waitForFirstChartMinute(
   options: WaitForFirstChartMinuteOptions
@@ -492,7 +494,7 @@ export async function waitForFirstChartMinute(
   if (ahead > 0) {
     throw new Error(`the claim's time is ${ahead} ms ahead of the clock it is waited on`);
   }
-  const waitMs = firstChartMinute(options.claimedAt) + CHART_CLAIM_SKEW_MS - options.now();
+  const waitMs = firstChartMinute(options.claimedAt + CHART_CLAIM_SKEW_MS) - options.now();
   if (waitMs <= 0) return { waitedMs: 0 };
   await options.sleep(waitMs);
   return { waitedMs: waitMs };

@@ -545,7 +545,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       );
 
       // #891: the stored chart starts at the first whole minute after the claim,
-      // and the dip is stamped from the drop, so the drop waits past that minute.
+      // and the dip is stamped from the drop, so the drop waits for that minute.
       if (claimedAt === undefined) throw new Error('step 4 did not record when the claim answered');
       const pastClaim = await waitForFirstChartMinute({
         claimedAt,
