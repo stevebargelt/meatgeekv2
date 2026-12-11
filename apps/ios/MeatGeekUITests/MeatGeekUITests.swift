@@ -889,6 +889,123 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars[Stub.newestSeededCookName].exists, "not the tapped alert's cook")
     }
 
+    // MARK: A Milestone's Notification, through SpringBoard (#884)
+
+    /// UI test mode on the system's notification center
+    /// (`UITestNotifications` in MeatGeekKit): the app runs the handler a
+    /// pushed Notification reaches (`SystemNotifications`), schedules a
+    /// Milestone Notification with the push's category and payload, and shows
+    /// each acknowledge the stub API answered as a Notification of its own.
+    /// Delivery by APNs and how a Focus shows a Notification are Apple's,
+    /// and not tested here.
+    enum Notified {
+        static let systemKey = "MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS"
+        static let postKey = "MEATGEEK_UI_TEST_POST_MILESTONE"
+        /// `UITestNotifications.notifiedCookID` and its reached Milestone.
+        static let cookID = "notified-cook"
+        static let milestoneID = "notified-milestone"
+        /// In `UITestNotifications.milestoneTitle`.
+        static let milestoneText = "Brisket reached 203°F"
+        /// `UITestNotifications.scheduledTitle`.
+        static let scheduled = "UI test: Milestone Notification scheduled"
+        /// `UITestNotifications.acknowledgeRecord`: what the stub shows for one acknowledge.
+        static func stubAcknowledge(_ cookID: String, _ milestoneID: String, _ status: Int) -> String {
+            "POST /cooks/\(cookID)/milestones/\(milestoneID)/acknowledge \(status)"
+        }
+        /// `MilestoneAcknowledgement.notActiveMessage`: the app's answer for a stopped cook.
+        static let cookEnded = "This cook has ended, so its Milestones can no longer be acknowledged."
+    }
+
+    static let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    /// A Notification on screen whose text contains `text`.
+    @MainActor
+    func notification(_ text: String) -> XCUIElement {
+        Self.springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// Launches the app on the system's notification center with a Milestone
+    /// Notification for `cookID` and `milestoneID` due `seconds` later, answers
+    /// iOS's permission prompt when it shows (only on the first launch after
+    /// install), and waits until the Notification is scheduled.
+    @MainActor
+    func launchWithMilestoneNotification(_ cookID: String, _ milestoneID: String, in seconds: Int) -> XCUIApplication {
+        // An earlier test's stub acknowledge must not pass this one: wait for
+        // its banner to go (SpringBoard hides a banner after a few seconds).
+        waitUntilGone(notification("POST /cooks/"), "an earlier test's stub acknowledge")
+        let app = launchInTestMode([
+            Notified.systemKey: "1",
+            Notified.postKey: "\(cookID)/\(milestoneID)/\(seconds)",
+        ])
+        let scheduled = notification(Notified.scheduled)
+        let allow = Self.springboard.alerts.buttons["Allow"]
+        while !scheduled.exists {
+            if allow.exists { allow.tap() }
+            // Real time, bounded: SpringBoard shows either the permission
+            // prompt or the scheduled Notification, and XCUITest cannot wait
+            // for one of two elements; each pass waits at most 1 s for the
+            // second, the test plan's allowance bounds the loop.
+            _ = scheduled.waitForExistence(timeout: 1)
+        }
+        return app
+    }
+
+    /// Opens the Milestone Notification's actions (a long press on its
+    /// banner) and chooses Acknowledge.
+    @MainActor
+    func acknowledgeFromNotification() {
+        let banner = notification(Notified.milestoneText)
+        // Bounded by the test plan's allowance: the Notification is due a few
+        // seconds after it was scheduled, by SpringBoard's clock.
+        waitUntilExists(banner, "the Milestone Notification")
+        banner.press(forDuration: 1)
+        let acknowledge = Self.springboard.buttons["Acknowledge"]
+        waitUntilExists(acknowledge, "the Notification's Acknowledge action")
+        acknowledge.tap()
+    }
+
+    /// 293.6: the app open, Acknowledge on the Milestone's Notification
+    /// acknowledges that cook's Milestone at the API.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationWithTheAppOpen() throws {
+        let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 3)
+        acknowledgeFromNotification()
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
+            "the stub API's acknowledge of the notified cook's Milestone"
+        )
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// 293.5: the app swiped away, Acknowledge on the Milestone's Notification
+    /// starts it in the background, which acknowledges that cook's Milestone
+    /// at the API.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationWithTheAppSwipedAway() throws {
+        let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 8)
+        app.terminate()
+        acknowledgeFromNotification()
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
+            "the stub API's acknowledge of the notified cook's Milestone"
+        )
+        XCTAssertNotEqual(app.state, .runningForeground, "Acknowledge opened the app")
+    }
+
+    /// #293, #378: the cook has stopped; Acknowledge on the Milestone's
+    /// Notification gets the API's 409, and the app says the cook has ended.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationAfterTheCookStopped() throws {
+        _ = launchWithMilestoneNotification(Stub.newestSeededCookID, "seeded-milestone-1", in: 3)
+        acknowledgeFromNotification()
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Stub.newestSeededCookID, "seeded-milestone-1", 409)),
+            "the stub API's acknowledge of the stopped cook's Milestone"
+        )
+        waitUntilExists(notification(Notified.cookEnded), "the app's answer that the cook has ended")
+    }
+
     @MainActor
     func testNotConfiguredShowsNoSignIn() throws {
         let app = launchInTestMode(["MEATGEEK_UI_TEST_NOT_CONFIGURED": "1"])
