@@ -126,8 +126,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ failRoute: { route: COOK_ITEM_ROUTE, status: 503 } });
 
     expect(result.exitCode).not.toBe(0);
-    // The device-silent, milestone-reached and smoker-ready groups read their cooks by id too.
-    expect(result.failures).toHaveLength(4);
+    // The device-silent, milestone-reached, notification-rules and smoker-ready
+    // groups read their cooks by id too.
+    expect(result.failures).toHaveLength(5);
     expect(result.failures[0]).toContain(
       'FAIL cooks lifecycle › GET /cooks/{cookId} as the owner returns the started cook'
     );
@@ -138,6 +139,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
       "FAIL milestone reached › GET /cooks/{cookId} shows the Cut's Milestone reached"
     );
     expect(result.failures[3]).toContain(
+      'FAIL notification rules › 293.7: Smoker Ready sends its Notification'
+    );
+    expect(result.failures[4]).toContain(
       'FAIL smoker ready › GET /cooks/{cookId} shows Smoker Ready for 300 °F'
     );
     result.failures.forEach(failure => expect(failure).toContain('GET /cooks/{cookId} → 503'));
@@ -147,8 +151,9 @@ describe('live acceptance runner (against an in-process stub)', () => {
     const result = await runAgainstStub({ omitChargeOn: COOK_ITEM_ROUTE });
 
     expect(result.exitCode).not.toBe(0);
-    // The cooks lifecycle, device-silent, milestone-reached and smoker-ready groups.
-    expect(result.failures).toHaveLength(4);
+    // The cooks lifecycle, device-silent, milestone-reached, notification-rules
+    // and smoker-ready groups.
+    expect(result.failures).toHaveLength(5);
     for (const failure of result.failures) {
       expect(failure).toContain('GET /cooks/{cookId}');
       expect(failure).toContain(`missing ${REQUEST_CHARGE_HEADER} header`);

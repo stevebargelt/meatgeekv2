@@ -401,11 +401,196 @@ export function distinctiveSmokerF(seed: number): number {
  * What the live panel shows for `fahrenheit` on a device with `unit`: the
  * web app's formatTemperature (apps/web/src/live/format.ts), one decimal.
  */
-export function smokerText(fahrenheit: number, unit: 'fahrenheit' | 'celsius' | undefined): string {
-  const celsius = unit === 'celsius';
-  const value = celsius ? ((fahrenheit - 32) * 5) / 9 : fahrenheit;
+export function smokerText(fahrenheit: number, unit: TemperatureUnit | undefined): string {
+  return `${displayTemperature(fahrenheit, unit)} ${unit === 'celsius' ? '°C' : '°F'}`;
+}
+
+type TemperatureUnit = 'fahrenheit' | 'celsius';
+
+/**
+ * `fahrenheit` as a number in the device's unit, one decimal: the web app's
+ * toDisplayUnit (apps/web/src/live/format.ts), which the chart frame's
+ * `data-smoker-lo` and `data-smoker-hi` are in.
+ */
+export function displayTemperature(fahrenheit: number, unit: TemperatureUnit | undefined): number {
+  const value = unit === 'celsius' ? ((fahrenheit - 32) * 5) / 9 : fahrenheit;
   const rounded = Math.round(value * 10) / 10;
-  return `${Object.is(rounded, -0) ? 0 : rounded} ${celsius ? '°C' : '°F'}`;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+// ---------------------------------------------------------------------------
+// The dropped connection (#878)
+
+/**
+ * The Smoker Probe value (°F) of the Readings sent while the page's connection
+ * is down. The run's other Readings are 300.0 to 399.9 °F
+ * ({@link distinctiveSmokerF}), so the chart's Smoker line reaches it only
+ * through those Readings.
+ */
+export const DIP_SMOKER_F = 150;
+
+/**
+ * simdevice's arguments for `count` dip Readings, stamped from `fromMs` (when
+ * the connection was dropped) 500 ms apart and sent 200 ms apart: inside the
+ * down window, and never long ahead of the runner's clock.
+ */
+export function dipSimDeviceArgs(fromMs: number, count: number): string[] {
+  return [
+    '--count',
+    String(count),
+    '--interval',
+    '200ms',
+    '--smoker',
+    String(DIP_SMOKER_F),
+    '--start',
+    new Date(fromMs).toISOString(),
+    '--step',
+    '500ms',
+  ];
+}
+
+/** The start of the minute `ms` is in: the start of its 60 s chart bucket. */
+export function minuteStart(ms: number): number {
+  return Math.floor(ms / 60_000) * 60_000;
+}
+
+/** The parts of GET /cooks/{cookId}/chart the proof reads. */
+export interface StoredChart {
+  readonly points?: readonly { readonly smoker?: { readonly min?: number } }[];
+}
+
+/** Whether a point of `chart` has `fahrenheit` as its Smoker min (to 0.05 °F). */
+export function storedChartHoldsSmoker(chart: StoredChart, fahrenheit: number): boolean {
+  return (chart.points ?? []).some(
+    point => point.smoker?.min !== undefined && Math.abs(point.smoker.min - fahrenheit) < 0.05
+  );
+}
+
+/** One GET /cooks/{cookId}/chart: its status, and its body when it answered 200. */
+export interface ChartRead {
+  readonly status: number;
+  readonly chart?: StoredChart;
+}
+
+export interface WaitForStoredDipOptions {
+  /** Throw when the request failed. */
+  readonly readChart: () => Promise<ChartRead>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}
+
+const DIP_POLL_INTERVAL_MS = 1_000;
+/** The rollup's change feed polls every 30 s once drained (`feedPollDelay`, rollup-temperatures.ts). */
+const DIP_POLL_TIMEOUT_MS = 60_000;
+
+/**
+ * Read the stored chart every second, for at most 60 s, until a point holds
+ * the {@link DIP_SMOKER_F} dip: the Readings sent while the page was down have
+ * been rolled up, so the page's catch-up can draw them. On timeout the error
+ * names the last answer and its lowest Smoker value.
+ */
+export async function waitForStoredDip(
+  options: WaitForStoredDipOptions
+): Promise<{ waitedMs: number; reads: number }> {
+  const started = options.now();
+  let reads = 0;
+  let last = 'nothing';
+  for (;;) {
+    reads += 1;
+    try {
+      const read = await options.readChart();
+      if (read.status === 200 && read.chart && storedChartHoldsSmoker(read.chart, DIP_SMOKER_F)) {
+        return { waitedMs: options.now() - started, reads };
+      }
+      const mins = (read.chart?.points ?? []).flatMap(p =>
+        p.smoker?.min === undefined ? [] : [p.smoker.min]
+      );
+      last =
+        `answered ${read.status}` +
+        (mins.length > 0 ? `, its lowest Smoker ${Math.min(...mins)} °F` : '');
+    } catch (error) {
+      last = `failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (options.now() - started + DIP_POLL_INTERVAL_MS > DIP_POLL_TIMEOUT_MS) {
+      throw new Error(
+        `GET /cooks/{cookId}/chart did not hold the ${DIP_SMOKER_F} °F dip within ` +
+          `${DIP_POLL_TIMEOUT_MS / 1000} s (${reads} reads; the last ${last})`
+      );
+    }
+    await options.sleep(DIP_POLL_INTERVAL_MS);
+  }
+}
+
+/**
+ * #880: the reading interval (s) the proof sets on its Device before the Cook
+ * page opens (PATCH /devices/{id}), so the page's Live window is short.
+ */
+export const PROOF_READING_INTERVAL_S = 10;
+/**
+ * The Live window at {@link PROOF_READING_INTERVAL_S}: 3 reading intervals
+ * (apps/web/src/live/live-panel.tsx `LIVE_AFTER_INTERVALS`).
+ */
+export const PROOF_LIVE_WINDOW_MS = 3 * PROOF_READING_INTERVAL_S * 1000;
+
+/** One read of the live panel: its data-state and its badge's text. */
+export interface PanelRead {
+  readonly state: string | null;
+  readonly badge: string | null;
+}
+
+export interface WaitForPanelLeftLiveOptions {
+  /** Throw when the page could not be read. */
+  readonly readPanel: () => Promise<PanelRead>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}
+
+const LEFT_LIVE_POLL_MS = 500;
+/**
+ * The Live window, then one GET /devices/{id} (the panel reads the Device's
+ * state when it stops being Live) and a render: the proof's 30 s app bound.
+ */
+const LEFT_LIVE_TIMEOUT_MS = PROOF_LIVE_WINDOW_MS + 30_000;
+
+/**
+ * #880: read the live panel every 500 ms, for at most the Live window plus
+ * 30 s, until it says Online or Offline with the Reading's age: data-state
+ * `online` or `offline` and a badge of the same word matching
+ * {@link LAST_READING_TEXT}. Started when the Readings stop. On timeout the
+ * error names the last thing the panel said.
+ */
+export async function waitForPanelLeftLive(
+  options: WaitForPanelLeftLiveOptions
+): Promise<{ waitedMs: number; badge: string; ageMs: number }> {
+  const started = options.now();
+  let reads = 0;
+  let last = 'nothing';
+  for (;;) {
+    reads += 1;
+    try {
+      const { state, badge } = await options.readPanel();
+      const text = (badge ?? '').trim();
+      const word = LAST_READING_TEXT.exec(text)?.[1];
+      const ageMs = lastReadingAgeMs(text);
+      if (
+        (state === 'online' || state === 'offline') &&
+        word?.toLowerCase() === state &&
+        ageMs !== null
+      ) {
+        return { waitedMs: options.now() - started, badge: text, ageMs };
+      }
+      last = `data-state ${state ?? 'none'}, badge "${badge ?? ''}"`;
+    } catch (error) {
+      last = `failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (options.now() - started + LEFT_LIVE_POLL_MS > LEFT_LIVE_TIMEOUT_MS) {
+      throw new Error(
+        'the live panel did not change from Live to Online or Offline with the Reading age ' +
+          `within ${LEFT_LIVE_TIMEOUT_MS / 1000} s (${reads} reads; the last ${last})`
+      );
+    }
+    await options.sleep(LEFT_LIVE_POLL_MS);
+  }
 }
 
 /**

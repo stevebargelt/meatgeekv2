@@ -15,7 +15,16 @@ import {
   checkDeployedSha,
   claimCodeResult,
   distinctiveSmokerF,
+  DIP_SMOKER_F,
+  dipSimDeviceArgs,
+  displayTemperature,
+  minuteStart,
   smokerText,
+  storedChartHoldsSmoker,
+  waitForStoredDip,
+  waitForPanelLeftLive,
+  PROOF_READING_INTERVAL_S,
+  PROOF_LIVE_WINDOW_MS,
   isAncestorCommit,
   livePanelConnection,
   livePanelGaveUp,
@@ -815,7 +824,7 @@ describe('livePanelConnection (step 5)', () => {
   });
 });
 
-describe('LAST_READING_TEXT (#297, step 8)', () => {
+describe('LAST_READING_TEXT (#297, steps 7 and 11)', () => {
   it.each([
     'Live · last Reading 0 s ago',
     'Live · last Reading 12 s ago',
@@ -837,7 +846,7 @@ describe('LAST_READING_TEXT (#297, step 8)', () => {
   });
 });
 
-describe('lastReadingAgeMs (#297, step 8)', () => {
+describe('lastReadingAgeMs (#297, steps 7 and 11)', () => {
   it.each([
     ['Live · last Reading 0 s ago', 0],
     ['Live · last Reading 12 s ago', 12_000],
@@ -853,7 +862,7 @@ describe('lastReadingAgeMs (#297, step 8)', () => {
   });
 });
 
-describe('heardSince (HAR-143, step 8)', () => {
+describe('heardSince (HAR-143, steps 7 and 11)', () => {
   const since = Date.parse('2026-11-23T09:28:00Z');
   const readAt = Date.parse('2026-11-23T09:30:20Z');
 
@@ -868,5 +877,242 @@ describe('heardSince (HAR-143, step 8)', () => {
   it('refuses an earlier run’s activity: the 1 h 39 min of Deploy Dev App run 45146229868', () => {
     expect(heardSince(99 * 60_000, readAt, since)).toBe(false);
     expect(heardSince(readAt - since + LAST_HEARD_SKEW_MS + 1, readAt, since)).toBe(false);
+  });
+});
+
+describe('the dropped connection (#878)', () => {
+  const at = Date.parse('2026-12-11T05:00:07.250Z');
+
+  it('stamps the dip inside the down window: from the drop on, 500 ms apart, at 150 °F', () => {
+    expect(DIP_SMOKER_F).toBe(150);
+    expect(dipSimDeviceArgs(at, 6)).toEqual([
+      '--count',
+      '6',
+      '--interval',
+      '200ms',
+      '--smoker',
+      '150',
+      '--start',
+      '2026-12-11T05:00:07.250Z',
+      '--step',
+      '500ms',
+    ]);
+  });
+
+  it('the minute a time is in, as the chart buckets it', () => {
+    expect(minuteStart(at)).toBe(Date.parse('2026-12-11T05:00:00.000Z'));
+    expect(minuteStart(Date.parse('2026-12-11T05:01:00.000Z'))).toBe(
+      Date.parse('2026-12-11T05:01:00.000Z')
+    );
+  });
+
+  it('shows a temperature as the chart frame says it: the unit, one decimal', () => {
+    expect(displayTemperature(150, 'fahrenheit')).toBe(150);
+    expect(displayTemperature(150, undefined)).toBe(150);
+    expect(displayTemperature(150, 'celsius')).toBe(65.6);
+    expect(displayTemperature(312.3, 'celsius')).toBe(155.7);
+    expect(smokerText(150, 'celsius')).toBe('65.6 °C');
+  });
+
+  it('a stored chart holds the dip when a point reached the dip as its Smoker min', () => {
+    const point = (min: number) => ({ smoker: { min, max: 312.3, avg: 280 } });
+    expect(storedChartHoldsSmoker({ points: [point(312.3), point(150)] }, 150)).toBe(true);
+    expect(storedChartHoldsSmoker({ points: [point(312.3), point(150.04)] }, 150)).toBe(true);
+    expect(storedChartHoldsSmoker({ points: [point(312.3), point(151)] }, 150)).toBe(false);
+    expect(storedChartHoldsSmoker({ points: [{}] }, 150)).toBe(false);
+    expect(storedChartHoldsSmoker({ points: [] }, 150)).toBe(false);
+    expect(storedChartHoldsSmoker({}, 150)).toBe(false);
+  });
+
+  describe('waitForStoredDip', () => {
+    function clock() {
+      let t = 0;
+      return {
+        now: () => t,
+        sleep: async (ms: number) => {
+          t += ms;
+        },
+      };
+    }
+    const dip = { points: [{ smoker: { min: 150 } }] };
+    const before = { points: [{ smoker: { min: 312.3 } }] };
+
+    it('returns at once when the chart already holds it, with the time waited', async () => {
+      const c = clock();
+      const reads: number[] = [];
+      const result = await waitForStoredDip({
+        ...c,
+        readChart: async () => {
+          reads.push(c.now());
+          return { status: 200, chart: dip };
+        },
+      });
+      expect(result).toEqual({ waitedMs: 0, reads: 1 });
+      expect(reads).toEqual([0]);
+    });
+
+    it('reads every second until the chart holds it', async () => {
+      const c = clock();
+      const reads: number[] = [];
+      const result = await waitForStoredDip({
+        ...c,
+        readChart: async () => {
+          reads.push(c.now());
+          return { status: 200, chart: reads.length < 4 ? before : dip };
+        },
+      });
+      expect(reads).toEqual([0, 1000, 2000, 3000]);
+      expect(result).toEqual({ waitedMs: 3000, reads: 4 });
+    });
+
+    it('fails after 60 s, naming the last answer', async () => {
+      const c = clock();
+      let reads = 0;
+      await expect(
+        waitForStoredDip({
+          ...c,
+          readChart: async () => {
+            reads += 1;
+            return { status: 200, chart: before };
+          },
+        })
+      ).rejects.toThrow(
+        'GET /cooks/{cookId}/chart did not hold the 150 °F dip within 60 s ' +
+          '(61 reads; the last answered 200, its lowest Smoker 312.3 °F)'
+      );
+      expect(reads).toBe(61);
+      expect(c.now()).toBe(60_000);
+    });
+
+    it('keeps reading through a failed read, and names it if it was the last', async () => {
+      const c = clock();
+      await expect(
+        waitForStoredDip({
+          ...c,
+          readChart: async () => {
+            throw new Error('fetch failed');
+          },
+        })
+      ).rejects.toThrow('(61 reads; the last failed: fetch failed)');
+      let reads = 0;
+      const result = await waitForStoredDip({
+        ...clock(),
+        readChart: async () => {
+          reads += 1;
+          if (reads === 1) throw new Error('fetch failed');
+          if (reads === 2) return { status: 503 };
+          return { status: 200, chart: dip };
+        },
+      });
+      expect(result.reads).toBe(3);
+    });
+
+    it('names a non-200 answer', async () => {
+      await expect(
+        waitForStoredDip({ ...clock(), readChart: async () => ({ status: 503 }) })
+      ).rejects.toThrow('the last answered 503)');
+    });
+  });
+
+  describe('waitForPanelLeftLive (#880)', () => {
+    function clock() {
+      let t = 0;
+      return {
+        now: () => t,
+        sleep: async (ms: number) => {
+          t += ms;
+        },
+      };
+    }
+    const live = { state: 'live', badge: 'Live · last Reading 3 s ago' };
+
+    it('the proof sets a 10 s reading interval, so the Device is Live for 30 s after its last Reading', () => {
+      expect(PROOF_READING_INTERVAL_S).toBe(10);
+      expect(PROOF_LIVE_WINDOW_MS).toBe(30_000);
+    });
+
+    it("the 30 s window is the web panel's own rule: Live for 3 reading intervals", () => {
+      const panel = readFileSync(resolve(__dirname, '../../web/src/live/live-panel.tsx'), 'utf8');
+      expect(panel).toContain('const LIVE_AFTER_INTERVALS = 3;');
+      expect(panel).toContain(
+        'const pollingS = loaded?.configuration?.pollingInterval ?? DEFAULT_POLLING_INTERVAL_S;'
+      );
+    });
+
+    it('reads every 500 ms until the panel says Online or Offline with the Reading age', async () => {
+      const c = clock();
+      const reads: number[] = [];
+      const result = await waitForPanelLeftLive({
+        ...c,
+        readPanel: async () => {
+          reads.push(c.now());
+          if (reads.length < 3) return live;
+          if (reads.length === 3)
+            return { state: 'unknown', badge: 'Status unknown · last Reading 31 s ago' };
+          return { state: 'offline', badge: 'Offline · last Reading 32 s ago' };
+        },
+      });
+      expect(reads).toEqual([0, 500, 1000, 1500]);
+      expect(result).toEqual({
+        waitedMs: 1500,
+        badge: 'Offline · last Reading 32 s ago',
+        ageMs: 32_000,
+      });
+    });
+
+    it('takes Online as well as Offline, but not a badge whose words differ from the state', async () => {
+      const online = await waitForPanelLeftLive({
+        ...clock(),
+        readPanel: async () => ({ state: 'online', badge: 'Online · last Reading 1 min 2 s ago' }),
+      });
+      expect(online.ageMs).toBe(62_000);
+      await expect(
+        waitForPanelLeftLive({
+          ...clock(),
+          readPanel: async () => ({ state: 'online', badge: 'Offline · last Reading 40 s ago' }),
+        })
+      ).rejects.toThrow('the last data-state online, badge "Offline · last Reading 40 s ago"');
+    });
+
+    it('does not take Online with no Reading age', async () => {
+      await expect(
+        waitForPanelLeftLive({
+          ...clock(),
+          readPanel: async () => ({ state: 'online', badge: 'Online · no Readings yet' }),
+        })
+      ).rejects.toThrow('badge "Online · no Readings yet"');
+    });
+
+    it('fails after the Live window plus 30 s, naming what the panel said last', async () => {
+      const c = clock();
+      let reads = 0;
+      await expect(
+        waitForPanelLeftLive({
+          ...c,
+          readPanel: async () => {
+            reads += 1;
+            return live;
+          },
+        })
+      ).rejects.toThrow(
+        'the live panel did not change from Live to Online or Offline with the Reading age ' +
+          'within 60 s (121 reads; the last data-state live, badge "Live · last Reading 3 s ago")'
+      );
+      expect(reads).toBe(121);
+      expect(c.now()).toBe(60_000);
+    });
+
+    it('keeps reading through a failed read, and names it if it was the last', async () => {
+      await expect(
+        waitForPanelLeftLive({
+          ...clock(),
+          readPanel: async () => {
+            throw new Error('Target page, context or browser has been closed');
+          },
+        })
+      ).rejects.toThrow(
+        '(121 reads; the last failed: Target page, context or browser has been closed)'
+      );
+    });
   });
 });
