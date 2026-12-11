@@ -522,6 +522,78 @@ export async function waitForStoredDip(
 }
 
 /**
+ * #880: the reading interval (s) the proof sets on its Device before the Cook
+ * page opens (PATCH /devices/{id}), so the page's Live window is short.
+ */
+export const PROOF_READING_INTERVAL_S = 10;
+/**
+ * The Live window at {@link PROOF_READING_INTERVAL_S}: 3 reading intervals
+ * (apps/web/src/live/live-panel.tsx `LIVE_AFTER_INTERVALS`).
+ */
+export const PROOF_LIVE_WINDOW_MS = 3 * PROOF_READING_INTERVAL_S * 1000;
+
+/** One read of the live panel: its data-state and its badge's text. */
+export interface PanelRead {
+  readonly state: string | null;
+  readonly badge: string | null;
+}
+
+export interface WaitForPanelLeftLiveOptions {
+  /** Throw when the page could not be read. */
+  readonly readPanel: () => Promise<PanelRead>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
+}
+
+const LEFT_LIVE_POLL_MS = 500;
+/**
+ * The Live window, then one GET /devices/{id} (the panel reads the Device's
+ * state when it stops being Live) and a render: the proof's 30 s app bound.
+ */
+const LEFT_LIVE_TIMEOUT_MS = PROOF_LIVE_WINDOW_MS + 30_000;
+
+/**
+ * #880: read the live panel every 500 ms, for at most the Live window plus
+ * 30 s, until it says Online or Offline with the Reading's age: data-state
+ * `online` or `offline` and a badge of the same word matching
+ * {@link LAST_READING_TEXT}. Started when the Readings stop. On timeout the
+ * error names the last thing the panel said.
+ */
+export async function waitForPanelLeftLive(
+  options: WaitForPanelLeftLiveOptions
+): Promise<{ waitedMs: number; badge: string; ageMs: number }> {
+  const started = options.now();
+  let reads = 0;
+  let last = 'nothing';
+  for (;;) {
+    reads += 1;
+    try {
+      const { state, badge } = await options.readPanel();
+      const text = (badge ?? '').trim();
+      const word = LAST_READING_TEXT.exec(text)?.[1];
+      const ageMs = lastReadingAgeMs(text);
+      if (
+        (state === 'online' || state === 'offline') &&
+        word?.toLowerCase() === state &&
+        ageMs !== null
+      ) {
+        return { waitedMs: options.now() - started, badge: text, ageMs };
+      }
+      last = `data-state ${state ?? 'none'}, badge "${badge ?? ''}"`;
+    } catch (error) {
+      last = `failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (options.now() - started + LEFT_LIVE_POLL_MS > LEFT_LIVE_TIMEOUT_MS) {
+      throw new Error(
+        'the live panel did not change from Live to Online or Offline with the Reading age ' +
+          `within ${LEFT_LIVE_TIMEOUT_MS / 1000} s (${reads} reads; the last ${last})`
+      );
+    }
+    await options.sleep(LEFT_LIVE_POLL_MS);
+  }
+}
+
+/**
  * A claim code as simdevice prints it (HAR-134): `XXXX-XXXX-XXXX` in Crockford
  * base32 (no I, L, O or U), not inside a longer dashed or alphanumeric run, so
  * the middle of a UUID is not one.

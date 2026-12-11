@@ -22,6 +22,9 @@ import {
   smokerText,
   storedChartHoldsSmoker,
   waitForStoredDip,
+  waitForPanelLeftLive,
+  PROOF_READING_INTERVAL_S,
+  PROOF_LIVE_WINDOW_MS,
   isAncestorCommit,
   livePanelConnection,
   livePanelGaveUp,
@@ -821,7 +824,7 @@ describe('livePanelConnection (step 5)', () => {
   });
 });
 
-describe('LAST_READING_TEXT (#297, step 10)', () => {
+describe('LAST_READING_TEXT (#297, steps 7 and 11)', () => {
   it.each([
     'Live · last Reading 0 s ago',
     'Live · last Reading 12 s ago',
@@ -843,7 +846,7 @@ describe('LAST_READING_TEXT (#297, step 10)', () => {
   });
 });
 
-describe('lastReadingAgeMs (#297, step 10)', () => {
+describe('lastReadingAgeMs (#297, steps 7 and 11)', () => {
   it.each([
     ['Live · last Reading 0 s ago', 0],
     ['Live · last Reading 12 s ago', 12_000],
@@ -859,7 +862,7 @@ describe('lastReadingAgeMs (#297, step 10)', () => {
   });
 });
 
-describe('heardSince (HAR-143, step 10)', () => {
+describe('heardSince (HAR-143, steps 7 and 11)', () => {
   const since = Date.parse('2026-11-23T09:28:00Z');
   const readAt = Date.parse('2026-11-23T09:30:20Z');
 
@@ -1008,6 +1011,108 @@ describe('the dropped connection (#878)', () => {
       await expect(
         waitForStoredDip({ ...clock(), readChart: async () => ({ status: 503 }) })
       ).rejects.toThrow('the last answered 503)');
+    });
+  });
+
+  describe('waitForPanelLeftLive (#880)', () => {
+    function clock() {
+      let t = 0;
+      return {
+        now: () => t,
+        sleep: async (ms: number) => {
+          t += ms;
+        },
+      };
+    }
+    const live = { state: 'live', badge: 'Live · last Reading 3 s ago' };
+
+    it('the proof sets a 10 s reading interval, so the Device is Live for 30 s after its last Reading', () => {
+      expect(PROOF_READING_INTERVAL_S).toBe(10);
+      expect(PROOF_LIVE_WINDOW_MS).toBe(30_000);
+    });
+
+    it("the 30 s window is the web panel's own rule: Live for 3 reading intervals", () => {
+      const panel = readFileSync(resolve(__dirname, '../../web/src/live/live-panel.tsx'), 'utf8');
+      expect(panel).toContain('const LIVE_AFTER_INTERVALS = 3;');
+      expect(panel).toContain(
+        'const pollingS = loaded?.configuration?.pollingInterval ?? DEFAULT_POLLING_INTERVAL_S;'
+      );
+    });
+
+    it('reads every 500 ms until the panel says Online or Offline with the Reading age', async () => {
+      const c = clock();
+      const reads: number[] = [];
+      const result = await waitForPanelLeftLive({
+        ...c,
+        readPanel: async () => {
+          reads.push(c.now());
+          if (reads.length < 3) return live;
+          if (reads.length === 3)
+            return { state: 'unknown', badge: 'Status unknown · last Reading 31 s ago' };
+          return { state: 'offline', badge: 'Offline · last Reading 32 s ago' };
+        },
+      });
+      expect(reads).toEqual([0, 500, 1000, 1500]);
+      expect(result).toEqual({
+        waitedMs: 1500,
+        badge: 'Offline · last Reading 32 s ago',
+        ageMs: 32_000,
+      });
+    });
+
+    it('takes Online as well as Offline, but not a badge whose words differ from the state', async () => {
+      const online = await waitForPanelLeftLive({
+        ...clock(),
+        readPanel: async () => ({ state: 'online', badge: 'Online · last Reading 1 min 2 s ago' }),
+      });
+      expect(online.ageMs).toBe(62_000);
+      await expect(
+        waitForPanelLeftLive({
+          ...clock(),
+          readPanel: async () => ({ state: 'online', badge: 'Offline · last Reading 40 s ago' }),
+        })
+      ).rejects.toThrow('the last data-state online, badge "Offline · last Reading 40 s ago"');
+    });
+
+    it('does not take Online with no Reading age', async () => {
+      await expect(
+        waitForPanelLeftLive({
+          ...clock(),
+          readPanel: async () => ({ state: 'online', badge: 'Online · no Readings yet' }),
+        })
+      ).rejects.toThrow('badge "Online · no Readings yet"');
+    });
+
+    it('fails after the Live window plus 30 s, naming what the panel said last', async () => {
+      const c = clock();
+      let reads = 0;
+      await expect(
+        waitForPanelLeftLive({
+          ...c,
+          readPanel: async () => {
+            reads += 1;
+            return live;
+          },
+        })
+      ).rejects.toThrow(
+        'the live panel did not change from Live to Online or Offline with the Reading age ' +
+          'within 60 s (121 reads; the last data-state live, badge "Live · last Reading 3 s ago")'
+      );
+      expect(reads).toBe(121);
+      expect(c.now()).toBe(60_000);
+    });
+
+    it('keeps reading through a failed read, and names it if it was the last', async () => {
+      await expect(
+        waitForPanelLeftLive({
+          ...clock(),
+          readPanel: async () => {
+            throw new Error('Target page, context or browser has been closed');
+          },
+        })
+      ).rejects.toThrow(
+        '(121 reads; the last failed: Target page, context or browser has been closed)'
+      );
     });
   });
 });
