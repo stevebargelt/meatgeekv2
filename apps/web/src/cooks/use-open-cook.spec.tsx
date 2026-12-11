@@ -195,6 +195,12 @@ describe('useOpenCook', () => {
       expect(rows(open())).toHaveLength(2);
       expect(rows(open())?.[1]).toMatchObject({ t: Date.parse(AFTER_CHART), smoker: { avg: 231 } });
       expect(metrics.map(m => m.properties)).toEqual([{ deviceId: BRISKET_BOX.id }]);
+
+      // A push no older than the one shown (the same timestamp) replaces it, and is measured.
+      const again = makeTemperature({ timestamp: AFTER_CHART, smokerTemp: 232 });
+      act(() => hubs.latest().emit('temperature', again));
+      expect(open().latest).toEqual(again);
+      expect(metrics).toHaveLength(2);
     } finally {
       setTelemetrySink(undefined);
     }
@@ -260,10 +266,13 @@ describe('useOpenCook', () => {
 
     act(() => hubs.latest().emit('cook_changed', makeCookChanged(changed)));
     await waitFor(() => expect(loadedCook(open())).toEqual(changed));
-    // Another Cook's push reads nothing.
+    // Another Cook's push reads nothing; this Cook's next push, sent after it, is read once.
     act(() => hubs.latest().emit('cook_changed', makeCookChanged({ ...COOK, id: 'cook-2' })));
     act(() => hubs.latest().emit('cook_stopped', stopped({ ...COMPLETED, id: 'cook-2' })));
-    expect(calls.cook).toBe(2);
+    const last = { ...COOK, notes: 'last' };
+    act(() => hubs.latest().emit('cook_changed', makeCookChanged(last)));
+    await waitFor(() => expect(loadedCook(open())).toEqual(last));
+    expect(calls.cook).toBe(3);
     expect(hubs.latest().stop).not.toHaveBeenCalled();
   });
 
@@ -325,6 +334,15 @@ describe('useOpenCook', () => {
     });
     await act(async () => {});
     expect(rows(open())).toHaveLength(1);
+  });
+
+  it('a chart the API has none of (404) is not available, not a problem', async () => {
+    fakeServer({
+      cook: () => jsonResponse(200, COMPLETED),
+      chart: () => jsonResponse(404, { error: 'NOT_FOUND', message: 'no chart' }),
+    });
+    const { open } = openCook();
+    await waitFor(() => expect(open().chart).toEqual({ status: 'not-available' }));
   });
 
   it('a chart read that fails on the network is a problem', async () => {

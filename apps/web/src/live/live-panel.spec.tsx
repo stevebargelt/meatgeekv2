@@ -150,6 +150,11 @@ describe('live cook panel', () => {
     push({ timestamp: nowIso(), smokerTemp: 225.04, food1Temp: 150, food3Temp: 98.6 });
     expect(state()).toBe('live');
     expect(badge()).toBe('Live · last Reading 0 s ago');
+    expect(screen.getByTestId('live-badge').className).toBe('badge badge-live');
+    expect(screen.getByRole('heading').textContent).toBe(
+      'Live readings Live · last Reading 0 s ago'
+    );
+    expect(panel().textContent).not.toContain('sign in again');
     expect(channel('smoker')).toBe('225 °F');
     expect(channel('food1')).toBe('150 °F');
     expect(channel('food2')).toBe('—');
@@ -273,24 +278,24 @@ describe('live cook panel', () => {
 
   it('is no longer Live once the reading is older than 3 × the device pollingInterval', async () => {
     fakeTimers();
-    const { push, gets } = openPanel({
+    const { push, deviceRead } = openPanel({
       device: { ...device({ pollingInterval: 10 }), liveness: ONLINE },
     });
-    await waitFor(() => expect(state()).toBe('online'));
-    // Wait until the panel has applied GET /devices/{id}, so the 10 s interval is in effect.
-    await waitFor(() => expect(gets('/devices/{id}')).not.toHaveLength(0));
-    await act(async () => {
-      await Promise.all(gets('/devices/{id}'));
-    });
+    // Once the panel has applied GET /devices/{id}, the 10 s interval is in
+    // effect. No time has passed, so the panel's clock ticks on whole seconds
+    // from the Reading's timestamp.
+    await deviceRead();
+    expect(state()).toBe('online');
 
     push({ timestamp: nowIso() });
     expect(state()).toBe('live');
 
-    act(() => jest.advanceTimersByTime(29_000));
+    // Exactly 3 × 10 s old is still Live.
+    act(() => jest.advanceTimersByTime(30_000));
     expect(state()).toBe('live');
-    act(() => jest.advanceTimersByTime(2_000));
+    act(() => jest.advanceTimersByTime(1_000));
     expect(state()).toBe('online');
-    expect(badge()).toMatch(/^Online · last Reading 3[01] s ago$/);
+    expect(badge()).toBe('Online · last Reading 31 s ago');
 
     // A new reading makes it live again.
     push({ timestamp: nowIso() });
