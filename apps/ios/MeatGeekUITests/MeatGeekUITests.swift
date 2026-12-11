@@ -95,12 +95,41 @@ final class MeatGeekUITests: XCTestCase {
     /// `StubAPI.uiTestUserName`: the name `GET /users/me` returns in UI test mode.
     static let stubUserName = "Pat Owner"
 
+    /// Whether this run of the test bundle has launched the app once already.
+    @MainActor
+    static var warmedUp = false
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
+    /// The first launch after the simulator installs the app can stall in the
+    /// simulator before any of the app's code runs (#905: `Timed out while
+    /// acquiring background assertion`, the process started 46 s after the
+    /// launch was asked for and the app logged nothing). So the first test of
+    /// a run launches the app once and terminates it before its own launch.
+    /// Sound because it hides no real launch failure: a failure of this launch
+    /// is expected but not required, and the test's own launch, which follows,
+    /// is not excused, so an app that cannot launch still fails every test.
+    @MainActor
+    func warmUpOnce() {
+        guard !Self.warmedUp else { return }
+        Self.warmedUp = true
+        XCTContext.runActivity(named: "Warm-up launch, the first after install") { _ in
+            continueAfterFailure = true
+            defer { continueAfterFailure = false }
+            XCTExpectFailure("the first launch after install can stall in the simulator", strict: false) {
+                let app = XCUIApplication()
+                app.launchEnvironment = ["MEATGEEK_UI_TEST": "1"]
+                app.launch()
+                app.terminate()
+            }
+        }
+    }
+
     @MainActor
     func launchInTestMode(_ extra: [String: String] = [:]) -> XCUIApplication {
+        warmUpOnce()
         let app = XCUIApplication()
         app.launchEnvironment = ["MEATGEEK_UI_TEST": "1"].merging(extra) { $1 }
         app.launch()
@@ -891,6 +920,177 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(status, "the tapped alert's cook")
         XCTAssertEqual(status.label, "Status, Completed")
         XCTAssertTrue(app.navigationBars[Stub.newestSeededCookName].exists, "not the tapped alert's cook")
+    }
+
+    // MARK: A Milestone's Notification, through SpringBoard (#884)
+
+    /// UI test mode on the system's notification center
+    /// (`UITestNotifications` in MeatGeekKit): the app runs the handler a
+    /// pushed Notification reaches (`SystemNotifications`), schedules a
+    /// Milestone Notification with the push's category and payload, and shows
+    /// each acknowledge the stub API answered as a Notification of its own.
+    /// Delivery by APNs and how a Focus shows a Notification are Apple's,
+    /// and not tested here.
+    enum Notified {
+        static let systemKey = "MEATGEEK_UI_TEST_SYSTEM_NOTIFICATIONS"
+        static let postKey = "MEATGEEK_UI_TEST_POST_MILESTONE"
+        /// `UITestNotifications.notifiedCookID` and its reached Milestone.
+        static let cookID = "notified-cook"
+        static let milestoneID = "notified-milestone"
+        /// In `UITestNotifications.milestoneTitle`.
+        static let milestoneText = "Brisket reached 203°F"
+        /// `UITestNotifications.scheduledTitle`.
+        static let scheduled = "UI test: Milestone Notification scheduled"
+        /// `UITestNotifications.acknowledgeRecord`: what the stub shows for one acknowledge.
+        static func stubAcknowledge(_ cookID: String, _ milestoneID: String, _ status: Int) -> String {
+            "POST /cooks/\(cookID)/milestones/\(milestoneID)/acknowledge \(status)"
+        }
+        /// `MilestoneAcknowledgement.notActiveMessage`: the app's answer for a stopped cook.
+        static let cookEnded = "This cook has ended, so its Milestones can no longer be acknowledged."
+    }
+
+    /// The home screen, which shows the Notifications and iOS's permission prompt.
+    @MainActor
+    static var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+
+    /// A Notification on screen whose text contains `text`.
+    @MainActor
+    func notification(_ text: String) -> XCUIElement {
+        Self.springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// Launches the app on the system's notification center with a Milestone
+    /// Notification for `cookID` and `milestoneID` due `seconds` later, answers
+    /// iOS's permission prompt when it shows (only on the first launch after
+    /// install), and waits until the Notification is scheduled.
+    @MainActor
+    func launchWithMilestoneNotification(_ cookID: String, _ milestoneID: String, in seconds: Int) -> XCUIApplication {
+        // An earlier test's stub acknowledge must not pass this one: wait for
+        // its banner to go (SpringBoard hides a banner after a few seconds).
+        waitUntilGone(notification("POST /cooks/"), "an earlier test's stub acknowledge")
+        let app = launchInTestMode([
+            Notified.systemKey: "1",
+            Notified.postKey: "\(cookID)/\(milestoneID)/\(seconds)",
+        ])
+        let scheduled = notification(Notified.scheduled)
+        let allow = Self.springboard.alerts.buttons["Allow"]
+        while !scheduled.exists {
+            if allow.exists { allow.tap() }
+            // Real time, bounded: SpringBoard shows either the permission
+            // prompt or the scheduled Notification, and XCUITest cannot wait
+            // for one of two elements; each pass waits at most 1 s for the
+            // second, the test plan's allowance bounds the loop.
+            _ = scheduled.waitForExistence(timeout: 1)
+        }
+        return app
+    }
+
+    /// Chooses Acknowledge on the Milestone Notification from Notification
+    /// Center, not from its banner: a banner shows for a few seconds and then
+    /// goes up into Notification Center, so a long press on it raced its
+    /// leaving (#884: the stopped-Cook test found the banner after 8 s, and
+    /// the press then opened nothing). Notification Center lists the
+    /// Notification from its delivery until it is acted on (the app presents
+    /// it with `.list`), whether a banner showed or not.
+    @MainActor
+    func acknowledgeFromNotification() {
+        XCTContext.runActivity(named: "Acknowledge from Notification Center") { _ in
+            openNotificationCenter()
+            let delivered = notification(Notified.milestoneText)
+            // Bounded by the test plan's allowance: the Notification is due a
+            // few seconds after it was scheduled, by SpringBoard's clock, and
+            // Notification Center lists it once it is delivered.
+            waitUntilExists(delivered, "the Milestone Notification, delivered, in Notification Center")
+            longPressNotification(Notified.milestoneText)
+            let acknowledge = Self.springboard.buttons["Acknowledge"]
+            waitUntilExists(acknowledge, "the Notification's Acknowledge action")
+            // Choosing an action closes Notification Center: no swipe up
+            // after it, which would go to the home screen instead.
+            acknowledge.tap()
+        }
+    }
+
+    /// Long-presses the Notification whose text contains `text`, found afresh
+    /// and hittable right before the press. #905: after Notification Center
+    /// opened, the press waited 9 s for SpringBoard to idle while the list
+    /// settled, then failed with `Failed to compute hit point`: the element it
+    /// had found was no longer where it was. So a press that fails only that
+    /// way is excused once and tried again on the Notification found anew; any
+    /// other failure, or a second hit-point failure, fails the test.
+    @MainActor
+    func longPressNotification(_ text: String) {
+        let lostHitPoint = Flag()
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        options.issueMatcher = { issue in
+            guard issue.compactDescription.contains("hit point") else { return false }
+            lostHitPoint.set()
+            return true
+        }
+        continueAfterFailure = true
+        XCTExpectFailure("the Notification moved between the query and the press", options: options) {
+            pressWhenHittable(notification(text))
+        }
+        continueAfterFailure = false
+        if lostHitPoint.isSet {
+            pressWhenHittable(notification(text))
+        }
+    }
+
+    /// Set once from XCTest's issue matcher, read after the block it watched.
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        func set() { lock.withLock { value = true } }
+        var isSet: Bool { lock.withLock { value } }
+    }
+
+    /// Waits until `element` is hittable, bounded like `waitUntilExists`, then
+    /// presses it for a second.
+    @MainActor
+    func pressWhenHittable(_ element: XCUIElement) {
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 24 * 60 * 60), .completed, "never hittable")
+        element.press(forDuration: 1)
+    }
+
+    /// Notification Center: a swipe down from the top left of the screen
+    /// (the top right opens Control Center).
+    @MainActor
+    func openNotificationCenter() {
+        let springboard = Self.springboard
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
+    }
+
+    /// 293.6: the app open, Acknowledge on the Milestone's Notification
+    /// acknowledges that cook's Milestone at the API.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationWithTheAppOpen() throws {
+        let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 3)
+        acknowledgeFromNotification()
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
+            "the stub API's acknowledge of the notified cook's Milestone"
+        )
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    // 293.5, the app swiped away (iOS starts it in the background for
+    // Acknowledge), is #903's test.
+
+    /// #293, #378: the cook has stopped; Acknowledge on the Milestone's
+    /// Notification gets the API's 409, and the app says the cook has ended.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationAfterTheCookStopped() throws {
+        _ = launchWithMilestoneNotification(Stub.newestSeededCookID, "seeded-milestone-1", in: 3)
+        acknowledgeFromNotification()
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Stub.newestSeededCookID, "seeded-milestone-1", 409)),
+            "the stub API's acknowledge of the stopped cook's Milestone"
+        )
+        waitUntilExists(notification(Notified.cookEnded), "the app's answer that the cook has ended")
     }
 
     @MainActor

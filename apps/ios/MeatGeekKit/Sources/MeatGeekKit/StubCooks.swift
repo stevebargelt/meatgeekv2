@@ -53,11 +53,13 @@ public actor StubCooks {
     /// saved it; nil while none is set.
     private var ownerDefaultSmokerRange: Double?
 
-    public init(now: @escaping @Sendable () -> Date, devices: StubDevices) {
+    /// With `notifiedCook`, the running `UITestNotifications.notifiedCookID`
+    /// comes first, before the seeded history (#884).
+    public init(now: @escaping @Sendable () -> Date, devices: StubDevices, notifiedCook: Bool = false) {
         self.now = now
         self.devices = devices
         let at = now()
-        cooks = (1...Self.seededCount).map { n in
+        let seeded: [Cook] = (1...Self.seededCount).map { n in
             let start = at.addingTimeInterval(-Double(n) * 86_400)
             return Cook(
                 id: "seeded-cook-\(n)",
@@ -78,6 +80,7 @@ public actor StubCooks {
                 )]
             )
         }
+        cooks = (notifiedCook ? [UITestNotifications.notifiedCook(now: at)] : []) + seeded
     }
 
     /// `GET /cooks`. The continuation token is the index of the next cook in
