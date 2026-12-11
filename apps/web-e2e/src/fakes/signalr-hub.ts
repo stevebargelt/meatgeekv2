@@ -64,6 +64,17 @@ export class FakeSignalRHub {
     for (const ws of this.ready) ws.send(frame + RS);
   }
 
+  /**
+   * Drops every connected client, as a lost network does: the socket closes
+   * abnormally (1006 is reserved, so 1011), and the app's SignalR client
+   * reconnects on its own, negotiating with this hub again.
+   */
+  async drop(): Promise<void> {
+    const dropped = [...this.ready];
+    this.ready.clear();
+    await Promise.all(dropped.map(ws => ws.close({ code: 1011, reason: 'Dropped by the test' })));
+  }
+
   private async negotiate(route: Route): Promise<void> {
     const request = route.request();
     if (request.method() === 'OPTIONS') return fulfillPreflight(route);

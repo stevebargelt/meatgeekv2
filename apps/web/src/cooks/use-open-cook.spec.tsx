@@ -135,10 +135,18 @@ function stopped(cook: Cook): CookStoppedMessage {
   };
 }
 
-/** Waits until the hook's first connection is up and its backfill answered. */
-async function connected(hubs: FakeHubs, open: () => OpenCook, calls: { current: number }) {
+/**
+ * Waits until the hook's first connection is up and its catch-up is sent: the
+ * Cook, the latest Reading and the chart, each read once more than on opening
+ * (the opening reads no latest Reading).
+ */
+async function connected(
+  hubs: FakeHubs,
+  open: () => OpenCook,
+  calls: { cook: number; chart: number; current: number }
+) {
   await waitFor(() => expect(open().connection).toBe('connected'));
-  await waitFor(() => expect(calls.current).toBe(1));
+  await waitFor(() => expect(calls).toEqual({ cook: 2, chart: 2, current: 1 }));
   expect(hubs.hubs).toHaveLength(1);
 }
 
@@ -158,7 +166,8 @@ describe('useOpenCook', () => {
     expect(rows(open())?.[0]).toMatchObject({ smokerTarget: 225 });
     await waitFor(() => expect(open().latest).toEqual(latest));
     expect(open().connection).toBe('connected');
-    expect(calls).toEqual({ cook: 1, chart: 1, current: 1 });
+    // The first connect reads the Cook, the latest Reading and the chart again.
+    expect(calls).toEqual({ cook: 2, chart: 2, current: 1 });
     expect(hubs.hubs).toHaveLength(1);
   });
 
@@ -234,14 +243,15 @@ describe('useOpenCook', () => {
     const slow = deferred<Response>();
     const { calls } = fakeServer({
       cook: call =>
-        call === 1
+        call <= 2
           ? jsonResponse(200, COOK)
-          : call === 2
+          : call === 3
             ? slow.promise
             : jsonResponse(200, COMPLETED),
     });
     const { hubs, open } = openCook();
     await connected(hubs, open, calls);
+    await waitFor(() => expect(rows(open())).toHaveLength(1));
     const changed = { ...COOK, notes: 'changed' };
 
     act(() => hubs.latest().emit('cook_changed', makeCookChanged(changed)));
@@ -254,6 +264,9 @@ describe('useOpenCook', () => {
     });
     await act(async () => {});
     expect(loadedCook(open())).toEqual(COMPLETED);
+    // Never Active again, even for a moment: no new connection, and so no catch-up read.
+    expect(hubs.hubs).toHaveLength(1);
+    expect(calls.cook).toBe(4);
   });
 
   it('a re-read after a push that fails shows the Cook the push carried', async () => {
@@ -272,23 +285,23 @@ describe('useOpenCook', () => {
     const last = { ...COOK, notes: 'last' };
     act(() => hubs.latest().emit('cook_changed', makeCookChanged(last)));
     await waitFor(() => expect(loadedCook(open())).toEqual(last));
-    expect(calls.cook).toBe(3);
+    // Opening, the first connect's catch-up (failed, so the Cook stayed), and two pushes.
+    expect(calls.cook).toBe(4);
     expect(hubs.latest().stop).not.toHaveBeenCalled();
   });
 
   it('the Cook stopping closes the connection and reads the chart once more', async () => {
     const { calls } = fakeServer({
-      cook: call => jsonResponse(200, call === 1 ? COOK : COMPLETED),
+      cook: call => jsonResponse(200, call <= 2 ? COOK : COMPLETED),
     });
     const { hubs, open } = openCook();
     await connected(hubs, open, calls);
     await waitFor(() => expect(rows(open())).toHaveLength(1));
-    expect(calls.chart).toBe(1);
 
     act(() => hubs.latest().emit('cook_stopped', stopped(COMPLETED)));
     expect(hubs.latest().stop).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(loadedCook(open())).toEqual(COMPLETED));
-    await waitFor(() => expect(calls.chart).toBe(2));
+    await waitFor(() => expect(calls.chart).toBe(3));
     expect(hubs.hubs).toHaveLength(1);
   });
 
@@ -296,44 +309,42 @@ describe('useOpenCook', () => {
     const { calls } = fakeServer();
     const { hubs, open } = openCook();
     await connected(hubs, open, calls);
-    await waitFor(() => expect(calls.chart).toBe(1));
+    await waitFor(() => expect(loadedCook(open())).toEqual(COOK));
+    await waitFor(() => expect(rows(open())).toHaveLength(1));
 
     act(() => open().replaceCook(COMPLETED));
     expect(loadedCook(open())).toEqual(COMPLETED);
     expect(hubs.latest().stop).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(calls.chart).toBe(2));
-    expect(calls.cook).toBe(1);
+    await waitFor(() => expect(calls.chart).toBe(3));
+    expect(calls.cook).toBe(2);
   });
 
   it.each([
     [
       'answered',
-      (first: ReturnType<typeof deferred<Response>>) =>
-        first.resolve(jsonResponse(200, { ...CHART, points: [] })),
+      (first: ReturnType<typeof deferred<Response>>) => first.resolve(jsonResponse(200, CHART)),
     ],
     [
       'failed',
       (first: ReturnType<typeof deferred<Response>>) => first.reject(new TypeError('network down')),
     ],
   ])('a chart read %s after a newer one is ignored', async (_, settle) => {
+    // The opening read answers after the first connect's catch-up read, which has no chart.
     const first = deferred<Response>();
     const { calls } = fakeServer({
-      cook: call => jsonResponse(200, call === 1 ? COOK : COMPLETED),
-      chart: call => (call === 1 ? first.promise : jsonResponse(200, CHART)),
+      chart: call =>
+        call === 1 ? first.promise : jsonResponse(404, { error: 'NOT_FOUND', message: 'none' }),
     });
     const { hubs, open } = openCook();
     await connected(hubs, open, calls);
-    await waitFor(() => expect(calls.chart).toBe(1));
-
-    act(() => hubs.latest().emit('cook_stopped', stopped(COMPLETED)));
-    await waitFor(() => expect(rows(open())).toHaveLength(1));
+    await waitFor(() => expect(open().chart).toEqual({ status: 'not-available' }));
 
     await act(async () => {
       settle(first);
       await first.promise.catch(() => undefined);
     });
     await act(async () => {});
-    expect(rows(open())).toHaveLength(1);
+    expect(open().chart).toEqual({ status: 'not-available' });
   });
 
   it('a chart the API has none of (404) is not available, not a problem', async () => {
@@ -374,11 +385,12 @@ describe('useOpenCook', () => {
     const second = deferred<Response>();
     const { calls, more } = fakeServer({
       other: call =>
-        call === 1 ? second.promise : jsonResponse(200, { ...OTHER, notes: 're-read' }),
+        call === 1
+          ? second.promise
+          : jsonResponse(200, call === 2 ? OTHER : { ...OTHER, notes: 're-read' }),
     });
     const { hubs, open, view } = openCook();
     await connected(hubs, open, calls);
-    await waitFor(() => expect(calls.chart).toBe(1));
     act(() => hubs.latest().emit('temperature', makeTemperature({ timestamp: AFTER_CHART })));
     expect(open().latest).toBeDefined();
 
@@ -393,16 +405,18 @@ describe('useOpenCook', () => {
     });
     await waitFor(() => expect(loadedCook(open())).toEqual(OTHER));
     await waitFor(() => expect(open().connection).toBe('connected'));
-    // One connection per Cook, one chart read for the new Cook: nothing for
-    // the first Cook's Device under the new Cook's id.
+    // One connection per Cook; the new Cook's chart read on opening and on
+    // its first connect: nothing for the first Cook's Device under the new Cook's id.
     expect(hubs.hubs).toHaveLength(2);
     expect(more.negotiate).toBe(2);
-    await waitFor(() => expect(more.otherChart).toBe(1));
+    await waitFor(() => expect(more.otherChart).toBe(2));
+    await waitFor(() => expect(more.other).toBe(2));
+    expect(loadedCook(open())).toEqual(OTHER);
 
     act(() => hubs.latest().emit('cook_changed', makeCookChanged(OTHER)));
     await waitFor(() => expect(loadedCook(open())?.notes).toBe('re-read'));
-    expect(calls.cook).toBe(1);
-    expect(more.otherChart).toBe(1);
+    expect(calls.cook).toBe(2);
+    expect(more.otherChart).toBe(2);
   });
 
   it('a chart problem offers retry, which reads the chart again', async () => {
@@ -479,7 +493,204 @@ describe('useOpenCook', () => {
       hub.reconnected();
     });
     await act(async () => {});
-    expect(calls).toEqual({ cook: 1, chart: 1, current: 1 });
+    expect(calls).toEqual({ cook: 2, chart: 2, current: 1 });
+  });
+});
+
+/** One-minute buckets, as the API stores them for a Cook's chart. */
+const MINUTE_CHART: CookChart = {
+  cookId: 'cook-1',
+  deviceId: BRISKET_BOX.id,
+  startTime: COOK.startTime,
+  bucketSeconds: 60,
+  points: [{ t: '2026-11-20T14:00:00.000Z', smoker: { min: 224, max: 226, avg: 225 } }],
+};
+
+/** A one-minute bucket starting at `t`, Smoker average `avg`. */
+const bucket = (t: string, avg: number) => ({ t, smoker: { min: avg, max: avg, avg } });
+
+describe('useOpenCook: catching up on every connect (#872)', () => {
+  it('after a drop and a reconnect, the chart has the Readings stored while down, each drawn once, and the latest is the newest', async () => {
+    // While down, the API stored minutes 14:01 to 14:03; the chart read on
+    // reconnect (the third) returns them.
+    const caughtUp: CookChart = {
+      ...MINUTE_CHART,
+      points: [
+        ...MINUTE_CHART.points,
+        bucket('2026-11-20T14:01:00.000Z', 231),
+        bucket('2026-11-20T14:02:00.000Z', 236),
+        bucket('2026-11-20T14:03:00.000Z', 241),
+      ],
+    };
+    const newest = makeTemperature({ timestamp: '2026-11-20T14:03:40.000Z', smokerTemp: 241 });
+    const { calls } = fakeServer({
+      chart: call => jsonResponse(200, call <= 2 ? MINUTE_CHART : caughtUp),
+      current: call => (call === 1 ? NO_READING() : jsonResponse(200, newest)),
+    });
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+    await waitFor(() => expect(rows(open())).toHaveLength(1));
+
+    // Pushed before the drop, inside what becomes the new chart's minute 14:01.
+    const beforeDrop = makeTemperature({ timestamp: '2026-11-20T14:01:10.000Z', smokerTemp: 230 });
+    act(() => hubs.latest().emit('temperature', beforeDrop));
+    // And one inside what becomes the new chart's last minute, 14:03.
+    const inLastMinute = makeTemperature({
+      timestamp: '2026-11-20T14:03:20.000Z',
+      smokerTemp: 239,
+    });
+    act(() => hubs.latest().emit('temperature', inLastMinute));
+    expect(rows(open())).toHaveLength(3);
+
+    act(() => hubs.latest().reconnecting());
+    act(() => hubs.latest().reconnected());
+
+    await waitFor(() => expect(calls.chart).toBe(3));
+    await waitFor(() =>
+      expect(rows(open())?.map(r => [new Date(r.t).toISOString(), r.smoker?.avg])).toEqual([
+        ['2026-11-20T14:00:00.000Z', 225],
+        ['2026-11-20T14:01:00.000Z', 231],
+        ['2026-11-20T14:02:00.000Z', 236],
+        ['2026-11-20T14:03:00.000Z', 241],
+      ])
+    );
+    await waitFor(() => expect(open().latest).toEqual(newest));
+
+    // A push after the new chart's last minute is drawn after it.
+    const after = makeTemperature({ timestamp: '2026-11-20T14:04:05.000Z', smokerTemp: 244 });
+    act(() => hubs.latest().emit('temperature', after));
+    expect(rows(open())).toHaveLength(5);
+    expect(open().latest).toEqual(after);
+  });
+
+  const MILESTONE_REACHED: Cook = {
+    ...COOK,
+    cuts: [
+      {
+        id: 'cut-1',
+        name: 'Brisket',
+        meatType: 'beef',
+        foodPort: 1,
+        milestones: [
+          {
+            id: 'm-1',
+            temperature: 165,
+            action: 'Wrap',
+            state: 'reached',
+            reachedAt: '2026-11-20T18:00:00.000Z',
+          },
+        ],
+      },
+    ],
+  };
+  const ALARM_CLEARED: Cook = {
+    ...COOK,
+    alarms: [
+      {
+        id: 'a-1',
+        kind: 'smokerOutOfRange',
+        raisedAt: '2026-11-20T17:00:00.000Z',
+        temperature: 280,
+        clearedAt: '2026-11-20T17:05:00.000Z',
+      },
+    ],
+  };
+
+  it.each([
+    ['a Milestone reached', MILESTONE_REACHED],
+    ['an Alarm cleared', ALARM_CLEARED],
+    ['an edit made elsewhere', { ...COOK, smokerTarget: 250, smokerRange: 15 }],
+  ])('after a reconnect, the Cook is the one read again: %s while down', async (_, whileDown) => {
+    const { calls } = fakeServer({
+      cook: call => jsonResponse(200, call <= 2 ? COOK : whileDown),
+    });
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+    await waitFor(() => expect(loadedCook(open())).toEqual(COOK));
+
+    act(() => hubs.latest().reconnecting());
+    act(() => hubs.latest().reconnected());
+
+    await waitFor(() => expect(loadedCook(open())).toEqual(whileDown));
+    expect(calls.cook).toBe(3);
+  });
+
+  it('after a reconnect, a Cook stopped while down is shown stopped, its connection closes and its chart is read once more', async () => {
+    const { calls } = fakeServer({
+      cook: call => jsonResponse(200, call <= 2 ? COOK : COMPLETED),
+    });
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+    await waitFor(() => expect(loadedCook(open())).toEqual(COOK));
+
+    act(() => hubs.latest().reconnecting());
+    act(() => hubs.latest().reconnected());
+
+    await waitFor(() => expect(loadedCook(open())).toEqual(COMPLETED));
+    expect(hubs.latest().stop).toHaveBeenCalledTimes(1);
+    // The reconnect's catch-up read and the stopped Cook's read.
+    await waitFor(() => expect(calls.chart).toBe(4));
+    expect(hubs.hubs).toHaveLength(1);
+  });
+
+  it.each([
+    ['answers 503', () => jsonResponse(503, { error: 'SERVICE_UNAVAILABLE', message: 'x' })],
+    ['answers 404', () => jsonResponse(404, { error: 'NOT_FOUND', message: 'x' })],
+    ['fails on the network', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])(
+    'a catch-up Cook read that %s keeps the Cook on screen, with no extra retry',
+    async (_, fail) => {
+      const { calls } = fakeServer({
+        cook: call => (call === 1 ? jsonResponse(200, COOK) : fail()),
+      });
+      const { hubs, open } = openCook();
+      await connected(hubs, open, calls);
+      await act(async () => {});
+      expect(loadedCook(open())).toEqual(COOK);
+
+      act(() => hubs.latest().reconnecting());
+      act(() => hubs.latest().reconnected());
+      await waitFor(() => expect(calls.cook).toBe(3));
+      await waitFor(() => expect(calls.chart).toBe(3));
+      await act(async () => {});
+      expect(loadedCook(open())).toEqual(COOK);
+      expect(calls.cook).toBe(3);
+    }
+  );
+
+  it('a catch-up chart read that fails keeps the chart already drawn', async () => {
+    const { calls } = fakeServer({
+      chart: call =>
+        call <= 2
+          ? jsonResponse(200, CHART)
+          : call === 3
+            ? jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'x' })
+            : Promise.reject(new TypeError('Failed to fetch')),
+    });
+    const { hubs, open } = openCook();
+    await connected(hubs, open, calls);
+    await waitFor(() => expect(rows(open())).toHaveLength(1));
+
+    for (const chartCall of [3, 4]) {
+      act(() => hubs.latest().reconnecting());
+      act(() => hubs.latest().reconnected());
+      await waitFor(() => expect(calls.chart).toBe(chartCall));
+      await act(async () => {});
+      expect(rows(open())).toHaveLength(1);
+    }
+  });
+
+  it('a connection that never comes up still leaves the Cook and the chart loaded', async () => {
+    const never = deferred<Response>();
+    const { calls, more } = fakeServer({ negotiate: () => never.promise });
+    const { hubs, open } = openCook();
+
+    await waitFor(() => expect(more.negotiate).toBe(1));
+    await waitFor(() => expect(rows(open())).toHaveLength(1));
+    expect(loadedCook(open())).toEqual(COOK);
+    expect(open().connection).toBe('connecting');
+    expect(hubs.hubs).toHaveLength(0);
+    expect(calls).toEqual({ cook: 1, chart: 1, current: 0 });
   });
 });
 

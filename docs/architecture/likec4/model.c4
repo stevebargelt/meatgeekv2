@@ -754,10 +754,14 @@ model {
           once (#871): GET /cooks/{cookId}, read again after a `cook_changed` or `cook_stopped` push
           (the read started last wins; a failed one falls back to the pushed Cook); while the Cook
           is Active, POST /negotiate, then one hub connection with `withAutomaticReconnect`, which
-          negotiates again with backoff (2, 5, 10, then 30 s) when it closes; after every connect
-          and reconnect a backfill from `GET /temperatures/current/{deviceId}` (an older Reading
-          never replaces a newer one); GET /cooks/{cookId}/chart on opening, when the Cook's status
-          changes and on Retry, with the pushed Readings appended (at most 2,000). Values in °F.
+          negotiates again with backoff (2, 5, 10, then 30 s) when it closes; on every connect, the
+          first one included, it reads the Cook, the latest Reading and the chart again (#872), so a
+          page that was away catches up with no reload: GET /cooks/{cookId} (a failed one keeps the
+          Cook on screen), GET /temperatures/current/{deviceId} (an older Reading never replaces a
+          newer one) and GET /cooks/{cookId}/chart. The chart is also read on opening, never waiting
+          on the connection, when the Cook's status changes and on Retry; a read answered after a
+          newer one started is ignored, a failed one keeps a chart already drawn, and the pushed
+          Readings after its last minute are appended (at most 2,000). Values in °F.
         '''
       }
       livePanel = component 'live panel' {
