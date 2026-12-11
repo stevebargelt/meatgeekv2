@@ -17,6 +17,7 @@ const commandText = s => s.command.join(' ');
 const workflowText = name => {
   const staged = path.join(REPO_ROOT, '.github/staged-workflows', name);
   return readFileSync(
+    // #908: not a direct read: the staged-first lookup itself.
     existsSync(staged) ? staged : path.join(REPO_ROOT, '.github/workflows', name),
     'utf8'
   );

@@ -56,6 +56,7 @@ test('the self-test suite is selected by a harness change and by nothing else', 
 });
 
 test('a change to the workflow counts as a harness change', () => {
+  // #908: not a direct read: a changed file's path, as data.
   const sel = selectSuites({ suites, changedFiles: ['.github/workflows/test-repeat.yml'] });
   assert.equal(sel.harnessChanged, true);
   assert.ok(sel.suites.every(s => s.selected));

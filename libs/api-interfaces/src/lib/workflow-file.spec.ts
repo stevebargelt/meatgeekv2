@@ -7,6 +7,7 @@
  * (#901 turned main red that way). workflowPath() picks the staged copy while one
  * exists, and every spec reads workflows through it.
  */
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -83,37 +84,85 @@ describe('#908: workflowNames', () => {
   });
 });
 
-describe('#908: no spec reads .github/workflows/ directly', () => {
-  // A line that names .github/workflows as a string is a read of the installed
-  // copy, the way specs read workflows before #908. The one exception is a path
-  // as data: a list element alone on its line (a changed file, a push filter).
-  const isPathData = (line: string) => /^\s*['"]\.github\/workflows\/[^'"]*['"],?\s*$/.test(line);
-  const directReads = (text: string) =>
-    text
-      .split('\n')
-      .filter(
-        line =>
-          /['"]\.github['"]\s*,\s*['"]workflows['"]/.test(line) ||
-          (/['"]\.github\/workflows/.test(line) && !isPathData(line))
-      );
-  const specs = fs
-    .readdirSync(__dirname)
-    .filter(f => f.endsWith('.spec.ts') && f !== 'workflow-file.spec.ts');
+describe('#908: no test reads .github/workflows/ directly', () => {
+  // A string naming .github/workflows is a read of the installed copy, the way
+  // tests read workflows before #908: quoted with ', " or `, as one path or as
+  // path.join's '.github', 'workflows' (split across lines or not). Two
+  // exceptions, both a path as data: a list element alone on its line (a
+  // changed file, a push filter) unless the line before opens a call; and a
+  // line that carries the marker comment below, or follows a line that starts
+  // with it (the staged-first lookup itself, or a path as data), with a reason.
+  const Q = '[\'"`]';
+  const MARKER = '// #908: not a direct read';
+  const JOIN = new RegExp(`${Q}\\.github${Q}\\s*,\\s*${Q}workflows${Q}`, 'g');
+  const PATH = new RegExp(`(?:${Q}|\\}/)(?:\\./)?\\.github/workflows`);
+  const LIST_ELEMENT = new RegExp(`^\\s*${Q}\\.github/workflows/[^'"\`]*${Q},?\\s*$`);
+  const directReads = (text: string): string[] => {
+    const lines = text.split('\n');
+    const lineAt = (offset: number) => text.slice(0, offset).split('\n').length - 1;
+    const hits = new Set<number>();
+    for (const m of text.matchAll(JOIN)) hits.add(lineAt(m.index ?? 0));
+    lines.forEach((line, i) => {
+      const marked = line.includes(MARKER) || (lines[i - 1] ?? '').trim().startsWith(MARKER);
+      if (!PATH.test(line) || marked) return;
+      const opensCall = (lines[i - 1] ?? '').trimEnd().endsWith('(');
+      if (LIST_ELEMENT.test(line) && !opensCall) return;
+      hits.add(i);
+    });
+    return [...hits].sort((a, b) => a - b).map(i => lines[i] ?? '');
+  };
 
-  it.each(specs)('%s', file => {
-    expect(directReads(fs.readFileSync(path.join(__dirname, file), 'utf8'))).toEqual([]);
+  // Every JavaScript and TypeScript test file in the repository.
+  const REPO_ROOT = path.resolve(__dirname, '../../../../');
+  const listed = spawnSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  const tests = listed.stdout
+    .split('\0')
+    .filter(f => /\.(spec|test)\.[cm]?[jt]sx?$/.test(f))
+    .filter(f => f !== 'libs/api-interfaces/src/lib/workflow-file.spec.ts');
+
+  it('finds the test files to scan, the specs of this directory among them', () => {
+    expect(listed.status).toBe(0);
+    expect(tests).toContain('libs/api-interfaces/src/lib/ci-check-job.spec.ts');
+    expect(tests).toContain('tools/test-repeat/test/registry.test.mjs');
   });
 
-  it('catches each form specs used before #908, and lets a path as data through', () => {
+  it.each(tests)('%s', file => {
+    expect(directReads(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'))).toEqual([]);
+  });
+
+  it('catches each form tests used before #908, and lets a path as data through', () => {
     const old = [
       "const WORKFLOWS = path.join(REPO_ROOT, '.github', 'workflows');",
       "const dir = path.join(REPO_ROOT, '.github/workflows');",
       "const ci = load('.github/workflows/ci.yml') as Workflow;",
       "const INSTALLED = '.github/workflows/ios.yml';",
       "const WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/app-deploy-prod.yml'];",
+      'const ci = readFileSync(`${ROOT}/.github/workflows/ci.yml`);',
+      "const ci = readFileSync('./.github/workflows/ci.yml');",
+      "const text = readFileSync(path.join(REPO_ROOT, '.github/workflows/test-repeat.yml'), 'utf8');",
     ];
     for (const line of old) expect(directReads(line)).toEqual([line]);
-    expect(directReads("      '.github/workflows/ios.yml',")).toEqual([]);
+    // path.join split across lines: the line that opens the pair.
+    expect(
+      directReads("path.join(\n  REPO_ROOT,\n  '.github',\n  'workflows',\n  'ci.yml'\n)")
+    ).toEqual(["  '.github',"]);
+    // A path alone on its line as a call's first argument is a read.
+    expect(directReads("readFileSync(\n  '.github/workflows/ci.yml',\n  'utf8'\n)")).toEqual([
+      "  '.github/workflows/ci.yml',",
+    ]);
+    expect(directReads("const paths = [\n  '.github/workflows/ios.yml',\n];")).toEqual([]);
+    expect(
+      directReads(`selectSuites({ changedFiles: ['.github/workflows/x.yml'] }); ${MARKER}`)
+    ).toEqual([]);
     expect(directReads(' * merge moves it over .github/workflows/mutation.yml')).toEqual([]);
+    expect(
+      directReads(
+        `  ${MARKER}: the lookup itself\n  const p = path.join(ROOT, '.github/workflows', name);`
+      )
+    ).toEqual([]);
+    // The marker covers the next line only.
+    expect(
+      directReads(`${MARKER}: one\nconst a = 1;\nconst p = '.github/workflows/ci.yml';`)
+    ).toEqual(["const p = '.github/workflows/ci.yml';"]);
   });
 });

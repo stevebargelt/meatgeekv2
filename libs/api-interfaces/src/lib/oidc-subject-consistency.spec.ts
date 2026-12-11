@@ -182,7 +182,8 @@ function azureAuthedJobs(file: string): Array<{ job: string; environment?: strin
 }
 
 /**
- * Every workflow in the directory — GLOBBED, not a hardcoded list. A NEW
+ * Every workflow in .github/workflows/ and .github/staged-workflows/ (the
+ * staged copy of a name replaces the installed one) — GLOBBED, not a hardcoded list. A NEW
  * workflow that authenticates to Azure from an unfederated environment is
  * exactly the drift this suite exists to catch, and a hardcoded list would
  * silently exempt it. (MG-23's infra-apply-dev.yml is picked up this way.)

@@ -55,7 +55,8 @@
  *     and a failure that is never swallowed — are each a one-line edit away from
  *     being weakened back into the decorative gate this replaced.
  *
- * SCOPE: this file reads ONLY .github/workflows/infra-apply-dev.yml and the two
+ * SCOPE: this file reads ONLY infra-apply-dev.yml (its staged copy while one
+ * exists, else .github/workflows/infra-apply-dev.yml) and the two
  * gate scripts it invokes. ci.yml, bootstrap.sh and the prod workflows are other
  * suites' territory, deliberately — so this guard stays meaningful regardless of
  * what else is mid-flight.
