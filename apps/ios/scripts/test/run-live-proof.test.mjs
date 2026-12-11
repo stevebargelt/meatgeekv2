@@ -263,28 +263,29 @@ function runBurst({ burstFails }) {
 }
 
 describe('run-live-proof.sh: the burst while the app is in the background (#879)', () => {
-  it('waits past the next whole minute, sends 5 Readings at 150 °F stamped from then, restarts the sender, answers sent', () => {
+  // #881: the burst is the run's last Reading, so the proof's step 7 sees the
+  // live panel leave Live: the steady sender is not started again.
+  it('waits past the next whole minute, sends 5 Readings at 150 °F stamped from then, leaves the sender stopped, answers sent', () => {
     const { status, output, calls, sleeps, answer } = runBurst({ burstFails: false });
     assert.equal(status, 0, output);
     // 06:29:50 (+1 s for the dropped fraction) → 06:30:00 + 2 s skew: 12 s.
     assert.ok(sleeps.includes('12'), `${sleeps.join(' ')}\n${output}`);
     assert.deepEqual(
       calls,
-      [
-        '--count 900 --interval 2s',
-        `--count 5 --smoker 150 --start ${START} --step 200ms`,
-        '--count 900 --interval 2s',
-      ],
+      ['--count 900 --interval 2s', `--count 5 --smoker 150 --start ${START} --step 200ms`],
       output
     );
     assert.equal(answer, `sent: 5 readings from ${START}, 200ms apart`, output);
-    assert.match(output, /^run-live-proof: burst: sent 5 readings at 150 °F stamped from /m);
+    assert.match(
+      output,
+      /^run-live-proof: burst: sent 5 readings at 150 °F stamped from .*; no more readings this run \(#881\)$/m
+    );
+    assert.match(output, /^run-live-proof: simdevice: stopped; it sent 1 readings as /m);
   });
 
-  it('a burst simdevice that fails: answers failed, still restarts the sender, prints its stderr', () => {
+  it('a burst simdevice that fails: answers failed, leaves the sender stopped, prints its stderr', () => {
     const { output, calls, answer } = runBurst({ burstFails: true });
-    assert.equal(calls.length, 3, output);
-    assert.equal(calls[2], '--count 900 --interval 2s', output);
+    assert.equal(calls.length, 2, output);
     assert.equal(answer, 'failed: simdevice exited 1 (its stderr is in the runner log)', output);
     assert.match(output, /^run-live-proof: burst: simdevice exited 1; its stderr:$/m);
     assert.ok(output.includes('run-live-proof:   stderr: iothub: refused'), output);

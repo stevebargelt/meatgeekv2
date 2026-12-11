@@ -19,9 +19,10 @@
 #      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables, and
 #      meanwhile answers the proof's background step (#879): once the test
 #      writes `backgrounded` in the handshake directory, stops the steady
-#      sender, sends BURST_COUNT readings with the smoker at BURST_SMOKER °F,
-#      starts the steady sender again and writes `sent` (or `failed`, with
-#      why). The names and numbers are also in
+#      sender, sends BURST_COUNT readings with the smoker at BURST_SMOKER °F
+#      and writes `sent` (or `failed`, with why). The steady sender stays
+#      stopped (#881): the proof's step 7 waits for the live panel to leave
+#      Live once no Readings arrive. The names and numbers are also in
 #      apps/ios/MeatGeekLiveUITests/BackgroundHandshake.swift;
 #   7. when the test failed, prints the app's request log (#656) as
 #      `app-request: ` lines;
@@ -142,6 +143,9 @@ cleanup() {
       kill "$sender_pid" 2>/dev/null || true
     fi
     wait "$sender_pid" 2>/dev/null || true
+  fi
+  # #881: also after the burst, which leaves the steady sender stopped.
+  if [ -f "$work/sent.jsonl" ]; then
     note "simdevice: stopped; it sent $(wc -l < "$work/sent.jsonl" | tr -d ' ') readings as $ACCEPTANCE_IOS_DEVICE_ID"
   fi
   if [ -n "$udid" ]; then
@@ -231,9 +235,11 @@ stop_sender() {
 }
 
 # #879: the proof's app is in the background. One device id holds one IoT
-# Hub connection, so the steady sender stops while the burst sends, then
-# starts again. The answer is written whole (a rename), so the test never
-# reads half of it.
+# Hub connection, so the steady sender stops before the burst sends. #881: it
+# does not start again: the burst is the run's last Reading, so the proof's
+# step 7 sees the live panel leave Live once 3 reading intervals have passed
+# (its wait starts during step 6's rollup wait). The answer is written whole
+# (a rename), so the test never reads half of it.
 send_burst() {
   local start now past rc=0
   # #891: past the claim's minute first (BURST_MINUTE_SKEW_S). `now` is
@@ -246,9 +252,8 @@ send_burst() {
   start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   simdevice --count "$BURST_COUNT" --smoker "$BURST_SMOKER" --start "$start" --step "$BURST_STEP" \
     >"$work/burst.jsonl" 2>"$work/burst.err" || rc=$?
-  start_sender
   if [ "$rc" -eq 0 ]; then
-    note "burst: sent $BURST_COUNT readings at $BURST_SMOKER °F stamped from $start, $BURST_STEP apart, while the app was in the background"
+    note "burst: sent $BURST_COUNT readings at $BURST_SMOKER °F stamped from $start, $BURST_STEP apart, while the app was in the background; no more readings this run (#881)"
     printf '%s readings from %s, %s apart\n' "$BURST_COUNT" "$start" "$BURST_STEP" >"$handshake/answer.tmp"
     mv "$handshake/answer.tmp" "$handshake/sent"
   else

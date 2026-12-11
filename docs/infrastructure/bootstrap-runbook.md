@@ -648,6 +648,24 @@ assignment create.
 and `dev.tfvars` sets `simulated_device_id = "meatgeek-dev-simulated-smoker"`, so
 the dev grant is on. Prod still does not set it.
 
+### Metrics workspace reader grant — re-run bootstrap BEFORE merging it (#881)
+
+`main.tf` declares `azurerm_role_assignment.app_deploy_metrics_reader`:
+`Monitoring Data Reader` for the app-deploy identity, scoped to the Azure Monitor
+workspace (`<prefix>-amw`) alone. The iOS Live Proof workflow, logged in as that
+identity, queries the workspace after the proof with the iOS alert rules' PromQL
+(`apps/ios/scripts/sign-in-metrics.mjs`) to see its own sign-in counted. The
+grant is `count`-guarded on `device_metrics_enabled` and
+`app_deploy_principal_object_id`, which `dev.tfvars` already sets both of, so it
+is on in dev from its merge; prod has no workspace.
+
+`Monitoring Data Reader` is in
+[`tf-managed-role-allowlist.tsv`](../../apps/infrastructure/bootstrap/tf-managed-role-allowlist.tsv)
+(shipped with GUID `PENDING`). So, before the pull request that adds it merges,
+re-run `./bootstrap.sh` as the operator from that branch: it resolves the role's
+GUID live and reconciles the condition in place. Merging first makes `Apply Dev
+Infrastructure` fail with `AuthorizationFailed` on the role assignment create.
+
 ### API device-twin writer grant — re-run bootstrap BEFORE setting `api_device_twin_writer_enabled` (HAR-56)
 
 `main.tf` declares `azurerm_role_assignment.functions_iothub_twin_contributor`:

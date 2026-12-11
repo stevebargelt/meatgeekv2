@@ -1,0 +1,512 @@
+name: iOS Live Proof
+
+# The live iOS proof, the web proof's twin, against whatever dev serves: daily,
+# on a push to main that changes the proof itself, and on demand. Never part of
+# Deploy Dev App and never blocks a deploy: on the macOS runner Microsoft's real
+# sign-in pages make its result say as much about the runner as the commit. The
+# real app, built from main's tip, signs in as the acceptance user with a TOTP
+# code, claims <simulated_device_id>-ios, starts a cook, sees a reading, stops
+# it and releases the device (apps/ios/MeatGeekLiveUITests via
+# apps/ios/scripts/run-live-proof.sh). Then it checks the run's sign-in reached
+# dev's Azure Monitor workspace, read with the iOS alert rules' PromQL
+# (apps/ios/scripts/sign-in-metrics.mjs, #881).
+#
+# #900: a pull request that changes the proof (the push paths below) links a
+# passing run on its branch, made by a dispatch from main that names it:
+#   gh workflow run ios-live-proof.yml --ref main -f ref=<branch>
+# and the push that merges it runs the proof again on main, so a break shows
+# within the hour rather than at the next morning's scheduled run.
+#
+# Never alongside the web proof: both use the same TOTP user, and Microsoft
+# refuses a reused code. `ios-acceptance` and Deploy Dev App's `web-acceptance`
+# share the job-level group `acceptance-user-totp`; each workflow admits one run
+# at a time, so the group never holds two pending and neither is cancelled.
+#
+# Credentials: this file always runs as main holds it. A dispatch from any ref
+# but main is refused (and the development environment admits only main). Only
+# a dispatch that names a branch builds unmerged code with the acceptance
+# user's secrets and the app-publish login: that branch's app, live tests,
+# runner script and simdevice. Dispatching needs write access to the
+# repository, which can push that branch anyway; the Claude App's token cannot
+# dispatch. See docs/development/live-acceptance.md and docs/development/ci-cd.md.
+on:
+  schedule:
+    # 09:17 UTC daily. Off the hour, as GitHub asks; GitHub may start it late.
+    - cron: '17 9 * * *'
+  # The proof's own files: a merge that changes them is proven on main at once.
+  push:
+    branches: [main]
+    paths:
+      - 'apps/ios/MeatGeekLiveUITests/**'
+      - 'apps/ios/scripts/run-live-proof.sh'
+      - '.github/workflows/ios-live-proof.yml'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch to build and prove (empty: main). Dispatch from main.'
+        required: false
+        default: ''
+        type: string
+
+# id-token: write  — azure/login mints an OIDC token for the dev app-publish
+#                    identity (development environment), to read dev Terraform
+#                    state, to manage the iOS device in IoT Hub and DPS, and
+#                    to query the Azure Monitor workspace (Monitoring Data
+#                    Reader on it alone, #881).
+# contents: read   — checkout.
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  NODE_VERSION: '24'
+  # Let corepack download the packageManager-pinned npm without an interactive prompt.
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+# One iOS proof at a time (see the header: this is what keeps the shared
+# acceptance-user-totp group to one iOS member).
+concurrency:
+  group: ios-live-proof
+  cancel-in-progress: false
+
+jobs:
+  # Which commit to build, and the dev resources the proof needs, read from
+  # dev Terraform state as Deploy Dev App's deploy job reads them.
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: development
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+      branch: ${{ steps.target.outputs.branch }}
+      iot_hub_hostname: ${{ steps.tfout.outputs.iot_hub_hostname }}
+      simulated_device_id: ${{ steps.tfout.outputs.simulated_device_id }}
+      dps_name: ${{ steps.tfout.outputs.dps_name }}
+      dps_id_scope: ${{ steps.tfout.outputs.dps_id_scope }}
+      device_metrics_query_endpoint: ${{ steps.tfout.outputs.device_metrics_query_endpoint }}
+    env:
+      # As Deploy Dev App's deploy job: Terraform reads dev state as the
+      # app-publish identity over OIDC.
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_CLIENT_ID: ${{ vars.AZURE_APP_DEPLOY_CLIENT_ID }}
+      ARM_USE_OIDC: 'true'
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: '0'
+    steps:
+      # schedule: the default branch's tip. push: the pushed commit on main.
+      # workflow_dispatch: the dispatched ref, which must be main, or, when the
+      # `ref` input names a branch, that branch's head (#900).
+      # libs/api-interfaces/src/lib/ios-live-proof-triggers.spec.ts runs this.
+      - name: Resolve the commit to build (main, or a branch named from main)
+        id: target
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ inputs.ref }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "Refusing: this proof runs from main only (got $REF). To prove a branch, dispatch from main with -f ref=<branch>." >&2
+            exit 1
+          fi
+          name=main
+          if [ -n "$BRANCH" ]; then
+            if ! printf '%s' "$BRANCH" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' \
+              || printf '%s' "$BRANCH" | grep -Eq '\.\.'; then
+              echo "Refusing: '$BRANCH' is not a branch name." >&2
+              exit 1
+            fi
+            SHA="$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq .object.sha)" || {
+              echo "Refusing: could not read branch '$BRANCH' in $REPO (gh's error above: no such branch, or the API failed)." >&2
+              exit 1
+            }
+            name="$BRANCH"
+          fi
+          printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || {
+            echo "Could not resolve the commit to build — refusing." >&2
+            exit 1
+          }
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "branch=$name" >> "$GITHUB_OUTPUT"
+          echo "Branch: $name, commit: $SHA"
+
+      - name: Checkout the commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '~1.9'
+          terraform_wrapper: false
+
+      - name: Azure login (OIDC — dev app-publish identity)
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_APP_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve IoT Hub, DPS, simulated device and metrics workspace (Terraform outputs)
+        id: tfout
+        working-directory: apps/infrastructure
+        run: |
+          set -euo pipefail
+          STATE_ACCOUNT="$(scripts/state-account-name.sh "$ARM_SUBSCRIPTION_ID")"
+          terraform init -input=false -reconfigure -lockfile=readonly \
+            -backend-config=environments/backend-dev.hcl \
+            -backend-config="storage_account_name=$STATE_ACCOUNT"
+          for OUT in iot_hub_hostname simulated_device_id dps_name dps_id_scope device_metrics_query_endpoint; do
+            VALUE="$(terraform output -raw "$OUT")"
+            if [ -z "$VALUE" ]; then
+              echo "Terraform output $OUT is empty — aborting." >&2
+              exit 1
+            fi
+            echo "$OUT=$VALUE" >> "$GITHUB_OUTPUT"
+            echo "$OUT: $VALUE"
+          done
+
+  # Never alongside Deploy Dev App's web-acceptance job (see the header).
+  ios-acceptance:
+    needs: resolve
+    concurrency:
+      group: acceptance-user-totp
+      cancel-in-progress: false
+    runs-on: macos-26
+    # The app's first build (packages, the OpenAPI generator) is most of it.
+    timeout-minutes: 45
+    environment: development
+    env:
+      XCODE_APP: /Applications/Xcode_26.6.app
+    steps:
+      - name: Checkout the commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      # As ci.yml's ios job.
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      # The leak check needs otplib, from the lockfile.
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Enable corepack (use packageManager-pinned npm)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: npm ci
+
+      # simdevice (HAR-40) sends the readings the app must show.
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/data-pusher/go.mod
+          cache: false
+
+      # HAR-176: as Deploy Dev App, the Go module cache ci.yml's
+      # `build-go (data-pusher)` saved on main. That job runs on Linux; the
+      # module cache is the same files on any OS, and actions/cache gives
+      # Linux and macOS the same cache version for the same path list when
+      # both have zstd (only Windows adds an OS component), so the restore can
+      # match here; its go-build half is Linux-only and goes unused.
+      # If it misses, the build downloads and says so; this proof is not a
+      # deploy gate either way.
+      - name: Restore the Go module cache (from CI on main)
+        id: go-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: Linux-go-data-pusher-${{ hashFiles('apps/data-pusher/go.mod', 'apps/data-pusher/go.sum') }}
+
+      - name: Build simdevice
+        env:
+          GO_MODULE_CACHE_HIT: ${{ steps.go-cache.outputs.cache-hit }}
+          GO_MODULE_CACHE_KEY: Linux-go-data-pusher-${{ hashFiles('apps/data-pusher/go.mod', 'apps/data-pusher/go.sum') }}
+        run: .github/scripts/build-simdevice.sh
+
+      # As ci.yml's ios job, keyed on the committed Package.resolved.
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ${{ runner.temp }}/DerivedData/SourcePackages
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ios/**/Package.resolved') }}
+
+      # Only to manage the iOS device in IoT Hub and DPS: the proof calls the
+      # API as the acceptance user, through the app, not as this identity.
+      - name: Azure login (OIDC — dev app-publish identity)
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_APP_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Pinned, never latest. Gives `az iot hub device-identity` and
+      # `az iot dps enrollment`, which enrol-device.sh calls.
+      - name: Install the azure-iot CLI extension
+        run: az extension add --name azure-iot --version 1.0.0 --yes
+
+      # The fourth standing device, <simulated_device_id>-ios, the proof's own:
+      # the same migration, `identity init`, enrol-device.sh and registration,
+      # with the same flags and reasons, as Deploy Dev App's web-acceptance step for -web
+      # (HAR-139). The proof claims it through the app; this only gives it its
+      # identity.
+      - name: Enrol the iOS device through DPS
+        env:
+          HUB: ${{ needs.resolve.outputs.iot_hub_hostname }}
+          DPS_HOST: ${{ needs.resolve.outputs.dps_name }}.azure-devices-provisioning.net
+          DEVICE: ${{ needs.resolve.outputs.simulated_device_id }}-ios
+          MEATGEEK_DPS_ID_SCOPE: ${{ needs.resolve.outputs.dps_id_scope }}
+        run: |
+          set -euo pipefail
+          err="$RUNNER_TEMP/ios-device-auth.err" rc=0
+          auth="$(az iot hub device-identity show --hub-name "$HUB" --device-id "$DEVICE" \
+            --auth-type login --query authentication.type -o tsv 2>"$err")" || rc=$?
+          if [ "$rc" -eq 0 ] && [ "$auth" = "sas" ]; then
+            az iot hub device-identity delete --hub-name "$HUB" --device-id "$DEVICE" \
+              --auth-type login -o none >/dev/null
+            echo "migrated $DEVICE"
+          elif [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || grep -q 'DeviceNotFound' "$err"; then
+            echo "ok $DEVICE"
+          else
+            echo "az iot hub device-identity show for device $DEVICE failed (exit $rc), and not because the device is missing:" >&2
+            cat "$err" >&2
+            exit 1
+          fi
+          dir="$RUNNER_TEMP/devices/$DEVICE"
+          mkdir -p "$RUNNER_TEMP/devices"
+          apps/data-pusher/dist/simdevice identity init --device-id "$DEVICE" \
+            --state-dir "$dir" > "$dir.pem"
+          apps/data-pusher/deploy/enrol-device.sh --device-id "$DEVICE" \
+            --certificate "$dir.pem" --auth-type login \
+            --dps "$DPS_HOST" --hub "$HUB"
+          if MEATGEEK_DEVICE_ID="$DEVICE" MEATGEEK_STATE_DIR="$dir" \
+            apps/data-pusher/dist/simdevice --twin --count 0 --timeout 2m >/dev/null 2>"$dir.register.log"; then
+            echo "registered $DEVICE"
+          else
+            echo "simdevice could not register device $DEVICE with DPS:" >&2
+            cat "$dir.register.log" >&2
+            exit 1
+          fi
+
+      # The runner reads the claim code, makes a throwaway simulator, builds,
+      # sends readings in the background for the length of the test and stops
+      # them on exit. The password and TOTP secret are repository secrets,
+      # which GitHub masks; the runner hands them to xcodebuild only as
+      # TEST_RUNNER_* variables, never on a command line. Its raw output goes
+      # to a file, NOT to this log: an XCTest failure can print a screen's
+      # elements, and a TOTP code or claim code is not something GitHub masks.
+      # Only the PASS/FAIL/SKIP, METRIC and runner lines are printed here; the
+      # whole log is printed further down once the leak check has passed it.
+      - name: Run the live iOS proof
+        id: proof
+        env:
+          ACCEPTANCE_USER_UPN: ${{ vars.ACCEPTANCE_USER_UPN }}
+          ACCEPTANCE_USER_PASSWORD: ${{ secrets.ACCEPTANCE_USER_PASSWORD }}
+          ACCEPTANCE_USER_TOTP_SECRET: ${{ secrets.ACCEPTANCE_USER_TOTP_SECRET }}
+          ACCEPTANCE_IOS_DEVICE_ID: ${{ needs.resolve.outputs.simulated_device_id }}-ios
+          ACCEPTANCE_DPS_ID_SCOPE: ${{ needs.resolve.outputs.dps_id_scope }}
+        run: |
+          set -euo pipefail
+          export ACCEPTANCE_IOS_STATE_DIR="$RUNNER_TEMP/devices/$ACCEPTANCE_IOS_DEVICE_ID"
+          export ACCEPTANCE_SIMDEVICE_BIN="$GITHUB_WORKSPACE/apps/data-pusher/dist/simdevice"
+          export ACCEPTANCE_RUN_ID="$GITHUB_RUN_ID"
+          export IOS_LIVE_RESULT_BUNDLE="$RUNNER_TEMP/ios-acceptance.xcresult"
+          export IOS_LIVE_DERIVED_DATA="$RUNNER_TEMP/DerivedData"
+          LOG="$RUNNER_TEMP/ios-acceptance.log"
+          # #881: the metrics check counts sign-ins from here on.
+          echo "since=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+          rc=0
+          apps/ios/scripts/run-live-proof.sh > "$LOG" 2>&1 || rc=$?
+          grep -E '^(PASS|FAIL|SKIP) |^METRIC |^run-live-proof: |^ *Executed [0-9]+ tests?' "$LOG" || true
+          exit "$rc"
+
+      # #881: logs in again for the metrics check. The first login's OIDC
+      # token expires minutes after it is minted, long before the proof ends,
+      # so az could not then exchange it for a token to a new resource
+      # (prometheus.monitor.azure.com; AADSTS700024).
+      - name: Azure login again for the metrics check (OIDC — dev app-publish identity)
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_APP_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # #881 (replaces owner check 433.42): the run's sign-in reached dev's
+      # Azure Monitor workspace, and the PromQL of the two iOS rules
+      # (ios-sign-in-success, ios-reading-to-screen) reads it, counted from
+      # just before the proof. Bounded by sign-in-metrics.mjs's wait for
+      # ingestion (INGESTION_BOUND_S, 240 s; the app exports every 30 s and the
+      # proof signs in minutes before it ends, so the first look usually
+      # holds). One PASS or FAIL line per query, naming it. The token is a
+      # step variable, never printed; the query names no secret.
+      - name: Check the run's sign-in reached the metrics workspace
+        env:
+          PROMETHEUS_QUERY_ENDPOINT: ${{ needs.resolve.outputs.device_metrics_query_endpoint }}
+          SINCE: ${{ steps.proof.outputs.since }}
+        run: |
+          set -euo pipefail
+          PROMETHEUS_TOKEN="$(az account get-access-token --resource https://prometheus.monitor.azure.com --query accessToken -o tsv)"
+          echo "::add-mask::$PROMETHEUS_TOKEN"
+          export PROMETHEUS_TOKEN
+          rc=0
+          node apps/ios/scripts/sign-in-metrics.mjs --since "$SINCE" | tee "$RUNNER_TEMP/ios-metrics.log" || rc=$?
+          exit "$rc"
+
+      # Proof step results and the METRIC line, also in the run summary.
+      - name: Write the iOS acceptance summary
+        if: always()
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+          BRANCH: ${{ needs.resolve.outputs.branch }}
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ios-acceptance.log"
+          {
+            echo "## Live iOS proof — the app in the simulator, against dev"
+            echo
+            # A pull request's Evidence links this run; this line shows it
+            # proved that branch's head.
+            echo "Branch \`$BRANCH\`, commit \`$SHA\`"
+            echo
+            if [ -s "$LOG" ]; then
+              echo '```'
+              # PASS/FAIL/SKIP lines (MeatGeekLiveUITests/LiveDriver.swift,
+              # LiveSteps) and `METRIC ios-push-ms <n>`.
+              grep -E '^(PASS|FAIL|SKIP) |^METRIC ' "$LOG" || true
+              # #881: the metrics check's PASS/FAIL lines, when it ran.
+              [ ! -s "$RUNNER_TEMP/ios-metrics.log" ] || cat "$RUNNER_TEMP/ios-metrics.log"
+              echo '```'
+            else
+              echo "The proof produced no output; see the job log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only the screenshots the proof itself takes, by name: 1-devices-tab,
+      # 2-cook-pushed-reading (the proof), 2b-chart-caught-up (#879),
+      # 2c-panel-left-live (#881), 3-cook-ended, and failure (only
+      # before Microsoft's sign-in sheet is open or once signed in, never of
+      # the claim form). XCTest also attaches text
+      # dumps of the screen's elements, which can hold a field's value; those
+      # are never copied out of the result bundle, and the bundle is never
+      # uploaded. On success the pushed-reading screenshot must be there.
+      - name: Export the proof's screenshots
+        if: always()
+        env:
+          PROOF_OUTCOME: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          BUNDLE="$RUNNER_TEMP/ios-acceptance.xcresult"
+          OUT="$RUNNER_TEMP/ios-acceptance-screenshots"
+          mkdir -p "$OUT"
+          if [ ! -d "$BUNDLE" ]; then
+            echo "No result bundle: the proof did not get as far as testing."
+            exit 0
+          fi
+          ALL="$(mktemp -d)"
+          xcrun xcresulttool export attachments --path "$BUNDLE" --output-path "$ALL" >/dev/null
+          /usr/bin/python3 -I - "$ALL" "$OUT" <<'PY'
+          import json, os, re, shutil, sys
+          src, out = sys.argv[1], sys.argv[2]
+          names = ("1-devices-tab", "2-cook-pushed-reading", "2b-chart-caught-up", "2c-panel-left-live", "3-cook-ended", "failure")
+          for test in json.load(open(os.path.join(src, "manifest.json"))):
+              for a in test.get("attachments", []):
+                  name = re.sub(r"_\d+_[0-9A-F-]{36}\.png$", "", a.get("suggestedHumanReadableName", ""))
+                  if name in names and a["exportedFileName"].endswith(".png"):
+                      shutil.copyfile(os.path.join(src, a["exportedFileName"]), os.path.join(out, name + ".png"))
+                      print(f"screenshot: {name}.png")
+          PY
+          rm -rf "$ALL"
+          if [ "$PROOF_OUTCOME" = "success" ] && [ ! -f "$OUT/2-cook-pushed-reading.png" ]; then
+            echo "The proof passed but its pushed-reading screenshot is not in the result bundle." >&2
+            exit 1
+          fi
+
+      # The HAR-44-style leak check (.github/scripts/web-acceptance-leak-check.cjs)
+      # over the runner's raw output (before GitHub's masking, so a masked
+      # secret is still caught): no connection-string key field, password,
+      # TOTP secret, TOTP code from any 30 s window the job can have run in,
+      # claim code, PEM private key block or JSON claim-code value. Line
+      # numbers only. It runs BEFORE the upload and the log below; exit 0 is
+      # clean, 1 a finding, 2 a check that could not finish. `checked` is set
+      # only on 0 or 1, and the upload needs it; the log is printed only on 0.
+      - name: Check the proof's output for leaked secrets
+        id: leak-check
+        if: always()
+        env:
+          ACCEPTANCE_USER_PASSWORD: ${{ secrets.ACCEPTANCE_USER_PASSWORD }}
+          ACCEPTANCE_USER_TOTP_SECRET: ${{ secrets.ACCEPTANCE_USER_TOTP_SECRET }}
+        run: |
+          set -euo pipefail
+          rc=0
+          node .github/scripts/web-acceptance-leak-check.cjs "$RUNNER_TEMP/ios-acceptance.log" || rc=$?
+          if [ "$rc" -le 1 ]; then
+            echo "checked=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
+
+      - name: Print the proof's full output (the leak check found nothing in it)
+        if: always() && steps.leak-check.outcome == 'success'
+        run: |
+          LOG="$RUNNER_TEMP/ios-acceptance.log"
+          if [ -f "$LOG" ]; then cat "$LOG"; else echo "No output: the proof did not run."; fi
+
+      # On success too: goal HAR-157 needs the screenshots. Screenshots only
+      # (see the export step), and only once the leak check has finished.
+      - name: Upload the proof's screenshots
+        if: always() && steps.leak-check.outputs.checked == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-acceptance-screenshots
+          path: ${{ runner.temp }}/ios-acceptance-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 30
+
+  # #365: a scheduled run that fails opens an issue labelled needs-triage, or
+  # comments on the open one, as test-repeat.yml's report job does. Before
+  # this, the proof failed four days running and nothing said so. A run on a
+  # push to main (#900) reports the same way: nobody started it by hand. A
+  # manual run is watched by whoever started it, so it reports nothing here.
+  # The title stays the one #761 was opened under, so both find that issue.
+  report:
+    needs: [resolve, ios-acceptance]
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'push') && ((needs.resolve.result != 'success' && needs.resolve.result != 'skipped') || (needs.ios-acceptance.result != 'success' && needs.ios-acceptance.result != 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update the live iOS proof's issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          title="ios-live-proof: the scheduled live iOS proof failed on main"
+          if [ "$EVENT" = "push" ]; then kind="live iOS proof on the push of"; else kind="scheduled live iOS proof on"; fi
+          body="The $kind \`${GITHUB_SHA:0:7}\` failed: $RUN_URL. The run summary has the failing step's FAIL line, and the screenshots artifact shows the screen it stopped on. A cook the run started is stopped by the proof's cleanup (its \`PASS\`/\`FAIL cleanup.\` line in the job log)."
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            | jq -r --arg t "$title" 'map(select(.title == $t)) | .[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label needs-triage --body "$body"
+          fi

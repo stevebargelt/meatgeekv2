@@ -57,6 +57,19 @@ enum LiveBound {
     /// Cosmos and that write. A run that comes back too early says so: the
     /// proof's pull to refresh then does not show the burst either.
     static let rollup: TimeInterval = 35
+    /// #881: from the runner's `sent` (the burst, the run's last Reading) to
+    /// the live badge reading Online or Offline. The panel is Live for 3
+    /// reading intervals after the Reading (90 s at the Device's default 30 s:
+    /// a claim stores the default), then reads the Device's state at its next
+    /// re-read of GET /devices (`deviceRereadInterval`, 30 s): 120 s, and 30 s
+    /// for that request on a cold Function App. Step 6's rollup wait and its
+    /// chart check spend about 40 s of it, so step 7 adds at most about 110 s.
+    static let leftLive: TimeInterval = 150
+    /// #881: how much older than the runner's `sent` the burst's Readings can
+    /// be: stamped from when its simdevice started, which connects to IoT Hub
+    /// first (a few seconds). A badge older than `sent` by more names an
+    /// earlier run's Reading.
+    static let readingFromThisRun: TimeInterval = 60
     /// `VerifyUITests.testCutsMilestones` (#737): from the screen showing the
     /// Milestone Pending to it showing Reached. The runner's 20 Readings, 2 s
     /// apart (40 s), then one `cook_changed` push. Measured 4.2 s (the second
@@ -459,5 +472,59 @@ final class LiveCleanup {
             note("FAIL cleanup. stop the cook this run left active: \(error)")
         }
         reported = true
+    }
+}
+
+/// #881: the cook screen's live badge as text: `ConnectionText` in
+/// MeatGeekKit writes "<state> · last Reading <age> ago", the age as
+/// `DurationText` writes it ("12 s", "1 min 40 s", "2 h 5 min").
+enum LiveBadgeText {
+    static let live = "Live"
+    static let online = "Online"
+    static let offline = "Offline"
+    static let unknown = "Status unknown"
+
+    struct Parsed: Equatable {
+        let word: String
+        let ageSeconds: Int
+        /// Online or Offline: the Device's state once the panel is not Live.
+        var leftLive: Bool { word == LiveBadgeText.online || word == LiveBadgeText.offline }
+    }
+
+    /// The badge's state word and the Reading's age in seconds, or nil when
+    /// it is not "<state> · last Reading <age> ago".
+    nonisolated static func parse(_ label: String) -> Parsed? {
+        let parts = label.components(separatedBy: " · last Reading ")
+        guard parts.count == 2, [live, online, offline, unknown].contains(parts[0]),
+            parts[1].hasSuffix(" ago"), let age = seconds(String(parts[1].dropLast(" ago".count)))
+        else { return nil }
+        return Parsed(word: parts[0], ageSeconds: age)
+    }
+
+    /// "12 s", "1 min 40 s" or "2 h 5 min", in seconds; nil for anything else.
+    nonisolated static func seconds(_ text: String) -> Int? {
+        let words = text.split(separator: " ").map(String.init)
+        guard !words.isEmpty, words.count % 2 == 0 else { return nil }
+        let unit = ["h": 3600, "min": 60, "s": 1]
+        var total = 0
+        for index in stride(from: 0, to: words.count, by: 2) {
+            guard let value = Int(words[index]), value >= 0, let scale = unit[words[index + 1]] else { return nil }
+            total += value * scale
+        }
+        return total
+    }
+
+    /// Why step 7 failed, from the badge's last label (nil: not in view).
+    nonisolated static func notLeft(_ last: String?) -> String {
+        guard let last else { return "no live badge in view" }
+        let said = "the live badge reads \"\(last)\": "
+        switch parse(last)?.word {
+        case .some(live):
+            return said + "it never left Live (a Reading still arrived, or the Device's reading interval is over 30 s)"
+        case .some(unknown):
+            return said + "it left Live, but no re-read of GET /devices said Online or Offline"
+        default:
+            return said + "not Online or Offline with the Reading's age"
+        }
     }
 }

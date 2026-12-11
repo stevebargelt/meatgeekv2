@@ -127,6 +127,9 @@ final class Proof {
     /// #461: step 4 answered a system alert with Allow (taken to be the
     /// notification prompt), so step 5 does not wait for the prompt.
     private var promptAnswered = false
+    /// #881: the live badge's label when step 5 saw the panel Live with a
+    /// reading, for step 7.
+    private var liveBadgeSeen: String?
     /// Called once, when step 1 (sign-in) has passed: the test case registers
     /// its interruption monitor for the rest of the run (#434, #450).
     var watchAlerts: () -> Void = {}
@@ -165,17 +168,21 @@ final class Proof {
         let startedAt = try steps.run("4. start a cook") { try startCook() }
         try steps.run("5. a pushed reading reaches the cook screen") { try pushedReading(since: startedAt) }
         if let dir = inputs.handshakeDir {
-            try steps.run("6. back from the background, the cook screen's chart shows the Readings sent meanwhile") {
+            let burstSent = try steps.run("6. back from the background, the cook screen's chart shows the Readings sent meanwhile") {
                 try catchUp(BackgroundHandshake(dir: dir))
+            }
+            try steps.run("7. with no more Readings, the live panel leaves Live for Online or Offline with the Reading's age") {
+                try leftLive(burstSent: burstSent)
             }
         } else {
             print("SKIP 6. back from the background: no \(LiveInputs.handshakeDirKey) (run-live-proof.sh sets it)")
+            print("SKIP 7. the live panel leaves Live: the Readings stop only after step 6's burst")
         }
-        try steps.run("7. stop the cook") {
+        try steps.run("8. stop the cook") {
             try stopCook()
             Live.screenshot(app, "3-cook-ended")
         }
-        try steps.run("8. release the device") { try release() }
+        try steps.run("9. release the device") { try release() }
     }
 
     /// On failure: a screenshot before Microsoft's sign-in sheet is open
@@ -365,6 +372,8 @@ final class Proof {
             else {
                 return nil
             }
+            // #881: step 7 checks it read "Live · last Reading <age> ago".
+            liveBadgeSeen = live.label
             let shown = "\(reading); \(Live.label(food1) ?? "Food 1, —")"
             guard let earlier = first else {
                 first = shown
@@ -401,7 +410,10 @@ final class Proof {
     /// pushed while the app had no connection. Each failure names its
     /// sub-step; when the chart misses the burst, a pull to refresh then tells
     /// the app's catch-up apart from a rollup that had not stored it yet.
-    func catchUp(_ handshake: BackgroundHandshake) throws {
+    ///
+    /// Returns when the proof read the runner's `sent`: the burst is the
+    /// run's last Reading (#881), so step 7's wait counts from then.
+    func catchUp(_ handshake: BackgroundHandshake) throws -> Date {
         let chart = app.descendants(matching: .any)[ID.chart]
         let lowest = { BackgroundHandshake.lowestSmoker(in: (try? chart.snapshot())?.value as? String) }
         let swipes = LiveScroll.reveal(limit: 3, shows: { chart.exists }, swipe: { app.swipeUp() })
@@ -441,6 +453,7 @@ final class Proof {
         log("The app is in the background; the runner sends the burst")
 
         let answer = LivePoll.find(by: Date().addingTimeInterval(LiveBound.burst)) { handshake.answer() }
+        let burstSent = Date()
         switch answer {
         case nil:
             throw LiveFailure("6c. the runner sent no burst within \(Int(LiveBound.burst)) s (no sent or failed file)")
@@ -466,7 +479,7 @@ final class Proof {
                 + "\(LiveSteps.seconds(since: returned)) s, with no pull to refresh")
             Live.screenshot(app, "2b-chart-caught-up")
             for _ in 0..<swipes { app.swipeDown() }
-            return
+            return burstSent
         }
         let shown = lowest().map { "\(Self.degrees($0)) °F" } ?? "no Smoker line"
         logConnection()
@@ -485,6 +498,57 @@ final class Proof {
                     : "a pull to refresh did not show it either, so the stored chart did not hold the burst "
                         + "\(Int(LiveBound.rollup)) s after it was sent (the rollup's lag, not the app)")
         )
+    }
+
+    /// #881 (replaces owner check 293.19): step 5 saw the live badge read
+    /// "Live · last Reading <age> ago" while Readings arrived. The burst of
+    /// step 6 was the run's last Reading (the runner does not start its
+    /// sender again), so once 3 reading intervals have passed the panel
+    /// leaves Live and, at its next re-read of the Device (every 30 s), says
+    /// Online or Offline with the Reading's age. The wait counts from the
+    /// runner's `sent` (`LiveBound.leftLive`), most of it already spent in
+    /// step 6's rollup wait. Each failure names its sub-step and what the
+    /// badge said.
+    func leftLive(burstSent: Date) throws {
+        let badge = app.staticTexts[ID.liveBadge]
+        guard let seen = liveBadgeSeen, LiveBadgeText.parse(seen)?.word == LiveBadgeText.live else {
+            throw LiveFailure(
+                "7a. while Readings arrived (step 5) the live badge read \(liveBadgeSeen.map { "\"\($0)\"" } ?? "nothing"), "
+                    + "not \"Live · last Reading <age> ago\""
+            )
+        }
+        log("While Readings arrived, the live badge read \"\(seen)\"")
+        _ = LiveScroll.reveal(limit: 5, shows: { badge.exists }, swipe: { app.swipeDown() })
+        var last: String?
+        let left = LivePoll.find(by: burstSent.addingTimeInterval(LiveBound.leftLive)) { () -> (String, Int)? in
+            // One snapshot, never `.exists` then `.label` (#761).
+            guard let shown = try? badge.snapshot() else { return nil }
+            last = shown.label
+            // The label says it, and so does the badge's state (`LiveBadge`'s
+            // accessibility value, `LivePanelState`).
+            guard let parsed = LiveBadgeText.parse(shown.label), parsed.leftLive,
+                let state = shown.value as? String, state == parsed.word.lowercased()
+            else { return nil }
+            return (shown.label, parsed.ageSeconds)
+        }
+        let since = Int(Date().timeIntervalSince(burstSent))
+        guard let found = left else {
+            throw LiveFailure(
+                "7b. \(Int(LiveBound.leftLive)) s after the run's last Reading was sent, "
+                    + LiveBadgeText.notLeft(last)
+            )
+        }
+        let (label, age) = found
+        // The burst's Reading, not an older one: the burst's stamps are at
+        // most `readingFromThisRun` before the runner's `sent`.
+        guard age <= since + Int(LiveBound.readingFromThisRun) else {
+            throw LiveFailure(
+                "7c. the live badge reads \"\(label)\", a Reading older than this run's last "
+                    + "(sent \(since) s ago)"
+            )
+        }
+        log("With no more Readings, the live badge reads \"\(label)\", \(since) s after the run's last Reading was sent")
+        Live.screenshot(app, "2c-panel-left-live")
     }
 
     /// An app state as step 6b logs it.
