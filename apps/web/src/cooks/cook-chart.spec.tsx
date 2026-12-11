@@ -1,24 +1,16 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Cook } from '../api/client';
-import {
-  BRISKET_BOX,
-  apiPath,
-  createFakeHubs,
-  installFetch,
-  installResizeObserver,
-  jsonResponse,
-  makeCook,
-  makeTemperature,
-  type RecordedRequest,
-} from '../test/fakes';
-import { renderPages } from '../test/render';
-import type { CookChart } from './chart-series';
+import { problemFromResponse } from '../api/problem';
+import { BRISKET_BOX, installResizeObserver, makeCook, makeTemperature } from '../test/fakes';
+import { buildChartSeries, type CookChart as StoredChart } from './chart-series';
+import { CookChart } from './cook-chart';
+import type { OpenCookChart } from './use-open-cook';
 
 const COOK = makeCook({ id: 'cook-1', startTime: '2026-11-20T14:00:00.000Z' });
 const COMPLETED: Cook = { ...COOK, status: 'completed', endTime: '2026-11-20T23:15:00.000Z' };
 
-const CHART: CookChart = {
+const CHART: StoredChart = {
   cookId: 'cook-1',
   deviceId: BRISKET_BOX.id,
   startTime: COOK.startTime,
@@ -37,30 +29,17 @@ const CHART: CookChart = {
   ],
 };
 
-interface Server {
-  cook: Cook;
-  /** Answers GET /cooks/cook-1/chart; `call` counts from 1. */
-  chart: (call: number) => Response;
+/** What useOpenCook returns for a stored chart, with `pushed` Readings, for `cook`. */
+function ready(
+  cook: Cook,
+  chart: StoredChart = CHART,
+  pushed: Parameters<typeof buildChartSeries>[1] = []
+): OpenCookChart {
+  return { status: 'loaded', seriesIn: unit => buildChartSeries(chart, pushed, unit, cook) };
 }
 
-/** The detail page's API: the cook, devices, the chart, and the live panel's calls. */
-function fakeServer(server: Server) {
-  let chartCalls = 0;
-  const fetch = installFetch((req: RecordedRequest) => {
-    const path = apiPath(req);
-    if (req.method === 'GET' && path === '/cooks/cook-1') return jsonResponse(200, server.cook);
-    if (req.method === 'GET' && path === '/cooks/cook-1/chart') return server.chart(++chartCalls);
-    if (path === '/devices') return jsonResponse(200, { devices: [BRISKET_BOX] });
-    if (path === `/devices/${BRISKET_BOX.id}`) return jsonResponse(200, BRISKET_BOX);
-    if (req.method === 'POST' && path === '/negotiate') {
-      return jsonResponse(200, { url: 'https://mg.service.signalr.net/client/', accessToken: 't' });
-    }
-    if (path === `/temperatures/current/${BRISKET_BOX.id}`) {
-      return jsonResponse(404, { error: 'NO_READINGS', message: 'No reading', requestId: 'r' });
-    }
-    return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
-  });
-  return { ...fetch, chartCalls: () => chartCalls };
+function draw(chart: OpenCookChart, unit: 'fahrenheit' | 'celsius' = 'fahrenheit') {
+  return render(<CookChart chart={chart} unit={unit} />);
 }
 
 function chartSection(): HTMLElement {
@@ -88,12 +67,11 @@ describe('cook chart', () => {
   afterEach(() => restoreResizeObserver());
 
   it('shows loading, then an SVG chart with one avg line per Probe Line present', async () => {
-    const api = fakeServer({ cook: COMPLETED, chart: () => jsonResponse(200, CHART) });
-    renderPages('/cooks/cook-1');
-
-    await screen.findByRole('heading', { name: 'Saturday brisket' });
+    const view = draw({ status: 'loading' });
     expect(within(chartSection()).getByText('Loading chart…')).toBeTruthy();
+    expect(chartSection().getAttribute('data-state')).toBe('loading');
 
+    view.rerender(<CookChart chart={ready(COMPLETED)} unit="fahrenheit" />);
     await waitFor(() => expect(avgLines()).toHaveLength(2));
     expect(chartSection().querySelector('svg')).not.toBeNull();
     expect(chartSection().querySelector('.chart-line-smoker')).not.toBeNull();
@@ -103,7 +81,6 @@ describe('cook chart', () => {
     const legend = chartSection().querySelector('.recharts-legend-wrapper');
     expect(legend?.textContent).toBe('SmokerFood 1');
     expect(chartSection().getAttribute('data-state')).toBe('loaded');
-    expect(api.chartCalls()).toBe(1);
   });
 
   it('draws the Smoker Target history as a step line after the Smoker line in the legend', async () => {
@@ -115,8 +92,7 @@ describe('cook chart', () => {
         { temperature: 275, setAt: '2026-11-20T14:40:00.000Z' },
       ],
     };
-    fakeServer({ cook, chart: () => jsonResponse(200, CHART) });
-    renderPages('/cooks/cook-1');
+    draw(ready(cook));
 
     await waitFor(() =>
       expect(chartSection().querySelector('.chart-line-smoker-target path')).not.toBeNull()
@@ -132,111 +108,49 @@ describe('cook chart', () => {
   });
 
   it('draws no Smoker Target line for a cook without one', async () => {
-    fakeServer({
-      cook: { ...COMPLETED, smokerTargets: [] },
-      chart: () => jsonResponse(200, CHART),
-    });
-    renderPages('/cooks/cook-1');
+    draw(ready({ ...COMPLETED, smokerTargets: [] }));
     await waitFor(() => expect(avgLines()).toHaveLength(2));
     expect(chartSection().querySelector('.chart-line-smoker-target')).toBeNull();
   });
 
-  it('shows "Chart not available" on 404', async () => {
-    fakeServer({
-      cook: COMPLETED,
-      chart: () => jsonResponse(404, { error: 'NOT_FOUND', message: 'Cook not found' }),
-    });
-    renderPages('/cooks/cook-1');
-    expect(await within(await screen.findByTestId('cook-chart')).findByText('Chart not available'));
+  it('draws the pushed Readings after the stored chart, in the unit it is given', async () => {
+    const pushedAt = '2026-11-20T16:00:30.000Z';
+    draw(
+      ready(COMPLETED, CHART, [makeTemperature({ timestamp: pushedAt, smokerTemp: 212 })]),
+      'celsius'
+    );
+    await waitFor(() => expect(avgLines()).toHaveLength(2));
+    const frame = chartSection().querySelector('.chart-frame') as HTMLElement;
+    expect(frame.getAttribute('data-rows')).toBe('3');
+    expect(frame.getAttribute('data-last-t')).toBe(String(Date.parse(pushedAt)));
+    expect(chartSection().textContent).toContain('°C');
+  });
+
+  it('shows "Chart not available"', () => {
+    draw({ status: 'not-available' });
+    expect(within(chartSection()).getByText('Chart not available')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows the problem on 500, and Retry fetches the chart again', async () => {
-    const api = fakeServer({
-      cook: COMPLETED,
-      chart: call =>
-        call === 1
-          ? jsonResponse(500, {
-              error: 'INTERNAL_SERVER_ERROR',
-              message: 'Something broke',
-              requestId: 'req-500',
-            })
-          : jsonResponse(200, CHART),
-    });
-    renderPages('/cooks/cook-1');
+  it('shows the problem, and Retry calls retry', async () => {
+    const retry = jest.fn();
+    const response = new Response(null, { status: 500 });
+    const problem = problemFromResponse(
+      { error: 'INTERNAL_SERVER_ERROR', message: 'Something broke', requestId: 'req-500' },
+      response
+    );
+    draw({ status: 'error', problem, retry });
 
-    const alert = await screen.findByRole('alert');
+    const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('Something broke');
     expect(alert.textContent).toContain('req-500');
     await userEvent.click(within(chartSection()).getByRole('button', { name: 'Retry' }));
-
-    await waitFor(() => expect(avgLines()).toHaveLength(2));
-    expect(api.chartCalls()).toBe(2);
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('shows "No readings yet" when the chart has no points', async () => {
-    fakeServer({ cook: COMPLETED, chart: () => jsonResponse(200, { ...CHART, points: [] }) });
-    renderPages('/cooks/cook-1');
-    expect(await within(await screen.findByTestId('cook-chart')).findByText('No readings yet'));
+  it('shows "No readings yet" when the chart has no points', () => {
+    draw(ready(COMPLETED, { ...CHART, points: [] }));
+    expect(within(chartSection()).getByText('No readings yet')).toBeTruthy();
     expect(chartSection().querySelector('svg')).toBeNull();
-  });
-
-  it("appends a temperature pushed over the page's one hub connection, and refetches when the cook completes", async () => {
-    const server: Server = { cook: COOK, chart: () => jsonResponse(200, CHART) };
-    const api = fakeServer(server);
-    const hubs = createFakeHubs();
-    renderPages('/cooks/cook-1', { createHub: hubs.createHub });
-
-    await waitFor(() => expect(avgLines()).toHaveLength(2));
-    await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
-    const frame = () => chartSection().querySelector('.chart-frame') as HTMLElement;
-    expect(frame().getAttribute('data-rows')).toBe('2');
-
-    // After the last bucket ([15:00, 16:00)): appended. Inside it: already counted.
-    act(() =>
-      hubs.latest().emit('temperature', makeTemperature({ timestamp: '2026-11-20T15:30:00.000Z' }))
-    );
-    expect(frame().getAttribute('data-rows')).toBe('2');
-    const pushedAt = '2026-11-20T16:00:30.000Z';
-    act(() =>
-      hubs.latest().emit('temperature', makeTemperature({ timestamp: pushedAt, food2Temp: 70 }))
-    );
-    expect(frame().getAttribute('data-rows')).toBe('3');
-    expect(frame().getAttribute('data-last-t')).toBe(String(Date.parse(pushedAt)));
-    // food2 is only in the pushed row, and gets its own line.
-    await waitFor(() => expect(avgLines()).toHaveLength(3));
-
-    // Another device's reading never reaches the chart.
-    act(() =>
-      hubs
-        .latest()
-        .emit(
-          'temperature',
-          makeTemperature({ deviceId: 'offset-1', timestamp: '2026-11-20T16:05:00.000Z' })
-        )
-    );
-    expect(frame().getAttribute('data-rows')).toBe('3');
-
-    // The live panel's connection is the page's only one.
-    expect(hubs.createHub).toHaveBeenCalledTimes(1);
-    expect(api.requests.filter(r => apiPath(r) === '/negotiate')).toHaveLength(1);
-
-    // The cook ends: the chart is read again, once.
-    server.cook = COMPLETED;
-    act(() =>
-      hubs.latest().emit('cook_stopped', {
-        type: 'cook_stopped',
-        timestamp: '2026-11-20T23:15:00.000Z',
-        messageId: '6c0f8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11',
-        deviceId: BRISKET_BOX.id,
-        userId: COOK.userId,
-        correlation: { id: 'req-1' },
-        payload: COMPLETED,
-      })
-    );
-    await waitFor(() => expect(screen.queryByTestId('cook-live-panel')).toBeNull());
-    await waitFor(() => expect(api.chartCalls()).toBe(2));
-    expect(hubs.createHub).toHaveBeenCalledTimes(1);
   });
 });

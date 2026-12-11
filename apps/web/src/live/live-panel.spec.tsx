@@ -10,7 +10,6 @@ import {
   installFetch,
   jsonResponse,
   makeCook,
-  makeCookChanged,
   makeTemperature,
   recordingSink,
   trackGets,
@@ -21,7 +20,6 @@ import { createTestClient, renderPages } from '../test/render';
 import type { components } from '@meatgeekv2/api-specs/types';
 import { setTelemetrySink } from '../telemetry/telemetry';
 import { TRACEPARENT } from '../telemetry/traceparent';
-import { HubFactoryProvider } from './hub-context';
 import { LivePanel } from './live-panel';
 
 type TemperatureReading = components['schemas']['TemperatureReading'];
@@ -247,7 +245,6 @@ describe('live cook panel', () => {
   ])(
     "a device read that %s after the panel moved to another cook's device is not used (#649)",
     async (_, late: () => Response | Promise<Response>) => {
-      const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
       const held = deferred<void>();
       installFetch(req => {
         const path = apiPath(req);
@@ -264,22 +261,19 @@ describe('live cook panel', () => {
         }
         return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
       });
-      const hubs = createFakeHubs();
       const client = createTestClient();
-      const panelFor = (cook: Cook) => (
+      const panelFor = (deviceId: string, reading?: TemperatureReading) => (
         <ApiProvider client={client}>
-          <HubFactoryProvider createHub={hubs.createHub}>
-            <LivePanel cook={cook} onCookStopped={jest.fn()} onCookChanged={jest.fn()} />
-          </HubFactoryProvider>
+          <LivePanel deviceId={deviceId} reading={reading} status="connected" />
         </ApiProvider>
       );
-      const view = render(panelFor(COOK));
-      await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
-
-      view.rerender(panelFor(OTHER));
-      await waitFor(() => expect(hubs.hubs.length).toBe(2));
-      await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
-      push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 212 });
+      const view = render(panelFor(BRISKET_BOX.id));
+      view.rerender(
+        panelFor(
+          OFFSET.id,
+          makeTemperature({ deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 212 })
+        )
+      );
       await waitFor(() => expect(channel('smoker')).toBe('212 °F'));
 
       await act(async () => {
@@ -450,7 +444,6 @@ describe('live cook panel', () => {
   });
 
   it("moving to another cook's Device shows no temperature until it is read, and says so when that read fails", async () => {
-    const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
     const other = deferred<Response>();
     installFetch(req => {
       const path = apiPath(req);
@@ -467,22 +460,23 @@ describe('live cook panel', () => {
       }
       return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
     });
-    const hubs = createFakeHubs();
     const client = createTestClient();
-    const panelFor = (cook: Cook) => (
+    const panelFor = (deviceId: string, reading: TemperatureReading) => (
       <ApiProvider client={client}>
-        <HubFactoryProvider createHub={hubs.createHub}>
-          <LivePanel cook={cook} onCookStopped={jest.fn()} onCookChanged={jest.fn()} />
-        </HubFactoryProvider>
+        <LivePanel deviceId={deviceId} reading={reading} status="connected" />
       </ApiProvider>
     );
-    const view = render(panelFor(COOK));
-    await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
-    push(hubs, { timestamp: nowIso(), smokerTemp: 225 });
+    const view = render(
+      panelFor(BRISKET_BOX.id, makeTemperature({ timestamp: nowIso(), smokerTemp: 225 }))
+    );
     await waitFor(() => expect(channel('smoker')).toBe('225 °F'));
 
-    view.rerender(panelFor(OTHER));
-    await waitFor(() => expect(hubs.hubs.length).toBe(2));
+    view.rerender(
+      panelFor(
+        OFFSET.id,
+        makeTemperature({ deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 225 })
+      )
+    );
     expect(channel('smoker')).toBe('—');
 
     await act(async () => {
@@ -717,148 +711,6 @@ describe('live cook panel', () => {
       expect(channel('smoker')).toBe('225 °F');
       expect(metrics).toEqual([]);
     });
-  });
-
-  it('passes each temperature message it accepts to onReading, and no other', async () => {
-    fakeServer({ cook: COOK, device: device() });
-    const hubs = createFakeHubs();
-    const onReading = jest.fn();
-    render(
-      <ApiProvider client={createTestClient()}>
-        <HubFactoryProvider createHub={hubs.createHub}>
-          <LivePanel
-            cook={COOK}
-            onCookStopped={jest.fn()}
-            onCookChanged={jest.fn()}
-            onReading={onReading}
-          />
-        </HubFactoryProvider>
-      </ApiProvider>
-    );
-    await waitFor(() => expect(hubs.latest().start).toHaveBeenCalled());
-    await waitFor(() => expect(state()).toBe('unknown'));
-
-    push(hubs, { deviceId: OFFSET.id, timestamp: nowIso(), smokerTemp: 999 });
-    expect(onReading).not.toHaveBeenCalled();
-
-    const first = makeTemperature({ timestamp: nowIso(), smokerTemp: 226 });
-    const second = makeTemperature({ timestamp: nowIso(1000), smokerTemp: 227 });
-    act(() => hubs.latest().emit('temperature', first));
-    act(() => hubs.latest().emit('temperature', second));
-    expect(onReading.mock.calls).toEqual([[first], [second]]);
-    // The backfill (GET /temperatures/current) is not a pushed message.
-    expect(channel('smoker')).toBe('227 °F');
-  });
-
-  it("a backfill that answers after the panel moved to another cook's device is not shown", async () => {
-    const OTHER = makeCook({ id: 'cook-2', deviceId: OFFSET.id });
-    const late = deferred<Response>();
-    // GET /temperatures/current/{deviceId} (BRISKET_BOX's answers late, OFFSET
-    // has no reading yet), GET /devices/{deviceId} and POST /negotiate.
-    const api = installFetch(req => {
-      const path = apiPath(req);
-      if (path === `/temperatures/current/${BRISKET_BOX.id}`) return late.promise;
-      if (path === `/temperatures/current/${OFFSET.id}`) {
-        return jsonResponse(404, { error: 'NO_READINGS', message: 'No reading' });
-      }
-      if (path === `/devices/${BRISKET_BOX.id}`) return jsonResponse(200, device());
-      if (path === `/devices/${OFFSET.id}`) return jsonResponse(200, OFFSET);
-      if (req.method === 'POST' && path === '/negotiate') {
-        return jsonResponse(200, {
-          url: 'https://mg.service.signalr.net/client/',
-          accessToken: 't',
-        });
-      }
-      return jsonResponse(500, { error: 'INTERNAL_SERVER_ERROR', message: 'unexpected' });
-    });
-    const backfillsOf = (id: string) =>
-      api.requests.filter(r => apiPath(r) === `/temperatures/current/${id}`).length;
-    const hubs = createFakeHubs();
-    const { client, gets } = trackGets(createTestClient());
-    const panelFor = (cook: Cook) => (
-      <ApiProvider client={client}>
-        <HubFactoryProvider createHub={hubs.createHub}>
-          <LivePanel cook={cook} onCookStopped={jest.fn()} onCookChanged={jest.fn()} />
-        </HubFactoryProvider>
-      </ApiProvider>
-    );
-    const view = render(panelFor(COOK));
-    await waitFor(() => expect(backfillsOf(BRISKET_BOX.id)).toBe(1));
-
-    view.rerender(panelFor(OTHER));
-    expect(hubs.hubs[0].stop).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(backfillsOf(OFFSET.id)).toBe(1));
-    await waitFor(() => expect(state()).toBe('unknown'));
-
-    late.resolve(
-      jsonResponse(200, { deviceId: BRISKET_BOX.id, timestamp: nowIso(), smokerTemp: 999 })
-    );
-    let answer: unknown;
-    await act(async () => {
-      answer = await gets(BACKFILL)[0];
-    });
-    expect(answer).toMatchObject({ data: { smokerTemp: 999 } });
-    expect(channel('smoker')).toBe('—');
-    expect(state()).toBe('unknown');
-  });
-
-  it('after unmount, messages from the fake hub reach neither the panel nor its callbacks', async () => {
-    fakeTimers();
-    const api = fakeServer({ cook: COOK, device: device() });
-    const hubs = createFakeHubs();
-    const onReading = jest.fn();
-    const onCookStopped = jest.fn();
-    const onCookChanged = jest.fn();
-    const { client, gets } = trackGets(createTestClient());
-    const view = render(
-      <ApiProvider client={client}>
-        <HubFactoryProvider createHub={hubs.createHub}>
-          <LivePanel
-            cook={COOK}
-            onCookStopped={onCookStopped}
-            onCookChanged={onCookChanged}
-            onReading={onReading}
-          />
-        </HubFactoryProvider>
-      </ApiProvider>
-    );
-    await waitFor(() => expect(state()).toBe('unknown'));
-    await waitFor(() => expect(api.backfills()).toBe(1));
-    const hub = hubs.latest();
-
-    view.unmount();
-    expect(hub.stop).toHaveBeenCalledTimes(1);
-    act(() => {
-      hub.reconnecting();
-      hub.emit('temperature', makeTemperature({ timestamp: nowIso(), smokerTemp: 230 }));
-      hub.emit('cook_stopped', {
-        type: 'cook_stopped',
-        timestamp: nowIso(),
-        messageId: '6c0f8a43-8d9b-4f4f-9d3e-2b1d7a1f0c11',
-        deviceId: BRISKET_BOX.id,
-        userId: COOK.userId,
-        correlation: { id: 'req-1' },
-        payload: COMPLETED,
-      });
-      hub.emit('cook_changed', makeCookChanged(COOK));
-      hub.reconnected();
-      hub.close();
-    });
-
-    expect(onReading).not.toHaveBeenCalled();
-    expect(onCookStopped).not.toHaveBeenCalled();
-    expect(onCookChanged).not.toHaveBeenCalled();
-    expect(hub.stop).toHaveBeenCalledTimes(1);
-    // reconnected would send a backfill GET at once, and close would set a
-    // timer to negotiate again: neither happened, even after a minute.
-    expect(gets(BACKFILL)).toHaveLength(1);
-    expect(jest.getTimerCount()).toBe(0);
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(60_000);
-    });
-    expect(api.backfills()).toBe(1);
-    expect(api.negotiations()).toBe(1);
-    expect(hubs.hubs).toHaveLength(1);
   });
 
   it('unmount stops the connection and leaves no timers running', async () => {

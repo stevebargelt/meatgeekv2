@@ -18,7 +18,6 @@ export type CutInput = components['schemas']['CutInput'];
 export type MilestoneInput = components['schemas']['MilestoneInput'];
 export type FoodPort = components['schemas']['FoodPort'];
 export type Alarm = components['schemas']['Alarm'];
-export type CookStatus = components['schemas']['CookStatus'];
 export type StartCookRequest = components['schemas']['StartCookRequest'];
 export type UpdateCookTargetsRequest = components['schemas']['UpdateCookTargetsRequest'];
 type CookListResponse = components['schemas']['CookListResponse'];

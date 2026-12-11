@@ -502,17 +502,10 @@
   "apps/web/src/cooks/cook-chart.spec.tsx": {
     "@typescript-eslint/consistent-type-assertions": 2
   },
-  "apps/web/src/cooks/cook-chart.tsx": {
-    "@typescript-eslint/no-floating-promises": 1
-  },
   "apps/web/src/cooks/cook-detail-page.spec.tsx": {
     "@typescript-eslint/consistent-type-assertions": 16,
     "@typescript-eslint/no-misused-promises": 1,
     "@typescript-eslint/no-non-null-assertion": 3
-  },
-  "apps/web/src/cooks/cook-detail-page.tsx": {
-    "@typescript-eslint/no-floating-promises": 1,
-    "@typescript-eslint/no-misused-promises": 1
   },
   "apps/web/src/cooks/cooks-page.spec.tsx": {
     "@typescript-eslint/consistent-type-assertions": 3

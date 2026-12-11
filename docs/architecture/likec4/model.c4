@@ -743,27 +743,37 @@ model {
         description 'Devices page: GET /devices with one GET /cooks?status=active for the page, rename (PATCH /devices/{id}) and release (DELETE /devices/{id}). A device is added only on the claim page, with the code it shows (POST /devices/claim).'
       }
       cooks = component 'cooks' {
-        description 'Cooks list (GET /cooks, "Load more" by continuation token), the start form (POST /cooks with a client-generated id, one per intent, so a retry is idempotent), the cook detail page (GET /cooks/{cookId}), stop (POST /cooks/{cookId}/stop), editing the targets of a running cook (PUT /cooks/{cookId}/targets) and acknowledging a Milestone or an Alarm.'
+        description 'Cooks list (GET /cooks, "Load more" by continuation token), the start form (POST /cooks with a client-generated id, one per intent, so a retry is idempotent), the cook detail page (drawn from the open Cook), stop (POST /cooks/{cookId}/stop), editing the targets of a running cook (PUT /cooks/{cookId}/targets) and acknowledging a Milestone or an Alarm.'
       }
-      livePanel = component 'live panel' {
+      openCook = component 'open Cook (useOpenCook)' {
         technology '@microsoft/signalr 8.0.17'
         description '''
-          POST /negotiate, then one hub connection with `withAutomaticReconnect`; when that gives
-          up and the connection closes it negotiates again with backoff (2, 5, 10, then 30 s).
-          After every connect and reconnect it backfills from
-          `GET /temperatures/current/{deviceId}`. States: the Device's `live` (a Reading within 3 x the
-          device `pollingInterval`), else `online`, `offline` or `unknown` from GET /devices/{id},
-          and the app's own `connecting`, `reconnecting` and `signed-out`.
+          Everything an open cook detail page knows about its Cook, with the ordering rules written
+          once (#871): GET /cooks/{cookId}, read again after a `cook_changed` or `cook_stopped` push
+          (the read started last wins; a failed one falls back to the pushed Cook); while the Cook
+          is Active, POST /negotiate, then one hub connection with `withAutomaticReconnect`, which
+          negotiates again with backoff (2, 5, 10, then 30 s) when it closes; after every connect
+          and reconnect a backfill from `GET /temperatures/current/{deviceId}` (an older Reading
+          never replaces a newer one); GET /cooks/{cookId}/chart on opening, when the Cook's status
+          changes and on Retry, with the pushed Readings appended (at most 2,000). Values in °F.
+        '''
+      }
+      livePanel = component 'live panel' {
+        description '''
+          A view of the open Cook's latest Reading and connection status. States: the Device's
+          `live` (a Reading within 3 x the device `pollingInterval`), else `online`, `offline` or
+          `unknown` from GET /devices/{id}, and the app's own `connecting`, `reconnecting` and
+          `signed-out`.
         '''
       }
       chart = component 'chart' {
         technology 'recharts'
-        description 'GET /cooks/{cookId}/chart: one avg line per Probe Line with a min/max band, from the server-side rollups. Readings pushed to the live panel are appended to it.'
+        description 'A view of the open Cook\'s chart: one avg line per Probe Line with a min/max band, from the server-side rollups, with the pushed Readings after it, in the Device\'s unit.'
       }
 
-      livePanel -> chart 'pushed readings'
-      cooks -> livePanel 'the cook device'
-      cooks -> chart 'the cook'
+      cooks -> openCook 'the cook id'
+      openCook -> livePanel 'the latest Reading, the connection status'
+      openCook -> chart 'the chart'
     }
 
     // Telemetry: the storage path is live end to end.
@@ -836,7 +846,7 @@ model {
     apns -> mobile.notifications 'Time Sensitive target notification' {
       description "The app registers its token with POST /users/me/push-tokens (#245). Proven on dev without a phone: a made-up token is deleted when Apple answers its notification BadDeviceToken. Delivery to a phone is not proven yet: the owner's iPhone check (the steps in apps/ios/README.md) proves it."
     }
-    cloud.realtime -> web.livePanel 'temperature, cook_stopped, cook_changed' {
+    cloud.realtime -> web.openCook 'temperature, cook_stopped, cook_changed' {
       technology 'WebSockets, @microsoft/signalr'
     }
     cloud.realtime -> mobile.livePanel 'temperature, cook_stopped, cook_changed' {
@@ -954,14 +964,17 @@ model {
     web.cooks -> cloud.api.cooks 'GET, POST /cooks; GET /cooks/{cookId}; POST /cooks/{cookId}/stop; PUT /cooks/{cookId}/targets; acknowledge a Milestone or an Alarm' {
       description 'Operations: listCooks, startCook, getCook, stopCook, updateCookTargets, acknowledgeMilestone, acknowledgeAlarm.'
     }
+    web.openCook -> cloud.api.cooks 'GET /cooks/{cookId} (on opening and after a push); GET /cooks/{cookId}/chart' {
+      description 'Operations: getCook, getCookChart.'
+    }
     web.shell -> entra 'auth code + PKCE (MSAL), no secret'
-    web.livePanel -> cloud.api.negotiate 'POST /negotiate' {
+    web.openCook -> cloud.api.negotiate 'POST /negotiate' {
       description 'Operations: negotiate.'
     }
-    web.livePanel -> cloud.realtime 'connects as the signed-in user' {
+    web.openCook -> cloud.realtime 'connects as the signed-in user' {
       technology 'WebSockets, @microsoft/signalr, withAutomaticReconnect'
     }
-    web.livePanel -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)' {
+    web.openCook -> cloud.api.temperatures 'GET /temperatures/current/{deviceId} (backfill)' {
       description 'Operations: getCurrentTemperatures.'
     }
     web.livePanel -> cloud.api.devices 'GET /devices/{id} (unit, polling interval and Device state, read again every 30 s while not Live)' {
@@ -969,9 +982,6 @@ model {
     }
     web.devices -> cloud.api.cooks 'GET /cooks?status=active (which Devices are cooking)' {
       description 'Operations: listCooks.'
-    }
-    web.chart -> cloud.api.cooks 'GET /cooks/{cookId}/chart' {
-      description 'Operations: getCookChart.'
     }
     web.cooks -> cloud.api.devices 'GET /devices (Device names on the cooks list and a cook, the start form\'s Devices)' {
       description 'Operations: getDevices.'

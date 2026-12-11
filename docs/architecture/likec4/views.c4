@@ -50,7 +50,7 @@ views {
     include ingest.*, observability.*
     include api.cooks, api.negotiate, api.broadcast, api.targets, api.activityRestart, api.rollup, data.temperatureRollups
     include meatgeek.edge, meatgeek.edge.pusher.twin, meatgeek.mobile, meatgeek.web, entra
-    include meatgeek.web.livePanel, meatgeek.web.chart, meatgeek.mobile.livePanel, meatgeek.mobile.chart, meatgeek.mobile.notifications, meatgeek.mobile.lockScreen
+    include meatgeek.web.openCook, meatgeek.web.livePanel, meatgeek.web.chart, meatgeek.mobile.livePanel, meatgeek.mobile.chart, meatgeek.mobile.notifications, meatgeek.mobile.lockScreen
     include delivery.simdevice, operator
   }
 
@@ -208,7 +208,7 @@ views {
         the device owner, read once per device per batch (HAR-81).
       '''
     }
-    meatgeek.cloud.realtime -> meatgeek.web.livePanel 'temperature' {
+    meatgeek.cloud.realtime -> meatgeek.web.openCook 'temperature' {
       notes '**Live.** To the browser of the owner, when a cook detail page is open. `METRIC web-push-ms` 510 (run 44837747351).'
       navigateTo watchCook
     }
@@ -241,27 +241,30 @@ views {
     meatgeek.web.shell -> entra 'token (silent)' {
       notes '`acquireTokenSilent` for `access_as_user` (cache, then refresh token); every API call carries it as a bearer token.'
     }
-    meatgeek.web.cooks -> meatgeek.cloud.api.cooks 'GET /cooks/{cookId}'
-    meatgeek.web.chart -> meatgeek.cloud.api.cooks 'GET /cooks/{cookId}/chart' {
+    meatgeek.web.cooks -> meatgeek.web.openCook 'useOpenCook(cookId)'
+    meatgeek.web.openCook -> meatgeek.cloud.api.cooks 'GET /cooks/{cookId}'
+    meatgeek.web.openCook -> meatgeek.cloud.api.cooks 'GET /cooks/{cookId}/chart' {
       notes 'Read from the rollups, never the raw readings: at most 720 points, one avg line per Probe Line with a min/max band. A 12 h cook costs 6.19 RU (`METRIC chart-ru-12h`, budget 40).'
     }
     meatgeek.cloud.api.repos -> meatgeek.cloud.data.temperatureRollups 'one query' {
       notes 'Single-partition (partition = deviceId) over the hours the cook covers, about 13 documents for 12 h.'
     }
-    meatgeek.web.livePanel -> meatgeek.cloud.api.negotiate 'POST /negotiate'
-    meatgeek.web.livePanel -> meatgeek.cloud.realtime 'connect'
+    meatgeek.web.openCook -> meatgeek.cloud.api.negotiate 'POST /negotiate'
+    meatgeek.web.openCook -> meatgeek.cloud.realtime 'connect'
     meatgeek.edge.pusher.iot -> meatgeek.cloud.ingest.iothub 'reading'
     meatgeek.cloud.ingest.iothub -> meatgeek.cloud.ingest.eventhub 'eventhub-realtime-route'
     meatgeek.cloud.ingest.eventhub -> meatgeek.cloud.api.broadcast 'Event Hub trigger'
     meatgeek.cloud.api.broadcast -> meatgeek.cloud.realtime 'to the owner userId'
-    meatgeek.cloud.realtime -> meatgeek.web.livePanel 'temperature' {
+    meatgeek.cloud.realtime -> meatgeek.web.openCook 'temperature' {
       notes '''
         `METRIC web-push-ms` 510 (run 44837747351), from the reading timestamp to the browser
         showing it. The panel is Live while the Reading is at most 3 x the device `pollingInterval` old;
         otherwise it shows Online or Offline from the API with the Reading's age.
       '''
     }
-    meatgeek.web.livePanel -> meatgeek.cloud.api.temperatures 'GET current (backfill after reconnect)' {
+    meatgeek.web.openCook -> meatgeek.web.livePanel 'the latest Reading'
+    meatgeek.web.openCook -> meatgeek.web.chart 'a chart row'
+    meatgeek.web.openCook -> meatgeek.cloud.api.temperatures 'GET current (backfill after reconnect)' {
       notes 'After every connect and reconnect, so a reading missed while disconnected is shown.'
     }
     meatgeek.cloud.ingest.iothub -> meatgeek.cloud.data.temperatures 'cosmos-storage-route'
