@@ -80,6 +80,13 @@ that nothing happened. A test fails it after each step and retries.
 A test, gate, alert or health check is shown failing at least once: break the thing it guards and watch it go red.
 "Could not look", "skipped" and "found nothing" are failures, never a pass. An exit code means one thing.
 
+A changed live proof is shown running, not just compiling. A pull request that changes
+`apps/ios/MeatGeekLiveUITests/`, `apps/ios/scripts/run-live-proof.sh` or `.github/workflows/ios-live-proof.yml` links in
+its Evidence a passing iOS Live Proof run on its branch's head, started with
+`gh workflow run ios-live-proof.yml --ref main -f ref=<branch>` (the run summary names the branch and commit). A missing
+run, or one on an older commit than the last that changed those paths, is a finding. Pull request CI only builds that
+proof, so #889's change first ran, and failed (#899), at the next day's scheduled run.
+
 ## Changed lines kill their mutants
 
 Every uncovered or surviving mutant the mutation comment lists on a changed line is a finding. Fix it with a test that

@@ -1472,9 +1472,17 @@ HAR-157) proves the **iOS app** the same way: the real
 app (`apps/ios`, not its UI test mode), built for an iPhone simulator from
 `main`'s tip, against whatever the dev API is serving. It is the
 `ios-acceptance` job of `.github/workflows/ios-live-proof.yml`, which runs
-**once a day** (09:17 UTC, `cron: '17 9 * * *'`) and on `workflow_dispatch`
-from `main` (see
+**once a day** (09:17 UTC, `cron: '17 9 * * *'`), on a push to `main` that
+changes the proof itself, and on `workflow_dispatch` from `main` (see
 [CI/CD → Live iOS proof](ci-cd.md#live-ios-proof-har-169-har-170)).
+
+A pull request that changes the proof (`apps/ios/MeatGeekLiveUITests/`,
+`apps/ios/scripts/run-live-proof.sh` or `ios-live-proof.yml`) links a passing
+run on its branch in its Evidence (#900):
+`gh workflow run ios-live-proof.yml --ref main -f ref=<branch>` builds and
+proves that branch's head with main's workflow file. Pull request CI only
+compiles the proof, and #889's change first ran, and failed (#899), at the
+next morning's scheduled run.
 
 **It is not a deploy gate (HAR-170).** A failure of it never blocks a dev
 deploy or turns Deploy Dev App red; a deploy is proven by the API suite and
@@ -1483,7 +1491,7 @@ the browser proof. Until HAR-170 it ran after every dev deploy, and it failed
 on a runner where one XCUITest query took 47 s. It still never runs alongside
 the browser proof: both sign in as the same TOTP user, so its job and
 `web-acceptance` share the concurrency group `acceptance-user-totp`, and
-whichever starts second waits. A red daily run is read from its run summary
+whichever starts second waits. A red run is read from its run summary
 and its `ios-acceptance-screenshots` artifact; nothing else waits on it.
 
 The test is
@@ -1623,7 +1631,7 @@ left active` (or `FAIL cleanup. …`, with the step's own failure kept). An
 active cook on the iOS device counts as a silent device for the dev
 `device-silent-during-cook` alert, and Deploy Dev App's acceptance sweep
 cannot stop it: the cook is the TOTP user's. Step 4 still stops a cook a
-killed run left. A **scheduled** run that fails opens an issue titled
+killed run left. A **scheduled** run, or one on a push to `main`, that fails opens an issue titled
 `ios-live-proof: the scheduled live iOS proof failed on main`, labelled
 `needs-triage`, or comments on the open one (the workflow's `report` job).
 
