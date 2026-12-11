@@ -1116,7 +1116,8 @@ app's `apps/web/src/cooks/chart-series.ts`, `cook-chart.tsx` and
   first start, every automatic reconnect and every return from the
   background, so Readings stored while the app was away fill the chart),
   keeping the old chart until the new one answers; an overtaken load is
-  dropped. A 401 ends the session.
+  dropped. A catch-up read that fails keeps a drawn chart, with no notice;
+  the next connect reads it again. A 401 ends the session.
 - **Live rows**: the readings come from the screen's one hub connection:
   `LivePanelModel` hands every `temperature` message it accepts (the cook's
   device's) to `onReading`, as the web's `onReading` does, and the chart keeps

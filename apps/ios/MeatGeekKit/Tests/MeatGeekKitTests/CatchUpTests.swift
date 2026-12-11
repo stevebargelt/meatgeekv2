@@ -30,6 +30,8 @@ final class CatchUpHarness {
     let cook: Box<Cook>
     /// `GET /cooks/{cookId}` answers 500 while this is true.
     let cookFails = Box(false)
+    /// `GET /cooks/{cookId}/chart` answers 500 while this is true.
+    let chartFails = Box(false)
     let chartCalls = Box(0)
     let cookReads = Box(0)
     /// Held: the chart call with this number waits on `chartGate`.
@@ -59,8 +61,12 @@ final class CatchUpHarness {
             return .ok(.init(body: .json(served.value)))
         }
         let (stored, calls, held, gate, heldChart) = (chart, chartCalls, heldChartCall, chartGate, heldChart)
+        let chartFailing = chartFails
         api.getCookChartHandler = { _ in
             calls.value += 1
+            if chartFailing.value {
+                return .internalServerError(.init(body: .json(CookFixtures.error(.internalServerError, "boom"))))
+            }
             if calls.value == held.value {
                 await gate.pass()
                 return .ok(.init(body: .json(heldChart.value)))
@@ -223,6 +229,43 @@ struct CookScreenCatchUpTests {
         hub.reconnected()
         await h.caughtUp(3)
         #expect(h.detail.cook == changed)
+        h.detail.disappear()
+    }
+
+    @Test("a catch-up chart read that fails keeps the chart on screen; the next connect corrects it")
+    func failedChartRead() async throws {
+        let h = H(chart: H.minutes(3))
+        await h.open()
+        let hub = try #require(h.hubs.latest)
+
+        h.chartFails.value = true
+        hub.reconnecting()
+        hub.reconnected()
+        await h.caughtUp(2)
+        #expect(h.chartCalls.value == 3)
+        #expect(h.chartModel.state == .loaded(H.minutes(3)))
+
+        h.chart.value = H.minutes(6)
+        h.chartFails.value = false
+        hub.reconnecting()
+        hub.reconnected()
+        await h.caughtUp(3)
+        #expect(h.chartModel.state == .loaded(H.minutes(6)))
+        h.detail.disappear()
+    }
+
+    @Test("a failed chart Retry still shows the problem")
+    func failedRetryShowsProblem() async throws {
+        let h = H(chart: H.minutes(3))
+        await h.open()
+        h.chartFails.value = true
+        h.chartModel.retry()
+        await h.chartModel.waitForLoad()
+        guard case .failed(let problem) = h.chartModel.state else {
+            Issue.record("expected the problem, got \(h.chartModel.state)")
+            return
+        }
+        #expect(problem.status == 500)
         h.detail.disappear()
     }
 }
