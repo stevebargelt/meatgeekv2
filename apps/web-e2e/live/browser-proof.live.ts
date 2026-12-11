@@ -17,6 +17,7 @@ import {
   PROOF_READING_INTERVAL_S,
   readLiveEnv,
   waitForBuild,
+  assertChartShows,
   waitForFirstChartMinute,
   waitForPanelLeftLive,
   waitForStoredDip,
@@ -254,7 +255,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     let device: DeviceSummary | undefined;
     /** When step 4's twin sync began, on the runner's clock (HAR-143, step 11). */
     let syncedFrom: number | undefined;
-    /** When step 4's claim answered 201, on the runner's clock (#891, step 9). */
+    /** When step 4's claim answered 201, on the runner's clock (#894, steps 6 and 9). */
     let claimedAt: number | undefined;
     await test.step('4. claim the web device with its code, and set its reading interval to 10 s', async () => {
       const credential = env.simdevice;
@@ -314,7 +315,7 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
       }
       expect(status, `claiming ${env.deviceId} answered ${status}, expected 201`).toBe(201);
       claimed = true;
-      // #891: after the API stored claimedAt, so step 9 can wait past its minute.
+      // #894: after the API stored claimedAt; the end of this step waits past its minute.
       claimedAt = Date.now();
       log(`Claimed device ${env.deviceId}`);
 
@@ -347,6 +348,16 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         `PATCH /devices/${env.deviceId} did not store a ${PROOF_READING_INTERVAL_S} s reading interval`
       ).toBe(PROOF_READING_INTERVAL_S);
       log(`Set ${env.deviceId}'s reading interval to ${PROOF_READING_INTERVAL_S} s`);
+
+      // #894: the stored chart starts at the first whole minute after the claim
+      // (HAR-136), and step 9's catch-up redraws from it, so every Reading of
+      // the run must come after that minute starts. Wait once, before the Cook.
+      const pastClaim = await waitForFirstChartMinute({
+        claimedAt,
+        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      });
+      log(`Waited ${pastClaim.waitedMs} ms for the first minute the stored chart shows`);
     });
 
     const cookName = `acceptance web ${env.runId}`;
@@ -377,6 +388,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     await test.step('6. a pushed reading reaches the screen', async () => {
       const unit = device?.configuration?.temperatureUnit;
       pushFrom = Date.now();
+      if (claimedAt === undefined) throw new Error('step 4 did not record when the claim answered');
+      assertChartShows(claimedAt, pushFrom, "step 6's Readings");
       const smokerF = distinctiveSmokerF(pushFrom);
       pushedSmokerF = smokerF;
       const expected = smokerText(smokerF, unit);
@@ -544,17 +557,10 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
         displayTemperature(DIP_SMOKER_F, unit)
       );
 
-      // #891: the stored chart starts at the first whole minute after the claim,
-      // and the dip is stamped from the drop, so the drop waits for that minute.
-      if (claimedAt === undefined) throw new Error('step 4 did not record when the claim answered');
-      const pastClaim = await waitForFirstChartMinute({
-        claimedAt,
-        sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-        now: () => Date.now(),
-      });
-      log(`Waited ${pastClaim.waitedMs} ms for the first minute the stored chart shows`);
-
       const droppedAt = Date.now();
+      // #894: step 4 waited past the claim's minute, so the dip is in a minute the chart shows.
+      if (claimedAt === undefined) throw new Error('step 4 did not record when the claim answered');
+      assertChartShows(claimedAt, droppedAt, 'the dip Readings');
       const sw = connection;
       if (sw === undefined) throw new Error('step 1 did not install the connection switch');
       const dropped = await sw.drop();

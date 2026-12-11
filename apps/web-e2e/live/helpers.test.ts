@@ -24,6 +24,7 @@ import {
   CHART_CLAIM_SKEW_MS,
   firstChartMinute,
   waitForFirstChartMinute,
+  assertChartShows,
   waitForStoredDip,
   waitForPanelLeftLive,
   PROOF_READING_INTERVAL_S,
@@ -927,7 +928,7 @@ describe('the dropped connection (#878)', () => {
     expect(storedChartHoldsSmoker({}, 150)).toBe(false);
   });
 
-  describe('waitForFirstChartMinute (#891)', () => {
+  describe('waitForFirstChartMinute (#891, #894)', () => {
     function clock(start: number) {
       let t = start;
       const sleeps: number[] = [];
@@ -962,6 +963,39 @@ describe('the dropped connection (#878)', () => {
       const start = Date.parse(args[args.indexOf('--start') + 1]);
       expect(start).toBe(Date.parse('2026-12-11T05:09:00.000Z'));
       expect(start).toBeGreaterThanOrEqual(firstChartMinute(claimedAt));
+    });
+
+    it("a claim early in a minute (run 48724193493): step 4 waits to the next minute, so step 6's Readings are in a minute the chart shows", async () => {
+      // Claimed at 06:01:26; step 5 started the Cook at 06:01:27 and step 6's
+      // Readings arrived 06:01:27–41, all in the minute the chart leaves out.
+      const claimedAt = Date.parse('2026-12-11T06:01:26.000Z');
+      const c = clock(Date.parse('2026-12-11T06:01:26.400Z')); // the PATCH answered
+      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 33_600 });
+      const pushFrom = c.now();
+      expect(pushFrom).toBe(Date.parse('2026-12-11T06:02:00.000Z'));
+      expect(() => assertChartShows(claimedAt, pushFrom, "step 6's Readings")).not.toThrow();
+      // Without the wait, step 6 started in the claim's minute and the check names it.
+      expect(() =>
+        assertChartShows(claimedAt, Date.parse('2026-12-11T06:01:27.000Z'), "step 6's Readings")
+      ).toThrow(
+        "step 6's Readings start at 2026-12-11T06:01:27.000Z, before 2026-12-11T06:02:00.000Z, " +
+          'the first minute the stored chart shows for the claim at step 4: step 4 must wait past ' +
+          'the claim minute (waitForFirstChartMinute, #894)'
+      );
+    });
+
+    it('a claim late in a minute: step 4 waits through the next minute too, since the API may have stored it past the boundary', async () => {
+      const claimedAt = Date.parse('2026-12-11T06:01:58.500Z');
+      const c = clock(Date.parse('2026-12-11T06:01:58.900Z'));
+      expect(await waitForFirstChartMinute({ ...c, claimedAt })).toEqual({ waitedMs: 61_100 });
+      expect(c.now()).toBe(Date.parse('2026-12-11T06:03:00.000Z'));
+      expect(() => assertChartShows(claimedAt, c.now(), "step 6's Readings")).not.toThrow();
+      // A boundary-crossing moment the runner would think safe is not.
+      expect(() =>
+        assertChartShows(claimedAt, Date.parse('2026-12-11T06:02:30.000Z'), 'the dip Readings')
+      ).toThrow(
+        'the dip Readings start at 2026-12-11T06:02:30.000Z, before 2026-12-11T06:03:00.000Z'
+      );
     });
 
     it('a drop already in the first chart minute does not wait', async () => {
