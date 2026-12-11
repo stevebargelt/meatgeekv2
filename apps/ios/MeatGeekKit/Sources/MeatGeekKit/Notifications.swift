@@ -368,7 +368,10 @@ public final class NotificationsModel {
         enqueue { [self] in
             mg884Kit.log("model acknowledge step start")
             await session.restoreIfNotStarted()
-            mg884Kit.log("model acknowledge restored state=\(String(describing: self.session.state), privacy: .public)")
+            // Only whether it is signed in: `.signedIn` carries the account's
+            // name and email, which never go to the log.
+            let signedIn = if case .signedIn = session.state { true } else { false }
+            mg884Kit.log("model acknowledge restored signedIn=\(signedIn, privacy: .public)")
             let outcome = await MilestoneAcknowledgement.send(
                 session: session, cookID: alert.cookID, milestoneID: alert.milestoneID
             )
