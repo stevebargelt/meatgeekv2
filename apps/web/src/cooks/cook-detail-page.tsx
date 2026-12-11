@@ -1,80 +1,28 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useApi } from '../api/api-context';
 import type { Cook } from '../api/client';
 import { problemFromError, problemFromResponse, type ApiProblem } from '../api/problem';
 import { ProblemMessage, ProblemText } from '../api/problem-message';
-import type { TemperatureMessage } from '../live/hub';
 import { LivePanel } from '../live/live-panel';
 import { deviceUnit, formatTemperature, formatTemperatureSpread } from '../live/format';
-import { MAX_PUSHED_ROWS } from './chart-series';
 import { CookAlarms } from './cook-alarms';
 import { CookChart } from './cook-chart';
 import { CookCuts } from './cook-cuts';
 import { formatDateTime, formatElapsed, useNow } from './time';
 import { deviceLabel, devicesForLabels, useDeviceList } from './use-devices';
-
-type DetailState =
-  | { status: 'loading' }
-  | { status: 'not-found' }
-  | { status: 'error'; problem: ApiProblem }
-  | { status: 'loaded'; cook: Cook };
+import { useOpenCook, type OpenCook } from './use-open-cook';
 
 /**
- * GET /cooks/{cookId}: the cook's fields (the current Smoker Target and Smoker
+ * An open Cook (useOpenCook, read once here): the cook's fields (the current Smoker Target and Smoker
  * Range read-only), its open Alarms with Acknowledge (#296), its Cuts with
  * Change cuts and a reached Milestone's Acknowledge (#624), and a Stop button
  * while it is active.
  */
 export function CookDetailPage() {
-  const api = useApi();
   const { id = '' } = useParams<{ id: string }>();
-  const [state, setState] = useState<DetailState>({ status: 'loading' });
-
-  useEffect(() => {
-    let current = true;
-    setState({ status: 'loading' });
-    (async () => {
-      try {
-        const { data, error, response } = await api.GET('/cooks/{cookId}', {
-          params: { path: { cookId: id } },
-        });
-        if (!current) return;
-        if (data !== undefined) setState({ status: 'loaded', cook: data });
-        else if (response.status === 404) setState({ status: 'not-found' });
-        else setState({ status: 'error', problem: problemFromResponse(error, response) });
-      } catch (err) {
-        if (current) setState({ status: 'error', problem: problemFromError(err) });
-      }
-    })();
-    return () => {
-      current = false;
-    };
-  }, [api, id]);
-
-  // The cook changed on the server: it ended elsewhere (a `cook_stopped` push)
-  // or one of its Milestones was reached or acknowledged (a `cook_changed`
-  // push, #734). Read it again. If that read fails, show the cook the push
-  // carried, which is the stored cook. Only the latest read is shown: an older
-  // one that answers last (a `cook_changed` read overtaken by `cook_stopped`'s)
-  // would show a stale cook.
-  const latestRead = useRef<object>({});
-  const reread = useCallback(
-    async (fallback: Cook) => {
-      const read = {};
-      latestRead.current = read;
-      let cook = fallback;
-      try {
-        const { data } = await api.GET('/cooks/{cookId}', { params: { path: { cookId: id } } });
-        if (data !== undefined) cook = data;
-      } catch {
-        // keep the fallback
-      }
-      if (read !== latestRead.current) return;
-      setState({ status: 'loaded', cook });
-    },
-    [api, id]
-  );
+  const open = useOpenCook(id);
+  const { cook: state } = open;
 
   if (state.status === 'loading') {
     return <p className="muted">Loading cook…</p>;
@@ -99,37 +47,16 @@ export function CookDetailPage() {
       </section>
     );
   }
-  return (
-    <CookDetail
-      cook={state.cook}
-      onChanged={cook => setState({ status: 'loaded', cook })}
-      onServerChange={reread}
-    />
-  );
+  return <CookDetail cook={state.cook} open={open} />;
 }
 
-function CookDetail({
-  cook,
-  onChanged,
-  onServerChange,
-}: {
-  cook: Cook;
-  onChanged: (cook: Cook) => void;
-  /** Reads the cook again after a push; `fallback` is the cook the push carried. */
-  onServerChange: (fallback: Cook) => void;
-}) {
+/** The loaded Cook, drawn from what useOpenCook returns. */
+function CookDetail({ cook, open }: { cook: Cook; open: OpenCook }) {
+  const { latest, chart, connection, replaceCook: onChanged } = open;
   const deviceList = useDeviceList();
   const devices = devicesForLabels(deviceList);
   const active = cook.status === 'active';
   const now = useNow(active);
-  // Readings pushed over the live panel's connection, for the chart. Kept to
-  // the chart's cap: older ones can never be drawn.
-  const [pushed, setPushed] = useState<TemperatureMessage[]>([]);
-  const onReading = useCallback(
-    (message: TemperatureMessage) =>
-      setPushed(previous => [...previous, message].slice(-MAX_PUSHED_ROWS)),
-    []
-  );
 
   // Every temperature on the page is in the Device's unit, so nothing shows
   // until GET /devices answers (#649). If it failed, or the Device is not the
@@ -179,23 +106,8 @@ function CookDetail({
         <CookCuts cook={cook} unit={unit} onChanged={onChanged} />
       )}
 
-      {active && (
-        <LivePanel
-          cook={cook}
-          onCookStopped={message => onServerChange(message.payload)}
-          onCookChanged={message => onServerChange(message.payload)}
-          onReading={onReading}
-        />
-      )}
-      {unit !== undefined && (
-        <CookChart
-          cookId={cook.id}
-          cookStatus={cook.status}
-          pushed={pushed}
-          unit={unit}
-          smoker={cook}
-        />
-      )}
+      {active && <LivePanel deviceId={cook.deviceId} reading={latest} status={connection} />}
+      {unit !== undefined && <CookChart chart={chart} unit={unit} />}
     </section>
   );
 }
