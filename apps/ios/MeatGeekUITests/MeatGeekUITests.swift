@@ -666,7 +666,8 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(openedStatus.label, "Status, Active")
         // This screen's own push (the fourth hub start, 228 °F), one point.
         waitUntilChart(
-            app, "value == 'Smoker, Food 1; 1 point; latest Smoker 228 °F, Food 1 153 °F'", "this screen's pushed point"
+            app, "value == 'Smoker, Food 1; 1 point; latest Smoker 228 °F, Food 1 153 °F; lowest Smoker 228 °F'",
+            "this screen's pushed point"
         )
 
         // Change the Smoker Target on the running cook: the live screen

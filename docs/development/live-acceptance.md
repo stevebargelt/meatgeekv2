@@ -1596,7 +1596,11 @@ system alert came up within 5 s of the cook screen`. An alert that
       not, the proof pulls to refresh and says which failed: a refresh that
       shows them means the cook screen did not catch up on its own; one
       that does not means the stored chart did not hold them yet. The step
-      adds about 45 s. Without the handshake variable (the verify kit) it
+      adds 45 to 105 s: the wait past the claim's minute (3 to 62 s,
+      #891), the burst (a few seconds), the rollup's 35 s and the
+      reconnect. Over a minute when the wait past the minute is long; #879
+      asked for under one, which the stored chart's start (#891) rules out
+      without the claim's time. Without the handshake variable (the verify kit) it
       prints `SKIP 6.`;
    7. **stop** the cook, confirmed: `Status, Completed`;
    8. **release** the device from its screen, confirmed: it leaves the list.
