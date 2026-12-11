@@ -432,9 +432,9 @@ export const DIP_SMOKER_F = 150;
 /**
  * simdevice's arguments for `count` dip Readings, stamped from `fromMs` (when
  * the connection was dropped) 500 ms apart and sent 200 ms apart: inside the
- * down window, and never long ahead of the runner's clock. The proof drops
- * the connection only after {@link waitForFirstChartMinute} (#891), so
- * `fromMs` is in a minute the stored chart shows.
+ * down window, and never long ahead of the runner's clock. Step 4 waits
+ * past the claim's minute ({@link waitForFirstChartMinute}, #894), so
+ * `fromMs` is in a minute the stored chart shows ({@link assertChartShows}).
  */
 export function dipSimDeviceArgs(fromMs: number, count: number): string[] {
   return [
@@ -466,8 +466,8 @@ export function firstChartMinute(claimedAtMs: number): number {
 }
 
 /**
- * #891: how far the runner's clock, which stamps the dip, may be behind the
- * API's, which stamps `claimedAt`. Both are NTP-synced; 2 s is room for that.
+ * #891: how far the runner's clock, which stamps the Readings, may be behind
+ * the API's, which stamps `claimedAt`. Both are NTP-synced; 2 s is room for that.
  */
 export const CHART_CLAIM_SKEW_MS = 2_000;
 
@@ -479,9 +479,10 @@ export interface WaitForFirstChartMinuteOptions {
 }
 
 /**
- * #891: wait, once, until the runner's clock reaches the first minute the
- * stored chart shows ({@link firstChartMinute}), so the dip stamped from the
- * drop lands in a minute the chart holds. The API's `claimedAt` may be up to
+ * #894: wait, once, right after the claim and before the Cook starts, until
+ * the runner's clock reaches the first minute the stored chart shows
+ * ({@link firstChartMinute}), so every Reading of the run (step 6's and the
+ * dip) lands in a minute the chart holds. The API's `claimedAt` may be up to
  * {@link CHART_CLAIM_SKEW_MS} after `claimedAt` on the runner's clock, and
  * that can carry it past a minute boundary, so the allowance is added before
  * rounding up. At most a minute and the skew allowance after the claim; no
@@ -498,6 +499,24 @@ export async function waitForFirstChartMinute(
   if (waitMs <= 0) return { waitedMs: 0 };
   await options.sleep(waitMs);
   return { waitedMs: waitMs };
+}
+
+/**
+ * #894: fail, naming `what`, when Readings stamped from `fromMs` would fall
+ * before the first minute the stored chart shows for a claim at `claimedAt`
+ * (runner's clock, with {@link CHART_CLAIM_SKEW_MS} added as in
+ * {@link waitForFirstChartMinute}). Step 4's wait makes this always hold;
+ * the check says so plainly if a later change breaks that.
+ */
+export function assertChartShows(claimedAt: number, fromMs: number, what: string): void {
+  const first = firstChartMinute(claimedAt + CHART_CLAIM_SKEW_MS);
+  if (fromMs < first) {
+    throw new Error(
+      `${what} start at ${new Date(fromMs).toISOString()}, before ` +
+        `${new Date(first).toISOString()}, the first minute the stored chart shows for the claim ` +
+        'at step 4: step 4 must wait past the claim minute (waitForFirstChartMinute, #894)'
+    );
+  }
 }
 
 /** The parts of GET /cooks/{cookId}/chart the proof reads. */
