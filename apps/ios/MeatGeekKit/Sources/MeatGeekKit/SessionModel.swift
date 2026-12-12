@@ -85,6 +85,8 @@ public final class SessionModel {
     }
 
     private func restore(with tokenProvider: any TokenProvider) async {
+        mg884Kit.log("restore start")
+        defer { mg884Kit.log("restore end") }
         guard let account = await tokenProvider.currentAccount else {
             state = .signedOut(message: nil)
             return
@@ -108,11 +110,13 @@ public final class SessionModel {
     /// `restore()` then starts first (#884): without the wait, the action
     /// found the session still signing in and was refused as signed out.
     public func restoreIfNotStarted() async {
+        mg884Kit.log("restoreIfNotStarted restoring=\(self.restoring != nil, privacy: .public)")
         if let restoring {
             await restoring.value
         } else {
             await restore()
         }
+        mg884Kit.log("restoreIfNotStarted done")
     }
 
     /// Interactive sign-in in the system browser. Records `sign_in_success`

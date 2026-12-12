@@ -250,8 +250,10 @@ extension StubAPI {
         // acknowledge-milestone.ts: an acknowledge that changed the Milestone
         // also sends `cook_changed`; one that changed nothing sends nothing.
         api.acknowledgeMilestoneHandler = { input in
+            mg884Kit.log("stub acknowledge handler start")
             let before = await cooks.get(.init(path: .init(cookId: input.path.cookId)))
             let output = await cooks.acknowledge(input)
+            mg884Kit.log("stub acknowledge handler answered")
             if case .ok(let ok) = output, let after = try? ok.body.json,
                case .ok(let old) = before, (try? old.body.json) != after {
                 await live.sendCookChanged(after)

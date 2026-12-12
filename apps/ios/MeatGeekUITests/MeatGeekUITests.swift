@@ -945,6 +945,8 @@ final class MeatGeekUITests: XCTestCase {
         static func stubAcknowledge(_ cookID: String, _ milestoneID: String, _ status: Int) -> String {
             "POST /cooks/\(cookID)/milestones/\(milestoneID)/acknowledge \(status)"
         }
+        /// `UITestNotifications.acknowledgedDarwinName`.
+        static let acknowledgedDarwinName = "com.meatgeek.uitest.acknowledged"
         /// `MilestoneAcknowledgement.notActiveMessage`: the app's answer for a stopped cook.
         static let cookEnded = "This cook has ended, so its Milestones can no longer be acknowledged."
     }
@@ -995,8 +997,15 @@ final class MeatGeekUITests: XCTestCase {
     /// it with `.list`), whether a banner showed or not.
     @MainActor
     func acknowledgeFromNotification() {
+        openNotificationCenter()
+        acknowledgeInNotificationCenter()
+    }
+
+    /// Chooses Acknowledge on the Milestone Notification in Notification
+    /// Center, which is already open.
+    @MainActor
+    func acknowledgeInNotificationCenter() {
         XCTContext.runActivity(named: "Acknowledge from Notification Center") { _ in
-            openNotificationCenter()
             let delivered = notification(Notified.milestoneText)
             // Bounded by the test plan's allowance: the Notification is due a
             // few seconds after it was scheduled, by SpringBoard's clock, and
@@ -1079,8 +1088,38 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    // 293.5, the app swiped away (iOS starts it in the background for
-    // Acknowledge), is #903's test.
+    /// 293.5: the app swiped away, Acknowledge on the Milestone's Notification
+    /// starts it in the background, which acknowledges that cook's Milestone
+    /// at the API.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationWithTheAppSwipedAway() throws {
+        // Real time: the Notification must be delivered after the terminate
+        // is done, and a terminate has taken 8 s on a simulator, so it is due
+        // 30 s later.
+        let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 30)
+        // #903: Notification Center is opened over the app, before the
+        // terminate. Opened after it, over the home screen or on the lock
+        // screen, it is the cover sheet, where a long press on the delivered
+        // Milestone only expanded its stack and a second press opened no
+        // actions (runs D1, D2, E1 in #915). Kept open across the terminate,
+        // the press shows Acknowledge (run E2).
+        openNotificationCenter()
+        app.terminate()
+        // #903: from the press until the app has acknowledged, the test
+        // waits on a Darwin notification only. Each element query snapshots
+        // SpringBoard at a high priority, and iOS runs the background-
+        // launched app at priority 4, so a polling test took the CPU the app
+        // needed, and RunningBoard killed it when its 30 s ran out (S4 in #915).
+        let acknowledged = XCTDarwinNotificationExpectation(notificationName: Notified.acknowledgedDarwinName)
+        acknowledgeInNotificationCenter()
+        // Bounded by the test plan's allowance, like `waitUntilExists`.
+        wait(for: [acknowledged], timeout: 24 * 60 * 60)
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
+            "the stub API's acknowledge of the notified cook's Milestone"
+        )
+        XCTAssertNotEqual(app.state, .runningForeground, "Acknowledge opened the app")
+    }
 
     /// #293, #378: the cook has stopped; Acknowledge on the Milestone's
     /// Notification gets the API's 409, and the app says the cook has ended.

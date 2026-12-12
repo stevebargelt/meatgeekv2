@@ -174,13 +174,21 @@ public enum NotificationDelivery {
     /// completion handler) on the main thread. `time` is held from before
     /// `work` starts until after `done` (#884). It has no default: a caller
     /// that left it out would silently lose the background time.
+    ///
+    /// The time is asked for before this returns (#903): asked for in the
+    /// work's `Task`, it waited for the main actor, and iOS suspended an app
+    /// it had started in the background for Acknowledge once the delegate
+    /// call returned, before the `Task` ran (the app's launch held the main
+    /// actor first), so the acknowledge never started.
     public nonisolated static func onMain(
         _ work: @escaping @MainActor () async -> Void,
         keepingAlive time: BackgroundTime,
         then done: @escaping @Sendable () -> Void
     ) {
+        let held = Thread.isMainThread
+            ? MainActor.assumeIsolated { time.begin() }
+            : DispatchQueue.main.sync { MainActor.assumeIsolated { time.begin() } }
         Task { @MainActor in
-            let held = time.begin()
             await work()
             done()
             time.end(held)
@@ -277,6 +285,8 @@ public final class NotificationsModel {
     /// The permission prompt is showing, or about to.
     @ObservationIgnored private var asking = false
     @ObservationIgnored private var tail: Task<Void, Never>?
+    /// #903: numbers each step in the MG884 log.
+    private static var nextStep = 0
 
     /// The `UserDefaults` key of the last token this phone registered.
     public nonisolated static let lastTokenKey = "MeatGeek.lastRegisteredPushToken"
@@ -354,11 +364,18 @@ public final class NotificationsModel {
     /// background, before any screen restored the session, so this restores
     /// it first. A refusal is shown to the User through the port.
     public func acknowledge(_ alert: MilestoneAlert) async {
+        mg884Kit.log("model acknowledge enqueue tailBusy=\(self.tail != nil, privacy: .public)")
         enqueue { [self] in
+            mg884Kit.log("model acknowledge step start")
             await session.restoreIfNotStarted()
+            // Only whether it is signed in: `.signedIn` carries the account's
+            // name and email, which never go to the log.
+            let signedIn = if case .signedIn = session.state { true } else { false }
+            mg884Kit.log("model acknowledge restored signedIn=\(signedIn, privacy: .public)")
             let outcome = await MilestoneAcknowledgement.send(
                 session: session, cookID: alert.cookID, milestoneID: alert.milestoneID
             )
+            mg884Kit.log("model acknowledge outcome=\(String(describing: outcome).prefix(60), privacy: .public)")
             lastAcknowledgement = outcome
             switch outcome {
             case .acknowledged(let cook):
@@ -503,9 +520,14 @@ public final class NotificationsModel {
 
     private func enqueue(_ step: @escaping @MainActor () async -> Void) {
         let previous = tail
+        let n = Self.nextStep
+        Self.nextStep += 1
         tail = Task { @MainActor in
+            mg884Kit.log("model step \(n, privacy: .public) waits for previous=\(previous != nil, privacy: .public)")
             await previous?.value
+            mg884Kit.log("model step \(n, privacy: .public) runs")
             await step()
+            mg884Kit.log("model step \(n, privacy: .public) done")
         }
     }
 }

@@ -1,6 +1,9 @@
 import MeatGeekKit
 import UIKit
 import UserNotifications
+import os
+
+let mg884 = Logger(subsystem: "com.meatgeek.ios", category: "MG884")
 
 /// The app's `NotificationsPort`: `UNUserNotificationCenter` for the
 /// permission and the alerts, `UIApplication` for the APNs device token.
@@ -30,6 +33,7 @@ final class SystemNotifications: NSObject, NotificationsPort {
     func install() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
+        mg884.log("install: delegate set")
         // A Milestone's alert (#357) offers Acknowledge, which runs without
         // opening the app.
         let acknowledge = UNNotificationAction(
@@ -96,6 +100,7 @@ final class SystemNotifications: NSObject, NotificationsPort {
     /// Returns once the action is handled, so iOS keeps the app running
     /// until then, also when it came before the handler was set.
     private func acknowledgeChosen(_ alert: MilestoneAlert) async {
+        mg884.log("acknowledgeChosen handlerSet=\(self.acknowledgeHandler != nil, privacy: .public)")
         if let acknowledgeHandler {
             await acknowledgeHandler(alert)
         } else {
@@ -148,6 +153,7 @@ final class SystemNotifications: NSObject, NotificationsPort {
         content.userInfo = [AlertPayload.cookIDKey: alert.cookID]
         let request = UNNotificationRequest(identifier: "acknowledge-failed-\(alert.milestoneID)", content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)
+        mg884.log("acknowledgeFailed shown: \(message, privacy: .public)")
     }
 
     /// From `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
@@ -205,6 +211,9 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        // Not `UIApplication.shared` here: iOS may call this off the main
+        // thread; the state is logged once on it, in the work below.
+        mg884.log("didReceive \(response.actionIdentifier, privacy: .public) main=\(Thread.isMainThread, privacy: .public)")
         let chosen = AlertResponse(
             action: response.actionIdentifier,
             userInfo: response.notification.request.content.userInfo
@@ -212,6 +221,8 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         // iOS calls its handler once; the hop only moves it to the main thread.
         nonisolated(unsafe) let completionHandler = completionHandler
         NotificationDelivery.onMain({
+            mg884.log("didReceive work start state=\(UIApplication.shared.applicationState.rawValue, privacy: .public)")
+            defer { mg884.log("didReceive work end") }
             switch chosen {
             case .open(let cookID): self.tapped(cookID: cookID)
             case .acknowledge(let alert): await self.acknowledgeChosen(alert)
@@ -220,6 +231,7 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
             }
         }, keepingAlive: .application, then: {
             dispatchPrecondition(condition: .onQueue(.main))
+            mg884.log("didReceive completionHandler")
             completionHandler()
         })
     }
@@ -232,9 +244,13 @@ extension BackgroundTime {
         begin: {
             let held = HeldBackgroundTask()
             held.id = UIApplication.shared.beginBackgroundTask(withName: "Notification action") {
-                MainActor.assumeIsolated { held.end() }
+                MainActor.assumeIsolated {
+                    mg884.log("backgroundTask expired")
+                    held.end()
+                }
             }
             // iOS can refuse the time (.invalid): then there is nothing to end.
+            mg884.log("beginBackgroundTask id=\(held.id.rawValue, privacy: .public)")
             if held.id != .invalid { HeldBackgroundTask.held[held.id.rawValue] = held }
             return held.id.rawValue
         },
@@ -281,15 +297,30 @@ extension SystemNotifications {
                 identifier: "ui-test-milestone-\(scheduled.alert.milestoneID)", content: content, trigger: trigger
             ))
             await Self.show(title: UITestNotifications.scheduledTitle, body: scheduled.alert.milestoneID)
+            for category in await center.notificationCategories() {
+                mg884.log("category \(category.identifier, privacy: .public) actions=\(category.actions.map { "\($0.identifier):\($0.options.rawValue)" }.description, privacy: .public)")
+            }
+            for pending in await center.pendingNotificationRequests() {
+                mg884.log("pending \(pending.identifier, privacy: .public) category=\(pending.content.categoryIdentifier, privacy: .public) thread=\(pending.content.threadIdentifier, privacy: .public)")
+            }
+            for delivered in await center.deliveredNotifications() {
+                mg884.log("delivered \(delivered.request.identifier, privacy: .public) category=\(delivered.request.content.categoryIdentifier, privacy: .public) thread=\(delivered.request.content.threadIdentifier, privacy: .public)")
+            }
         }
     }
 
     /// Shows one acknowledge the stub answered, for the UI test to read.
     nonisolated static func showStubAcknowledge(cookID: String, milestoneID: String, status: Int) async {
+        mg884.log("stub acknowledge \(status, privacy: .public)")
         await show(
             title: UITestNotifications.stubAPITitle,
             body: UITestNotifications.acknowledgeRecord(cookID: cookID, milestoneID: milestoneID, status: status)
         )
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(UITestNotifications.acknowledgedDarwinName as CFString), nil, nil, true
+        )
+        mg884.log("stub acknowledge darwin posted")
     }
 
     private nonisolated static func show(title: String, body: String) async {
@@ -327,7 +358,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        mg884.log("didFinishLaunching options=\(launchOptions?.keys.map(\.rawValue).description ?? "nil", privacy: .public) state=\(application.applicationState.rawValue, privacy: .public)")
+        defer { mg884.log("didFinishLaunching end") }
         let environment = AppEnvironment.current
+        mg884.log("environment uiTest=\(UITestMode.isEnabled(environment), privacy: .public) system=\(UITestNotifications.isEnabled(environment), privacy: .public)")
         if !UITestMode.isEnabled(environment) || UITestNotifications.isEnabled(environment) {
             SystemNotifications.shared.install()
         }
