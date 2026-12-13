@@ -7,7 +7,10 @@
 #   - dev.tfvars turns it on and sets the device-telemetry object id, prod.tfvars
 #     does not;
 #   - on: the root outputs carry the module's endpoints, and the module gets the
-#     Function App's identity and the device-telemetry object id.
+#     Function App's identity and the device-telemetry object id;
+#   - #881: with the app-deploy principal, that identity reads the workspace
+#     (Monitoring Data Reader on it alone), for the iOS Live Proof's metrics
+#     check; off without the principal or the workspace.
 #
 # What the module builds (the DCR, its stream and destination, the grants) is
 # pinned by modules/device-metrics/tests/device_metrics.tftest.hcl.
@@ -135,5 +138,62 @@ run "on_wires_the_module" {
   assert {
     condition     = can(regex("module \"monitoring\" \\{[^}]*client_metrics_enabled[[:space:]]*=[[:space:]]*var\\.device_metrics_enabled[^}]*client_metrics_workspace_id[[:space:]]*=[[:space:]]*one\\(module\\.device_metrics\\[\\*\\]\\.monitor_workspace_id\\)", file("${path.module}/main.tf")))
     error_message = "main.tf must turn the monitoring module's client metrics alerts on with device metrics, scoped to the module's workspace"
+  }
+}
+
+run "app_deploy_reads_the_workspace" {
+  command = plan
+
+  variables {
+    device_metrics_enabled         = true
+    app_deploy_principal_object_id = "22222222-2222-2222-2222-222222222222"
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.app_deploy_metrics_reader) == 1
+    error_message = "with device metrics and the app-deploy principal, exactly one Monitoring Data Reader grant"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.app_deploy_metrics_reader[0].role_definition_name == "Monitoring Data Reader"
+    error_message = "the app-deploy identity's workspace grant must be Monitoring Data Reader (read only)"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.app_deploy_metrics_reader[0].scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/meatgeek-v2-dev-rg/providers/Microsoft.Monitor/accounts/meatgeek-v2-dev-amw"
+    error_message = "the Monitoring Data Reader grant must be scoped to the Azure Monitor workspace alone"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.app_deploy_metrics_reader[0].principal_id == var.app_deploy_principal_object_id && azurerm_role_assignment.app_deploy_metrics_reader[0].principal_type == "ServicePrincipal"
+    error_message = "the Monitoring Data Reader grant must go to the app-deploy principal, as a ServicePrincipal"
+  }
+}
+
+run "app_deploy_reader_off_without_the_principal" {
+  command = plan
+
+  variables {
+    device_metrics_enabled         = true
+    app_deploy_principal_object_id = ""
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.app_deploy_metrics_reader) == 0
+    error_message = "no Monitoring Data Reader grant without the app-deploy principal"
+  }
+}
+
+run "app_deploy_reader_off_without_the_workspace" {
+  command = plan
+
+  variables {
+    device_metrics_enabled         = false
+    app_deploy_principal_object_id = "22222222-2222-2222-2222-222222222222"
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.app_deploy_metrics_reader) == 0
+    error_message = "no Monitoring Data Reader grant while device metrics (the workspace) are off"
   }
 }

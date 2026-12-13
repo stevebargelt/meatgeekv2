@@ -353,6 +353,20 @@ export const suites = [
     timeoutSec: 300,
   },
 
+  // --- The live iOS proof's metrics check (#881) ------------------------------
+  {
+    id: 'ios-sign-in-metrics',
+    command: ['node', '--test', 'apps/ios/scripts/test/sign-in-metrics.test.mjs'],
+    // A fake workspace and clock; main.tf is read for the rules' PromQL.
+    paths: [
+      'apps/ios/scripts/sign-in-metrics.mjs',
+      'apps/ios/scripts/test/sign-in-metrics.test.mjs',
+      'apps/infrastructure/modules/monitoring/main.tf',
+    ],
+    needs: [],
+    timeoutSec: 300,
+  },
+
   // --- The harness itself -----------------------------------------------------
   {
     id: 'test-repeat-harness',

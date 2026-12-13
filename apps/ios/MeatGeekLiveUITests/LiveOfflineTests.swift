@@ -154,6 +154,52 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertEqual(BackgroundHandshake.answer(sent: "x", failed: "simdevice exited 1\n"), .failed("simdevice exited 1"))
     }
 
+    /// #881: the live badge as `ConnectionText` writes it, its age as
+    /// `DurationText` does.
+    func testLiveBadgeTextReadsTheStateAndTheReadingsAge() {
+        XCTAssertEqual(LiveBadgeText.parse("Live · last Reading 4 s ago"), LiveBadgeText.Parsed(word: "Live", ageSeconds: 4))
+        XCTAssertEqual(LiveBadgeText.parse("Online · last Reading 1 min 40 s ago"), LiveBadgeText.Parsed(word: "Online", ageSeconds: 100))
+        XCTAssertEqual(LiveBadgeText.parse("Offline · last Reading 2 h 5 min ago"), LiveBadgeText.Parsed(word: "Offline", ageSeconds: 7500))
+        XCTAssertEqual(LiveBadgeText.parse("Status unknown · last Reading 1 min 31 s ago")?.word, "Status unknown")
+        XCTAssertEqual(LiveBadgeText.parse("Online · last Reading 0 s ago")?.leftLive, true)
+        XCTAssertEqual(LiveBadgeText.parse("Offline · last Reading 3 min 0 s ago")?.leftLive, true)
+        XCTAssertEqual(LiveBadgeText.parse("Live · last Reading 4 s ago")?.leftLive, false)
+        XCTAssertEqual(LiveBadgeText.parse("Status unknown · last Reading 4 s ago")?.leftLive, false)
+        for label in [
+            "Online · no Readings yet", "Connecting…", "Reconnecting…", "Sign in again", "Status unknown",
+            "Online · last Reading 4 s", "Online · last Reading four s ago", "Online · last Reading 4 ago",
+            "Waiting · last Reading 4 s ago", "Online · last Reading 1 min 40 ago",
+        ] {
+            XCTAssertNil(LiveBadgeText.parse(label), label)
+        }
+    }
+
+    /// #881: step 7's failure says what the badge last read and why it fails.
+    func testLiveBadgeTextNamesWhyThePanelDidNotLeaveLive() {
+        XCTAssertEqual(LiveBadgeText.notLeft(nil), "no live badge in view")
+        XCTAssertEqual(
+            LiveBadgeText.notLeft("Live · last Reading 2 min 30 s ago"),
+            "the live badge reads \"Live · last Reading 2 min 30 s ago\": it never left Live "
+                + "(a Reading still arrived, or the Device's reading interval is over 30 s)"
+        )
+        XCTAssertEqual(
+            LiveBadgeText.notLeft("Status unknown · last Reading 2 min 30 s ago"),
+            "the live badge reads \"Status unknown · last Reading 2 min 30 s ago\": "
+                + "it left Live, but no re-read of GET /devices said Online or Offline"
+        )
+        XCTAssertEqual(
+            LiveBadgeText.notLeft("Reconnecting…"),
+            "the live badge reads \"Reconnecting…\": not Online or Offline with the Reading's age"
+        )
+    }
+
+    /// #881: step 7's wait fits the issue's two minutes, after step 6's
+    /// rollup wait, and covers 3 default reading intervals and one re-read.
+    func testStep7sWaitCoversTheLiveWindowAndOneReread() {
+        XCTAssertGreaterThanOrEqual(LiveBound.leftLive, 3 * 30 + 30)
+        XCTAssertLessThan(LiveBound.leftLive - LiveBound.rollup, 120)
+    }
+
     func testInputsReadAClaimCodeOrAlreadyClaimed() throws {
         let inputs = try LiveInputs.read(Self.complete).get()
         XCTAssertEqual(inputs.claim, .code("ABCD-EFGH-JKMN"))
