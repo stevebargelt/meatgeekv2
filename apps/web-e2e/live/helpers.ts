@@ -834,3 +834,15 @@ export function lastReadingAgeMs(text: string): number | null {
 export function heardSince(ageMs: number, readAt: number, since: number): boolean {
   return readAt - ageMs >= since - LAST_HEARD_SKEW_MS;
 }
+
+/**
+ * #919: what the web app's API client warns in the console before it sends a
+ * request again that got no answer (apps/web/src/api/request-policy.ts):
+ * `MeatGeek API: <method> <path> got no answer; sending it once more`.
+ */
+const RETRY_WARNING = 'got no answer; sending it once more';
+
+/** #919: whether a console message of `type` is the API client's retry warning. */
+export function isRetryWarning(type: string, text: string): boolean {
+  return type === 'warning' && text.startsWith('MeatGeek API: ') && text.endsWith(RETRY_WARNING);
+}

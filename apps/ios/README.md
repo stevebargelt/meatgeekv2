@@ -236,6 +236,21 @@ tracer, `NewTraceTracer` makes a random traceparent and records nothing. UI test
 mode runs on `StubAPI`, which sends nothing and builds no tracer, so it carries
 neither header and exports nothing.
 
+**No answer (#919).** The client's transport is wrapped in
+`RequestPolicyTransport` (`RequestPolicy.swift`, which names the policy): each
+attempt that has not answered within `RequestPolicy.timeLimit` (15 s) is given
+up, and a request that is safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE, and
+`claimDevice`, which the API answers 200 for a second claim by the same user)
+is sent once more. A second miss, or a first miss on any other request, throws
+`NoAnswerError`, whose message the screen shows like any other failure. An
+answer, an HTTP error status, a fast failure or a cancel is never resent. A
+dev Functions instance that is scaling in sometimes drops a request with no
+answer and no log line, and URLSession would otherwise wait 60 s. Under
+`MEATGEEK_LIVE_LOG=1` each resend writes a `RequestLog` line ending "sent once
+more", and the live proof's runner prints how many there were on every run,
+as `METRIC ios-requests-sent-again <n>`, which the run summary shows (the web
+live proof prints `METRIC web-requests-sent-again <n>`).
+
 **Trace id and metrics (#597).** A third middleware, `TraceIDMiddleware`,
 puts an error answer's `X-Request-ID` (the request's trace id) in its JSON
 body's `requestId` before the client decodes it, and an undocumented answer's
@@ -586,8 +601,8 @@ The Cooks tab, the first tab (HAR-166), ports the web app's cooks pages
   up, its late answer dropped (`Deadline`), and the same body sent once more;
   a second that does not answer either says "Starting the cook got no
   answer…", so the sheet leaves "Starting…" within 20 s. Neither MSAL's
-  silent token nor URLSession (60 s per request) has a shorter bound of its
-  own, and the live proof waits 30 s. #656: the message ends with the step
+  silent token nor the client (15 s per attempt, #919) has a shorter bound of
+  its own, and the live proof waits 30 s. #656: the message ends with the step
   each attempt was stuck in, "(Attempt 1: no access token. Attempt 2: no
   answer from the API.)": `BearerTokenMiddleware` marks the token step and
   then the request on the attempt's `RequestProgress` (a task local), so the
