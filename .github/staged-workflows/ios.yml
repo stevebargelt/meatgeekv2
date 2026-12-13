@@ -15,7 +15,9 @@ name: iOS
 #
 # It runs every test target. The stub UI tests (MeatGeekUITests) run on a push
 # to main, and on a pull request only when it changes apps/ios/MeatGeek/ or
-# apps/ios/MeatGeekUITests/.
+# apps/ios/MeatGeekUITests/. #916: `build` compiles once; `unit-tests` and
+# `ui-tests` run side by side from its products, and `ios` fails a job that
+# used over 85% of its time limit.
 #
 # #907: a pull request from a branch of this repository that changes the live
 # iOS proof (apps/ios/MeatGeekLiveUITests/, apps/ios/scripts/run-live-proof.sh,
@@ -130,19 +132,36 @@ jobs:
         if: hashFiles('apps/ios/scripts/test/**/*.test.mjs') != ''
         run: node --test 'apps/ios/scripts/test/**/*.test.mjs'
 
-  # Builds the iOS app and runs the `MeatGeek` scheme's tests in the simulator.
-  # No signing, no secret, no OIDC, so it runs on fork pull requests. Skips when
-  # `changes` finds no iOS path; the `ios` gate below reports either way.
-  # macos-26 is arm64; when its image drops XCODE_APP or IOS_SIMULATOR (see the
-  # runner-images macos-26-arm64 readme), change both here and in
-  # apps/ios/README.md.
-  build-and-test:
+  # #916: the app is built once and tested in two jobs that run side by side.
+  # One job of build and every test took 25 to 31 minutes against a 30-minute
+  # limit: the build about 11 to 16 of them, the stub UI tests about 10 to 15,
+  # the other test targets about 1 to 2. Now `build` compiles the app and its
+  # tests and uploads the products; `unit-tests` runs every target but
+  # MeatGeekUITests from them, and `ui-tests` runs MeatGeekUITests, only when
+  # "Decide whether the UI tests run" says so. A test job starts its simulator
+  # while it downloads the products.
+  #
+  # Each timeout-minutes is 1.5 times or more the longest of the last 10 runs
+  # of the same work (the old job's steps, measured on 2026-12-13; see #916),
+  # and the `ios` gate fails a job that used over 85% of its limit, so a slow
+  # creep shows before the limit cancels a job. Measured: `build` up to about
+  # 20 minutes with its upload (limit 35), `unit-tests` about 6 (limit 15),
+  # `ui-tests` about 19 (limit 30).
+  #
+  # No signing, no secret, no OIDC, so they run on fork pull requests. They
+  # skip when `changes` finds no iOS path; the `ios` gate below reports either
+  # way. macos-26 is arm64; when its image drops XCODE_APP or IOS_SIMULATOR
+  # (see the runner-images macos-26-arm64 readme), change them in all three
+  # jobs and in apps/ios/README.md.
+  build:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 35
     permissions:
       contents: read
+    outputs:
+      run_ui_tests: ${{ steps.ui.outputs.run }}
     env:
       XCODE_APP: /Applications/Xcode_26.6.app
       IOS_SIMULATOR: iPhone 17
@@ -225,43 +244,19 @@ jobs:
           echo "RUN_UI_TESTS=$run" >> "$GITHUB_ENV"
           echo "UI tests: $run"
 
+      - name: Pass the UI-test decision to ui-tests and the gate
+        id: ui
+        run: echo "run=$RUN_UI_TESTS" >> "$GITHUB_OUTPUT"
+
       - name: Select Xcode
         run: |
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           xcodebuild -version
 
       - name: Pick the simulator
-        # The named iPhone on the iOS runtime that matches the selected Xcode's
-        # simulator SDK (what `OS=latest` means locally). Fails, listing what
-        # the image has, rather than falling back to another device or runtime.
+        # Only as the build's destination: the test jobs boot their own.
         id: simulator
-        run: |
-          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
-          runtime="$(xcrun simctl list runtimes -j | jq -r --arg sdk "$sdk" '
-            [.runtimes[] | select(.platform == "iOS" and .isAvailable
-               and (.version == $sdk or (.version | startswith($sdk + "."))))]
-            | first | .identifier // empty')"
-          if [ -z "$runtime" ]; then
-            echo "::error::No available iOS $sdk simulator runtime for $(xcodebuild -version | head -1). Installed runtimes:"
-            xcrun simctl list runtimes
-            exit 1
-          fi
-          udid="$(xcrun simctl list devices available -j | jq -r --arg rt "$runtime" --arg name "$IOS_SIMULATOR" '
-            [.devices[$rt][]? | select(.name == $name)] | first | .udid // empty')"
-          if [ -z "$udid" ]; then
-            echo "::error::No available '$IOS_SIMULATOR' simulator on $runtime. Available devices:"
-            xcrun simctl list devices available
-            exit 1
-          fi
-          echo "Simulator: $IOS_SIMULATOR, iOS $sdk ($runtime), id $udid"
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
-
-      - name: Start booting the simulator
-        # The boot runs while the app compiles; "Wait for the simulator" below
-        # holds the tests until it has finished.
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: xcrun simctl boot "$SIMULATOR_UDID"
+        run: .github/scripts/ios-pick-simulator.sh
 
       - name: Build for testing (MeatGeek scheme)
         # -skipPackagePluginValidation: MeatGeekKit's MeatGeekAPI target runs
@@ -282,6 +277,34 @@ jobs:
             -disablePackageRepositoryCache \
             -skipPackagePluginValidation
 
+      - name: Pack the test products
+        # Build/Products holds the app, the test bundles and the MeatGeek test
+        # plan's .xctestrun, which the test jobs run with
+        # `test-without-building -xctestrun`, no project and no packages. A tar
+        # keeps the executables' modes and the bundles' symlinks, which
+        # upload-artifact drops. Packed before the live UI tests build, so the
+        # .xctestrun in it is the MeatGeek plan's only.
+        run: |
+          set -euo pipefail
+          products="$RUNNER_TEMP/DerivedData/Build/Products"
+          n="$(find "$products" -maxdepth 1 -name '*.xctestrun' | wc -l | tr -d ' ')"
+          if [ "$n" != 1 ]; then
+            echo "::error::Expected one .xctestrun in $products after build-for-testing, found $n:"
+            ls -la "$products"
+            exit 1
+          fi
+          tar -czf "$RUNNER_TEMP/ios-test-products.tgz" -C "$RUNNER_TEMP/DerivedData/Build" Products
+          ls -lh "$RUNNER_TEMP/ios-test-products.tgz"
+
+      - name: Upload the test products
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}/ios-test-products.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
       - name: Size the SwiftPM paths
         # A log for a person to read, never a check: it does not fail. The
         # first three lines are what "Cache SwiftPM checkouts" saves at the end
@@ -295,72 +318,6 @@ jobs:
             "$RUNNER_TEMP/DerivedData/SourcePackages/workspace-state.json" \
             "$RUNNER_TEMP/DerivedData/SourcePackages/repositories" \
             ~/Library/Caches/org.swift.swiftpm 2>&1 || true
-
-      - name: Wait for the simulator
-        # Returns once the device reports boot finished. A boot that overlaps
-        # the tests lets SpringBoard refuse the app launch ("denied by service
-        # delegate (SBMainWorkspace)"): seen on this job's third PR run.
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
-
-      - name: Test (MeatGeek scheme)
-        id: test
-        # The stub UI tests (MeatGeekUITests) cost about 5.5 of this job's minutes;
-        # "Decide whether the UI tests run" sets RUN_UI_TESTS.
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          skip=()
-          if [ "$RUN_UI_TESTS" != "true" ]; then skip=(-skip-testing:MeatGeekUITests); fi
-          xcodebuild test-without-building \
-            -project apps/ios/MeatGeek.xcodeproj \
-            -scheme MeatGeek \
-            -destination "id=$SIMULATOR_UDID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -resultBundlePath "$RUNNER_TEMP/MeatGeek.xcresult" \
-            -disablePackageRepositoryCache \
-            "${skip[@]}"
-
-      - name: Check every test target ran
-        # A scheme or test plan edit that drops a target would otherwise still
-        # pass. Writes each target's count and result to the run summary.
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        run: |
-          if [ ! -d "$RUNNER_TEMP/MeatGeek.xcresult" ]; then
-            echo "::error::No result bundle at $RUNNER_TEMP/MeatGeek.xcresult: xcodebuild did not get as far as testing."
-            exit 1
-          fi
-          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/MeatGeek.xcresult" --compact > "$RUNNER_TEMP/tests.json"
-          counts="$(jq -r '
-            [.testNodes[] | .. | objects
-              | select(.nodeType == "Unit test bundle" or .nodeType == "UI test bundle")
-              | "\(.name)\t\(.nodeType)\t\([.. | objects | select(.nodeType == "Test Case")] | length)\t\(.result)"]
-            | .[]' "$RUNNER_TEMP/tests.json")"
-          {
-            echo '### iOS tests'
-            echo
-            echo '| Target | Kind | Tests | Result |'
-            echo '|---|---|---|---|'
-            printf '%s\n' "$counts" | awk -F'\t' 'NF == 4 { printf "| %s | %s | %s | %s |\n", $1, $2, $3, $4 }'
-          } >> "$GITHUB_STEP_SUMMARY"
-          printf '%s\n' "$counts"
-          code=0
-          targets="MeatGeekKitTests MeatGeekLiveTests MeatGeekActivityTests MeatGeekTelemetryTests MeatGeekCrashReportsTests MeatGeekMSALTests"
-          if [ "$RUN_UI_TESTS" = "true" ]; then targets="$targets MeatGeekUITests"; fi
-          for target in $targets; do
-            n="$(printf '%s\n' "$counts" | awk -F'\t' -v t="$target" '$1 == t { print $3 }')"
-            if [ -z "$n" ] || [ "$n" -eq 0 ]; then
-              echo "::error::$target ran no tests."
-              code=1
-            fi
-          done
-          # HAR-169: the live iOS proof signs in to dev; it must never run here.
-          if printf '%s\n' "$counts" | awk -F'\t' '$1 == "MeatGeekLiveUITests" { found = 1 } END { exit !found }'; then
-            echo "::error::MeatGeekLiveUITests ran in the MeatGeek test plan; it belongs to Live.xctestplan only."
-            code=1
-          fi
-          exit "$code"
 
       - name: Build the live UI tests (compile only, never run)
         # HAR-169: MeatGeekLiveUITests, the live iOS proof, runs only from the
@@ -379,12 +336,175 @@ jobs:
             -disablePackageRepositoryCache \
             -skipPackagePluginValidation
 
+  # #916: every test target of the MeatGeek test plan but MeatGeekUITests, from
+  # `build`'s products. About 1 to 2 minutes of tests.
+  unit-tests:
+    needs: [changes, build]
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      XCODE_APP: /Applications/Xcode_26.6.app
+      IOS_SIMULATOR: iPhone 17
+    steps:
+      - name: Checkout code
+        # For the scripts under .github/scripts only.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Pick the simulator
+        id: simulator
+        run: .github/scripts/ios-pick-simulator.sh
+
+      - name: Start booting the simulator
+        # The boot runs while the products download; "Wait for the simulator"
+        # below holds the tests until it has finished.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl boot "$SIMULATOR_UDID"
+
+      - name: Download the test products
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+
+      - name: Unpack the test products
+        id: products
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/Build"
+          tar -xzf "$RUNNER_TEMP/ios-test-products.tgz" -C "$RUNNER_TEMP/Build"
+          xctestrun="$(find "$RUNNER_TEMP/Build/Products" -maxdepth 1 -name '*.xctestrun')"
+          echo "xctestrun=$xctestrun"
+          echo "xctestrun=$xctestrun" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the simulator
+        # Returns once the device reports boot finished. A boot that overlaps
+        # the tests lets SpringBoard refuse the app launch ("denied by service
+        # delegate (SBMainWorkspace)"): seen on the old build-and-test job's
+        # third PR run.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+
+      - name: Test (every target but MeatGeekUITests)
+        id: test
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          XCTESTRUN: ${{ steps.products.outputs.xctestrun }}
+        run: |
+          xcodebuild test-without-building \
+            -xctestrun "$XCTESTRUN" \
+            -destination "id=$SIMULATOR_UDID" \
+            -resultBundlePath "$RUNNER_TEMP/ios-xcresult-unit.xcresult" \
+            -skip-testing:MeatGeekUITests
+
+      - name: Check every test target ran
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: .github/scripts/ios-check-targets.sh "$RUNNER_TEMP/ios-xcresult-unit.xcresult" MeatGeekKitTests MeatGeekLiveTests MeatGeekActivityTests MeatGeekTelemetryTests MeatGeekCrashReportsTests MeatGeekMSALTests
+
       - name: Upload the test result bundle
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ios-xcresult
-          path: ${{ runner.temp }}/MeatGeek.xcresult
+          name: ios-xcresult-unit
+          path: ${{ runner.temp }}/ios-xcresult-unit.xcresult
+          if-no-files-found: warn
+          retention-days: 7
+
+  # #916: the stub UI tests (MeatGeekUITests) from `build`'s products, beside
+  # `unit-tests`, when `build` says they run (every push to main; a pull
+  # request that changes apps/ios/MeatGeek/ or apps/ios/MeatGeekUITests/, or
+  # whose diff it cannot read). About 10 to 15 minutes of tests.
+  ui-tests:
+    needs: [changes, build]
+    if: needs.changes.outputs.ios == 'true' && needs.build.outputs.run_ui_tests == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      XCODE_APP: /Applications/Xcode_26.6.app
+      IOS_SIMULATOR: iPhone 17
+    steps:
+      - name: Checkout code
+        # For the scripts under .github/scripts only.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Pick the simulator
+        id: simulator
+        run: .github/scripts/ios-pick-simulator.sh
+
+      - name: Start booting the simulator
+        # The boot runs while the products download; "Wait for the simulator"
+        # below holds the tests until it has finished.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl boot "$SIMULATOR_UDID"
+
+      - name: Download the test products
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+
+      - name: Unpack the test products
+        id: products
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/Build"
+          tar -xzf "$RUNNER_TEMP/ios-test-products.tgz" -C "$RUNNER_TEMP/Build"
+          xctestrun="$(find "$RUNNER_TEMP/Build/Products" -maxdepth 1 -name '*.xctestrun')"
+          echo "xctestrun=$xctestrun"
+          echo "xctestrun=$xctestrun" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the simulator
+        # Returns once the device reports boot finished. A boot that overlaps
+        # the tests lets SpringBoard refuse the app launch ("denied by service
+        # delegate (SBMainWorkspace)"): seen on the old build-and-test job's
+        # third PR run.
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+
+      - name: Test (MeatGeekUITests)
+        id: test
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          XCTESTRUN: ${{ steps.products.outputs.xctestrun }}
+        run: |
+          xcodebuild test-without-building \
+            -xctestrun "$XCTESTRUN" \
+            -destination "id=$SIMULATOR_UDID" \
+            -resultBundlePath "$RUNNER_TEMP/ios-xcresult-ui.xcresult" \
+            -only-testing:MeatGeekUITests
+
+      - name: Check every test target ran
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: .github/scripts/ios-check-targets.sh "$RUNNER_TEMP/ios-xcresult-ui.xcresult" MeatGeekUITests
+
+      - name: Upload the test result bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-xcresult-ui
+          path: ${{ runner.temp }}/ios-xcresult-ui.xcresult
           if-no-files-found: warn
           retention-days: 7
 
@@ -426,15 +546,21 @@ jobs:
   # `ios` is the context main's branch rule requires next to `check` (#869). Do not rename it; a new job goes in its `needs`.
   # It always runs, on Linux, and reads the other jobs' results. A failed or
   # cancelled `changes` fails it. When an iOS path changed, every job but
-  # `changes` and `live-proof` must have succeeded. When a live proof path
+  # `changes`, `live-proof` and `ui-tests` must have succeeded, and `ui-tests`
+  # too when `build` said the UI tests run (#916). When a live proof path
   # changed (#907), `live-proof` must have succeeded; on a fork's pull request
   # it never runs, so `ios` fails. With neither, it passes.
+  # Then (#916) it reads this run's job times from the API: a macOS job that
+  # used over 70% of its timeout-minutes warns, over 85% fails, so the limits
+  # are raised before one cancels a job. LIMITS repeats each job's
+  # timeout-minutes (ios-workflow-gate.spec.ts holds them equal).
   ios:
-    needs: [changes, ios-scripts, build-and-test, live-proof]
+    needs: [changes, ios-scripts, build, unit-tests, ui-tests, live-proof]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: read
     steps:
       - name: Every iOS job passed, or no iOS path changed
         env:
@@ -450,7 +576,20 @@ jobs:
           live="$(printf '%s\n' "$NEEDS" | jq -r '.changes.outputs.live_proof // "false"')"
           required=""
           if [ "$ios" = true ]; then
-            required="$(printf '%s\n' "$NEEDS" | jq -r 'keys[] | select(. != "changes" and . != "live-proof")')"
+            required="$(printf '%s\n' "$NEEDS" | jq -r 'keys[] | select(. != "changes" and . != "live-proof" and . != "ui-tests")')"
+            # #916: build decides whether the UI tests run. When build did not
+            # succeed it is already required and failing, and ui-tests skipped.
+            if [ "$(printf '%s\n' "$NEEDS" | jq -r '.build.result // "missing"')" = success ]; then
+              ui="$(printf '%s\n' "$NEEDS" | jq -r '.build.outputs.run_ui_tests // ""')"
+              case "$ui" in
+                true) required="$(printf '%s\nui-tests' "$required")" ;;
+                false) echo "build said the UI tests do not run: ui-tests is not required." ;;
+                *)
+                  echo "::error::build said run_ui_tests='$ui', which is not true or false."
+                  exit 1
+                  ;;
+              esac
+            fi
           fi
           case "$live" in
             true) required="$(printf '%s\nlive-proof' "$required")" ;;
@@ -478,3 +617,73 @@ jobs:
             exit 1
           fi
           echo "Every iOS job passed."
+
+      - name: No iOS job ran near its time limit
+        # #916: build-and-test crept from 18 to 31 minutes against its 30 and
+        # was cancelled before anyone saw it coming. Runs after a failed first
+        # step too, so a cancelled job's time is printed beside its failure.
+        # A job that skipped, or whose times the API does not have yet, is
+        # listed and not judged.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          LIMITS: '{"build": 35, "unit-tests": 15, "ui-tests": 30}'
+          WARN_PERCENT: '70'
+          FAIL_PERCENT: '85'
+        run: |
+          set -euo pipefail
+          jobs=""
+          for attempt in 1 2 3; do
+            if jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")"; then break; fi
+            jobs=""
+            echo "Reading the run's jobs failed (attempt $attempt of 3)."
+          done
+          if [ -z "$jobs" ]; then
+            echo "::error::Could not read this run's job times from the API, so whether a job ran near its limit is unknown."
+            exit 1
+          fi
+          # One line per limited job: name, limit (min), seconds, verdict.
+          rows="$(printf '%s\n' "$jobs" | jq -r --argjson limits "$LIMITS" \
+            --argjson warn "$WARN_PERCENT" --argjson fail "$FAIL_PERCENT" '
+            .jobs[] | .name as $n | select($limits | has($n))
+            | $limits[$n] as $limit
+            | if .conclusion == "skipped" then [$n, $limit, "-", "skipped"]
+              elif .started_at == null or .completed_at == null then [$n, $limit, "-", "unknown"]
+              else ((.completed_at | fromdate) - (.started_at | fromdate)) as $s
+                | [$n, $limit, $s,
+                   (if $s * 100 > $limit * 60 * $fail then "fail"
+                    elif $s * 100 > $limit * 60 * $warn then "warn"
+                    else "ok" end)]
+              end
+            | @tsv')"
+          {
+            echo '### iOS job times'
+            echo
+            echo "| Job | Time | Limit | Used | Verdict |"
+            echo '|---|---|---|---|---|'
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          code=0
+          while IFS=$'\t' read -r name limit secs verdict; do
+            [ -n "$name" ] || continue
+            if [ "$secs" = - ]; then
+              used=-
+              time=-
+            else
+              used="$((secs * 100 / (limit * 60)))%"
+              time="$((secs / 60))m $((secs % 60))s"
+            fi
+            echo "$name: $time of ${limit}m ($used): $verdict"
+            echo "| $name | $time | ${limit}m | $used | $verdict |" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            case "$verdict" in
+              fail)
+                echo "::error::$name took $time, $used of its ${limit}-minute limit (over ${FAIL_PERCENT}%). Raise its timeout-minutes in ios.yml to 1.5 times its longest recent run, or make it faster."
+                code=1
+                ;;
+              warn) echo "::warning::$name took $time, $used of its ${limit}-minute limit (over ${WARN_PERCENT}%)." ;;
+              unknown) echo "::warning::The API has no start or end time for $name yet, so its time was not judged." ;;
+            esac
+          done <<< "$rows"
+          exit "$code"
