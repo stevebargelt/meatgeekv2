@@ -725,13 +725,20 @@ done
 # Cross-check the workflow YAML: every `environment:` a job declares must be one
 # the bootstrap federates. Globbed, so a new workflow is covered automatically.
 WF_DIR="$DIR/../../../.github/workflows"
+STAGED_WF_DIR="$DIR/../../../.github/staged-workflows"
 if [ -d "$WF_DIR" ]; then
   # Per job: a job that calls azure/login must bind a federated environment, or its
   # subject matches nothing; a job that never logs in should not need one. Comment
   # lines are stripped first, so prose cannot flip either verdict.
   wf_pairs="$(
-    for wf in "$WF_DIR"/*.yml; do
+    for wf in "$WF_DIR"/*.yml "$STAGED_WF_DIR"/*.yml; do
       [ -f "$wf" ] || continue
+      # #908: a staged copy is the version its merge installs, so it replaces
+      # the installed file of the same name. An if, not a case: bash 3.2 cannot
+      # parse a case pattern inside this command substitution.
+      if [ "${wf%/*}" = "$WF_DIR" ] && [ -f "$STAGED_WF_DIR/${wf##*/}" ]; then
+        continue
+      fi
       grep -vE '^[[:space:]]*#' "$wf" | awk -v file="$(basename "$wf")" '
         function emit() { if (job != "" && env != "") printf "%s|%s|%s|%d\n", file, job, env, azure }
         /^jobs:/ { injobs = 1; next }
@@ -766,25 +773,28 @@ if [ -d "$WF_DIR" ]; then
   done <<< "$wf_pairs"
   # --- D9: ci.yml is credentialless --------------------------------------------
   # The PR-reachable workflow binds no environment, holds no id-token permission
-  # and performs no Azure login.
-  if grep -qE '^[[:space:]]*environment:' "$WF_DIR/ci.yml"; then
-    bad "D9: ci.yml must declare NO environment at all — PR validation is credentialless (found: $(grep -nE '^[[:space:]]*environment:' "$WF_DIR/ci.yml" | tr '\n' ' '))"
+  # and performs no Azure login. #908: the staged ci.yml while one exists, the
+  # version its pull request's merge installs.
+  CI_WF="$WF_DIR/ci.yml"
+  [ -f "$STAGED_WF_DIR/ci.yml" ] && CI_WF="$STAGED_WF_DIR/ci.yml"
+  if grep -qE '^[[:space:]]*environment:' "$CI_WF"; then
+    bad "D9: ci.yml must declare NO environment at all — PR validation is credentialless (found: $(grep -nE '^[[:space:]]*environment:' "$CI_WF" | tr '\n' ' '))"
   else
     ok "D9: ci.yml binds NO GitHub Environment (PR validation is credentialless)"
   fi
-  if grep -q 'id-token' "$WF_DIR/ci.yml"; then
+  if grep -q 'id-token' "$CI_WF"; then
     bad "D9: ci.yml must contain no id-token permission — without it GitHub cannot mint an OIDC token for any job in this workflow"
   else
     ok "D9: ci.yml grants no OIDC token permission anywhere"
   fi
-  if grep -q 'azure/login' "$WF_DIR/ci.yml"; then
+  if grep -q 'azure/login' "$CI_WF"; then
     bad "D9: ci.yml must not call azure/login — the PR path authenticates to nothing"
   else
     ok "D9: ci.yml never calls azure/login"
   fi
   # The runtime counterpart: the credentialless property is also PROVEN at job
   # runtime, not merely absent from the YAML.
-  if grep -q 'assert-credentialless.sh' "$WF_DIR/ci.yml"; then
+  if grep -q 'assert-credentialless.sh' "$CI_WF"; then
     ok "D9: ci.yml runs the runtime credentialless assertion"
   else
     bad "D9: ci.yml must run scripts/assert-credentialless.sh to prove the property at runtime"

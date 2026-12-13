@@ -12,6 +12,16 @@ import { scanEnv, sourceFiles, suiteSourceRoots, workflowRunEnv } from './env-sc
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const commandText = s => s.command.join(' ');
+// #908: a workflow's staged copy, while one exists, is what its pull request's
+// merge installs, so read it first (as libs/api-interfaces' workflow-file.testing.ts).
+const workflowText = name => {
+  const staged = path.join(REPO_ROOT, '.github/staged-workflows', name);
+  return readFileSync(
+    // #908: not a direct read: the staged-first lookup itself.
+    existsSync(staged) ? staged : path.join(REPO_ROOT, '.github/workflows', name),
+    'utf8'
+  );
+};
 
 function findFiles(dir, pred, out = []) {
   for (const e of readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
@@ -124,7 +134,7 @@ test('every variable test-repeat.yml gives the run step is allowlisted, passed, 
   // Nothing a suite needs from CI may be dropped silently. What CI provides is
   // the runner's own variables (GITHUB_*, RUNNER_*, PATH, HOME, ... all
   // allowlisted) and what the workflow sets, which this reads.
-  const text = readFileSync(path.join(REPO_ROOT, '.github/workflows/test-repeat.yml'), 'utf8');
+  const text = workflowText('test-repeat.yml');
   const { workflowEnv, runJobs } = workflowRunEnv(text);
   assert.deepEqual(
     runJobs.map(j => j.name),

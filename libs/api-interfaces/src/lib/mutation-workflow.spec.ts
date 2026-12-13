@@ -12,12 +12,8 @@
  * this reads the installed one.
  */
 import * as fs from 'fs';
-import * as path from 'path';
 import * as yaml from 'js-yaml';
-
-const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const INSTALLED = '.github/workflows/mutation.yml';
-const STAGED = '.github/staged-workflows/mutation.yml';
+import { readWorkflow, workflowPath } from './workflow-file.testing';
 
 interface Step {
   name?: string;
@@ -45,17 +41,15 @@ interface Workflow {
   jobs: Record<string, Job>;
 }
 
-const present = [STAGED, INSTALLED].filter(p => fs.existsSync(path.join(REPO_ROOT, p)));
-const load = (p: string) => yaml.load(fs.readFileSync(path.join(REPO_ROOT, p), 'utf8'));
-const wf = load(present[0] ?? STAGED) as Workflow;
-const ci = load('.github/workflows/ci.yml') as Workflow;
+const wf = yaml.load(readWorkflow('mutation.yml')) as Workflow;
+const ci = yaml.load(readWorkflow('ci.yml')) as Workflow;
 
 const runIndex = (steps: Step[], needle: string) =>
   steps.findIndex(s => typeof s.run === 'string' && s.run.includes(needle));
 
 describe('#413: the mutation workflow', () => {
   it('exists: installed in .github/workflows, staged as its next version, or both', () => {
-    expect(present.length).toBeGreaterThan(0);
+    expect(fs.existsSync(workflowPath('mutation.yml'))).toBe(true);
   });
 
   it('is not part of the CI/CD Pipeline', () => {
