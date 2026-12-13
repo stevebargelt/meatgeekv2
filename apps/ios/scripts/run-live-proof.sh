@@ -329,10 +329,13 @@ run_proof() {
 # #914: whether a proof's output ($1) failed at step 1 on Microsoft's side,
 # not ours: Microsoft's own error on its UPN page ("There was an issue looking
 # up your account"), or its UPN page never appearing. Not the app's sign-in
-# error, not a refused password or TOTP code, not a later step.
+# error, not a refused password or TOTP code, not a later step. After the
+# proof's one tap on Next, the UPN step failing counts whatever is on screen:
+# Microsoft's error may have gone by then (no `Microsoft says`).
 microsoft_side() {
   grep -E '^FAIL 1\. [^:]*: ' "$1" | grep -Eq \
-    -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn[^)]*\): Microsoft says "' \
+    -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn\): Microsoft says "' \
+    -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn, after tapping Next once\)' \
     -e "^[^:]*: Microsoft's UPN page: none of "
 }
 

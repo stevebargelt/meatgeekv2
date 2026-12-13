@@ -369,6 +369,12 @@ const MICROSOFT_LOOKUP =
   'FAIL 1. sign in on the real Microsoft pages (21.3 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn): Microsoft says "There was an issue looking up your account."';
 const MICROSOFT_LOOKUP_AFTER_NEXT =
   'FAIL 1. sign in on the real Microsoft pages (40.1 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn, after tapping Next once): Microsoft says "There was an issue looking up your account. Tap Next to try again."';
+// After Next, Microsoft's error may have gone: no `Microsoft says` suffix.
+const MICROSOFT_AFTER_NEXT_NO_ERROR =
+  'FAIL 1. sign in on the real Microsoft pages (52.0 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn, after tapping Next once)';
+// The UPN step with no Microsoft error is not counted (only after Next).
+const UPN_NO_ERROR =
+  'FAIL 1. sign in on the real Microsoft pages (21.0 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn)';
 const MICROSOFT_NO_UPN_PAGE =
   "FAIL 1. sign in on the real Microsoft pages (158.4 s): Microsoft's UPN page: none of Microsoft's UPN page, the app's sign-in error, the signed-out screen within 90 s; on screen: the app still says \"Signing in…\"; no system alert; no sign-in sheet";
 const APP_SIGN_IN_ERROR =
@@ -439,6 +445,10 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
   for (const [name, line] of [
     ["Microsoft's error on its UPN page", MICROSOFT_LOOKUP],
     ["Microsoft's error on its UPN page, after the proof's one Next", MICROSOFT_LOOKUP_AFTER_NEXT],
+    [
+      "the UPN step after the proof's one Next, Microsoft's error gone",
+      MICROSOFT_AFTER_NEXT_NO_ERROR,
+    ],
     ["Microsoft's UPN page not appearing", MICROSOFT_NO_UPN_PAGE],
   ]) {
     it(`${name}: runs the proof once more; a pass then is a pass, and both attempts' lines are printed`, () => {
@@ -474,6 +484,7 @@ describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#9
     ['a refused password', PASSWORD_REFUSED],
     ['a refused TOTP code', TOTP_REFUSED],
     ['a step 3 failure', STEP_3_FAILED],
+    ['the UPN step with no Microsoft error and no Next', UPN_NO_ERROR],
   ]) {
     it(`${name}: no retry; the run fails with the first attempt's status`, () => {
       const { status, output, runs } = runRetry(line);
