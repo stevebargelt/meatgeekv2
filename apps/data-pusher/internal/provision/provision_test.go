@@ -310,13 +310,21 @@ func TestRegister_GivesUpAtTheDeadline(t *testing.T) {
 	if res.err == nil || errors.Is(res.err, ErrEnrollmentRefused) {
 		t.Fatalf("err = %v, want a retryable error", res.err)
 	}
-	for _, want := range []string{`still "assigning"`, "after waiting 5m0s", "100 status checks"} {
+	for _, want := range []string{`still "assigning"`, "after waiting 5m0s (limit 5m0s, 100 status checks)"} {
 		if !strings.Contains(res.err.Error(), want) {
 			t.Errorf("error %q should say %q", res.err, want)
 		}
 	}
 	if got := len(dps.Requests()); got != 101 {
 		t.Errorf("DPS got %d requests, want the PUT and 100 status checks", got)
+	}
+}
+
+func TestWithMaxWait_IgnoresANonPositiveLimit(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		if got := New(tls.Certificate{}, WithMaxWait(d)).maxWait; got != defaultMaxWait {
+			t.Errorf("WithMaxWait(%s): maxWait = %s, want the default %s", d, got, defaultMaxWait)
+		}
 	}
 }
 

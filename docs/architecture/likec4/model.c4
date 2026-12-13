@@ -1385,7 +1385,7 @@ model {
     description '''
       Since HAR-139, the job's "Enrol the simulated devices through DPS" step: `simdevice identity
       init` makes each device's key and certificate on the runner, `enrol-device.sh` enrols the
-      certificate in DPS as an individual enrollment, and `simdevice --twin --count 0 --timeout 2m`
+      certificate in DPS as an individual enrollment, and `simdevice --twin --count 0 --timeout 6m`
       registers the device through DPS and syncs its twin. No connection string is read. HAR-140:
       the proofs enrol their fresh `acceptance-*` devices the same way, and `delete-device.sh`
       removes the enrollment and hub identity afterwards. As the dev app-publish identity, which
