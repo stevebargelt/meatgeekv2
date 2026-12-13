@@ -29,6 +29,7 @@ interface Step {
   if?: string;
   run?: string;
   uses?: string;
+  shell?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
 }
@@ -38,6 +39,7 @@ interface Job {
   'runs-on'?: string;
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;
+  defaults?: unknown;
   steps?: Step[];
 }
 interface Workflow {
@@ -45,6 +47,7 @@ interface Workflow {
     push?: { branches?: string[]; paths?: string[] };
     pull_request?: { branches?: string[]; paths?: string[]; 'paths-ignore'?: string[] };
   };
+  defaults?: unknown;
   jobs: Record<string, Job>;
 }
 
@@ -62,8 +65,12 @@ const gate = wf.jobs['ios'];
 const changes = wf.jobs['changes'];
 const diffStep = changes?.steps?.find(s => s.id === 'diff');
 
+// #912: the way GitHub runs a `run:` step with no `shell:` on Linux and macOS,
+// `bash -e {0}` (the step's log shows `shell: /bin/bash -e {0}`). Plain
+// `bash -c` hid a step that `-e` ended early.
+const GITHUB_BASH = ['-e', '-c'];
 function bash(script: string, env: Record<string, string>, cwd: string) {
-  return spawnSync('bash', ['-c', script], {
+  return spawnSync('bash', [...GITHUB_BASH, script], {
     cwd,
     env: { PATH: process.env['PATH'] ?? '', ...env },
     encoding: 'utf8',
@@ -275,6 +282,20 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     expect(buildAndTest?.permissions).toEqual({ contents: 'read' });
   });
 
+  it('runs with GitHub’s default bash -e shell, the one these tests use (#912)', () => {
+    expect(wf.defaults).toBeUndefined();
+    for (const [name, job] of Object.entries(wf.jobs)) {
+      expect({ job: name, defaults: job.defaults }).toEqual({ job: name, defaults: undefined });
+      for (const step of job.steps ?? []) {
+        expect({ job: name, step: step.name, shell: step.shell }).toEqual({
+          job: name,
+          step: step.name,
+          shell: undefined,
+        });
+      }
+    }
+  });
+
   it('checks out both parents of the merge commit', () => {
     expect(checkout?.with?.['fetch-depth']).toBe(2);
   });
@@ -348,15 +369,16 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     expect(out).not.toContain('apps/ios/MeatGeekKit/Sources/X.swift');
   });
 
-  it.each(['apps/ios/MeatGeekKit/Sources/X.swift', 'libs/api-specs/spec/openapi.yaml'])(
-    'skips them, saying so, when the pull request changes only %s',
-    f => {
-      mergeCommitTouching([f], 'apps/ios/MeatGeekUITests/OnlyOnMain.swift');
-      const { env, out } = decide();
-      expect(env).toBe('RUN_UI_TESTS=false');
-      expect(out).toContain('(none)');
-    }
-  );
+  it.each([
+    'apps/ios/MeatGeekKit/Sources/X.swift',
+    'apps/ios/MeatGeekLiveUITests/LiveProofUITests.swift',
+    'libs/api-specs/spec/openapi.yaml',
+  ])('skips them, saying so, when the pull request changes only %s', f => {
+    mergeCommitTouching([f], 'apps/ios/MeatGeekUITests/OnlyOnMain.swift');
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=false');
+    expect(out).toContain('(none)');
+  });
 
   it('runs them when the merge commit lists no changed files', () => {
     mergeCommitTouching([], 'apps/web/src/x.ts');
