@@ -79,6 +79,10 @@ BURST_STEP=200ms
 # past the next whole minute (room for it behind the API's, which stamps
 # claimedAt): at most 62 s.
 BURST_MINUTE_SKEW_S=2
+# #937: how long the steady sender has to exit after SIGTERM before it gets
+# SIGKILL. simdevice stops at its next wait (it cancels on SIGTERM), well
+# inside this.
+SENDER_STOP_BOUND_S=10
 
 note() { printf 'run-live-proof: %s\n' "$*"; }
 fail() { printf 'run-live-proof: %s\n' "$*" >&2; exit 2; }
@@ -131,6 +135,38 @@ mkdir "$handshake"
 sender_pid=""
 test_pid=""
 udid=""
+# The steady sender: a reading every SEND_INTERVAL, appended to sent.jsonl.
+# #937: started as a simple command, never through the simdevice function, so
+# $! is simdevice itself (env execs it). Backgrounding the function forks a
+# subshell that runs env as its child unless bash happens to exec the
+# subshell's last command (bash 3.2 does not), and $! is then that subshell:
+# stop_sender killed the subshell and left simdevice sending. Run 49170073267
+# (#937): the burst took the device's IoT Hub connection, the orphaned sender
+# took it back 1 s later and sent a Reading every 2 s until the job ended, so
+# step 7's live badge read "Live · last Reading 2 s ago".
+start_sender() {
+  env -i "${SIMDEVICE_ENV[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" --count "$SEND_COUNT" --interval "$SEND_INTERVAL" \
+    >>"$work/sent.jsonl" 2>>"$work/sent.err" &
+  sender_pid=$!
+}
+# SIGTERM, then up to SENDER_STOP_BOUND_S one-second looks for it to exit,
+# then SIGKILL, so the sender is gone when this returns (#937).
+stop_sender() {
+  [ -n "$sender_pid" ] || return 0
+  local looked=0
+  kill "$sender_pid" 2>/dev/null || true
+  while kill -0 "$sender_pid" 2>/dev/null && [ "$looked" -lt "$SENDER_STOP_BOUND_S" ]; do
+    sleep 1
+    looked=$((looked + 1))
+  done
+  if kill -0 "$sender_pid" 2>/dev/null; then
+    kill -KILL "$sender_pid" 2>/dev/null || true
+    note "simdevice: the steady sender outlived SIGTERM by $SENDER_STOP_BOUND_S s; sent it SIGKILL (#937)"
+  fi
+  wait "$sender_pid" 2>/dev/null || true
+  sender_pid=""
+}
+
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
   local rc=$?
@@ -138,12 +174,7 @@ cleanup() {
     kill "$test_pid" 2>/dev/null || true
     wait "$test_pid" 2>/dev/null || true
   fi
-  if [ -n "$sender_pid" ]; then
-    if kill -0 "$sender_pid" 2>/dev/null; then
-      kill "$sender_pid" 2>/dev/null || true
-    fi
-    wait "$sender_pid" 2>/dev/null || true
-  fi
+  stop_sender
   # #881: also after the burst, which leaves the steady sender stopped.
   if [ -f "$work/sent.jsonl" ]; then
     note "simdevice: stopped; it sent $(wc -l < "$work/sent.jsonl" | tr -d ' ') readings as $ACCEPTANCE_IOS_DEVICE_ID"
@@ -160,13 +191,13 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 # simdevice with its own environment only: PATH, HOME, the device's DPS mode.
+SIMDEVICE_ENV=(PATH="$PATH" HOME="$HOME"
+  MEATGEEK_DPS_ID_SCOPE="$ACCEPTANCE_DPS_ID_SCOPE"
+  MEATGEEK_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
+  MEATGEEK_STATE_DIR="$ACCEPTANCE_IOS_STATE_DIR")
+[ -z "${ACCEPTANCE_DPS_ENDPOINT:-}" ] || SIMDEVICE_ENV+=(MEATGEEK_DPS_ENDPOINT="$ACCEPTANCE_DPS_ENDPOINT")
 simdevice() {
-  local env=(PATH="$PATH" HOME="$HOME"
-    MEATGEEK_DPS_ID_SCOPE="$ACCEPTANCE_DPS_ID_SCOPE"
-    MEATGEEK_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
-    MEATGEEK_STATE_DIR="$ACCEPTANCE_IOS_STATE_DIR")
-  [ -z "${ACCEPTANCE_DPS_ENDPOINT:-}" ] || env+=(MEATGEEK_DPS_ENDPOINT="$ACCEPTANCE_DPS_ENDPOINT")
-  env -i "${env[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" "$@"
+  env -i "${SIMDEVICE_ENV[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" "$@"
 }
 
 # 2. The claim code.
@@ -221,18 +252,6 @@ xcodebuild build-for-testing -quiet \
   -destination "id=$udid" -derivedDataPath "$DERIVED_DATA" \
   -skipPackagePluginValidation
 note "build: done"
-
-# The steady sender: a reading every SEND_INTERVAL, appended to sent.jsonl.
-start_sender() {
-  simdevice --count "$SEND_COUNT" --interval "$SEND_INTERVAL" >>"$work/sent.jsonl" 2>>"$work/sent.err" &
-  sender_pid=$!
-}
-stop_sender() {
-  [ -n "$sender_pid" ] || return 0
-  kill "$sender_pid" 2>/dev/null || true
-  wait "$sender_pid" 2>/dev/null || true
-  sender_pid=""
-}
 
 # #879: the proof's app is in the background. One device id holds one IoT
 # Hub connection, so the steady sender stops before the burst sends. #881: it

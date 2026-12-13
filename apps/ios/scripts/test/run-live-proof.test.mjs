@@ -47,15 +47,16 @@ function runFailing(step, stderr, requestLog) {
   const failIf = name => (step === name ? `cat '${join(root, 'stderr.txt')}' >&2; exit 1` : ':');
   // 'during': the sender sends a reading, then waits on a fifo until the test
   // (xcodebuild test-without-building) starts, and exits 1. That stand-in
-  // xcodebuild returns only once the sender's background subshell (the
-  // script's $!, the stand-in's parent) is gone, reaped by the script, so the
-  // script's `kill -0` after the test always sees it exited. No clock.
+  // xcodebuild returns only once the sender (the script's $!: the script
+  // starts it as a simple command, so $! is the stand-in itself, #937) is
+  // gone, reaped by the script, so the script's `kill -0` after the test
+  // always sees it exited. No clock.
   const fifo = join(root, 'test-started');
   const pidFile = join(root, 'sender.pid');
   spawnSync('mkfifo', [fifo]);
   const sendDuring =
     step === 'during'
-      ? `echo $$ $PPID > '${pidFile}'; echo '{"reading":1}'; read _ < '${fifo}'; ${failIf('during')}`
+      ? `echo $$ > '${pidFile}'; echo '{"reading":1}'; read _ < '${fifo}'; ${failIf('during')}`
       : failIf('send');
   executable(
     join(bin, 'simdevice'),
@@ -81,11 +82,7 @@ function runFailing(step, stderr, requestLog) {
           'case "$1" in',
           '  test-without-building)',
           `    echo go > '${fifo}'`,
-          // The script's $! is the stand-in's parent subshell (bash 3.2), or
-          // the stand-in itself when bash execs the subshell's last command
-          // (newer bash): then the parent is the script, xcodebuild's parent.
-          `    read self parent < '${pidFile}'`,
-          '    pid=$parent; [ "$parent" != "$PPID" ] || pid=$self',
+          `    read pid < '${pidFile}'`,
           '    while kill -0 "$pid" 2>/dev/null; do :; done ;;',
           'esac',
           'exit 0',
@@ -224,7 +221,7 @@ describe('run-live-proof.sh: a failing simdevice step', () => {
 const NOW_S = 1765434590; // 2026-12-11T06:29:50Z
 const START = '2026-12-11T06:30:02Z';
 
-function runBurst({ burstFails }) {
+function runBurst({ burstFails, steadyIgnoresTerm = false }) {
   const root = mkdtempSync(join(tmpdir(), 'run-live-proof-'));
   roots.push(root);
   const bin = join(root, 'bin');
@@ -234,17 +231,28 @@ function runBurst({ burstFails }) {
   const calls = join(root, 'simdevice-calls.txt');
   const sleeps = join(root, 'sleeps.txt');
   const answer = join(root, 'answer.txt');
+  // #937: the steady sender's pid, and whether it still ran when the burst
+  // started: one device id holds one IoT Hub connection, so a sender that
+  // outlives its stop takes the connection back after the burst and keeps
+  // sending Readings 2 s apart.
+  const steadyPid = join(root, 'steady.pid');
+  const steadyAtBurst = join(root, 'steady-at-burst.txt');
   executable(
     join(bin, 'simdevice'),
     [
       'case "$*" in',
       '  claim-code*) echo \'{"state":"claimed"}\'; exit 0 ;;',
       '  --twin*) exit 0 ;;',
-      `  *--smoker*) echo "$*" >> '${calls}'; ${
-        burstFails ? "echo 'iothub: refused' >&2; exit 1" : 'echo \'{"reading":1}\'; exit 0'
-      } ;;`,
+      `  *--smoker*) echo "$*" >> '${calls}'; ` +
+        `if kill -0 "$(cat '${steadyPid}')" 2>/dev/null; then echo running; else echo stopped; fi > '${steadyAtBurst}'; ${
+          burstFails ? "echo 'iothub: refused' >&2; exit 1" : 'echo \'{"reading":1}\'; exit 0'
+        } ;;`,
       // The steady sender: one reading, then runs until the script stops it.
-      `  *) echo "$*" >> '${calls}'; echo '{"reading":1}'; exec tail -f /dev/null ;;`,
+      // `exec` keeps its pid, so the pid it writes is the process the script
+      // must stop. `steadyIgnoresTerm`: it ignores SIGTERM (tail inherits that).
+      `  *) echo "$*" >> '${calls}'; echo $$ > '${steadyPid}'; echo '{"reading":1}'; ${
+        steadyIgnoresTerm ? "trap '' TERM; " : ''
+      }exec tail -f /dev/null ;;`,
       'esac',
     ].join('\n')
   );
@@ -267,8 +275,22 @@ function runBurst({ burstFails }) {
   );
   const result = run(root, bin, state);
   const read = path => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+  // A sender the script failed to stop would outlive the test; stop it here.
+  const leftover = Number(read(steadyPid).trim());
+  let steadyAfterRun = 'stopped';
+  if (leftover > 0) {
+    try {
+      process.kill(leftover, 0);
+      steadyAfterRun = 'running';
+      process.kill(leftover, 'SIGKILL');
+    } catch {
+      // Already gone.
+    }
+  }
   return {
     ...result,
+    steadyAtBurst: read(steadyAtBurst).trim(),
+    steadyAfterRun,
     calls: read(calls).trim().split('\n'),
     sleeps: read(sleeps).trim().split('\n'),
     answer: read(answer),
@@ -279,8 +301,14 @@ describe('run-live-proof.sh: the burst while the app is in the background (#879)
   // #881: the burst is the run's last Reading, so the proof's step 7 sees the
   // live panel leave Live: the steady sender is not started again.
   it('waits past the next whole minute, sends 5 Readings at 150 °F stamped from then, leaves the sender stopped, answers sent', () => {
-    const { status, output, calls, sleeps, answer } = runBurst({ burstFails: false });
+    const { status, output, calls, sleeps, answer, steadyAtBurst, steadyAfterRun } = runBurst({
+      burstFails: false,
+    });
     assert.equal(status, 0, output);
+    // #937: the steady simdevice itself is stopped before the burst, not only
+    // the shell that started it, and it never runs again.
+    assert.equal(steadyAtBurst, 'stopped', output);
+    assert.equal(steadyAfterRun, 'stopped', output);
     // 06:29:50 (+1 s for the dropped fraction) → 06:30:00 + 2 s skew: 12 s.
     assert.ok(sleeps.includes('12'), `${sleeps.join(' ')}\n${output}`);
     assert.deepEqual(
@@ -296,9 +324,35 @@ describe('run-live-proof.sh: the burst while the app is in the background (#879)
     assert.match(output, /^run-live-proof: simdevice: stopped; it sent 1 readings as /m);
   });
 
+  // #937: a steady sender that outlived its stop took the device's IoT Hub
+  // connection back after the burst and sent a Reading every 2 s, so step 7's
+  // badge never left Live.
+  it('a steady sender that ignores SIGTERM is killed before the burst, and the script says so', () => {
+    const { status, output, sleeps, answer, steadyAtBurst, steadyAfterRun } = runBurst({
+      burstFails: false,
+      steadyIgnoresTerm: true,
+    });
+    assert.equal(status, 0, output);
+    assert.equal(steadyAtBurst, 'stopped', output);
+    assert.equal(steadyAfterRun, 'stopped', output);
+    assert.equal(answer, `sent: 5 readings from ${START}, 200ms apart`, output);
+    // The bound: 10 one-second looks after SIGTERM, then SIGKILL.
+    assert.equal(
+      sleeps.filter(s => s === '1').length >= 10,
+      true,
+      `${sleeps.join(' ')}\n${output}`
+    );
+    assert.match(
+      output,
+      /^run-live-proof: simdevice: the steady sender outlived SIGTERM by 10 s; sent it SIGKILL \(#937\)$/m
+    );
+  });
+
   it('a burst simdevice that fails: answers failed, leaves the sender stopped, prints its stderr', () => {
-    const { output, calls, answer } = runBurst({ burstFails: true });
+    const { output, calls, answer, steadyAtBurst, steadyAfterRun } = runBurst({ burstFails: true });
     assert.equal(calls.length, 2, output);
+    assert.equal(steadyAtBurst, 'stopped', output);
+    assert.equal(steadyAfterRun, 'stopped', output);
     assert.equal(answer, 'failed: simdevice exited 1 (its stderr is in the runner log)', output);
     assert.match(output, /^run-live-proof: burst: simdevice exited 1; its stderr:$/m);
     assert.ok(output.includes('run-live-proof:   stderr: iothub: refused'), output);
