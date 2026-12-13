@@ -1061,13 +1061,14 @@ model {
         starts on every pull request, its `changes` job decides on Linux whether `apps/ios`,
         `libs/api-specs/spec` or `ios.yml` changed, and its last job `ios`, the second check
         branch protection requires (#869), passes when none did and otherwise only when every iOS
-        job passed. `build-and-test` (HAR-160, HAR-169, HAR-171): on `macos-26` with Xcode 26.6, the
-        `MeatGeek` scheme built while the iPhone simulator boots, then MeatGeekKitTests,
+        job passed, and fails a macOS job that used over 85% of its time limit (#916). `build`,
+        `unit-tests` and `ui-tests` (HAR-160, HAR-169, HAR-171, #916): on `macos-26` with Xcode
+        26.6, the `MeatGeek` scheme built once, then from its products, side by side, MeatGeekKitTests,
         MeatGeekLiveTests, MeatGeekTelemetryTests and MeatGeekCrashReportsTests (Swift Testing),
         MeatGeekActivityTests and MeatGeekMSALTests (XCTest, hosted in the app, real MSAL), and
         MeatGeekUITests (XCUITest) against the in-process stub API on every push to main and on a
         pull request that changes `apps/ios/MeatGeek/` or `apps/ios/MeatGeekUITests/`; it fails
-        when a target it ran ran no tests; then a build-only of MeatGeekLiveUITests (the live
+        when a target it ran ran no tests; and a build-only of MeatGeekLiveUITests (the live
         proof, which never runs here); simulator signing only (no team, no certificate), no
         secret, `contents: read`, and $0 because the repository is public. Never receives a
         device credential. Beside it, `ios-scripts` runs the Node tests of `apps/ios/scripts` on
