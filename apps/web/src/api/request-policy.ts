@@ -46,6 +46,7 @@ export function isSafeToRepeat(request: Request): boolean {
     return false;
   }
   const path = new URL(request.url).pathname;
+  // Stryker disable next-line MethodExpression: equivalent while the list has one path; `every` and `some` agree on it.
   return IDEMPOTENT_POST_PATHS.some(p => path.endsWith(p));
 }
 
@@ -99,23 +100,25 @@ async function attemptOnce(
   request: Request
 ): Promise<Outcome> {
   const controller = new AbortController();
+  // The race settles on the abort even if the fetch ignores its signal. It
+  // listens before anything can abort, so a caller's signal that is already
+  // aborted settles it too, with the caller's own reason.
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason));
+  });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, REQUEST_TIME_LIMIT_MS);
   const callerSignal = request.signal;
-  const onCallerAbort = () => controller.abort();
+  const onCallerAbort = () => controller.abort(callerSignal.reason);
   callerSignal.addEventListener('abort', onCallerAbort);
   try {
     if (callerSignal.aborted) {
-      controller.abort();
+      onCallerAbort();
     }
     // Each attempt sends its own copy, so a body can be sent twice.
-    // The race settles on the abort even if the fetch ignores its signal.
-    const aborted = new Promise<never>((_, reject) => {
-      controller.signal.addEventListener('abort', () => reject(new Error('aborted')));
-    });
     const response = await Promise.race([
       send(request.clone(), { signal: controller.signal }),
       aborted,
@@ -125,6 +128,7 @@ async function attemptOnce(
     return timedOut ? { kind: 'timedOut' } : { kind: 'failed', error };
   } finally {
     clearTimeout(timer);
+    // Stryker disable next-line StringLiteral,CallExpression: equivalent. A listener left on the caller's signal only aborts this finished attempt's controller, which nothing reads any more.
     callerSignal.removeEventListener('abort', onCallerAbort);
   }
 }

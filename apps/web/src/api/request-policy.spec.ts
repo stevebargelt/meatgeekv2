@@ -46,6 +46,7 @@ describe('the request policy', () => {
     ['POST', '/cooks', false],
     ['POST', '/negotiate', false],
     ['PATCH', '/devices/d1', false],
+    ['PATCH', '/devices/claim', false],
   ])('%s %s safe to repeat: %s', (method, path, safe) => {
     expect(isSafeToRepeat(new Request(`${BASE}${path}`, { method }))).toBe(safe);
   });
@@ -78,6 +79,7 @@ describe('boundedFetch', () => {
 
     await jest.advanceTimersByTimeAsync(2 * REQUEST_TIME_LIMIT_MS);
     await failed;
+    await expect(pending).rejects.toHaveProperty('name', 'NoAnswerError');
     expect(calls).toHaveLength(2);
   });
 
@@ -129,11 +131,26 @@ describe('boundedFetch', () => {
     const pending = boundedFetch({ fetch, onRetry: () => undefined })(
       new Request(`${BASE}/devices`, { signal: caller.signal })
     );
-    const failed = expect(pending).rejects.not.toBeInstanceOf(NoAnswerError);
+    const reason = new Error('left the page');
+    const failed = expect(pending).rejects.toBe(reason);
     await jest.advanceTimersByTimeAsync(0);
-    caller.abort();
+    caller.abort(reason);
     await failed;
     expect(calls).toHaveLength(1);
+  });
+
+  it('settles a request its caller aborted before sending, even when fetch ignores the signal', async () => {
+    const fetch = jest.fn(() => new Promise<Response>(() => undefined));
+    const caller = new AbortController();
+    const reason = new Error('left the page');
+    caller.abort(reason);
+    const pending = boundedFetch({ fetch, onRetry: () => undefined })(
+      new Request(`${BASE}/devices`, { signal: caller.signal })
+    );
+    const failed = expect(pending).rejects.toBe(reason);
+    await jest.advanceTimersByTimeAsync(0);
+    await failed;
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -155,7 +172,9 @@ describe('createApiClient with the policy', () => {
     expect(problemFromError(error).message).toBe(
       'The MeatGeek API did not answer within 20 seconds. Try again.'
     );
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('GET /api/devices got no answer'));
+    expect(warn).toHaveBeenCalledWith(
+      'MeatGeek API: GET /api/devices got no answer; sending it once more'
+    );
     warn.mockRestore();
   });
 
