@@ -45,6 +45,7 @@ struct MeatGeekApp: App {
                     if let requests = app.requests { WaitingRequestsView(log: requests) }
                 }
                 .task {
+                    mg884.log("RootView task: restore")
                     await app.session.restore()
                     #if DEBUG
                     // #223: `-MeatGeekCrashTest` makes one API call, then crashes.
@@ -86,6 +87,7 @@ enum AppComposition {
         environment: [String: String] = AppEnvironment.current,
         bundle: Bundle = .main
     ) -> AppServices {
+        mg884.log("AppComposition.make")
         // #223: crashes and hangs to Sentry, only with a DSN and outside tests.
         let breadcrumbs = startCrashReports(environment: environment, bundle: bundle)
         if UITestMode.isEnabled(environment) {

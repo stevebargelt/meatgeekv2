@@ -31,6 +31,8 @@ public enum APIClientFactory {
     ///     its own.
     ///   - requestLog: #656: where each request's steps are logged; only
     ///     under the live proof's `MEATGEEK_LIVE_LOG=1`.
+    ///   - sleep: #919: the clock each attempt's `RequestPolicy.timeLimit`
+    ///     runs on; `Task.sleep` unless a test passes its own.
     public static func makeClient(
         baseURL: URL,
         accessToken: @escaping AccessTokenProvider,
@@ -38,7 +40,8 @@ public enum APIClientFactory {
         metrics: any AppMetrics = NoAppMetrics(),
         breadcrumbs: any APICallBreadcrumbs = NoAPICallBreadcrumbs(),
         transport: any ClientTransport = URLSessionTransport(),
-        requestLog: RequestLog? = nil
+        requestLog: RequestLog? = nil,
+        sleep: @escaping LiveSleep = LiveServices.realSleep
     ) -> Client {
         // #597: TraceIDMiddleware sits nearest the transport, so the span
         // ends on the answer as it came and the body the client decodes
@@ -50,7 +53,13 @@ public enum APIClientFactory {
         ]
         // #656: first, so a request is timed from when the app sent it.
         if let requestLog { middlewares.insert(RequestLogMiddleware(log: requestLog), at: 0) }
-        return Client(serverURL: baseURL, configuration: configuration, transport: transport, middlewares: middlewares)
+        // #919: every request is time-limited, and sent once more when safe.
+        return Client(
+            serverURL: baseURL,
+            configuration: configuration,
+            transport: RequestPolicyTransport(base: transport, sleep: sleep),
+            middlewares: middlewares
+        )
     }
 
     /// A client whose bearer token comes from `tokenProvider.accessToken()`.

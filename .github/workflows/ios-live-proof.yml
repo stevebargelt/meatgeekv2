@@ -190,7 +190,9 @@ jobs:
       cancel-in-progress: false
     runs-on: macos-26
     # The app's first build (packages, the OpenAPI generator) is most of it.
-    timeout-minutes: 45
+    # 55, not 45: the enrol step's DPS registration can take over 2 min, and
+    # simdevice waits up to 6 (#925).
+    timeout-minutes: 55
     environment: development
     env:
       XCODE_APP: /Applications/Xcode_26.6.app
@@ -308,8 +310,10 @@ jobs:
             --certificate "$dir.pem" --auth-type login \
             --dps "$DPS_HOST" --hub "$HUB"
           if MEATGEEK_DEVICE_ID="$DEVICE" MEATGEEK_STATE_DIR="$dir" \
-            apps/data-pusher/dist/simdevice --twin --count 0 --timeout 2m >/dev/null 2>"$dir.register.log"; then
+            apps/data-pusher/dist/simdevice --twin --count 0 --timeout 6m >/dev/null 2>"$dir.register.log"; then
             echo "registered $DEVICE"
+            # #925: how long DPS took to assign, in the run summary.
+            grep -o 'enrolment: [^"]* assigned after [0-9]* s' "$dir.register.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
           else
             echo "simdevice could not register device $DEVICE with DPS:" >&2
             cat "$dir.register.log" >&2

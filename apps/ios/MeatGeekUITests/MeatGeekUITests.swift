@@ -220,13 +220,65 @@ final class MeatGeekUITests: XCTestCase {
     /// time allowance reports "may have hung".
     static let maxSwipes = 15
 
-    /// Scrolls to the text field `id`, taps it and types `text`.
+    /// Scrolls to the text field `id`, gives it the caret and types `text`.
     @MainActor
     func typeInto(_ app: XCUIApplication, _ id: String, _ text: String) {
         let field = app.textFields[id]
         scrollUntilExists(app, field, id)
-        field.tap()
-        field.typeText(text)
+        type(text, into: field, id, in: app)
+    }
+
+    /// How `type(_:into:_:caret:in:)` puts the caret in a field.
+    enum Caret {
+        /// A tap on the field.
+        case tap
+        /// A tap at the field's trailing edge: the caret lands after its text,
+        /// so delete keys typed next clear it.
+        case tapAtEnd
+        /// No tap: a sheet that opens with the caret in the field, where a
+        /// tap could be swallowed by the presentation (#560).
+        case alreadyThere
+    }
+
+    /// How long `type(_:into:_:caret:in:)` waits for focus after its first tap
+    /// before tapping once more. Real time, bounded: the tap that missed
+    /// (#921) landed while the form scrolled or the keyboard moved, and a
+    /// field that took the tap has focus within a second. A second tap on a
+    /// field that is about to take focus is harmless. The wait after it has
+    /// no deadline of its own, as `waitUntilExists`.
+    static let focusRetap: TimeInterval = 5
+
+    /// Every keystroke goes through here (#921): `typeText` on a field
+    /// without keyboard focus fails at once ("Neither element nor any
+    /// descendant has keyboard focus"), and a tap can land while the form
+    /// is still scrolling or the keyboard is moving. So this puts the caret
+    /// in `field` as `caret` says, taps once more if focus has not come
+    /// after `focusRetap`, waits for focus and a keyboard on screen, bounded
+    /// like `waitUntilExists`, and only then types. The activity names
+    /// `what`, so a wait the test plan's allowance stops says which field.
+    @MainActor
+    func type(
+        _ text: String, into field: XCUIElement, _ what: String, caret: Caret = .tap, in app: XCUIApplication
+    ) {
+        XCTContext.runActivity(named: "Type into \(what)") { _ in
+            let tap = {
+                switch caret {
+                case .tap: field.tap()
+                case .tapAtEnd: field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+                case .alreadyThere: break
+                }
+            }
+            if caret != .alreadyThere {
+                tap()
+                let focused = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field
+                )
+                if XCTWaiter().wait(for: [focused], timeout: Self.focusRetap) != .completed { tap() }
+            }
+            waitUntilFocused(field, what)
+            waitUntilExists(app.keyboards.firstMatch, "the keyboard for \(what)")
+            field.typeText(text)
+        }
     }
 
     /// Scrolls the screen up until `element` exists: a list builds its rows as
@@ -351,8 +403,10 @@ final class MeatGeekUITests: XCTestCase {
         let field = app.textFields[ID.defaultSmokerRangeField]
         waitUntilExists(field, "the default smoker range form")
         XCTAssertEqual(field.value as? String, "25")
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15")
+        type(
+            String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15", into: field,
+            "the default smoker range field", caret: .tapAtEnd, in: app
+        )
         app.buttons[ID.defaultSmokerRangeSave].tap()
         waitUntilGone(field, "the form after saving")
         XCTAssertFalse(app.descendants(matching: .any)[ID.defaultSmokerRangeProblem].exists)
@@ -383,8 +437,10 @@ final class MeatGeekUITests: XCTestCase {
         let field = app.textFields[ID.defaultSmokerRangeField]
         waitUntilExists(field, "the default smoker range form")
         XCTAssertEqual(field.value as? String, "25")
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15")
+        type(
+            String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15", into: field,
+            "the default smoker range field", caret: .tapAtEnd, in: app
+        )
         app.buttons[ID.defaultSmokerRangeSave].tap()
         waitUntilGone(field, "the form after saving")
         XCTAssertFalse(app.descendants(matching: .any)[ID.defaultSmokerRangeProblem].exists)
@@ -423,18 +479,12 @@ final class MeatGeekUITests: XCTestCase {
         waitUntilExists(deviceID, "the claim form")
         // The form opens with the caret in Device ID; no tap, which the
         // sheet's presentation could swallow (#560).
-        waitUntilFocused(deviceID, "Device ID on the claim form")
-        deviceID.typeText(Stub.claimableID)
+        type(Stub.claimableID, into: deviceID, "Device ID on the claim form", caret: .alreadyThere, in: app)
         let code = app.textFields[ID.claimCode]
-        code.tap()
-        code.typeText("abcd efgh jklm")
+        type("abcd efgh jklm", into: code, "the claim code field", in: app)
         waitUntilValue(code, Stub.claimCode, "the formatted claim code")
-        let claimName = app.textFields[ID.claimName]
-        claimName.tap()
-        claimName.typeText("Brisket Box")
-        let location = app.textFields[ID.claimLocation]
-        location.tap()
-        location.typeText("Shed")
+        type("Brisket Box", into: app.textFields[ID.claimName], "Name on the claim form", in: app)
+        type("Shed", into: app.textFields[ID.claimLocation], "Location on the claim form", in: app)
         app.buttons[ID.claimSubmit].tap()
 
         let claimed = app.staticTexts[ID.deviceName(Stub.claimableID)]
@@ -452,10 +502,11 @@ final class MeatGeekUITests: XCTestCase {
         let newName = app.textFields[ID.renameName]
         waitUntilExists(newName, "the rename form")
         // As on the claim form: the sheet opens with the caret in Name (#560).
-        waitUntilFocused(newName, "Name on the rename form")
         let current = newName.value as? String ?? ""
-        newName.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
-        newName.typeText("Pork Shed")
+        type(
+            String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + "Pork Shed", into: newName,
+            "Name on the rename form", caret: .alreadyThere, in: app
+        )
         app.buttons[ID.renameSave].tap()
         waitUntilGone(newName, "the rename form")
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -514,8 +565,7 @@ final class MeatGeekUITests: XCTestCase {
 
         let name = app.textFields[ID.startName]
         waitUntilExists(name, "the name field")
-        name.tap()
-        name.typeText("Cooks Tab Ribs")
+        type("Cooks Tab Ribs", into: name, "the cook's name", in: app)
         app.buttons[ID.startSubmit].tap()
 
         let status = app.staticTexts[ID.cookDetailStatus]
@@ -558,11 +608,8 @@ final class MeatGeekUITests: XCTestCase {
 
         let name = app.textFields[ID.startName]
         waitUntilExists(name, "the start cook form")
-        name.tap()
-        name.typeText("UI Test Brisket")
-        let smokerTarget = app.textFields[ID.startTarget("grill")]
-        smokerTarget.tap()
-        smokerTarget.typeText("230")
+        type("UI Test Brisket", into: name, "the cook's name", in: app)
+        type("230", into: app.textFields[ID.startTarget("grill")], "the Smoker Target", in: app)
         // One Cut on Food Port 1 with a 150 °F Milestone that sets the Smoker
         // Target to 240 °F when acknowledged (#357).
         let addCut = app.buttons[ID.addCut("startCook")]
@@ -709,8 +756,10 @@ final class MeatGeekUITests: XCTestCase {
         // The form holds the cook's Cut to edit.
         XCTAssertEqual(app.textFields[ID.cutField("editTargets", 0, "name")].value as? String, "Brisket")
         // The cursor at the end of "240", then the new value over it.
-        editSmoker.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        editSmoker.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "250")
+        type(
+            String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "250", into: editSmoker,
+            "the Smoker Target on the edit targets form", caret: .tapAtEnd, in: app
+        )
         screenshot(app, "10-edit-targets")
         app.buttons[ID.editTargetsSave].tap()
         let changedTarget = app.staticTexts[ID.liveTarget("smoker")]
@@ -726,10 +775,14 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(newSmokerTarget.value as? String, "250")
         let smokerRange = app.textFields[ID.editSmokerRange]
         XCTAssertEqual(smokerRange.value as? String, "25")
-        newSmokerTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        newSmokerTarget.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "260")
-        smokerRange.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        smokerRange.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15")
+        type(
+            String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "260", into: newSmokerTarget,
+            "the Smoker Target on the change smoker form", caret: .tapAtEnd, in: app
+        )
+        type(
+            String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "15", into: smokerRange,
+            "the Smoker Range on the change smoker form", caret: .tapAtEnd, in: app
+        )
         screenshot(app, "10b-change-smoker")
         app.buttons[ID.editSmokerSave].tap()
         let range = app.staticTexts[ID.cookDetailSmokerRange]
@@ -818,8 +871,7 @@ final class MeatGeekUITests: XCTestCase {
         start.tap()
         let name = app.textFields[ID.startName]
         waitUntilExists(name, "the start cook form")
-        name.tap()
-        name.typeText("Stopped Elsewhere")
+        type("Stopped Elsewhere", into: name, "the cook's name", in: app)
         app.buttons[ID.startSubmit].tap()
 
         waitUntilLabel(app.staticTexts[ID.liveChannel("smoker")], "Smoker, 225 °F", "the pushed smoker reading")
@@ -865,8 +917,7 @@ final class MeatGeekUITests: XCTestCase {
         start.tap()
         let name = app.textFields[ID.startName]
         waitUntilExists(name, "the start cook form")
-        name.tap()
-        name.typeText("Celsius Cook")
+        type("Celsius Cook", into: name, "the cook's name", in: app)
         app.buttons[ID.startSubmit].tap()
 
         waitUntilLabelContains(app.staticTexts[ID.liveChannel("smoker")], "°C", "the pushed smoker reading in °C")
@@ -895,8 +946,7 @@ final class MeatGeekUITests: XCTestCase {
         start.tap()
         let name = app.textFields[ID.startName]
         waitUntilExists(name, "the start cook form")
-        name.tap()
-        name.typeText("No Alerts")
+        type("No Alerts", into: name, "the cook's name", in: app)
         app.buttons[ID.startSubmit].tap()
 
         let off = app.staticTexts[ID.cookDetailAlertsOff]
@@ -945,6 +995,8 @@ final class MeatGeekUITests: XCTestCase {
         static func stubAcknowledge(_ cookID: String, _ milestoneID: String, _ status: Int) -> String {
             "POST /cooks/\(cookID)/milestones/\(milestoneID)/acknowledge \(status)"
         }
+        /// `UITestNotifications.acknowledgedDarwinName`.
+        static let acknowledgedDarwinName = "com.meatgeek.uitest.acknowledged"
         /// `MilestoneAcknowledgement.notActiveMessage`: the app's answer for a stopped cook.
         static let cookEnded = "This cook has ended, so its Milestones can no longer be acknowledged."
     }
@@ -995,8 +1047,15 @@ final class MeatGeekUITests: XCTestCase {
     /// it with `.list`), whether a banner showed or not.
     @MainActor
     func acknowledgeFromNotification() {
+        openNotificationCenter()
+        acknowledgeInNotificationCenter()
+    }
+
+    /// Chooses Acknowledge on the Milestone Notification in Notification
+    /// Center, which is already open.
+    @MainActor
+    func acknowledgeInNotificationCenter() {
         XCTContext.runActivity(named: "Acknowledge from Notification Center") { _ in
-            openNotificationCenter()
             let delivered = notification(Notified.milestoneText)
             // Bounded by the test plan's allowance: the Notification is due a
             // few seconds after it was scheduled, by SpringBoard's clock, and
@@ -1079,8 +1138,38 @@ final class MeatGeekUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    // 293.5, the app swiped away (iOS starts it in the background for
-    // Acknowledge), is #903's test.
+    /// 293.5: the app swiped away, Acknowledge on the Milestone's Notification
+    /// starts it in the background, which acknowledges that cook's Milestone
+    /// at the API.
+    @MainActor
+    func testAcknowledgeMilestoneFromNotificationWithTheAppSwipedAway() throws {
+        // Real time: the Notification must be delivered after the terminate
+        // is done, and a terminate has taken 8 s on a simulator, so it is due
+        // 30 s later.
+        let app = launchWithMilestoneNotification(Notified.cookID, Notified.milestoneID, in: 30)
+        // #903: Notification Center is opened over the app, before the
+        // terminate. Opened after it, over the home screen or on the lock
+        // screen, it is the cover sheet, where a long press on the delivered
+        // Milestone only expanded its stack and a second press opened no
+        // actions (runs D1, D2, E1 in #915). Kept open across the terminate,
+        // the press shows Acknowledge (run E2).
+        openNotificationCenter()
+        app.terminate()
+        // #903: from the press until the app has acknowledged, the test
+        // waits on a Darwin notification only. Each element query snapshots
+        // SpringBoard at a high priority, and iOS runs the background-
+        // launched app at priority 4, so a polling test took the CPU the app
+        // needed, and RunningBoard killed it when its 30 s ran out (S4 in #915).
+        let acknowledged = XCTDarwinNotificationExpectation(notificationName: Notified.acknowledgedDarwinName)
+        acknowledgeInNotificationCenter()
+        // Bounded by the test plan's allowance, like `waitUntilExists`.
+        wait(for: [acknowledged], timeout: 24 * 60 * 60)
+        waitUntilExists(
+            notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
+            "the stub API's acknowledge of the notified cook's Milestone"
+        )
+        XCTAssertNotEqual(app.state, .runningForeground, "Acknowledge opened the app")
+    }
 
     /// #293, #378: the cook has stopped; Acknowledge on the Milestone's
     /// Notification gets the API's 409, and the app says the cook has ended.

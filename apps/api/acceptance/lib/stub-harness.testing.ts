@@ -2814,8 +2814,8 @@ if (argv[0] === 'claim-code' && argv[1] === '--state-dir' && argv.length === 3) 
     }
     return r.json().then(body => body.hang ? setInterval(() => undefined, 1000) : line({ messageId: 'f'.repeat(64), deviceId: freshId, timestamp: body.timestamp, sentAt: body.now }));
   }, () => process.exit(1));
-} else if (freshId.startsWith('acceptance-') || (dpsDevice !== '' && args === '--twin --count 0 --timeout 2m')) {
-  if (args !== '--twin --count 0 --timeout 2m' || !dpsHandedOver) {
+} else if (freshId.startsWith('acceptance-') || (dpsDevice !== '' && args === '--twin --count 0 --timeout 6m')) {
+  if (args !== '--twin --count 0 --timeout 6m' || !dpsHandedOver) {
     process.stderr.write('fake simdevice: bad DPS hand-over: ' + args + '\\n');
     process.exit(2);
   }
@@ -3165,7 +3165,7 @@ function freshDeviceStep(
       return 0;
     };
   }
-  const register = '--twin --count 0 --timeout 2m';
+  const register = '--twin --count 0 --timeout 6m';
   const storedId = () => {
     try {
       return JSON.parse(

@@ -49,6 +49,10 @@ public enum UITestNotifications {
     public static let scheduledTitle = "UI test: Milestone Notification scheduled"
     /// The title of the Notification each stub acknowledge shows.
     public static let stubAPITitle = "Stub API"
+    /// #903: the Darwin notification posted once each stub acknowledge is
+    /// shown, so a UI test can wait for it without querying SpringBoard (its
+    /// snapshots take the CPU a background-launched app is starved of).
+    public static let acknowledgedDarwinName = "com.meatgeek.uitest.acknowledged"
 
     public static func isEnabled(_ environment: [String: String]) -> Bool {
         UITestMode.isEnabled(environment) && environment[systemKey] == "1"

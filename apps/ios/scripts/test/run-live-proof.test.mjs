@@ -34,8 +34,9 @@ function executable(path, body) {
 /**
  * Runs the script with a stand-in simdevice. `step` is the simdevice step that
  * fails ('twin', 'claim' or 'send'); `stderr` is what it writes before exiting 1.
+ * `requestLog`, when given, is the app's request log in its simulator container.
  */
-function runFailing(step, stderr) {
+function runFailing(step, stderr, requestLog) {
   const root = mkdtempSync(join(tmpdir(), 'run-live-proof-'));
   roots.push(root);
   const bin = join(root, 'bin');
@@ -66,7 +67,13 @@ function runFailing(step, stderr) {
       'esac',
     ].join('\n')
   );
-  standIns(bin);
+  let container;
+  if (requestLog !== undefined) {
+    container = join(root, 'container');
+    mkdirSync(join(container, 'Library', 'Caches'), { recursive: true });
+    writeFileSync(join(container, 'Library', 'Caches', 'meatgeek-requests.log'), requestLog);
+  }
+  standIns(bin, container);
   executable(
     join(bin, 'xcodebuild'),
     step === 'during'
@@ -88,8 +95,11 @@ function runFailing(step, stderr) {
   return run(root, bin, state);
 }
 
-/** plutil and xcrun, as every run here needs them. */
-function standIns(bin) {
+/**
+ * plutil and xcrun, as every run here needs them. `container`, when given, is
+ * what `simctl get_app_container` answers.
+ */
+function standIns(bin, container) {
   // plutil -extract state raw -o - FILE: the stand-in claim-code reports `claimed`.
   executable(join(bin, 'plutil'), 'echo claimed');
   executable(
@@ -99,6 +109,9 @@ function standIns(bin) {
       '  *show-sdk-version*) echo 26.0 ;;',
       '  *"list runtimes"*) echo \'{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"26.0","identifier":"rt"}]}\' ;;',
       '  *create*) echo SIM-UDID ;;',
+      container
+        ? `  *get_app_container*) echo '${container}' ;;`
+        : '  *get_app_container*) exit 1 ;;',
       'esac',
     ].join('\n')
   );
@@ -288,5 +301,58 @@ describe('run-live-proof.sh: the burst while the app is in the background (#879)
     assert.equal(answer, 'failed: simdevice exited 1 (its stderr is in the runner log)', output);
     assert.match(output, /^run-live-proof: burst: simdevice exited 1; its stderr:$/m);
     assert.ok(output.includes('run-live-proof:   stderr: iothub: refused'), output);
+  });
+});
+
+// #919: on every run, how many requests the app sent once more after no
+// answer, counted from its request log by RequestLog.sentAgainMarker, which is
+// read from RequestLog.swift here so the two cannot drift apart.
+const REQUEST_LOG_SWIFT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'MeatGeekKit',
+  'Sources',
+  'MeatGeekKit',
+  'RequestLog.swift'
+);
+const SENT_AGAIN = readFileSync(REQUEST_LOG_SWIFT, 'utf8').match(
+  /static let sentAgainMarker = "([^"]+)"/
+)?.[1];
+
+describe('run-live-proof.sh: the count of requests sent once more (#919)', () => {
+  it('finds the marker in RequestLog.swift', () => {
+    assert.equal(typeof SENT_AGAIN, 'string');
+  });
+
+  it('prints a METRIC line with the count, for the run summary', () => {
+    const log = [
+      '+0.0 s POST /devices/claim sent',
+      `+15.0 s POST /devices/claim no answer in 15 s; ${SENT_AGAIN}`,
+      '+16.2 s POST /devices/claim 200 after 16.2 s',
+      `+20.0 s GET /devices no answer in 15 s; ${SENT_AGAIN}`,
+      '',
+    ].join('\n');
+    const { status, stdout } = runFailing('during', `${ERROR_LINE}\n`, log);
+    assert.equal(status, 0, stdout);
+    assert.match(stdout, /^METRIC ios-requests-sent-again 2$/m);
+  });
+
+  it('prints 0 when the app sent nothing again', () => {
+    const { stdout } = runFailing(
+      'during',
+      `${ERROR_LINE}\n`,
+      '+0.0 s GET /devices 200 after 0.4 s\n'
+    );
+    assert.match(stdout, /^METRIC ios-requests-sent-again 0$/m);
+  });
+
+  it('says the count is unknown when the app wrote no request log', () => {
+    const { stdout } = runFailing('during', `${ERROR_LINE}\n`);
+    assert.match(
+      stdout,
+      /^run-live-proof: API requests sent once more after no answer: unknown \(no request log from the app\)$/m
+    );
+    assert.doesNotMatch(stdout, /^METRIC ios-requests-sent-again/m);
   });
 });

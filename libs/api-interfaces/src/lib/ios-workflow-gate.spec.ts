@@ -28,15 +28,18 @@ interface Step {
   if?: string;
   run?: string;
   uses?: string;
+  shell?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
 }
 interface Job {
   if?: string;
+  'timeout-minutes'?: number;
   needs?: string | string[];
   'runs-on'?: string;
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;
+  defaults?: unknown;
   steps?: Step[];
 }
 interface Workflow {
@@ -44,6 +47,7 @@ interface Workflow {
     push?: { branches?: string[]; paths?: string[] };
     pull_request?: { branches?: string[]; paths?: string[]; 'paths-ignore'?: string[] };
   };
+  defaults?: unknown;
   jobs: Record<string, Job>;
 }
 
@@ -60,8 +64,12 @@ const gate = wf.jobs['ios'];
 const changes = wf.jobs['changes'];
 const diffStep = changes?.steps?.find(s => s.id === 'diff');
 
+// #912: the way GitHub runs a `run:` step with no `shell:` on Linux and macOS,
+// `bash -e {0}` (the step's log shows `shell: /bin/bash -e {0}`). Plain
+// `bash -c` hid a step that `-e` ended early.
+const GITHUB_BASH = ['-e', '-c'];
 function bash(script: string, env: Record<string, string>, cwd: string) {
-  return spawnSync('bash', ['-c', script], {
+  return spawnSync('bash', [...GITHUB_BASH, script], {
     cwd,
     env: { PATH: process.env['PATH'] ?? '', ...env },
     encoding: 'utf8',
@@ -75,23 +83,62 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
       'apps/ios/**',
       'libs/api-specs/spec/**',
       '.github/workflows/ios.yml',
+      '.github/scripts/ios-check-targets.sh',
+      '.github/scripts/ios-pick-simulator.sh',
+    ]);
+  });
+
+  // #916: a change to a script only the macOS jobs run would otherwise skip
+  // them, pass `ios`, and break the next iOS pull request instead.
+  it('makes every .github/scripts file an iOS-gated job runs a push path and an IOS_PATHS match', () => {
+    const iosPaths = new RegExp(
+      wf.jobs['changes']?.steps?.find(s => s.id === 'diff')?.env?.['IOS_PATHS'] ?? '^$'
+    );
+    const scripts = new Set<string>();
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      if (!compact(j.if).includes("needs.changes.outputs.ios=='true'")) continue;
+      for (const step of j.steps ?? []) {
+        for (const m of (step.run ?? '').matchAll(/\.github\/scripts\/[\w.-]+/g)) {
+          scripts.add(m[0]);
+          expect({ job: name, script: m[0], push: wf.on.push?.paths?.includes(m[0]) }).toEqual({
+            job: name,
+            script: m[0],
+            push: true,
+          });
+          expect({ job: name, script: m[0], ios: iosPaths.test(m[0]) }).toEqual({
+            job: name,
+            script: m[0],
+            ios: true,
+          });
+        }
+      }
+    }
+    expect([...scripts].sort()).toEqual([
+      '.github/scripts/ios-check-targets.sh',
+      '.github/scripts/ios-pick-simulator.sh',
     ]);
   });
 
   // `live-proof` (#907) is gated on the live proof's paths instead:
-  // ios-live-proof-check.spec.ts.
+  // ios-live-proof-check.spec.ts. #916: the test jobs also need `build`, and
+  // `ui-tests` runs only when `build` says the UI tests run.
   it('gates every job but `changes`, `live-proof` and `ios` on an iOS path having changed', () => {
     const others = Object.keys(wf.jobs).filter(
       n => n !== 'changes' && n !== 'ios' && n !== 'live-proof'
     );
-    expect(others.length).toBeGreaterThan(0);
-    for (const name of others) {
-      expect({ name, needs: needs(wf.jobs[name]), if: compact(wf.jobs[name]?.if) }).toEqual({
-        name,
-        needs: ['changes'],
-        if: "needs.changes.outputs.ios=='true'",
-      });
-    }
+    const gated = Object.fromEntries(
+      others.map(n => [n, { needs: needs(wf.jobs[n]), if: compact(wf.jobs[n]?.if) }])
+    );
+    const ios = "needs.changes.outputs.ios=='true'";
+    expect(gated).toEqual({
+      'ios-scripts': { needs: ['changes'], if: ios },
+      build: { needs: ['changes'], if: ios },
+      'unit-tests': { needs: ['changes', 'build'], if: ios },
+      'ui-tests': {
+        needs: ['changes', 'build'],
+        if: `${ios}&&needs.build.outputs.run_ui_tests=='true'`,
+      },
+    });
   });
 
   it('decides on Linux, from the step whose output the jobs read', () => {
@@ -105,7 +152,8 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
     expect([...needs(gate)].sort()).toEqual(names.filter(n => n !== 'ios').sort());
     expect(compact(gate?.if)).toBe('always()');
     expect(gate?.['runs-on']).toBe('ubuntu-latest');
-    expect(gate?.permissions).toEqual({});
+    // #916: `actions: read`, only for the runtime step to read the job times.
+    expect(gate?.permissions).toEqual({ actions: 'read' });
   });
 
   it('carries the comment that says `ios` is a required context', () => {
@@ -120,50 +168,111 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
       bash(step?.run ?? 'exit 99', { NEEDS: JSON.stringify(n) }, REPO_ROOT);
     const noIos = { result: 'success', outputs: { ios: 'false' } };
     const yesIos = { result: 'success', outputs: { ios: 'true' } };
+    const ok = { result: 'success' };
+    const skipped = { result: 'skipped' };
+    const built = (ui: string) => ({ result: 'success', outputs: { run_ui_tests: ui } });
+    const allSkipped = {
+      'ios-scripts': skipped,
+      build: skipped,
+      'unit-tests': skipped,
+      'ui-tests': skipped,
+      'live-proof': skipped,
+    };
 
-    it('is the job’s only step, and reads the needed jobs from NEEDS', () => {
-      expect(gate?.steps).toHaveLength(1);
+    it('is the first step, and reads the needed jobs from NEEDS', () => {
+      expect(gate?.steps?.[0]?.name).toBe('Every iOS job passed, or no iOS path changed');
       expect(compact(step?.env?.['NEEDS'])).toBe('${{toJSON(needs)}}');
     });
 
     it('passes when no iOS path changed and the iOS jobs skipped', () => {
-      const r = run({
-        changes: noIos,
-        'ios-scripts': { result: 'skipped' },
-        'build-and-test': { result: 'skipped' },
-      });
+      const r = run({ changes: noIos, ...allSkipped });
       expect(r.status).toBe(0);
       expect(r.stdout).toContain('No iOS path changed');
     });
 
-    it('passes when an iOS path changed and every iOS job succeeded', () => {
+    it('passes when the UI tests ran and every iOS job succeeded', () => {
       const r = run({
+        ...allSkipped,
         changes: yesIos,
-        'ios-scripts': { result: 'success' },
-        'build-and-test': { result: 'success' },
+        'ios-scripts': ok,
+        build: built('true'),
+        'unit-tests': ok,
+        'ui-tests': ok,
       });
       expect(r.status).toBe(0);
+      expect(r.stdout).toContain('Every iOS job passed');
     });
+
+    it('passes when build said the UI tests do not run and ui-tests skipped', () => {
+      const r = run({
+        ...allSkipped,
+        changes: yesIos,
+        'ios-scripts': ok,
+        build: built('false'),
+        'unit-tests': ok,
+      });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain('ui-tests is not required');
+    });
+
+    it.each(['failure', 'cancelled', 'skipped'])(
+      'fails when build said the UI tests run and ui-tests was %s',
+      result => {
+        const r = run({
+          ...allSkipped,
+          changes: yesIos,
+          'ios-scripts': ok,
+          build: built('true'),
+          'unit-tests': ok,
+          'ui-tests': { result },
+        });
+        expect(r.status).toBe(1);
+        expect(r.stdout).toContain(`ui-tests (${result})`);
+      }
+    );
+
+    it.each(['failure', 'cancelled', 'skipped'])(
+      'fails when an iOS path changed and unit-tests was %s, whether or not the UI tests ran',
+      result => {
+        for (const ui of ['true', 'false']) {
+          const r = run({
+            ...allSkipped,
+            changes: yesIos,
+            'ios-scripts': ok,
+            build: built(ui),
+            'unit-tests': { result },
+            'ui-tests': ok,
+          });
+          expect(r.status).toBe(1);
+          expect(r.stdout).toContain(`unit-tests (${result})`);
+        }
+      }
+    );
 
     it.each(['failure', 'cancelled', 'skipped'])(
       'fails when an iOS path changed and the build was %s',
       result => {
-        const r = run({
-          changes: yesIos,
-          'ios-scripts': { result: 'success' },
-          'build-and-test': { result },
-        });
+        const r = run({ ...allSkipped, changes: yesIos, 'ios-scripts': ok, build: { result } });
         expect(r.status).toBe(1);
-        expect(r.stdout).toContain(`build-and-test (${result})`);
+        expect(r.stdout).toContain(`build (${result})`);
+        expect(r.stdout).toContain('unit-tests (skipped)');
       }
     );
 
-    it.each(['failure', 'cancelled'])('fails when `changes` itself was %s', result => {
+    it.each(['', 'maybe'])('fails when build succeeded but said run_ui_tests=%p', ui => {
       const r = run({
-        changes: { result },
-        'ios-scripts': { result: 'skipped' },
-        'build-and-test': { result: 'skipped' },
+        ...allSkipped,
+        changes: yesIos,
+        'ios-scripts': ok,
+        build: built(ui),
+        'unit-tests': ok,
       });
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('not true or false');
+    });
+
+    it.each(['failure', 'cancelled'])('fails when `changes` itself was %s', result => {
+      const r = run({ changes: { result }, ...allSkipped });
       expect(r.status).toBe(1);
     });
   });
@@ -231,6 +340,8 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
       'apps/ios/MeatGeekKit/Package.swift',
       'libs/api-specs/spec/openapi.yaml',
       '.github/workflows/ios.yml',
+      '.github/scripts/ios-check-targets.sh',
+      '.github/scripts/ios-pick-simulator.sh',
     ])('says ios=true when the pull request changes %s', f => {
       mergeCommitTouching(f, 'apps/web/src/x.ts');
       expect(decide('pull_request')).toBe('ios=true');
@@ -241,6 +352,7 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
       'libs/api-specs/src/index.ts',
       '.github/workflows/ios.yml.bak',
       '.github/staged-workflows/ios.yml',
+      '.github/scripts/ios-live-proof-dispatch.sh',
       'docs/apps/ios/notes.md',
     ])('says ios=false when the pull request changes only %s', f => {
       mergeCommitTouching(f, 'apps/ios/MeatGeek/OnlyOnMain.swift');
@@ -260,7 +372,8 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
  * decision reads the merge commit's own diff and fails closed.
  */
 describe('#896: "Decide whether the UI tests run" fails closed', () => {
-  const buildAndTest = wf.jobs['build-and-test'];
+  // #916: the decision lives in `build`, which passes it to `ui-tests`.
+  const buildAndTest = wf.jobs['build'];
   const steps = buildAndTest?.steps ?? [];
   const decideStep = steps.find(s => s.name === 'Decide whether the UI tests run');
   const checkout = steps.find(s => s.name === 'Checkout code');
@@ -271,6 +384,20 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     expect(decideStep?.run).not.toMatch(/\bgh\b/);
     expect(decideStep?.env?.['GH_TOKEN']).toBeUndefined();
     expect(buildAndTest?.permissions).toEqual({ contents: 'read' });
+  });
+
+  it('runs with GitHub’s default bash -e shell, the one these tests use (#912)', () => {
+    expect(wf.defaults).toBeUndefined();
+    for (const [name, job] of Object.entries(wf.jobs)) {
+      expect({ job: name, defaults: job.defaults }).toEqual({ job: name, defaults: undefined });
+      for (const step of job.steps ?? []) {
+        expect({ job: name, step: step.name, shell: step.shell }).toEqual({
+          job: name,
+          step: step.name,
+          shell: undefined,
+        });
+      }
+    }
   });
 
   it('checks out both parents of the merge commit', () => {
@@ -346,15 +473,16 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
     expect(out).not.toContain('apps/ios/MeatGeekKit/Sources/X.swift');
   });
 
-  it.each(['apps/ios/MeatGeekKit/Sources/X.swift', 'libs/api-specs/spec/openapi.yaml'])(
-    'skips them, saying so, when the pull request changes only %s',
-    f => {
-      mergeCommitTouching([f], 'apps/ios/MeatGeekUITests/OnlyOnMain.swift');
-      const { env, out } = decide();
-      expect(env).toBe('RUN_UI_TESTS=false');
-      expect(out).toContain('(none)');
-    }
-  );
+  it.each([
+    'apps/ios/MeatGeekKit/Sources/X.swift',
+    'apps/ios/MeatGeekLiveUITests/LiveProofUITests.swift',
+    'libs/api-specs/spec/openapi.yaml',
+  ])('skips them, saying so, when the pull request changes only %s', f => {
+    mergeCommitTouching([f], 'apps/ios/MeatGeekUITests/OnlyOnMain.swift');
+    const { env, out } = decide();
+    expect(env).toBe('RUN_UI_TESTS=false');
+    expect(out).toContain('(none)');
+  });
 
   it('runs them when the merge commit lists no changed files', () => {
     mergeCommitTouching([], 'apps/web/src/x.ts');
@@ -396,5 +524,279 @@ describe('#896: "Decide whether the UI tests run" fails closed', () => {
 
   it('runs them on a push to main', () => {
     expect(decide('push').env).toBe('RUN_UI_TESTS=true');
+  });
+});
+
+/**
+ * #916: build-and-test ran 25 to 31 minutes against its 30-minute limit and was
+ * cancelled. The app is now built once (`build`) and tested by `unit-tests` and
+ * `ui-tests` side by side from its products, each limit is sized from measured
+ * runs, and the `ios` gate fails a job that used over 85% of its limit.
+ */
+describe('#916: ios.yml builds once, tests in parallel, and alarms near its limits', () => {
+  const MAC_JOBS = ['build', 'unit-tests', 'ui-tests'];
+  const job = (n: string) => wf.jobs[n];
+  const stepNamed = (n: string, name: string) => job(n)?.steps?.find(s => s.name === name);
+
+  // The longest of the last 10 runs of each job's work, in minutes, from the
+  // old build-and-test job's steps (gh run list --workflow ios.yml and the
+  // jobs API, 2026-12-13): build 16.5 (the build step's longest, 991 s, plus
+  // the other steps) plus about 1.5 to pack and upload; unit tests at most
+  // 2 minutes of tests plus about 4 to download and boot; UI tests 15.4
+  // (922 s) plus the same 4. Raise these when the runs get longer.
+  const MEASURED: Record<string, number> = { build: 20.5, 'unit-tests': 6, 'ui-tests': 19.4 };
+
+  it.each(MAC_JOBS)('%s gives itself 1.5 times its longest measured run', n => {
+    expect(job(n)?.['runs-on']).toBe('macos-26');
+    expect(job(n)?.['timeout-minutes']).toBeGreaterThanOrEqual(1.5 * (MEASURED[n] ?? Infinity));
+  });
+
+  it('the gate’s LIMITS are each macOS job’s timeout-minutes', () => {
+    const step = gate?.steps?.find(s => s.name === 'No iOS job ran near its time limit');
+    const limits: unknown = JSON.parse(step?.env?.['LIMITS'] ?? '{}');
+    expect(limits).toEqual(Object.fromEntries(MAC_JOBS.map(n => [n, job(n)?.['timeout-minutes']])));
+    expect(step?.env?.['WARN_PERCENT']).toBe('70');
+    expect(step?.env?.['FAIL_PERCENT']).toBe('85');
+    expect(compact(step?.if)).toBe('always()');
+  });
+
+  it('build passes the UI-test decision on as its run_ui_tests output', () => {
+    expect(compact(job('build')?.outputs?.['run_ui_tests'])).toBe('${{steps.ui.outputs.run}}');
+    expect(job('build')?.steps?.find(s => s.id === 'ui')?.run).toBe(
+      'echo "run=$RUN_UI_TESTS" >> "$GITHUB_OUTPUT"'
+    );
+  });
+
+  it('build packs its products before the live UI tests build, and uploads them', () => {
+    const names = (job('build')?.steps ?? []).map(s => s.name);
+    const pack = names.indexOf('Pack the test products');
+    expect(pack).toBeGreaterThan(names.indexOf('Build for testing (MeatGeek scheme)'));
+    expect(names.indexOf('Upload the test products')).toBeGreaterThan(pack);
+    expect(names.indexOf('Build the live UI tests (compile only, never run)')).toBeGreaterThan(
+      pack
+    );
+    expect(stepNamed('build', 'Upload the test products')?.with?.['name']).toBe(
+      'ios-test-products'
+    );
+    for (const n of ['unit-tests', 'ui-tests']) {
+      expect(stepNamed(n, 'Download the test products')?.with?.['name']).toBe('ios-test-products');
+    }
+  });
+
+  it.each([
+    [
+      'unit-tests',
+      '-skip-testing:MeatGeekUITests',
+      'MeatGeekKitTests MeatGeekLiveTests MeatGeekActivityTests MeatGeekTelemetryTests MeatGeekCrashReportsTests MeatGeekMSALTests',
+    ],
+    ['ui-tests', '-only-testing:MeatGeekUITests', 'MeatGeekUITests'],
+  ])('%s runs its targets from the products and checks each one ran', (n, select, targets) => {
+    const test = job(n)?.steps?.find(s => s.id === 'test');
+    expect(test?.run).toContain('xcodebuild test-without-building');
+    expect(test?.run).toContain('-xctestrun "$XCTESTRUN"');
+    expect(test?.run).toContain(select);
+    expect(test?.run).not.toContain('-project');
+    const check = stepNamed(n, 'Check every test target ran');
+    expect(check?.run).toMatch(/^\.github\/scripts\/ios-check-targets\.sh "\$RUNNER_TEMP\/[^"]+" /);
+    expect(check?.run?.endsWith(` ${targets}`)).toBe(true);
+  });
+
+  // The scheme has three test plans; "Pack the test products" accepts exactly
+  // one .xctestrun, the MeatGeek plan's, so the build names that plan.
+  it('builds the MeatGeek test plan only, so the products hold its .xctestrun alone', () => {
+    const build = stepNamed('build', 'Build for testing (MeatGeek scheme)');
+    expect(build?.run).toMatch(/-testPlan MeatGeek \\/);
+  });
+
+  describe('the runtime step', () => {
+    const step = gate?.steps?.find(s => s.name === 'No iOS job ran near its time limit');
+    let dir: string;
+    let summary: string;
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-runtime-'));
+      summary = path.join(dir, 'summary.md');
+    });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const at = (minutes: number) =>
+      new Date(Date.UTC(2026, 11, 13, 0, 0, minutes * 60)).toISOString().replace('.000', '');
+    const ran = (name: string, minutes: number, conclusion = 'success') => ({
+      name,
+      conclusion,
+      started_at: at(0),
+      completed_at: at(minutes),
+    });
+
+    // A fake `gh` on PATH that prints the fixture, or fails when there is none.
+    function check(jobs: unknown[] | null) {
+      const bin = path.join(dir, 'bin');
+      fs.mkdirSync(bin);
+      const fixture = path.join(dir, 'jobs.json');
+      if (jobs !== null)
+        fs.writeFileSync(fixture, JSON.stringify({ total_count: jobs.length, jobs }));
+      fs.writeFileSync(
+        path.join(bin, 'gh'),
+        `#!/usr/bin/env bash\necho "$*" >> "${dir}/gh.log"\ncat "${fixture}"\n`,
+        { mode: 0o755 }
+      );
+      const r = spawnSync('bash', [...GITHUB_BASH, step?.run ?? 'exit 99'], {
+        cwd: REPO_ROOT,
+        env: {
+          PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+          ...(step?.env ?? {}),
+          GH_TOKEN: 'x',
+          REPO: 'o/r',
+          RUN_ID: '42',
+          RUN_ATTEMPT: '2',
+          GITHUB_STEP_SUMMARY: summary,
+        },
+        encoding: 'utf8',
+      });
+      const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
+      return { ...r, summary: read(summary), gh: read(path.join(dir, 'gh.log')) };
+    }
+
+    it('reads this run attempt’s jobs', () => {
+      const r = check([]);
+      expect(r.gh).toContain('repos/o/r/actions/runs/42/attempts/2/jobs');
+    });
+
+    it('passes every job under 70% of its limit, and writes the times to the summary', () => {
+      // build 24 of 35 (68%), unit-tests 10 of 15 (66%), ui-tests 20 of 30 (66%).
+      const r = check([
+        ran('changes', 0.1),
+        ran('build', 24),
+        ran('unit-tests', 10),
+        ran('ui-tests', 20),
+        { name: 'ios', conclusion: null, started_at: at(30), completed_at: null },
+      ]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).not.toContain('::warning::');
+      expect(r.stdout).toContain('build: 24m 0s of 35m (68%): ok');
+      expect(r.summary).toContain('| ui-tests | 20m 0s | 30m | 66% | ok |');
+      expect(r.summary).not.toContain('changes');
+    });
+
+    it('warns, and passes, over 70% and under 85%', () => {
+      const r = check([ran('build', 28), ran('unit-tests', 1), ran('ui-tests', 1)]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain('::warning::build took 28m 0s, 80% of its 35-minute limit');
+    });
+
+    it('fails a job over 85% of its limit, naming it and what to do', () => {
+      const r = check([ran('build', 10), ran('unit-tests', 1), ran('ui-tests', 26)]);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('::error::ui-tests took 26m 0s, 86% of its 30-minute limit');
+      expect(r.stdout).toContain('Raise its timeout-minutes');
+      expect(r.summary).toContain('| ui-tests | 26m 0s | 30m | 86% | fail |');
+    });
+
+    it('fails a job the limit cancelled (100%)', () => {
+      const r = check([ran('ui-tests', 30.2, 'cancelled')]);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('::error::ui-tests');
+    });
+
+    it('lists, and does not judge, a skipped job; fails one with no end time', () => {
+      const r = check([
+        { name: 'ui-tests', conclusion: 'skipped', started_at: at(0), completed_at: at(0) },
+        { name: 'unit-tests', conclusion: 'success', started_at: at(0), completed_at: null },
+      ]);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('ui-tests: - of 30m (-): skipped');
+      expect(r.stdout).not.toContain('::error::ui-tests');
+      expect(r.stdout).toContain('::error::The API has no start or end time for unit-tests');
+    });
+
+    it('fails when it cannot read the job times', () => {
+      const r = check(null);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('Could not read this run');
+      expect(r.gh.trim().split('\n')).toHaveLength(3);
+    });
+  });
+});
+
+// #916: both test jobs check their targets with one script, moved out of the
+// old build-and-test job. A fake `xcrun` prints the result bundle's tests.
+describe('#916: ios-check-targets.sh', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-targets-'));
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const bundleOf = (name: string, nodeType: string, tests: number) => ({
+    name,
+    nodeType,
+    result: 'Passed',
+    children: Array.from({ length: tests }, (_, i) => ({ name: `t${i}`, nodeType: 'Test Case' })),
+  });
+  function check(nodes: unknown[], targets: string[], bundle = 'R.xcresult') {
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'tests.json'), JSON.stringify({ testNodes: nodes }));
+    fs.writeFileSync(path.join(bin, 'xcrun'), `#!/usr/bin/env bash\ncat "${dir}/tests.json"\n`, {
+      mode: 0o755,
+    });
+    fs.mkdirSync(path.join(dir, 'R.xcresult'), { recursive: true });
+    return spawnSync(
+      'bash',
+      [
+        path.join(REPO_ROOT, '.github/scripts/ios-check-targets.sh'),
+        path.join(dir, bundle),
+        ...targets,
+      ],
+      {
+        env: {
+          PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+          GITHUB_STEP_SUMMARY: path.join(dir, 's.md'),
+        },
+        encoding: 'utf8',
+      }
+    );
+  }
+
+  it('passes when every named target ran tests', () => {
+    const r = check(
+      [
+        bundleOf('MeatGeekKitTests', 'Unit test bundle', 3),
+        bundleOf('MeatGeekUITests', 'UI test bundle', 2),
+      ],
+      ['MeatGeekKitTests', 'MeatGeekUITests']
+    );
+    expect(r.status).toBe(0);
+    expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).toContain(
+      '| MeatGeekKitTests | Unit test bundle | 3 | Passed |'
+    );
+  });
+
+  it('fails a named target that ran no tests or is missing', () => {
+    const r = check(
+      [bundleOf('MeatGeekKitTests', 'Unit test bundle', 0)],
+      ['MeatGeekKitTests', 'MeatGeekMSALTests']
+    );
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('::error::MeatGeekKitTests ran no tests.');
+    expect(r.stdout).toContain('::error::MeatGeekMSALTests ran no tests.');
+  });
+
+  it('fails when MeatGeekLiveUITests ran (HAR-169)', () => {
+    const r = check(
+      [
+        bundleOf('MeatGeekUITests', 'UI test bundle', 1),
+        bundleOf('MeatGeekLiveUITests', 'UI test bundle', 1),
+      ],
+      ['MeatGeekUITests']
+    );
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('belongs to Live.xctestplan only');
+  });
+
+  it('fails when there is no result bundle', () => {
+    const r = check([], ['MeatGeekUITests'], 'missing.xcresult');
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain('No result bundle');
   });
 });
