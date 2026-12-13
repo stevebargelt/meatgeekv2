@@ -664,6 +664,30 @@ struct NotificationDeliveryTests {
         #expect(seen == ["begin", "work starts", "work ends", "done", "end 7"])
     }
 
+    /// #903: iOS suspends an app it started in the background for
+    /// Acknowledge once the delegate call returns, unless it holds background
+    /// time by then; asked for later, on the main actor's turn, it came too
+    /// late and the acknowledge never started.
+    @Test("called on the main thread: the background time is held before onMain returns")
+    @MainActor
+    func holdsTimeBeforeReturningOnMain() {
+        let log = Log()
+        NotificationDelivery.onMain({}, keepingAlive: BackgroundTime(begin: { log.add("begin"); return 1 }, end: { _ in }), then: {})
+        #expect(log.entries == ["begin"])
+    }
+
+    @Test("called off the main thread: the background time is held before onMain returns")
+    func holdsTimeBeforeReturningOffMain() async {
+        let log = Log()
+        let seen = await withCheckedContinuation { (returned: CheckedContinuation<[String], Never>) in
+            DispatchQueue.global().async {
+                NotificationDelivery.onMain({}, keepingAlive: BackgroundTime(begin: { log.add("begin"); return 1 }, end: { _ in }), then: {})
+                returned.resume(returning: log.entries)
+            }
+        }
+        #expect(seen == ["begin"])
+    }
+
     @Test("a tap on the alert opens its cook; Acknowledge acknowledges its Milestone or Alarm; anything else does nothing")
     func response() {
         let tap = UNNotificationDefaultActionIdentifier

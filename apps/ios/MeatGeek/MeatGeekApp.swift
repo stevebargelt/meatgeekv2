@@ -45,6 +45,7 @@ struct MeatGeekApp: App {
                     if let requests = app.requests { WaitingRequestsView(log: requests) }
                 }
                 .task {
+                    mg884.log("RootView task: restore")
                     await app.session.restore()
                     #if DEBUG
                     // #223: `-MeatGeekCrashTest` makes one API call, then crashes.
@@ -83,9 +84,10 @@ struct AppServices {
 enum AppComposition {
     @MainActor
     static func make(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
+        environment: [String: String] = AppEnvironment.current,
         bundle: Bundle = .main
     ) -> AppServices {
+        mg884.log("AppComposition.make")
         // #223: crashes and hangs to Sentry, only with a DSN and outside tests.
         let breadcrumbs = startCrashReports(environment: environment, bundle: bundle)
         if UITestMode.isEnabled(environment) {
@@ -93,7 +95,16 @@ enum AppComposition {
             // go idle, animations included; with them off, the stub UI tests
             // spend less of the ios job's time waiting on pushes and sheets.
             UIView.setAnimationsEnabled(false)
-            let app = UITestMode.makeApp(environment: environment)
+            // #884: in UITestNotifications' mode, alerts go through the
+            // system's notification center, and each stub acknowledge shows.
+            let app = UITestMode.makeApp(
+                environment: environment,
+                system: (SystemNotifications.shared, { cookID, milestoneID, status in
+                    await SystemNotifications.showStubAcknowledge(
+                        cookID: cookID, milestoneID: milestoneID, status: status
+                    )
+                })
+            )
             return AppServices(
                 session: app.session, now: app.now, live: app.live, notifications: app.notifications,
                 activities: app.activities, activityLive: nil,
@@ -158,7 +169,7 @@ enum AppComposition {
     @MainActor
     static func makeSession(
         bundle: Bundle, log: LiveConnectionLog? = nil, requests: RequestLog? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
+        environment: [String: String],
         breadcrumbs: any APICallBreadcrumbs
     ) -> SessionModel {
         switch AppConfig.parse(infoDictionary: bundle.infoDictionary) {
