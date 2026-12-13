@@ -502,7 +502,9 @@ acknowledge has not come 90 s after the press, `StarvedLaunch` reads the MG884
 steps the app mirrored as Darwin notifications (`didReceive
 ACKNOWLEDGE_MILESTONE`, then `beginBackgroundTask`, with no stub answer). Any
 other failure fails at once. The test is allowed 10 minutes, and the
-`ui-tests` job's summary counts its `starved: retried once` activities.
+`ui-tests` job's summary counts its `starved: retried once` activities (the
+step fails, and calls the count unknown, when it cannot read a UI test's
+activities).
 Delivery by APNs and how a Focus shows a Notification are Apple's, not
 tested.
 
