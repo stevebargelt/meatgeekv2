@@ -7,8 +7,9 @@
 //	PUT https://<endpoint>/<idScope>/registrations/<id>/register?api-version=2021-06-01
 //	GET https://<endpoint>/<idScope>/registrations/<id>/operations/<operationId>?api-version=2021-06-01
 //
-// polled until the operation's status is assigned, failed or disabled. Every
-// wait goes through an injected clock.Clock.
+// polled, at the Retry-After DPS asks for, until the operation's status is
+// assigned, failed or disabled, or until the wait limit (default 5 minutes)
+// has passed. Every wait goes through an injected clock.Clock.
 package provision
 
 import (
@@ -35,8 +36,10 @@ const (
 	// DefaultEndpoint is the global DPS device endpoint.
 	DefaultEndpoint = "global.azure-devices-provisioning.net"
 
-	defaultRetryAfter     = 2 * time.Second
-	defaultMaxAttempts    = 30
+	defaultRetryAfter = 2 * time.Second
+	// defaultMaxWait is how long Register waits for DPS to assign the device
+	// before giving up. DPS has taken over 2 minutes to assign (#925).
+	defaultMaxWait        = 5 * time.Minute
 	defaultRequestTimeout = 30 * time.Second
 	maxBody               = 64 << 10
 )
@@ -59,7 +62,7 @@ type Assignment struct {
 type Client struct {
 	http              *http.Client
 	clock             clock.Clock
-	maxAttempts       int
+	maxWait           time.Duration
 	defaultRetryAfter time.Duration
 	requestTimeout    time.Duration
 	rootCAs           *x509.CertPool
@@ -78,12 +81,12 @@ func WithClock(clk clock.Clock) Option {
 	}
 }
 
-// WithMaxAttempts bounds how many times Register asks for the operation's
-// status (default 30).
-func WithMaxAttempts(n int) Option {
+// WithMaxWait bounds how long Register waits, from its first request, for
+// DPS to assign the device (default defaultMaxWait).
+func WithMaxWait(d time.Duration) Option {
 	return func(c *Client) {
-		if n > 0 {
-			c.maxAttempts = n
+		if d > 0 {
+			c.maxWait = d
 		}
 	}
 }
@@ -108,7 +111,7 @@ func WithRootCAs(pool *x509.CertPool) Option {
 func New(cert tls.Certificate, opts ...Option) *Client {
 	c := &Client{
 		clock:             clock.Real(),
-		maxAttempts:       defaultMaxAttempts,
+		maxWait:           defaultMaxWait,
 		defaultRetryAfter: defaultRetryAfter,
 		requestTimeout:    defaultRequestTimeout,
 	}
@@ -142,8 +145,8 @@ type operation struct {
 	} `json:"registrationState"`
 }
 
-// Register registers registrationID with DPS and waits for the assignment.
-// It returns an error wrapping ErrEnrollmentRefused when DPS refuses, and a
+// Register registers registrationID with DPS and waits for the assignment,
+// for at most the client's wait limit (WithMaxWait). It returns an error wrapping ErrEnrollmentRefused when DPS refuses, and a
 // retryable error otherwise. Error text carries HTTP status codes and DPS
 // error codes, never a response body.
 func (c *Client) Register(ctx context.Context, endpoint, idScope, registrationID string) (Assignment, error) {
@@ -153,12 +156,15 @@ func (c *Client) Register(ctx context.Context, endpoint, idScope, registrationID
 	base := "https://" + endpoint + "/" + url.PathEscape(idScope) + "/registrations/" + url.PathEscape(registrationID)
 	query := "?api-version=" + APIVersion
 
+	started := c.clock.Now()
+	deadline := started.Add(c.maxWait)
+	checks := 0
 	body, _ := json.Marshal(map[string]string{"registrationId": registrationID})
 	op, retryAfter, err := c.do(ctx, http.MethodPut, base+"/register"+query, body)
 	if err != nil {
 		return Assignment{}, fmt.Errorf("provision: register %s: %w", registrationID, err)
 	}
-	for attempt := 0; ; attempt++ {
+	for {
 		switch strings.ToLower(op.Status) {
 		case "assigned":
 			return c.assignment(op, registrationID)
@@ -174,15 +180,21 @@ func (c *Client) Register(ctx context.Context, endpoint, idScope, registrationID
 		default:
 			return Assignment{}, fmt.Errorf("provision: registration of %s: unexpected status %q", registrationID, op.Status)
 		}
-		if attempt >= c.maxAttempts {
-			return Assignment{}, fmt.Errorf("provision: registration of %s still %q after %d status checks", registrationID, op.Status, c.maxAttempts)
+		now := c.clock.Now()
+		remaining := deadline.Sub(now)
+		if remaining <= 0 {
+			return Assignment{}, fmt.Errorf("provision: registration of %s still %q after waiting %s (limit %s, %d status checks)",
+				registrationID, op.Status, now.Sub(started), c.maxWait, checks)
 		}
 		if op.OperationID == "" {
 			return Assignment{}, fmt.Errorf("provision: registration of %s: DPS returned no operationId", registrationID)
 		}
-		if err := c.wait(ctx, retryAfter); err != nil {
+		// The last wait ends at the deadline, so the final status check is
+		// made then rather than a Retry-After past it.
+		if err := c.wait(ctx, min(retryAfter, remaining)); err != nil {
 			return Assignment{}, err
 		}
+		checks++
 		op, retryAfter, err = c.do(ctx, http.MethodGet, base+"/operations/"+url.PathEscape(op.OperationID)+query, nil)
 		if err != nil {
 			return Assignment{}, fmt.Errorf("provision: registration status of %s: %w", registrationID, err)
