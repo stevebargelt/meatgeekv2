@@ -66,7 +66,7 @@ struct UITestNotificationsTests {
         #expect(AlertResponse(action: AlertPayload.acknowledgeAction, userInfo: info) == .acknowledge(alert))
     }
 
-    @Test("#927: the MG884 steps' Darwin names are the ones MeatGeekUITests' Notified.trace observes")
+    @Test("#927: the MG884 steps' Darwin names (StarvedLaunchTests pins MeatGeekUITests' Notified.trace to the same)")
     func traceDarwinNames() {
         #expect(N.traceDarwinName("didReceive.\(AlertPayload.acknowledgeAction)") == "com.meatgeek.uitest.mg884.didReceive.ACKNOWLEDGE_MILESTONE")
         #expect(N.traceDarwinName("beginBackgroundTask") == "com.meatgeek.uitest.mg884.beginBackgroundTask")

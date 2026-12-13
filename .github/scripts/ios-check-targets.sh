@@ -57,16 +57,21 @@ if [ -n "$ui_tests" ]; then
       printf '%s\n' "$activities" | jq -r '.. | objects | .title? // empty | strings | select(startswith("starved: retried once"))'
     fi
   done <<< "$ui_tests"
-  {
-    echo
-    echo "Starvation retries (#927): $retries${retried:+ in$retried}"
-    if [ -n "$unread" ]; then echo; echo "Could not read the activities of:$unread"; fi
-  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  echo "Starvation retries (#927): $retries${retried:+ in$retried}"
-  if [ -n "$unread" ]; then echo "::warning::Could not read the activities of:$unread"; fi
+  # Could not look is a failure: the count would hide the retries it is for.
+  if [ -n "$unread" ]; then
+    line="Starvation retries (#927): unknown; could not read the activities of:$unread"
+  else
+    line="Starvation retries (#927): $retries${retried:+ in$retried}"
+  fi
+  printf '\n%s\n' "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "$line"
 fi
 
 code=0
+if [ -n "${unread:-}" ]; then
+  echo "::error::Could not read the activities of:$unread"
+  code=1
+fi
 for target in "$@"; do
   n="$(printf '%s\n' "$counts" | awk -F'\t' -v t="$target" '$1 == t { print $3 }')"
   if [ -z "$n" ] || [ "$n" -eq 0 ]; then

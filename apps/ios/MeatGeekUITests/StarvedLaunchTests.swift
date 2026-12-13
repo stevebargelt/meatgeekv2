@@ -43,6 +43,17 @@ final class StarvedLaunchTests: XCTestCase {
         XCTAssertEqual(StarvedLaunch.classify(["didReceive ACKNOWLEDGE_MILESTONE", "beginBackgroundTask"]), .starved)
     }
 
+    /// `Notified.trace`, what the swiped-away test watches: the Darwin names
+    /// the app posts (pinned in the Kit's UITestNotificationsTests), and lines
+    /// the classifier takes for starvation.
+    func testTheWatchedTraceIsTheAppsAndReadsAsStarvation() {
+        XCTAssertEqual(MeatGeekUITests.Notified.trace.map(\.darwinName), [
+            "com.meatgeek.uitest.mg884.didReceive.ACKNOWLEDGE_MILESTONE",
+            "com.meatgeek.uitest.mg884.beginBackgroundTask",
+        ])
+        XCTAssertEqual(StarvedLaunch.classify(MeatGeekUITests.Notified.trace.map(\.line)), .starved)
+    }
+
     /// T2's stall came after the stub started but before its answer: still starved.
     func testAStubThatStartedButNeverAnsweredIsStarvation() {
         XCTAssertEqual(StarvedLaunch.classify(Self.t1 + ["stub acknowledge handler start", "answered"]), .starved)

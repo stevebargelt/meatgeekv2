@@ -796,7 +796,9 @@ describe('#916: ios-check-targets.sh', () => {
         bundleOf('MeatGeekKitTests', 'Unit test bundle', 3),
         bundleOf('MeatGeekUITests', 'UI test bundle', 2),
       ],
-      ['MeatGeekKitTests', 'MeatGeekUITests']
+      ['MeatGeekKitTests', 'MeatGeekUITests'],
+      'R.xcresult',
+      { 'MeatGeekUITests/t0()': { testRuns: [] }, 'MeatGeekUITests/t1()': { testRuns: [] } }
     );
     expect(r.status).toBe(0);
     expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).toContain(
@@ -876,12 +878,27 @@ describe('#916: ios-check-targets.sh', () => {
       );
     });
 
-    it('warns, and does not fail, when a test has no readable activities', () => {
+    it('fails, and says the count is unknown, when a test has no readable activities', () => {
       const r = check([bundleOf('MeatGeekUITests', 'UI test bundle', 1)], ['MeatGeekUITests']);
-      expect(r.status).toBe(0);
-      expect(r.stdout).toContain(
-        '::warning::Could not read the activities of: MeatGeekUITests/t0()'
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('::error::Could not read the activities of: MeatGeekUITests/t0()');
+      expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).toContain(
+        'Starvation retries (#927): unknown'
       );
+    });
+
+    it('counts the title the UI test records', () => {
+      const prefix = 'starved: retried once';
+      const test = fs.readFileSync(
+        path.join(REPO_ROOT, 'apps/ios/MeatGeekUITests/MeatGeekUITests.swift'),
+        'utf8'
+      );
+      const script = fs.readFileSync(
+        path.join(REPO_ROOT, '.github/scripts/ios-check-targets.sh'),
+        'utf8'
+      );
+      expect(test).toContain(`XCTContext.runActivity(named: "${prefix}: `);
+      expect(script).toContain(`select(startswith("${prefix}"))`);
     });
 
     it('leaves the unit-test job summary without the line', () => {
