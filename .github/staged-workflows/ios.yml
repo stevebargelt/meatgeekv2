@@ -34,6 +34,8 @@ on:
       - 'apps/ios/**'
       - 'libs/api-specs/spec/**'
       - '.github/workflows/ios.yml'
+      - '.github/scripts/ios-check-targets.sh'
+      - '.github/scripts/ios-pick-simulator.sh'
   pull_request:
     branches: [main]
 
@@ -74,7 +76,8 @@ jobs:
         id: diff
         env:
           EVENT: ${{ github.event_name }}
-          IOS_PATHS: '^(apps/ios/|libs/api-specs/spec/|\.github/workflows/ios\.yml$)'
+          # #916: the two scripts the macOS jobs run are iOS paths too.
+          IOS_PATHS: '^(apps/ios/|libs/api-specs/spec/|\.github/workflows/ios\.yml$|\.github/scripts/ios-(check-targets|pick-simulator)\.sh$)'
           # #907: the live proof's paths, ios-live-proof.yml's push paths.
           LIVE_PROOF_PATHS: '^(apps/ios/MeatGeekLiveUITests/|apps/ios/scripts/run-live-proof\.sh$|\.github/workflows/ios-live-proof\.yml$)'
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -266,12 +269,16 @@ jobs:
         # Default simulator signing ("Sign to Run Locally", no team): HAR-171's
         # MeatGeekMSALTests creates MSAL in the app, and MSAL's keychain cache
         # needs the build's entitlements, which CODE_SIGNING_ALLOWED=NO drops.
+        # -testPlan MeatGeek (#916): the scheme has three test plans, and
+        # build-for-testing without one can write an .xctestrun for each; the
+        # test jobs run the MeatGeek plan's, the only one "Pack" accepts.
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           xcodebuild build-for-testing \
             -project apps/ios/MeatGeek.xcodeproj \
             -scheme MeatGeek \
+            -testPlan MeatGeek \
             -destination "id=$SIMULATOR_UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -disablePackageRepositoryCache \

@@ -85,6 +85,39 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
       'apps/ios/**',
       'libs/api-specs/spec/**',
       '.github/workflows/ios.yml',
+      '.github/scripts/ios-check-targets.sh',
+      '.github/scripts/ios-pick-simulator.sh',
+    ]);
+  });
+
+  // #916: a change to a script only the macOS jobs run would otherwise skip
+  // them, pass `ios`, and break the next iOS pull request instead.
+  it('makes every .github/scripts file an iOS-gated job runs a push path and an IOS_PATHS match', () => {
+    const iosPaths = new RegExp(
+      wf.jobs['changes']?.steps?.find(s => s.id === 'diff')?.env?.['IOS_PATHS'] ?? '^$'
+    );
+    const scripts = new Set<string>();
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      if (!compact(j.if).includes("needs.changes.outputs.ios=='true'")) continue;
+      for (const step of j.steps ?? []) {
+        for (const m of (step.run ?? '').matchAll(/\.github\/scripts\/[\w.-]+/g)) {
+          scripts.add(m[0]);
+          expect({ job: name, script: m[0], push: wf.on.push?.paths?.includes(m[0]) }).toEqual({
+            job: name,
+            script: m[0],
+            push: true,
+          });
+          expect({ job: name, script: m[0], ios: iosPaths.test(m[0]) }).toEqual({
+            job: name,
+            script: m[0],
+            ios: true,
+          });
+        }
+      }
+    }
+    expect([...scripts].sort()).toEqual([
+      '.github/scripts/ios-check-targets.sh',
+      '.github/scripts/ios-pick-simulator.sh',
     ]);
   });
 
@@ -309,6 +342,8 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
       'apps/ios/MeatGeekKit/Package.swift',
       'libs/api-specs/spec/openapi.yaml',
       '.github/workflows/ios.yml',
+      '.github/scripts/ios-check-targets.sh',
+      '.github/scripts/ios-pick-simulator.sh',
     ])('says ios=true when the pull request changes %s', f => {
       mergeCommitTouching(f, 'apps/web/src/x.ts');
       expect(decide('pull_request')).toBe('ios=true');
@@ -319,6 +354,7 @@ describe('#869: ios.yml always reports a required `ios` check', () => {
       'libs/api-specs/src/index.ts',
       '.github/workflows/ios.yml.bak',
       '.github/staged-workflows/ios.yml',
+      '.github/scripts/ios-live-proof-dispatch.sh',
       'docs/apps/ios/notes.md',
     ])('says ios=false when the pull request changes only %s', f => {
       mergeCommitTouching(f, 'apps/ios/MeatGeek/OnlyOnMain.swift');
@@ -565,6 +601,13 @@ describe('#916: ios.yml builds once, tests in parallel, and alarms near its limi
     const check = stepNamed(n, 'Check every test target ran');
     expect(check?.run).toMatch(/^\.github\/scripts\/ios-check-targets\.sh "\$RUNNER_TEMP\/[^"]+" /);
     expect(check?.run?.endsWith(` ${targets}`)).toBe(true);
+  });
+
+  // The scheme has three test plans; "Pack the test products" accepts exactly
+  // one .xctestrun, the MeatGeek plan's, so the build names that plan.
+  it('builds the MeatGeek test plan only, so the products hold its .xctestrun alone', () => {
+    const build = stepNamed('build', 'Build for testing (MeatGeek scheme)');
+    expect(build?.run).toMatch(/-testPlan MeatGeek \\/);
   });
 
   describe('the runtime step', () => {
