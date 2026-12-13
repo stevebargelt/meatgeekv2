@@ -95,13 +95,29 @@ function runFailing(step, stderr, requestLog) {
   return run(root, bin, state);
 }
 
+const API_BASE_URL = 'https://api.example.test/api';
+const WARM_PASS = 'PASS 0. api warm after 7 s (GET /health/cosmos answered 401)';
+const WARM_FAIL = 'FAIL 0. the API did not answer within 3 min (GET /health/cosmos: no answer)';
+
 /**
- * plutil and xcrun, as every run here needs them. `container`, when given, is
- * what `simctl get_app_container` answers.
+ * plutil, xcrun and node, as every run here needs them. `container`, when
+ * given, is what `simctl get_app_container` answers. node stands for
+ * api-warm.mjs (#932): it records its arguments in node-calls.txt and
+ * passes, or with `warmFails` prints api-warm's FAIL 0 line and exits 1.
  */
-function standIns(bin, container) {
-  // plutil -extract state raw -o - FILE: the stand-in claim-code reports `claimed`.
-  executable(join(bin, 'plutil'), 'echo claimed');
+function standIns(bin, container, { warmFails = false } = {}) {
+  // plutil -extract KEY raw -o - FILE: the built app's API base URL, and
+  // `claimed` for the stand-in claim-code's state.
+  executable(
+    join(bin, 'plutil'),
+    `case "$*" in *MeatGeekAPIBaseURL*) echo '${API_BASE_URL}' ;; *) echo claimed ;; esac`
+  );
+  executable(
+    join(bin, 'node'),
+    `echo "$*" >> '${join(dirname(bin), 'node-calls.txt')}'; ${
+      warmFails ? `echo '${WARM_FAIL}'; exit 1` : `echo '${WARM_PASS}'`
+    }`
+  );
   executable(
     join(bin, 'xcrun'),
     [
@@ -117,8 +133,14 @@ function standIns(bin, container) {
   );
 }
 
-/** The script's environment with the stand-ins in `bin` first on PATH. */
+/**
+ * The script's environment with the stand-ins in `bin` first on PATH, and
+ * the built app's Info.plist where xcodebuild would put it.
+ */
 function run(root, bin, state) {
+  const app = join(root, 'dd', 'Build', 'Products', 'Debug-iphonesimulator', 'MeatGeek.app');
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, 'Info.plist'), '');
   const env = {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: root,
@@ -355,5 +377,81 @@ describe('run-live-proof.sh: the count of requests sent once more (#919)', () =>
       /^run-live-proof: API requests sent once more after no answer: unknown \(no request log from the app\)$/m
     );
     assert.doesNotMatch(stdout, /^METRIC ios-requests-sent-again/m);
+  });
+});
+
+// #932: before the test launches the app, api-warm.mjs (the stand-in node)
+// waits for the API the built app calls. Its PASS 0 or FAIL 0 line is printed
+// as is, for the workflow's filter; on FAIL the test never starts.
+function runWarm({ warmFails, plist = true }) {
+  const root = mkdtempSync(join(tmpdir(), 'run-live-proof-'));
+  roots.push(root);
+  const bin = join(root, 'bin');
+  const state = join(root, 'state');
+  mkdirSync(bin);
+  mkdirSync(state);
+  const tests = join(root, 'tests-started.txt');
+  executable(
+    join(bin, 'simdevice'),
+    [
+      'case "$1" in',
+      '  claim-code) echo \'{"state":"claimed"}\'; exit 0 ;;',
+      '  --twin) exit 0 ;;',
+      // The steady sender: one reading, then runs until the script stops it.
+      '  *) echo \'{"reading":1}\'; exec tail -f /dev/null ;;',
+      'esac',
+    ].join('\n')
+  );
+  standIns(bin, undefined, { warmFails });
+  if (!plist) {
+    // The stand-in plutil finds no API base URL.
+    executable(
+      join(bin, 'plutil'),
+      'case "$*" in *MeatGeekAPIBaseURL*) exit 1 ;; *) echo claimed ;; esac'
+    );
+  }
+  executable(
+    join(bin, 'xcodebuild'),
+    `case "$1" in test-without-building) echo started >> '${tests}' ;; esac\nexit 0`
+  );
+  const result = run(root, bin, state);
+  const read = path => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+  return {
+    ...result,
+    nodeCalls: read(join(root, 'node-calls.txt')).trim().split('\n').filter(Boolean),
+    testStarted: read(tests) !== '',
+  };
+}
+
+describe('run-live-proof.sh: the API answers before the app launches (#932)', () => {
+  it("asks api-warm.mjs for the built app's API base URL, prints its PASS 0 line, then starts the test", () => {
+    const { status, stdout, nodeCalls, testStarted } = runWarm({ warmFails: false });
+    assert.equal(status, 0, stdout);
+    assert.equal(nodeCalls.length, 1, stdout);
+    assert.match(
+      nodeCalls[0],
+      /\/apps\/ios\/scripts\/api-warm\.mjs https:\/\/api\.example\.test\/api$/
+    );
+    assert.ok(stdout.split('\n').includes(WARM_PASS), stdout);
+    assert.equal(testStarted, true);
+  });
+
+  it('the API never answered: prints FAIL 0, never starts the test, exits 1', () => {
+    const { status, stdout, testStarted } = runWarm({ warmFails: true });
+    assert.equal(status, 1, stdout);
+    assert.ok(stdout.split('\n').includes(WARM_FAIL), stdout);
+    assert.match(
+      stdout,
+      /^run-live-proof: the API at https:\/\/api\.example\.test\/api did not answer \(api-warm exited 1\); the test did not start$/m
+    );
+    assert.equal(testStarted, false);
+  });
+
+  it('a built app with no API base URL: a setup failure (2), naming the key', () => {
+    const { status, stderr, nodeCalls, testStarted } = runWarm({ warmFails: false, plist: false });
+    assert.equal(status, 2, stderr);
+    assert.match(stderr, /has no MeatGeekAPIBaseURL$/m);
+    assert.equal(nodeCalls.length, 0);
+    assert.equal(testStarted, false);
   });
 });

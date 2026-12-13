@@ -15,6 +15,9 @@
 #   4. builds the app and the live tests (`xcodebuild build-for-testing`);
 #   5. starts simdevice in the background, sending a reading every 2 s, and
 #      waits for its first one;
+#   5b. waits up to 3 min for the API the built app calls to answer
+#      (api-warm.mjs, #932): `PASS 0. api warm after <s> s`, or
+#      `FAIL 0. the API did not answer within 3 min` and exit 1;
 #   6. runs the test plan (`xcodebuild test-without-building -testPlan Live`)
 #      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables, and
 #      meanwhile answers the proof's background step (#879): once the test
@@ -29,7 +32,8 @@
 #   8. on exit, whatever happened: stops simdevice, says how many readings it
 #      sent, deletes the simulator and its own temporary files.
 #
-# Exits with xcodebuild's status, or 2 for a usage or setup problem.
+# Exits with xcodebuild's status, 1 when the API never answered (5b), or 2
+# for a usage or setup problem.
 #
 # Inputs, all from the environment (the same names as the web proof's):
 #   ACCEPTANCE_USER_UPN, ACCEPTANCE_USER_PASSWORD, ACCEPTANCE_USER_TOTP_SECRET
@@ -278,6 +282,26 @@ while [ ! -s "$work/sent.jsonl" ]; do
   waited=$((waited + 1))
 done
 note "simdevice: sending a reading every $SEND_INTERVAL as $ACCEPTANCE_IOS_DEVICE_ID (first after ~${waited} s)"
+
+# 5b. #932: the API answers before the app's first request. A dev redeploy
+# drains every instance, and the cold start after it held GET /devices past
+# the app's 15 s and its one retry. api-warm.mjs waits up to 3 min for the URL
+# the built app calls (its Info.plist's MeatGeekAPIBaseURL) and prints
+# `PASS 0. api warm after <s> s` or `FAIL 0. the API did not answer within
+# 3 min`, which the workflow's filter and run summary keep. On FAIL the test
+# never starts.
+app_plist=""
+for plist in "$DERIVED_DATA"/Build/Products/*-iphonesimulator/MeatGeek.app/Info.plist; do
+  if [ -f "$plist" ]; then app_plist=$plist; break; fi
+done
+api_base_url="$(plutil -extract MeatGeekAPIBaseURL raw -o - "$app_plist" 2>/dev/null)" || api_base_url=""
+[ -n "$api_base_url" ] || fail "the built app's Info.plist (${app_plist:-not found under $DERIVED_DATA}) has no MeatGeekAPIBaseURL"
+warm_rc=0
+node "$REPO_ROOT/apps/ios/scripts/api-warm.mjs" "$api_base_url" || warm_rc=$?
+if [ "$warm_rc" -ne 0 ]; then
+  note "the API at $api_base_url did not answer (api-warm exited $warm_rc); the test did not start"
+  exit 1
+fi
 
 # 6. The proof. Exported in a subshell, so only xcodebuild's environment holds
 # them; xcodebuild passes TEST_RUNNER_<NAME> to the test runner as <NAME>.
