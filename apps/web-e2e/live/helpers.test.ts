@@ -9,6 +9,7 @@ import {
   LAST_HEARD_SKEW_MS,
   LAST_READING_TEXT,
   heardSince,
+  isRetryWarning,
   lastReadingAgeMs,
   LiveEnvError,
   REQUIRED_VARIABLES,
@@ -1227,5 +1228,15 @@ describe('the dropped connection (#878)', () => {
         '(121 reads; the last failed: Target page, context or browser has been closed)'
       );
     });
+  });
+});
+
+describe('isRetryWarning (#919: the run counts the requests the app sent again)', () => {
+  it("matches the API client's warning, and only as a warning", () => {
+    const text = 'MeatGeek API: POST /api/devices/claim got no answer; sending it once more';
+    expect(isRetryWarning('warning', text)).toBe(true);
+    expect(isRetryWarning('log', text)).toBe(false);
+    expect(isRetryWarning('warning', 'got no answer; sending it once more')).toBe(false);
+    expect(isRetryWarning('warning', `${text}.`)).toBe(false);
   });
 });

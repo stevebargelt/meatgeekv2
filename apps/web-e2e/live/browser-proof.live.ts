@@ -9,6 +9,7 @@ import {
   smokerText,
   heardSince,
   isAncestorCommit,
+  isRetryWarning,
   LAST_HEARD_SKEW_MS,
   LAST_READING_TEXT,
   lastReadingAgeMs,
@@ -119,6 +120,8 @@ test.afterEach(async ({ page }, testInfo) => {
 class ApiWatch {
   devices?: Response;
   activeCooks?: Response;
+  /** #919: requests the app's API client sent once more after no answer. */
+  retries = 0;
   /** The page's own Authorization header, for cleanup only. Never printed. */
   bearer?: string;
 
@@ -126,6 +129,9 @@ class ApiWatch {
     page: Page,
     private readonly apiBaseUrl: string
   ) {
+    page.on('console', message => {
+      if (isRetryWarning(message.type(), message.text())) this.retries += 1;
+    });
     page.on('request', request => {
       if (!request.url().startsWith(`${this.apiBaseUrl}/`)) return;
       const authorization = request.headers()['authorization'];
@@ -661,6 +667,8 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     });
   } finally {
     sim?.kill();
+    // #919: printed on every run, so a dropped request the proof rode out stays seen.
+    if (api) log(`API requests sent once more after no answer: ${api.retries}`);
     if (cookId && !cookStopped) {
       await test.step('13. cleanup: stop the cook through the API', async () => {
         await stopThroughApi(apiBaseUrl, cookId as string, api?.bearer);
