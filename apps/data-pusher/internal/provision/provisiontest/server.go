@@ -3,7 +3,8 @@
 // as DPS does for an X.509 enrollment, and answers the device registration API
 // that internal/provision speaks. Each registration is first "assigning"
 // (with Retry-After: 3) and then assigned to the next hub in the list given to
-// NewServer.
+// NewServer. AssignAt makes the assignment wait for a time on a test clock,
+// as the real DPS can take minutes to assign.
 //
 // The server is an await.Source: it signals after every request it handles.
 package provisiontest
@@ -19,8 +20,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/await"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock"
 )
 
 // RetryAfter is the Retry-After, in seconds, the fake sends while assigning.
@@ -45,6 +48,8 @@ type Server struct {
 	requests      []Request
 	registrations int
 	refuse        int // HTTP status to refuse registrations with, 0 none
+	assignClock   clock.Clock
+	assignAt      time.Time // still assigning before this time on assignClock
 }
 
 // NewServer starts a fake DPS that assigns the n-th registration (1-based) to
@@ -98,6 +103,15 @@ func (s *Server) Refuse(status int) {
 	s.refuse = status
 }
 
+// AssignAt makes every status request answer "assigning" (with Retry-After:
+// RetryAfter) until clk reads at or later, and assigned from then on. A nil
+// clk stops it: the first status request is assigned.
+func (s *Server) AssignAt(clk clock.Clock, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.assignClock, s.assignAt = clk, at
+}
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	defer s.sig.Notify()
 	body, _ := io.ReadAll(r.Body)
@@ -108,6 +122,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Body: body, ClientCN: cn})
 	refuse := s.refuse
+	stillAssigning := s.assignClock != nil && s.assignClock.Now().Before(s.assignAt)
 	s.mu.Unlock()
 
 	// /<idScope>/registrations/<id>/register or .../operations/<opId>
@@ -131,6 +146,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		var n int
 		if _, err := fmt.Sscanf(parts[4], "op-%d", &n); err != nil || n < 1 {
 			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if stillAssigning {
+			w.Header().Set("Retry-After", fmt.Sprint(RetryAfter))
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]string{"operationId": parts[4], "status": "assigning"})
 			return
 		}
 		hub := s.hubs[min(n, len(s.hubs))-1]

@@ -22,6 +22,7 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/clock/clocktest"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/identity"
+	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/provision/provisiontest"
 )
 
 const (
@@ -257,21 +258,89 @@ func TestRegister_401And403AreRefused(t *testing.T) {
 	}
 }
 
-func TestRegister_StopsAfterTheAttemptBound(t *testing.T) {
-	dps := newFakeDPS(t, func(n int, w http.ResponseWriter, r *http.Request) {
-		assigning(w, "") // forever, at the default 2s
-	})
+// slowDPS is provisiontest's fake DPS assigning the device at start+after on
+// clk, and a client of it.
+func slowDPS(t *testing.T, clk clock.Clock, after time.Duration, opts ...Option) (*provisiontest.Server, *Client) {
+	t.Helper()
+	dps := provisiontest.NewServer(t, "meatgeek-dev.azure-devices.net")
+	dps.AssignAt(clk, start.Add(after))
+	_, cert, err := identity.Ensure(t.TempDir(), regID, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(cert, append([]Option{WithClock(clk), WithRootCAs(dps.RootCAs())}, opts...)...)
+	t.Cleanup(c.CloseIdleConnections)
+	return dps, c
+}
+
+// #925: DPS took 2 m 09 s to assign, and the client gave up after 30 status
+// checks (about a minute). It now waits by time, up to 5 minutes.
+func TestRegister_WaitsForASlowAssignment(t *testing.T) {
 	clk := clocktest.New(start)
-	done := register(dps.client(t, clk, WithMaxAttempts(3)), dps.endpoint())
-	for range 3 {
-		advanceWhenWaiting(t, clk, 2*time.Second)
+	dps, c := slowDPS(t, clk, 2*time.Minute+10*time.Second)
+	done := register(c, dps.Endpoint())
+	// Polls every RetryAfter (3 s): still assigning up to 129 s, assigned at 132 s.
+	const polls = 44
+	for range polls {
+		advanceWhenWaiting(t, clk, provisiontest.RetryAfter*time.Second)
+	}
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("Register: %v", res.err)
+	}
+	want := Assignment{AssignedHub: "meatgeek-dev.azure-devices.net", DeviceID: regID, RegisteredAt: start.Add(polls * provisiontest.RetryAfter * time.Second)}
+	if res.a != want {
+		t.Errorf("assignment = %+v, want %+v", res.a, want)
+	}
+	if got := len(dps.Requests()); got != 1+polls {
+		t.Errorf("DPS got %d requests, want the PUT and %d status checks", got, polls)
+	}
+}
+
+func TestRegister_GivesUpAtTheDeadline(t *testing.T) {
+	clk := clocktest.New(start)
+	dps, c := slowDPS(t, clk, defaultMaxWait+10*time.Second)
+	done := register(c, dps.Endpoint())
+	// 100 waits of 3 s reach the 5 minute deadline; the status check made
+	// there is still assigning, so Register gives up without waiting again.
+	for range 100 {
+		advanceWhenWaiting(t, clk, provisiontest.RetryAfter*time.Second)
 	}
 	res := <-done
 	if res.err == nil || errors.Is(res.err, ErrEnrollmentRefused) {
 		t.Fatalf("err = %v, want a retryable error", res.err)
 	}
-	if got := len(dps.requests()); got != 4 {
-		t.Errorf("DPS got %d requests, want the PUT and 3 status checks", got)
+	for _, want := range []string{`still "assigning"`, "after waiting 5m0s (limit 5m0s, 100 status checks)"} {
+		if !strings.Contains(res.err.Error(), want) {
+			t.Errorf("error %q should say %q", res.err, want)
+		}
+	}
+	if got := len(dps.Requests()); got != 101 {
+		t.Errorf("DPS got %d requests, want the PUT and 100 status checks", got)
+	}
+}
+
+func TestWithMaxWait_IgnoresANonPositiveLimit(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		if got := New(tls.Certificate{}, WithMaxWait(d)).maxWait; got != defaultMaxWait {
+			t.Errorf("WithMaxWait(%s): maxWait = %s, want the default %s", d, got, defaultMaxWait)
+		}
+	}
+}
+
+func TestRegister_LastWaitEndsAtTheDeadline(t *testing.T) {
+	clk := &recClock{Fake: clocktest.New(start)}
+	dps, c := slowDPS(t, clk, time.Hour, WithMaxWait(10*time.Second))
+	done := register(c, dps.Endpoint())
+	for _, d := range []time.Duration{3 * time.Second, 3 * time.Second, 3 * time.Second, time.Second} {
+		advanceWhenWaiting(t, clk.Fake, d)
+	}
+	res := <-done
+	if res.err == nil || !strings.Contains(res.err.Error(), "after waiting 10s") {
+		t.Fatalf("err = %v, want one that says it waited 10s", res.err)
+	}
+	if got := clk.waits(); !slices.Equal(got, []time.Duration{3 * time.Second, 3 * time.Second, 3 * time.Second, time.Second}) {
+		t.Errorf("requested waits = %v, want [3s 3s 3s 1s]", got)
 	}
 }
 

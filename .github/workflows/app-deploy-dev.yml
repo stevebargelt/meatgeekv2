@@ -267,7 +267,9 @@ jobs:
     if: needs.deploy.outputs.deployed == 'true'
     runs-on: ubuntu-latest
     # 40, not 15: a later HAR-39 proof sends up to 8,640 readings in one run.
-    timeout-minutes: 40
+    # 65, not 40: DPS can take over 2 min to register each device (#925), the
+    # enrol step registers 2 and the suite (50 min limit) 6 more.
+    timeout-minutes: 65
     environment: development
     steps:
       - name: Checkout the deployed commit
@@ -381,8 +383,10 @@ jobs:
           register() {
             local id="$1" dir="$RUNNER_TEMP/devices/$1" log="$RUNNER_TEMP/devices/$1.register.log"
             if MEATGEEK_DEVICE_ID="$id" MEATGEEK_STATE_DIR="$dir" \
-              apps/data-pusher/dist/simdevice --twin --count 0 --timeout 2m >/dev/null 2>"$log"; then
+              apps/data-pusher/dist/simdevice --twin --count 0 --timeout 6m >/dev/null 2>"$log"; then
               echo "registered $id"
+              # #925: how long DPS took to assign, in the run summary.
+              grep -o 'enrolment: [^"]* assigned after [0-9]* s' "$log" | tee -a "$GITHUB_STEP_SUMMARY" || true
             else
               echo "simdevice could not register device $id with DPS:" >&2
               cat "$log" >&2
@@ -685,8 +689,10 @@ jobs:
           # Register with DPS now, so the hub identity exists before the proof
           # writes the twin (see the API acceptance job's enrol step).
           if MEATGEEK_DEVICE_ID="$DEVICE" MEATGEEK_STATE_DIR="$dir" \
-            apps/data-pusher/dist/simdevice --twin --count 0 --timeout 2m >/dev/null 2>"$dir.register.log"; then
+            apps/data-pusher/dist/simdevice --twin --count 0 --timeout 6m >/dev/null 2>"$dir.register.log"; then
             echo "registered $DEVICE"
+            # #925: how long DPS took to assign, in the run summary.
+            grep -o 'enrolment: [^"]* assigned after [0-9]* s' "$dir.register.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
           else
             echo "simdevice could not register device $DEVICE with DPS:" >&2
             cat "$dir.register.log" >&2

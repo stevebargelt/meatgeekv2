@@ -218,12 +218,15 @@ describe('#907: the `ios` gate and the live proof', () => {
   });
   const ok = { result: 'success' };
   const skipped = { result: 'skipped' };
+  // #916: build passes the UI-test decision on; false keeps ui-tests out.
+  const built = { result: 'success', outputs: { run_ui_tests: 'false' } };
 
   it('passes when the proof ran on the branch and passed', () => {
     const r = run({
       changes: changes('true', 'true'),
       'ios-scripts': ok,
-      'build-and-test': ok,
+      build: built,
+      'unit-tests': ok,
       'live-proof': ok,
     });
     expect(r.status).toBe(0);
@@ -233,7 +236,8 @@ describe('#907: the `ios` gate and the live proof', () => {
     const r = run({
       changes: changes('true', 'true'),
       'ios-scripts': ok,
-      'build-and-test': ok,
+      build: built,
+      'unit-tests': ok,
       'live-proof': { result },
     });
     expect(r.status).toBe(1);
@@ -242,24 +246,29 @@ describe('#907: the `ios` gate and the live proof', () => {
 
   // A passing proof never stands in for the iOS build: both are required when
   // both kinds of path changed.
-  it.each(['ios-scripts', 'build-and-test'])('fails when the proof passed but %s did not', job => {
-    const r = run({
-      changes: changes('true', 'true'),
-      'ios-scripts': ok,
-      'build-and-test': ok,
-      'live-proof': ok,
-      [job]: { result: 'failure' },
-    });
-    expect(r.status).toBe(1);
-    expect(r.stdout).toContain(`${job} (failure)`);
-    expect(r.stdout).not.toContain('live-proof (');
-  });
+  it.each(['ios-scripts', 'build', 'unit-tests'])(
+    'fails when the proof passed but %s did not',
+    job => {
+      const r = run({
+        changes: changes('true', 'true'),
+        'ios-scripts': ok,
+        build: built,
+        'unit-tests': ok,
+        'live-proof': ok,
+        [job]: { result: 'failure' },
+      });
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain(`${job} (failure)`);
+      expect(r.stdout).not.toContain('live-proof (');
+    }
+  );
 
   it('fails a fork’s pull request that changes the proof, saying why', () => {
     const r = run({
       changes: changes('true', 'fork'),
       'ios-scripts': ok,
-      'build-and-test': ok,
+      build: built,
+      'unit-tests': ok,
       'live-proof': skipped,
     });
     expect(r.status).toBe(1);
@@ -270,14 +279,16 @@ describe('#907: the `ios` gate and the live proof', () => {
     const r = run({
       changes: changes('true', 'false'),
       'ios-scripts': ok,
-      'build-and-test': ok,
+      build: built,
+      'unit-tests': ok,
       'live-proof': skipped,
     });
     expect(r.status).toBe(0);
     const none = run({
       changes: changes('false', 'false'),
       'ios-scripts': skipped,
-      'build-and-test': skipped,
+      build: skipped,
+      'unit-tests': skipped,
       'live-proof': skipped,
     });
     expect(none.status).toBe(0);
@@ -288,7 +299,8 @@ describe('#907: the `ios` gate and the live proof', () => {
     const r = run({
       changes: changes('false', 'true'),
       'ios-scripts': skipped,
-      'build-and-test': skipped,
+      build: skipped,
+      'unit-tests': skipped,
       'live-proof': { result: 'failure' },
     });
     expect(r.status).toBe(1);
@@ -299,7 +311,8 @@ describe('#907: the `ios` gate and the live proof', () => {
     const r = run({
       changes: changes('false', 'maybe'),
       'ios-scripts': skipped,
-      'build-and-test': skipped,
+      build: skipped,
+      'unit-tests': skipped,
       'live-proof': skipped,
     });
     expect(r.status).toBe(1);

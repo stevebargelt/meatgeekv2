@@ -208,7 +208,7 @@ describe('enrolFreshDevice', () => {
     expect(calls).toEqual([
       `simdevice[${DEVICE_ID}] identity init --device-id ${DEVICE_ID} --state-dir ${STATE}`,
       `enrol-device.sh --device-id ${DEVICE_ID} --certificate ${STATE}/identity/device.crt`,
-      `simdevice[${DEVICE_ID}] --twin --count 0 --timeout 2m`,
+      `simdevice[${DEVICE_ID}] --twin --count 0 --timeout 6m`,
     ]);
   });
 
@@ -244,10 +244,10 @@ describe('enrolFreshDevice', () => {
   it('names the time limit when the DPS registration is killed', async () => {
     const { api } = fakeApi({
       simdevice: args =>
-        args[0] === '--twin' ? { ...ok, exitCode: null, killedAfterMs: 150_000 } : ok,
+        args[0] === '--twin' ? { ...ok, exitCode: null, killedAfterMs: 390_000 } : ok,
     });
     await expect(enrolFreshDevice(api, 'temp', () => undefined)).rejects.toThrow(
-      'did not exit within its 150000 ms limit and was killed'
+      'did not exit within its 390000 ms limit and was killed'
     );
   });
 });
@@ -285,7 +285,7 @@ describe('prepareClaim', () => {
     const { api, calls } = fakeApi();
     await expect(prepareClaim(api, fresh)).resolves.toBe(CODE);
     expect(calls).toEqual([
-      `simdevice[${DEVICE_ID}] --twin --count 0 --timeout 2m`,
+      `simdevice[${DEVICE_ID}] --twin --count 0 --timeout 6m`,
       `claim-code[${DEVICE_ID}]`,
     ]);
   });
@@ -293,7 +293,7 @@ describe('prepareClaim', () => {
   it('works for a standing device too', async () => {
     const { api, calls } = fakeApi();
     await prepareClaim(api, 'chart');
-    expect(calls).toEqual(['simdevice[chart] --twin --count 0 --timeout 2m', 'claim-code[chart]']);
+    expect(calls).toEqual(['simdevice[chart] --twin --count 0 --timeout 6m', 'claim-code[chart]']);
   });
 
   it.each(['claimed', 'expired'] as const)(
@@ -333,7 +333,7 @@ describe('claimDevice', () => {
     const response = await claimDevice(api, fresh, { name: 'Acceptance', model: 'Rig' });
     expect(response.status).toBe(201);
     expect(calls).toEqual([
-      `simdevice[${DEVICE_ID}] --twin --count 0 --timeout 2m`,
+      `simdevice[${DEVICE_ID}] --twin --count 0 --timeout 6m`,
       `claim-code[${DEVICE_ID}]`,
       'POST /devices/claim',
     ]);
@@ -492,7 +492,7 @@ describe('claimStandingDevice', () => {
     await claimStandingDevice(api, 'simulated', { name: 'Sim' });
     await claimStandingDevice(api, 'simulated', { name: 'Sim' });
     expect(calls).toEqual([
-      'simdevice[simulated] --twin --count 0 --timeout 2m',
+      'simdevice[simulated] --twin --count 0 --timeout 6m',
       'claim-code[simulated]',
       'POST /devices/claim',
       'POST /devices/claim',
@@ -523,7 +523,7 @@ describe('claimStandingDevice', () => {
     });
     await claimStandingDevice(api, 'simulated', { name: 'Sim' });
     expect(calls).toEqual([
-      'simdevice[simulated] --twin --count 0 --timeout 2m',
+      'simdevice[simulated] --twin --count 0 --timeout 6m',
       'claim-code[simulated]',
       `GET /devices/${SIM}`,
     ]);

@@ -293,7 +293,7 @@ describe('cook chart (HAR-87, against the stub and a fake simdevice)', () => {
     // No send: the chart device only synced its twin and showed its claim code
     // for the claim (HAR-140).
     expect(result.lines.filter(line => /EXEC\s+simdevice/.test(line))).toEqual([
-      expect.stringMatching(/^\s+EXEC\s+simdevice \(chart\) --twin --count 0 --timeout 2m\s/),
+      expect.stringMatching(/^\s+EXEC\s+simdevice \(chart\) --twin --count 0 --timeout 6m\s/),
       expect.stringMatching(/^\s+EXEC\s+simdevice \(chart\) claim-code\s/),
     ]);
     expect(chartRequests('POST', /^\/api\/devices$/)).toHaveLength(0);

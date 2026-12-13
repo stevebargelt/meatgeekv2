@@ -35,7 +35,7 @@ import { ProofFailure } from './proof';
  * state dir holds the device's private key: only its path is ever passed on.
  *
  * Two of the steps are real-time waits, each bounded by simdevice's own
- * `--timeout 2m` and the runner's kill just after it (live-acceptance.md,
+ * `--timeout 6m` and the runner's kill just after it (live-acceptance.md,
  * "Real-time waits"): the DPS registration in {@link enrolFreshDevice}, and
  * the twin sync in {@link prepareClaim}.
  */
@@ -47,11 +47,11 @@ export const FRESH_DEVICE_PREFIX = 'acceptance-';
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
 /** simdevice's own limit on registering and syncing its twin. */
-const TWIN_SYNC_TIMEOUT = '2m';
+const TWIN_SYNC_TIMEOUT = '6m';
 
 /** The runner kills the twin sync this long after it starts: simdevice's own
- *  2 min, plus 30 s for it to give up and exit. */
-const TWIN_SYNC_KILL_MS = 150_000;
+ *  6 min, plus 30 s for it to give up and exit. */
+const TWIN_SYNC_KILL_MS = 390_000;
 
 /**
  * Where `simdevice identity init` writes the device's certificate, relative to
@@ -140,7 +140,7 @@ function expectScriptExit0(what: string, run: DeviceScriptRun): void {
   }
 }
 
-/** `simdevice --twin --count 0 --timeout 2m`: register (through DPS) and sync
+/** `simdevice --twin --count 0 --timeout 6m`: register (through DPS) and sync
  *  the twin, which mints a claim code when the device needs one, and send no
  *  reading. */
 async function syncTwin(api: AcceptanceApi, device: DeviceRef): Promise<void> {
@@ -160,7 +160,7 @@ async function syncTwin(api: AcceptanceApi, device: DeviceRef): Promise<void> {
  *      its certificate, `identity/device.crt` ({@link certificatePath});
  *   3. `enrol-device.sh --device-id <id> --certificate <state dir>/identity/device.crt`
  *      (the runner adds `--auth-type login` and the host names);
- *   4. `simdevice --twin --count 0 --timeout 2m`: the device registers with
+ *   4. `simdevice --twin --count 0 --timeout 6m`: the device registers with
  *      DPS, which creates its hub identity, and mints its first claim code.
  *
  * `track` is handed the device as soon as its state dir exists, before

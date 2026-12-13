@@ -102,7 +102,8 @@ The job also runs each tested module, the bootstrap tests and the gate fixtures:
 list` prints each with its command. The `infrastructure` Nx targets `init`, `plan`, `apply`, `destroy` use real state.
 
 iOS (needs a Mac with Xcode 26 and an iPhone 17 simulator; the `iOS` workflow, `ios.yml`, starts on every pull request
-and builds on `macos-26` only when it or a push touches `apps/ios/**`, `libs/api-specs/spec/**` or `ios.yml`):
+and builds on `macos-26` only when it or a push touches `apps/ios/**`, `libs/api-specs/spec/**`, `ios.yml` or the two
+scripts its macOS jobs run, `.github/scripts/ios-check-targets.sh` and `ios-pick-simulator.sh`):
 
 ```sh
 xcodebuild test -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek \
