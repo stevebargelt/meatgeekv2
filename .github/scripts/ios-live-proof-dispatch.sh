@@ -19,10 +19,11 @@
 #    ios-live-proof.yml's own concurrency groups.
 # 3. Finds that run by its title, which ends in `(<request>)` (ios-live-proof.yml's
 #    run-name), and writes run_id and run_url to GITHUB_OUTPUT at once.
-# 4. Waits for it to finish. A run that ended `cancelled` with no job started
-#    (its jobs list is empty: replaced while pending) proved nothing, so it goes
-#    back to 1, up to MAX_DISPATCHES dispatches in all (#934). A cancel after a
-#    job started is a real result.
+# 4. Waits for it to finish. A run that ended `cancelled` before its
+#    ios-acceptance job started a step (no jobs at all: replaced while pending;
+#    or that job replaced while it waited for acceptance-user-totp) proved
+#    nothing, so it goes back to 1, up to MAX_DISPATCHES dispatches in all
+#    (#934). A cancel after ios-acceptance started is a real result.
 # 5. Links every run in the step summary, and exits 0 only when the last one
 #    succeeded.
 #
@@ -30,7 +31,7 @@
 # an hour at 30 s), FIND_TRIES (default 20), MAX_POLLS (default 400, over three
 # hours at 30 s) and MAX_DISPATCHES (default 4) bound the loops. A read that
 # fails is retried at the next poll: the job's timeout is the limit. A jobs read
-# that fails counts as a job started, so it never dispatches twice on a guess.
+# that fails counts as the proof started, so it never dispatches twice on a guess.
 set -euo pipefail
 
 : "${REPO:?REPO is required}" "${BRANCH:?BRANCH is required}" "${REQUEST:?REQUEST is required}"
@@ -60,10 +61,13 @@ pending_runs() {
     --jq '[.workflow_runs[] | select(.status == "pending" or .status == "requested")] | length' 2>/dev/null || true
 }
 
-# Prints how many of the run's jobs started a step, or nothing when the read fails.
+# Prints how many of the run's ios-acceptance jobs started a step, or nothing
+# when the read fails. Only that job proves anything: it is also replaced while
+# it waits in the job-level group acceptance-user-totp, after resolve ran, when
+# a newer Deploy Dev App web-acceptance queues behind the one running.
 started_jobs() {
   gh api "repos/$REPO/actions/runs/$1/jobs" \
-    --jq '[.jobs[] | select((.steps // []) | length > 0)] | length' 2>/dev/null || true
+    --jq '[.jobs[] | select(.name == "ios-acceptance" and ((.steps // []) | length > 0))] | length' 2>/dev/null || true
 }
 
 status="" conclusion="" run_url=""
@@ -137,14 +141,14 @@ while :; do
   if [ "$attempt" -ge "$max_dispatches" ]; then
     {
       echo
-      echo "Cancelled before any job started, $attempt times: each time a newer dispatch replaced it while it waited. Re-run this job."
+      echo "Cancelled before the proof started, $attempt times: each time a newer run replaced it while it waited. Re-run this job."
     } >> "$summary"
     break
   fi
-  echo "The run was cancelled before any job started (a newer run replaced it while pending); dispatching again."
+  echo "The run was cancelled before ios-acceptance started (a newer run replaced it while it waited); dispatching again."
   {
     echo
-    echo "Cancelled before any job started (a newer run replaced it while it waited); dispatched again."
+    echo "Cancelled before ios-acceptance started (a newer run replaced it while it waited); dispatched again."
   } >> "$summary"
 done
 

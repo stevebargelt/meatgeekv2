@@ -318,8 +318,10 @@ describe('#907: the `ios` gate and the live proof', () => {
 
 /**
  * A stub `gh` for ios-live-proof-dispatch.sh. It logs each call to
- * $STUB_DIR/gh.log and answers from the files dispatch() writes there. No
- * bash \${...} in it: the template literal would read it as its own.
+ * $STUB_DIR/gh.log and answers from the files dispatch() writes there. The
+ * queue and jobs reads answer with GitHub-shaped JSON put through the script's
+ * own --jq filter, so the filters are tested too. No bash \${...} in it: the
+ * template literal would read it as its own.
  */
 const GH_STUB = String.raw`#!/bin/bash
 log="$STUB_DIR/gh.log"
@@ -330,14 +332,18 @@ runs=repos/owner/repo/actions/workflows/ios-live-proof.yml/runs
 case "$1 $2" in
   "workflow run") [ "$STUB_DISPATCH_FAILS" = 0 ] || { echo "HTTP 403" >&2; exit 1; } ;;
   "api $runs?per_page=50")
-    nth "$(grep -c '/runs?per_page' "$log")" "$STUB_DIR/pending" ;;
+    k=$(grep -c '/runs?per_page' "$log")
+    [ -f "$STUB_DIR/pending-$k.json" ] || k=$(ls "$STUB_DIR"/pending-*.json | wc -l)
+    jq -r "$4" "$STUB_DIR/pending-$k.json" ;;
   "api $runs?event=workflow_dispatch&per_page=50")
     # The d-th dispatch's run, 4241 + d, appears after STUB_FOUND empty reads.
     d=$(grep -c '^workflow run' "$log")
     n=$(awk -v d="$d" '/^workflow run/ { w++ } w == d && /runs\?event/ { c++ } END { print c + 0 }' "$log")
     if [ "$STUB_FOUND" -ge 0 ] && [ "$n" -gt "$STUB_FOUND" ]; then echo "$((4241 + d))"; fi ;;
   "api repos/owner/repo/actions/runs/"*/jobs)
-    cat "$STUB_DIR/started-$(echo "$2" | cut -d/ -f6)" ;;
+    f="$STUB_DIR/jobs-$(echo "$2" | cut -d/ -f6).json"
+    [ -f "$f" ] || { echo "HTTP 502" >&2; exit 1; }
+    jq -r "$4" "$f" ;;
   "api repos/owner/repo/actions/runs/"*)
     id=$(echo "$2" | cut -d/ -f6)
     nth "$(grep -c "^api repos/owner/repo/actions/runs/$id --jq" "$log")" "$STUB_DIR/states-$id" ;;
@@ -351,19 +357,28 @@ describe('#907: ios-live-proof-dispatch.sh', () => {
   let output: string;
   let summary: string;
 
+  type JobFixture = { name: string; status: string; steps: { name: string }[] };
+  const step = [{ name: 'Set up job' }];
+  // Both jobs ran: resolve, then ios-acceptance started its steps.
+  const bothRan: JobFixture[] = [
+    { name: 'resolve', status: 'completed', steps: step },
+    { name: 'ios-acceptance', status: 'completed', steps: step },
+  ];
+
   /**
    * Runs the script with a stub gh. `found` is how many run-list reads come
    * back empty before the run appears (-1: never); `states` are the run reads
    * in order, the last repeated. The n-th dispatch (request pr-12-345-1, then
    * pr-12-345-1-2, ...) makes run 4241 + n; `runs[n-1]` overrides its states and
-   * how many of its jobs started a step (default 1; 'unreadable': an empty answer). `pending` are the reads of
-   * how many proof runs wait in the queue, in order, the last repeated
-   * (default 0).
+   * its jobs list (default `bothRan`; 'unreadable': the read fails). `pending`
+   * are the reads of how many proof runs wait in the queue, in order, the last
+   * repeated (default 0); each read also lists a running, a queued and a
+   * finished run, which must not count.
    */
   function dispatch(opts: {
     found?: number;
     states?: string[];
-    runs?: { states: string[]; started?: number | 'unreadable' }[];
+    runs?: { states: string[]; jobs?: JobFixture[] | 'unreadable' }[];
     pending?: string[];
     request?: string;
     dispatchFails?: boolean;
@@ -373,12 +388,22 @@ describe('#907: ios-live-proof-dispatch.sh', () => {
     const runs = opts.runs ?? [{ states: opts.states ?? ['completed success'] }];
     runs.forEach((run, n) => {
       fs.writeFileSync(path.join(dir, `states-${4242 + n}`), run.states.join('\n') + '\n');
+      if (run.jobs !== 'unreadable') {
+        const jobs = run.jobs ?? bothRan;
+        fs.writeFileSync(
+          path.join(dir, `jobs-${4242 + n}.json`),
+          JSON.stringify({ total_count: jobs.length, jobs })
+        );
+      }
+    });
+    (opts.pending ?? ['0']).forEach((count, k) => {
+      const others = ['in_progress', 'queued', 'completed'].map(status => ({ status }));
+      const waiting = Array.from({ length: Number(count) }, () => ({ status: 'pending' }));
       fs.writeFileSync(
-        path.join(dir, `started-${4242 + n}`),
-        run.started === 'unreadable' ? '' : `${run.started ?? 1}\n`
+        path.join(dir, `pending-${k + 1}.json`),
+        JSON.stringify({ workflow_runs: [...others, ...waiting] })
       );
     });
-    fs.writeFileSync(path.join(dir, 'pending'), (opts.pending ?? ['0']).join('\n') + '\n');
     fs.writeFileSync(path.join(bin, 'gh'), GH_STUB, { mode: 0o755 });
     const r = spawnSync('bash', [DISPATCH], {
       cwd: dir,
@@ -470,7 +495,8 @@ describe('#907: ios-live-proof-dispatch.sh', () => {
   });
 
   describe('#934: a run cancelled while it waited is not a result', () => {
-    const replaced = { states: ['pending ', 'completed cancelled'], started: 0 };
+    // Replaced while pending in the workflow's group: GitHub lists no jobs.
+    const replaced = { states: ['pending ', 'completed cancelled'], jobs: [] };
 
     it('dispatches again under a new request when the run ended cancelled with no job started', () => {
       const r = dispatch({ runs: [replaced, { states: ['queued ', 'completed success'] }] });
@@ -500,16 +526,34 @@ describe('#907: ios-live-proof-dispatch.sh', () => {
       );
     });
 
-    it('fails a cancel after a job started without dispatching again', () => {
+    it('dispatches again when ios-acceptance was replaced while it waited for the acceptance user', () => {
+      const waited: JobFixture[] = [
+        { name: 'resolve', status: 'completed', steps: step },
+        { name: 'ios-acceptance', status: 'completed', steps: [] },
+      ];
       const r = dispatch({
-        runs: [{ states: ['completed cancelled'], started: 1 }, { states: ['completed success'] }],
+        runs: [
+          { states: ['completed cancelled'], jobs: waited },
+          { states: ['completed success'] },
+        ],
+      });
+      expect(r.status).toBe(0);
+      expect(r.dispatches).toHaveLength(2);
+    });
+
+    it('fails a cancel after ios-acceptance started without dispatching again', () => {
+      const r = dispatch({
+        runs: [
+          { states: ['completed cancelled'], jobs: bothRan },
+          { states: ['completed success'] },
+        ],
       });
       expect(r.status).toBe(1);
       expect(r.dispatches).toHaveLength(1);
     });
 
     it('fails without dispatching again when it cannot read the jobs', () => {
-      const r = dispatch({ runs: [{ states: ['completed cancelled'], started: 'unreadable' }] });
+      const r = dispatch({ runs: [{ states: ['completed cancelled'], jobs: 'unreadable' }] });
       expect(r.status).toBe(1);
       expect(r.dispatches).toHaveLength(1);
     });
