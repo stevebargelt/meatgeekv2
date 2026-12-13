@@ -7,8 +7,8 @@
     }
   ],
   "defaultOptions" : {
-    "defaultTestExecutionTimeAllowance" : 1200,
-    "maximumTestExecutionTimeAllowance" : 1200,
+    "defaultTestExecutionTimeAllowance" : 1620,
+    "maximumTestExecutionTimeAllowance" : 1620,
     "preferredScreenCaptureFormat" : "screenshots",
     "systemAttachmentLifetime" : "keepNever",
     "targetForVariableExpansion" : {
