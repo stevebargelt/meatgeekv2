@@ -733,15 +733,45 @@ describe('#916: ios-check-targets.sh', () => {
     name,
     nodeType,
     result: 'Passed',
-    children: Array.from({ length: tests }, (_, i) => ({ name: `t${i}`, nodeType: 'Test Case' })),
+    children: Array.from({ length: tests }, (_, i) => ({
+      name: `t${i}`,
+      nodeType: 'Test Case',
+      nodeIdentifier: `${name}/t${i}()`,
+    })),
   });
-  function check(nodes: unknown[], targets: string[], bundle = 'R.xcresult') {
+  // `xcrun xcresulttool get test-results tests` prints tests.json; `... activities
+  // --test-id <id>` prints activities/<id>.json, or fails when there is none.
+  function check(
+    nodes: unknown[],
+    targets: string[],
+    bundle = 'R.xcresult',
+    activities: Record<string, unknown> = {}
+  ) {
     const bin = path.join(dir, 'bin');
+    fs.mkdirSync(path.join(dir, 'activities'), { recursive: true });
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(dir, 'tests.json'), JSON.stringify({ testNodes: nodes }));
-    fs.writeFileSync(path.join(bin, 'xcrun'), `#!/usr/bin/env bash\ncat "${dir}/tests.json"\n`, {
-      mode: 0o755,
-    });
+    for (const [id, json] of Object.entries(activities)) {
+      fs.writeFileSync(
+        path.join(dir, 'activities', `${id.replace('/', '_')}.json`),
+        JSON.stringify(json)
+      );
+    }
+    fs.writeFileSync(
+      path.join(bin, 'xcrun'),
+      [
+        '#!/usr/bin/env bash',
+        'if [ "$4" = activities ]; then',
+        `  f="${dir}/activities/$(printf '%s' "$6" | tr / _).json"`,
+        '  [ -f "$f" ] || exit 1',
+        '  cat "$f"',
+        'else',
+        `  cat "${dir}/tests.json"`,
+        'fi',
+        '',
+      ].join('\n'),
+      { mode: 0o755 }
+    );
     fs.mkdirSync(path.join(dir, 'R.xcresult'), { recursive: true });
     return spawnSync(
       'bash',
@@ -766,7 +796,9 @@ describe('#916: ios-check-targets.sh', () => {
         bundleOf('MeatGeekKitTests', 'Unit test bundle', 3),
         bundleOf('MeatGeekUITests', 'UI test bundle', 2),
       ],
-      ['MeatGeekKitTests', 'MeatGeekUITests']
+      ['MeatGeekKitTests', 'MeatGeekUITests'],
+      'R.xcresult',
+      { 'MeatGeekUITests/t0()': { testRuns: [] }, 'MeatGeekUITests/t1()': { testRuns: [] } }
     );
     expect(r.status).toBe(0);
     expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).toContain(
@@ -794,6 +826,86 @@ describe('#916: ios-check-targets.sh', () => {
     );
     expect(r.status).toBe(1);
     expect(r.stdout).toContain('belongs to Live.xctestplan only');
+  });
+
+  // #927: the swiped-away Acknowledge test retries once after a starved
+  // background launch and records the activity "starved: retried once: <why>".
+  describe('#927: starvation retries in the summary', () => {
+    const retried = (why: string) => ({
+      testRuns: [
+        {
+          activities: [
+            { title: 'Acknowledge from Notification Center' },
+            { title: 'Start', childActivities: [{ title: `starved: retried once: ${why}` }] },
+          ],
+        },
+      ],
+    });
+    const quiet = {
+      testRuns: [{ activities: [{ title: 'Acknowledge from Notification Center' }] }],
+    };
+
+    it('counts each retry, names its test, and still passes', () => {
+      const r = check(
+        [bundleOf('MeatGeekUITests', 'UI test bundle', 2)],
+        ['MeatGeekUITests'],
+        'R.xcresult',
+        {
+          'MeatGeekUITests/t0()': quiet,
+          'MeatGeekUITests/t1()': retried('the app gone'),
+        }
+      );
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).toContain(
+        'Starvation retries (#927): 1 in MeatGeekUITests/t1() (1)'
+      );
+      expect(r.stdout).toContain('starved: retried once: the app gone');
+      expect(r.stdout).not.toContain('::warning::');
+    });
+
+    it('says 0 when no UI test retried', () => {
+      const r = check(
+        [bundleOf('MeatGeekUITests', 'UI test bundle', 1)],
+        ['MeatGeekUITests'],
+        'R.xcresult',
+        {
+          'MeatGeekUITests/t0()': quiet,
+        }
+      );
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).toContain(
+        'Starvation retries (#927): 0\n'
+      );
+    });
+
+    it('fails, and says the count is unknown, when a test has no readable activities', () => {
+      const r = check([bundleOf('MeatGeekUITests', 'UI test bundle', 1)], ['MeatGeekUITests']);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('::error::Could not read the activities of: MeatGeekUITests/t0()');
+      expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).toContain(
+        'Starvation retries (#927): unknown'
+      );
+    });
+
+    it('counts the title the UI test records', () => {
+      const prefix = 'starved: retried once';
+      const test = fs.readFileSync(
+        path.join(REPO_ROOT, 'apps/ios/MeatGeekUITests/MeatGeekUITests.swift'),
+        'utf8'
+      );
+      const script = fs.readFileSync(
+        path.join(REPO_ROOT, '.github/scripts/ios-check-targets.sh'),
+        'utf8'
+      );
+      expect(test).toContain(`XCTContext.runActivity(named: "${prefix}: `);
+      expect(script).toContain(`select(startswith("${prefix}"))`);
+    });
+
+    it('leaves the unit-test job summary without the line', () => {
+      const r = check([bundleOf('MeatGeekKitTests', 'Unit test bundle', 2)], ['MeatGeekKitTests']);
+      expect(r.status).toBe(0);
+      expect(fs.readFileSync(path.join(dir, 's.md'), 'utf8')).not.toContain('Starvation retries');
+    });
   });
 
   it('fails when there is no result bundle', () => {

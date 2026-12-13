@@ -53,6 +53,14 @@ public enum UITestNotifications {
     /// shown, so a UI test can wait for it without querying SpringBoard (its
     /// snapshots take the CPU a background-launched app is starved of).
     public static let acknowledgedDarwinName = "com.meatgeek.uitest.acknowledged"
+    /// #927: the Darwin notification the app posts, in this mode only, at
+    /// each MG884 step the swiped-away UI test reads when the acknowledge
+    /// never comes: `didReceive.<action identifier>` and
+    /// `beginBackgroundTask` (only when iOS gave the time). The UI test
+    /// cannot read the app's log, so these mirror it.
+    public static func traceDarwinName(_ step: String) -> String {
+        "com.meatgeek.uitest.mg884.\(step)"
+    }
 
     public static func isEnabled(_ environment: [String: String]) -> Bool {
         UITestMode.isEnabled(environment) && environment[systemKey] == "1"
