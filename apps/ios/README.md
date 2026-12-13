@@ -247,7 +247,9 @@ answer, an HTTP error status, a fast failure or a cancel is never resent. A
 dev Functions instance that is scaling in sometimes drops a request with no
 answer and no log line, and URLSession would otherwise wait 60 s. Under
 `MEATGEEK_LIVE_LOG=1` each resend writes a `RequestLog` line ending "sent once
-more", and the live proof's runner prints how many there were on every run.
+more", and the live proof's runner prints how many there were on every run,
+as `METRIC ios-requests-sent-again <n>`, which the run summary shows (the web
+live proof prints `METRIC web-requests-sent-again <n>`).
 
 **Trace id and metrics (#597).** A third middleware, `TraceIDMiddleware`,
 puts an error answer's `X-Request-ID` (the request's trace id) in its JSON

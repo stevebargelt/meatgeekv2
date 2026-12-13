@@ -313,9 +313,13 @@ container="$(xcrun simctl get_app_container "$udid" com.meatgeek.ios data 2>/dev
 requests="$container/Library/Caches/meatgeek-requests.log"
 # #919: on every run, how many API requests the app gave up on after
 # RequestPolicy.timeLimit with no answer and sent once more (RequestLog's
-# "sent once more" lines), so a dropped request the proof rode out stays seen.
+# "sent once more" lines, RequestLog.sentAgainMarker; the script's test reads
+# the marker from RequestLog.swift), so a dropped request the proof rode out
+# stays seen. A METRIC line, so the run summary shows it too.
 if [ -n "$container" ] && [ -f "$requests" ]; then
-  note "API requests sent once more after no answer: $(grep -c 'sent once more' "$requests" || true)"
+  printf 'METRIC ios-requests-sent-again %s\n' "$(grep -c 'sent once more' "$requests" || true)"
+else
+  note "API requests sent once more after no answer: unknown (no request log from the app)"
 fi
 if [ "$test_rc" -ne 0 ]; then
   if [ -n "$container" ] && [ -f "$requests" ]; then

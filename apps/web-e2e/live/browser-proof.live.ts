@@ -667,8 +667,9 @@ test('live: sign in with TOTP, claim the device, start a cook, see a pushed read
     });
   } finally {
     sim?.kill();
-    // #919: printed on every run, so a dropped request the proof rode out stays seen.
-    if (api) log(`API requests sent once more after no answer: ${api.retries}`);
+    // #919: printed on every run, so a dropped request the proof rode out stays
+    // seen; a METRIC line, so Deploy Dev App's run summary shows it too.
+    if (api) log(`METRIC web-requests-sent-again ${api.retries}`);
     if (cookId && !cookStopped) {
       await test.step('13. cleanup: stop the cook through the API', async () => {
         await stopThroughApi(apiBaseUrl, cookId as string, api?.bearer);
