@@ -66,6 +66,15 @@ test('a change to the workflow counts as a harness change', () => {
   );
 });
 
+test('a staged workflow selects the suites that read it in place of the installed one (#908)', () => {
+  const sel = selectSuites({ suites, changedFiles: ['.github/staged-workflows/ci.yml'] });
+  assert.equal(sel.harnessChanged, false);
+  assert.deepEqual(
+    selected(sel).map(s => s.id),
+    ['api-interfaces', 'bootstrap']
+  );
+});
+
 test('a harness change with an app change: every suite once, the affected ones the full count', () => {
   // HAR-121: the suite the pull request fixes still gets its 50; the rest, not
   // fixed yet, run once.

@@ -170,10 +170,12 @@ export const suites = [
     command: jest('libs/api-interfaces/jest.config.ts'),
     // Besides its own source, this suite reads the workflows, the Terraform
     // tree, the bootstrap script and package.json files, and runs the
-    // web-acceptance leak check (HAR-126).
+    // web-acceptance leak check (HAR-126). #908: it reads a staged workflow in
+    // place of the installed one.
     paths: [
       'libs/api-interfaces/**',
       '.github/workflows/**',
+      '.github/staged-workflows/**',
       '.github/scripts/web-acceptance-leak-check.cjs',
       'apps/infrastructure/**',
       'apps/api/package.json',
@@ -205,7 +207,8 @@ export const suites = [
       'apps/infrastructure/bootstrap/assert-suite-completion.sh',
       'bootstrap.test.sh',
     ],
-    paths: ['apps/infrastructure/**', '.github/workflows/**'],
+    // #908: it reads a staged workflow in place of the installed one.
+    paths: ['apps/infrastructure/**', '.github/workflows/**', '.github/staged-workflows/**'],
     needs: ['terraform'],
     env: TERRAFORM_OFFLINE,
     timeoutSec: 600,
