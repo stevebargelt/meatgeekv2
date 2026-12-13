@@ -207,8 +207,10 @@ jobs:
             run=true
             echo "The merge commit lists no changed files: running the UI tests."
           else
-            matched="$(printf '%s\n' "$files" | grep -E "$UI_PATHS")"
-            status=$?
+            # #912: GitHub runs this under `bash -e`, so a bare
+            # `matched="$(… | grep …)"` that finds nothing (exit 1) would end
+            # the step before `$?` is read. The `&& … ||` keeps grep's status.
+            matched="$(printf '%s\n' "$files" | grep -E "$UI_PATHS")" && status=0 || status=$?
             if [ "$status" -eq 0 ]; then
               run=true
             elif [ "$status" -eq 1 ]; then
