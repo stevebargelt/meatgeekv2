@@ -316,6 +316,35 @@ describe('#907: the `ios` gate and the live proof', () => {
   });
 });
 
+/**
+ * A stub `gh` for ios-live-proof-dispatch.sh. It logs each call to
+ * $STUB_DIR/gh.log and answers from the files dispatch() writes there. No
+ * bash \${...} in it: the template literal would read it as its own.
+ */
+const GH_STUB = String.raw`#!/bin/bash
+log="$STUB_DIR/gh.log"
+printf '%s\n' "$*" >> "$log"
+# Prints line n of a file, its last line once n passes the end.
+nth() { total=$(wc -l < "$2"); n=$1; [ "$n" -le "$total" ] || n=$total; sed -n "$n"p "$2"; }
+runs=repos/owner/repo/actions/workflows/ios-live-proof.yml/runs
+case "$1 $2" in
+  "workflow run") [ "$STUB_DISPATCH_FAILS" = 0 ] || { echo "HTTP 403" >&2; exit 1; } ;;
+  "api $runs?per_page=50")
+    nth "$(grep -c '/runs?per_page' "$log")" "$STUB_DIR/pending" ;;
+  "api $runs?event=workflow_dispatch&per_page=50")
+    # The d-th dispatch's run, 4241 + d, appears after STUB_FOUND empty reads.
+    d=$(grep -c '^workflow run' "$log")
+    n=$(awk -v d="$d" '/^workflow run/ { w++ } w == d && /runs\?event/ { c++ } END { print c + 0 }' "$log")
+    if [ "$STUB_FOUND" -ge 0 ] && [ "$n" -gt "$STUB_FOUND" ]; then echo "$((4241 + d))"; fi ;;
+  "api repos/owner/repo/actions/runs/"*/jobs)
+    cat "$STUB_DIR/started-$(echo "$2" | cut -d/ -f6)" ;;
+  "api repos/owner/repo/actions/runs/"*)
+    id=$(echo "$2" | cut -d/ -f6)
+    nth "$(grep -c "^api repos/owner/repo/actions/runs/$id --jq" "$log")" "$STUB_DIR/states-$id" ;;
+  *) echo "unexpected gh $*" >&2; exit 9 ;;
+esac
+`;
+
 describe('#907: ios-live-proof-dispatch.sh', () => {
   let dir: string;
   let ghLog: string;
@@ -325,38 +354,32 @@ describe('#907: ios-live-proof-dispatch.sh', () => {
   /**
    * Runs the script with a stub gh. `found` is how many run-list reads come
    * back empty before the run appears (-1: never); `states` are the run reads
-   * in order, the last repeated.
+   * in order, the last repeated. The n-th dispatch (request pr-12-345-1, then
+   * pr-12-345-1-2, ...) makes run 4241 + n; `runs[n-1]` overrides its states and
+   * how many of its jobs started a step (default 1; 'unreadable': an empty answer). `pending` are the reads of
+   * how many proof runs wait in the queue, in order, the last repeated
+   * (default 0).
    */
   function dispatch(opts: {
     found?: number;
     states?: string[];
+    runs?: { states: string[]; started?: number | 'unreadable' }[];
+    pending?: string[];
     request?: string;
     dispatchFails?: boolean;
   }) {
     const bin = path.join(dir, 'bin');
     fs.mkdirSync(bin, { recursive: true });
-    const states = opts.states ?? ['completed success'];
-    fs.writeFileSync(path.join(dir, 'states'), states.join('\n') + '\n');
-    fs.writeFileSync(
-      path.join(bin, 'gh'),
-      `#!/bin/bash
-printf '%s\\n' "$*" >> "${ghLog}"
-case "$1 $2" in
-  "workflow run") [ "${opts.dispatchFails ? 1 : 0}" = 0 ] || { echo "HTTP 403" >&2; exit 1; } ;;
-  "api repos/owner/repo/actions/workflows/"*)
-    n=$(grep -c '/runs?event' "${ghLog}")
-    found=${opts.found ?? 0}
-    if [ "$found" -ge 0 ] && [ "$n" -gt "$found" ]; then echo 4242; fi ;;
-  "api repos/owner/repo/actions/runs/4242")
-    n=$(grep -c 'actions/runs/4242' "${ghLog}")
-    total=$(wc -l < "${dir}/states")
-    [ "$n" -le "$total" ] || n=$total
-    sed -n "\${n}p" "${dir}/states" ;;
-  *) echo "unexpected gh $*" >&2; exit 9 ;;
-esac
-`,
-      { mode: 0o755 }
-    );
+    const runs = opts.runs ?? [{ states: opts.states ?? ['completed success'] }];
+    runs.forEach((run, n) => {
+      fs.writeFileSync(path.join(dir, `states-${4242 + n}`), run.states.join('\n') + '\n');
+      fs.writeFileSync(
+        path.join(dir, `started-${4242 + n}`),
+        run.started === 'unreadable' ? '' : `${run.started ?? 1}\n`
+      );
+    });
+    fs.writeFileSync(path.join(dir, 'pending'), (opts.pending ?? ['0']).join('\n') + '\n');
+    fs.writeFileSync(path.join(bin, 'gh'), GH_STUB, { mode: 0o755 });
     const r = spawnSync('bash', [DISPATCH], {
       cwd: dir,
       env: {
@@ -366,11 +389,16 @@ esac
         REQUEST: opts.request ?? 'pr-12-345-1',
         GH_TOKEN: 'not-a-token',
         POLL_SECONDS: '0',
+        SLOT_POLLS: '4',
         FIND_TRIES: '3',
         MAX_POLLS: '5',
+        MAX_DISPATCHES: '3',
         GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: summary,
         GITHUB_SERVER_URL: 'https://github.example',
+        STUB_DIR: dir,
+        STUB_FOUND: String(opts.found ?? 0),
+        STUB_DISPATCH_FAILS: opts.dispatchFails ? '1' : '0',
       },
       encoding: 'utf8',
     });
@@ -380,6 +408,7 @@ esac
       stdout: r.stdout,
       stderr: r.stderr,
       ghCalls,
+      dispatches: ghCalls.filter(c => c.startsWith('workflow run')),
       output: fs.readFileSync(output, 'utf8'),
       summary: fs.readFileSync(summary, 'utf8'),
     };
@@ -398,9 +427,9 @@ esac
   it('dispatches from main naming the branch and request, waits, and passes with the run', () => {
     const r = dispatch({ found: 1, states: ['queued ', 'in_progress ', 'completed success'] });
     expect(r.status).toBe(0);
-    expect(r.ghCalls[0]).toBe(
-      'workflow run ios-live-proof.yml --repo owner/repo --ref main -f ref=agent/issue-907-x -f request=pr-12-345-1'
-    );
+    expect(r.dispatches).toEqual([
+      'workflow run ios-live-proof.yml --repo owner/repo --ref main -f ref=agent/issue-907-x -f request=pr-12-345-1',
+    ]);
     expect(r.ghCalls.filter(c => c.includes('actions/runs/4242'))).toHaveLength(3);
     expect(r.output).toContain('run_id=4242');
     expect(r.output).toContain('run_url=https://github.example/owner/repo/actions/runs/4242');
@@ -437,7 +466,91 @@ esac
   it('fails when GitHub refuses the dispatch', () => {
     const r = dispatch({ dispatchFails: true });
     expect(r.status).not.toBe(0);
-    expect(r.ghCalls).toHaveLength(1);
+    expect(r.ghCalls[r.ghCalls.length - 1]).toMatch(/^workflow run /);
+  });
+
+  describe('#934: a run cancelled while it waited is not a result', () => {
+    const replaced = { states: ['pending ', 'completed cancelled'], started: 0 };
+
+    it('dispatches again under a new request when the run ended cancelled with no job started', () => {
+      const r = dispatch({ runs: [replaced, { states: ['queued ', 'completed success'] }] });
+      expect(r.status).toBe(0);
+      expect(r.dispatches).toEqual([
+        'workflow run ios-live-proof.yml --repo owner/repo --ref main -f ref=agent/issue-907-x -f request=pr-12-345-1',
+        'workflow run ios-live-proof.yml --repo owner/repo --ref main -f ref=agent/issue-907-x -f request=pr-12-345-1-2',
+      ]);
+      expect(r.ghCalls).toContain(
+        'api repos/owner/repo/actions/workflows/ios-live-proof.yml/runs?event=workflow_dispatch&per_page=50 --jq .workflow_runs[] | select(.display_title | endswith("(pr-12-345-1-2)")) | .id'
+      );
+      expect(r.output.trim().split('\n').pop()).toBe(
+        'run_url=https://github.example/owner/repo/actions/runs/4243'
+      );
+      expect(r.summary).toContain('actions/runs/4242');
+      expect(r.summary).toContain('dispatched again');
+      expect(r.summary).toContain('actions/runs/4243');
+      expect(r.summary).toContain('`success`');
+    });
+
+    it('reports a real fail from the run it dispatched again', () => {
+      const r = dispatch({ runs: [replaced, { states: ['completed failure'] }] });
+      expect(r.status).toBe(1);
+      expect(r.dispatches).toHaveLength(2);
+      expect(r.stdout).toContain(
+        '(completed failure): https://github.example/owner/repo/actions/runs/4243'
+      );
+    });
+
+    it('fails a cancel after a job started without dispatching again', () => {
+      const r = dispatch({
+        runs: [{ states: ['completed cancelled'], started: 1 }, { states: ['completed success'] }],
+      });
+      expect(r.status).toBe(1);
+      expect(r.dispatches).toHaveLength(1);
+    });
+
+    it('fails without dispatching again when it cannot read the jobs', () => {
+      const r = dispatch({ runs: [{ states: ['completed cancelled'], started: 'unreadable' }] });
+      expect(r.status).toBe(1);
+      expect(r.dispatches).toHaveLength(1);
+    });
+
+    it('stops after MAX_DISPATCHES runs all replaced while waiting, and says so', () => {
+      const r = dispatch({
+        runs: [replaced, replaced, replaced, { states: ['completed success'] }],
+      });
+      expect(r.status).toBe(1);
+      expect(r.dispatches).toHaveLength(3);
+      expect(r.summary).toContain('3 times');
+    });
+
+    it('waits until no other proof is pending before it dispatches, so it never replaces one', () => {
+      const r = dispatch({ pending: ['1', '1', '0'] });
+      expect(r.status).toBe(0);
+      const firstDispatch = r.ghCalls.findIndex(c => c.startsWith('workflow run'));
+      const slotReads = r.ghCalls.slice(0, firstDispatch);
+      expect(slotReads).toHaveLength(3);
+      expect(slotReads.every(c => c.includes('/runs?per_page=50'))).toBe(true);
+      expect(slotReads[0]).toContain('.status == "pending"');
+    });
+
+    it('waits for a free slot again before dispatching again', () => {
+      const r = dispatch({
+        pending: ['0', '1', '0'],
+        runs: [replaced, { states: ['completed success'] }],
+      });
+      expect(r.status).toBe(0);
+      const second = r.ghCalls.lastIndexOf(r.dispatches[1]);
+      const slotReads = r.ghCalls.slice(0, second).filter(c => c.includes('/runs?per_page=50'));
+      expect(slotReads).toHaveLength(3);
+    });
+
+    it('dispatches anyway when the queue stays full for SLOT_POLLS reads', () => {
+      const r = dispatch({ pending: ['1'] });
+      expect(r.status).toBe(0);
+      expect(r.ghCalls.filter(c => c.includes('/runs?per_page=50'))).toHaveLength(4);
+      expect(r.dispatches).toHaveLength(1);
+      expect(r.stdout).toContain('dispatching anyway');
+    });
   });
 
   it('refuses a request id that is not one, before dispatching', () => {
