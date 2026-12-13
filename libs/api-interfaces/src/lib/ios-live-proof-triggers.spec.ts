@@ -56,12 +56,37 @@ const wf = load('ios-live-proof.yml');
 const deployDev = load('app-deploy-dev.yml');
 const targetStep = wf.jobs['resolve']?.steps?.find(s => s.id === 'target');
 
-// The paths of the proof itself: its tests, its runner and its workflow.
+// The paths of the proof itself: its tests, its runner, the runner's helper
+// scripts (#936: apps/ios/scripts/*.mjs, not test/) and its workflow.
 const PROOF_PATHS = [
   'apps/ios/MeatGeekLiveUITests/**',
   'apps/ios/scripts/run-live-proof.sh',
+  'apps/ios/scripts/*.mjs',
   '.github/workflows/ios-live-proof.yml',
 ];
+
+/** A GitHub `paths` filter as a regex: `**` crosses `/`, `*` does not. */
+function globToRegExp(glob: string): RegExp {
+  const body = glob
+    .split('**')
+    .map(part =>
+      part
+        .split('*')
+        .map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+        .join('[^/]*')
+    )
+    .join('.*');
+  return new RegExp(`^${body}$`);
+}
+
+/** The helper scripts run-live-proof.sh and ios-live-proof.yml run (#936). */
+function proofHelpers(): string[] {
+  const dir = path.join(REPO_ROOT, 'apps/ios/scripts');
+  return fs
+    .readdirSync(dir)
+    .filter(f => f.endsWith('.mjs'))
+    .map(f => `apps/ios/scripts/${f}`);
+}
 
 const MAIN_SHA = 'a'.repeat(40);
 const BRANCH_SHA = 'b'.repeat(40);
@@ -119,12 +144,33 @@ describe('#900: ios-live-proof.yml runs on a change to the proof', () => {
 
   it('each proof path names files that exist', () => {
     for (const p of wf.on.push?.paths ?? []) {
+      if (p === 'apps/ios/scripts/*.mjs') {
+        expect([p, proofHelpers().length > 0]).toEqual([p, true]);
+        continue;
+      }
       // The workflow (the one .yml path) exists once installed; until then its
       // staged copy does.
       const real = p.endsWith('.yml')
         ? workflowPath(path.basename(p))
         : path.join(REPO_ROOT, p.replace(/\/\*\*$/, ''));
       expect([p, fs.existsSync(real)]).toEqual([p, true]);
+    }
+  });
+
+  // #936: a merge that changes only a helper (api-warm.mjs, sign-in-metrics.mjs,
+  // live-activity-push.mjs) still runs the proof on main.
+  it('starts on a push that changes any helper script, and not on its tests', () => {
+    const filters = (wf.on.push?.paths ?? []).map(globToRegExp);
+    const matched = (f: string) => filters.some(re => re.test(f));
+    expect(proofHelpers().length).toBeGreaterThan(0);
+    for (const f of [...proofHelpers(), 'apps/ios/scripts/api-warm.mjs']) {
+      expect([f, matched(f)]).toEqual([f, true]);
+    }
+    for (const f of [
+      'apps/ios/scripts/sentry-upload-dsyms.sh',
+      'apps/ios/scripts/test/run-live-proof.test.mjs',
+    ]) {
+      expect([f, matched(f)]).toEqual([f, false]);
     }
   });
 
