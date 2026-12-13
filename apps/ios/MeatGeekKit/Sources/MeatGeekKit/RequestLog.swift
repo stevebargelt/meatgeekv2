@@ -76,6 +76,19 @@ public final class RequestLog: @unchecked Sendable {
         }
     }
 
+    /// #919: the request got no answer within `limit` and is sent once more.
+    /// The live proof's runner counts these lines (`sentAgainMarker`).
+    fileprivate func sentAgain(_ id: Int, after limit: Duration) {
+        lock.withLock {
+            guard let entry = pending[id] else { return }
+            line(now(), "\(entry.request) no answer in \(limit.components.seconds) s; \(Self.sentAgainMarker)")
+        }
+    }
+
+    /// What every retry line ends with; apps/ios/scripts/run-live-proof.sh
+    /// counts the lines holding it.
+    public static let sentAgainMarker = "sent once more"
+
     fileprivate func ended(_ id: Int, _ outcome: String) {
         lock.withLock {
             guard let entry = pending.removeValue(forKey: id) else { return }
@@ -120,6 +133,7 @@ struct RequestLogMark: Sendable {
     let id: Int
 
     func tokenAcquired() { log.tokenAcquired(id) }
+    func sentAgain(after limit: Duration) { log.sentAgain(id, after: limit) }
     func answered(_ status: HTTPResponse.Status) { log.ended(id, "\(status.code)") }
     func failed(_ error: any Error) { log.ended(id, "failed (\(RequestLog.reason(error)))") }
 }

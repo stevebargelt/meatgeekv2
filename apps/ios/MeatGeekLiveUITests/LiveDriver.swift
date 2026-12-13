@@ -29,6 +29,9 @@ enum LiveBound {
     /// `pasteRetap`).
     static let pasteMenu: TimeInterval = 10
     static let pasteRetap: TimeInterval = 2
+    /// #921: after a tap on a field, how long `Live.type` waits for its
+    /// keyboard focus before tapping once more.
+    static let focusRetap: TimeInterval = 5
     /// From the tap on Paste to the field holding the pasted value. The paste
     /// lands asynchronously (in the sign-in sheet, another process reads the
     /// pasteboard), and on a CI simulator one tap alone takes several seconds.
@@ -274,12 +277,29 @@ enum Live {
         }
     }
 
-    /// Waits up to `bound` for `element` to have keyboard focus; throws naming `what`.
-    static func waitFocused(_ element: XCUIElement, _ what: String, bound: TimeInterval = LiveBound.app) throws {
+    /// Every keystroke the proof types goes through here (#921), as in
+    /// MeatGeekUITests' `type(_:into:_:caret:in:)`: `typeText` on a field
+    /// without keyboard focus fails at once, and a tap can land while the
+    /// form scrolls or the keyboard moves. With `tap`, taps `field`, and
+    /// taps it once more if it has no focus and keyboard after
+    /// `LiveBound.focusRetap`. Then waits up to `LiveBound.app` for focus
+    /// and a keyboard on screen, throwing naming `what`, and only then
+    /// types. Without `tap` the form opens with the caret in `field` (#560).
+    /// Only for text that is no secret: XCTest logs what `typeText` types
+    /// (`paste` is for secrets).
+    static func type(
+        _ text: String, into field: XCUIElement, of app: XCUIApplication, _ what: String, tap: Bool = true
+    ) throws {
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
-        guard LivePoll.holds(by: Date().addingTimeInterval(bound), { focused.evaluate(with: element) }) else {
-            throw LiveFailure("\(what) had no keyboard focus after \(Int(bound)) s")
+        let ready = { focused.evaluate(with: field) && app.keyboards.firstMatch.exists }
+        if tap {
+            field.tap()
+            if !LivePoll.holds(by: Date().addingTimeInterval(LiveBound.focusRetap), ready) { field.tap() }
         }
+        guard LivePoll.holds(by: Date().addingTimeInterval(LiveBound.app), ready) else {
+            throw LiveFailure("\(what) had no keyboard focus and keyboard after \(Int(LiveBound.app)) s")
+        }
+        field.typeText(text)
     }
 
     /// Waits up to `bound` for `element` to be gone; throws naming `what`.

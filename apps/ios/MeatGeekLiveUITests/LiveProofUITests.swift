@@ -276,12 +276,9 @@ final class Proof {
         let deviceID = app.textFields[ID.claimDeviceID]
         try Live.waitFor(deviceID, "the claim form")
         // The form opens with the caret in Device ID (#560).
-        try Live.waitFocused(deviceID, "Device ID on the claim form")
-        deviceID.typeText(inputs.deviceID)
+        try Live.type(inputs.deviceID, into: deviceID, of: app, "Device ID on the claim form", tap: false)
         try Live.paste(code, into: app.textFields[ID.claimCode], of: app, "the claim code field", shown: .reformatted)
-        let name = app.textFields[ID.claimName]
-        name.tap()
-        name.typeText(LiveProofUITests.deviceName)
+        try Live.type(LiveProofUITests.deviceName, into: app.textFields[ID.claimName], of: app, "Name on the claim form")
         app.buttons[ID.claimSubmit].tap()
         let problem = app.staticTexts[ID.claimProblem]
         let row = self.row
@@ -319,11 +316,8 @@ final class Proof {
         let cookName = "\(cookNamePrefix) \(inputs.runID)"
         let name = app.textFields[ID.startName]
         try Live.waitFor(name, "the start cook form")
-        name.tap()
-        name.typeText(cookName)
-        let smokerTarget = app.textFields[ID.startTarget("grill")]
-        smokerTarget.tap()
-        smokerTarget.typeText("225")
+        try Live.type(cookName, into: name, of: app, "the cook's name")
+        try Live.type("225", into: app.textFields[ID.startTarget("grill")], of: app, "the Smoker Target")
         let startedAt = Date()
         app.buttons[ID.startSubmit].tap()
         cookActive = true

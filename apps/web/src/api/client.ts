@@ -2,6 +2,7 @@ import createClient, { type Client, type Middleware } from 'openapi-fetch';
 import type { components, paths } from '@meatgeekv2/api-specs/types';
 import type { TokenGetter } from '../auth/token';
 import { newTraceparent } from '../telemetry/traceparent';
+import { boundedFetch } from './request-policy';
 
 /**
  * A client typed by libs/api-specs/spec/openapi.yaml. The types are generated
@@ -28,7 +29,8 @@ export interface ApiClientOptions {
 }
 
 export function createApiClient({ baseUrl, getToken }: ApiClientOptions): ApiClient {
-  const client = createClient<paths>({ baseUrl });
+  // #919: a time limit on each attempt, and one retry when safe (./request-policy).
+  const client = createClient<paths>({ baseUrl, fetch: boundedFetch() });
   client.use(authAndTraceMiddleware(getToken));
   return client;
 }

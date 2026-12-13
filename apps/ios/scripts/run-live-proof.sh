@@ -314,9 +314,19 @@ test_pid=""
 # and answer, with times; MeatGeekKit's RequestLog), from the simulator before
 # it is deleted. Each line is prefixed `app-request: `, so the CI job prints
 # it only with the whole log, after its leak check.
+container="$(xcrun simctl get_app_container "$udid" com.meatgeek.ios data 2>/dev/null)" || container=""
+requests="$container/Library/Caches/meatgeek-requests.log"
+# #919: on every run, how many API requests the app gave up on after
+# RequestPolicy.timeLimit with no answer and sent once more (RequestLog's
+# "sent once more" lines, RequestLog.sentAgainMarker; the script's test reads
+# the marker from RequestLog.swift), so a dropped request the proof rode out
+# stays seen. A METRIC line, so the run summary shows it too.
+if [ -n "$container" ] && [ -f "$requests" ]; then
+  printf 'METRIC ios-requests-sent-again %s\n' "$(grep -c 'sent once more' "$requests" || true)"
+else
+  note "API requests sent once more after no answer: unknown (no request log from the app)"
+fi
 if [ "$test_rc" -ne 0 ]; then
-  container="$(xcrun simctl get_app_container "$udid" com.meatgeek.ios data 2>/dev/null)" || container=""
-  requests="$container/Library/Caches/meatgeek-requests.log"
   if [ -n "$container" ] && [ -f "$requests" ]; then
     note "the app's request log ($(wc -l < "$requests" | tr -d ' ') lines) follows as app-request: lines"
     mask < "$requests" | sed 's/^/app-request: /'
