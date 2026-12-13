@@ -495,7 +495,15 @@ them, or any other launch with a `MEATGEEK_` key (the live proof's and the
 verify skill's `MEATGEEK_LIVE_LOG`). A launch from the home screen still
 runs on them. The `testAcknowledgeMilestoneFromNotification…` UI tests use it with the
 app open and after the cook stopped (owner check 293.6); the swiped-away case
-(owner check 293.5) is #903. Delivery by APNs and how a Focus shows a Notification are Apple's, not
+(owner check 293.5) is #903. iOS launches the swiped-away app at priority 4,
+and a busy host can starve it until RunningBoard kills it (#915), so that test
+retries the whole scenario once on that failure alone (#927): when the
+acknowledge has not come 90 s after the press, `StarvedLaunch` reads the MG884
+steps the app mirrored as Darwin notifications (`didReceive
+ACKNOWLEDGE_MILESTONE`, then `beginBackgroundTask`, with no stub answer). Any
+other failure fails at once. The test is allowed 10 minutes, and the
+`ui-tests` job's summary counts its `starved: retried once` activities.
+Delivery by APNs and how a Focus shows a Notification are Apple's, not
 tested.
 
 The first `launchInTestMode` of a UI test run launches the app once and

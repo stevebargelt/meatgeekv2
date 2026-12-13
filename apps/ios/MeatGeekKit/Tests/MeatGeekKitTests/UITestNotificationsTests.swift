@@ -66,6 +66,12 @@ struct UITestNotificationsTests {
         #expect(AlertResponse(action: AlertPayload.acknowledgeAction, userInfo: info) == .acknowledge(alert))
     }
 
+    @Test("#927: the MG884 steps' Darwin names are the ones MeatGeekUITests' Notified.trace observes")
+    func traceDarwinNames() {
+        #expect(N.traceDarwinName("didReceive.\(AlertPayload.acknowledgeAction)") == "com.meatgeek.uitest.mg884.didReceive.ACKNOWLEDGE_MILESTONE")
+        #expect(N.traceDarwinName("beginBackgroundTask") == "com.meatgeek.uitest.mg884.beginBackgroundTask")
+    }
+
     @Test("in the mode: signed in at launch, on the given port; Acknowledge reaches the stub, which reports 200 for the notified cook and 409 for a stopped one")
     func app() async {
         let port = FakeNotifications(.granted)

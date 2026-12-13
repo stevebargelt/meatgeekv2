@@ -997,6 +997,20 @@ final class MeatGeekUITests: XCTestCase {
         }
         /// `UITestNotifications.acknowledgedDarwinName`.
         static let acknowledgedDarwinName = "com.meatgeek.uitest.acknowledged"
+        /// #927: `UITestNotifications.traceDarwinName` of the MG884 steps the
+        /// app mirrors in this mode, each with the MG884 line it stands for
+        /// (`StarvedLaunch` reads those), in the order the app posts them.
+        static let trace: [(darwinName: String, line: String)] = [
+            ("com.meatgeek.uitest.mg884.didReceive.ACKNOWLEDGE_MILESTONE", "didReceive ACKNOWLEDGE_MILESTONE"),
+            ("com.meatgeek.uitest.mg884.beginBackgroundTask", "beginBackgroundTask"),
+        ]
+        /// #927: how long after the Acknowledge press the app's acknowledge
+        /// may take before the test decides why it has not come. Real time:
+        /// RunningBoard kills a starved app 30 s after its background time
+        /// began (S4 in #915), and the slowest pass in #915 (T2) answered
+        /// about 30 s after the stub started; 90 s covers both, and two
+        /// attempts fit this test's 10 minutes (one passes in 50 to 105 s).
+        static let acknowledgeWait: TimeInterval = 90
         /// `MilestoneAcknowledgement.notActiveMessage`: the app's answer for a stopped cook.
         static let cookEnded = "This cook has ended, so its Milestones can no longer be acknowledged."
     }
@@ -1141,8 +1155,30 @@ final class MeatGeekUITests: XCTestCase {
     /// 293.5: the app swiped away, Acknowledge on the Milestone's Notification
     /// starts it in the background, which acknowledges that cook's Milestone
     /// at the API.
+    ///
+    /// #927: iOS runs the background-launched app at priority 4, and a busy
+    /// host can starve it until RunningBoard kills it at 30 s (#915). On that
+    /// failure alone (`StarvedLaunch`) the whole scenario runs once more, and
+    /// the run records the activity `starved: retried once`, which the
+    /// `ui-tests` job's summary counts (.github/scripts/ios-check-targets.sh).
+    /// Any other failure fails at once. Two attempts need more than the test
+    /// plan's 5 minutes, so this test alone is allowed 10.
     @MainActor
     func testAcknowledgeMilestoneFromNotificationWithTheAppSwipedAway() throws {
+        executionTimeAllowance = 10 * 60
+        if acknowledgeWithTheAppSwipedAway(retryIfStarved: true) == .starved {
+            _ = acknowledgeWithTheAppSwipedAway(retryIfStarved: false)
+        }
+    }
+
+    enum SwipedAwayAttempt { case acknowledged, starved, failed }
+
+    /// One run of the swiped-away scenario. When the app's acknowledge never
+    /// comes, it records why (the app's process, the MG884 steps the app
+    /// mirrored) and returns `.starved` when that is starvation and
+    /// `retryIfStarved`; otherwise it fails the test.
+    @MainActor
+    func acknowledgeWithTheAppSwipedAway(retryIfStarved: Bool) -> SwipedAwayAttempt {
         // Real time: the Notification must be delivered after the terminate
         // is done, and a terminate has taken 8 s on a simulator, so it is due
         // 30 s later.
@@ -1156,19 +1192,46 @@ final class MeatGeekUITests: XCTestCase {
         openNotificationCenter()
         app.terminate()
         // #903: from the press until the app has acknowledged, the test
-        // waits on a Darwin notification only. Each element query snapshots
+        // waits on Darwin notifications only. Each element query snapshots
         // SpringBoard at a high priority, and iOS runs the background-
         // launched app at priority 4, so a polling test took the CPU the app
         // needed, and RunningBoard killed it when its 30 s ran out (S4 in #915).
         let acknowledged = XCTDarwinNotificationExpectation(notificationName: Notified.acknowledgedDarwinName)
+        let trace = Notified.trace.map { (XCTDarwinNotificationExpectation(notificationName: $0.darwinName), $0.line) }
         acknowledgeInNotificationCenter()
-        // Bounded by the test plan's allowance, like `waitUntilExists`.
-        wait(for: [acknowledged], timeout: 24 * 60 * 60)
+        if XCTWaiter().wait(for: [acknowledged], timeout: Notified.acknowledgeWait) != .completed {
+            // Each step's notification came during the wait, or never: 1 s
+            // only lets the expectation see one already posted.
+            let seen = trace.filter { XCTWaiter().wait(for: [$0.0], timeout: 1) == .completed }.map(\.1)
+            let verdict = StarvedLaunch.classify(seen)
+            let why = "no acknowledge \(Int(Notified.acknowledgeWait)) s after the press; "
+                + "the app's process: \(Self.process(app.state)); MG884 steps it posted: \(seen); \(verdict)"
+            if verdict == .starved && retryIfStarved {
+                print("starved: retried once: \(why)")
+                XCTContext.runActivity(named: "starved: retried once: \(why)") { _ in }
+                return .starved
+            }
+            XCTFail(why)
+            return .failed
+        }
         waitUntilExists(
             notification(Notified.stubAcknowledge(Notified.cookID, Notified.milestoneID, 200)),
             "the stub API's acknowledge of the notified cook's Milestone"
         )
         XCTAssertNotEqual(app.state, .runningForeground, "Acknowledge opened the app")
+        return .acknowledged
+    }
+
+    /// Whether the app's process still exists, for a failure's record.
+    static func process(_ state: XCUIApplication.State) -> String {
+        switch state {
+        case .notRunning: "gone (killed)"
+        case .runningBackgroundSuspended: "exists, suspended"
+        case .runningBackground: "exists, in the background (stalled)"
+        case .runningForeground: "exists, in the foreground"
+        case .unknown: "unknown"
+        @unknown default: "unknown (\(state.rawValue))"
+        }
     }
 
     /// #293, #378: the cook has stopped; Acknowledge on the Milestone's

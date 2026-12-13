@@ -2,7 +2,8 @@
 # ios.yml (#916): fails unless every named test target ran at least one test in
 # the result bundle, and fails if MeatGeekLiveUITests ran at all. A scheme or
 # test plan edit that drops a target would otherwise still pass. Writes each
-# target's count and result to the run summary.
+# target's count and result to the run summary and, when a UI test bundle ran,
+# how many starvation retries its tests made (#927).
 #
 # Usage: ios-check-targets.sh <result bundle> <target>...
 set -euo pipefail
@@ -33,6 +34,37 @@ counts="$(jq -r '
   printf '%s\n' "$counts" | awk -F'\t' 'NF == 4 { printf "| %s | %s | %s | %s |\n", $1, $2, $3, $4 }'
 } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 printf '%s\n' "$counts"
+
+# #927: a UI test that retried after a starved background launch records the
+# activity "starved: retried once: <why>". A retry that passes is a pass, but
+# the summary shows how many ran, and in which tests.
+ui_tests="$(jq -r '
+  [.testNodes[] | .. | objects | select(.nodeType == "UI test bundle")
+    | .. | objects | select(.nodeType == "Test Case") | .nodeIdentifier // empty] | .[]' "$json")"
+if [ -n "$ui_tests" ]; then
+  retries=0
+  retried=""
+  unread=""
+  while IFS= read -r test_id; do
+    if ! activities="$(xcrun xcresulttool get test-results activities --test-id "$test_id" --path "$bundle" --compact)"; then
+      unread="$unread $test_id"
+      continue
+    fi
+    n="$(printf '%s\n' "$activities" | jq '[.. | objects | .title? // empty | strings | select(startswith("starved: retried once"))] | length')"
+    if [ "$n" -gt 0 ]; then
+      retries=$((retries + n))
+      retried="$retried $test_id ($n)"
+      printf '%s\n' "$activities" | jq -r '.. | objects | .title? // empty | strings | select(startswith("starved: retried once"))'
+    fi
+  done <<< "$ui_tests"
+  {
+    echo
+    echo "Starvation retries (#927): $retries${retried:+ in$retried}"
+    if [ -n "$unread" ]; then echo; echo "Could not read the activities of:$unread"; fi
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "Starvation retries (#927): $retries${retried:+ in$retried}"
+  if [ -n "$unread" ]; then echo "::warning::Could not read the activities of:$unread"; fi
+fi
 
 code=0
 for target in "$@"; do

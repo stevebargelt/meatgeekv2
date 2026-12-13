@@ -214,6 +214,7 @@ extension SystemNotifications: UNUserNotificationCenterDelegate {
         // Not `UIApplication.shared` here: iOS may call this off the main
         // thread; the state is logged once on it, in the work below.
         mg884.log("didReceive \(response.actionIdentifier, privacy: .public) main=\(Thread.isMainThread, privacy: .public)")
+        postUITestTrace("didReceive.\(response.actionIdentifier)")
         let chosen = AlertResponse(
             action: response.actionIdentifier,
             userInfo: response.notification.request.content.userInfo
@@ -251,10 +252,25 @@ extension BackgroundTime {
             }
             // iOS can refuse the time (.invalid): then there is nothing to end.
             mg884.log("beginBackgroundTask id=\(held.id.rawValue, privacy: .public)")
-            if held.id != .invalid { HeldBackgroundTask.held[held.id.rawValue] = held }
+            if held.id != .invalid {
+                HeldBackgroundTask.held[held.id.rawValue] = held
+                postUITestTrace("beginBackgroundTask")
+            }
             return held.id.rawValue
         },
         end: { raw in HeldBackgroundTask.held[raw]?.end() }
+    )
+}
+
+/// #927: in `UITestNotifications`' mode only, posts the Darwin notification
+/// that mirrors one MG884 step, so the swiped-away UI test can tell a starved
+/// background launch (the action delivered and the time held, then no
+/// answer) from any other failure. It cannot read the app's log.
+func postUITestTrace(_ step: String) {
+    guard UITestNotifications.isEnabled(AppEnvironment.current) else { return }
+    CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName(UITestNotifications.traceDarwinName(step) as CFString), nil, nil, true
     )
 }
 
