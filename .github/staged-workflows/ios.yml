@@ -622,8 +622,9 @@ jobs:
         # #916: build-and-test crept from 18 to 31 minutes against its 30 and
         # was cancelled before anyone saw it coming. Runs after a failed first
         # step too, so a cancelled job's time is printed beside its failure.
-        # A job that skipped, or whose times the API does not have yet, is
-        # listed and not judged.
+        # A job that skipped is listed and not judged; one that ran but whose
+        # times the API does not have fails, as a time it could not read
+        # (CODING_STANDARDS.md, "Every check can fail").
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -683,7 +684,10 @@ jobs:
                 code=1
                 ;;
               warn) echo "::warning::$name took $time, $used of its ${limit}-minute limit (over ${WARN_PERCENT}%)." ;;
-              unknown) echo "::warning::The API has no start or end time for $name yet, so its time was not judged." ;;
+              unknown)
+                echo "::error::The API has no start or end time for $name, so whether it ran near its limit is unknown. Re-run this job."
+                code=1
+                ;;
             esac
           done <<< "$rows"
           exit "$code"

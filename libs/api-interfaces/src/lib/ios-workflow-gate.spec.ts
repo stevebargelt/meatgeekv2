@@ -657,14 +657,15 @@ describe('#916: ios.yml builds once, tests in parallel, and alarms near its limi
       expect(r.stdout).toContain('::error::ui-tests');
     });
 
-    it('lists, and does not judge, a skipped job or one with no end time', () => {
+    it('lists, and does not judge, a skipped job; fails one with no end time', () => {
       const r = check([
         { name: 'ui-tests', conclusion: 'skipped', started_at: at(0), completed_at: at(0) },
         { name: 'unit-tests', conclusion: 'success', started_at: at(0), completed_at: null },
       ]);
-      expect(r.status).toBe(0);
+      expect(r.status).toBe(1);
       expect(r.stdout).toContain('ui-tests: - of 30m (-): skipped');
-      expect(r.stdout).toContain('::warning::The API has no start or end time for unit-tests');
+      expect(r.stdout).not.toContain('::error::ui-tests');
+      expect(r.stdout).toContain('::error::The API has no start or end time for unit-tests');
     });
 
     it('fails when it cannot read the job times', () => {
