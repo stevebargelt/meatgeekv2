@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -104,6 +105,7 @@ func NewClient(cfg Config, clk clock.Clock, provOpts []provision.Option, opts ..
 	}
 	r := &resolver{
 		cfg:  cfg,
+		clk:  clk,
 		prov: provision.New(cert, append([]provision.Option{provision.WithClock(clk)}, provOpts...)...),
 	}
 	all := append([]iothub.Option{iothub.WithClaim(claim.NewDevice(cfg.StateDir, cfg.DeviceID, clk, rand.Reader))}, opts...)
@@ -113,6 +115,7 @@ func NewClient(cfg Config, clk clock.Clock, provOpts []provision.Option, opts ..
 // resolver is the iothub.HubResolver for DPS mode.
 type resolver struct {
 	cfg  Config
+	clk  clock.Clock
 	prov *provision.Client
 }
 
@@ -130,6 +133,7 @@ func (r *resolver) hub(ctx context.Context, refresh bool) (string, error) {
 			return a.AssignedHub, nil
 		}
 	}
+	started := r.clk.Now()
 	a, err := r.prov.Register(ctx, r.cfg.Endpoint, r.cfg.IDScope, r.cfg.DeviceID)
 	if err != nil {
 		if errors.Is(err, provision.ErrEnrollmentRefused) {
@@ -144,7 +148,16 @@ func (r *resolver) hub(ctx context.Context, refresh bool) (string, error) {
 		return "", err
 	}
 	logrus.WithFields(logrus.Fields{"hub": a.AssignedHub, "deviceId": a.DeviceID, "refresh": refresh}).Info("dps: registered")
+	// #925: the live runs copy this line into their summaries, so DPS's
+	// latency shows on every run.
+	logrus.Info(EnrolmentLine(a.DeviceID, r.clk.Now().Sub(started)))
 	return a.AssignedHub, nil
+}
+
+// EnrolmentLine is the line logged when DPS assigns the device: how long
+// registration took, in whole seconds.
+func EnrolmentLine(deviceID string, took time.Duration) string {
+	return fmt.Sprintf("enrolment: %s assigned after %d s", deviceID, int(took.Round(time.Second)/time.Second))
 }
 
 // IdentityCommand runs `<prog> identity init --device-id <id> [--state-dir

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,8 +19,28 @@ import (
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/provision"
 	"github.com/stevebargelt/meatgeekv2/apps/data-pusher/internal/provision/provisiontest"
 
+	"github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel"
 )
+
+// lockedBuffer is a bytes.Buffer safe for logrus to write from another
+// goroutine while the test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // In DPS mode simdevice creates its own identity, registers with DPS and sends
 // as the device on the assigned hub, through the same dpsmode client as the
@@ -30,6 +51,11 @@ func TestMain_DPSModeRegistersAndSendsAsTheDevice(t *testing.T) {
 	dps := provisiontest.NewServer(t, "hub-dev.azure-devices.net")
 	broker := iothubtest.NewBroker(t)
 	clk := clocktest.New(clockStart)
+	logs := &lockedBuffer{}
+	std := logrus.StandardLogger()
+	prevOut := std.Out
+	logrus.SetOutput(logs)
+	t.Cleanup(func() { logrus.SetOutput(prevOut) })
 	env := map[string]string{
 		dpsmode.EnvIDScope:  "0ne00ABCDEF",
 		dpsmode.EnvDeviceID: deviceID,
@@ -78,6 +104,10 @@ func TestMain_DPSModeRegistersAndSendsAsTheDevice(t *testing.T) {
 	}
 	if a, ok, _ := provision.LoadAssignment(state); !ok || a.AssignedHub != "hub-dev.azure-devices.net" {
 		t.Errorf("assignment not cached: %+v", a)
+	}
+	// #925: the live workflows copy this line into their run summaries.
+	if want := "enrolment: sim-dps-1 assigned after 3 s"; !strings.Contains(logs.String(), want) {
+		t.Errorf("logs %q should say %q", logs.String(), want)
 	}
 }
 
