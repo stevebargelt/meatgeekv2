@@ -221,7 +221,7 @@ export default defineProofs('notification rules', () => {
       look: () => getCook(api),
       done,
       render: response =>
-        `last smokerReady ${show(response.body?.smokerReady)}, alarms ${show(response.body?.alarms)}`,
+        `smokerReady ${show(response.body?.smokerReady)}, alarms ${show(response.body?.alarms)}`,
       fail: (message, response) => new ProofFailure(message, response),
     });
 

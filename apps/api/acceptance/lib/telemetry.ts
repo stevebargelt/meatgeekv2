@@ -36,7 +36,7 @@ export function lastReadingSeen(
   last: AcceptanceResponse<{ readonly timestamp?: unknown }>
 ): string {
   const seen = last.status === 200 ? last.body?.timestamp : undefined;
-  return `last status ${last.status}, last timestamp seen ${seen === undefined ? 'none' : JSON.stringify(seen)}`;
+  return `status ${last.status}, timestamp ${seen === undefined ? 'none' : JSON.stringify(seen)}`;
 }
 
 /**

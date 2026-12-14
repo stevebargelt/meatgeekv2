@@ -123,7 +123,7 @@ async function pollCook(
       return { response, alarm: find(response) };
     },
     done: seen => seen.alarm !== undefined,
-    render: seen => `last alarms ${show(seen.response.body?.alarms)}`,
+    render: seen => `alarms ${show(seen.response.body?.alarms)}`,
     fail: (message, seen) => new ProofFailure(message, seen.response),
   });
   // `done` held, so the alarm is there; the check only narrows its type.

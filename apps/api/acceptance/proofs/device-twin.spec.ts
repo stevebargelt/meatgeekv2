@@ -180,7 +180,7 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
       result,
       4,
       `GET /temperatures/current/{deviceId} → 200: the reading with timestamp ${TWIN_TIMESTAMP} ` +
-        `was not readable: not done within the 90 s cap; last saw last status 200, last timestamp seen ` +
+        `was not readable: not done within the 90 s cap; last saw status 200, timestamp ` +
         `"${SIM_TIMESTAMP}"`
     );
     // The live pacing on the fake clock: a poll at 0 s, then one every 2 s

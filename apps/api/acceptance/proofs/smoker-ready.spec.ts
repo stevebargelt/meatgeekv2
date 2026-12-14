@@ -263,7 +263,7 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       10,
-      'no Alarm was raised: not done within the 90 s cap; last saw last alarms'
+      'no Alarm was raised: not done within the 90 s cap; last saw alarms'
     );
     expect(fakeClock.slept.filter(ms => ms === ALARM_POLL.intervalMs)).toHaveLength(
       ALARM_POLL.capMs / ALARM_POLL.intervalMs
@@ -299,7 +299,7 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       12,
-      'the Alarm was not cleared: not done within the 90 s cap; last saw last alarms'
+      'the Alarm was not cleared: not done within the 90 s cap; last saw alarms'
     );
   });
 });

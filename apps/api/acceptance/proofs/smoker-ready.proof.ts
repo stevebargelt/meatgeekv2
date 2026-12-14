@@ -233,7 +233,7 @@ async function pollCook(
       return response;
     },
     done,
-    render: response => `last alarms ${show(response.body?.alarms)}`,
+    render: response => `alarms ${show(response.body?.alarms)}`,
     fail: (message, response) => new ProofFailure(message, response),
   });
 }

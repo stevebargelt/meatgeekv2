@@ -222,7 +222,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       9,
-      'no Food Probe Lost Alarm was raised: not done within the 90 s cap; last saw last alarms'
+      'no Food Probe Lost Alarm was raised: not done within the 90 s cap; last saw alarms'
     );
     expect(fakeClock.slept.filter(ms => ms === FOOD_PROBE_POLL.intervalMs)).toHaveLength(
       FOOD_PROBE_POLL.capMs / FOOD_PROBE_POLL.intervalMs
@@ -246,7 +246,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       10,
-      'the Food Probe Lost Alarm was not cleared: not done within the 90 s cap; last saw last alarms'
+      'the Food Probe Lost Alarm was not cleared: not done within the 90 s cap; last saw alarms'
     );
   });
 

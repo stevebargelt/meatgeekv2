@@ -4,9 +4,7 @@
  * look at and what counts as done; the poll owns the deadline rule, the
  * pacing, the optional first-look grace and the failure message.
  *
- * The deadline rule is the iOS live proof's `LivePoll` (apps/ios/
- * MeatGeekLiveUITests/LiveDriver.swift), so "cap" means the same thing in
- * every live proof:
+ * The deadline rule, as #949 sets it:
  *
  * - every look that starts before the deadline runs to completion and is
  *   judged, however long it takes;
@@ -16,6 +14,12 @@
  * So a wait never gives up before its cap (the hand-written loops it replaces
  * stopped once "now plus one interval" passed the deadline, up to one interval
  * early: #925), and never runs past it by more than one look.
+ *
+ * It is not quite the iOS live proof's `LivePoll` (apps/ios/
+ * MeatGeekLiveUITests/LiveDriver.swift). That one takes one more look after
+ * the deadline, and fails only after a look that started at or after it. Here
+ * no look starts at the deadline, so when the cap is a whole number of paces,
+ * the last look is one pace before the cap.
  */
 
 /** The time a poll reads and waits on. Live runs use {@link realPollClock};

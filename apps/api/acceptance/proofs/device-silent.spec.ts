@@ -105,7 +105,7 @@ describe('device silent (#297, against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       4,
-      'no Device Silent Alarm was raised: not done within the 420 s cap; last saw last alarms absent'
+      'no Device Silent Alarm was raised: not done within the 420 s cap; last saw alarms absent'
     );
     // #949: a read every interval before the cap; none starts at the cap itself.
     expect(cookReads()).toHaveLength(RAISE_POLL.capMs / RAISE_POLL.intervalMs);

@@ -113,8 +113,8 @@ describe('telemetry round-trip (HAR-44, against the stub and a fake simdevice)',
     expect(failures[0]).toContain(
       `GET /temperatures/current/{deviceId} → 200: the reading sent at ` +
         `${new Date(currentStub().sendTimes[currentStub().sendTimes.length - 1]).toISOString()} ` +
-        `(timestamp ${SIM_TIMESTAMP}) was not readable: not done within the 120 s cap; last saw last status 200, ` +
-        `last timestamp seen "${OLDER_READINGS[2]}"`
+        `(timestamp ${SIM_TIMESTAMP}) was not readable: not done within the 120 s cap; last saw status 200, ` +
+        `timestamp "${OLDER_READINGS[2]}"`
     );
     // HAR-120: the live pacing, on the fake clock: a poll at 0 s, then one
     // every 1 s before the 120 s cap, 120 in all, 120 intervals slept (#949:
