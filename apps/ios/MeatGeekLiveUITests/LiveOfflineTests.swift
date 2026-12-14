@@ -416,7 +416,10 @@ final class LiveOfflineTests: XCTestCase {
         let (held, retriedAfter) = LivePoll.holds(
             by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
             from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
-            retry: { retries.append($0) }
+            retry: {
+                retries.append($0)
+                return true
+            }
         ) {
             looks += 1
             return false
@@ -433,7 +436,10 @@ final class LiveOfflineTests: XCTestCase {
         let (held, retriedAfter) = LivePoll.holds(
             by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
             from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
-            retry: { _ in retries += 1 }
+            retry: { _ in
+                retries += 1
+                return true
+            }
         ) { clock.seconds >= 2 }
         XCTAssertTrue(held)
         XCTAssertNil(retriedAfter)
@@ -446,7 +452,10 @@ final class LiveOfflineTests: XCTestCase {
         let (held, retriedAfter) = LivePoll.holds(
             by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
             from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
-            retry: { _ in retriedAt = clock.seconds }
+            retry: { _ in
+                retriedAt = clock.seconds
+                return true
+            }
         ) { retriedAt.map { clock.seconds >= $0 + 1 } ?? false }
         XCTAssertTrue(held)
         XCTAssertEqual(retriedAfter, 5)
@@ -454,6 +463,28 @@ final class LiveOfflineTests: XCTestCase {
             Proof.homeAttempt(retriedAfter: retriedAfter, reached: "runningBackground"),
             "6b. Home again after 5.0 s moved the app to runningBackground"
         )
+    }
+
+    /// #978: Springboard comes forward only for an app still read as
+    /// `runningForeground`; a declined retry is offered again at the next
+    /// look, and only the one that acted counts.
+    func testStep6bRetriesOnlyWhileTheAppIsStillInTheForeground() {
+        let clock = FakeClock()
+        var offered: [TimeInterval] = []
+        let (held, retriedAfter) = LivePoll.holds(
+            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
+            from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
+            retry: {
+                offered.append($0)
+                return Proof.stillForeground(clock.seconds >= 6 ? "runningForeground" : "notRunning")
+            }
+        ) { false }
+        XCTAssertFalse(held)
+        XCTAssertEqual(offered, [5, 5.25, 5.5, 5.75, 6])
+        XCTAssertEqual(retriedAfter, 6)
+        XCTAssertTrue(Proof.stillForeground(Proof.name(.runningForeground)))
+        XCTAssertFalse(Proof.stillForeground(Proof.name(.runningBackground)))
+        XCTAssertFalse(Proof.stillForeground(Proof.name(.notRunning)))
     }
 
     func testStep6bsFailureNamesItsAttempts() {

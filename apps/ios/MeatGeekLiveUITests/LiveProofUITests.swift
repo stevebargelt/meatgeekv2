@@ -461,8 +461,10 @@ final class Proof {
             retryingOnceAt: home.addingTimeInterval(LiveBound.background / 2), from: home,
             sleep: LivePoll.turningRunLoop,
             retry: { after in
+                guard Self.stillForeground(reached) else { return false }
                 log("6b. Home again after \(String(format: "%.1f", after)) s: activating Springboard")
                 XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+                return true
             }
         ) {
             let state = self.app.state
@@ -584,6 +586,13 @@ final class Proof {
             ?? "Home only"
         return "6b. the app is not in the background \(Int(LiveBound.background)) s after Home "
             + "(states: \(Set(states).sorted().joined(separator: ", ")); attempts: \(attempts))"
+    }
+
+    /// #978: step 6b brings Springboard forward only while the app's last
+    /// read state is `runningForeground` (a Home press that did nothing), not
+    /// for a state on its way out or `notRunning`.
+    nonisolated static func stillForeground(_ state: String) -> Bool {
+        state == name(.runningForeground)
     }
 
     /// #978: which attempt of step 6b moved the app, and the state it reached.
