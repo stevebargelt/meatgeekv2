@@ -1,26 +1,13 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 
+import { validateCookTargets, type ValidCookTargets } from './cook-requests';
+import { readJsonBody } from './cooks-http';
 import {
-  principalFromRequest,
-  unauthenticatedResponse,
-  type HeaderReader,
-  type PrincipalResult,
-} from '../../shared/auth/principal';
-import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
-import { getCooksRepository } from './get-cooks-repository';
-import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
-import { chargeAfterError } from '../../shared/cosmos/request-charge';
-import {
-  correlationIdOf,
-  errorBody,
-  jsonResponse,
-  readJsonBody,
-  validationError,
-} from '../devices/devices-http';
-import { applyToActiveCook } from './active-cook/active-cook-write';
-import { signalROutput } from '../signalr/envelope';
-import { validateCookTargets } from './cook-requests';
-import { deviceNotOwnedBody } from './device-ownership';
+  defaultOwnerCookCommandDeps,
+  runOwnerCookCommand,
+  type OwnerCookCommand,
+  type OwnerCookCommandDeps,
+} from './owner-cook-command';
 
 /**
  * #240, #294 — PUT /cooks/{cookId}/targets: set, change and remove the Cuts,
@@ -39,7 +26,8 @@ import { deviceNotOwnedBody } from './device-ownership';
  * reached under the ordinary rule, on the next two readings. A save that
  * changes nothing writes nothing.
  *
- * Order of checks, as stop-cook: 400 on the body before any Cosmos call; the
+ * Order of checks, those of every Owner command on an Active Cook
+ * (./owner-cook-command.ts, #950): 400 on the body before any Cosmos call; the
  * cook is point-read in the caller's partition (404 when absent, including
  * another user's cook); a cook that is not running is 409 COOK_NOT_ACTIVE; its
  * device must be the caller's (403 DEVICE_NOT_OWNED). The write is a
@@ -54,103 +42,34 @@ import { deviceNotOwnedBody } from './device-ownership';
  * device twin change: the device does not know the targets.
  */
 
-export const COOK_NOT_ACTIVE = 'COOK_NOT_ACTIVE';
+export type UpdateCookTargetsDeps = OwnerCookCommandDeps;
 
-type UpdateCookTargetsRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
+// Built per request, not once at load: a module-level literal is a static
+// mutant Stryker's Jest runner cannot kill (#950).
+const updateCookTargets = (): OwnerCookCommand<ValidCookTargets> => ({
+  operation: 'updateCookTargets',
+  validate: async request => {
+    const parsed = await readJsonBody(request);
+    return parsed
+      ? validateCookTargets(parsed.body)
+      : { ok: false, message: 'Request body must be valid JSON' };
+  },
+  event: (targets, at) => ({
+    kind: 'cutsEdited',
+    cuts: targets.cuts,
+    smokerTarget: targets.smokerTarget,
+    at,
+  }),
+  notActiveMessage: 'Targets can be changed only on a running cook',
+  // Cuts edited names no Milestone or Alarm: it is never unknown.
+  unknownTarget: 'notActive',
+  failedMessage: 'Failed to change the targets',
+});
 
-export interface UpdateCookTargetsDeps {
-  resolvePrincipal: (request: HeaderReader) => PrincipalResult;
-  getRepository: () => UpdateCookTargetsRepository;
-  getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
-  /** When a Smoker Target is set (#368). Defaults to the server clock. */
-  now?: () => Date;
-}
-
-const defaultDeps: UpdateCookTargetsDeps = {
-  resolvePrincipal: principalFromRequest,
-  getRepository: getCooksRepository,
-  getDeviceOwnership,
-};
-
-export async function updateCookTargetsHandler(
+export function updateCookTargetsHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: UpdateCookTargetsDeps = defaultDeps
+  deps: UpdateCookTargetsDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  const correlationId = correlationIdOf(request, context);
-
-  const principal = deps.resolvePrincipal(request);
-  if (!principal.authenticated) {
-    return unauthenticatedResponse(principal.reason, correlationId);
-  }
-  const { userId } = principal.principal;
-
-  const cookId = request.params['cookId'];
-  if (!cookId || cookId.trim().length === 0) {
-    return validationError('Missing required path parameter: cookId', correlationId, context);
-  }
-
-  const parsed = await readJsonBody(request);
-  const validated = parsed
-    ? validateCookTargets(parsed.body)
-    : ({ ok: false, message: 'Request body must be valid JSON' } as const);
-  if (!validated.ok) {
-    return validationError(validated.message, correlationId, context);
-  }
-  const targets = validated.value;
-
-  const notActive = (spent: number) =>
-    jsonResponse(
-      409,
-      errorBody(COOK_NOT_ACTIVE, 'Targets can be changed only on a running cook', context),
-      correlationId,
-      spent
-    );
-
-  let spent = 0;
-  try {
-    const repository = deps.getRepository();
-    const existing = await repository.getCook(userId, cookId);
-    spent += existing.requestCharge;
-    if (!existing.cook) {
-      return jsonResponse(
-        404,
-        errorBody('NOT_FOUND', 'Cook not found', context),
-        correlationId,
-        spent
-      );
-    }
-    if (existing.cook.status !== 'active') {
-      return notActive(spent);
-    }
-
-    const ownership = await deps.getDeviceOwnership(userId, existing.cook.deviceId);
-    spent += ownership.requestCharge;
-    if (ownership.status !== 'owned') {
-      return jsonResponse(403, deviceNotOwnedBody(context.invocationId), correlationId, spent);
-    }
-
-    const at = (deps.now ?? (() => new Date()))().toISOString();
-    const result = await applyToActiveCook(
-      { userId, cookId, correlationId },
-      { kind: 'cutsEdited', cuts: targets.cuts, smokerTarget: targets.smokerTarget, at },
-      { repository }
-    );
-    spent += result.requestCharge;
-    context.log(`updateCookTargets outcome=${result.outcome} requestCharge=${spent}`);
-    // Cuts edited names no Milestone or Alarm: it is never unknown.
-    if (result.outcome === 'notActive' || result.outcome === 'unknownTarget') {
-      return notActive(spent);
-    }
-    context.extraOutputs.set(signalROutput, result.messages);
-    return jsonResponse(200, result.cook, correlationId, spent);
-  } catch (error) {
-    context.error('updateCookTargets failed: cosmos_update_failed');
-    return jsonResponse(
-      500,
-      errorBody('INTERNAL_SERVER_ERROR', 'Failed to change the targets', context),
-      correlationId,
-      chargeAfterError(spent, error)
-    );
-  }
+  return runOwnerCookCommand(updateCookTargets(), request, context, deps);
 }

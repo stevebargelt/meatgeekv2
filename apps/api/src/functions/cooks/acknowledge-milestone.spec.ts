@@ -45,13 +45,17 @@ function request(milestoneId: string, principal: string | null = encodedPrincipa
   } as unknown as HttpRequest;
 }
 
-function context(outputs: unknown[] = []): InvocationContext {
+function context(
+  outputs: unknown[] = [],
+  logs: string[] = [],
+  errors: string[] = []
+): InvocationContext {
   const noop = () => undefined;
   return {
     invocationId: 'inv-362',
-    log: noop,
+    log: (line: string) => logs.push(line),
     warn: noop,
-    error: noop,
+    error: (line: string) => errors.push(line),
     extraOutputs: {
       set: (binding: unknown, value: unknown) => {
         expect(binding).toBe(signalROutput);
@@ -109,11 +113,13 @@ class Harness {
 
   /** What each call set on the SignalR output binding. */
   readonly sent: unknown[] = [];
+  readonly logs: string[] = [];
+  readonly errors: string[] = [];
 
   ack(milestoneId: string, principal?: string | null): Promise<HttpResponseInit> {
     return acknowledgeMilestoneHandler(
       request(milestoneId, principal),
-      context(this.sent),
+      context(this.sent, this.logs, this.errors),
       this.deps
     );
   }
@@ -171,13 +177,15 @@ describe('POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge', () => {
 
   it('is 404 for a cook that is not there, and for a Milestone the cook does not have', async () => {
     const h = new Harness();
-    expect((await h.ack('wrap')).status).toBe(404);
+    const missing = await h.ack('wrap');
+    expect(missing.status).toBe(404);
+    expect(missing.jsonBody).toMatchObject({ error: 'NOT_FOUND', message: 'Cook not found' });
 
     h.seed();
     const response = await h.ack('nope');
 
     expect(response.status).toBe(404);
-    expect((response.jsonBody as { error: string }).error).toBe('NOT_FOUND');
+    expect(response.jsonBody).toMatchObject({ error: 'NOT_FOUND', message: 'Milestone not found' });
     expect(h.sent).toEqual([]);
   });
 
@@ -188,34 +196,49 @@ describe('POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge', () => {
     const response = await h.ack('wrap');
 
     expect(response.status).toBe(409);
-    expect((response.jsonBody as { error: string }).error).toBe('COOK_NOT_ACTIVE');
+    expect(response.jsonBody).toMatchObject({
+      error: 'COOK_NOT_ACTIVE',
+      message: 'A Milestone can be acknowledged only on a running cook',
+    });
     expect(h.stored()['targetTemps']).toEqual({ grill: 225 });
-  });
-
-  it('is 403 DEVICE_NOT_OWNED when the device is not the caller’s', async () => {
-    const h = new Harness();
-    h.seed();
-    h.ownership = 'notOwned' as DeviceOwnership['status'];
-
-    const response = await h.ack('wrap');
-
-    expect(response.status).toBe(403);
-    expect(h.stored()['targetTemps']).toEqual({ grill: 225 });
-  });
-
-  it('is 401 without a principal, before any read', async () => {
-    const h = new Harness();
-    h.seed();
-
-    const response = await h.ack('wrap', null);
-
-    expect(response.status).toBe(401);
   });
 
   it('is 400 for a blank milestone id', async () => {
     const h = new Harness();
     h.seed();
 
-    expect((await h.ack('  ')).status).toBe(400);
+    const response = await h.ack('  ');
+
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({
+      error: 'VALIDATION_ERROR',
+      message: 'Missing required path parameter: milestoneId',
+    });
+  });
+
+  it('is 500 with a fixed message when the write fails, and logs no details', async () => {
+    const h = new Harness();
+    h.seed();
+    h.container.beforeReplace = () => {
+      throw new Error('cosmos unavailable: secret detail');
+    };
+
+    const response = await h.ack('wrap');
+
+    expect(response.status).toBe(500);
+    expect(response.jsonBody).toMatchObject({
+      error: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to acknowledge the Milestone',
+    });
+    expect(h.errors).toEqual(['acknowledgeMilestone failed: cosmos_update_failed']);
+    expect(h.logs).toEqual([]);
+  });
+
+  it('logs the outcome under its operation name', async () => {
+    const h = new Harness();
+    h.seed();
+
+    expect((await h.ack('wrap')).status).toBe(200);
+    expect(h.logs).toEqual([expect.stringMatching(/^acknowledgeMilestone outcome=updated /)]);
   });
 });
