@@ -112,7 +112,9 @@ What fails the check (#975): every finding except a static survivor.
   gives a reason is a **suppression**, listed in the comment with that
   reason, never a finding. One that gives none (StrykerJS's
   `Ignored using a comment`, or no reason at all) is a finding with status
-  `Ignored` that fails the check. One `ignoreStatic` left out
+  `Ignored` that fails the check, and so is one whose comment does not
+  name the mutator (`all`, another mutator, or a report with no source to
+  read it from: `namesMutator`). One `ignoreStatic` left out
   (`Static mutant ...`) is not counted, as before.
 - **Go:** `--go-equivalents FILE` reads the equivalent-mutant tables of
   `docs/development/mutation-testing.md` (`parseGoEquivalents`); a `LIVED`

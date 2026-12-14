@@ -21,6 +21,7 @@ What fails the check, on a changed line:
 | ---------------------------------------------------------------------------- | ------------------------------------ |
 | uncovered or survived                                                        | yes                                  |
 | suppressed by a `// Stryker disable` comment that gives no reason            | yes                                  |
+| suppressed by a comment that does not name the mutator (`all`)               | yes                                  |
 | suppressed with its reason (StrykerJS comment, or a row in a Go table below) | no; the comment lists it with reason |
 | a static survivor (#965)                                                     | no; the comment lists it             |
 | killed, timed out, invalid (did not compile or run)                          | no                                   |
@@ -116,7 +117,7 @@ not a pass for that file.
 
    `next-line` and one named mutator, never `all` or a file-wide `// Stryker disable` without a
    `// Stryker restore`: those hide the next real finding too. A suppressed mutant is reported as `Ignored` and
-   not counted. A comment with no reason after the colon still fails the check. "Hard to test" is not equivalent:
+   not counted. A comment with no reason after the colon, or one that does not name the mutator (`all`), still fails the check. "Hard to test" is not equivalent:
    write the test.
 
 The comment lists every suppression on a changed line with its reason, so the owner reads each one.

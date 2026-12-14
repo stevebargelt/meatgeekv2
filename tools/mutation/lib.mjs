@@ -261,13 +261,40 @@ export const NO_REASON = 'Ignored using a comment';
  *   enabled)`): not counted, as before;
  * - a disable comment with no reason (NO_REASON, or no statusReason at all):
  *   `unexplained`, a finding that fails the check;
- * - any other reason: `suppressed`, listed with its reason, never failing.
+ * - any other reason: `suppressed`, listed with its reason, never failing,
+ *   when its comment names the mutator (namesMutator); `unexplained` when not.
  */
 function ignoredKind(statusReason) {
   const reason = typeof statusReason === 'string' ? statusReason.trim() : '';
   if (/^Static mutant\b/.test(reason)) return undefined;
   if (reason === '' || reason === NO_REASON) return 'unexplained';
   return 'suppressed';
+}
+
+/** A `Stryker disable` or `restore` comment: its verb, `next-line`, and its mutator list. */
+const DIRECTIVE = /Stryker\s+(disable|restore)\s+(next-line\s+)?([^:*\n]*?)\s*(?::|\*\/|$)/;
+
+/**
+ * Whether the comment that ignores a mutant starting on `line` of `source`
+ * names its mutator, as the standards ask (#975): `Stryker disable next-line
+ * <Mutator>: <reason>` on the line before, or a `Stryker disable <Mutator>:
+ * <reason>` above it that no `restore` has ended. `all` names no mutator, and
+ * a report with no source cannot show the comment: both fail the check.
+ */
+export function namesMutator(source, line, mutator) {
+  if (typeof source !== 'string' || !Number.isInteger(line) || !mutator) return false;
+  const lines = source.split('\n');
+  const names = d => d[3].split(',').map(s => s.trim());
+  const before = DIRECTIVE.exec(lines[line - 2] ?? '');
+  if (before?.[1] === 'disable' && before[2] && names(before).includes(mutator)) return true;
+  for (let i = line - 2; i >= 0; i--) {
+    const d = DIRECTIVE.exec(lines[i]);
+    if (!d || d[2]) continue;
+    const listed = names(d);
+    if (listed.includes(mutator)) return d[1] === 'disable';
+    if (listed.includes('all')) return false;
+  }
+  return false;
 }
 
 /**
@@ -437,7 +464,7 @@ export function gremlinsCode(sourceLine, column, type) {
  * }} Mutant
  * `kind` adds two to STATUS_KIND's: `suppressed` (a StrykerJS disable comment
  * with a reason, or a Go row in the equivalent-mutant tables) and
- * `unexplained` (a disable comment with no reason). `reason` is the
+ * `unexplained` (a disable comment with no reason, or naming no mutator). `reason` is the
  * suppression's.
  */
 
@@ -463,11 +490,18 @@ function strykerMutants(planned, report, rangesOf) {
     if (!rangesOf.has(file)) continue;
     reported.add(file);
     for (const m of entry.mutants ?? []) {
+      let kind = m.status === 'Ignored' ? ignoredKind(m.statusReason) : STATUS_KIND[m.status];
+      if (
+        kind === 'suppressed' &&
+        !namesMutator(entry.source, m.location?.start?.line, m.mutatorName)
+      ) {
+        kind = 'unexplained';
+      }
       mutants.push({
         file,
         line: m.location?.start?.line,
         column: m.location?.start?.column ?? 0,
-        kind: m.status === 'Ignored' ? ignoredKind(m.statusReason) : STATUS_KIND[m.status],
+        kind,
         status: m.status,
         mutator: m.mutatorName ?? '',
         original: sliceSource(entry.source, m.location),
@@ -666,8 +700,8 @@ export function formatRuntime(ms) {
 const HOW_TO =
   'Each finding is a change no test noticed: add a test that fails on it, or, only for an equivalent ' +
   'mutant (one that behaves exactly like the original), suppress it with ' +
-  '`// Stryker disable next-line <Mutator>: <why it is equivalent>`. A suppression with no reason ' +
-  'fails the check too.';
+  '`// Stryker disable next-line <Mutator>: <why it is equivalent>`. A suppression with no reason, ' +
+  'or whose comment names no mutator (`all`), fails the check too.';
 
 /** Gremlins 0.6 has no suppression comment. */
 const HOW_TO_GO =
@@ -683,7 +717,7 @@ const STATIC_NOTE =
 const STATUS_LABEL = {
   NoCoverage: 'uncovered',
   Survived: 'survived',
-  Ignored: 'suppressed, no reason',
+  Ignored: 'suppressed, no reason or no mutator named',
 };
 
 /** The names of the tools the plan's projects run, in plan order: `StrykerJS and Gremlins`. */

@@ -96,7 +96,7 @@ A surviving or uncovered mutant on a changed line fails the pull request's `muta
 names each by file, line and mutator; the builder fixes it before the review starts. Fix it with a test that fails on
 that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input), with
 `// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on the
-line, so each must be equivalent; never `all`, never file-wide. A suppression with no reason fails the check too. A Go
+line, so each must be equivalent; never `all`, never file-wide. A suppression with no reason, or naming no mutator, fails the check too. A Go
 mutant is suppressed by a row in its package's table in the mutation testing doc. A static survivor (#965) is listed
 and does not fail it. The comment lists every suppression with its reason. See
 [mutation testing](docs/development/mutation-testing.md).

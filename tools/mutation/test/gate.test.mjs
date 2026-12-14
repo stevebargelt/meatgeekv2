@@ -12,6 +12,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   failsCheck,
+  namesMutator,
   parseGoEquivalents,
   planFromDiff,
   renderComment,
@@ -146,7 +147,7 @@ test('a suppression that gives no reason fails the check', () => {
   const g = gateOn('gate-no-reason');
   assert.equal(g.status, 1);
   assert.match(g.stderr, /validation\.ts:12 EqualityOperator \(Ignored\)/);
-  assert.match(g.comment, /^\| \*\*fails\*\* \| suppressed, no reason \|/m);
+  assert.match(g.comment, /^\| \*\*fails\*\* \| suppressed, no reason or no mutator named \|/m);
 });
 
 test('a static survivor (#965) is listed and passes; one ignoreStatic left out is not counted', () => {
@@ -300,4 +301,57 @@ test('Go: the tables in docs/development/mutation-testing.md parse, every row wi
     }
   );
   for (const e of equivalents) assert.ok(e.reason.length > 10, JSON.stringify(e));
+});
+
+test('a suppression counts only when its comment names the mutator: never `all`', () => {
+  const src = (...lines) => lines.join('\n');
+  const nextLine = '// Stryker disable next-line EqualityOperator,BooleanLiteral: why';
+  assert.equal(namesMutator(src(nextLine, 'a < b'), 2, 'EqualityOperator'), true);
+  assert.equal(namesMutator(src(nextLine, 'a < b'), 2, 'BooleanLiteral'), true);
+  assert.equal(namesMutator(src(nextLine, 'a < b'), 2, 'StringLiteral'), false);
+  assert.equal(namesMutator(src(nextLine, 'x', 'a < b'), 3, 'EqualityOperator'), false);
+  assert.equal(
+    namesMutator(src('// Stryker disable next-line all: why', 'a < b'), 2, 'EqualityOperator'),
+    false
+  );
+  assert.equal(
+    namesMutator(src('// Stryker disable all: why', 'x', 'a < b'), 3, 'EqualityOperator'),
+    false
+  );
+  const range = '// Stryker disable EqualityOperator: why';
+  assert.equal(namesMutator(src(range, 'x', 'a < b'), 3, 'EqualityOperator'), true);
+  assert.equal(
+    namesMutator(src(range, '// Stryker restore EqualityOperator', 'a < b'), 3, 'EqualityOperator'),
+    false
+  );
+  assert.equal(
+    namesMutator(src(range, '// Stryker restore all', 'a < b'), 3, 'EqualityOperator'),
+    false
+  );
+  assert.equal(
+    namesMutator(
+      src('{/* Stryker disable next-line EqualityOperator */}', 'a < b'),
+      2,
+      'EqualityOperator'
+    ),
+    true
+  );
+  assert.equal(namesMutator(undefined, 2, 'EqualityOperator'), false);
+
+  // The recorded report with its two comments rewritten to `all`: both fail.
+  const report = JSON.parse(readFileSync(reportFile('gate-suppressed'), 'utf8'));
+  const entry = report.files['src/lib/validation.ts'];
+  entry.source = entry.source.replace(
+    /next-line (EqualityOperator|BooleanLiteral):/g,
+    'next-line all:'
+  );
+  const { findings, suppressions } = reportFindings(plan, { api: report });
+  assert.deepEqual(suppressions, []);
+  assert.deepEqual(
+    findings.map(f => [f.status, f.line, f.mutator, failsCheck(f)]),
+    [
+      ['Ignored', 12, 'EqualityOperator', true],
+      ['Ignored', 21, 'BooleanLiteral', true],
+    ]
+  );
 });
