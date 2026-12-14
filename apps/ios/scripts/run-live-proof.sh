@@ -26,7 +26,11 @@
 #      and writes `sent` (or `failed`, with why). The steady sender stays
 #      stopped (#881): the proof's step 7 waits for the live panel to leave
 #      Live once no Readings arrive. The names and numbers are also in
-#      apps/ios/MeatGeekLiveUITests/BackgroundHandshake.swift;
+#      apps/ios/MeatGeekLiveUITests/BackgroundHandshake.swift. #882: the
+#      app (a Debug build, launched by the proof with MEATGEEK_LIVE_TOKEN_FILE)
+#      also writes its access token to token.json in the handshake directory,
+#      for the proof's own API calls (steps 5.1-5.3); this script never reads
+#      it, and the EXIT trap deletes it with the directory;
 #      #914: when step 1 failed on Microsoft's side (Microsoft's error on its
 #      UPN page, or that page never appearing; `microsoft_side`), waits past
 #      the TOTP window the first attempt ended in and runs the test plan once

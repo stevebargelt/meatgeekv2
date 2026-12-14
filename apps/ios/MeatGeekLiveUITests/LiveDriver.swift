@@ -82,6 +82,12 @@ enum LiveBound {
     /// apart (40 s), then one `cook_changed` push. Measured 4.2 s (the second
     /// Reading reached it).
     static let milestoneReached: TimeInterval = 180
+    /// #882: the live proof's steps 5.2 and 5.3, from saving a Milestone
+    /// below Food Port 1 through the API to the cook screen showing it
+    /// Reached. The steady sender's next two Readings (2 s apart) reach it,
+    /// then one `cook_changed` push (`milestoneReached` measured 4.2 s for
+    /// the same path); 30 s more is a cold Function App and IoT Hub's route.
+    static let reachedElsewhere: TimeInterval = 45
     /// From Reached to Acknowledged: the rest of the runner's Readings (at
     /// most 40 s), its 30 s for the last one to land, the acknowledge through
     /// the API and one `cook_changed` push. Measured 69.6 s.

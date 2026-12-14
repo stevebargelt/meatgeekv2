@@ -49,6 +49,10 @@ final class LiveProofUITests: XCTestCase {
         static let startOpenSaved = "startCook.openSaved"
         static let cookStatus = "cookDetail.status"
         static let cookSmokerTarget = "cookDetail.smokerTarget"
+        static func cookCut(_ port: Int) -> String { "cookDetail.cut.\(port)" }
+        static func cookMilestone(_ id: String) -> String { "cookDetail.milestone.\(id)" }
+        static func cookMilestoneState(_ id: String) -> String { "cookDetail.milestone.\(id).state" }
+        static func cookAcknowledge(_ id: String) -> String { "cookDetail.acknowledge.\(id)" }
         static let cookStop = "cookDetail.stop"
         static let cookStopProblem = "cookDetail.stopProblem"
         static let confirmStop = "stop.confirm"
@@ -74,6 +78,11 @@ final class LiveProofUITests: XCTestCase {
         let app = XCUIApplication()
         // #401: the cook screen shows what its live connections did.
         app.launchEnvironment["MEATGEEK_LIVE_LOG"] = "1"
+        // #882: the app writes its token to the runner's handshake directory,
+        // so steps 5.1–5.3 call the API as the same user (`LiveAPI`).
+        if let dir = inputs.handshakeDir {
+            app.launchEnvironment[LiveAPI.environmentKey] = LiveAPI(dir: dir).path
+        }
         let proof = Proof(app: app, inputs: inputs, steps: steps)
         // #656: a failed step names the app's requests still waiting.
         steps.waitingRequests = { Live.label(app.staticTexts[ID.waitingRequests]) }
@@ -168,6 +177,18 @@ final class Proof {
         let startedAt = try steps.run("4. start a cook") { try startCook() }
         try steps.run("5. a pushed reading reaches the cook screen") { try pushedReading(since: startedAt) }
         if let dir = inputs.handshakeDir {
+            // #882 (owner checks 624.1–624.3): while the steady sender still
+            // sends, so a Milestone below Food Port 1 is reached.
+            let elsewhere = ElsewhereSteps(proof: self, api: LiveAPI(dir: dir))
+            try steps.run("5.1. a Cut changed through the API (renamed, a Milestone added) shows on the cook screen, no refresh") {
+                try elsewhere.cutChanged()
+            }
+            try steps.run("5.2. a reached Milestone acknowledged through the API shows its Smoker Target on the cook screen") {
+                try elsewhere.acknowledgedElsewhere()
+            }
+            try steps.run("5.3. a Smoker Target applied on the cook screen survives a later Save cuts through the API") {
+                try elsewhere.survivesSave()
+            }
             let burstSent = try steps.run("6. back from the background, the cook screen's chart shows the Readings sent meanwhile") {
                 try catchUp(BackgroundHandshake(dir: dir))
             }
@@ -175,6 +196,7 @@ final class Proof {
                 try leftLive(burstSent: burstSent)
             }
         } else {
+            print("SKIP 5.1–5.3. changes made through the API: no \(LiveInputs.handshakeDirKey) for the app's token file")
             print("SKIP 6. back from the background: no \(LiveInputs.handshakeDirKey) (run-live-proof.sh sets it)")
             print("SKIP 7. the live panel leaves Live: the Readings stop only after step 6's burst")
         }
