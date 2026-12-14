@@ -10,14 +10,11 @@
 
 set -euo pipefail
 
-native=$(gh api "repos/$REPO/issues/$CLOSED/dependencies/blocking" --paginate --jq '.[].number' || true)
-text=$(gh issue list --repo "$REPO" --state open --label ready-for-agent --limit 200 --json number,body \
-    --jq '.[] | "\(.number) \(.body // "" | @base64)"' |
-  while read -r n b; do
-    base64 -d <<<"$b" | grep -iE '^\W*blocked by\W*:' | grep -qE "#$CLOSED([^0-9]|$)" && echo "$n" || true
-  done)
-# shellcheck disable=SC2086 # word splitting is the point: one number per word
-for n in $(printf '%s\n' $native $text | sort -un); do
+blocked=$("$(dirname "$0")/dependencies.sh" blocking "$CLOSED") || {
+  echo "::error::#$CLOSED closed, but the issues it blocks could not be read (above): none were started. Re-run this job."
+  exit 1
+}
+for n in $blocked; do
   labels=$(gh api "repos/$REPO/issues/$n" --jq 'select(.state=="open") | [.labels[].name] | join(",")')
   if [[ ",$labels," == *",ready-for-agent,"* ]]; then
     echo "#$CLOSED closed: starting the agent on #$n (it re-checks its other blockers)"

@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-for n in $(grep -oiE '\bpart of #[0-9]+' <<<"$BODY" | grep -oE '[0-9]+' | sort -un); do
+for n in $(grep -oiE '(^|[^[:alnum:]_])part of #[0-9]+' <<<"$BODY" | grep -oE '[0-9]+' | sort -un); do
   labels=$(gh api "repos/$REPO/issues/$n" --jq 'select(.state=="open") | ",\([.labels[].name]|join(",")),"')
   [[ "$labels" == *",ready-for-agent,"* && "$labels" != *",agent-working,"* && "$labels" != *",ready-for-human,"* ]] \
     || { echo "#$PR merged; #$n is closed, not ready-for-agent, or already being worked"; continue; }
