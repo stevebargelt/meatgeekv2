@@ -25,6 +25,10 @@ enum LiveBound {
     /// screen. (The tap itself being taken is `app`.) #450: on CI the alert
     /// came 2.5–7 s after the tap, once 29.2 s, and three runs failed at 30 s.
     static let consent: TimeInterval = 90
+    /// #914: after the tap on the system sign-in alert's Continue, how long
+    /// the alert may stay up before it is tapped once more. A tap that lands
+    /// dismisses it within a second.
+    static let alertRetap: TimeInterval = 5
     /// The edit menu's Paste item, after a tap on a field (re-tapped every
     /// `pasteRetap`).
     static let pasteMenu: TimeInterval = 10
