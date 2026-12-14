@@ -170,14 +170,19 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# simdevice with its own environment only: PATH, HOME, the device's DPS mode.
-simdevice() {
-  local env=(PATH="$PATH" HOME="$HOME"
+# simdevice's own environment only: PATH, HOME, the device's DPS mode.
+# Sets the array sim_env.
+simdevice_env() {
+  sim_env=(PATH="$PATH" HOME="$HOME"
     MEATGEEK_DPS_ID_SCOPE="$ACCEPTANCE_DPS_ID_SCOPE"
     MEATGEEK_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
     MEATGEEK_STATE_DIR="$ACCEPTANCE_IOS_STATE_DIR")
-  [ -z "${ACCEPTANCE_DPS_ENDPOINT:-}" ] || env+=(MEATGEEK_DPS_ENDPOINT="$ACCEPTANCE_DPS_ENDPOINT")
-  env -i "${env[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" "$@"
+  [ -z "${ACCEPTANCE_DPS_ENDPOINT:-}" ] || sim_env+=(MEATGEEK_DPS_ENDPOINT="$ACCEPTANCE_DPS_ENDPOINT")
+}
+# simdevice with that environment, in the foreground.
+simdevice() {
+  simdevice_env
+  env -i "${sim_env[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" "$@"
 }
 
 # 2. The claim code.
@@ -234,8 +239,14 @@ xcodebuild build-for-testing -quiet \
 note "build: done"
 
 # The steady sender: a reading every SEND_INTERVAL, appended to sent.jsonl.
+# #935: the command itself goes in the background, not the simdevice function.
+# A backgrounded function runs in a subshell, $! is that subshell, and killing
+# it left the simdevice under it sending. Here env execs simdevice in the
+# background child, so $! is simdevice's own pid and stop_sender stops it.
 start_sender() {
-  simdevice --count "$SEND_COUNT" --interval "$SEND_INTERVAL" >>"$work/sent.jsonl" 2>>"$work/sent.err" &
+  simdevice_env
+  env -i "${sim_env[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" --count "$SEND_COUNT" --interval "$SEND_INTERVAL" \
+    >>"$work/sent.jsonl" 2>>"$work/sent.err" &
   sender_pid=$!
 }
 stop_sender() {

@@ -47,9 +47,9 @@ function runFailing(step, stderr, requestLog) {
   const failIf = name => (step === name ? `cat '${join(root, 'stderr.txt')}' >&2; exit 1` : ':');
   // 'during': the sender sends a reading, then waits on a fifo until the test
   // (xcodebuild test-without-building) starts, and exits 1. That stand-in
-  // xcodebuild returns only once the sender's background subshell (the
-  // script's $!, the stand-in's parent) is gone, reaped by the script, so the
-  // script's `kill -0` after the test always sees it exited. No clock.
+  // xcodebuild returns only once the sender (the script's $!) is gone, reaped
+  // by the script, so the script's `kill -0` after the test always sees it
+  // exited. No clock.
   const fifo = join(root, 'test-started');
   const pidFile = join(root, 'sender.pid');
   spawnSync('mkfifo', [fifo]);
@@ -81,10 +81,10 @@ function runFailing(step, stderr, requestLog) {
           'case "$1" in',
           '  test-without-building)',
           `    echo go > '${fifo}'`,
-          // The script's $! is the stand-in's parent subshell (bash 3.2), or
-          // the stand-in itself when bash execs the subshell's last command
-          // (newer bash): then the parent is the script, xcodebuild's
-          // grandparent (#914: xcodebuild runs in a pipeline in a subshell).
+          // The script's $! is the stand-in itself (#935: env execs it), whose
+          // parent is the script, xcodebuild's grandparent (#914: xcodebuild
+          // runs in a pipeline in a subshell). Were $! ever a subshell again,
+          // it would be the stand-in's parent.
           `    read self parent < '${pidFile}'`,
           '    script=$(ps -o ppid= -p "$PPID" | tr -d " ")',
           '    pid=$parent; [ "$parent" != "$script" ] || pid=$self',
@@ -236,6 +236,8 @@ function runBurst({ burstFails }) {
   const calls = join(root, 'simdevice-calls.txt');
   const sleeps = join(root, 'sleeps.txt');
   const answer = join(root, 'answer.txt');
+  const senderPid = join(root, 'sender.pid');
+  const senderAtAnswer = join(root, 'sender-at-answer.txt');
   executable(
     join(bin, 'simdevice'),
     [
@@ -245,8 +247,9 @@ function runBurst({ burstFails }) {
       `  *--smoker*) echo "$*" >> '${calls}'; ${
         burstFails ? "echo 'iothub: refused' >&2; exit 1" : 'echo \'{"reading":1}\'; exit 0'
       } ;;`,
-      // The steady sender: one reading, then runs until the script stops it.
-      `  *) echo "$*" >> '${calls}'; echo '{"reading":1}'; exec tail -f /dev/null ;;`,
+      // The steady sender: records its pid (exec keeps it), sends one
+      // reading, then runs until the script stops it (#935).
+      `  *) echo "$*" >> '${calls}'; echo $$ > '${senderPid}'; echo '{"reading":1}'; exec tail -f /dev/null ;;`,
       'esac',
     ].join('\n')
   );
@@ -262,15 +265,31 @@ function runBurst({ burstFails }) {
       '    [ -d "$d" ] || exit 3',
       '    echo now > "$d/backgrounded"',
       '    while [ ! -e "$d/sent" ] && [ ! -e "$d/failed" ]; do :; done',
-      `    for f in sent failed; do [ ! -e "$d/$f" ] || printf '%s: %s' "$f" "$(cat "$d/$f")" > '${answer}'; done ;;`,
+      `    for f in sent failed; do [ ! -e "$d/$f" ] || printf '%s: %s' "$f" "$(cat "$d/$f")" > '${answer}'; done`,
+      // #935: the steady simdevice process itself, once the burst has answered.
+      `    if kill -0 "$(cat '${senderPid}')" 2>/dev/null; then echo running; else echo stopped; fi > '${senderAtAnswer}' ;;`,
       'esac',
       'exit 0',
     ].join('\n')
   );
   const result = run(root, bin, state);
   const read = path => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+  // #935: whether the steady simdevice outlived the script; stop it if so.
+  const pid = Number(read(senderPid).trim());
+  let senderOutlivedScript = false;
+  if (pid > 0) {
+    try {
+      process.kill(pid, 0);
+      senderOutlivedScript = true;
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // ESRCH: gone, as it should be.
+    }
+  }
   return {
     ...result,
+    senderAtAnswer: read(senderAtAnswer).trim(),
+    senderOutlivedScript,
     calls: read(calls).trim().split('\n'),
     sleeps: read(sleeps).trim().split('\n'),
     answer: read(answer),
@@ -296,6 +315,15 @@ describe('run-live-proof.sh: the burst while the app is in the background (#879)
       /^run-live-proof: burst: sent 5 readings at 150 °F stamped from .*; no more readings this run \(#881\)$/m
     );
     assert.match(output, /^run-live-proof: simdevice: stopped; it sent 1 readings as /m);
+  });
+
+  // #935: stop_sender killed only the background subshell that ran the
+  // simdevice function; the simdevice binary under it kept sending (216
+  // readings in run 49170073267), so step 7 never saw the panel leave Live.
+  it('stops the steady simdevice process itself before the burst, not only its shell', () => {
+    const { output, senderAtAnswer, senderOutlivedScript } = runBurst({ burstFails: false });
+    assert.equal(senderAtAnswer, 'stopped', output);
+    assert.equal(senderOutlivedScript, false, output);
   });
 
   it('a burst simdevice that fails: answers failed, leaves the sender stopped, prints its stderr', () => {

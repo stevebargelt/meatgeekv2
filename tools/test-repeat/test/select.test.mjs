@@ -56,12 +56,22 @@ test('the self-test suite is selected by a harness change and by nothing else', 
 });
 
 test('a change to the workflow counts as a harness change', () => {
+  // #908: not a direct read: a changed file's path, as data.
   const sel = selectSuites({ suites, changedFiles: ['.github/workflows/test-repeat.yml'] });
   assert.equal(sel.harnessChanged, true);
   assert.ok(sel.suites.every(s => s.selected));
   assert.deepEqual(
     sel.suites.map(s => [s.id, s.runs]),
     onHarnessChange()
+  );
+});
+
+test('a staged workflow selects the suites that read it in place of the installed one (#908)', () => {
+  const sel = selectSuites({ suites, changedFiles: ['.github/staged-workflows/ci.yml'] });
+  assert.equal(sel.harnessChanged, false);
+  assert.deepEqual(
+    selected(sel).map(s => s.id),
+    ['api-interfaces', 'bootstrap']
   );
 });
 
