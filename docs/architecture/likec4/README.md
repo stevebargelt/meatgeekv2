@@ -64,7 +64,11 @@ the first that exits `1`:
    workflow by its file name (`ci.yml`) on its element in the Delivery pipeline
    (`delivery`); a file name counts only whole (`ios.yml` inside `agent-ios.yml` does
    not). A workflow staged in `.github/staged-workflows/` counts too, so the pull request
-   that adds one fails, not `main` after the merge installs it. It names each missing one;
+   that adds one fails, not `main` after the merge installs it. A glob in the model (a
+   prefix, one `*`, then `.yml` or `.yaml`, such as `agent*.yml`) names every workflow
+   file it matches: the Kit's installer adds and owns the `agent*.yml` files, and the
+   model shows them as one element, the Agent runner (`delivery.agents`), so a new Kit
+   workflow needs no model change (#945). It names each missing one;
    a missing workflow by its path. Something that does
    not belong in the model goes in `scripts/complete-allowlist.json` with the reason as
    its value (a workflow by its file name). It exits `2` when it finds no triggers, no
