@@ -13,7 +13,7 @@ import { signalROutput } from '../signalr/envelope';
 import type { ActiveCookEvent } from './active-cook/active-cook';
 import { applyToActiveCook } from './active-cook/active-cook-write';
 import {
-  COOK_NOT_ACTIVE,
+  cookNotActiveBody,
   correlationIdOf,
   errorBody,
   jsonResponse,
@@ -36,7 +36,8 @@ import { getCooksRepository } from './get-cooks-repository';
  *    before any Cosmos call;
  * 3. the Cook, point-read in the caller's partition: 404 `Cook not found`, the
  *    same for a Cook that does not exist and another user's;
- * 4. the Cook running: 409 {@link COOK_NOT_ACTIVE} with the command's message;
+ * 4. the Cook running: 409 COOK_NOT_ACTIVE ({@link cookNotActiveBody}) with the
+ *    command's message;
  * 5. the Cook's Device the caller's: 403 DEVICE_NOT_OWNED;
  * 6. the event, through the Active Cook write (./active-cook/active-cook-write.ts):
  *    a read-then-replace with If-Match that re-runs on a 412, so it cannot undo
@@ -123,12 +124,7 @@ export async function runOwnerCookCommand<Input>(
   }
 
   const notActive = (spent: number) =>
-    jsonResponse(
-      409,
-      errorBody(COOK_NOT_ACTIVE, command.notActiveMessage, context),
-      correlationId,
-      spent
-    );
+    jsonResponse(409, cookNotActiveBody(command.notActiveMessage, context), correlationId, spent);
   const notFound = (message: string, spent: number) =>
     jsonResponse(404, errorBody('NOT_FOUND', message, context), correlationId, spent);
 

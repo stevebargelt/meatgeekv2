@@ -209,6 +209,25 @@ describe('PUT /cooks/{cookId}/smoker-target (#369)', () => {
   });
 });
 
+it.each([
+  ['smoker-target', (h: Harness) => h.target('{"smokerTarget":')],
+  ['smoker-range', (h: Harness) => h.range('{"smokerRange":')],
+] as const)(
+  'PUT /cooks/{cookId}/%s answers malformed JSON with its message',
+  async (_route, send) => {
+    const h = new Harness();
+    h.seed();
+
+    const response = await send(h);
+
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({
+      error: 'VALIDATION_ERROR',
+      message: 'Request body must be valid JSON',
+    });
+  }
+);
+
 describe('PUT /cooks/{cookId}/smoker-range (#369)', () => {
   it('writes nothing for the Smoker Range already set', async () => {
     const h = new Harness();

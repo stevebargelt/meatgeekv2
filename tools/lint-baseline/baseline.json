@@ -113,7 +113,7 @@
     "@typescript-eslint/consistent-type-assertions": 7
   },
   "apps/api/src/functions/cooks/acknowledge-milestone.spec.ts": {
-    "@typescript-eslint/consistent-type-assertions": 8
+    "@typescript-eslint/consistent-type-assertions": 6
   },
   "apps/api/src/functions/cooks/active-cook/active-cook.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 9

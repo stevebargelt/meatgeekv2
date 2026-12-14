@@ -44,7 +44,9 @@ import {
 
 export type UpdateCookTargetsDeps = OwnerCookCommandDeps;
 
-const UPDATE_COOK_TARGETS: OwnerCookCommand<ValidCookTargets> = {
+// Built per request, not once at load: a module-level literal is a static
+// mutant Stryker's Jest runner cannot kill (#950).
+const updateCookTargets = (): OwnerCookCommand<ValidCookTargets> => ({
   operation: 'updateCookTargets',
   validate: async request => {
     const parsed = await readJsonBody(request);
@@ -62,12 +64,12 @@ const UPDATE_COOK_TARGETS: OwnerCookCommand<ValidCookTargets> = {
   // Cuts edited names no Milestone or Alarm: it is never unknown.
   unknownTarget: 'notActive',
   failedMessage: 'Failed to change the targets',
-};
+});
 
 export function updateCookTargetsHandler(
   request: HttpRequest,
   context: InvocationContext,
   deps: UpdateCookTargetsDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  return runOwnerCookCommand(UPDATE_COOK_TARGETS, request, context, deps);
+  return runOwnerCookCommand(updateCookTargets(), request, context, deps);
 }

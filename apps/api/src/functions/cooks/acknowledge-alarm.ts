@@ -25,7 +25,9 @@ import {
 
 export type AcknowledgeAlarmDeps = OwnerCookCommandDeps;
 
-const ACKNOWLEDGE_ALARM: OwnerCookCommand<string> = {
+// Built per request, not once at load: a module-level literal is a static
+// mutant Stryker's Jest runner cannot kill (#950).
+const acknowledgeAlarm = (): OwnerCookCommand<string> => ({
   operation: 'acknowledgeAlarm',
   validate: request => {
     const alarmId = request.params['alarmId'];
@@ -37,12 +39,12 @@ const ACKNOWLEDGE_ALARM: OwnerCookCommand<string> = {
   notActiveMessage: 'An Alarm can be acknowledged only on a running cook',
   unknownTarget: { status: 404, message: 'Alarm not found' },
   failedMessage: 'Failed to acknowledge the Alarm',
-};
+});
 
 export function acknowledgeAlarmHandler(
   request: HttpRequest,
   context: InvocationContext,
   deps: AcknowledgeAlarmDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  return runOwnerCookCommand(ACKNOWLEDGE_ALARM, request, context, deps);
+  return runOwnerCookCommand(acknowledgeAlarm(), request, context, deps);
 }

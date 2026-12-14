@@ -8,8 +8,8 @@ import { chargeAfterError, requestChargeHeaders } from '../cosmos/request-charge
  * the error body, the 400 before any Cosmos call and the sanitized 500. Moved
  * here from ../../functions/devices/devices-http.ts so the Cook routes stop
  * importing from the Devices routes; each group of routes adds its own refusals
- * (./devices-http.ts's device 404 and 409, ../../functions/cooks/cooks-http.ts's
- * COOK_NOT_ACTIVE).
+ * (../../functions/devices/devices-http.ts's device 404 and 409,
+ * ../../functions/cooks/cooks-http.ts's COOK_NOT_ACTIVE).
  *
  * Every response that reached Cosmos carries `x-meatgeek-request-charge`. A
  * failure becomes a 500 with fixed text; the log line carries a fixed code or a

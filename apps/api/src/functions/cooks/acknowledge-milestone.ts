@@ -29,7 +29,9 @@ import {
 
 export type AcknowledgeMilestoneDeps = OwnerCookCommandDeps;
 
-const ACKNOWLEDGE_MILESTONE: OwnerCookCommand<string> = {
+// Built per request, not once at load: a module-level literal is a static
+// mutant Stryker's Jest runner cannot kill (#950).
+const acknowledgeMilestone = (): OwnerCookCommand<string> => ({
   operation: 'acknowledgeMilestone',
   validate: request => {
     const milestoneId = request.params['milestoneId'];
@@ -41,12 +43,12 @@ const ACKNOWLEDGE_MILESTONE: OwnerCookCommand<string> = {
   notActiveMessage: 'A Milestone can be acknowledged only on a running cook',
   unknownTarget: { status: 404, message: 'Milestone not found' },
   failedMessage: 'Failed to acknowledge the Milestone',
-};
+});
 
 export function acknowledgeMilestoneHandler(
   request: HttpRequest,
   context: InvocationContext,
   deps: AcknowledgeMilestoneDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  return runOwnerCookCommand(ACKNOWLEDGE_MILESTONE, request, context, deps);
+  return runOwnerCookCommand(acknowledgeMilestone(), request, context, deps);
 }

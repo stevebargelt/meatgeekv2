@@ -73,13 +73,17 @@ function request(options: {
   } as unknown as HttpRequest;
 }
 
-function context(outputs: unknown[] = []): InvocationContext {
+function context(
+  outputs: unknown[] = [],
+  logs: string[] = [],
+  errors: string[] = []
+): InvocationContext {
   const noop = () => undefined;
   return {
     invocationId: 'inv-240',
-    log: noop,
+    log: (line: string) => logs.push(line),
     warn: noop,
-    error: noop,
+    error: (line: string) => errors.push(line),
     extraOutputs: {
       set: (binding: unknown, value: unknown) => {
         expect(binding).toBe(signalROutput);
@@ -97,6 +101,9 @@ function at(n: number): string {
 class Harness {
   /** What each request set on the SignalR output (#760). */
   readonly sent: unknown[] = [];
+  /** What each request logged (context.log, context.error). */
+  readonly logs: string[] = [];
+  readonly errors: string[] = [];
   readonly container = new FakeCooksContainer();
   readonly repository = new CooksRepository(this.container.asContainer(), storedCookRules);
   ownership: DeviceOwnership['status'] = 'owned';
@@ -143,7 +150,11 @@ class Harness {
   }
 
   putRaw(body: unknown, options: Parameters<typeof request>[0] = {}): Promise<HttpResponseInit> {
-    return updateCookTargetsHandler(request({ body, ...options }), context(this.sent), this.deps);
+    return updateCookTargetsHandler(
+      request({ body, ...options }),
+      context(this.sent, this.logs, this.errors),
+      this.deps
+    );
   }
 
   /** One batch of readings through the real target rule. */
@@ -411,6 +422,7 @@ describe('PUT /cooks/{cookId}/targets', () => {
 
       expect(response.status).toBe(409);
       expect(bodyOf(response)['error']).toBe('COOK_NOT_ACTIVE');
+      expect(bodyOf(response)['message']).toBe('Targets can be changed only on a running cook');
       expect(h.container.replaces).toEqual([]);
       expect(targetsOf(h.stored())).toEqual({ grill: 225, probe1: 203 });
     });
@@ -429,6 +441,16 @@ describe('PUT /cooks/{cookId}/targets', () => {
       expect(response.status).toBe(500);
       expect(JSON.stringify(response.jsonBody)).not.toContain('secret');
       expect(bodyOf(response)['error']).toBe('INTERNAL_SERVER_ERROR');
+      expect(bodyOf(response)['message']).toBe('Failed to change the targets');
+      expect(h.errors).toEqual(['updateCookTargets failed: cosmos_update_failed']);
+    });
+
+    it('logs the outcome under its operation name', async () => {
+      const h = new Harness();
+      h.seed();
+
+      expect((await h.put({ probe1: 165 })).status).toBe(200);
+      expect(h.logs).toEqual([expect.stringMatching(/^updateCookTargets outcome=updated /)]);
     });
   });
 
