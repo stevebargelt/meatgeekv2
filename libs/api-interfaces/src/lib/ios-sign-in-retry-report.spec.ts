@@ -31,6 +31,7 @@ interface Step {
 }
 interface Job {
   if?: string;
+  'continue-on-error'?: boolean;
   needs?: string | string[];
   outputs?: Record<string, string>;
   permissions?: Record<string, string>;
@@ -128,6 +129,15 @@ describe('#914: the retry-report job', () => {
     expect(job?.if).toBe("always() && needs.ios-acceptance.outputs.sign_in_retries == '1'");
     expect(job?.if).not.toContain('event_name');
     expect(job?.permissions).toEqual({ contents: 'read', issues: 'write' });
+  });
+
+  it('never fails the run: ios.yml’s live-proof reads the run’s conclusion', () => {
+    expect(job?.['continue-on-error']).toBe(true);
+    const dispatch = fs.readFileSync(
+      path.join(REPO_ROOT, '.github/scripts/ios-live-proof-dispatch.sh'),
+      'utf8'
+    );
+    expect(dispatch).toContain('[ "$conclusion" = success ]');
   });
 
   it('runs the report script with the run, its branch, commit, event and result', () => {

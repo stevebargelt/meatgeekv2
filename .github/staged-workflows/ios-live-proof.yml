@@ -544,9 +544,15 @@ jobs:
   # counted. Each comment counts such runs in the last 7 days; more than one
   # labels the issue needs-triage (.github/scripts/ios-sign-in-retry-report.sh).
   # A failed run on a schedule or a push also gets `report` above.
+  # continue-on-error: a report that fails (a GitHub API error) shows as a
+  # failed job but leaves the run's conclusion to the proof. ios.yml's
+  # `live-proof` passes or fails with the run's conclusion
+  # (.github/scripts/ios-live-proof-dispatch.sh), so a branch whose proof
+  # passed on the retry stays green.
   retry-report:
     needs: [resolve, ios-acceptance]
     if: always() && needs.ios-acceptance.outputs.sign_in_retries == '1'
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
