@@ -199,6 +199,8 @@ jobs:
     # simdevice waits up to 6 (#925).
     timeout-minutes: 55
     environment: development
+    outputs:
+      sign_in_retries: ${{ steps.proof.outputs.sign_in_retries }}
     env:
       XCODE_APP: /Applications/Xcode_26.6.app
     steps:
@@ -334,6 +336,9 @@ jobs:
       # elements, and a TOTP code or claim code is not something GitHub masks.
       # Only the PASS/FAIL/SKIP, METRIC and runner lines are printed here; the
       # whole log is printed further down once the leak check has passed it.
+      # #914: `sign_in_retries` is the runner's `METRIC ios-sign-in-retries`
+      # (1 when step 1 failed on Microsoft's side and the proof ran again; 0
+      # otherwise, or when the runner stopped before it), for `retry-report`.
       - name: Run the live iOS proof
         id: proof
         env:
@@ -355,6 +360,8 @@ jobs:
           rc=0
           apps/ios/scripts/run-live-proof.sh > "$LOG" 2>&1 || rc=$?
           grep -E '^(PASS|FAIL|SKIP) |^METRIC |^run-live-proof: |^ *Executed [0-9]+ tests?' "$LOG" || true
+          retries="$(sed -n 's/^METRIC ios-sign-in-retries \([01]\)$/\1/p' "$LOG" | tail -n 1)"
+          echo "sign_in_retries=${retries:-0}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
       # #881: logs in again for the metrics check. The first login's OIDC
@@ -530,3 +537,42 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label needs-triage --body "$body"
           fi
+
+  # #914: a run that needed the sign-in retry (step 1 failed on Microsoft's
+  # side, and the proof ran once more) comments on its own issue, whatever
+  # started it and whether the retry passed, so a pass on the retry is still
+  # counted. Each comment counts such runs in the last 7 days; more than one
+  # labels the issue needs-triage (.github/scripts/ios-sign-in-retry-report.sh).
+  # A failed run on a schedule or a push also gets `report` above.
+  # continue-on-error: a report that fails (a GitHub API error) shows as a
+  # failed job but leaves the run's conclusion to the proof. ios.yml's
+  # `live-proof` passes or fails with the run's conclusion
+  # (.github/scripts/ios-live-proof-dispatch.sh), so a branch whose proof
+  # passed on the retry stays green.
+  retry-report:
+    needs: [resolve, ios-acceptance]
+    if: always() && needs.ios-acceptance.outputs.sign_in_retries == '1'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # main's script: this file always runs from main (see the header).
+      - name: Checkout the report script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Comment on the sign-in retry issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          BRANCH: ${{ needs.resolve.outputs.branch }}
+          EVENT: ${{ github.event_name }}
+          OUTCOME: ${{ needs.ios-acceptance.result }}
+        run: .github/scripts/ios-sign-in-retry-report.sh
