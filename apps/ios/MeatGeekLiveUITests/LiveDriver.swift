@@ -287,6 +287,22 @@ enum Live {
         }
     }
 
+    /// Waits up to `LiveBound.app` for the tab `title` and taps it. #980: on
+    /// the iOS 26.5 runtime the tab bar's buttons do not carry the
+    /// identifier `id` that `SignedInView` puts on each `Tab` (macos-26's
+    /// runtime does), so the tab bar's button named `title` counts too, as
+    /// in MeatGeekUITests' `openTab`. Prints which one it tapped.
+    static func openTab(_ app: XCUIApplication, id: String, title: String) throws {
+        let byID = app.buttons[id]
+        let byTitle = app.tabBars.buttons[title]
+        let found = try firstOf("the \(title) tab", bound: LiveBound.app, [
+            ("button \(id)", { byID.exists }),
+            ("tab bar button \(title)", { byTitle.exists }),
+        ])
+        print("the \(title) tab: tapped the \(found)")
+        (found == "button \(id)" ? byID : byTitle).tap()
+    }
+
     /// Every keystroke the proof types goes through here (#921), as in
     /// MeatGeekUITests' `type(_:into:_:caret:in:)`: `typeText` on a field
     /// without keyboard focus fails at once, and a tap can land while the

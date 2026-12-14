@@ -14,7 +14,20 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="$REPO/apps/ios/MeatGeek.xcodeproj"
 SIMDEVICE="$REPO/apps/data-pusher/dist/simdevice"
 # Shared across runs so a rebuild is incremental; one iOS run at a time (the lock below).
-DERIVED="$REPO/dist/.verify/ios-derived-data"
+# VERIFY_IOS_DERIVED_DATA and VERIFY_IOS_SOURCE_PACKAGES point at a prebuilt cache instead (#980):
+# the agent runner resolves the packages and builds for testing in $RUNNER_TEMP/DerivedData and
+# $RUNNER_TEMP/SourcePackages, and a build that resolves packages itself hangs there. Unset, each
+# defaults to that $RUNNER_TEMP folder when it exists.
+runner_dir() { if [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/$1" ]; then echo "$RUNNER_TEMP/$1"; fi; }
+DERIVED="${VERIFY_IOS_DERIVED_DATA:-$(runner_dir DerivedData)}"
+DERIVED="${DERIVED:-$REPO/dist/.verify/ios-derived-data}"
+PACKAGES="${VERIFY_IOS_SOURCE_PACKAGES:-$(runner_dir SourcePackages)}"
+# xcodebuild's flags for the build cache: with PACKAGES, the packages already resolved there, never
+# fetched or resolved again. Never empty (bash 3.2's set -u fails on an empty array).
+CACHE_FLAGS=(-derivedDataPath "$DERIVED" -skipPackagePluginValidation)
+if [ -n "$PACKAGES" ]; then
+  CACHE_FLAGS+=(-clonedSourcePackagesDirPath "$PACKAGES" -disablePackageRepositoryCache -disableAutomaticPackageResolution)
+fi
 
 need_run() { [ -n "${VERIFY_RUN_DIR:-}" ] || { echo "VERIFY_RUN_DIR is not set: eval \"\$(verify.sh run-dir)\" first" >&2; exit 2; }; }
 udid_file() { echo "$VERIFY_RUN_DIR/state/simulator.udid"; }
@@ -52,9 +65,10 @@ cmd_launch() {
   xcrun simctl bootstatus "$udid" -b >/dev/null
   echo "simulator: $udid booted (this run's own)"
   xcodebuild build-for-testing -quiet -project "$PROJECT" -scheme MeatGeek -testPlan Verify \
-    -configuration Debug -destination "id=$udid" -derivedDataPath "$DERIVED" -skipPackagePluginValidation \
+    -configuration Debug -destination "id=$udid" "${CACHE_FLAGS[@]}" \
     > "$VERIFY_RUN_DIR/state/ios-build.log" 2>&1 \
     || { tail -30 "$VERIFY_RUN_DIR/state/ios-build.log"; echo "build: FAIL (full log: $VERIFY_RUN_DIR/state/ios-build.log)" >&2; exit 1; }
+  echo "build cache: $DERIVED${PACKAGES:+ (packages from $PACKAGES)}"
   echo "ready: Debug build of $(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet -- apps/ios || echo ' + uncommitted apps/ios changes') for simulator $udid"
 }
 
@@ -91,10 +105,10 @@ run_test() {
     TEST_RUNNER_MEATGEEK_VERIFY_ACCESS_TOKEN=$("$HERE/verify.sh" token)
     export TEST_RUNNER_MEATGEEK_VERIFY_ACCESS_TOKEN
     exec xcodebuild test-without-building -project "$PROJECT" -scheme MeatGeek -testPlan Verify \
-      -destination "id=$udid" -derivedDataPath "$DERIVED" -resultBundlePath "$result" \
+      -destination "id=$udid" "${CACHE_FLAGS[@]}" -resultBundlePath "$result" \
       -only-testing:"MeatGeekLiveUITests/VerifyUITests/$test"
   ) > "$VERIFY_RUN_DIR/state/$test.log" 2>&1 || rc=$?
-  grep -E '^(PASS|FAIL|SKIP|METRIC) |^(Claimed|The cook screen|Stopping|No system alert|Step 4)' "$VERIFY_RUN_DIR/state/$test.log" \
+  grep -E '^(PASS|FAIL|SKIP|METRIC) |^(Claimed|The cook screen|Stopping|No system alert|Step 4)|^the [A-Za-z]+ tab: tapped' "$VERIFY_RUN_DIR/state/$test.log" \
     | tee "$out/steps.log" || true
   if grep -q "Test Case.*$test.*skipped" "$VERIFY_RUN_DIR/state/$test.log"; then
     echo "RESULT SKIP $(grep -m1 -o 'Test skipped.*' "$VERIFY_RUN_DIR/state/$test.log" || echo)"
