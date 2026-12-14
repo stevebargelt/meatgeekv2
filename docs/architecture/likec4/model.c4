@@ -1322,7 +1322,9 @@ model {
         `.github/staged-workflows/` file into `.github/workflows/` (the agent's token cannot write
         there) and fails a stale staged copy; `agent-architecture.yml` proposes one deepening
         opportunity each weekday, where its repository variable allows. Each file is installed
-        from the Kit; change the template there.
+        from the Kit; change the template there. The Kit adds more `agent*.yml` workflows
+        than this list names; the glob in the technology line names them all for the
+        completeness check (#945).
       '''
     }
 
