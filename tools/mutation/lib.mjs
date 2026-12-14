@@ -650,7 +650,10 @@ export function renderComment(
     const staticCount = s.static > 0 ? `, ${s.static} static` : '';
     out.push(
       `**${s.uncovered} uncovered, ${s.survived} survived${staticCount}** on changed lines in ${scope}. ` +
-        'Uncovered: no test runs the line. Survived: tests run it, but none failed when it changed.'
+        'Uncovered: no test runs the line. Survived: tests run it, but none failed when it changed.' +
+        (s.static > 0
+          ? ' Static: it runs at module load; check it by hand (see the note below).'
+          : '')
     );
   }
   out.push('');

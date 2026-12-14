@@ -79,7 +79,8 @@ not a pass for that file.
 2. **Uncovered**: the same as step 1. A test that only runs the line turns `uncovered` into `survived`; it must also
    fail on the mutant. A line no test can reach is often dead code; delete it instead.
 3. **Static**: make the change by hand and run the file's spec. If a test fails, the spec pins the line and nothing
-   is needed (say so in the review); if none fails, add a test as in step 1.
+   is needed (say so in the review, with the command you ran and the test that failed); if none fails, add a test as
+   in step 1.
 4. **Equivalent mutant**, one that behaves exactly like the original for every input: no test can kill it. Here
    `BlockStatement` empties the early return's block, and the `map` below returns `[]` for an empty list too.
    Suppress it on the line above, with the mutator's name (from `findings.json` or the HTML report) and the reason:

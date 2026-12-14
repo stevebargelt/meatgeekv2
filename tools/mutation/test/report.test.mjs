@@ -325,6 +325,8 @@ test('only static rows: no "change no test noticed" advice, only the static note
   entry.mutants = entry.mutants.filter(m => m.static === true);
   const comment = renderComment(staticPlan, reportFindings(staticPlan, { api: r }));
   assert.match(comment, /\*\*0 uncovered, 0 survived, 4 static\*\*/);
+  // The headline defines every status it counts, static included.
+  assert.match(comment, /Static: it runs at module load; check it by hand/);
   assert.doesNotMatch(comment, /Each finding is a change no test noticed/);
   assert.match(comment, /Static: the line runs when its module loads/);
 });
