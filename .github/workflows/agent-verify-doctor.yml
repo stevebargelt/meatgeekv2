@@ -36,11 +36,7 @@ jobs:
           persist-credentials: false
 
       - id: skill
-        run: |
-          # Every verify skill: agent-review's rule judges a change to any of them.
-          skills=$(find .claude/skills -mindepth 2 -maxdepth 2 -path '*/verify-*/SKILL.md' 2>/dev/null | sort | tr '\n' ' ')
-          [[ -n "$skills" ]] || { echo "Doctor: FAIL: no verify skill (.claude/skills/verify-*/SKILL.md)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
-          echo "path=${skills% }" >> "$GITHUB_OUTPUT"
+        run: bash .github/agent-runner/verify-doctor.sh skills
 
       - name: Select Xcode
         if: runner.os == 'macOS'
@@ -282,11 +278,7 @@ jobs:
       # The job's conclusion is the Doctor's: agent-review reads it.
       - name: The Doctor's result
         if: always() && steps.skill.outputs.path != ''
-        run: |
-          set -euo pipefail
-          result=$(head -1 "$RUNNER_TEMP/doctor.txt" 2>/dev/null || echo "FAIL: the agent wrote no result")
-          echo "Doctor: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ "$result" == PASS ]]
+        run: bash .github/agent-runner/verify-doctor.sh result
 
       # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
       - name: Report the usage
