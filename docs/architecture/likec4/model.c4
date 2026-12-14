@@ -1187,7 +1187,10 @@ model {
         cook, sees a reading pushed over SignalR in the live panel, stops the cook and releases
         the device. Prints `METRIC ios-push-ms` (10918 in run 45429145737, from the tap on Start
         to the pushed reading). On a failure it prints the app's request log (each API request's
-        method, path, status and times, never a header, body or query; #656). The leak check runs over the raw log before anything is
+        method, path, status and times, never a header, body or query; #656). When step 1 fails on
+        Microsoft's side it runs the test plan once more (#914); its `retry-report` job comments
+        each run that needed that retry on one GitHub issue, counting such runs over 7 days and
+        labelling the issue `needs-triage` past one. The leak check runs over the raw log before anything is
         uploaded; the `ios-acceptance-screenshots` artifact (named screenshots only, never the
         result bundle) is kept 30 days, on success too.
       '''
