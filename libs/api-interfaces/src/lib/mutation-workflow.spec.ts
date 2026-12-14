@@ -1,5 +1,7 @@
 /**
- * #413 (part of #409): the mutation workflow is a review signal, never a gate.
+ * #413 (part of #409), #975: the mutation workflow. On a pull request it is a
+ * gate on changed lines: it runs on every pull request to main and fails on a
+ * surviving or uncovered mutant there. The nightly run is a report.
  *
  * A repo-tooling invariant that lives here for the same reason as
  * ci-toolchain-pin.spec.ts: api-interfaces runs in CI's lint-and-test matrix.
@@ -16,7 +18,9 @@ import * as yaml from 'js-yaml';
 import { readWorkflow, workflowPath } from './workflow-file.testing';
 
 interface Step {
+  id?: string;
   name?: string;
+  'continue-on-error'?: boolean | string;
   if?: string;
   run?: string;
   uses?: string;
@@ -32,7 +36,7 @@ interface Job {
 }
 interface Workflow {
   on: {
-    pull_request?: { branches?: string[]; paths?: string[] };
+    pull_request?: { branches?: string[]; paths?: string[]; 'paths-ignore'?: string[] };
     schedule?: { cron: string }[];
     workflow_dispatch?: unknown;
   };
@@ -56,16 +60,66 @@ describe('#413: the mutation workflow', () => {
     expect(JSON.stringify(ci)).not.toMatch(/stryker|gremlins|:mutate|tools\/mutation/);
   });
 
-  it('runs on pull requests that change covered TypeScript or Go source, nightly, and by hand', () => {
-    expect(wf.on.pull_request?.paths).toEqual([
-      'apps/api/src/**/*.ts',
-      'apps/web/src/**/*.ts',
-      'apps/web/src/**/*.tsx',
-      'apps/data-pusher/**/*.go',
-      'apps/device-controller/**/*.go',
-    ]);
+  // #975: its pull request job is a required check, and a required check
+  // that never reports blocks the pull request. So no path filter, ever: a
+  // pull request with nothing to mutate runs it and passes.
+  it('runs on every pull request to main, whatever paths it changes, nightly, and by hand', () => {
+    const pr = wf.on.pull_request ?? {};
+    expect(pr.branches).toEqual(['main']);
+    expect({ paths: pr.paths, pathsIgnore: pr['paths-ignore'] }).toEqual({
+      paths: undefined,
+      pathsIgnore: undefined,
+    });
+    expect(wf.jobs['pull-request'].if).toBe(
+      "github.event_name == 'pull_request' && vars.MUTATION_TESTING_DISABLED != 'true'"
+    );
     expect(wf.on.schedule).toHaveLength(1);
     expect(wf.on).toHaveProperty('workflow_dispatch');
+  });
+
+  it('#975: fails the pull request job on a failing mutant, as its last step, after the uploads', () => {
+    const steps = wf.jobs['pull-request'].steps ?? [];
+    const gate = runIndex(steps, 'ci.mjs gate');
+    expect(gate).toBe(steps.length - 1);
+    expect(steps[gate].run).toBe('node tools/mutation/ci.mjs gate --out "$RUNNER_TEMP/mutation"');
+    // It runs only after a mutate step that finished: no `if` that would let
+    // it pass a run that failed, or skip it.
+    expect(steps[gate].if).toBeUndefined();
+    expect(steps[gate]['continue-on-error']).toBeUndefined();
+    expect(runIndex(steps, 'ci.mjs pr')).toBeLessThan(gate);
+  });
+
+  it('#975: plans first and installs only what the plan needs; the mutate and gate steps always run', () => {
+    const steps = wf.jobs['pull-request'].steps ?? [];
+    const plan = steps.findIndex(s => s.id === 'plan');
+    expect(steps[plan].run).toContain('git diff -U0 HEAD^1 HEAD > "$RUNNER_TEMP/pr.diff"');
+    expect(steps[plan].run).toContain('mutation.mjs plan --tools --diff "$RUNNER_TEMP/pr.diff"');
+    expect(steps[plan].run).toContain('>> "$GITHUB_OUTPUT"');
+    expect(steps[plan].if).toBeUndefined();
+    // The runner's own Node plans (tools/mutation needs no install), and the
+    // npm cache is set up only when npm ci will write it.
+    const setupNode = steps.findIndex(s => s.uses?.startsWith('actions/setup-node@'));
+    expect(setupNode).toBe(plan + 1);
+    expect(steps[setupNode].with?.['cache']).toBe(
+      "${{ steps.plan.outputs.stryker == 'true' && 'npm' || '' }}"
+    );
+    const conditions = Object.fromEntries(
+      steps.slice(plan + 1).map(s => [s.name ?? s.uses ?? s.run, s.if ?? null])
+    );
+    expect(conditions).toEqual({
+      'Setup Node.js': null,
+      'Enable corepack (use packageManager-pinned npm)': "steps.plan.outputs.stryker == 'true'",
+      'Install dependencies': "steps.plan.outputs.stryker == 'true'",
+      'Restore the api incremental file': "steps.plan.outputs.stryker == 'true'",
+      'Restore the web incremental file': "steps.plan.outputs.stryker == 'true'",
+      'Setup Go': "steps.plan.outputs.gremlins == 'true'",
+      'Install Gremlins': "steps.plan.outputs.gremlins == 'true'",
+      'Mutate the changed lines': null,
+      'Job summary': '${{ !cancelled() }}',
+      'Upload the comment': '${{ !cancelled() }}',
+      'Upload the StrykerJS and Gremlins reports': 'always()',
+      'Fail on a surviving or uncovered mutant': null,
+    });
   });
 
   it('#417: sets up Go and installs a pinned Gremlins before it mutates, and uploads its reports', () => {
@@ -151,7 +205,7 @@ describe('#413: the mutation workflow', () => {
 
   it('mutates only the changed lines on a pull request and the whole project nightly', () => {
     const pr = wf.jobs['pull-request'].steps ?? [];
-    expect(pr[runIndex(pr, 'ci.mjs pr')].run).toContain('git diff -U0 HEAD^1 HEAD');
+    expect(pr[runIndex(pr, 'ci.mjs pr')].run).toContain('--diff "$RUNNER_TEMP/pr.diff"');
     const nightly = wf.jobs['nightly'].steps ?? [];
     expect(nightly[runIndex(nightly, 'nx run')].run).toBe('npx nx run "$PROJECT:mutate"');
   });

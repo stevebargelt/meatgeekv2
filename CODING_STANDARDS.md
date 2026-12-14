@@ -92,11 +92,14 @@ Pull request CI only builds that proof, so #889's change first ran, and failed (
 
 ## Changed lines kill their mutants
 
-Every uncovered or surviving mutant the mutation comment lists on a changed line is a finding. Fix it with a test that
-fails on that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input),
-with `// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on
-the line, so each must be equivalent; never `all`, never file-wide. The review names
-every suppression. See [mutation testing](docs/development/mutation-testing.md).
+A surviving or uncovered mutant on a changed line fails the pull request's `mutation pull request` check (#975), which
+names each by file, line and mutator; the builder fixes it before the review starts. Fix it with a test that fails on
+that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input), with
+`// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on the
+line, so each must be equivalent; never `all`, never file-wide. A suppression with no reason fails the check too. A Go
+mutant is suppressed by a row in its package's table in the mutation testing doc. A static survivor (#965) is listed
+and does not fail it. The comment lists every suppression with its reason. See
+[mutation testing](docs/development/mutation-testing.md).
 
 ## State survives the app's lifecycle
 

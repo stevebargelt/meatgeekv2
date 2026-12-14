@@ -1266,10 +1266,11 @@ model {
       #live
       technology '.github/workflows/mutation.yml, StrykerJS, Gremlins'
       description '''
-        A review signal, never a gate (#413, #417): no required check waits on it. On a pull
-        request that changes `apps/api/src`, `apps/web/src` or a Go file of the data-pusher or the
-        device-controller, it mutates only the changed lines and posts or updates one comment
-        listing the uncovered and surviving mutants. Nightly at 06:47 UTC and by hand, each whole
+        On every pull request, a gate on changed lines (#413, #417, #975): it mutates only the
+        lines the pull request changes in `apps/api/src`, `apps/web/src` or a Go file of the
+        data-pusher or the device-controller, fails on a surviving or uncovered mutant with no
+        suppression that gives its reason, passes with nothing to mutate, and posts or updates one
+        comment listing the mutants and which ones fail. Nightly at 06:47 UTC and by hand, each whole
         TypeScript project, incrementally, and uploads the StrykerJS reports. The repository
         variable `MUTATION_TESTING_DISABLED` turns it off.
       '''

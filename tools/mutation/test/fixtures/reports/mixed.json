@@ -125,6 +125,7 @@
         {
           "id": "8",
           "status": "Ignored",
+          "statusReason": "fixture: returning false here is the early return above",
           "mutatorName": "BooleanLiteral",
           "location": {
             "start": {

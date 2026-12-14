@@ -47,6 +47,18 @@ test('plan reads the diff from stdin, and --project prints only the --mutate val
   assert.equal(none.stdout, '\n');
 });
 
+// #975: the workflow runs on every pull request and sets up only the tools
+// the plan needs, from these lines in $GITHUB_OUTPUT.
+test('plan --tools prints which tools the plan needs, for $GITHUB_OUTPUT', () => {
+  const tools = name => cli(['plan', '--tools', '--diff', path.join(DIFFS, name)]);
+  assert.equal(tools('changed.diff').stdout, 'stryker=true\ngremlins=false\n');
+  assert.equal(tools('go.diff').stdout, 'stryker=false\ngremlins=true\n');
+  assert.equal(tools('test-files.diff').stdout, 'stryker=false\ngremlins=false\n');
+  const both = cli(['plan', '--tools', '--project', 'api'], '');
+  assert.equal(both.status, 2);
+  assert.match(both.stderr, /one or the other/);
+});
+
 test('report prints the comment and writes the summary and findings JSON', () =>
   withTmp(dir => {
     const plan = path.join(dir, 'plan.json');
@@ -85,8 +97,14 @@ test('report prints the comment and writes the summary and findings JSON', () =>
       runtimeMs: 65000,
       missing: [],
       findings: 28,
+      failing: 28,
+      static: 0,
+      suppressed: 0,
     });
-    assert.equal(JSON.parse(readFileSync(findings, 'utf8')).length, 28);
+    const written = JSON.parse(readFileSync(findings, 'utf8'));
+    assert.equal(written.length, 28);
+    // #975: each finding says whether it fails the check, for `ci.mjs gate`.
+    assert.deepEqual([...new Set(written.map(f => f.fails))], [true]);
   }));
 
 test('report on an empty plan prints the nothing-to-mutate comment without a report', () =>
@@ -96,7 +114,7 @@ test('report on an empty plan prints the nothing-to-mutate comment without a rep
     const summary = path.join(dir, 'summary.json');
     const r = cli(['report', '--plan', plan, '--summary', summary]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^Nothing to mutate:/m);
+    assert.match(r.stdout, /^\*\*This check passes\.\*\* Nothing to mutate:/m);
     const s = JSON.parse(readFileSync(summary, 'utf8'));
     assert.equal(s.nothingToMutate, true);
     assert.equal(s.mutants, 0);
