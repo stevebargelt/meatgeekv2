@@ -10,9 +10,11 @@
 // waiting at most ATTEMPT_S, for at most LIMIT_S in all. Every route sits
 // behind Easy Auth, so without a token the answer is its 401; Easy Auth runs
 // on the Function App's instance, so any answer below 500 means the front end
-// has an instance serving the app. A 5xx (the front end's 502 or 503 while
-// one starts), a dropped connection or no answer within ATTEMPT_S is asked
-// again.
+// has an instance serving the app. It does not mean a function ran: the 401
+// never reaches the Functions host (App Insights logs no 401 request), so the
+// Node worker's own start-up, 2.6 s in #932, is still the app's first
+// request's. A 5xx (the front end's 502 or 503 while one starts), a dropped
+// connection or no answer within ATTEMPT_S is asked again.
 //
 // Prints one line, which the workflow's filter and run summary keep:
 //   PASS 0. api warm after <s> s (GET /health/cosmos answered <status>)
