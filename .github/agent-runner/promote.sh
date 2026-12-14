@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
-# promote.sh — the steps of agent-promote.yml around promote.py, run from a checkout of the app.
-# Each one calls promote.py from this script's own folder.
+# promote.sh — the steps of agent-promote.yml around promote.py. next and tell run from a checkout
+# of main and call promote.py from this script's own folder; the prove, approve and promote jobs
+# read this file from the default branch into $RUNNER_TEMP and run it from there.
 #
+#   promote.sh dev     the commit dev runs: the newest successful run of DEPLOY_WF on BRANCH whose
+#                      acceptance (or verify, smoke, test) job ran, as a deploy also ends "success"
+#                      when it skips (any job counts when none is named so). Writes sha= to
+#                      GITHUB_OUTPUT, or nothing when no deploy deployed or that commit's dev-proven
+#                      is already success or failure (proving it again would move its red_since)
+#   promote.sh record  records dev-proven on SHA from SUITE (the suite's outcome) and the [dev]
+#                      items, linking RUN_URL: promote.py record, from the checkout of that commit
+#   promote.sh approve the owner's approve on issue ISSUE (body BODY): records promotion-approved
+#                      on the commit its <!-- promotion-hold: <sha> --> names and closes the issue;
+#                      fails when it names none
+#   promote.sh prod    runs the prod environment's PROMOTE_COMMAND (SHA and PROMOTE_SECRET set);
+#                      fails when there is none
+#   promote.sh promoted records prod-promoted on SHA, linking RUN_URL
 #   promote.sh suite   the standing suite against dev: runs DEV_PROOF_COMMAND (DEV_PROOF_SECRET is
 #                      in its environment). With no command, warns that only the [dev] items prove
 #                      the commit, and passes
@@ -14,6 +28,48 @@
 set -euo pipefail
 
 p="$(dirname "$0")/promote.py"
+
+dev() {
+  local sha="" run ran decided
+  for run in $(gh run list -R "$GITHUB_REPOSITORY" --workflow "$DEPLOY_WF" --branch "$BRANCH" --status success \
+                 --limit 10 --json databaseId,headSha -q '.[] | "\(.databaseId):\(.headSha)"'); do
+    ran=$(gh run view "${run%%:*}" -R "$GITHUB_REPOSITORY" --json jobs --jq '
+      [.jobs[] | select(.name | test("accept|verif|smoke|test"; "i"))] as $a
+      | (if ($a | length) > 0 then $a else .jobs end)
+      | map(select(.conclusion != "skipped")) | length')
+    if (( ran > 0 )); then sha="${run#*:}"; break; fi
+  done
+  [[ -n "$sha" ]] || { echo "no deploy of $BRANCH that deployed: nothing to prove"; exit 0; }
+  decided=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/statuses?per_page=100" \
+    -q '[.[] | select(.context == "dev-proven")][0].state // ""')
+  if [[ "$decided" == success || "$decided" == failure ]]; then echo "$sha is already dev-proven $decided"; exit 0; fi
+  echo "dev runs $sha"
+  echo "sha=$sha" >> "$GITHUB_OUTPUT"
+}
+
+record() {
+  python3 .github/agent-runner/owner-checks.py list --kind dev > "$RUNNER_TEMP/items.jsonl"
+  python3 .github/agent-runner/promote.py record "$SHA" "$SUITE" "$RUNNER_TEMP/items.jsonl" "$RUN_URL"
+}
+
+approve() {
+  local sha
+  sha="$(sed -nE 's/.*<!-- promotion-hold: ([0-9a-f]{40}) -->.*/\1/p' <<<"$BODY" | head -1)"
+  [[ -n "$sha" ]] || { echo "::error::issue #$ISSUE names no commit"; exit 1; }
+  gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=success -f context=promotion-approved \
+    -f description="The owner approved promoting this one-way door (#$ISSUE)" >/dev/null
+  gh issue close "$ISSUE" -R "$GITHUB_REPOSITORY" --reason completed --comment "Approved: promotion goes on."
+}
+
+prod() {
+  [[ -n "$PROMOTE_COMMAND" ]] || { echo "::error::the prod environment has no PROMOTE_COMMAND variable"; exit 1; }
+  bash -c "$PROMOTE_COMMAND"
+}
+
+promoted() {
+  gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=prod-promoted \
+    -f target_url="$RUN_URL" -f description="Promoted to prod" >/dev/null
+}
 
 suite() {
   if [[ -z "$DEV_PROOF_COMMAND" ]]; then echo "::warning::no DEV_PROOF_COMMAND variable: only the [dev] items prove this commit"; exit 0; fi
@@ -36,6 +92,6 @@ tell() {
 }
 
 case "${1:-}" in
-  suite|next|tell) "$1" ;;
-  *) echo "usage: promote.sh suite|next|tell" >&2; exit 2 ;;
+  dev|record|approve|prod|promoted|suite|next|tell) "$1" ;;
+  *) echo "usage: promote.sh dev|record|approve|prod|promoted|suite|next|tell" >&2; exit 2 ;;
 esac

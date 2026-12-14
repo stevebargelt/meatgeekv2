@@ -8,7 +8,7 @@
 #
 # Environment: REPO, ISSUE, RUN_URL, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, and pick-runner.sh's.
 # Writes issue=, ready=true|false and, when ready, runner= to $GITHUB_OUTPUT. Exits 0 whether or
-# not the issue is ready; 1 when ISSUE is not a number.
+# not the issue is ready; 1 when ISSUE is not a number or its blockers could not be read.
 # Installed by the Kit's runners/github-actions/bin/install-agent-action; change it there.
 
 set -euo pipefail
@@ -27,13 +27,19 @@ fi
 [[ "$labels" == *",ready-for-agent,"* ]] || skip "it is not labelled ready-for-agent"
 [[ "$labels" != *",ready-for-human,"* ]] || skip "it is labelled ready-for-human"
 
-native=$(gh api "repos/$REPO/issues/$ISSUE/dependencies/blocked_by" --paginate --jq '.[].number' || true)
-text=$(gh api "repos/$REPO/issues/$ISSUE" --jq '.body // ""' | grep -iE '^\W*blocked by\W*:' | grep -oE "#[0-9]+" | tr -d "#" || true)
+blockers=$("$(dirname "$0")/dependencies.sh" blocked-by "$ISSUE") || {
+  echo "Not starting #$ISSUE: its blockers could not be read (the log says which read failed). Re-run this job, or take ready-for-agent off and add it again, to retry." | tee -a "$GITHUB_STEP_SUMMARY"
+  echo "::error::could not read #$ISSUE's blockers"
+  exit 1
+}
 open=""
-# shellcheck disable=SC2086 # word splitting is the point: one number per word
-for b in $(printf '%s\n' $native $text | sort -un); do
-  [[ "$b" == "$ISSUE" ]] && continue
-  read -r bs reason < <(gh api "repos/$REPO/issues/$b" --jq '"\(.state) \(.state_reason // "none")"')
+for b in $blockers; do
+  blocker=$(gh api "repos/$REPO/issues/$b" --jq '"\(.state) \(.state_reason // "none")"') || {
+    echo "Not starting #$ISSUE: the state of its blocker #$b could not be read. Re-run this job, or take ready-for-agent off and add it again, to retry." | tee -a "$GITHUB_STEP_SUMMARY"
+    echo "::error::could not read the state of #$ISSUE's blocker #$b"
+    exit 1
+  }
+  read -r bs reason <<<"$blocker"
   [[ "$bs" == closed && "$reason" == completed ]] || open+=" #$b($bs${reason:+, $reason})"
 done
 [[ -z "$open" ]] || skip "blocked by$open"

@@ -9,7 +9,10 @@
 # build runs in the `vercel-preview-build` job (not `build`, a context apps require of their CI),
 # on its own runner, with no environment and no GitHub secrets (only the Preview environment
 # variables a preview build reads): code it runs cannot reach a later step that holds the token (through $GITHUB_ENV, $GITHUB_PATH or a
-# patched CLI), because no later step on that runner holds it. No job here runs Claude.
+# patched CLI), because no later step on that runner holds it. No job here runs Claude. The
+# settings and deploy jobs run .github/agent-runner/vercel-preview.sh as the default branch holds
+# it, read with the read-only token, never the pull request's copy. clean deletes inline, so no
+# read stands between a run and the deletion.
 #   settings  vercel pull: the project's Preview settings and environment variables, as an artifact
 #   vercel-preview-build  vercel build of the head commit with those settings, as an artifact
 #   deploy    vercel deploy --prebuilt of that build; comments its URL
@@ -49,7 +52,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: vercel-preview
-    permissions: {}
+    permissions:
+      contents: read
     env:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
@@ -62,20 +66,22 @@ jobs:
       - name: Install the Vercel CLI
         run: npm install --global vercel@latest
 
-      # No checkout: vercel pull reads the project from Vercel by its IDs.
+      # vercel-preview.sh as the default branch holds it, never the pull request's: its code
+      # must not run beside the token.
+      - name: Read vercel-preview.sh from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/agent-runner/vercel-preview.sh?ref=$BRANCH"
+          -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/vercel-preview.sh"
+
+      # No checkout: vercel pull reads the project from Vercel by its IDs. It refuses without the
+      # token or either ID.
       - name: Read the project's Preview settings
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          set -euo pipefail
-          [[ -n "$VERCEL_TOKEN" ]] || { echo "::error::the vercel-preview environment has no VERCEL_TOKEN secret"; exit 1; }
-          # Without both IDs, vercel pull --yes would link (or set up) a project of its own here,
-          # and deploy would upload the pull request's build to it.
-          for v in VERCEL_ORG_ID VERCEL_PROJECT_ID; do
-            [[ -n "${!v}" ]] || { echo "::error::the vercel-preview environment has no $v variable"; exit 1; }
-          done
-          mkdir -p "$RUNNER_TEMP/settings" && cd "$RUNNER_TEMP/settings"
-          vercel pull --yes --environment=preview --token="$VERCEL_TOKEN"
+        run: bash "$RUNNER_TEMP/vercel-preview.sh" settings
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -130,6 +136,7 @@ jobs:
     timeout-minutes: 15
     environment: vercel-preview
     permissions:
+      contents: read
       pull-requests: write
     env:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
@@ -157,17 +164,22 @@ jobs:
       - name: Install the Vercel CLI
         run: npm install --global vercel@latest
 
+      # vercel-preview.sh as the default branch holds it, never the pull request's: its code
+      # must not run beside the token.
+      - name: Read vercel-preview.sh from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/agent-runner/vercel-preview.sh?ref=$BRANCH"
+          -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/vercel-preview.sh"
+
       - name: Deploy the preview
         id: deploy
         working-directory: ${{ runner.temp }}/deploy
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          set -euo pipefail
-          url="$(vercel deploy --prebuilt --token="$VERCEL_TOKEN" | tail -1)"
-          [[ "$url" == https://* ]] || { echo "::error::vercel deploy printed no URL: $url"; exit 1; }
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "Preview: $url"
+        run: bash "$RUNNER_TEMP/vercel-preview.sh" deploy
 
       - name: Comment the preview URL
         env:
@@ -176,17 +188,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
           URL: ${{ steps.deploy.outputs.url }}
-        run: |
-          set -euo pipefail
-          body="$(printf '<!-- vercel-preview sha=%s -->\nVercel preview of %s: %s' "$SHA" "${SHA:0:7}" "$URL")"
-          # Only this workflow's own comment: one anyone else wrote is never edited or trusted.
-          id="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- vercel-preview "))) | .id' | tail -1)"
-          if [[ -n "$id" ]]; then
-            gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" > /dev/null
-          else
-            gh api "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null
-          fi
+        run: bash "$RUNNER_TEMP/vercel-preview.sh" comment
 
   # The artifacts hold the project's Preview environment variables (a public repository's
   # artifacts are public): they go as soon as the run ends, however it ended.
@@ -198,6 +200,8 @@ jobs:
     permissions:
       actions: write
     steps:
+      # Inline, not vercel-preview.sh: it decides nothing, and a read of the script that failed
+      # would leave the artifacts up.
       - name: Delete the run's artifacts
         env:
           GH_TOKEN: ${{ github.token }}
