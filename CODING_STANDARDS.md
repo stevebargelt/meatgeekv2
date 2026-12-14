@@ -96,7 +96,8 @@ Every uncovered or surviving mutant the mutation comment lists on a changed line
 fails on that mutant, or, only for an equivalent mutant (one that behaves exactly like the original for every input),
 with `// Stryker disable next-line <Mutator>: <why it is equivalent>`, which ignores every mutant that mutator makes on
 the line, so each must be equivalent; never `all`, never file-wide. The review names
-every suppression. See [mutation testing](docs/development/mutation-testing.md).
+every suppression. A `static` row (code that runs at module load) is checked by hand: make the change, run the spec;
+a test that fails settles it, otherwise add one. See [mutation testing](docs/development/mutation-testing.md).
 
 ## State survives the app's lifecycle
 

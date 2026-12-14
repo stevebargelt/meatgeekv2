@@ -81,6 +81,7 @@ test('report prints the comment and writes the summary and findings JSON', () =>
       survived: 25,
       uncovered: 3,
       invalid: 0,
+      static: 0,
       score: 0,
       runtimeMs: 65000,
       missing: [],

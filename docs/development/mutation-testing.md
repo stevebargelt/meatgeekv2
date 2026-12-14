@@ -5,7 +5,10 @@ string to `""`) and runs the tests. Each change is a **mutant**. A mutant the te
 pass on is a change no test notices, and on a line the pull request changed it is a **finding**:
 
 - **uncovered** (`NoCoverage`): no test runs the line at all;
-- **survived** (`Survived`): tests run the line, but none fails when it changes.
+- **survived** (`Survived`): tests run the line, but none fails when it changes;
+- **static** (`Static`, #965): a survivor on code that runs when its module loads, such as a module-level constant.
+  StrykerJS ran it only against tests that load the module inside a test, not the spec that imports it at file load,
+  so it cannot tell whether a test pins the line.
 
 It covers `api` and `web` (`COVERED_PROJECTS` in [`tools/mutation/lib.mjs`](../../tools/mutation/lib.mjs)). It is a
 review signal, never a merge gate: the review agent acts on each finding (see
@@ -75,7 +78,9 @@ not a pass for that file.
 <project>:mutate --mutate <file>:<line>-<line>` to see it killed.
 2. **Uncovered**: the same as step 1. A test that only runs the line turns `uncovered` into `survived`; it must also
    fail on the mutant. A line no test can reach is often dead code; delete it instead.
-3. **Equivalent mutant**, one that behaves exactly like the original for every input: no test can kill it. Here
+3. **Static**: make the change by hand and run the file's spec. If a test fails, the spec pins the line and nothing
+   is needed (say so in the review); if none fails, add a test as in step 1.
+4. **Equivalent mutant**, one that behaves exactly like the original for every input: no test can kill it. Here
    `BlockStatement` empties the early return's block, and the `map` below returns `[]` for an empty list too.
    Suppress it on the line above, with the mutator's name (from `findings.json` or the HTML report) and the reason:
 

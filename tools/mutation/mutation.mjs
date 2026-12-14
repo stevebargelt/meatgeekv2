@@ -136,7 +136,15 @@ if (command === 'plan') {
       ? { nothingToMutate: false, ...result.summary, findings: result.findings.length }
       : {
           nothingToMutate: true,
-          ...{ mutants: 0, killed: 0, timeout: 0, survived: 0, uncovered: 0, invalid: 0 },
+          ...{
+            mutants: 0,
+            killed: 0,
+            timeout: 0,
+            survived: 0,
+            uncovered: 0,
+            invalid: 0,
+            static: 0,
+          },
           ...{ score: null, runtimeMs: null, missing: [], findings: 0 },
         };
     writeFileSync(opts.summary, JSON.stringify(summary, null, 2) + '\n');
