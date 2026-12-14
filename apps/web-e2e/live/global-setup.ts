@@ -39,10 +39,16 @@ export function warmApi(
     return;
   }
   const status = run([API_WARM_SCRIPT, base]);
-  if (status !== 0) {
+  if (status === 1) {
     throw new ApiColdError(
-      `The API at ${base} did not answer within 3 min (api-warm exited ${status ?? 'by a signal'}); ` +
+      `The API at ${base} did not answer within 3 min (api-warm exited 1); ` +
         'its FAIL 0 line is above. No browser was started.'
+    );
+  }
+  if (status !== 0) {
+    // 2: api-warm refused the URL; null: it was killed. Neither printed FAIL 0.
+    throw new Error(
+      `api-warm could not check the API at ${base} (exited ${status ?? 'by a signal'}). No browser was started.`
     );
   }
 }

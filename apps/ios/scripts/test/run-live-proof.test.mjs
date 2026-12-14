@@ -105,21 +105,22 @@ const WARM_FAIL = 'FAIL 0. the API did not answer within 3 min (GET /health/cosm
  * plutil, xcrun and node, as every run here needs them. `container`, when
  * given, is what `simctl get_app_container` answers. node stands for
  * api-warm.mjs (#932): it records its arguments in node-calls.txt and
- * passes, or with `warmFails` prints api-warm's FAIL 0 line and exits 1.
+ * passes; with `warmExit` 1 it prints api-warm's FAIL 0 line and exits 1, and
+ * with 2 it exits 2 as api-warm does on a URL it refuses.
  */
-function standIns(bin, container, { warmFails = false } = {}) {
+function standIns(bin, container, { warmExit = 0 } = {}) {
+  const warm = {
+    0: `echo '${WARM_PASS}'`,
+    1: `echo '${WARM_FAIL}'; exit 1`,
+    2: `echo 'api-warm: the API base URL must be an http(s) URL' >&2; exit 2`,
+  }[warmExit];
   // plutil -extract KEY raw -o - FILE: the built app's API base URL, and
   // `claimed` for the stand-in claim-code's state.
   executable(
     join(bin, 'plutil'),
     `case "$*" in *MeatGeekAPIBaseURL*) echo '${API_BASE_URL}' ;; *) echo claimed ;; esac`
   );
-  executable(
-    join(bin, 'node'),
-    `echo "$*" >> '${join(dirname(bin), 'node-calls.txt')}'; ${
-      warmFails ? `echo '${WARM_FAIL}'; exit 1` : `echo '${WARM_PASS}'`
-    }`
-  );
+  executable(join(bin, 'node'), `echo "$*" >> '${join(dirname(bin), 'node-calls.txt')}'; ${warm}`);
   executable(
     join(bin, 'xcrun'),
     [
@@ -413,7 +414,7 @@ describe('run-live-proof.sh: the count of requests sent once more (#919)', () =>
 // #932: before the test launches the app, api-warm.mjs (the stand-in node)
 // waits for the API the built app calls. Its PASS 0 or FAIL 0 line is printed
 // as is, for the workflow's filter; on FAIL the test never starts.
-function runWarm({ warmFails, plist = true }) {
+function runWarm({ warmExit = 0, plist = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'run-live-proof-'));
   roots.push(root);
   const bin = join(root, 'bin');
@@ -432,7 +433,7 @@ function runWarm({ warmFails, plist = true }) {
       'esac',
     ].join('\n')
   );
-  standIns(bin, undefined, { warmFails });
+  standIns(bin, undefined, { warmExit });
   if (!plist) {
     // The stand-in plutil finds no API base URL.
     executable(
@@ -455,7 +456,7 @@ function runWarm({ warmFails, plist = true }) {
 
 describe('run-live-proof.sh: the API answers before the app launches (#932)', () => {
   it("asks api-warm.mjs for the built app's API base URL, prints its PASS 0 line, then starts the test", () => {
-    const { status, stdout, nodeCalls, testStarted } = runWarm({ warmFails: false });
+    const { status, stdout, nodeCalls, testStarted } = runWarm();
     assert.equal(status, 0, stdout);
     assert.equal(nodeCalls.length, 1, stdout);
     assert.match(
@@ -467,7 +468,7 @@ describe('run-live-proof.sh: the API answers before the app launches (#932)', ()
   });
 
   it('the API never answered: prints FAIL 0, never starts the test, exits 1', () => {
-    const { status, stdout, testStarted } = runWarm({ warmFails: true });
+    const { status, stdout, testStarted } = runWarm({ warmExit: 1 });
     assert.equal(status, 1, stdout);
     assert.ok(stdout.split('\n').includes(WARM_FAIL), stdout);
     assert.match(
@@ -478,10 +479,21 @@ describe('run-live-proof.sh: the API answers before the app launches (#932)', ()
   });
 
   it('a built app with no API base URL: a setup failure (2), naming the key', () => {
-    const { status, stderr, nodeCalls, testStarted } = runWarm({ warmFails: false, plist: false });
+    const { status, stderr, nodeCalls, testStarted } = runWarm({ plist: false });
     assert.equal(status, 2, stderr);
     assert.match(stderr, /has no MeatGeekAPIBaseURL$/m);
     assert.equal(nodeCalls.length, 0);
+    assert.equal(testStarted, false);
+  });
+
+  it('api-warm refused the URL (exit 2): a setup failure (2), not "the API did not answer"', () => {
+    const { status, stdout, stderr, testStarted } = runWarm({ warmExit: 2 });
+    assert.equal(status, 2, stderr);
+    assert.match(
+      stderr,
+      /^run-live-proof: api-warm could not run against .* \(exited 2\); the test did not start$/m
+    );
+    assert.doesNotMatch(stdout, /did not answer/);
     assert.equal(testStarted, false);
   });
 });

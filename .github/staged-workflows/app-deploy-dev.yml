@@ -740,7 +740,8 @@ jobs:
             echo
             if [ -s "$LOG" ]; then
               echo '```'
-              # PASS/FAIL/SKIP lines (live/step-reporter.ts), METRIC lines
+              # PASS/FAIL/SKIP lines (live/step-reporter.ts, and global
+              # setup's `PASS 0. api warm` or `FAIL 0.`, #932), METRIC lines
               # (e.g. `METRIC web-push-ms 1840`), and Playwright's own
               # "1 passed (3.1m)" style summary. Colour codes stripped.
               sed -E 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -E \

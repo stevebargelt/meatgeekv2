@@ -38,10 +38,13 @@ describe('warmApi (#932)', () => {
     );
   });
 
-  it('killed by a signal: throws too', () => {
-    const s = setup(null);
+  it.each([
+    [2, 'exited 2'],
+    [null, 'exited by a signal'],
+  ])('api-warm exited %p without a FAIL 0 line: throws, not as "did not answer"', (status, why) => {
+    const s = setup(status);
     expect(() => warmApi({ ACCEPTANCE_API_BASE_URL: BASE }, s.run, s.log)).toThrow(
-      /api-warm exited by a signal/
+      new Error(`api-warm could not check the API at ${BASE} (${why}). No browser was started.`)
     );
   });
 

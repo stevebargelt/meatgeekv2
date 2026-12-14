@@ -17,7 +17,8 @@
 #      waits for its first one;
 #   5b. waits up to 3 min for the API the built app calls to answer
 #      (api-warm.mjs, #932): `PASS 0. api warm after <s> s`, or
-#      `FAIL 0. the API did not answer within 3 min` and exit 1;
+#      `FAIL 0. the API did not answer within 3 min` and exit 1 (exit 2
+#      when api-warm refuses the built app's URL);
 #   6. runs the test plan (`xcodebuild test-without-building -testPlan Live`)
 #      with the test's inputs as TEST_RUNNER_MEATGEEK_LIVE_* variables, and
 #      meanwhile answers the proof's background step (#879): once the test
@@ -324,10 +325,12 @@ api_base_url="$(plutil -extract MeatGeekAPIBaseURL raw -o - "$app_plist" 2>/dev/
 [ -n "$api_base_url" ] || fail "the built app's Info.plist (${app_plist:-not found under $DERIVED_DATA}) has no MeatGeekAPIBaseURL"
 warm_rc=0
 node "$REPO_ROOT/apps/ios/scripts/api-warm.mjs" "$api_base_url" || warm_rc=$?
-if [ "$warm_rc" -ne 0 ]; then
-  note "the API at $api_base_url did not answer (api-warm exited $warm_rc); the test did not start"
+if [ "$warm_rc" -eq 1 ]; then
+  note "the API at $api_base_url did not answer (api-warm exited 1); the test did not start"
   exit 1
 fi
+# Anything else (2: the plist's URL is not an http(s) URL) is a setup problem.
+[ "$warm_rc" -eq 0 ] || fail "api-warm could not run against \"$api_base_url\" (exited $warm_rc); the test did not start"
 
 # 6. The proof. Exported in a subshell, so only xcodebuild's environment holds
 # them; xcodebuild passes TEST_RUNNER_<NAME> to the test runner as <NAME>.
