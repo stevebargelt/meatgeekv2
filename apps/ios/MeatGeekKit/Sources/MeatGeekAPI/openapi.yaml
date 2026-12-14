@@ -3857,13 +3857,26 @@ components:
       type: string
       description: |
         #297: a Device's state (GLOSSARY.md). `live`: its latest Reading is at
-        most 3 reading intervals old (`configuration.pollingInterval`, 30 s when
-        unset), whatever IoT Hub says. `online`: not Live, and IoT Hub says it is
-        connected. `offline`: not Live, and IoT Hub says it is not connected.
+        most `LiveWindowIntervals` (3) reading intervals old
+        (`configuration.pollingInterval`, 30 s when unset), whatever IoT Hub
+        says. `online`: not Live, and IoT Hub says it is connected. `offline`:
+        not Live, and IoT Hub says it is not connected.
       enum:
         - live
         - online
         - offline
+    LiveWindowIntervals:
+      type: integer
+      description: |
+        #955: the Live window, in reading intervals. A Device is Live while its
+        latest Reading is at most this many reading intervals old
+        (`configuration.pollingInterval`): 90 s at the default 30 s interval.
+        This is the number's one source: the API's Live judgement reads it
+        (`LIVE_WINDOW_INTERVALS` in libs/api-specs), and a client reads it here
+        rather than keep its own copy. No message carries it: it is a constant
+        of the contract, so its one allowed value is the value.
+      enum:
+        - 3
     DeviceLiveness:
       type: object
       description: |

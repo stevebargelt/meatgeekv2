@@ -18,7 +18,8 @@
             "output": "spec"
           }
         ]
-      }
+      },
+      "dependsOn": ["generate-types"]
     },
     "lint": {
       "executor": "nx:run-commands",
@@ -34,7 +35,8 @@
       ],
       "options": {
         "command": "node tools/lint-baseline/check.mjs libs/api-specs && npx knip --no-config-hints"
-      }
+      },
+      "dependsOn": ["generate-types"]
     },
     "test": {
       "executor": "@nx/jest:jest",
@@ -54,7 +56,8 @@
           "ci": true,
           "coverage": true
         }
-      }
+      },
+      "dependsOn": ["generate-types"]
     },
     "validate-spec": {
       "executor": "nx:run-commands",
