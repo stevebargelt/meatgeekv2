@@ -81,7 +81,9 @@ enum LiveBound {
     /// a claim stores the default), then reads the Device's state at its next
     /// re-read of GET /devices (`deviceRereadInterval`, 30 s): 120 s, and 30 s
     /// for that request on a cold Function App. Step 6's rollup wait and its
-    /// chart check spend about 40 s of it, so step 7 adds at most about 110 s.
+    /// chart check spend about 40 s of it, so step 7 adds at most about 110 s;
+    /// when 6d waits out a late rollup (#960) they can spend all of it
+    /// (`rollupCap`), and step 7 then takes one look at the badge.
     static let leftLive: TimeInterval = 150
     /// #881: how much older than the runner's `sent` the burst's Readings can
     /// be: stamped from when its simdevice started, which connects to IoT Hub
