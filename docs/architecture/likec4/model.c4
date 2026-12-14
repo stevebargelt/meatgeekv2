@@ -1241,7 +1241,7 @@ model {
       technology '.github/workflows/vercel-preview-env.yml, Vercel CLI, environment vercel-preview'
       description '''
         Lists the Vercel project's Preview environment variables by name, a URL by its host only,
-        and fails when one points at a prod host (#969). The web build reads none of them (its API
+        and fails when a value names prod (#969). The web build reads none of them (its API
         and sign-in come from `apps/web/public/config.json`), so this is the record. Runs on the
         push that changes it and by hand.
       '''
@@ -1460,6 +1460,7 @@ model {
   team -> delivery.testRepeat 'pull requests'
   team -> delivery.agents 'labels issues ready-for-agent, reads and merges the agents\' pull requests'
   delivery.webDeploy -> vercel 'vercel build --prod, then vercel deploy --prebuilt --prod'
+  delivery.previewEnv -> vercel 'vercel pull --environment=preview (names and URL hosts only)'
   delivery.collectorRelease -> meatgeek.edge.otelcol 'release collector-v<version>, installed by onboarding (onboard-pi.sh)'
   delivery.apply -> meatgeek 'terraform apply (dev)'
   delivery.deploy -> meatgeek.cloud.api 'publishes the bundle'

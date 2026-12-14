@@ -20,8 +20,13 @@ const config = result.config;
 
 /** The dev Function App (Terraform: meatgeek-v2-dev-func-<suffix>). */
 const DEV_API_HOST = /^meatgeek-v2-dev-func-[0-9a-f]+\.azurewebsites\.net$/;
-/** The tenant the dev API and dev sign-in use (verify-meatgeek's doctor). */
-const DEV_TENANT = '7466b411-ac2e-49a0-b5d5-b1e866d26bac';
+/** The dev API's Easy Auth settings, as Terraform applies them to dev. */
+const devTfvars = readFileSync(join(WEB, '../infrastructure/environments/dev.tfvars'), 'utf8');
+function tfvar(name: string): string {
+  const match = new RegExp(`^${name}\\s*=\\s*"([^"]+)"`, 'm').exec(devTfvars);
+  if (!match) throw new Error(`dev.tfvars sets no ${name}`);
+  return match[1];
+}
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
@@ -32,9 +37,10 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('what a preview build reads', () => {
-  it('reads no environment variable in the app or its HTML', () => {
+  it('reads no environment variable in the app, its build plugins or its HTML', () => {
     const files = [
       ...sourceFiles(join(WEB, 'src')),
+      ...sourceFiles(join(WEB, 'build')),
       join(WEB, 'index.html'),
       join(WEB, 'silent-renew.html'),
     ];
@@ -62,8 +68,8 @@ describe('public/config.json, which every preview serves', () => {
     expect(url.hostname).not.toMatch(/prod/);
   });
 
-  it('signs in through the dev tenant', () => {
-    expect(config.tenantId).toBe(DEV_TENANT);
-    expect(config.apiScope).toMatch(/^api:\/\/[0-9a-f-]+\/access_as_user$/);
+  it('signs in with the tenant and for the API registration that dev Easy Auth accepts', () => {
+    expect(config.tenantId).toBe(tfvar('functions_auth_tenant_id'));
+    expect(config.apiScope).toBe(`api://${tfvar('functions_auth_client_id')}/access_as_user`);
   });
 });
