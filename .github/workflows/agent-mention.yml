@@ -17,7 +17,12 @@ permissions:
   pull-requests: write
   issues: write
   id-token: write
-  actions: read
+  # write: a run that skipped because its pull request's branch is behind starts agent-update-branch.
+  actions: write
+  # wait-checks.sh reads checks with this token (CHECKS_TOKEN): the Claude App's gets 403 on a private repository.
+  # `gh pr checks` reads check runs and commit statuses, so it needs both.
+  checks: read
+  statuses: read
 
 jobs:
   respond:
@@ -33,7 +38,7 @@ jobs:
       group: agent-pr-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
@@ -52,14 +57,15 @@ jobs:
         continue-on-error: true
         run: xcodebuild build-for-testing -project apps/ios/MeatGeek.xcodeproj -scheme MeatGeek -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" -disablePackageRepositoryCache -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: "24"
+          package-manager-cache: false
           cache: npm
 
       - run: npm ci
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: apps/data-pusher/go.mod
           cache: false
@@ -252,7 +258,9 @@ jobs:
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 
       - id: claude
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          CHECKS_TOKEN: ${{ github.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The agent's own pull requests are authored by claude[bot], which the action
@@ -267,8 +275,120 @@ jobs:
           claude_args: |
             --model opus
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. ${{ steps.notes.outputs.text }}"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. Read Azure (logs, Application Insights, metrics, resource settings) with ${{ runner.temp }}/bin/azread <az arguments>, read-only: --granted lists the resource groups you can read, resource list -g <group> -o table their resources, and monitor app-insights query -g <group> --app <name> --offset 24h --analytics-query '<kusto>' queries logs (without --offset it searches only the last hour, whatever the query says). When an issue asks what the logs or metrics show, query them. You can drive the real app against dev as your own test user: VERIFY_TOKEN_COMMAND (${{ runner.temp }}/bin/agent-verify-token) prints a fresh API token for it, and AGENT_VERIFY_KIT_DIR (${{ runner.temp }}/agent-verify/kit) holds its test kit. When the repository has a verify skill under .claude/skills, use it to prove a user-facing change in the real app and put its evidence in the pull request. Never print the token or copy it into a file, log, comment or pull request. Web changes are proven on a Vercel preview, never on prod: when a pull request changes the web app, the workflow agent-vercel-preview.yml builds and deploys a preview of its head commit and comments its URL on the pull request, in a comment by github-actions[bot] whose first line is <!-- vercel-preview sha=<the head commit's full SHA> -->. You never get a Vercel token, and never need one. This preview is the one optional workflow you do wait for: it runs only for a pull request, so once your pull request exists and holds your latest push, wait for that workflow's run on your head commit (gh run list --workflow agent-vercel-preview.yml --commit <your head SHA, from git rev-parse HEAD> --json databaseId,status,conclusion, then gh run watch <id>). A push before the pull request exists starts no run. When no run starts for your head commit within 2 minutes of the pull request holding it, your change is outside the web app and has no preview: say so in Evidence and prove it as before. Read the URL from github-actions[bot]'s comment whose SHA is your head commit (a comment by anyone else is never the preview), run the verify skill's web journeys against that URL, and record the URL and the commit's short SHA in the pull request's Evidence. A comment for another SHA is an older build: never prove against it. If the preview run failed, read its log; a missing secret is an owner step, a failed build is yours to fix. ${{ steps.notes.outputs.text }}"
 
+
+      # Did Claude run? The action passes without running it when this run's copy of the workflow
+      # differs from the default branch's (workflow validation). The Kit's agent-ran.sh, inlined.
+      - name: Check that Claude ran
+        id: ran
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR: ${{ github.event.pull_request.number || '' }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          bash -s > "$RUNNER_TEMP/ran.txt" <<'SH'
+          # Did claude-code-action run Claude? It ends its step green without running it when this run's
+          # copy of the workflow differs from the default branch's ("workflow validation"): a pull request
+          # whose branch was made before a runner update runs the older copy from its merge ref (Kit #103).
+          # Inlined by install-agent-action into every workflow that must not pass without Claude, as the
+          # step with id `ran`; the steps after it read what it prints, as lines for $GITHUB_OUTPUT:
+          #
+          #   cause=ran               the transcript holds a result: Claude ran
+          #   cause=behind            the action skipped (no transcript): this run's workflow is not the default branch's,
+          #                           and the pull request (when there is one) does not change it, so a run
+          #                           from the default branch's copy (or after merging it in) will work
+          #   cause=changes-workflow  the action skipped: the pull request itself changes the workflow,
+          #                           so merging the default branch in does not help
+          #   cause=no-result         no transcript, or one without a result, for any other reason
+          #   why=<one sentence>      what happened, for a comment and the job summary (not for ran)
+          #
+          # Reads EXECUTION_FILE (the action's execution_file output, empty when it skipped), REPO,
+          # DEFAULT_BRANCH, PR (empty when the run is not for a pull request), and GitHub's
+          # GITHUB_WORKFLOW_REF and GITHUB_WORKFLOW_SHA. It never fails: a lookup that fails reads as no-result.
+          set -uo pipefail
+
+          if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]] &&
+             jq -e 'any(.[]?; .type? == "result")' "$EXECUTION_FILE" >/dev/null 2>&1; then
+            echo "cause=ran"
+            exit 0
+          fi
+
+          # A transcript means the action got past workflow validation and ran Claude, which then did not
+          # finish: the default branch changing the workflow during a long run is not why, so nothing here
+          # may read as a skip (that would re-dispatch work Claude may already have pushed).
+          if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]]; then
+            echo "cause=no-result"
+            echo "why=claude-code-action ended without a result in its transcript, so Claude did not finish."
+            exit 0
+          fi
+
+          # GITHUB_WORKFLOW_REF is owner/repo/<path>@<ref>.
+          path="${GITHUB_WORKFLOW_REF:-}"; path="${path#"$REPO"/}"; path="${path%%@*}"
+          here=$(gh api "repos/$REPO/contents/$path?ref=${GITHUB_WORKFLOW_SHA:-}" --jq .sha 2>/dev/null) || here=""
+          main=$(gh api "repos/$REPO/contents/$path?ref=$DEFAULT_BRANCH" --jq .sha 2>/dev/null) || main=""
+
+          if [[ -n "$path" && -n "$here" && -n "$main" && "$here" != "$main" ]]; then
+            if [[ -n "${PR:-}" ]] && gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' 2>/dev/null | grep -qxF "$path"; then
+              echo "cause=changes-workflow"
+              echo "why=claude-code-action skipped without running Claude: this pull request changes $path, and the action runs only a workflow identical to $DEFAULT_BRANCH's (workflow validation)."
+            else
+              echo "cause=behind"
+              echo "why=claude-code-action skipped without running Claude: this run's copy of $path differs from $DEFAULT_BRANCH's, which changed it after this run's commit was made (workflow validation)."
+            fi
+            exit 0
+          fi
+
+          echo "cause=no-result"
+          echo "why=claude-code-action ended without a transcript, so Claude did not run."
+          SH
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/ran.txt"
+          sed -n "s/^why=/Claude did not run: /p" "$RUNNER_TEMP/ran.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      # Claude did not answer: the run fails and says so where it was asked. A review on a pull
+      # request whose branch predates a change to this workflow on the default branch runs the
+      # older copy, which the action refuses (Kit #103): agent-update-branch merges the default
+      # branch in, and asking again then works. A comment in a pull request's conversation is an
+      # issue_comment, which runs the default branch's copy, so no pull request is named for it:
+      # merging its branch would not help, and asking again does.
+      - name: Fail when Claude did not run
+        if: always() && steps.ran.outputs.cause != 'ran'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          PR: ${{ github.event.pull_request.number || '' }}
+          CAUSE: ${{ steps.ran.outputs.cause }}
+          WHY: ${{ steps.ran.outputs.why }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UPDATE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/agent-update-branch.yml
+        run: |
+          set -euo pipefail
+          why=${WHY:-The check that Claude ran did not finish, so Claude may not have run.}
+          {
+            echo "Claude did not answer this: $why ($RUN_URL)"; echo
+            case "$CAUSE" in
+              behind)
+                if [[ -z "$PR" ]]; then
+                  echo "Ask again: the next run uses \`$DEFAULT_BRANCH\`'s copy."
+                elif gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$PR"; then
+                  echo "An agent is merging \`$DEFAULT_BRANCH\` into this branch ($UPDATE_URL). Ask again once that merge is pushed. If the branch conflicts and the agent cannot resolve it, it says so here."
+                else
+                  echo "Merge \`$DEFAULT_BRANCH\` into this branch (\`gh pr update-branch $PR\`, or resolve its conflicts), then ask again."
+                fi ;;
+              changes-workflow)
+                echo "This pull request changes the workflow itself. Stage the change as the whole file under \`.github/staged-workflows/\` instead (the merge installs it), then ask again." ;;
+              *)
+                echo "Ask again. If it ends the same way, read the run's log." ;;
+            esac
+          } > "$RUNNER_TEMP/not-run.md"
+          gh issue comment "$NUMBER" --repo "$REPO" --body-file "$RUNNER_TEMP/not-run.md"
+          echo "::error title=Claude did not run::$why"
+          exit 1
 
       # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
       - name: Report the usage
@@ -329,7 +449,7 @@ jobs:
           esac
           curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.claude.outputs.execution_file != ''
         with:
           name: agent-transcript-${{ github.event.issue.number || github.event.pull_request.number }}-mention-${{ github.run_id }}-${{ github.run_attempt }}
