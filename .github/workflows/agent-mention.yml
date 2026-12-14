@@ -348,6 +348,21 @@ jobs:
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/ran.txt"
           sed -n "s/^why=/Claude did not run: /p" "$RUNNER_TEMP/ran.txt" >> "$GITHUB_STEP_SUMMARY"
 
+      # The result check's script, read from the default branch on GitHub once the agent has run, into
+      # a folder of its own: the branch checked out may predate it, and the agent can change the
+      # checkout, its .git and anything written before it ran. Needs no checkout, so it runs when the
+      # checkout failed too.
+      - name: The runner's scripts after the agent
+        if: always() && steps.ran.outputs.cause != 'ran'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/after-agent"; mkdir "$RUNNER_TEMP/after-agent"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/mention-not-run.sh?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$RUNNER_TEMP/after-agent/mention-not-run.sh"
       # Claude did not answer: the run fails and says so where it was asked. A review on a pull
       # request whose branch predates a change to this workflow on the default branch runs the
       # older copy, which the action refuses (Kit #103): agent-update-branch merges the default
@@ -366,29 +381,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           UPDATE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/agent-update-branch.yml
-        run: |
-          set -euo pipefail
-          why=${WHY:-The check that Claude ran did not finish, so Claude may not have run.}
-          {
-            echo "Claude did not answer this: $why ($RUN_URL)"; echo
-            case "$CAUSE" in
-              behind)
-                if [[ -z "$PR" ]]; then
-                  echo "Ask again: the next run uses \`$DEFAULT_BRANCH\`'s copy."
-                elif gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$PR"; then
-                  echo "An agent is merging \`$DEFAULT_BRANCH\` into this branch ($UPDATE_URL). Ask again once that merge is pushed. If the branch conflicts and the agent cannot resolve it, it says so here."
-                else
-                  echo "Merge \`$DEFAULT_BRANCH\` into this branch (\`gh pr update-branch $PR\`, or resolve its conflicts), then ask again."
-                fi ;;
-              changes-workflow)
-                echo "This pull request changes the workflow itself. Stage the change as the whole file under \`.github/staged-workflows/\` instead (the merge installs it), then ask again." ;;
-              *)
-                echo "Ask again. If it ends the same way, read the run's log." ;;
-            esac
-          } > "$RUNNER_TEMP/not-run.md"
-          gh issue comment "$NUMBER" --repo "$REPO" --body-file "$RUNNER_TEMP/not-run.md"
-          echo "::error title=Claude did not run::$why"
-          exit 1
+        run: bash "$RUNNER_TEMP/after-agent/mention-not-run.sh"
 
       # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
       - name: Report the usage

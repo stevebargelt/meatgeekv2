@@ -50,14 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           COMMENT: ${{ github.event.comment.body }}
-        run: |
-          set -euo pipefail
-          t=.github/agent-runner/owner-checks.py
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) python3 "$t" add-pr "$PR" ;;
-            issue_comment) python3 "$t" comment "$COMMENT" ;;
-            *) python3 "$t" rank ;;
-          esac
+        run: bash .github/agent-runner/agent-checks.sh list
 
   prove:
     if: >-
@@ -93,33 +86,7 @@ jobs:
           WR_SHA: ${{ github.event.workflow_run.head_sha }}
           # The repository's variables, for the agent: its token cannot list them (403).
           VARS: ${{ toJSON(vars) }}
-        run: |
-          set -euo pipefail
-          t=.github/agent-runner/owner-checks.py
-          python3 "$t" sync --days 7
-          python3 "$t" rank
-          echo "issue=$(python3 "$t" issue)" >> "$GITHUB_OUTPUT"
-          jq 'with_entries(select(.key | test("TOKEN|SECRET|KEY$") | not))' <<<"$VARS" > "$RUNNER_TEMP/repo-vars.json"
-          dev=$(python3 "$t" list --kind dev --state open | wc -l)
-          live=$(python3 "$t" list --state open | wc -l)
-          waiting=$(python3 "$t" list --state waiting | wc -l)
-          echo "dev checks: $dev, open items: $live, waiting: $waiting"
-          if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
-            if (( dev > 0 || live > 1 || waiting > 0 )); then echo "run=true" >> "$GITHUB_OUTPUT"; fi
-            exit 0
-          fi
-          (( dev > 0 )) || { echo "no dev checks: nothing for a deploy to prove"; exit 0; }
-          # Did the deploy deploy? Its acceptance (or verify, smoke, test) job ran; a deploy with
-          # none of those counts when any job ran. A failed acceptance still runs the agent.
-          ran=$(gh run view "$WR_ID" --json jobs --jq '
-            [.jobs[] | select(.name | test("accept|verif|smoke|test"; "i"))] as $a
-            | (if ($a | length) > 0 then $a else .jobs end)
-            | map(select(.conclusion != "skipped")) | length')
-          (( ran > 0 )) || { echo "the deploy skipped its acceptance: nothing new on dev"; exit 0; }
-          # The same items after the same deploy were already tried and nothing changed.
-          fp=$( { echo "$WR_SHA"; python3 "$t" list --state open; python3 "$t" list --state waiting; } | sha256sum | cut -c1-16)
-          echo "fp=$fp" >> "$GITHUB_OUTPUT"
-          echo "run=true" >> "$GITHUB_OUTPUT"
+        run: bash .github/agent-runner/agent-checks.sh todo
 
       - id: seen
         if: steps.todo.outputs.fp != ''
@@ -133,12 +100,7 @@ jobs:
         env:
           RUN: ${{ steps.todo.outputs.run }}
           SEEN: ${{ steps.seen.outputs.cache-hit }}
-        run: |
-          if [[ "$RUN" == true && "$SEEN" != true ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$SEEN" == true ]]; then
-            echo "Same items after the same deploy already tried with nothing settled: skipping" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+        run: bash .github/agent-runner/agent-checks.sh go
 
       - name: Select Xcode
         if: runner.os == 'macOS'
@@ -413,11 +375,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WR_SHA: ${{ github.event.workflow_run.head_sha }}
           BEFORE: ${{ steps.todo.outputs.fp }}
-        run: |
-          set -euo pipefail
-          t=.github/agent-runner/owner-checks.py
-          fp=$( { echo "$WR_SHA"; python3 "$t" list --state open; python3 "$t" list --state waiting; } | sha256sum | cut -c1-16)
-          if [[ "$fp" == "$BEFORE" ]]; then mkdir -p "$RUNNER_TEMP/owner-checks-seen"; echo "$fp" > "$RUNNER_TEMP/owner-checks-seen/fp"; echo "unchanged=true" >> "$GITHUB_OUTPUT"; fi
+        run: bash .github/agent-runner/agent-checks.sh after
       - if: steps.after.outputs.unchanged == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:

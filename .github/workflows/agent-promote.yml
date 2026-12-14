@@ -296,6 +296,16 @@ jobs:
           { echo "VERIFY_TOKEN_COMMAND=$RUNNER_TEMP/bin/agent-verify-token"; echo "AGENT_VERIFY_KIT_DIR=$d/kit"; } >> "$GITHUB_ENV"
           "$RUNNER_TEMP/bin/agent-verify-token" >/dev/null && echo "agent verify identity: token OK"
 
+      # promote.sh as the default branch holds it, beside this workflow: the commit dev runs may
+      # predate it (a deploy that finished after the reinstall that brought it in).
+      - name: Read promote.sh from the default branch
+        if: steps.dev.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/agent-runner/promote.sh?ref=$BRANCH"
+          -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/promote.sh"
       - name: Standing suite against dev
         id: suite
         if: steps.dev.outputs.sha != ''
@@ -305,10 +315,7 @@ jobs:
         env:
           DEV_PROOF_COMMAND: ${{ vars.DEV_PROOF_COMMAND }}
           DEV_PROOF_SECRET: ${{ secrets.DEV_PROOF_SECRET }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$DEV_PROOF_COMMAND" ]]; then echo "::warning::no DEV_PROOF_COMMAND variable: only the [dev] items prove this commit"; exit 0; fi
-          bash -c "$DEV_PROOF_COMMAND"
+        run: bash "$RUNNER_TEMP/promote.sh" suite
       - name: Record dev-proven
         if: steps.dev.outputs.sha != ''
         env:
@@ -373,14 +380,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          python3 .github/agent-runner/promote.py state > "$RUNNER_TEMP/state.json"
-          d="$(python3 .github/agent-runner/promote.py decide < "$RUNNER_TEMP/state.json")"
-          echo "$d"
-          echo "action=$(jq -r .action <<<"$d")" >> "$GITHUB_OUTPUT"
-          echo "sha=$(jq -r '.sha // .offending // ""' <<<"$d")" >> "$GITHUB_OUTPUT"
-          echo "decision=$(jq -c . <<<"$d")" >> "$GITHUB_OUTPUT"
+        run: bash .github/agent-runner/promote.sh next
       # Whatever the decision, a frozen issue closes once a newer commit is dev-proven success.
       # Housekeeping: a failed close must not fail decide, which would skip promote; the next run
       # closes it.
@@ -396,10 +396,7 @@ jobs:
           GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
           DECISION: ${{ steps.next.outputs.decision }}
           BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          [[ -n "${GH_TOKEN:-}" ]] || { echo "::error::the WORKFLOW_INSTALL_TOKEN secret is not set"; exit 1; }
-          python3 .github/agent-runner/promote.py tell "$DECISION"
+        run: bash .github/agent-runner/promote.sh tell
 
   promote:
     needs: decide
