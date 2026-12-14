@@ -406,6 +406,68 @@ final class LiveOfflineTests: XCTestCase {
         XCTAssertTrue(delivered)
     }
 
+    /// #978: step 6b's Home press once did nothing. Halfway through the bound
+    /// the wait tries once more, and fails only when that did not move the
+    /// app either.
+    func testStep6bRetriesHomeOnceHalfwayThroughItsBound() {
+        let clock = FakeClock()
+        var retries: [TimeInterval] = []
+        var looks = 0
+        let (held, retriedAfter) = LivePoll.holds(
+            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
+            from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
+            retry: { retries.append($0) }
+        ) {
+            looks += 1
+            return false
+        }
+        XCTAssertFalse(held)
+        XCTAssertEqual(retries, [5])
+        XCTAssertEqual(retriedAfter, 5)
+        XCTAssertEqual(looks, 41)
+    }
+
+    func testStep6bRetriesNotAtAllWhenTheFirstHomeMovesTheApp() {
+        let clock = FakeClock()
+        var retries = 0
+        let (held, retriedAfter) = LivePoll.holds(
+            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
+            from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
+            retry: { _ in retries += 1 }
+        ) { clock.seconds >= 2 }
+        XCTAssertTrue(held)
+        XCTAssertNil(retriedAfter)
+        XCTAssertEqual(retries, 0)
+    }
+
+    func testStep6bPassesWhenTheSecondAttemptMovesTheApp() {
+        let clock = FakeClock()
+        var retriedAt: TimeInterval?
+        let (held, retriedAfter) = LivePoll.holds(
+            by: Date(timeIntervalSince1970: 10), retryingOnceAt: Date(timeIntervalSince1970: 5),
+            from: Date(timeIntervalSince1970: 0), now: { clock.now }, sleep: clock.advance,
+            retry: { _ in retriedAt = clock.seconds }
+        ) { retriedAt.map { clock.seconds >= $0 + 1 } ?? false }
+        XCTAssertTrue(held)
+        XCTAssertEqual(retriedAfter, 5)
+        XCTAssertEqual(
+            Proof.homeAttempt(retriedAfter: retriedAfter, reached: "runningBackground"),
+            "6b. Home again after 5.0 s moved the app to runningBackground"
+        )
+    }
+
+    func testStep6bsFailureNamesItsAttempts() {
+        XCTAssertEqual(
+            Proof.notInBackground(states: ["runningForeground", "runningForeground"], retriedAfter: 5),
+            "6b. the app is not in the background 10 s after Home "
+                + "(states: runningForeground; attempts: Home, then Springboard activated after 5.0 s)"
+        )
+        XCTAssertEqual(
+            Proof.homeAttempt(retriedAfter: nil, reached: "runningBackgroundSuspended"),
+            "6b. the first Home moved the app to runningBackgroundSuspended"
+        )
+    }
+
     func testAppStatesAreNamedInStep6bsLog() {
         XCTAssertEqual(Proof.name(.runningForeground), "runningForeground")
         XCTAssertEqual(Proof.name(.runningBackground), "runningBackground")

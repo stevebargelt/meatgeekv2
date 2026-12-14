@@ -203,6 +203,32 @@ enum LivePoll {
         RunLoop.current.run(until: Date().addingTimeInterval(interval))
     }
 
+    /// #978: `holds`, and once, after a look that started at or after
+    /// `retryAt` found it false (before `deadline`), `retry` runs, given the
+    /// seconds since `from`. Returns whether it held and, when `retry` ran,
+    /// those seconds. Step 6b's Home press once did nothing: the app stayed
+    /// `runningForeground` the whole bound.
+    static func holds(
+        by deadline: Date, retryingOnceAt retryAt: Date, from: Date, every: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        retry: (TimeInterval) -> Void,
+        _ holds: () throws -> Bool
+    ) rethrows -> (held: Bool, retriedAfter: TimeInterval?) {
+        var retriedAfter: TimeInterval?
+        var started = now()
+        let held = try find(by: deadline, every: every, now: now, sleep: sleep, clearing: {
+            if retriedAfter == nil && started >= retryAt {
+                let after = now().timeIntervalSince(from)
+                retriedAfter = after
+                retry(after)
+            }
+        }) { () -> Bool? in
+            started = now()
+            return try holds() ? true : nil
+        } ?? false
+        return (held, retriedAfter)
+    }
+
     /// `find` for a condition: whether `holds` became true by `deadline`.
     static func holds(
         by deadline: Date, every: TimeInterval = LiveBound.poll,
