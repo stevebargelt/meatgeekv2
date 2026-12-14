@@ -15,7 +15,9 @@
 //      pipeline names each on the element that is that workflow (#867). A file name counts
 //      only whole: `ios.yml` inside `agent-ios.yml` or `ios.yml.bak` does not. A file staged in
 //      .github/staged-workflows/ counts too, so the pull request that adds a workflow fails,
-//      not main after the merge installs it.
+//      not main after the merge installs it. A glob in the model (`agent*.yml`: a prefix, one
+//      `*`, the extension) names every workflow file it matches: the Kit installs and owns the
+//      `agent*.yml` files, and the model shows them as one element, the Agent runner (#945).
 //
 // HTTP routes are left out: the model groups them by area, and contract.spec.ts already keeps
 // routes and the contract in step. Exit codes: 0 clean, 1 missing names, 2 a source unreadable
@@ -92,10 +94,37 @@ function wholeName({ name, fileName }) {
   return new RegExp(`(^|[^A-Za-z0-9_])${escape(name)}([^A-Za-z0-9_]|$)`);
 }
 
-/** The names no model text mentions whole and the allowlist does not excuse. */
+/**
+ * The workflow-file globs the model names (`agent*.yml`): a literal prefix, one `*`, then
+ * `.yml` or `.yaml`, as a whole file name. Nothing wider (`*.yml`, `a*b.yml`) is a glob here, so
+ * the model cannot name every workflow at once.
+ */
+export function modelGlobs(modelText) {
+  const re = /(?:^|[^A-Za-z0-9_.*-])([A-Za-z0-9_-]+\*\.ya?ml)(?![A-Za-z0-9_*-]|\.[A-Za-z0-9])/g;
+  return [...new Set([...modelText.matchAll(re)].map(m => m[1]))];
+}
+
+/** Whether a file name matches a glob from modelGlobs (the `*` matches any file-name text). */
+function matchesGlob(name, glob) {
+  const [prefix, suffix] = glob.split('*');
+  return (
+    name.length >= prefix.length + suffix.length &&
+    name.startsWith(prefix) &&
+    name.endsWith(suffix) &&
+    /^[A-Za-z0-9_.-]*$/.test(name.slice(prefix.length, name.length - suffix.length))
+  );
+}
+
+/**
+ * The names no model text mentions whole and the allowlist does not excuse. A workflow file also
+ * counts as named when it matches a glob the model names (the Kit's `agent*.yml` workflows, all
+ * one element: the Agent runner; #945).
+ */
 export function missingNames(required, modelText, allowlist) {
+  const globs = modelGlobs(modelText);
   return required.filter(item => {
     if (Object.hasOwn(allowlist, item.name)) return false;
+    if (item.fileName && globs.some(glob => matchesGlob(item.name, glob))) return false;
     return !wholeName(item).test(modelText);
   });
 }

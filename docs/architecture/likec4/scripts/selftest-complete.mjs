@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import {
   apiTriggers,
   missingNames,
+  modelGlobs,
   repoWorkflows,
   signalrMessages,
   workflowFiles,
@@ -131,6 +132,54 @@ const cases = [
   [
     'an allowlisted workflow file passes without a mention',
     () => assert.deepEqual(missingNames(workflowFiles(['x.yml']), '', { 'x.yml': 'reason' }), []),
+  ],
+  [
+    'a glob in the model (agent*.yml) names every workflow file it matches, agent.yml included',
+    () =>
+      assert.deepEqual(
+        missingNames(
+          workflowFiles(['agent.yml', 'agent-foo.yml', 'agent-verify-doctor.yml', 'foo.yml']),
+          "technology '.github/workflows/agent*.yml, Claude Code'",
+          {}
+        ).map(m => m.name),
+        ['foo.yml']
+      ),
+  ],
+  [
+    'a glob names only workflow files: an API trigger or message with the prefix is still missing',
+    () =>
+      assert.deepEqual(
+        missingNames([{ name: 'agentTimer' }], 'agent*.yml', {}).map(m => m.name),
+        ['agentTimer']
+      ),
+  ],
+  [
+    'a glob is only a prefix then one star: *.yml, a*b.yml and agent*.yml.bak name nothing',
+    () =>
+      assert.deepEqual(
+        missingNames(
+          workflowFiles(['ci.yml', 'axb.yml', 'agent-x.yml']),
+          '*.yml a*b.yml agent*.yml.bak',
+          {}
+        ).map(m => m.name),
+        ['agent-x.yml', 'axb.yml', 'ci.yml']
+      ),
+  ],
+  [
+    'a glob matches its extension only (agent*.yml does not name agent-x.yaml)',
+    () =>
+      assert.deepEqual(
+        missingNames(workflowFiles(['agent-x.yaml']), 'agent*.yml', {}).map(m => m.name),
+        ['agent-x.yaml']
+      ),
+  ],
+  [
+    'modelGlobs lists the workflow-file globs the model names',
+    () =>
+      assert.deepEqual(modelGlobs("'.github/workflows/agent*.yml, x*.yaml' and *.yml"), [
+        'agent*.yml',
+        'x*.yaml',
+      ]),
   ],
   [
     'a staged workflow counts, from its directory; a file in both counts once, as installed',

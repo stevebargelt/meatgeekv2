@@ -1,16 +1,21 @@
-# Installs the workflow changes an agent cannot push. GitHub refuses the Claude App anything under
-# .github/workflows/, so an agent stages the whole file at .github/staged-workflows/<name>.yml
-# instead. The owner reads it in the pull request's diff and merges: the merge is the approval.
-# A pull request that stages a workflow is always held from auto-merge (agent-review.yml's held
-# paths), so no agent merges one.
+# Installs the workflow and skill changes an agent cannot push. GitHub refuses the Claude App anything
+# under .github/workflows/, so an agent stages the whole file at .github/staged-workflows/<name>.yml
+# instead. agent-review.yml reads each staged workflow against main's copy with the staged-workflow
+# policy (holds.py staged-workflow): one that passes merges itself after review, and one that fails,
+# or any agent workflow, is held for the owner, whose merge is then the approval. The agent may not write under .claude/ either, so it stages a
+# skill as the whole folder at .github/staged-skills/<name>/ (agent-verify-upkeep.yml does, for
+# the app's verify skill). A staged skill is not held: the agent proved each change by driving the
+# app and agent-review reviews it, so it merges like any agent pull request.
 #
 #   stale (pull_request): fails while a staged copy the pull request writes is stale, that is,
-#     while its workflow changed on the base branch after the copy was written. The copy is the whole file, so installing
-#     it would undo that change (home #24). It comments once per stale copy, as the owner, asking
-#     @claude to write the copy again from the base branch's workflow.
-#   install (push to main): when main holds files under .github/staged-workflows/, moves each into
-#     .github/workflows/, replacing any file of the same name, and pushes that commit to main with
-#     the owner's WORKFLOW_INSTALL_TOKEN. With nothing staged it does nothing, so its own push ends
+#     while what it replaces (the workflow, or the skill's folder) changed on the base branch
+#     after the copy was written. The copy is the whole file or folder, so installing it would
+#     undo that change (home #24). It comments once per stale copy, as the owner, asking @claude
+#     to write the copy again from the base branch's workflow or skill.
+#   install (push to main): when main holds files under .github/staged-workflows/ or
+#     .github/staged-skills/, moves each workflow into .github/workflows/, replacing any file of the
+#     same name, and each skill folder into .claude/skills/, replacing the folder of that name.
+#     It pushes that commit to main with the owner's WORKFLOW_INSTALL_TOKEN. With nothing staged it does nothing, so its own push ends
 #     there. A stale copy merged anyway is never installed: the job fails, installs nothing, and
 #     files one ready-for-agent issue to write it again. main moving between its fetch and its push
 #     makes it start again from main's newest commit, three times at most.
@@ -58,19 +63,27 @@ jobs:
         run: |
           set -euo pipefail
           # Only the copies this pull request writes: a stale copy already on the base branch is
-          # the install's issue to fix, not every open pull request's.
+          # the install's issue to fix, not every open pull request's. A staged skill is its whole
+          # folder, one copy however many of its files changed.
           mapfile -t staged < <(git diff --name-only --diff-filter=d "origin/${BASE_REF}...HEAD" -- \
-            ':(glob).github/staged-workflows/*.yml' ':(glob).github/staged-workflows/*.yaml')
+            ':(glob).github/staged-workflows/*.yml' ':(glob).github/staged-workflows/*.yaml' \
+            ':(glob).github/staged-skills/*/**' \
+            | sed -E 's#^(\.github/staged-skills/[^/]+)/.*#\1#' | sort -u)
           [[ ${#staged[@]} -gt 0 ]] || { echo "nothing staged by this pull request"; exit 0; }
-          # Stale: the workflow changed on the base branch after the commit that last wrote its
-          # staged copy could see it. That commit, not the branch's newest: a later merge of
-          # main brings the change into the branch without anyone writing the copy again.
+          # Stale: what the copy replaces (the workflow, or the skill's folder) changed on the base
+          # branch after the commit that last wrote the staged copy could see it. That commit, not
+          # the branch's newest: a later merge of main brings the change into the branch without
+          # anyone writing the copy again.
           stale=(); marks=""
           for f in "${staged[@]}"; do
             name=$(basename "$f")
+            case "$f" in
+              .github/staged-skills/*) target=".claude/skills/$name" ;;
+              *) target=".github/workflows/$name" ;;
+            esac
             written=$(git log -1 --format=%H HEAD -- "$f")
             seen=$(git merge-base "$written" "origin/${BASE_REF}")
-            if ! git diff --quiet "$seen" "origin/${BASE_REF}" -- ".github/workflows/$name"; then
+            if ! git diff --quiet "$seen" "origin/${BASE_REF}" -- "$target"; then
               stale+=("$name"); marks+="$name@$written "
             fi
           done
@@ -98,11 +111,11 @@ jobs:
             echo "::warning::the WORKFLOW_INSTALL_TOKEN secret is not set, so @claude is not asked"
           elif ! gh pr view "$PR" --repo "$REPO" --json comments --jq '.comments[].body' | grep -qF -- "$MARKER"; then
             gh pr comment "$PR" --repo "$REPO" --body "${MARKER}
-          Stale: ${STALE} changed on \`${BASE_REF}\` after the staged copy was written. The staged copy is the whole file, so installing it would undo that change, and the merge would refuse to install it.
+          Stale: ${STALE} changed on \`${BASE_REF}\` after the staged copy was written. The staged copy is the whole file or skill folder, so installing it would undo that change, and the merge would refuse to install it.
 
-          @claude Merge \`${BASE_REF}\` into this branch. Then write each staged copy named above again: start from the file of the same name in \`.github/workflows/\` on \`${BASE_REF}\` and make this pull request's change to it. Say in your reply what you carried over.
+          @claude Merge \`${BASE_REF}\` into this branch. Then write each staged copy named above again: start from \`${BASE_REF}\`'s copy of what it replaces (a workflow: the file of the same name in \`.github/workflows/\`; a skill: the folder of the same name in \`.claude/skills/\`) and make this pull request's change to it. Say in your reply what you carried over.
 
-          Owner: when that is pushed, read the staged workflow in the diff again, then merge."
+          Owner: when that is pushed, read the staged copy in the diff again, then merge."
           fi
 
   install:
@@ -134,7 +147,19 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          staged=(.github/staged-workflows/*.yml .github/staged-workflows/*.yaml)
+          # Each staged copy: a workflow file, or a skill's whole folder.
+          list_staged() {
+            staged=(.github/staged-workflows/*.yml .github/staged-workflows/*.yaml)
+            local d; for d in .github/staged-skills/*/; do staged+=("${d%/}"); done
+          }
+          # What a staged copy replaces.
+          target() {
+            case "$1" in
+              .github/staged-skills/*) echo ".claude/skills/$(basename "$1")" ;;
+              *) echo ".github/workflows/$(basename "$1")" ;;
+            esac
+          }
+          list_staged
           # The install's own push lands here, with nothing staged.
           [[ ${#staged[@]} -gt 0 ]] || { echo "nothing staged on ${BRANCH}: nothing to install"; exit 0; }
           [[ -n "${GH_TOKEN:-}" ]] || { echo "::error::the WORKFLOW_INSTALL_TOKEN secret is not set"; exit 1; }
@@ -143,11 +168,11 @@ jobs:
             git fetch -q "$url" "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
             head=$(git rev-parse "origin/${BRANCH}")
             git checkout -q --detach "$head"
-            staged=(.github/staged-workflows/*.yml .github/staged-workflows/*.yaml)
+            list_staged
             [[ ${#staged[@]} -gt 0 ]] || { echo "nothing staged on ${BRANCH}: nothing to install"; exit 0; }
 
-            # Stale: the workflow changed after the commit that last wrote its staged copy could
-            # see it. That commit is on the pull request that brought the copy in (a squash merge
+            # Stale: what the copy replaces changed after the commit that last wrote the copy
+            # could see it. That commit is on the pull request that brought the copy in (a squash merge
             # leaves only its own commit on main); with no pull request, the commit on main.
             # A failed lookup stops the install: guessing would compare against the wrong commit
             # and install a stale copy.
@@ -170,46 +195,50 @@ jobs:
               fi
               parent=$(git rev-parse -q --verify "${landed}^1" || echo "$landed")
               seen=$(git merge-base "$written" "$parent")
-              git diff --quiet "$seen" "$head" -- ".github/workflows/$name" || stale+=("$name")
+              git diff --quiet "$seen" "$head" -- "$(target "$f")" || stale+=("$name")
             done
             if [[ ${#stale[@]} -gt 0 ]]; then
               was=$(printf '`%s`, ' "${stale[@]}"); was=${was%, }
-              prs=$(printf '%s\n' "${from[@]}" | sort -u | paste -sd, - | sed 's/,/, /g')
+              prs=$(printf '%s\n' "${from[@]+"${from[@]}"}" | sort -u | paste -sd, - | sed 's/,/, /g')
               echo "::error::Not installed: ${was} changed on ${BRANCH} after the staged copy was written. Installing it would undo that change."
-              title="Write the stale staged workflows again: ${was}"
+              title="Write the stale staged copies again: ${was}"
               # One issue per set of stale copies: another copy going stale gets its own.
-              open=$(TITLE="$title" gh issue list --repo "$REPO" --state open --search "\"Write the stale staged workflows again\" in:title" \
+              open=$(TITLE="$title" gh issue list --repo "$REPO" --state open --search "\"Write the stale staged copies again\" in:title" \
                 --json number,title --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty' || true)
               if [[ -n "$open" ]]; then
                 echo "already filed: #$open"
               else
                 gh issue create --repo "$REPO" --label ready-for-agent --title "$title" --body "## What to build
 
-          ${was} changed on \`${BRANCH}\` after its staged copy under \`.github/staged-workflows/\` was written${prs:+ (in ${prs})}. The staged copy is the whole file, so installing it would undo that change: agent-install-workflows.yml installed nothing, and fails on every push to \`${BRANCH}\` until this is done.
+          ${was} changed on \`${BRANCH}\` after its staged copy under \`.github/staged-workflows/\` or \`.github/staged-skills/\` was written${prs:+ (in ${prs})}. The staged copy is the whole workflow or skill, so installing it would undo that change: agent-install-workflows.yml installed nothing, and fails on every push to \`${BRANCH}\` until this is done.
 
-          Write each staged copy named above again, in a new pull request: start from the file of the same name in \`.github/workflows/\` on \`${BRANCH}\` and make the staged copy's change to it. Say in the pull request what you carried over. Its merge installs it.
+          Write each staged copy named above again, in a new pull request: start from \`${BRANCH}\`'s copy of what it replaces (a workflow: the file of the same name in \`.github/workflows/\`; a skill: the folder of the same name in \`.claude/skills/\`) and make the staged copy's change to it. Say in the pull request what you carried over. Its merge installs it.
 
           ## Acceptance criteria
 
-          - [ ] Each named staged copy is \`${BRANCH}\`'s workflow with the staged change made to it
+          - [ ] Each named staged copy is \`${BRANCH}\`'s workflow or skill with the staged change made to it
           - [ ] The pull request's \`stale\` check passes"
               fi
               exit 1
             fi
 
-            mkdir -p .github/workflows
+            # A workflow replaces the file of its name; a skill replaces its whole folder, so a
+            # file the corrected skill dropped goes too.
             names=()
             for f in "${staged[@]}"; do
-              name=$(basename "$f")
-              git mv -f "$f" ".github/workflows/$name"
-              names+=("$name")
+              to=$(target "$f")
+              # git rm also removes the folders it empties, so the parent is made after it.
+              if [[ "$f" == .github/staged-skills/* ]]; then git rm -r -q --ignore-unmatch -- "$to"; fi
+              mkdir -p "$(dirname "$to")"
+              git mv -f "$f" "$to"
+              names+=("$(basename "$f")")
             done
             list=$(printf '%s, ' "${names[@]}"); list=${list%, }
             git -c user.name="$OWNER" -c user.email="$OWNER@users.noreply.github.com" \
-              commit -q -m "ci: install the staged workflows ($list)"
+              commit -q -m "ci: install the staged copies ($list)"
             if git push -q "$url" "HEAD:refs/heads/${BRANCH}"; then
               echo "list=$list" >> "$GITHUB_OUTPUT"
-              echo "Installed into \`.github/workflows/\`: $list" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              echo "Installed into \`.github/workflows/\` and \`.claude/skills/\`: $list" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
               exit 0
             fi
             echo "The push was refused (attempt $attempt): ${BRANCH} moved. Starting again from its newest commit."
