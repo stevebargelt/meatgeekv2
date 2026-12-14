@@ -24,6 +24,9 @@ rules:
       # DESIGN: agent-checks.yml runs main's copy after the dev deploy (workflow_run) and
       # acts on issue comments only from the repository owner (install-agent-action).
       - agent-checks.yml
+      # DESIGN: agent-checks.yml and agent-promote.yml run main's copy after the dev deploy (workflow_run) and
+      # act on issue comments only from the repository owner (install-agent-action).
+      - agent-promote.yml
 
   adhoc-packages:
     ignore:
@@ -34,18 +37,9 @@ rules:
       # DESIGN: the Vercel CLI is installed at the exact version in
       # VERCEL_CLI_VERSION, the same way.
       - web-deploy-prod.yml
-
-  unpinned-uses:
-    ignore:
-      # DEBT: the four agent workflows use tag pins (actions/checkout@v5,
-      # anthropics/claude-code-action@v1, ...); every other workflow pins a SHA.
-      - agent.yml
-      - agent-mention.yml
-      - agent-review.yml
-      - agent-update-branch.yml
-      - agent-checks.yml
-      - agent-architecture.yml
-      - agent-docs.yml
+      # DESIGN: agent-vercel-preview.yml installs the Vercel CLI globally in each job;
+      # no lockfile covers a global CLI (install-agent-action).
+      - agent-vercel-preview.yml
 
   excessive-permissions:
     ignore:
