@@ -1,20 +1,11 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 
 import {
-  principalFromRequest,
-  unauthenticatedResponse,
-  type HeaderReader,
-  type PrincipalResult,
-} from '../../shared/auth/principal';
-import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
-import { getCooksRepository } from './get-cooks-repository';
-import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
-import { chargeAfterError } from '../../shared/cosmos/request-charge';
-import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import { applyToActiveCook } from './active-cook/active-cook-write';
-import { signalROutput } from '../signalr/envelope';
-import { deviceNotOwnedBody } from './device-ownership';
-import { COOK_NOT_ACTIVE } from './update-cook-targets';
+  defaultOwnerCookCommandDeps,
+  runOwnerCookCommand,
+  type OwnerCookCommand,
+  type OwnerCookCommandDeps,
+} from './owner-cook-command';
 
 /**
  * #296 — POST /cooks/{cookId}/alarms/{alarmId}/acknowledge: the Owner
@@ -28,99 +19,30 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  * or cleared changes nothing and answers 200, so a retried notification action
  * is safe; one the cook does not have is 404.
  *
- * Order of checks and the conditional write are those of
- * ./acknowledge-milestone.ts.
+ * Order of checks and the conditional write are those of every Owner command
+ * on an Active Cook (./owner-cook-command.ts, #950).
  */
 
-type AcknowledgeAlarmRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
+export type AcknowledgeAlarmDeps = OwnerCookCommandDeps;
 
-export interface AcknowledgeAlarmDeps {
-  resolvePrincipal: (request: HeaderReader) => PrincipalResult;
-  getRepository: () => AcknowledgeAlarmRepository;
-  getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
-  now: () => Date;
-}
-
-const defaultDeps: AcknowledgeAlarmDeps = {
-  resolvePrincipal: principalFromRequest,
-  getRepository: getCooksRepository,
-  getDeviceOwnership,
-  now: () => new Date(),
+const ACKNOWLEDGE_ALARM: OwnerCookCommand<string> = {
+  operation: 'acknowledgeAlarm',
+  validate: request => {
+    const alarmId = request.params['alarmId'];
+    return alarmId && alarmId.trim().length > 0
+      ? { ok: true, value: alarmId }
+      : { ok: false, message: 'Missing required path parameter: alarmId' };
+  },
+  event: (alarmId, at) => ({ kind: 'alarmAcknowledged', alarmId, at }),
+  notActiveMessage: 'An Alarm can be acknowledged only on a running cook',
+  unknownTarget: { status: 404, message: 'Alarm not found' },
+  failedMessage: 'Failed to acknowledge the Alarm',
 };
 
-export async function acknowledgeAlarmHandler(
+export function acknowledgeAlarmHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: AcknowledgeAlarmDeps = defaultDeps
+  deps: AcknowledgeAlarmDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  const correlationId = correlationIdOf(request, context);
-
-  const principal = deps.resolvePrincipal(request);
-  if (!principal.authenticated) {
-    return unauthenticatedResponse(principal.reason, correlationId);
-  }
-  const { userId } = principal.principal;
-
-  const cookId = request.params['cookId'];
-  if (!cookId || cookId.trim().length === 0) {
-    return validationError('Missing required path parameter: cookId', correlationId, context);
-  }
-  const alarmId = request.params['alarmId'];
-  if (!alarmId || alarmId.trim().length === 0) {
-    return validationError('Missing required path parameter: alarmId', correlationId, context);
-  }
-
-  const notActive = (spent: number) =>
-    jsonResponse(
-      409,
-      errorBody(COOK_NOT_ACTIVE, 'An Alarm can be acknowledged only on a running cook', context),
-      correlationId,
-      spent
-    );
-  const notFound = (message: string, spent: number) =>
-    jsonResponse(404, errorBody('NOT_FOUND', message, context), correlationId, spent);
-
-  let spent = 0;
-  try {
-    const repository = deps.getRepository();
-    const existing = await repository.getCook(userId, cookId);
-    spent += existing.requestCharge;
-    if (!existing.cook) {
-      return notFound('Cook not found', spent);
-    }
-    if (existing.cook.status !== 'active') {
-      return notActive(spent);
-    }
-
-    const ownership = await deps.getDeviceOwnership(userId, existing.cook.deviceId);
-    spent += ownership.requestCharge;
-    if (ownership.status !== 'owned') {
-      return jsonResponse(403, deviceNotOwnedBody(context.invocationId), correlationId, spent);
-    }
-
-    const at = deps.now().toISOString();
-    const result = await applyToActiveCook(
-      { userId, cookId, correlationId },
-      { kind: 'alarmAcknowledged', alarmId, at },
-      { repository }
-    );
-    spent += result.requestCharge;
-    context.log(`acknowledgeAlarm outcome=${result.outcome} requestCharge=${spent}`);
-    if (result.outcome === 'notActive') {
-      return notActive(spent);
-    }
-    if (result.outcome === 'unknownTarget') {
-      return notFound('Alarm not found', spent);
-    }
-    context.extraOutputs.set(signalROutput, result.messages);
-    return jsonResponse(200, result.cook, correlationId, spent);
-  } catch (error) {
-    context.error('acknowledgeAlarm failed: cosmos_update_failed');
-    return jsonResponse(
-      500,
-      errorBody('INTERNAL_SERVER_ERROR', 'Failed to acknowledge the Alarm', context),
-      correlationId,
-      chargeAfterError(spent, error)
-    );
-  }
+  return runOwnerCookCommand(ACKNOWLEDGE_ALARM, request, context, deps);
 }

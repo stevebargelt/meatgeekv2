@@ -192,26 +192,6 @@ describe('POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge', () => {
     expect(h.stored()['targetTemps']).toEqual({ grill: 225 });
   });
 
-  it('is 403 DEVICE_NOT_OWNED when the device is not the caller’s', async () => {
-    const h = new Harness();
-    h.seed();
-    h.ownership = 'notOwned' as DeviceOwnership['status'];
-
-    const response = await h.ack('wrap');
-
-    expect(response.status).toBe(403);
-    expect(h.stored()['targetTemps']).toEqual({ grill: 225 });
-  });
-
-  it('is 401 without a principal, before any read', async () => {
-    const h = new Harness();
-    h.seed();
-
-    const response = await h.ack('wrap', null);
-
-    expect(response.status).toBe(401);
-  });
-
   it('is 400 for a blank milestone id', async () => {
     const h = new Harness();
     h.seed();

@@ -415,68 +415,6 @@ describe('PUT /cooks/{cookId}/targets', () => {
       expect(targetsOf(h.stored())).toEqual({ grill: 225, probe1: 203 });
     });
 
-    it('refuses a cook stopped between the read and the write with 409', async () => {
-      const h = new Harness();
-      h.seed();
-      let stopped = false;
-      h.container.beforeReplace = () => {
-        if (stopped) return;
-        stopped = true;
-        h.container.seed({ ...h.stored(), status: 'completed', endTime: at(9) } as never);
-      };
-
-      const response = await h.put({ probe1: 165 });
-
-      expect(response.status).toBe(409);
-      expect(bodyOf(response)['error']).toBe('COOK_NOT_ACTIVE');
-      expect(targetsOf(h.stored())).toEqual({ grill: 225, probe1: 203 });
-    });
-
-    it('answers 404 for a cook of another user, which lives in another partition', async () => {
-      const h = new Harness();
-      h.seed();
-
-      const response = await h.put({ probe1: 165 }, { principal: encodedPrincipal(OTHER_OID) });
-
-      expect(response.status).toBe(404);
-      expect(bodyOf(response)['error']).toBe('NOT_FOUND');
-      expect(h.container.replaces).toEqual([]);
-    });
-
-    it('answers 404 for a cook that does not exist', async () => {
-      const h = new Harness();
-
-      const response = await h.put({ probe1: 165 });
-
-      expect(response.status).toBe(404);
-    });
-
-    it.each(['foreign', 'unknown'] as const)(
-      'refuses a cook whose device is %s with 403 DEVICE_NOT_OWNED and writes nothing',
-      async status => {
-        const h = new Harness();
-        h.seed();
-        h.ownership = status;
-
-        const response = await h.put({ probe1: 165 });
-
-        expect(response.status).toBe(403);
-        expect(bodyOf(response)['error']).toBe('DEVICE_NOT_OWNED');
-        expect(h.ownershipReads).toEqual([{ userId: USER_ID, deviceId: DEVICE }]);
-        expect(h.container.replaces).toEqual([]);
-      }
-    );
-
-    it('answers 401 without a principal and reads nothing', async () => {
-      const h = new Harness();
-      h.seed();
-
-      const response = await h.put({ probe1: 165 }, { principal: null });
-
-      expect(response.status).toBe(401);
-      expect(h.container.reads).toEqual([]);
-    });
-
     it('answers a sanitized 500 when Cosmos fails', async () => {
       const h = new Harness();
       h.seed();

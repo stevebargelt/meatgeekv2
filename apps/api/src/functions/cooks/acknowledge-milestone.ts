@@ -1,20 +1,11 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 
 import {
-  principalFromRequest,
-  unauthenticatedResponse,
-  type HeaderReader,
-  type PrincipalResult,
-} from '../../shared/auth/principal';
-import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
-import { getCooksRepository } from './get-cooks-repository';
-import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
-import { chargeAfterError } from '../../shared/cosmos/request-charge';
-import { correlationIdOf, errorBody, jsonResponse, validationError } from '../devices/devices-http';
-import { applyToActiveCook } from './active-cook/active-cook-write';
-import { deviceNotOwnedBody } from './device-ownership';
-import { signalROutput } from '../signalr/envelope';
-import { COOK_NOT_ACTIVE } from './update-cook-targets';
+  defaultOwnerCookCommandDeps,
+  runOwnerCookCommand,
+  type OwnerCookCommand,
+  type OwnerCookCommandDeps,
+} from './owner-cook-command';
 
 /**
  * #294, #362 — POST /cooks/{cookId}/milestones/{milestoneId}/acknowledge: the
@@ -28,103 +19,34 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  * acknowledged changes nothing and answers 200, so a retried notification
  * action is safe; one the cook does not have is 404.
  *
- * Order of checks and the conditional write are those of
- * ./update-cook-targets.ts.
+ * Order of checks and the conditional write are those of every Owner command
+ * on an Active Cook (./owner-cook-command.ts, #950).
  *
  * #734: the acknowledge that changed the Milestone sends `cook_changed` to the
  * caller, the cook's owner, so their open Cook pages read the cook again. One
  * that changed nothing sends nothing.
  */
 
-type AcknowledgeMilestoneRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
+export type AcknowledgeMilestoneDeps = OwnerCookCommandDeps;
 
-export interface AcknowledgeMilestoneDeps {
-  resolvePrincipal: (request: HeaderReader) => PrincipalResult;
-  getRepository: () => AcknowledgeMilestoneRepository;
-  getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
-  now: () => Date;
-}
-
-const defaultDeps: AcknowledgeMilestoneDeps = {
-  resolvePrincipal: principalFromRequest,
-  getRepository: getCooksRepository,
-  getDeviceOwnership,
-  now: () => new Date(),
+const ACKNOWLEDGE_MILESTONE: OwnerCookCommand<string> = {
+  operation: 'acknowledgeMilestone',
+  validate: request => {
+    const milestoneId = request.params['milestoneId'];
+    return milestoneId && milestoneId.trim().length > 0
+      ? { ok: true, value: milestoneId }
+      : { ok: false, message: 'Missing required path parameter: milestoneId' };
+  },
+  event: (milestoneId, at) => ({ kind: 'milestoneAcknowledged', milestoneId, at }),
+  notActiveMessage: 'A Milestone can be acknowledged only on a running cook',
+  unknownTarget: { status: 404, message: 'Milestone not found' },
+  failedMessage: 'Failed to acknowledge the Milestone',
 };
 
-export async function acknowledgeMilestoneHandler(
+export function acknowledgeMilestoneHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: AcknowledgeMilestoneDeps = defaultDeps
+  deps: AcknowledgeMilestoneDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  const correlationId = correlationIdOf(request, context);
-
-  const principal = deps.resolvePrincipal(request);
-  if (!principal.authenticated) {
-    return unauthenticatedResponse(principal.reason, correlationId);
-  }
-  const { userId } = principal.principal;
-
-  const cookId = request.params['cookId'];
-  if (!cookId || cookId.trim().length === 0) {
-    return validationError('Missing required path parameter: cookId', correlationId, context);
-  }
-  const milestoneId = request.params['milestoneId'];
-  if (!milestoneId || milestoneId.trim().length === 0) {
-    return validationError('Missing required path parameter: milestoneId', correlationId, context);
-  }
-
-  const notActive = (spent: number) =>
-    jsonResponse(
-      409,
-      errorBody(COOK_NOT_ACTIVE, 'A Milestone can be acknowledged only on a running cook', context),
-      correlationId,
-      spent
-    );
-  const notFound = (message: string, spent: number) =>
-    jsonResponse(404, errorBody('NOT_FOUND', message, context), correlationId, spent);
-
-  let spent = 0;
-  try {
-    const repository = deps.getRepository();
-    const existing = await repository.getCook(userId, cookId);
-    spent += existing.requestCharge;
-    if (!existing.cook) {
-      return notFound('Cook not found', spent);
-    }
-    if (existing.cook.status !== 'active') {
-      return notActive(spent);
-    }
-
-    const ownership = await deps.getDeviceOwnership(userId, existing.cook.deviceId);
-    spent += ownership.requestCharge;
-    if (ownership.status !== 'owned') {
-      return jsonResponse(403, deviceNotOwnedBody(context.invocationId), correlationId, spent);
-    }
-
-    const at = deps.now().toISOString();
-    const result = await applyToActiveCook(
-      { userId, cookId, correlationId },
-      { kind: 'milestoneAcknowledged', milestoneId, at },
-      { repository }
-    );
-    spent += result.requestCharge;
-    context.log(`acknowledgeMilestone outcome=${result.outcome} requestCharge=${spent}`);
-    if (result.outcome === 'notActive') {
-      return notActive(spent);
-    }
-    if (result.outcome === 'unknownTarget') {
-      return notFound('Milestone not found', spent);
-    }
-    context.extraOutputs.set(signalROutput, result.messages);
-    return jsonResponse(200, result.cook, correlationId, spent);
-  } catch (error) {
-    context.error('acknowledgeMilestone failed: cosmos_update_failed');
-    return jsonResponse(
-      500,
-      errorBody('INTERNAL_SERVER_ERROR', 'Failed to acknowledge the Milestone', context),
-      correlationId,
-      chargeAfterError(spent, error)
-    );
-  }
+  return runOwnerCookCommand(ACKNOWLEDGE_MILESTONE, request, context, deps);
 }

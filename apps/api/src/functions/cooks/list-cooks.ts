@@ -14,7 +14,7 @@ import {
 } from '../../shared/cosmos/cooks-repository';
 import { getCooksRepository } from './get-cooks-repository';
 import { requestChargeHeaders, requestChargeOfError } from '../../shared/cosmos/request-charge';
-import { correlationIdOf } from '../devices/devices-http';
+import { correlationIdOf } from './cooks-http';
 
 /**
  * MG-59 — list a SINGLE authenticated user's persisted cooks.

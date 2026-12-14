@@ -1,32 +1,19 @@
 import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 
-import {
-  principalFromRequest,
-  unauthenticatedResponse,
-  type HeaderReader,
-  type PrincipalResult,
-} from '../../shared/auth/principal';
-import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
-import { getCooksRepository } from './get-cooks-repository';
-import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { isPlainObject } from '../../shared/cosmos/users-repository';
-import { chargeAfterError } from '../../shared/cosmos/request-charge';
-import {
-  correlationIdOf,
-  errorBody,
-  jsonResponse,
-  readJsonBody,
-  validationError,
-} from '../devices/devices-http';
 import {
   invalidSmokerRange,
   invalidSmokerTarget,
   type ActiveCookEvent,
 } from './active-cook/active-cook';
-import { applyToActiveCook } from './active-cook/active-cook-write';
-import { signalROutput } from '../signalr/envelope';
-import { deviceNotOwnedBody } from './device-ownership';
-import { COOK_NOT_ACTIVE } from './update-cook-targets';
+import { readJsonBody } from './cooks-http';
+import {
+  defaultOwnerCookCommandDeps,
+  runOwnerCookCommand,
+  type CommandInput,
+  type OwnerCookCommand,
+  type OwnerCookCommandDeps,
+} from './owner-cook-command';
 
 /**
  * #369 — the Owner changes the Smoker Target or the Smoker Range of one of
@@ -42,30 +29,15 @@ import { COOK_NOT_ACTIVE } from './update-cook-targets';
  *   The range already set changes nothing.
  *
  * A request that changes nothing writes nothing and answers 200 with the cook.
- * Order of checks and the conditional write are those of
- * ./update-cook-targets.ts: 400 on the body before any Cosmos call, 404 for a
- * cook absent from the caller's partition, 409 COOK_NOT_ACTIVE, 403
- * DEVICE_NOT_OWNED, then a read-then-replace with If-Match. #760: a change
- * sends its owner `cook_changed`, as ./update-cook-targets.ts does. No device
- * twin change.
+ * Order of checks and the conditional write are those of every Owner command
+ * on an Active Cook (./owner-cook-command.ts, #950): 400 on the body before
+ * any Cosmos call, 404 for a cook absent from the caller's partition, 409
+ * COOK_NOT_ACTIVE, 403 DEVICE_NOT_OWNED, then a read-then-replace with
+ * If-Match. #760: a change sends its owner `cook_changed`. No device twin
+ * change.
  */
 
-type UpdateCookSmokerRepository = Pick<CooksRepository, 'getCook' | 'updateActiveCook'>;
-
-export interface UpdateCookSmokerDeps {
-  resolvePrincipal: (request: HeaderReader) => PrincipalResult;
-  getRepository: () => UpdateCookSmokerRepository;
-  getDeviceOwnership: (userId: string, deviceId: string) => Promise<DeviceOwnership>;
-  /** When a Smoker Target is set. */
-  now: () => Date;
-}
-
-const defaultDeps: UpdateCookSmokerDeps = {
-  resolvePrincipal: principalFromRequest,
-  getRepository: getCooksRepository,
-  getDeviceOwnership,
-  now: () => new Date(),
-};
+export type UpdateCookSmokerDeps = OwnerCookCommandDeps;
 
 /** One of the two routes: its body field, its validation and its event. */
 interface SmokerEdit {
@@ -97,10 +69,7 @@ const SMOKER_RANGE_EDIT: SmokerEdit = {
 };
 
 /** The body's value, or the 400 message. */
-function valueOf(
-  body: unknown,
-  edit: SmokerEdit
-): { ok: true; value: number } | { ok: false; message: string } {
+function valueOf(body: unknown, edit: SmokerEdit): CommandInput<number> {
   if (!isPlainObject(body)) return { ok: false, message: 'Request body must be a JSON object' };
   const extra = Object.keys(body).find(key => key !== edit.field);
   if (extra !== undefined) return { ok: false, message: `${extra} is not a field of this request` };
@@ -110,104 +79,41 @@ function valueOf(
   return { ok: true, value: body[edit.field] as number };
 }
 
-async function updateCookSmoker(
-  edit: SmokerEdit,
-  request: HttpRequest,
-  context: InvocationContext,
-  deps: UpdateCookSmokerDeps
-): Promise<HttpResponseInit> {
-  const correlationId = correlationIdOf(request, context);
-
-  const principal = deps.resolvePrincipal(request);
-  if (!principal.authenticated) {
-    return unauthenticatedResponse(principal.reason, correlationId);
-  }
-  const { userId } = principal.principal;
-
-  const cookId = request.params['cookId'];
-  if (!cookId || cookId.trim().length === 0) {
-    return validationError('Missing required path parameter: cookId', correlationId, context);
-  }
-
-  const parsed = await readJsonBody(request);
-  const validated = parsed
-    ? valueOf(parsed.body, edit)
-    : ({ ok: false, message: 'Request body must be valid JSON' } as const);
-  if (!validated.ok) {
-    return validationError(validated.message, correlationId, context);
-  }
-  const value = validated.value;
-
-  const notActive = (spent: number) =>
-    jsonResponse(
-      409,
-      errorBody(COOK_NOT_ACTIVE, edit.notActiveMessage, context),
-      correlationId,
-      spent
-    );
-
-  let spent = 0;
-  try {
-    const repository = deps.getRepository();
-    const existing = await repository.getCook(userId, cookId);
-    spent += existing.requestCharge;
-    if (!existing.cook) {
-      return jsonResponse(
-        404,
-        errorBody('NOT_FOUND', 'Cook not found', context),
-        correlationId,
-        spent
-      );
-    }
-    if (existing.cook.status !== 'active') {
-      return notActive(spent);
-    }
-
-    const ownership = await deps.getDeviceOwnership(userId, existing.cook.deviceId);
-    spent += ownership.requestCharge;
-    if (ownership.status !== 'owned') {
-      return jsonResponse(403, deviceNotOwnedBody(context.invocationId), correlationId, spent);
-    }
-
-    const at = deps.now().toISOString();
-    const result = await applyToActiveCook(
-      { userId, cookId, correlationId },
-      edit.event(value, at),
-      { repository }
-    );
-    spent += result.requestCharge;
-    context.log(`${edit.operation} outcome=${result.outcome} requestCharge=${spent}`);
+/** The Owner command for one of the two routes. */
+function smokerCommand(edit: SmokerEdit): OwnerCookCommand<number> {
+  return {
+    operation: edit.operation,
+    validate: async request => {
+      const parsed = await readJsonBody(request);
+      return parsed
+        ? valueOf(parsed.body, edit)
+        : { ok: false, message: 'Request body must be valid JSON' };
+    },
+    event: edit.event,
+    notActiveMessage: edit.notActiveMessage,
     // Only Smoker events reach the write: no target to be unknown.
-    if (result.outcome === 'notActive' || result.outcome === 'unknownTarget') {
-      return notActive(spent);
-    }
-    context.extraOutputs.set(signalROutput, result.messages);
-    return jsonResponse(200, result.cook, correlationId, spent);
-  } catch (error) {
-    context.error(`${edit.operation} failed: cosmos_update_failed`);
-    return jsonResponse(
-      500,
-      errorBody('INTERNAL_SERVER_ERROR', edit.failedMessage, context),
-      correlationId,
-      chargeAfterError(spent, error)
-    );
-  }
+    unknownTarget: 'notActive',
+    failedMessage: edit.failedMessage,
+  };
 }
+
+const UPDATE_SMOKER_TARGET = smokerCommand(SMOKER_TARGET_EDIT);
+const UPDATE_SMOKER_RANGE = smokerCommand(SMOKER_RANGE_EDIT);
 
 /** PUT /cooks/{cookId}/smoker-target. */
 export function updateSmokerTargetHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: UpdateCookSmokerDeps = defaultDeps
+  deps: UpdateCookSmokerDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  return updateCookSmoker(SMOKER_TARGET_EDIT, request, context, deps);
+  return runOwnerCookCommand(UPDATE_SMOKER_TARGET, request, context, deps);
 }
 
 /** PUT /cooks/{cookId}/smoker-range. */
 export function updateSmokerRangeHandler(
   request: HttpRequest,
   context: InvocationContext,
-  deps: UpdateCookSmokerDeps = defaultDeps
+  deps: UpdateCookSmokerDeps = defaultOwnerCookCommandDeps
 ): Promise<HttpResponseInit> {
-  return updateCookSmoker(SMOKER_RANGE_EDIT, request, context, deps);
+  return runOwnerCookCommand(UPDATE_SMOKER_RANGE, request, context, deps);
 }

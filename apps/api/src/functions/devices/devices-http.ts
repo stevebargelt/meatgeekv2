@@ -1,23 +1,32 @@
-import type { HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
+import type { HttpResponseInit, InvocationContext } from '@azure/functions';
 
 import {
   principalFromRequest,
   type HeaderReader,
   type PrincipalResult,
 } from '../../shared/auth/principal';
-import { CosmosConfigError } from '../../shared/cosmos/cosmos-adapter';
 import {
   getDevicesRepository,
   type DevicesRepository,
 } from '../../shared/cosmos/devices-repository';
-import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { getDeviceTwinClient, type DeviceTwinPort } from '../../shared/iothub/device-twin';
 import { getTemperaturesRepository } from '../../shared/cosmos/temperatures-repository';
+import { errorBody, jsonResponse } from '../../shared/http/json-http';
 import type { LatestReadingPort } from './device-liveness';
+
+export {
+  correlationIdOf,
+  errorBody,
+  jsonResponse,
+  readJsonBody,
+  serverError,
+  validationError,
+} from '../../shared/http/json-http';
 
 /**
  * HAR-20 (MG-80) — what the devices handlers share: their injection seam
- * and their response shapes.
+ * and their response shapes. The shapes every route shares live in
+ * ../../shared/http/json-http.ts (#950) and are re-exported here.
  *
  * Identity comes only from the Easy Auth principal. No handler reads a `userId`
  * query parameter, an `x-user-id` header, or a body field for it.
@@ -64,42 +73,6 @@ export const defaultGetDevicesDeps: GetDevicesDeps = {
   now: () => new Date(),
 };
 
-/** The request id echoed in `X-Request-ID`: the caller's, else the invocation id. */
-export function correlationIdOf(request: HttpRequest, context: InvocationContext): string {
-  return request.headers.get('X-Request-ID') ?? context.invocationId;
-}
-
-/** A JSON response. `requestCharge` is set when the request reached Cosmos. */
-export function jsonResponse(
-  status: number,
-  body: unknown,
-  correlationId: string,
-  requestCharge?: number
-): HttpResponseInit {
-  return {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Request-ID': correlationId,
-      ...requestChargeHeaders(requestCharge),
-    },
-    jsonBody: body,
-  };
-}
-
-export function errorBody(error: string, message: string, context: InvocationContext) {
-  return { error, message, requestId: context.invocationId };
-}
-
-/** 400 before any Cosmos call: no request-charge header. */
-export function validationError(
-  message: string,
-  correlationId: string,
-  context: InvocationContext
-): HttpResponseInit {
-  return jsonResponse(400, errorBody('VALIDATION_ERROR', message, context), correlationId);
-}
-
 /** 404 for a device that is unknown OR owned by someone else; the two are
  *  indistinguishable on purpose. */
 export function deviceNotFound(
@@ -127,50 +100,4 @@ export function deviceConflict(
     correlationId,
     requestCharge
   );
-}
-
-/** A code safe to log for a failure: the config failure code, or a numeric
- *  status. Never the error's text. */
-function failureCode(error: unknown): string {
-  if (error instanceof CosmosConfigError) {
-    return error.code;
-  }
-  const reported = error as { statusCode?: unknown; code?: unknown } | null | undefined;
-  for (const value of [reported?.statusCode, reported?.code]) {
-    if (typeof value === 'number') {
-      return `cosmos_status_${value}`;
-    }
-  }
-  return 'cosmos_failure';
-}
-
-/**
- * The sanitized 500. Carries `chargeAfterError(spent, error)`: the RU of
- * earlier Cosmos calls in the same request plus whatever the failed operation
- * reported, and no header when neither is known.
- */
-export function serverError(
-  operation: string,
-  message: string,
-  error: unknown,
-  correlationId: string,
-  context: InvocationContext,
-  spent = 0
-): HttpResponseInit {
-  context.error(`${operation} failed: ${failureCode(error)}`);
-  return jsonResponse(
-    500,
-    errorBody('INTERNAL_SERVER_ERROR', message, context),
-    correlationId,
-    chargeAfterError(spent, error)
-  );
-}
-
-/** Reads a JSON body. A malformed body is `undefined` (the caller answers 400). */
-export async function readJsonBody(request: HttpRequest): Promise<{ body: unknown } | undefined> {
-  try {
-    return { body: await request.json() };
-  } catch {
-    return undefined;
-  }
 }
