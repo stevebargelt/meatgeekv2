@@ -295,12 +295,14 @@ enum Live {
     static func openTab(_ app: XCUIApplication, id: String, title: String) throws {
         let byID = app.buttons[id]
         let byTitle = app.tabBars.buttons[title]
+        // One key names the identifier match, in the log and in the choice of button.
+        let idKey = "button \(id)"
         let found = try firstOf("the \(title) tab", bound: LiveBound.app, [
-            ("button \(id)", { byID.exists }),
+            (idKey, { byID.exists }),
             ("tab bar button \(title)", { byTitle.exists }),
         ])
         print("the \(title) tab: tapped the \(found)")
-        (found == "button \(id)" ? byID : byTitle).tap()
+        (found == idKey ? byID : byTitle).tap()
     }
 
     /// Every keystroke the proof types goes through here (#921), as in
