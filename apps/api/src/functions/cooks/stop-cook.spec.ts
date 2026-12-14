@@ -634,6 +634,55 @@ describe('stopCookHandler', () => {
     expect(serialized).not.toContain('403');
   });
 
+  describe('#950: the log lines name the operation and its outcome', () => {
+    async function logsOf(repo: RepoSpy) {
+      const { ctx } = mockContext();
+      const logs: string[] = [];
+      const errors: string[] = [];
+      Object.assign(ctx, {
+        log: (message: string) => void logs.push(message),
+        error: (message: string) => void errors.push(message),
+      });
+      await stopCookHandler(mockRequest('cook-abc'), ctx, {
+        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
+        getRepository: () => repo,
+        syncDeviceTwin: noTwinSync,
+        getDeviceOwnership: owned,
+      });
+      return { logs: logs.filter(line => !line.includes('device twin')), errors };
+    }
+    const completed = storedCook({ status: 'completed', endTime: '2026-08-24T20:00:00.000Z' });
+
+    it.each([
+      [true, 'stopped'],
+      [false, 'alreadyCompleted'],
+    ])('a stop that transitioned=%s logs outcome=%s', async (transitioned, outcome) => {
+      const { logs } = await logsOf(
+        fakeRepository(() => ({ cook: completed, requestCharge: 1, transitioned }))
+      );
+      expect(logs).toEqual([
+        'Processing stopCook request',
+        `stopCook outcome=${outcome} requestCharge=3`,
+      ]);
+    });
+
+    it('a cook gone before the stop logs outcome=gone', async () => {
+      const { logs } = await logsOf(
+        fakeRepository(() => ({ cook: undefined, requestCharge: 1, transitioned: false }))
+      );
+      expect(logs).toContain('stopCook outcome=gone requestCharge=3');
+    });
+
+    it('a store failure logs only the fixed failure class', async () => {
+      const { errors } = await logsOf(
+        fakeRepository(() => {
+          throw new Error('https://mgv2-secret-account.documents.azure.com down');
+        })
+      );
+      expect(errors).toEqual(['stopCook failed: cosmos_stop_failed']);
+    });
+  });
+
   describe('#521: the error bodies', () => {
     const NOT_FOUND = { error: 'NOT_FOUND', message: 'Cook not found', requestId: INVOCATION_ID };
 
