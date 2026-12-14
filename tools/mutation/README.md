@@ -113,7 +113,8 @@ What fails the check (#975): every finding except a static survivor.
   reason, never a finding. One that gives none (StrykerJS's
   `Ignored using a comment`, or no reason at all) is a finding with status
   `Ignored` that fails the check, and so is one whose comment does not
-  name the mutator (`all`, another mutator, or a report with no source to
+  name the mutator (`all`, another mutator, a range `disable` with no
+  `restore` below it, or a report with no source to
   read it from: `namesMutator`). One `ignoreStatic` left out
   (`Static mutant ...`) is not counted, as before.
 - **Go:** `--go-equivalents FILE` reads the equivalent-mutant tables of

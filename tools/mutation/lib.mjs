@@ -277,22 +277,34 @@ const DIRECTIVE = /Stryker\s+(disable|restore)\s+(next-line\s+)?([^:*\n]*?)\s*(?
 /**
  * Whether the comment that ignores a mutant starting on `line` of `source`
  * names its mutator, as the standards ask (#975): `Stryker disable next-line
- * <Mutator>: <reason>` on the line before, or a `Stryker disable <Mutator>:
- * <reason>` above it that no `restore` has ended. `all` names no mutator, and
- * a report with no source cannot show the comment: both fail the check.
+ * <Mutator>: <reason>` in the comments right above the line (Stryker reads
+ * every leading comment of the node, so blank and other comment lines may sit
+ * between), or a `Stryker disable <Mutator>: <reason>` above it that a
+ * `Stryker restore` below it ends (never file-wide). Names match without case,
+ * as Stryker's do. `all` names no mutator, and a report with no source cannot
+ * show the comment: both fail the check.
  */
 export function namesMutator(source, line, mutator) {
   if (typeof source !== 'string' || !Number.isInteger(line) || !mutator) return false;
   const lines = source.split('\n');
-  const names = d => d[3].split(',').map(s => s.trim());
-  const before = DIRECTIVE.exec(lines[line - 2] ?? '');
-  if (before?.[1] === 'disable' && before[2] && names(before).includes(mutator)) return true;
+  const want = mutator.toLowerCase();
+  const names = d => d[3].split(',').map(s => s.trim().toLowerCase());
+  for (let i = line - 2; i >= 0; i--) {
+    const d = DIRECTIVE.exec(lines[i]);
+    if (d?.[1] === 'disable' && d[2] && names(d).includes(want)) return true;
+    if (!/^\s*(\/\/|\/\*|\*|\{\/\*|$)/.test(lines[i])) break;
+  }
   for (let i = line - 2; i >= 0; i--) {
     const d = DIRECTIVE.exec(lines[i]);
     if (!d || d[2]) continue;
     const listed = names(d);
-    if (listed.includes(mutator)) return d[1] === 'disable';
-    if (listed.includes('all')) return false;
+    if (listed.includes('all') && !listed.includes(want)) return false;
+    if (!listed.includes(want)) continue;
+    if (d[1] === 'restore') return false;
+    return lines.slice(line).some(l => {
+      const r = DIRECTIVE.exec(l);
+      return r?.[1] === 'restore' && !r[2] && names(r).some(n => n === want || n === 'all');
+    });
   }
   return false;
 }

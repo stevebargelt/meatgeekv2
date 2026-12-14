@@ -318,8 +318,15 @@ test('a suppression counts only when its comment names the mutator: never `all`'
     namesMutator(src('// Stryker disable all: why', 'x', 'a < b'), 3, 'EqualityOperator'),
     false
   );
+  // Stryker reads every leading comment of the node, and names without case.
+  assert.equal(namesMutator(src(nextLine, '// eslint', '', 'a < b'), 4, 'BooleanLiteral'), true);
+  assert.equal(namesMutator(src(nextLine, 'a < b'), 2, 'equalityoperator'), true);
   const range = '// Stryker disable EqualityOperator: why';
-  assert.equal(namesMutator(src(range, 'x', 'a < b'), 3, 'EqualityOperator'), true);
+  const restore = '// Stryker restore EqualityOperator';
+  assert.equal(namesMutator(src(range, 'x', 'a < b', restore), 3, 'EqualityOperator'), true);
+  assert.equal(namesMutator(src(range, 'x', 'a < b', '// Stryker restore all'), 3, 'x'), false);
+  // File-wide (no restore below) is never a suppression.
+  assert.equal(namesMutator(src(range, 'x', 'a < b'), 3, 'EqualityOperator'), false);
   assert.equal(
     namesMutator(src(range, '// Stryker restore EqualityOperator', 'a < b'), 3, 'EqualityOperator'),
     false
