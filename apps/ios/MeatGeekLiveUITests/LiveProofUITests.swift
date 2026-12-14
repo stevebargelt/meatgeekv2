@@ -424,8 +424,10 @@ final class Proof {
     /// refresh, shows the burst as its lowest Smoker value. The burst reaches
     /// the app only through the catch-up read on reconnect (#873): it was
     /// pushed while the app had no connection. Each failure names its
-    /// sub-step; when the chart misses the burst, a pull to refresh then tells
-    /// the app's catch-up apart from a rollup that had not stored it yet.
+    /// sub-step. When the chart misses the burst, the catch-up read came
+    /// before the rollup had stored it (#960): step 6d pulls to refresh until
+    /// the chart shows it, up to `LiveBound.rollupCap` after `sent`, and the
+    /// run's `METRIC rollup:` line says which way it showed and after how long.
     ///
     /// Returns when the proof read the runner's `sent`: the burst is the
     /// run's last Reading (#881), so step 7's wait counts from then.
@@ -493,27 +495,50 @@ final class Proof {
         if let caught {
             log("Back from the background, the chart's lowest Smoker is \(Self.degrees(caught)) °F after "
                 + "\(LiveSteps.seconds(since: returned)) s, with no pull to refresh")
+            log(Self.rollupLine(seconds: Date().timeIntervalSince(burstSent), refreshes: 0))
             Live.screenshot(app, "2b-chart-caught-up")
             for _ in 0..<swipes { app.swipeDown() }
             return burstSent
         }
         let shown = lowest().map { "\(Self.degrees($0)) °F" } ?? "no Smoker line"
         logConnection()
-        // Pull to refresh: from the top of the cook screen.
+        // #960: the catch-up read came before the rollup stored the burst (on
+        // dev the feed's host drains and restarts every few minutes). Pull to
+        // refresh, from the top of the cook screen, about every 10 s, looking
+        // at the chart between pulls, until `rollupCap` after `sent`.
+        log("6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s: "
+            + "pulling to refresh until the stored chart holds the burst")
         let badge = app.staticTexts[ID.liveBadge]
-        _ = LiveScroll.reveal(limit: 5, shows: { badge.exists }, swipe: { app.swipeDown() })
-        app.swipeDown()
-        let refreshed = LivePoll.find(by: Date().addingTimeInterval(LiveBound.app)) { () -> Double? in
+        let outcome = LiveRefresh.find(by: burstSent.addingTimeInterval(LiveBound.rollupCap), refresh: {
+            _ = LiveScroll.reveal(limit: 5, shows: { badge.exists }, swipe: { app.swipeDown() })
+            app.swipeDown()
+            _ = LiveScroll.reveal(limit: 3, shows: { chart.exists }, swipe: { app.swipeUp() })
+        }) { () -> Double? in
             lowest().flatMap { $0 <= BackgroundHandshake.burstSmoker ? $0 : nil }
         }
-        throw LiveFailure(
-            "6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s, "
-                + "not the burst's \(Self.degrees(BackgroundHandshake.burstSmoker)) °F: "
-                + (refreshed != nil
-                    ? "a pull to refresh then showed it, so it was stored and the cook screen did not catch up on its own"
-                    : "a pull to refresh did not show it either, so the stored chart did not hold the burst "
-                        + "\(Int(LiveBound.rollup)) s after it was sent (the rollup's lag, not the app)")
-        )
+        guard let refreshed = outcome.found else {
+            throw LiveFailure(Self.rollupMissed(shown: shown, waited: outcome.waited, refreshes: outcome.refreshes))
+        }
+        log("After \(outcome.refreshes) pull(s) to refresh, the chart's lowest Smoker is \(Self.degrees(refreshed)) °F "
+            + "(the catch-up read came before the rollup stored the burst)")
+        log(Self.rollupLine(seconds: Date().timeIntervalSince(burstSent), refreshes: outcome.refreshes))
+        Live.screenshot(app, "2b-chart-caught-up")
+        return burstSent
+    }
+
+    /// #960: step 6's rollup lag, for the run's summary (a METRIC line).
+    nonisolated static func rollupLine(seconds: TimeInterval, refreshes: Int) -> String {
+        "METRIC rollup: burst on the chart after \(Int(seconds.rounded())) s"
+            + (refreshes == 0 ? " (the catch-up read, no pull to refresh)" : " (\(refreshes) pull(s) to refresh)")
+    }
+
+    /// #960: step 6d's failure, once the pulls to refresh up to `rollupCap`
+    /// did not show the burst.
+    nonisolated static func rollupMissed(shown: String, waited: TimeInterval, refreshes: Int) -> String {
+        "6d. back from the background, the chart's lowest Smoker stayed \(shown) for \(Int(LiveBound.app)) s, "
+            + "not the burst's \(degrees(BackgroundHandshake.burstSmoker)) °F: a pull to refresh did not show it "
+            + "either, so the stored chart did not hold the burst \(Int(LiveBound.rollupCap)) s after it was sent "
+            + "(the rollup's lag, not the app); waited \(Int(waited.rounded())) s more, \(refreshes) pull(s) to refresh"
     }
 
     /// #881 (replaces owner check 293.19): step 5 saw the live badge read
