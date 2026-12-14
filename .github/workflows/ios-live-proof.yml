@@ -7,7 +7,9 @@ name: iOS Live Proof
 # real app, built from main's tip, signs in as the acceptance user with a TOTP
 # code, claims <simulated_device_id>-ios, starts a cook, sees a reading, stops
 # it and releases the device (apps/ios/MeatGeekLiveUITests via
-# apps/ios/scripts/run-live-proof.sh).
+# apps/ios/scripts/run-live-proof.sh). Then it checks the run's sign-in reached
+# dev's Azure Monitor workspace, read with the iOS alert rules' PromQL
+# (apps/ios/scripts/sign-in-metrics.mjs, #881).
 #
 # #900, #907: a pull request that changes the proof (the push paths below) runs
 # it on its branch: ios.yml's `live-proof` job dispatches this workflow from
@@ -64,7 +66,9 @@ on:
 
 # id-token: write  — azure/login mints an OIDC token for the dev app-publish
 #                    identity (development environment), to read dev Terraform
-#                    state and to manage the iOS device in IoT Hub and DPS.
+#                    state, to manage the iOS device in IoT Hub and DPS, and
+#                    to query the Azure Monitor workspace (Monitoring Data
+#                    Reader on it alone, #881).
 # contents: read   — checkout.
 permissions:
   contents: read
@@ -95,6 +99,7 @@ jobs:
       simulated_device_id: ${{ steps.tfout.outputs.simulated_device_id }}
       dps_name: ${{ steps.tfout.outputs.dps_name }}
       dps_id_scope: ${{ steps.tfout.outputs.dps_id_scope }}
+      device_metrics_query_endpoint: ${{ steps.tfout.outputs.device_metrics_query_endpoint }}
     env:
       # As Deploy Dev App's deploy job: Terraform reads dev state as the
       # app-publish identity over OIDC.
@@ -163,7 +168,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Resolve IoT Hub, DPS and simulated device (Terraform outputs)
+      - name: Resolve IoT Hub, DPS, simulated device and metrics workspace (Terraform outputs)
         id: tfout
         working-directory: apps/infrastructure
         run: |
@@ -172,7 +177,7 @@ jobs:
           terraform init -input=false -reconfigure -lockfile=readonly \
             -backend-config=environments/backend-dev.hcl \
             -backend-config="storage_account_name=$STATE_ACCOUNT"
-          for OUT in iot_hub_hostname simulated_device_id dps_name dps_id_scope; do
+          for OUT in iot_hub_hostname simulated_device_id dps_name dps_id_scope device_metrics_query_endpoint; do
             VALUE="$(terraform output -raw "$OUT")"
             if [ -z "$VALUE" ]; then
               echo "Terraform output $OUT is empty — aborting." >&2
@@ -330,6 +335,7 @@ jobs:
       # Only the PASS/FAIL/SKIP, METRIC and runner lines are printed here; the
       # whole log is printed further down once the leak check has passed it.
       - name: Run the live iOS proof
+        id: proof
         env:
           ACCEPTANCE_USER_UPN: ${{ vars.ACCEPTANCE_USER_UPN }}
           ACCEPTANCE_USER_PASSWORD: ${{ secrets.ACCEPTANCE_USER_PASSWORD }}
@@ -344,9 +350,43 @@ jobs:
           export IOS_LIVE_RESULT_BUNDLE="$RUNNER_TEMP/ios-acceptance.xcresult"
           export IOS_LIVE_DERIVED_DATA="$RUNNER_TEMP/DerivedData"
           LOG="$RUNNER_TEMP/ios-acceptance.log"
+          # #881: the metrics check counts sign-ins from here on.
+          echo "since=$(date -u +%s)" >> "$GITHUB_OUTPUT"
           rc=0
           apps/ios/scripts/run-live-proof.sh > "$LOG" 2>&1 || rc=$?
           grep -E '^(PASS|FAIL|SKIP) |^METRIC |^run-live-proof: |^ *Executed [0-9]+ tests?' "$LOG" || true
+          exit "$rc"
+
+      # #881: logs in again for the metrics check. The first login's OIDC
+      # token expires minutes after it is minted, long before the proof ends,
+      # so az could not then exchange it for a token to a new resource
+      # (prometheus.monitor.azure.com; AADSTS700024).
+      - name: Azure login again for the metrics check (OIDC — dev app-publish identity)
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ vars.AZURE_APP_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # #881 (replaces owner check 433.42): the run's sign-in reached dev's
+      # Azure Monitor workspace, and the PromQL of the two iOS rules
+      # (ios-sign-in-success, ios-reading-to-screen) reads it, counted from
+      # just before the proof. Bounded by sign-in-metrics.mjs's wait for
+      # ingestion (INGESTION_BOUND_S, 240 s; the app exports every 30 s and the
+      # proof signs in minutes before it ends, so the first look usually
+      # holds). One PASS or FAIL line per query, naming it. The token is a
+      # step variable, never printed; the query names no secret.
+      - name: Check the run's sign-in reached the metrics workspace
+        env:
+          PROMETHEUS_QUERY_ENDPOINT: ${{ needs.resolve.outputs.device_metrics_query_endpoint }}
+          SINCE: ${{ steps.proof.outputs.since }}
+        run: |
+          set -euo pipefail
+          PROMETHEUS_TOKEN="$(az account get-access-token --resource https://prometheus.monitor.azure.com --query accessToken -o tsv)"
+          echo "::add-mask::$PROMETHEUS_TOKEN"
+          export PROMETHEUS_TOKEN
+          rc=0
+          node apps/ios/scripts/sign-in-metrics.mjs --since "$SINCE" | tee "$RUNNER_TEMP/ios-metrics.log" || rc=$?
           exit "$rc"
 
       # Proof step results and the METRIC line, also in the run summary.
@@ -370,6 +410,8 @@ jobs:
               # PASS/FAIL/SKIP lines (MeatGeekLiveUITests/LiveDriver.swift,
               # LiveSteps) and `METRIC ios-push-ms <n>`.
               grep -E '^(PASS|FAIL|SKIP) |^METRIC ' "$LOG" || true
+              # #881: the metrics check's PASS/FAIL lines, when it ran.
+              [ ! -s "$RUNNER_TEMP/ios-metrics.log" ] || cat "$RUNNER_TEMP/ios-metrics.log"
               echo '```'
             else
               echo "The proof produced no output; see the job log."
@@ -377,7 +419,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Only the screenshots the proof itself takes, by name: 1-devices-tab,
-      # 2-cook-pushed-reading (the proof), 3-cook-ended, and failure (only
+      # 2-cook-pushed-reading (the proof), 2b-chart-caught-up (#879),
+      # 2c-panel-left-live (#881), 3-cook-ended, and failure (only
       # before Microsoft's sign-in sheet is open or once signed in, never of
       # the claim form). XCTest also attaches text
       # dumps of the screen's elements, which can hold a field's value; those
@@ -401,7 +444,7 @@ jobs:
           /usr/bin/python3 -I - "$ALL" "$OUT" <<'PY'
           import json, os, re, shutil, sys
           src, out = sys.argv[1], sys.argv[2]
-          names = ("1-devices-tab", "2-cook-pushed-reading", "3-cook-ended", "failure")
+          names = ("1-devices-tab", "2-cook-pushed-reading", "2b-chart-caught-up", "2c-panel-left-live", "3-cook-ended", "failure")
           for test in json.load(open(os.path.join(src, "manifest.json"))):
               for a in test.get("attachments", []):
                   name = re.sub(r"_\d+_[0-9A-F-]{36}\.png$", "", a.get("suggestedHumanReadableName", ""))

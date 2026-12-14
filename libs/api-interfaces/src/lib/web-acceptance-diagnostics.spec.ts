@@ -24,9 +24,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
-const WORKFLOW = path.join(REPO_ROOT, '.github', 'workflows', 'app-deploy-dev.yml');
 const SCRIPT = path.join(REPO_ROOT, '.github', 'scripts', 'web-acceptance-leak-check.cjs');
 
 const DIAGNOSTIC_GLOB = 'dist/.playwright/web-e2e-live/test-results/**/sign-in-diagnostic.txt';
@@ -45,7 +45,7 @@ interface Workflow {
   jobs: Record<string, { steps?: WfStep[] }>;
 }
 
-const WF = yaml.load(fs.readFileSync(WORKFLOW, 'utf8')) as Workflow;
+const WF = yaml.load(readWorkflow('app-deploy-dev.yml')) as Workflow;
 const STEPS = WF.jobs['web-acceptance']?.steps ?? [];
 
 function stepIndex(pred: (s: WfStep) => boolean, what: string): number {
@@ -512,14 +512,7 @@ interface ConcurrencyJob {
   concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
   steps?: WfStep[];
 }
-// The staged copy while one exists (before agent-install-workflows.yml moves it).
-const IOS_WORKFLOW =
-  [
-    path.join(REPO_ROOT, '.github', 'staged-workflows', 'ios-live-proof.yml'),
-    path.join(REPO_ROOT, '.github', 'workflows', 'ios-live-proof.yml'),
-  ].find(p => fs.existsSync(p)) ??
-  path.join(REPO_ROOT, '.github', 'workflows', 'ios-live-proof.yml');
-const IOS_WF = yaml.load(fs.readFileSync(IOS_WORKFLOW, 'utf8')) as {
+const IOS_WF = yaml.load(readWorkflow('ios-live-proof.yml')) as {
   on: Record<string, unknown>;
   concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
   jobs: Record<string, ConcurrencyJob>;

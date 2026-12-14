@@ -28,6 +28,10 @@
 #      also writes its access token to token.json in the handshake directory,
 #      for the proof's own API calls (steps 5.1-5.3); this script never reads
 #      it, and the EXIT trap deletes it with the directory;
+#      #914: when step 1 failed on Microsoft's side (Microsoft's error on its
+#      UPN page, or that page never appearing; `microsoft_side`), waits past
+#      the TOTP window the first attempt ended in and runs the test plan once
+#      more; prints `METRIC ios-sign-in-retries 0|1` either way;
 #   7. when the test failed, prints the app's request log (#656) as
 #      `app-request: ` lines;
 #   8. on exit, whatever happened: stops simdevice, says how many readings it
@@ -83,6 +87,11 @@ BURST_STEP=200ms
 # past the next whole minute (room for it behind the API's, which stamps
 # claimedAt): at most 62 s.
 BURST_MINUTE_SKEW_S=2
+# #914: before the one retry of a step 1 that failed on Microsoft's side, wait
+# until this many seconds past the end of the 30 s TOTP window the first
+# attempt ended in: at most 32 s.
+TOTP_WINDOW_S=30
+TOTP_SLACK_S=2
 
 note() { printf 'run-live-proof: %s\n' "$*"; }
 fail() { printf 'run-live-proof: %s\n' "$*" >&2; exit 2; }
@@ -139,6 +148,8 @@ udid=""
 cleanup() {
   local rc=$?
   if [ -n "$test_pid" ] && kill -0 "$test_pid" 2>/dev/null; then
+    # xcodebuild and tee are the subshell's children (#914).
+    pkill -P "$test_pid" 2>/dev/null || true
     kill "$test_pid" 2>/dev/null || true
     wait "$test_pid" 2>/dev/null || true
   fi
@@ -163,14 +174,19 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# simdevice with its own environment only: PATH, HOME, the device's DPS mode.
-simdevice() {
-  local env=(PATH="$PATH" HOME="$HOME"
+# simdevice's own environment only: PATH, HOME, the device's DPS mode.
+# Sets the array sim_env.
+simdevice_env() {
+  sim_env=(PATH="$PATH" HOME="$HOME"
     MEATGEEK_DPS_ID_SCOPE="$ACCEPTANCE_DPS_ID_SCOPE"
     MEATGEEK_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
     MEATGEEK_STATE_DIR="$ACCEPTANCE_IOS_STATE_DIR")
-  [ -z "${ACCEPTANCE_DPS_ENDPOINT:-}" ] || env+=(MEATGEEK_DPS_ENDPOINT="$ACCEPTANCE_DPS_ENDPOINT")
-  env -i "${env[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" "$@"
+  [ -z "${ACCEPTANCE_DPS_ENDPOINT:-}" ] || sim_env+=(MEATGEEK_DPS_ENDPOINT="$ACCEPTANCE_DPS_ENDPOINT")
+}
+# simdevice with that environment, in the foreground.
+simdevice() {
+  simdevice_env
+  env -i "${sim_env[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" "$@"
 }
 
 # 2. The claim code.
@@ -227,8 +243,14 @@ xcodebuild build-for-testing -quiet \
 note "build: done"
 
 # The steady sender: a reading every SEND_INTERVAL, appended to sent.jsonl.
+# #935: the command itself goes in the background, not the simdevice function.
+# A backgrounded function runs in a subshell, $! is that subshell, and killing
+# it left the simdevice under it sending. Here env execs simdevice in the
+# background child, so $! is simdevice's own pid and stop_sender stops it.
 start_sender() {
-  simdevice --count "$SEND_COUNT" --interval "$SEND_INTERVAL" >>"$work/sent.jsonl" 2>>"$work/sent.err" &
+  simdevice_env
+  env -i "${sim_env[@]}" "$ACCEPTANCE_SIMDEVICE_BIN" --count "$SEND_COUNT" --interval "$SEND_INTERVAL" \
+    >>"$work/sent.jsonl" 2>>"$work/sent.err" &
   sender_pid=$!
 }
 stop_sender() {
@@ -285,34 +307,74 @@ note "simdevice: sending a reading every $SEND_INTERVAL as $ACCEPTANCE_IOS_DEVIC
 
 # 6. The proof. Exported in a subshell, so only xcodebuild's environment holds
 # them; xcodebuild passes TEST_RUNNER_<NAME> to the test runner as <NAME>.
-test_rc=0
-(
-  export TEST_RUNNER_MEATGEEK_LIVE_UPN="$ACCEPTANCE_USER_UPN"
-  export TEST_RUNNER_MEATGEEK_LIVE_PASSWORD="$ACCEPTANCE_USER_PASSWORD"
-  export TEST_RUNNER_MEATGEEK_LIVE_TOTP_SECRET="$ACCEPTANCE_USER_TOTP_SECRET"
-  export TEST_RUNNER_MEATGEEK_LIVE_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
-  export TEST_RUNNER_MEATGEEK_LIVE_CLAIM_CODE="$claim_code"
-  export TEST_RUNNER_MEATGEEK_LIVE_RUN_ID="$RUN_ID"
-  export TEST_RUNNER_MEATGEEK_LIVE_HANDSHAKE_DIR="$handshake"
-  exec xcodebuild test-without-building \
-    -project "$PROJECT" -scheme MeatGeek -testPlan Live \
-    -destination "id=$udid" -derivedDataPath "$DERIVED_DATA" \
-    -resultBundlePath "$RESULT_BUNDLE"
-) &
-test_pid=$!
-unset claim_code
-# While the test runs: answer its background step once (#879). Looks once a
-# second; the test allows 95 s for the answer (LiveBound.burst), the wait past the claim's minute (#891) included.
+# Its output goes on to this script's, and also to $1, for the retry's
+# classifier (#914). The subshell waits for the pipeline, so $1 is whole once
+# it has exited; pipefail gives it xcodebuild's status.
 burst_sent=""
-while kill -0 "$test_pid" 2>/dev/null; do
-  if [ -z "$burst_sent" ] && [ -e "$handshake/backgrounded" ]; then
-    burst_sent=1
-    send_burst
-  fi
-  sleep 1
-done
-wait "$test_pid" || test_rc=$?
-test_pid=""
+run_proof() {
+  local out=$1
+  test_rc=0
+  (
+    export TEST_RUNNER_MEATGEEK_LIVE_UPN="$ACCEPTANCE_USER_UPN"
+    export TEST_RUNNER_MEATGEEK_LIVE_PASSWORD="$ACCEPTANCE_USER_PASSWORD"
+    export TEST_RUNNER_MEATGEEK_LIVE_TOTP_SECRET="$ACCEPTANCE_USER_TOTP_SECRET"
+    export TEST_RUNNER_MEATGEEK_LIVE_DEVICE_ID="$ACCEPTANCE_IOS_DEVICE_ID"
+    export TEST_RUNNER_MEATGEEK_LIVE_CLAIM_CODE="$claim_code"
+    export TEST_RUNNER_MEATGEEK_LIVE_RUN_ID="$RUN_ID"
+    export TEST_RUNNER_MEATGEEK_LIVE_HANDSHAKE_DIR="$handshake"
+    xcodebuild test-without-building \
+      -project "$PROJECT" -scheme MeatGeek -testPlan Live \
+      -destination "id=$udid" -derivedDataPath "$DERIVED_DATA" \
+      -resultBundlePath "$RESULT_BUNDLE" 2>&1 | tee "$out"
+  ) &
+  test_pid=$!
+  # While the test runs: answer its background step once (#879). Looks once a
+  # second; the test allows 95 s for the answer (LiveBound.burst), the wait past the claim's minute (#891) included.
+  while kill -0 "$test_pid" 2>/dev/null; do
+    if [ -z "$burst_sent" ] && [ -e "$handshake/backgrounded" ]; then
+      burst_sent=1
+      send_burst
+    fi
+    sleep 1
+  done
+  wait "$test_pid" || test_rc=$?
+  test_pid=""
+}
+
+# #914: whether a proof's output ($1) failed at step 1 on Microsoft's side,
+# not ours: Microsoft's own error on its UPN page ("There was an issue looking
+# up your account"), or its UPN page never appearing. Not the app's sign-in
+# error, not a refused password or TOTP code, not a later step. After the
+# proof's one tap on Next, the UPN step failing counts whatever is on screen:
+# Microsoft's error may have gone by then (no `Microsoft says`).
+microsoft_side() {
+  grep -E '^FAIL 1\. [^:]*: ' "$1" | grep -Eq \
+    -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn\): Microsoft says "' \
+    -e '^[^:]*: Microsoft refused MEATGEEK_LIVE_UPN \(step upn, after tapping Next once\)' \
+    -e "^[^:]*: Microsoft's UPN page: none of "
+}
+
+run_proof "$work/attempt-1.out"
+retries=0
+if [ "$test_rc" -ne 0 ] && microsoft_side "$work/attempt-1.out"; then
+  # Once only. Microsoft refuses a reused TOTP code, so the second attempt
+  # starts past the 30 s window the first one ended in: any code the first
+  # used came from that window or an earlier one.
+  retries=1
+  now="$(date -u +%s)"
+  totp_wait=$((TOTP_WINDOW_S - now % TOTP_WINDOW_S + TOTP_SLACK_S))
+  note "attempt 1 failed at step 1 on Microsoft's side (its FAIL 1. line above); running the proof once more (#914)"
+  note "retry: waiting $totp_wait s, past the TOTP window attempt 1 ended in"
+  sleep "$totp_wait"
+  # The workflow exports screenshots from RESULT_BUNDLE: the retry's.
+  [ ! -e "$RESULT_BUNDLE" ] || mv "$RESULT_BUNDLE" "${RESULT_BUNDLE%.xcresult}-attempt-1.xcresult"
+  run_proof "$work/attempt-2.out"
+  note "attempt 2 (the retry) exited $test_rc"
+fi
+unset claim_code
+# Both attempts' PASS and FAIL lines are in the summary; this counts the
+# runs that needed the retry, a pass on it included.
+printf 'METRIC ios-sign-in-retries %s\n' "$retries"
 
 # #656: on a failure, the app's request log (each API request's send, token
 # and answer, with times; MeatGeekKit's RequestLog), from the simulator before

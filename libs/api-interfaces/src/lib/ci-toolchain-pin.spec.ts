@@ -19,6 +19,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { readWorkflow } from './workflow-file.testing';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../');
 
@@ -41,8 +42,7 @@ interface CiWorkflow {
 }
 
 function readCiWorkflow(): CiWorkflow {
-  const p = path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml');
-  return yaml.load(fs.readFileSync(p, 'utf8')) as CiWorkflow;
+  return yaml.load(readWorkflow('ci.yml')) as CiWorkflow;
 }
 
 /** Index of the first step whose `run` contains `needle`, else -1. */
@@ -69,7 +69,7 @@ describe('MG-20: npm toolchain pin', () => {
     });
   });
 
-  describe('.github/workflows/ci.yml', () => {
+  describe('ci.yml', () => {
     const wf = readCiWorkflow();
     const jobs = wf.jobs ?? {};
 

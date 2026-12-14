@@ -47,9 +47,9 @@ function runFailing(step, stderr, requestLog) {
   const failIf = name => (step === name ? `cat '${join(root, 'stderr.txt')}' >&2; exit 1` : ':');
   // 'during': the sender sends a reading, then waits on a fifo until the test
   // (xcodebuild test-without-building) starts, and exits 1. That stand-in
-  // xcodebuild returns only once the sender's background subshell (the
-  // script's $!, the stand-in's parent) is gone, reaped by the script, so the
-  // script's `kill -0` after the test always sees it exited. No clock.
+  // xcodebuild returns only once the sender (the script's $!) is gone, reaped
+  // by the script, so the script's `kill -0` after the test always sees it
+  // exited. No clock.
   const fifo = join(root, 'test-started');
   const pidFile = join(root, 'sender.pid');
   spawnSync('mkfifo', [fifo]);
@@ -81,11 +81,13 @@ function runFailing(step, stderr, requestLog) {
           'case "$1" in',
           '  test-without-building)',
           `    echo go > '${fifo}'`,
-          // The script's $! is the stand-in's parent subshell (bash 3.2), or
-          // the stand-in itself when bash execs the subshell's last command
-          // (newer bash): then the parent is the script, xcodebuild's parent.
+          // The script's $! is the stand-in itself (#935: env execs it), whose
+          // parent is the script, xcodebuild's grandparent (#914: xcodebuild
+          // runs in a pipeline in a subshell). Were $! ever a subshell again,
+          // it would be the stand-in's parent.
           `    read self parent < '${pidFile}'`,
-          '    pid=$parent; [ "$parent" != "$PPID" ] || pid=$self',
+          '    script=$(ps -o ppid= -p "$PPID" | tr -d " ")',
+          '    pid=$parent; [ "$parent" != "$script" ] || pid=$self',
           '    while kill -0 "$pid" 2>/dev/null; do :; done ;;',
           'esac',
           'exit 0',
@@ -234,6 +236,8 @@ function runBurst({ burstFails }) {
   const calls = join(root, 'simdevice-calls.txt');
   const sleeps = join(root, 'sleeps.txt');
   const answer = join(root, 'answer.txt');
+  const senderPid = join(root, 'sender.pid');
+  const senderAtAnswer = join(root, 'sender-at-answer.txt');
   executable(
     join(bin, 'simdevice'),
     [
@@ -243,8 +247,9 @@ function runBurst({ burstFails }) {
       `  *--smoker*) echo "$*" >> '${calls}'; ${
         burstFails ? "echo 'iothub: refused' >&2; exit 1" : 'echo \'{"reading":1}\'; exit 0'
       } ;;`,
-      // The steady sender: one reading, then runs until the script stops it.
-      `  *) echo "$*" >> '${calls}'; echo '{"reading":1}'; exec tail -f /dev/null ;;`,
+      // The steady sender: records its pid (exec keeps it), sends one
+      // reading, then runs until the script stops it (#935).
+      `  *) echo "$*" >> '${calls}'; echo $$ > '${senderPid}'; echo '{"reading":1}'; exec tail -f /dev/null ;;`,
       'esac',
     ].join('\n')
   );
@@ -260,15 +265,31 @@ function runBurst({ burstFails }) {
       '    [ -d "$d" ] || exit 3',
       '    echo now > "$d/backgrounded"',
       '    while [ ! -e "$d/sent" ] && [ ! -e "$d/failed" ]; do :; done',
-      `    for f in sent failed; do [ ! -e "$d/$f" ] || printf '%s: %s' "$f" "$(cat "$d/$f")" > '${answer}'; done ;;`,
+      `    for f in sent failed; do [ ! -e "$d/$f" ] || printf '%s: %s' "$f" "$(cat "$d/$f")" > '${answer}'; done`,
+      // #935: the steady simdevice process itself, once the burst has answered.
+      `    if kill -0 "$(cat '${senderPid}')" 2>/dev/null; then echo running; else echo stopped; fi > '${senderAtAnswer}' ;;`,
       'esac',
       'exit 0',
     ].join('\n')
   );
   const result = run(root, bin, state);
   const read = path => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+  // #935: whether the steady simdevice outlived the script; stop it if so.
+  const pid = Number(read(senderPid).trim());
+  let senderOutlivedScript = false;
+  if (pid > 0) {
+    try {
+      process.kill(pid, 0);
+      senderOutlivedScript = true;
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // ESRCH: gone, as it should be.
+    }
+  }
   return {
     ...result,
+    senderAtAnswer: read(senderAtAnswer).trim(),
+    senderOutlivedScript,
     calls: read(calls).trim().split('\n'),
     sleeps: read(sleeps).trim().split('\n'),
     answer: read(answer),
@@ -294,6 +315,15 @@ describe('run-live-proof.sh: the burst while the app is in the background (#879)
       /^run-live-proof: burst: sent 5 readings at 150 °F stamped from .*; no more readings this run \(#881\)$/m
     );
     assert.match(output, /^run-live-proof: simdevice: stopped; it sent 1 readings as /m);
+  });
+
+  // #935: stop_sender killed only the background subshell that ran the
+  // simdevice function; the simdevice binary under it kept sending (216
+  // readings in run 49170073267), so step 7 never saw the panel leave Live.
+  it('stops the steady simdevice process itself before the burst, not only its shell', () => {
+    const { output, senderAtAnswer, senderOutlivedScript } = runBurst({ burstFails: false });
+    assert.equal(senderAtAnswer, 'stopped', output);
+    assert.equal(senderOutlivedScript, false, output);
   });
 
   it('a burst simdevice that fails: answers failed, leaves the sender stopped, prints its stderr', () => {
@@ -356,4 +386,140 @@ describe('run-live-proof.sh: the count of requests sent once more (#919)', () =>
     );
     assert.doesNotMatch(stdout, /^METRIC ios-requests-sent-again/m);
   });
+});
+
+// #914: step 1 failing on Microsoft's side is retried once, past the TOTP
+// window; anything else is not. The stand-in xcodebuild prints `firstLine` on
+// its first test run and exits 65, then `PASS 1.` and exits 0; `date +%s`
+// answers RETRY_NOW_S and `sleep` only records its argument.
+const RETRY_NOW_S = 1765600207; // 7 s into a 30 s window: 23 s left, + 2 s.
+const MICROSOFT_LOOKUP =
+  'FAIL 1. sign in on the real Microsoft pages (21.3 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn): Microsoft says "There was an issue looking up your account."';
+const MICROSOFT_LOOKUP_AFTER_NEXT =
+  'FAIL 1. sign in on the real Microsoft pages (40.1 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn, after tapping Next once): Microsoft says "There was an issue looking up your account. Tap Next to try again."';
+// After Next, Microsoft's error may have gone: no `Microsoft says` suffix.
+const MICROSOFT_AFTER_NEXT_NO_ERROR =
+  'FAIL 1. sign in on the real Microsoft pages (52.0 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn, after tapping Next once)';
+// The UPN step with no Microsoft error is not counted (only after Next).
+const UPN_NO_ERROR =
+  'FAIL 1. sign in on the real Microsoft pages (21.0 s): Microsoft refused MEATGEEK_LIVE_UPN (step upn)';
+const MICROSOFT_NO_UPN_PAGE =
+  "FAIL 1. sign in on the real Microsoft pages (158.4 s): Microsoft's UPN page: none of Microsoft's UPN page, the app's sign-in error, the signed-out screen within 90 s; on screen: the app still says \"Signing in…\"; no system alert; no sign-in sheet";
+const APP_SIGN_IN_ERROR =
+  'FAIL 1. sign in on the real Microsoft pages (12.0 s): the app could not open Microsoft\'s sign-in: it says "Could not sign in."';
+const PASSWORD_REFUSED =
+  'FAIL 1. sign in on the real Microsoft pages (30.2 s): Microsoft rejected the password for MEATGEEK_LIVE_UPN (step password): Microsoft says "AADSTS50126: Your account or password is incorrect."';
+const TOTP_REFUSED =
+  'FAIL 1. sign in on the real Microsoft pages (44.0 s): Microsoft rejected the TOTP code (step totp): check MEATGEEK_LIVE_TOTP_SECRET and this Mac\'s clock: Microsoft says "AADSTS50076: You entered an expired code."';
+const STEP_3_FAILED =
+  "FAIL 3. claim the iOS device (30.1 s): Microsoft's UPN page: none of the claim form within 30 s";
+
+function runRetry(firstLine) {
+  const root = mkdtempSync(join(tmpdir(), 'run-live-proof-retry-'));
+  roots.push(root);
+  const bin = join(root, 'bin');
+  const state = join(root, 'state');
+  mkdirSync(bin);
+  mkdirSync(state);
+  const runs = join(root, 'runs.txt');
+  const sleeps = join(root, 'sleeps.txt');
+  const bundles = join(root, 'bundles.txt');
+  writeFileSync(join(root, 'first.txt'), `${firstLine}\n`);
+  executable(
+    join(bin, 'simdevice'),
+    [
+      'case "$*" in',
+      '  claim-code*) echo \'{"state":"claimed"}\'; exit 0 ;;',
+      '  --twin*) exit 0 ;;',
+      `  *) echo '{"reading":1}'; exec tail -f /dev/null ;;`,
+      'esac',
+    ].join('\n')
+  );
+  executable(
+    join(bin, 'date'),
+    `case "$*" in *%s*) echo ${RETRY_NOW_S} ;; *) echo 2026-12-13T00:00:00Z ;; esac`
+  );
+  executable(join(bin, 'sleep'), `echo "$*" >> '${sleeps}'`);
+  standIns(bin);
+  executable(
+    join(bin, 'xcodebuild'),
+    [
+      'case "$1" in',
+      '  test-without-building)',
+      '    for a in "$@"; do [ -z "$next" ] || { echo "$a" >> ' +
+        `'${bundles}'` +
+        '; next=; }; [ "$a" != -resultBundlePath ] || next=1; done',
+      '    b="$(tail -n 1 ' + `'${bundles}'` + ')"',
+      '    [ ! -e "$b" ] || { echo "bundle exists" >&2; exit 70; }',
+      '    mkdir "$b"',
+      `    echo run >> '${runs}'`,
+      `    if [ "$(wc -l < '${runs}' | tr -d ' ')" -eq 1 ]; then cat '${join(root, 'first.txt')}'; exit 65; fi`,
+      "    echo 'PASS 1. sign in on the real Microsoft pages (20.0 s)'; exit 0 ;;",
+      'esac',
+      'exit 0',
+    ].join('\n')
+  );
+  const result = run(root, bin, state);
+  const read = path => (existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : []);
+  return {
+    ...result,
+    runs: read(runs).length,
+    sleeps: read(sleeps),
+    retryBundleKept: existsSync(join(root, 'proof-attempt-1.xcresult')),
+  };
+}
+
+describe("run-live-proof.sh: one retry when step 1 fails on Microsoft's side (#914)", () => {
+  for (const [name, line] of [
+    ["Microsoft's error on its UPN page", MICROSOFT_LOOKUP],
+    ["Microsoft's error on its UPN page, after the proof's one Next", MICROSOFT_LOOKUP_AFTER_NEXT],
+    [
+      "the UPN step after the proof's one Next, Microsoft's error gone",
+      MICROSOFT_AFTER_NEXT_NO_ERROR,
+    ],
+    ["Microsoft's UPN page not appearing", MICROSOFT_NO_UPN_PAGE],
+  ]) {
+    it(`${name}: runs the proof once more; a pass then is a pass, and both attempts' lines are printed`, () => {
+      const { status, output, runs, retryBundleKept } = runRetry(line);
+      assert.equal(status, 0, output);
+      assert.equal(runs, 2, output);
+      assert.ok(output.includes(line), output);
+      assert.match(output, /^PASS 1\. sign in on the real Microsoft pages/m);
+      assert.match(output, /^METRIC ios-sign-in-retries 1$/m);
+      assert.match(output, /^run-live-proof: attempt 1 failed at step 1 on Microsoft's side/m);
+      // The retry writes the bundle the workflow reads; the first is kept aside.
+      assert.ok(retryBundleKept, output);
+    });
+  }
+
+  it('waits past the TOTP window the first attempt ended in before the retry', () => {
+    const { output, sleeps } = runRetry(MICROSOFT_LOOKUP);
+    // 7 s into the window: 23 s to its end, + 2 s slack.
+    assert.ok(sleeps.includes('25'), `${sleeps.join(' ')}\n${output}`);
+    assert.match(
+      output,
+      /^run-live-proof: retry: waiting 25 s, past the TOTP window attempt 1 ended in$/m
+    );
+    const waitAt = output.indexOf('retry: waiting 25 s');
+    assert.ok(
+      waitAt > output.indexOf(MICROSOFT_LOOKUP) && waitAt < output.indexOf('PASS 1.'),
+      output
+    );
+  });
+
+  for (const [name, line] of [
+    ["the app's own sign-in error", APP_SIGN_IN_ERROR],
+    ['a refused password', PASSWORD_REFUSED],
+    ['a refused TOTP code', TOTP_REFUSED],
+    ['a step 3 failure', STEP_3_FAILED],
+    ['the UPN step with no Microsoft error and no Next', UPN_NO_ERROR],
+  ]) {
+    it(`${name}: no retry; the run fails with the first attempt's status`, () => {
+      const { status, output, runs } = runRetry(line);
+      assert.equal(status, 65, output);
+      assert.equal(runs, 1, output);
+      assert.match(output, /^METRIC ios-sign-in-retries 0$/m);
+      assert.doesNotMatch(output, /running the proof once more/);
+    });
+  }
 });
