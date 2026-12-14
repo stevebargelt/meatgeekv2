@@ -181,6 +181,7 @@ describe('runOwnerCookCommand (#950)', () => {
     const response = await h.run(undefined, null);
 
     expect(response.status).toBe(401);
+    expect(charge(response)).toBeNull();
     expect(h.cosmosCalls()).toBe(0);
     expect(h.outputs()).toEqual([undefined]);
   });
@@ -533,5 +534,27 @@ describe('runOwnerCookAction (#950): a command with its own write, as stop', () 
     expect(charge(response)).toBe(String(COOKS_READ_CHARGE));
     expect(h.errors).toEqual(['testStop failed: cosmos_test_failed']);
     expect(stop.calls).toEqual([]);
+    expect(h.outputs()).toEqual([undefined]);
+  });
+
+  it('is 500 with no charge header when the Cook read throws without a charge', async () => {
+    const h = new Harness();
+    const repository = h.repository;
+    h.deps.getRepository = () => ({
+      getCook: async () => {
+        throw new Error('credential unavailable');
+      },
+      updateActiveCook: (...args) => repository.updateActiveCook(...args),
+    });
+    const stop = action(() => ({ outcome: 'stopped', requestCharge: 0, cook: completed }));
+
+    const response = await stop.run(h);
+
+    expect(response.status).toBe(500);
+    expect(response.jsonBody).toMatchObject({ message: 'Failed to test-stop' });
+    expect(charge(response)).toBeNull();
+    expect(h.ownershipReads).toBe(0);
+    expect(stop.calls).toEqual([]);
+    expect(h.outputs()).toEqual([undefined]);
   });
 });
