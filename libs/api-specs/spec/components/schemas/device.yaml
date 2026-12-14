@@ -88,8 +88,9 @@ LiveWindowIntervals:
     latest Reading is at most this many reading intervals old
     (`configuration.pollingInterval`): 90 s at the default 30 s interval.
     This is the number's one source: the API's Live judgement reads it
-    (`LIVE_WINDOW_INTERVALS` in libs/api-specs), and a client reads it here
-    rather than keep its own copy. No message carries it: it is a constant
+    (`LIVE_WINDOW_INTERVALS` in libs/api-specs). The web and iOS live
+    panels still keep their own copy of 3 until they read it here (#956,
+    #957). No message carries it: it is a constant
     of the contract, so its one allowed value is the value.
   enum:
     - 3
