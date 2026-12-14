@@ -909,8 +909,10 @@ until they are added here, each bound is sized on the web proof's measured
 waits for the same thing.
 
 **One retry when Microsoft's sign-in fails on Microsoft's side (#914).** When step 1 fails
-with Microsoft's own error on its UPN page (`Microsoft refused MEATGEEK_LIVE_UPN (step upn…): Microsoft says "…"`)
-or with Microsoft's UPN page never appearing (`Microsoft's UPN page: none of …`), the runner script waits past the
+with Microsoft's own error on its UPN page (`Microsoft refused MEATGEEK_LIVE_UPN (step upn…): Microsoft says "…"`),
+with the UPN step failing after the proof's one tap on **Next** (`(step upn, after tapping Next once)`, with or without
+`Microsoft says`, since Microsoft's error may have gone by then), or with Microsoft's UPN page never appearing
+(`Microsoft's UPN page: none of …`), the runner script waits past the
 TOTP window (below) and runs the test plan once more in the same job; `microsoft_side` in the script is the
 classifier. It never retries the app's own sign-in error, a refused password or TOTP code, or any later step.
 Both attempts' `PASS`/`FAIL` lines reach the run summary, so a pass on the retry still shows the first attempt's
