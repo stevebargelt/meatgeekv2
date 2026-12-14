@@ -180,15 +180,15 @@ describe('device twin (HAR-68, against the stub and a fake simdevice)', () => {
       result,
       4,
       `GET /temperatures/current/{deviceId} → 200: the reading with timestamp ${TWIN_TIMESTAMP} ` +
-        `was not readable within the 90 s cap; last status 200, last timestamp seen ` +
+        `was not readable: not done within the 90 s cap; last saw last status 200, last timestamp seen ` +
         `"${SIM_TIMESTAMP}"`
     );
-    // The live pacing on the fake clock: a poll at 0 s, then one every 2 s up
-    // to the 90 s cap.
+    // The live pacing on the fake clock: a poll at 0 s, then one every 2 s
+    // before the 90 s cap (#949: none starts at the cap itself).
     const polls = currentStub().requests.filter(
       r => r.path === `/api/temperatures/current/${SIM_DEVICE}`
     );
-    expect(polls).toHaveLength(1 + 90 / 2);
+    expect(polls).toHaveLength(90 / 2);
     expect(fakeClock.slept).toEqual(Array.from({ length: 90 / 2 }, () => TWIN_POLL.intervalMs));
   });
 });

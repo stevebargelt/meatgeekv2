@@ -144,11 +144,16 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
   it('(b) fails naming the 90 s cap when the reach is never recorded, and still stops the cook', async () => {
     const result = await runMilestone({ milestoneFault: 'never' });
 
-    expectFailedAt(result, 5, 'the Milestone was not reached within the 90 s cap; last cuts');
+    expectFailedAt(
+      result,
+      5,
+      'the Milestone was not reached: not done within the 90 s cap; last saw cuts'
+    );
     const polls = currentStub().requests.filter(
       r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)
     );
-    expect(polls).toHaveLength(1 + 90 / 2);
+    // #949: a poll every 2 s before the cap; none starts at the cap itself.
+    expect(polls).toHaveLength(90 / 2);
     expect(fakeClock.slept).toEqual(
       Array.from({ length: 90 / 2 }, () => MILESTONE_POLL.intervalMs)
     );
@@ -178,7 +183,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       6,
-      'the made-up token was still registered 60 s after the Milestone was reached'
+      'the made-up token was still registered after the Milestone was reached: the Notification did not reach Apple, or Apple did not answer BadDeviceToken: not done within the 60 s cap'
     );
     expect(fakeClock.slept).toEqual(
       Array.from(
@@ -217,7 +222,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       9,
-      'no Food Probe Lost Alarm was raised within the 90 s cap; last alarms'
+      'no Food Probe Lost Alarm was raised: not done within the 90 s cap; last saw last alarms'
     );
     expect(fakeClock.slept.filter(ms => ms === FOOD_PROBE_POLL.intervalMs)).toHaveLength(
       FOOD_PROBE_POLL.capMs / FOOD_PROBE_POLL.intervalMs
@@ -241,7 +246,7 @@ describe('milestone reached (against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       10,
-      'the Food Probe Lost Alarm was not cleared within the 90 s cap; last alarms'
+      'the Food Probe Lost Alarm was not cleared: not done within the 90 s cap; last saw last alarms'
     );
   });
 

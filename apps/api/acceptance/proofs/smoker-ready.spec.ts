@@ -158,11 +158,16 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   it('(b) fails naming the 90 s cap when Smoker Ready never fires, and still stops the cook', async () => {
     const result = await runSmokerReady({ smokerReadyFault: 'never' });
 
-    expectFailedAt(result, 7, 'Smoker Ready was not ready within the 90 s cap; last smokerReady');
+    expectFailedAt(
+      result,
+      7,
+      'Smoker Ready was not ready: not done within the 90 s cap; last saw smokerReady'
+    );
     const polls = currentStub().requests.filter(
       r => r.method === 'GET' && /^\/api\/cooks\/[0-9a-f-]{36}$/.test(r.path)
     );
-    expect(polls).toHaveLength(1 + 90 / 2);
+    // #949: a poll every 2 s before the cap; none starts at the cap itself.
+    expect(polls).toHaveLength(90 / 2);
     expect(fakeClock.slept).toEqual(
       Array.from({ length: 90 / 2 }, () => SMOKER_READY_POLL.intervalMs)
     );
@@ -171,7 +176,7 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   it('(b) fails when the rule judges the readings against the first Smoker Target, not the changed one', async () => {
     const result = await runSmokerReady({ smokerReadyFault: 'old-target' });
 
-    expectFailedAt(result, 7, 'Smoker Ready was not ready within the 90 s cap');
+    expectFailedAt(result, 7, 'Smoker Ready was not ready: not done within the 90 s cap');
   });
 
   it('(b) fails when Smoker Ready is recorded at the first reading, not the second', async () => {
@@ -226,7 +231,11 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   it('(b) fails naming the 60 s cap when the made-up token is never deleted, and still removes it', async () => {
     const result = await runSmokerReady({ alertFault: 'kept' });
 
-    expectFailedAt(result, 8, 'the made-up token was still registered 60 s after Smoker Ready');
+    expectFailedAt(
+      result,
+      8,
+      'the made-up token was still registered after Smoker Ready: the Notification did not reach Apple, or Apple did not answer BadDeviceToken: not done within the 60 s cap'
+    );
     expect(fakeClock.slept).toEqual(
       Array.from(
         { length: TOKEN_GONE_POLL.capMs / TOKEN_GONE_POLL.intervalMs },
@@ -251,7 +260,11 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   it('(b) #296: fails naming the 90 s cap when no Alarm is raised, and still stops the cook', async () => {
     const result = await runSmokerReady({ alarmFault: 'never' });
 
-    expectFailedAt(result, 10, 'no Alarm was raised within the 90 s cap; last alarms');
+    expectFailedAt(
+      result,
+      10,
+      'no Alarm was raised: not done within the 90 s cap; last saw last alarms'
+    );
     expect(fakeClock.slept.filter(ms => ms === ALARM_POLL.intervalMs)).toHaveLength(
       ALARM_POLL.capMs / ALARM_POLL.intervalMs
     );
@@ -283,7 +296,11 @@ describe('smoker ready (#370, against the stub and a fake simdevice)', () => {
   it('(b) #296: fails naming the 90 s cap when the Alarm never clears, and still stops the cook', async () => {
     const result = await runSmokerReady({ alarmFault: 'not-cleared' });
 
-    expectFailedAt(result, 12, 'the Alarm was not cleared within the 90 s cap; last alarms');
+    expectFailedAt(
+      result,
+      12,
+      'the Alarm was not cleared: not done within the 90 s cap; last saw last alarms'
+    );
   });
 });
 

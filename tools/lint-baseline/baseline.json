@@ -435,9 +435,6 @@
     "@typescript-eslint/consistent-type-assertions": 7,
     "@typescript-eslint/no-non-null-assertion": 1
   },
-  "apps/web-e2e/live/live-panel.ts": {
-    "@typescript-eslint/consistent-type-assertions": 1
-  },
   "apps/web-e2e/live/microsoft-sign-in.ts": {
     "@typescript-eslint/consistent-type-assertions": 1
   },

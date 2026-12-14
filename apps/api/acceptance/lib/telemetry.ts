@@ -1,5 +1,5 @@
 import { claimStandingDevice, deviceIdOf } from './enrolment';
-import type { AcceptanceApi, DeviceRef, SimDeviceRun } from './proof';
+import type { AcceptanceApi, AcceptanceResponse, DeviceRef, SimDeviceRun } from './proof';
 import { ProofFailure } from './proof';
 
 /**
@@ -29,6 +29,15 @@ export const isDate = (value: unknown): value is string =>
  */
 export const sameInstant = (value: unknown, sent: string): boolean =>
   isDate(value) && Date.parse(value) === Date.parse(sent);
+
+/** #949: how a current-reading poll's failure shows the last answer it saw:
+ *  its status and, on a 200, the timestamp it held. */
+export function lastReadingSeen(
+  last: AcceptanceResponse<{ readonly timestamp?: unknown }>
+): string {
+  const seen = last.status === 200 ? last.body?.timestamp : undefined;
+  return `last status ${last.status}, last timestamp seen ${seen === undefined ? 'none' : JSON.stringify(seen)}`;
+}
 
 /**
  * HAR-140: make the simulated device the caller's with its own claim code

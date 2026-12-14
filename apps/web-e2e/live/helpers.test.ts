@@ -733,7 +733,7 @@ describe('waitForBuild', () => {
       })
     ).rejects.toThrow(
       `Production did not serve ${OLDER_WEB} (the newest commit at or before ${EXPECTED} ` +
-        'that changes the web build) or a commit after it within 15 min'
+        'that changes the web build) or a commit after it: not done within the 900 s cap'
     );
   });
 
@@ -749,12 +749,13 @@ describe('waitForBuild', () => {
         ...clock(),
       })
     ).rejects.toThrow(
-      `Production did not serve ${EXPECTED} or a commit after it within 15 min: ` +
-        `https://web/version.json last reported ${UNRELATED} (production serves ${UNRELATED}, ` +
+      `Production did not serve ${EXPECTED} or a commit after it: not done within the 900 s cap; ` +
+        `last saw https://web/version.json reported ${UNRELATED} (production serves ${UNRELATED}, ` +
         `which does not contain ${EXPECTED})`
     );
-    // t = 0, 15 s, …, 15 min: 61 looks.
-    expect(fetchVersion).toHaveBeenCalledTimes(61);
+    // #949: a look starts at t = 0, 15 s, …, 14 min 45 s; none at the 15 min
+    // deadline, and none given up early: 60 looks.
+    expect(fetchVersion).toHaveBeenCalledTimes(60);
   });
 });
 
@@ -1091,10 +1092,11 @@ describe('the dropped connection (#878)', () => {
           },
         })
       ).rejects.toThrow(
-        'GET /cooks/{cookId}/chart did not hold the 150 °F dip within 60 s ' +
-          '(61 reads; the last answered 200, its lowest Smoker 312.3 °F)'
+        'GET /cooks/{cookId}/chart did not hold the 150 °F dip: not done within the 60 s cap; ' +
+          'last saw (60 reads; the last answered 200, its lowest Smoker 312.3 °F)'
       );
-      expect(reads).toBe(61);
+      // #949: a read every second up to the 60 s cap, none at it.
+      expect(reads).toBe(60);
       expect(c.now()).toBe(60_000);
     });
 
@@ -1107,7 +1109,7 @@ describe('the dropped connection (#878)', () => {
             throw new Error('fetch failed');
           },
         })
-      ).rejects.toThrow('(61 reads; the last failed: fetch failed)');
+      ).rejects.toThrow('(60 reads; the last failed: fetch failed)');
       let reads = 0;
       const result = await waitForStoredDip({
         ...clock(),
@@ -1209,10 +1211,12 @@ describe('the dropped connection (#878)', () => {
           },
         })
       ).rejects.toThrow(
-        'the live panel did not change from Live to Online or Offline with the Reading age ' +
-          'within 60 s (121 reads; the last data-state live, badge "Live · last Reading 3 s ago")'
+        'the live panel did not change from Live to Online or Offline with the Reading age: ' +
+          'not done within the 60 s cap; ' +
+          'last saw (120 reads; the last data-state live, badge "Live · last Reading 3 s ago")'
       );
-      expect(reads).toBe(121);
+      // #949: a read every 500 ms up to the 60 s cap, none at it.
+      expect(reads).toBe(120);
       expect(c.now()).toBe(60_000);
     });
 
@@ -1225,7 +1229,7 @@ describe('the dropped connection (#878)', () => {
           },
         })
       ).rejects.toThrow(
-        '(121 reads; the last failed: Target page, context or browser has been closed)'
+        '(120 reads; the last failed: Target page, context or browser has been closed)'
       );
     });
   });

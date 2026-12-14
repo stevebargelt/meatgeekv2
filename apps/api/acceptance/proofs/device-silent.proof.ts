@@ -1,8 +1,9 @@
 import { randomUUID } from 'crypto';
 
 import type { Alarm, Cook, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import { poll } from '@meatgeekv2/live-proofs';
 
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import { activeCooks, stopCook } from '../lib/notification-steps';
 import type { AcceptanceApi, AcceptanceResponse } from '../lib/proof';
 import { defineProofs, ProofFailure } from '../lib/proof';
@@ -107,26 +108,27 @@ async function pollCook(
   find: (response: AcceptanceResponse<Cook>) => Alarm | undefined,
   what: string
 ): Promise<{ response: AcceptanceResponse<Cook>; alarm: Alarm }> {
-  const deadline = clock().now() + pace.capMs;
-  for (;;) {
-    const response = await api.request<Cook>({
-      method: 'GET',
-      path: `/cooks/${encodeURIComponent(id)}`,
-      route: '/cooks/{cookId}',
-    });
-    api.expectStatus(response, 200);
-    const alarm = find(response);
-    if (alarm !== undefined) {
-      return { response, alarm };
-    }
-    if (clock().now() + pace.intervalMs > deadline) {
-      throw new ProofFailure(
-        `${what} within the ${pace.capMs / 1000} s cap; last alarms ${show(response.body?.alarms)}`,
-        response
-      );
-    }
-    await clock().sleep(pace.intervalMs);
-  }
+  const { response, alarm } = await poll({
+    awaiting: what,
+    capMs: pace.capMs,
+    paceMs: pace.intervalMs,
+    clock: pollClock(),
+    look: async () => {
+      const response = await api.request<Cook>({
+        method: 'GET',
+        path: `/cooks/${encodeURIComponent(id)}`,
+        route: '/cooks/{cookId}',
+      });
+      api.expectStatus(response, 200);
+      return { response, alarm: find(response) };
+    },
+    done: seen => seen.alarm !== undefined,
+    render: seen => `last alarms ${show(seen.response.body?.alarms)}`,
+    fail: (message, seen) => new ProofFailure(message, seen.response),
+  });
+  // `done` held, so the alarm is there; the check only narrows its type.
+  if (alarm === undefined) throw new ProofFailure(what, response);
+  return { response, alarm };
 }
 
 /** The cook's only Alarm, or `undefined` while it has none; fails on more

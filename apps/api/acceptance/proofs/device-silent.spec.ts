@@ -105,9 +105,10 @@ describe('device silent (#297, against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       4,
-      'no Device Silent Alarm was raised within the 420 s cap; last alarms absent'
+      'no Device Silent Alarm was raised: not done within the 420 s cap; last saw last alarms absent'
     );
-    expect(cookReads()).toHaveLength(1 + RAISE_POLL.capMs / RAISE_POLL.intervalMs);
+    // #949: a read every interval before the cap; none starts at the cap itself.
+    expect(cookReads()).toHaveLength(RAISE_POLL.capMs / RAISE_POLL.intervalMs);
     expect(fakeClock.slept).toEqual(
       Array.from({ length: RAISE_POLL.capMs / RAISE_POLL.intervalMs }, () => RAISE_POLL.intervalMs)
     );
@@ -120,7 +121,7 @@ describe('device silent (#297, against the stub and a fake simdevice)', () => {
     expectFailedAt(
       result,
       5,
-      `the Device Silent Alarm was not cleared within the ${CLEAR_POLL.capMs / 1000} s cap`
+      `the Device Silent Alarm was not cleared: not done within the ${CLEAR_POLL.capMs / 1000} s cap`
     );
     expect(currentStub().twinRuns).toEqual([SILENT_SIMDEVICE_ARGS, SILENT_SIMDEVICE_ARGS]);
   });

@@ -160,7 +160,7 @@ export const suites = [
     id: 'web-e2e',
     ...JEST_LOAD,
     command: jest('apps/web-e2e/jest.config.ts'),
-    paths: ['apps/web-e2e/**', 'libs/api-specs/**', ...JS_ROOT],
+    paths: ['apps/web-e2e/**', 'libs/api-specs/**', 'libs/live-proofs/**', ...JS_ROOT],
     needs: ['npm'],
     timeoutSec: 600,
   },
@@ -186,6 +186,15 @@ export const suites = [
     // runs, about 19 minutes a job.
     shards: 2,
     timeoutSec: 1200,
+  },
+  {
+    id: 'live-proofs',
+    ...JEST_LOAD,
+    command: jest('libs/live-proofs/jest.config.ts'),
+    // #949: the bounded poll every TypeScript live proof waits through.
+    paths: ['libs/live-proofs/**', ...JS_ROOT],
+    needs: ['npm'],
+    timeoutSec: 600,
   },
   {
     id: 'api-specs',

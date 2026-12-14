@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createGuardrails, generateSync } from 'otplib';
+import { poll } from '@meatgeekv2/live-proofs';
 
 /**
  * The pure parts of the live browser proof (HAR-99): reading its inputs, the
@@ -355,34 +356,42 @@ export async function waitForBuild(options: WaitForBuildOptions): Promise<BuildW
     webSha === options.expectedSha.toLowerCase()
       ? options.expectedSha
       : `${webSha} (the newest commit at or before ${options.expectedSha} that changes the web build)`;
+  // The last sha production reported, kept across a look that could not read it.
   let served: string | undefined;
-  let reason = 'not read yet';
-  for (;;) {
+  type Look =
+    | { readonly ready: true; readonly servedSha: string; readonly how: 'exact' | 'descendant' }
+    | { readonly ready: false; readonly reason: string };
+  const look = async (): Promise<Look> => {
     try {
       served = parseVersionJson(await options.fetchVersion());
       const verdict = checkDeployedSha(served, webSha, (a, d) => options.isAncestor(a, d));
-      if (verdict.ready) {
-        return {
-          servedSha: served as string,
-          webSha,
-          how: verdict.how,
-          waitedMs: options.now() - started,
-        };
-      }
-      reason = verdict.reason;
+      return verdict.ready
+        ? { ready: true, servedSha: served as string, how: verdict.how }
+        : { ready: false, reason: verdict.reason };
     } catch (error) {
-      reason = `could not read it: ${error instanceof Error ? error.message : String(error)}`;
+      return {
+        ready: false,
+        reason: `could not read it: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
-    const waited = options.now() - started;
-    if (waited + intervalMs > timeoutMs) {
-      throw new Error(
-        `Production did not serve ${target} or a commit after it within ` +
-          `${Math.round(timeoutMs / 60_000)} min: ${options.versionUrl} last reported ` +
-          `${served ?? 'no sha'} (${reason})`
-      );
-    }
-    await options.sleep(intervalMs);
-  }
+  };
+  const found = await poll<Look>({
+    awaiting: `Production did not serve ${target} or a commit after it`,
+    look,
+    done: result => result.ready,
+    capMs: timeoutMs,
+    paceMs: intervalMs,
+    render: last =>
+      `${options.versionUrl} reported ${served ?? 'no sha'} (${last.ready ? 'ready' : last.reason})`,
+    clock: options,
+  });
+  if (!found.ready) throw new Error('unreachable: poll returned a look that is not done');
+  return {
+    servedSha: found.servedSha,
+    webSha,
+    how: found.how,
+    waitedMs: options.now() - started,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -559,31 +568,39 @@ export async function waitForStoredDip(
 ): Promise<{ waitedMs: number; reads: number }> {
   const started = options.now();
   let reads = 0;
-  let last = 'nothing';
-  for (;;) {
+  const look = async (): Promise<{ readonly held: boolean; readonly said: string }> => {
     reads += 1;
     try {
       const read = await options.readChart();
       if (read.status === 200 && read.chart && storedChartHoldsSmoker(read.chart, DIP_SMOKER_F)) {
-        return { waitedMs: options.now() - started, reads };
+        return { held: true, said: `answered ${read.status} with the dip` };
       }
       const mins = (read.chart?.points ?? []).flatMap(p =>
         p.smoker?.min === undefined ? [] : [p.smoker.min]
       );
-      last =
-        `answered ${read.status}` +
-        (mins.length > 0 ? `, its lowest Smoker ${Math.min(...mins)} °F` : '');
+      return {
+        held: false,
+        said:
+          `answered ${read.status}` +
+          (mins.length > 0 ? `, its lowest Smoker ${Math.min(...mins)} °F` : ''),
+      };
     } catch (error) {
-      last = `failed: ${error instanceof Error ? error.message : String(error)}`;
+      return {
+        held: false,
+        said: `failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
-    if (options.now() - started + DIP_POLL_INTERVAL_MS > DIP_POLL_TIMEOUT_MS) {
-      throw new Error(
-        `GET /cooks/{cookId}/chart did not hold the ${DIP_SMOKER_F} °F dip within ` +
-          `${DIP_POLL_TIMEOUT_MS / 1000} s (${reads} reads; the last ${last})`
-      );
-    }
-    await options.sleep(DIP_POLL_INTERVAL_MS);
-  }
+  };
+  await poll({
+    awaiting: `GET /cooks/{cookId}/chart did not hold the ${DIP_SMOKER_F} °F dip`,
+    look,
+    done: result => result.held,
+    capMs: DIP_POLL_TIMEOUT_MS,
+    paceMs: DIP_POLL_INTERVAL_MS,
+    render: last => `(${reads} reads; the last ${last.said})`,
+    clock: options,
+  });
+  return { waitedMs: options.now() - started, reads };
 }
 
 /**
@@ -629,8 +646,10 @@ export async function waitForPanelLeftLive(
 ): Promise<{ waitedMs: number; badge: string; ageMs: number }> {
   const started = options.now();
   let reads = 0;
-  let last = 'nothing';
-  for (;;) {
+  type Look =
+    | { readonly left: true; readonly badge: string; readonly ageMs: number }
+    | { readonly left: false; readonly said: string };
+  const look = async (): Promise<Look> => {
     reads += 1;
     try {
       const { state, badge } = await options.readPanel();
@@ -642,20 +661,27 @@ export async function waitForPanelLeftLive(
         word?.toLowerCase() === state &&
         ageMs !== null
       ) {
-        return { waitedMs: options.now() - started, badge: text, ageMs };
+        return { left: true, badge: text, ageMs };
       }
-      last = `data-state ${state ?? 'none'}, badge "${badge ?? ''}"`;
+      return { left: false, said: `data-state ${state ?? 'none'}, badge "${badge ?? ''}"` };
     } catch (error) {
-      last = `failed: ${error instanceof Error ? error.message : String(error)}`;
+      return {
+        left: false,
+        said: `failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
-    if (options.now() - started + LEFT_LIVE_POLL_MS > LEFT_LIVE_TIMEOUT_MS) {
-      throw new Error(
-        'the live panel did not change from Live to Online or Offline with the Reading age ' +
-          `within ${LEFT_LIVE_TIMEOUT_MS / 1000} s (${reads} reads; the last ${last})`
-      );
-    }
-    await options.sleep(LEFT_LIVE_POLL_MS);
-  }
+  };
+  const found = await poll<Look>({
+    awaiting: 'the live panel did not change from Live to Online or Offline with the Reading age',
+    look,
+    done: result => result.left,
+    capMs: LEFT_LIVE_TIMEOUT_MS,
+    paceMs: LEFT_LIVE_POLL_MS,
+    render: last => `(${reads} reads; the last ${last.left ? `badge "${last.badge}"` : last.said})`,
+    clock: options,
+  });
+  if (!found.left) throw new Error('unreachable: poll returned a look that is not done');
+  return { waitedMs: options.now() - started, badge: found.badge, ageMs: found.ageMs };
 }
 
 /**

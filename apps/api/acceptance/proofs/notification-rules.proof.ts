@@ -1,8 +1,9 @@
 import { randomUUID } from 'crypto';
 
 import type { Alarm, Cook, StartCookRequest } from '@meatgeekv2/api-interfaces';
+import { poll, pollFor } from '@meatgeekv2/live-proofs';
 
-import { clock } from '../lib/clock';
+import { clock, pollClock } from '../lib/clock';
 import {
   activeCooks,
   MADE_UP_PHONE_TOKEN,
@@ -207,27 +208,22 @@ export default defineProofs('notification rules', () => {
   };
 
   /** Polls the Cook until `done`, at most COOK_POLL's cap; `what` names what never happened. */
-  const pollCook = async (
+  const pollCook = (
     api: AcceptanceApi,
     done: (response: AcceptanceResponse<Cook>) => boolean,
     what: string
-  ): Promise<AcceptanceResponse<Cook>> => {
-    const deadline = clock().now() + COOK_POLL.capMs;
-    for (;;) {
-      const response = await getCook(api);
-      if (done(response)) {
-        return response;
-      }
-      if (clock().now() + COOK_POLL.intervalMs > deadline) {
-        throw new ProofFailure(
-          `${what} within the ${COOK_POLL.capMs / 1000} s cap; last smokerReady ` +
-            `${show(response.body?.smokerReady)}, alarms ${show(response.body?.alarms)}`,
-          response
-        );
-      }
-      await clock().sleep(COOK_POLL.intervalMs);
-    }
-  };
+  ): Promise<AcceptanceResponse<Cook>> =>
+    poll({
+      awaiting: what,
+      capMs: COOK_POLL.capMs,
+      paceMs: COOK_POLL.intervalMs,
+      clock: pollClock(),
+      look: () => getCook(api),
+      done,
+      render: response =>
+        `last smokerReady ${show(response.body?.smokerReady)}, alarms ${show(response.body?.alarms)}`,
+      fail: (message, response) => new ProofFailure(message, response),
+    });
 
   const register = async (api: AcceptanceApi): Promise<void> => {
     const response = await api.request<{ id: string; registeredAt: string }>({
@@ -248,59 +244,65 @@ export default defineProofs('notification rules', () => {
     phoneRegistered = true;
   };
 
-  /** Polls until the token is gone, at most `poll.capMs`; `rule` names the
+  /** Polls until the token is gone, at most `pace.capMs`; `rule` names the
    *  Notification that was not sent. Returns when it was seen gone. With
-   *  `heard`, keeps the Device heard between polls ({@link keepHeard}). */
+   *  `heard`, keeps the Device heard after each look that still found it
+   *  ({@link keepHeard}). */
   const tokenGone = async (
     api: AcceptanceApi,
-    poll: { readonly intervalMs: number; readonly capMs: number },
+    pace: { readonly intervalMs: number; readonly capMs: number },
     rule: string,
     heard = false
   ): Promise<number> => {
-    const deadline = clock().now() + poll.capMs;
-    for (;;) {
-      const { ids, response } = await phoneIds(api);
-      if (!ids.includes(MADE_UP_PHONE_TOKEN_ID)) {
-        return clock().now();
-      }
-      if (clock().now() + poll.intervalMs > deadline) {
-        throw new ProofFailure(
-          `${rule}: the made-up token was still registered after ${poll.capMs / 1000} s, so ` +
-            'no Notification reached Apple',
-          response
-        );
-      }
-      if (heard) {
-        await keepHeard(api);
-      }
-      await clock().sleep(poll.intervalMs);
-    }
+    await poll({
+      awaiting: `${rule}: the made-up token was still registered, so no Notification reached Apple`,
+      capMs: pace.capMs,
+      paceMs: pace.intervalMs,
+      clock: pollClock(),
+      look: async () => {
+        const seen = await phoneIds(api);
+        if (heard && seen.ids.includes(MADE_UP_PHONE_TOKEN_ID)) {
+          await keepHeard(api);
+        }
+        return seen;
+      },
+      done: ({ ids }) => !ids.includes(MADE_UP_PHONE_TOKEN_ID),
+      render: ({ ids }) => `push token ids ${show(ids)}`,
+      fail: (message, { response }) => new ProofFailure(message, response),
+    });
+    return clock().now();
   };
 
   /** Fails, naming `rule`, if the token goes within `ms`. With `heard`, keeps
-   *  the Device heard between polls ({@link keepHeard}). */
+   *  the Device heard after each look ({@link keepHeard}). */
   const tokenStays = async (
     api: AcceptanceApi,
     ms: number,
     rule: string,
     heard = false
   ): Promise<void> => {
-    const deadline = clock().now() + ms;
-    for (;;) {
-      const { ids, response } = await phoneIds(api);
-      if (!ids.includes(MADE_UP_PHONE_TOKEN_ID)) {
-        throw new ProofFailure(
-          `${rule}: the made-up token was deleted, so a Notification was sent`,
-          response
-        );
-      }
-      if (clock().now() >= deadline) {
-        return;
-      }
-      if (heard) {
-        await keepHeard(api);
-      }
-      await clock().sleep(Math.max(0, Math.min(QUIET_POLL_MS, deadline - clock().now())));
+    const outcome = await pollFor({
+      awaiting: `${rule}: the made-up token stayed registered`,
+      capMs: ms,
+      paceMs: QUIET_POLL_MS,
+      clock: pollClock(),
+      look: async () => {
+        const seen = await phoneIds(api);
+        if (heard && seen.ids.includes(MADE_UP_PHONE_TOKEN_ID)) {
+          await keepHeard(api);
+        }
+        return seen;
+      },
+      done: ({ ids }) => !ids.includes(MADE_UP_PHONE_TOKEN_ID),
+    });
+    // The poll starts no look at its deadline; a quiet window is proved by
+    // what it holds at its end, so one closing look there (as before #949).
+    const seen = outcome.done ? outcome.value : await phoneIds(api);
+    if (!seen.ids.includes(MADE_UP_PHONE_TOKEN_ID)) {
+      throw new ProofFailure(
+        `${rule}: the made-up token was deleted, so a Notification was sent`,
+        seen.response
+      );
     }
   };
 
