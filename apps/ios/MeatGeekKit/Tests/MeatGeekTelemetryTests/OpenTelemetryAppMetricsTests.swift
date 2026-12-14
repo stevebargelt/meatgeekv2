@@ -155,7 +155,7 @@ struct OpenTelemetryAppMetricsSignedOutTests {
 
         metrics.record(.launch(milliseconds: 1_200))
         #expect(metrics.forceFlush() == .failure)
-        for _ in 0..<SignedOutHoldingExporter.heldLimit {
+        for _ in 0..<HoldingMetricExporter.heldLimit {
             metrics.record(.foreground(milliseconds: 300))
             #expect(metrics.forceFlush() == .failure)
         }
@@ -168,21 +168,21 @@ struct OpenTelemetryAppMetricsSignedOutTests {
         let request = try #require(client.requests.only)
         let sent = try ExportedMetrics.decode(request).resourceMetrics.flatMap(\.scopeMetrics).flatMap(\.metrics)
         let expected = ["app_launch_ms"]
-            + Array(repeating: "app_foreground_ms", count: SignedOutHoldingExporter.heldLimit - 1)
+            + Array(repeating: "app_foreground_ms", count: HoldingMetricExporter.heldLimit - 1)
             + ["sign_in_success"]
         #expect(sent.map(\.name) == expected)
     }
 
     /// A batch the API refused would fail every export it rode in again, so
-    /// only a refusal for having no token holds one.
-    @Test("a batch refused by the API, not for sign-in, is dropped as before")
-    func refusedByAPIIsDropped() throws {
+    /// a 4xx other than 408 and 429 drops it.
+    @Test("a batch the API rejects with a 4xx is dropped, not resent", arguments: [400, 401, 403, 404, 413, 415, 422])
+    func rejectedByAPIIsDropped(status: Int) throws {
         let apiBaseURL = try #require(URL(string: "https://api.example.test/api"))
         let client = RecordingHTTPClient(signedIn: true)
         let metrics = OpenTelemetryAppMetrics(apiBaseURL: apiBaseURL, resource: [:], httpClient: client)
 
-        client.status = 503
-        metrics.record(.launch(milliseconds: 1_200))
+        client.status = status
+        metrics.record(.signIn(succeeded: true))
         #expect(metrics.forceFlush() == .failure)
 
         client.status = 200
@@ -195,10 +195,10 @@ struct OpenTelemetryAppMetricsSignedOutTests {
         #expect(sent.map(\.name) == ["app_foreground_ms"])
     }
 
-    /// The API cannot say which metric it refused, so what was held goes
+    /// The API cannot say which metric it rejected, so what was held goes
     /// with the batch it rode in.
-    @Test("what was held is dropped with a batch the API refuses")
-    func heldIsDroppedWithRefusedBatch() throws {
+    @Test("what was held is dropped with a batch the API rejects")
+    func heldIsDroppedWithRejectedBatch() throws {
         let apiBaseURL = try #require(URL(string: "https://api.example.test/api"))
         let client = RecordingHTTPClient(signedIn: false)
         let metrics = OpenTelemetryAppMetrics(apiBaseURL: apiBaseURL, resource: [:], httpClient: client)
@@ -207,7 +207,7 @@ struct OpenTelemetryAppMetricsSignedOutTests {
         #expect(metrics.forceFlush() == .failure)
 
         client.signedIn = true
-        client.status = 503
+        client.status = 400
         metrics.record(.signIn(succeeded: true))
         #expect(metrics.forceFlush() == .failure)
 
@@ -226,22 +226,23 @@ struct OpenTelemetryAppMetricsSignedOutTests {
 
     /// The tests above stand `RecordingHTTPClient` in for `BearerHTTPClient`.
     /// This one runs the real client, so if it ever wraps the token
-    /// provider's error, the hold stops working and this test fails.
+    /// provider's error, the hold stops working and this test fails. None of
+    /// these sent anything, so none is a batch the API rejected.
     @Test(
-        "the real BearerHTTPClient's signed-out refusal is noted, and no other token failure is",
+        "the real BearerHTTPClient's token failures are noted as signed out or worth resending",
         arguments: [
-            (TokenProviderError.signInRequired, true),
-            (TokenProviderError.cancelled, false),
-            (TokenProviderError.failed("no network"), false),
+            (TokenProviderError.signInRequired, ExportFailure.signedOut),
+            (TokenProviderError.cancelled, ExportFailure.resendable),
+            (TokenProviderError.failed("no network"), ExportFailure.resendable),
         ]
     )
-    func bearerRefusalIsNoted(error: TokenProviderError, noted: Bool) async throws {
-        let refusals = SignInRefusals(client: BearerHTTPClient(accessToken: { throw error }))
+    func bearerRefusalIsNoted(error: TokenProviderError, noted: ExportFailure) async throws {
+        let failures = ExportFailures(client: BearerHTTPClient(accessToken: { throw error }))
         let request = URLRequest(url: try #require(URL(string: "https://api.example.test/api/otlp/v1/metrics")))
 
         // The completion form is the one OtlpHttpMetricExporter calls.
         let failed = await withCheckedContinuation { continuation in
-            refusals.send(request: request) { result in
+            failures.send(request: request) { result in
                 if case .failure = result {
                     continuation.resume(returning: true)
                 } else {
@@ -251,8 +252,144 @@ struct OpenTelemetryAppMetricsSignedOutTests {
         }
 
         #expect(failed)
-        #expect(refusals.take() == noted)
-        #expect(refusals.take() == false)
+        #expect(failures.take() == noted)
+        #expect(failures.take() == nil)
+    }
+}
+
+/// #974: the live proof's first export after its sign-in reached a Function
+/// App instance as it started, and timed out (a 499 in dev's request log).
+/// That export carried `sign_in_success` and the launch held while signed
+/// out; dropping it lost both. A failure a resend can fix holds the batch.
+@Suite("app metrics whose export failed in a way a resend can fix")
+struct OpenTelemetryAppMetricsResendTests {
+    /// How the first export fails, and how `BearerHTTPClient` reports it.
+    struct Failure: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let error: URLError
+
+        static func status(_ code: Int) -> Failure {
+            Failure(testDescription: "HTTP \(code)", error: BearerHTTPClient.statusError(code))
+        }
+
+        static func transport(_ code: URLError.Code, _ name: String) -> Failure {
+            Failure(testDescription: name, error: URLError(code))
+        }
+    }
+
+    static let resendable: [Failure] = [
+        .transport(.timedOut, "a timeout"),
+        .transport(.networkConnectionLost, "a dropped connection"),
+        .transport(.notConnectedToInternet, "no network"),
+        .transport(.cannotConnectToHost, "a refused connection"),
+        .status(408), .status(429), .status(499),
+        .status(500), .status(502), .status(503), .status(504),
+    ]
+
+    @Test("sign_in_success in a failed export is in the next one, with its own time window", arguments: resendable)
+    func failedBatchIsResent(failure: Failure) throws {
+        let apiBaseURL = try #require(URL(string: "https://api.example.test/api"))
+        let client = RecordingHTTPClient(signedIn: true)
+        let metrics = OpenTelemetryAppMetrics(apiBaseURL: apiBaseURL, resource: [:], httpClient: client)
+
+        client.failure = failure.error
+        metrics.record(.signIn(succeeded: true))
+        #expect(metrics.forceFlush() == .failure)
+
+        client.failure = nil
+        metrics.record(.foreground(milliseconds: 300))
+        #expect(metrics.forceFlush() == .success)
+
+        #expect(client.requests.count == 2)
+        let failed = try ExportedMetrics.decode(try #require(client.requests.first))
+            .resourceMetrics.flatMap(\.scopeMetrics).flatMap(\.metrics)
+        let resent = try ExportedMetrics.decode(try #require(client.requests.last))
+            .resourceMetrics.flatMap(\.scopeMetrics).flatMap(\.metrics)
+        #expect(resent.map(\.name) == ["sign_in_success", "app_foreground_ms"])
+        let first = try #require(failed.first { $0.name == "sign_in_success" })
+        let again = try #require(resent.first { $0.name == "sign_in_success" })
+        let firstPoints = try histogramPoints(first)
+        let againPoints = try histogramPoints(again)
+        #expect(againPoints.map(\.count) == [1])
+        #expect(againPoints.map(\.sum) == [1])
+        #expect(againPoints.map(\.startTimeUnixNano) == firstPoints.map(\.startTimeUnixNano))
+        #expect(againPoints.map(\.timeUnixNano) == firstPoints.map(\.timeUnixNano))
+        let foreground = try histogramPoints(try #require(resent.first { $0.name == "app_foreground_ms" }))
+        #expect(foreground.map(\.startTimeUnixNano) != againPoints.map(\.startTimeUnixNano))
+    }
+
+    /// The run 2 path: the launch held while signed out and the sign-in both
+    /// ride the export that failed, and both reach the next one.
+    @Test("the launch held while signed out survives the first signed-in export failing too")
+    func heldLaunchSurvivesResendableFailure() throws {
+        let apiBaseURL = try #require(URL(string: "https://api.example.test/api"))
+        let client = RecordingHTTPClient(signedIn: false)
+        let metrics = OpenTelemetryAppMetrics(apiBaseURL: apiBaseURL, resource: [:], httpClient: client)
+
+        metrics.record(.launch(milliseconds: 1_200))
+        #expect(metrics.forceFlush() == .failure)
+
+        client.signedIn = true
+        client.failure = BearerHTTPClient.statusError(499)
+        metrics.record(.signIn(succeeded: true))
+        #expect(metrics.forceFlush() == .failure)
+
+        client.failure = nil
+        metrics.record(.readingToScreen(milliseconds: 2_500))
+        #expect(metrics.forceFlush() == .success)
+
+        #expect(client.requests.count == 2)
+        let sent = try ExportedMetrics.decode(try #require(client.requests.last))
+            .resourceMetrics.flatMap(\.scopeMetrics).flatMap(\.metrics)
+        #expect(sent.map(\.name) == ["app_launch_ms", "sign_in_success", "reading_to_screen_ms"])
+    }
+
+    /// A long outage: what is held stops growing at the limit, and the
+    /// earliest (the sign-in) is what is kept.
+    @Test("repeated failures a resend can fix hold at most heldLimit metrics, the earliest", arguments: resendable)
+    func holdIsBounded(failure: Failure) throws {
+        let apiBaseURL = try #require(URL(string: "https://api.example.test/api"))
+        let client = RecordingHTTPClient(signedIn: true)
+        let metrics = OpenTelemetryAppMetrics(apiBaseURL: apiBaseURL, resource: [:], httpClient: client)
+
+        client.failure = failure.error
+        metrics.record(.signIn(succeeded: true))
+        #expect(metrics.forceFlush() == .failure)
+        for _ in 0..<(HoldingMetricExporter.heldLimit + 5) {
+            metrics.record(.foreground(milliseconds: 300))
+            #expect(metrics.forceFlush() == .failure)
+        }
+
+        client.failure = nil
+        metrics.record(.readingToScreen(milliseconds: 2_500))
+        #expect(metrics.forceFlush() == .success)
+
+        let sent = try ExportedMetrics.decode(try #require(client.requests.last))
+            .resourceMetrics.flatMap(\.scopeMetrics).flatMap(\.metrics)
+        let expected = ["sign_in_success"]
+            + Array(repeating: "app_foreground_ms", count: HoldingMetricExporter.heldLimit - 1)
+            + ["reading_to_screen_ms"]
+        #expect(sent.map(\.name) == expected)
+    }
+
+    /// The HTTP status a failed response carries, as `BearerHTTPClient`
+    /// throws it, and nothing for a failure that never got one.
+    @Test("an HTTP status is read back from BearerHTTPClient's error")
+    func statusIsReadBack() {
+        #expect(ExportFailure(BearerHTTPClient.statusError(400)) == .rejected)
+        #expect(ExportFailure(BearerHTTPClient.statusError(429)) == .resendable)
+        #expect(ExportFailure(URLError(.badServerResponse)) == .resendable)
+        #expect(ExportFailure(TokenProviderError.signInRequired) == .signedOut)
+    }
+
+    private func histogramPoints(
+        _ metric: Opentelemetry_Proto_Metrics_V1_Metric
+    ) throws -> [Opentelemetry_Proto_Metrics_V1_HistogramDataPoint] {
+        guard case .histogram(let histogram) = metric.data else {
+            Issue.record("\(metric.name) was sent as \(String(describing: metric.data))")
+            return []
+        }
+        return histogram.dataPoints
     }
 }
 
@@ -262,16 +399,16 @@ struct OpenTelemetryAppMetricsSignedOutTests {
 /// `BearerHTTPClient` reports then: `TelemetryEndpoints.authorize` rethrows
 /// the token provider's `TokenProviderError.signInRequired`. Signed in, the
 /// route: a 415 for a body that is not `application/x-protobuf` or is encoded
-/// other than gzip, otherwise `status`. Keeps every request it sends. Like
-/// OpenTelemetry's `BaseHTTPClient`, a status outside 2xx is a failure, not a
-/// response.
+/// other than gzip, otherwise `status`; or, when `failure` is set, the
+/// request is sent and fails with it (a timeout, a dropped connection). Keeps
+/// every request it sends. Like `BearerHTTPClient`, a status outside 2xx is
+/// a failure (`BearerHTTPClient.statusError`), not a response.
 private final class RecordingHTTPClient: HTTPClient, @unchecked Sendable {
-    struct Refused: Error { let statusCode: Int }
-
     private let lock = NSLock()
     private var sent: [URLRequest] = []
     private var isSignedIn: Bool
     private var answerStatus = 200
+    private var sendFailure: URLError?
 
     init(signedIn: Bool = true) {
         isSignedIn = signedIn
@@ -292,6 +429,12 @@ private final class RecordingHTTPClient: HTTPClient, @unchecked Sendable {
         set { lock.withLock { answerStatus = newValue } }
     }
 
+    /// How a sent request fails before any response, or nil to answer it.
+    var failure: URLError? {
+        get { lock.withLock { sendFailure } }
+        set { lock.withLock { sendFailure = newValue } }
+    }
+
     func send(request: URLRequest, completion: @escaping (Result<HTTPURLResponse, Error>) -> Void) {
         completion(Result { try self.answer(request) })
     }
@@ -303,15 +446,16 @@ private final class RecordingHTTPClient: HTTPClient, @unchecked Sendable {
     private func answer(_ request: URLRequest) throws -> HTTPURLResponse {
         guard signedIn else { throw TokenProviderError.signInRequired }
         lock.withLock { sent.append(request) }
+        if let failure { throw failure }
         let encoding = request.value(forHTTPHeaderField: "Content-Encoding")?.lowercased() ?? "identity"
         let accepted = request.value(forHTTPHeaderField: "Content-Type") == "application/x-protobuf"
             && (encoding == "identity" || encoding == "gzip")
-        guard accepted else { throw Refused(statusCode: 415) }
+        guard accepted else { throw BearerHTTPClient.statusError(415) }
         let status = status
-        guard (200..<300).contains(status) else { throw Refused(statusCode: status) }
+        guard (200..<300).contains(status) else { throw BearerHTTPClient.statusError(status) }
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)
-        else { throw Refused(statusCode: 400) }
+        else { throw URLError(.badURL) }
         return response
     }
 }

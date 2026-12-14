@@ -116,8 +116,22 @@ final class BearerHTTPClient: HTTPClient, @unchecked Sendable {
             throw URLError(.badServerResponse)
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw URLError(.badServerResponse, userInfo: ["statusCode": http.statusCode])
+            throw Self.statusError(http.statusCode)
         }
         return http
     }
+
+    /// What `send` throws when the API answers `statusCode`, outside 2xx.
+    static func statusError(_ statusCode: Int) -> URLError {
+        URLError(.badServerResponse, userInfo: [statusCodeKey: statusCode])
+    }
+
+    /// The status a `statusError` carries; nil for any other error (no
+    /// response came, or the request was never sent).
+    static func status(of error: any Error) -> Int? {
+        guard let error = error as? URLError, error.code == .badServerResponse else { return nil }
+        return error.userInfo[statusCodeKey] as? Int
+    }
+
+    private static let statusCodeKey = "statusCode"
 }
