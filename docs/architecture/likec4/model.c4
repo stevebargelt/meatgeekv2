@@ -421,11 +421,12 @@ model {
             deleted as for target notifications.
           '''
         }
-        silenceLog = component 'device silence log' {
+        silenceLog = component 'Device Quiet log' {
           technology 'Timer trigger'
           description '''
-            deviceSilence (#231, #427): logs, for the device-silent-during-cook log alert, how many
-            devices hold an active cook and have sent no Reading for 10 minutes. It writes nothing.
+            deviceQuiet (#231, #427, #958): logs, for the Device quiet during a Cook log alert
+            (GLOSSARY.md's Device Quiet; not the Device Silent Alarm), how many devices hold an
+            active cook and have sent no Reading for 10 minutes. It writes nothing.
           '''
         }
         activityRestart = component 'lock-screen restart' {
@@ -601,8 +602,8 @@ model {
             ingestion-cap-reached fires when _LogOperation has an OverQuota row in 30 minutes,
             checked every 15 minutes. ingestion-near-cap fires when billable Usage over a trailing
             24 hours passes 80% of the daily cap (1600 MB in dev), checked hourly. The cap rule
-            was proven to fire on 2026-11-25 (HAR-179). device-silent-during-cook (#231) fires
-            when the API's deviceSilence timer line in FunctionAppLogs shows silent= above 0 in
+            was proven to fire on 2026-11-25 (HAR-179). Device quiet during a Cook
+            (device-silent-during-cook, #231, #958) fires when the API's deviceQuiet timer line in FunctionAppLogs shows silent= above 0 in
             10 minutes, checked every 5 minutes; proven to fire on dev's real Cooks (#847). The User-journey
             objectives (#598): api-success, lock-screen-activity-updates, reading-to-screen and,
             with browser RUM, sign-in-success. The iOS app's are a Prometheus rule group (ios-rum:
