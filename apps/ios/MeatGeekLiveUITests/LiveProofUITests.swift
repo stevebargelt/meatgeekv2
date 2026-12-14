@@ -259,9 +259,7 @@ final class Proof {
     /// Opens the Devices tab and waits for its list. Returns whether the
     /// device is on it already (an earlier run stopped before releasing it).
     func openDevices() throws -> Bool {
-        let tab = app.buttons[ID.devicesTab]
-        try Live.waitFor(tab, "the Devices tab")
-        tab.tap()
+        try Live.openTab(app, id: ID.devicesTab, title: "Devices")
         let loading = app.descendants(matching: .any)[ID.devicesLoading]
         let empty = app.staticTexts[ID.devicesEmpty]
         let failed = app.staticTexts[ID.devicesError]
