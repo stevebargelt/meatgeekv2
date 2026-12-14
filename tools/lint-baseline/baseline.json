@@ -202,7 +202,7 @@
   "apps/api/src/functions/devices/device-requests.ts": {
     "@typescript-eslint/consistent-type-assertions": 4
   },
-  "apps/api/src/functions/devices/device-silence.spec.ts": {
+  "apps/api/src/functions/devices/device-quiet.spec.ts": {
     "@typescript-eslint/consistent-type-assertions": 4
   },
   "apps/api/src/functions/devices/device-state.ts": {

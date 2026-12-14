@@ -3,7 +3,7 @@ import type { Container } from '@azure/cosmos';
 import { CooksRepository } from './cooks-repository';
 import { storedCookRules } from '../../functions/cooks/active-cook/active-cook';
 
-/** #231 — the cross-partition read behind the device-silence check. */
+/** #231 — the cross-partition read behind the Device Quiet check. */
 describe('CooksRepository.listActiveCookDevices', () => {
   function container(resources: unknown[]) {
     const calls: Array<{ spec: unknown; options: unknown }> = [];

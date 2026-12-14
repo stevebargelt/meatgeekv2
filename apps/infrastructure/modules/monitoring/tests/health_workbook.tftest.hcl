@@ -112,6 +112,15 @@ run "dev_workbook_has_objectives_red_and_devices" {
     ])
     error_message = "the lock-screen panel must not count a Reading minute whose update window is still open"
   }
+  assert {
+    # #958 renamed the API's line from deviceSilence to deviceQuiet; the panel
+    # reads both so the time range still shows the lines from before the rename.
+    condition = alltrue([for i in jsondecode(azurerm_application_insights_workbook.main.data_json).items :
+      strcontains(i.content.query, "Message startswith \"deviceQuiet \"") && strcontains(i.content.query, "Message startswith \"deviceSilence \"")
+      if i.name == "objective-device-silent"
+    ])
+    error_message = "the Device Quiet panel must read the deviceQuiet line and the deviceSilence line from before #958"
+  }
 }
 
 # Prod: no browser RUM and no Azure Monitor workspace. Nothing queries a

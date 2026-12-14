@@ -21,7 +21,7 @@ import {
   formatStorageHeartbeat,
   storageHeartbeatHandler,
 } from './storage-heartbeat';
-import { DEVICE_SILENCE_SCHEDULE, deviceSilenceHandler } from '../devices/device-silence';
+import { DEVICE_QUIET_SCHEDULE, deviceQuietHandler } from '../devices/device-quiet';
 import { triggerMetricsOf } from '../../shared/telemetry/metrics';
 
 interface TimerRegistration {
@@ -178,12 +178,12 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
 
     it('registers the heartbeat timer, pointing at this handler on this schedule', () => {
       // The heartbeat's evidence is its own marker line (STORAGE_HEARTBEAT_MARKER),
-      // so the other timers (#252 restartCookActivities, #231 deviceSilence, #296
+      // so the other timers (#252 restartCookActivities, #231 deviceQuiet, #296
       // alarmNotifications, #297 deviceSilentAlarms) do not make it ambiguous. Any
       // further timer is added here on purpose.
       expect(Object.keys(timerRegistrations).sort()).toEqual([
         'alarmNotifications',
-        'deviceSilence',
+        'deviceQuiet',
         'deviceSilentAlarms',
         'restartCookActivities',
         'storageHeartbeat',
@@ -196,12 +196,12 @@ describe('MG-58: the storage heartbeat is the host-storage proof path', () => {
       });
     });
 
-    it('registers the #231 device-silence timer on its schedule', () => {
-      const registration = timerRegistrations['deviceSilence'];
-      expect(registration.schedule).toBe(DEVICE_SILENCE_SCHEDULE);
+    it('registers the #231 Device Quiet timer (#958) on its schedule', () => {
+      const registration = timerRegistrations['deviceQuiet'];
+      expect(registration.schedule).toBe(DEVICE_QUIET_SCHEDULE);
       expect(triggerMetricsOf(registration.handler)).toEqual({
-        trigger: 'deviceSilence',
-        handler: deviceSilenceHandler,
+        trigger: 'deviceQuiet',
+        handler: deviceQuietHandler,
       });
     });
 

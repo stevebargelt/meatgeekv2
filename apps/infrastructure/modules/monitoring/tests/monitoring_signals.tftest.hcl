@@ -445,22 +445,31 @@ run "no_heartbeat_metric_alert" {
   }
 }
 
-# Device Silent during an Active Cook. The marker and field names are a contract
-# with apps/api/src/functions/devices/device-silence.ts, whose spec pins the line.
+# Device quiet during a Cook (GLOSSARY.md's Device Quiet, #958; not the Device
+# Silent Alarm). The marker and field names are a contract with
+# apps/api/src/functions/devices/device-quiet.ts, whose spec pins the line.
 run "device_silent_during_cook_log_alert" {
   command = plan
 
   assert {
     condition     = azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.name == "meatgeek-v2-dev-device-silent-during-cook"
-    error_message = "device_silent_during_cook name must be <prefix>-device-silent-during-cook"
+    error_message = "device_silent_during_cook name must stay <prefix>-device-silent-during-cook: name forces a replace of the alert (#958 renames only its display name)"
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.display_name == "Device quiet during a Cook"
+    error_message = "device_silent_during_cook display_name must be \"Device quiet during a Cook\" (#958)"
+  }
+  assert {
+    condition     = startswith(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.description, "Device quiet during a Cook: ") && strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.description, "not the Owner's Device Silent Alarm")
+    error_message = "device_silent_during_cook description must open with its name, Device quiet during a Cook, and say it is not the Device Silent Alarm (#958)"
   }
   assert {
     condition     = azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.scopes == tolist([var.log_analytics_workspace_id])
     error_message = "device_silent_during_cook must be scoped to the Log Analytics workspace id, and to nothing else"
   }
   assert {
-    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).query, "FunctionAppLogs") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).query, "deviceSilence ") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).query, "silent=")
-    error_message = "device_silent_during_cook query must read the deviceSilence line's silent= count from FunctionAppLogs"
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).query, "FunctionAppLogs") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).query, "deviceQuiet ") && strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).query, "silent=")
+    error_message = "device_silent_during_cook query must read the deviceQuiet line's silent= count from FunctionAppLogs"
   }
   assert {
     condition     = one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).metric_measure_column == "SilentDevices" && one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).time_aggregation_method == "Maximum" && one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).operator == "GreaterThan" && one(azurerm_monitor_scheduled_query_rules_alert_v2.device_silent_during_cook.criteria).threshold == 0

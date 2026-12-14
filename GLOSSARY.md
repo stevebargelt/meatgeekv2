@@ -158,6 +158,10 @@ _Avoid_: Probe disconnected, unplugged
 An **Alarm** for a **Device** that is not **Live** during an **Active** **Cook**.
 _Avoid_: Device offline, disconnected, stale
 
+**Device Quiet**:
+The operator alert "Device quiet during a Cook": a **Device** holding an **Active** **Cook** has sent no **Reading** for 10 minutes, counting **Readings** from before its current **Claim**. It pages the operator, never a **User**, and is not an **Alarm**: **Device Silent** is the **Alarm**, and comes first.
+_Avoid_: Device Silent (that is the **Alarm**), device silence
+
 **Notification**:
 How a **Milestone**, **Smoker Ready** or an **Alarm** reaches a **User**, such as a push, a sound or an email. A **Watcher** can choose to get **Milestones** but never gets **Alarms**. The **Owner** gets every **Milestone** and **Alarm** of their **Cook**, even in quiet hours; quiet hours hold back only a **Watcher**'s **Milestones**.
 _Avoid_: Alert, message
