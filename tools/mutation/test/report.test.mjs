@@ -316,6 +316,19 @@ test('a static survivor is labelled static, not survived, and leaves the score',
   ]);
 });
 
+test('only static rows: no "change no test noticed" advice, only the static note', () => {
+  const staticPlan = planFromDiff(
+    readFileSync(path.join(FIXTURES, 'diffs', 'static.diff'), 'utf8')
+  );
+  const r = report('static');
+  const entry = r.files['src/functions/devices/device-quiet.ts'];
+  entry.mutants = entry.mutants.filter(m => m.static === true);
+  const comment = renderComment(staticPlan, reportFindings(staticPlan, { api: r }));
+  assert.match(comment, /\*\*0 uncovered, 0 survived, 4 static\*\*/);
+  assert.doesNotMatch(comment, /Each finding is a change no test noticed/);
+  assert.match(comment, /Static: the line runs when its module loads/);
+});
+
 test('a comment with no static row does not mention static', () => {
   const comment = renderComment(plan, run('mixed'));
   assert.doesNotMatch(comment, /static/i);

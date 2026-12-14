@@ -671,7 +671,8 @@ export function renderComment(
     const rest = findings.length - shown.length;
     if (rest > 0)
       out.push('', `…and ${rest} more not shown. The full list is in the run's artifacts.`);
-    out.push('', HOW_TO);
+    // HOW_TO speaks of changes no test noticed: a static row is not one.
+    if (findings.some(f => f.status !== 'Static')) out.push('', HOW_TO);
     if (findings.some(f => f.status === 'Static')) out.push('', STATIC_NOTE);
     const goFinding = findings.some(
       f => toolOf(projects.find(p => p.name === f.project) ?? {}) === 'gremlins'
