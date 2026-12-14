@@ -8,15 +8,16 @@
  *   - the partition userId is the AUTHENTICATED principal, never 'user-1';
  *   - a stop reads and updates the correctly-addressed document and returns its
  *     REAL persisted final state (no synthetic name/startTime/meatType);
- *   - an unauthenticated request writes nothing and emits nothing;
- *   - a miss in the caller's partition is a 404 with no emit;
- *   - HAR-26: a cook whose device the caller does not own (foreign or unknown)
- *     is a 403 DEVICE_NOT_OWNED with no write and no emit;
  *   - a Cosmos failure is a sanitized 5xx with no emit;
  *   - COOK_STOPPED is emitted ONLY after a successful update, scoped to
  *     userId = the authenticated principal (the owner), never the deviceId.
  * One case drives the REAL principal helper end-to-end from an X-MS-CLIENT-PRINCIPAL
  * header to prove the auth-derived-identity path.
+ *
+ * #950: the 401, 400, 404 and 403 answers, and their request charge, are those
+ * of every Owner command on a Cook, tested once in ./owner-cook-command.spec.ts
+ * (which also proves a command declaring no 409, as stop does, runs on a
+ * completed Cook). Here: what only stop does.
  *
  * The shared adapter is LAZILY initialized: importing stop-cook (transitively the
  * cooks repository and the adapter) resolves no config, constructs no client, and
@@ -195,11 +196,6 @@ const TWIN_FAILURE_CHARGE = 2;
 
 /** The default for tests that are not about the twin. */
 const noTwinSync = fakeTwinSync().sync;
-
-const unauthenticated: (request: HeaderReader) => PrincipalResult = () => ({
-  authenticated: false,
-  reason: 'principal_header_missing',
-});
 
 /** A request whose headers come from a case-insensitive map (matches Azure). */
 function mockRequest(cookId: string, headers: Record<string, string> = {}): HttpRequest {
@@ -614,55 +610,6 @@ describe('stopCookHandler', () => {
     });
   });
 
-  it('returns 401 with no update and no emit when unauthenticated', async () => {
-    const { ctx, messages } = mockContext();
-    const repo = fakeRepository(() => {
-      throw new Error('repository must not be called for an unauthenticated request');
-    });
-
-    const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
-      resolvePrincipal: unauthenticated,
-      getRepository: () => repo,
-      syncDeviceTwin: noTwinSync,
-      getDeviceOwnership: owned,
-    });
-
-    expect(res.status).toBe(401);
-    expect(repo.calls).toHaveLength(0);
-    expect(messages()).toBeUndefined();
-    // Fixed reason code only — no identity material.
-    expect((res.jsonBody as { reason: string }).reason).toBe('principal_header_missing');
-  });
-
-  it('returns 404 with no emit when the cook is absent in the caller partition', async () => {
-    const { ctx, messages } = mockContext();
-    // A miss: the read found nothing in this partition, so nothing is written.
-    const repo = fakeRepository(
-      () => {
-        throw new Error('stopCook must not be called for a missing cook');
-      },
-      null,
-      1.2
-    );
-    const ownership = fakeOwnership();
-
-    const res = await stopCookHandler(mockRequest('cook-missing'), ctx, {
-      resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-      getRepository: () => repo,
-      syncDeviceTwin: noTwinSync,
-      getDeviceOwnership: ownership.getDeviceOwnership,
-    });
-
-    expect(res.status).toBe(404);
-    // The read WAS attempted, addressed to the caller's partition...
-    expect(repo.getCalls).toEqual([{ userId: AUTH_USER_ID, id: 'cook-missing' }]);
-    // ...but nothing was written, no device was looked up, and no SignalR
-    // message was emitted.
-    expect(repo.calls).toHaveLength(0);
-    expect(ownership.calls).toHaveLength(0);
-    expect(messages()).toBeUndefined();
-  });
-
   it('returns a sanitized 5xx with no emit when the repository fails', async () => {
     const { ctx, messages } = mockContext();
     const repo = fakeRepository(() => {
@@ -689,56 +636,6 @@ describe('stopCookHandler', () => {
 
   describe('#521: the error bodies', () => {
     const NOT_FOUND = { error: 'NOT_FOUND', message: 'Cook not found', requestId: INVOCATION_ID };
-
-    it.each(['', '   '])(
-      'a blank cook id (%j) is 400 VALIDATION_ERROR with no read',
-      async cookId => {
-        const repo = fakeRepository(() => {
-          throw new Error('stopCook must not be called');
-        });
-
-        const res = await stopCookHandler(
-          mockRequest(cookId, { 'X-Request-ID': 'corr-1' }),
-          mockContext().ctx,
-          {
-            resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-            getRepository: () => repo,
-            syncDeviceTwin: noTwinSync,
-            getDeviceOwnership: owned,
-          }
-        );
-
-        expect(res).toEqual({
-          status: 400,
-          headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'corr-1' },
-          jsonBody: {
-            error: 'VALIDATION_ERROR',
-            message: 'Missing required path parameter: cookId',
-            requestId: INVOCATION_ID,
-          },
-        });
-        expect(repo.getCalls).toHaveLength(0);
-      }
-    );
-
-    it('a cook absent from the caller partition is 404 NOT_FOUND', async () => {
-      const res = await stopCookHandler(mockRequest('cook-missing'), mockContext().ctx, {
-        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-        getRepository: () =>
-          fakeRepository(() => {
-            throw new Error('stopCook must not be called');
-          }, null),
-        syncDeviceTwin: noTwinSync,
-        getDeviceOwnership: owned,
-      });
-
-      expect(res.status).toBe(404);
-      expect(res.jsonBody).toEqual(NOT_FOUND);
-      expect(res.headers).toMatchObject({
-        'Content-Type': 'application/json',
-        'X-Request-ID': INVOCATION_ID,
-      });
-    });
 
     it('a cook gone between the read and the stop is 404 NOT_FOUND with no emit and no twin sync', async () => {
       const { ctx, messages } = mockContext();
@@ -863,68 +760,6 @@ describe('stopCookHandler', () => {
       expect(messages()).toHaveLength(1);
       expect(messages()![0].target).toBe('cook_stopped');
     });
-
-    it.each(['foreign', 'unknown'] as const)(
-      '%s device: 403 DEVICE_NOT_OWNED, no write, no SignalR output',
-      async status => {
-        const { ctx, messages } = mockContext();
-        const repo = fakeRepository(() => {
-          throw new Error('stopCook must not be called for a device the caller does not own');
-        });
-
-        const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
-          resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-          getRepository: () => repo,
-          syncDeviceTwin: noTwinSync,
-          getDeviceOwnership: fakeOwnership({ meatgeek3: status }).getDeviceOwnership,
-        });
-
-        expect(res.status).toBe(403);
-        expect(res.jsonBody).toEqual({
-          error: 'DEVICE_NOT_OWNED',
-          message: 'The device is not registered to the caller.',
-          requestId: INVOCATION_ID,
-        });
-        expect(repo.calls).toHaveLength(0);
-        expect(messages()).toBeUndefined();
-      }
-    );
-
-    it('missing principal: 401 before any read', async () => {
-      const repo = fakeRepository(() => {
-        throw new Error('stopCook must not be called');
-      });
-      const ownership = fakeOwnership();
-      const res = await stopCookHandler(mockRequest('cook-abc'), mockContext().ctx, {
-        resolvePrincipal: unauthenticated,
-        getRepository: () => repo,
-        syncDeviceTwin: noTwinSync,
-        getDeviceOwnership: ownership.getDeviceOwnership,
-      });
-      expect(res.status).toBe(401);
-      expect(repo.getCalls).toHaveLength(0);
-      expect(ownership.calls).toHaveLength(0);
-      expect(repo.calls).toHaveLength(0);
-    });
-
-    it('ownership read failure: sanitized 500, no write, no SignalR output', async () => {
-      const { ctx, messages } = mockContext();
-      const repo = fakeRepository(() => {
-        throw new Error('stopCook must not be called');
-      });
-      const res = await stopCookHandler(mockRequest('cook-abc'), ctx, {
-        resolvePrincipal: authenticatedAs(AUTH_USER_ID),
-        getRepository: () => repo,
-        syncDeviceTwin: noTwinSync,
-        getDeviceOwnership: async () => {
-          throw new Error('request to https://mgv2-secret-account.documents.azure.com failed');
-        },
-      });
-      expect(res.status).toBe(500);
-      expect(JSON.stringify(res)).not.toContain('documents.azure.com');
-      expect(repo.calls).toHaveLength(0);
-      expect(messages()).toBeUndefined();
-    });
   });
 
   describe('MG-31 — cook_stopped carries the persisted cook', () => {
@@ -998,18 +833,6 @@ describe('stopCookHandler', () => {
       expect(chargeHeader(repeat)).toBe('3');
     });
 
-    it('reports the RU charge of the read on a 404 miss', async () => {
-      const res = await stopWith(
-        fakeRepository(
-          () => ({ cook: undefined, requestCharge: 0, transitioned: false }),
-          null,
-          1.2
-        )
-      );
-      expect(res.status).toBe(404);
-      expect(chargeHeader(res)).toBe('1.2');
-    });
-
     it('reports the completed reads plus the charge a failing Cosmos call carried on the 500', async () => {
       const charged = await stopWith(
         fakeRepository(() => {
@@ -1028,45 +851,6 @@ describe('stopCookHandler', () => {
       expect([charged.status, uncharged.status]).toEqual([500, 500]);
       expect(chargeHeader(charged)).toBe('4.25');
       expect(chargeHeader(uncharged)).toBe('2');
-    });
-
-    it('omits the header on a 500 when the first read fails without a charge', async () => {
-      const repo = fakeRepository(() => ({
-        cook: undefined,
-        requestCharge: 0,
-        transitioned: false,
-      }));
-      const res = await stopWith({
-        ...repo,
-        getCook: async () => {
-          throw new Error('credential unavailable');
-        },
-      });
-      expect(res.status).toBe(500);
-      expect(chargeHeader(res)).toBeUndefined();
-    });
-
-    it('reports both reads on a 403', async () => {
-      const res = await stopWith(
-        fakeRepository(() => {
-          throw new Error('stopCook must not be called');
-        }),
-        authenticatedAs(AUTH_USER_ID),
-        fakeOwnership({ meatgeek3: 'foreign' }).getDeviceOwnership
-      );
-      expect(res.status).toBe(403);
-      expect(chargeHeader(res)).toBe('2');
-    });
-
-    it('omits the header on a 401, where no Cosmos call was made', async () => {
-      const res = await stopWith(
-        fakeRepository(() => {
-          throw new Error('repository must not be called');
-        }),
-        unauthenticated
-      );
-      expect(res.status).toBe(401);
-      expect(chargeHeader(res)).toBeUndefined();
     });
   });
 
@@ -1129,44 +913,6 @@ describe('stopCookHandler', () => {
       // cook_stopped emission is unchanged: nothing on a non-transition.
       expect(messages()).toBeUndefined();
     });
-
-    it('makes no twin call on 401', async () => {
-      const twin = fakeTwinSync();
-      const res = await stopCookHandler(mockRequest('cook-abc'), mockContext().ctx, {
-        ...depsWith(transitioning(), twin),
-        resolvePrincipal: unauthenticated,
-      });
-      expect(res.status).toBe(401);
-      expect(twin.calls).toEqual([]);
-    });
-
-    it('makes no twin call on 404', async () => {
-      const twin = fakeTwinSync();
-      const repo = fakeRepository(
-        () => ({ cook: undefined, requestCharge: 1, transitioned: false }),
-        null
-      );
-      const res = await stopCookHandler(
-        mockRequest('cook-abc'),
-        mockContext().ctx,
-        depsWith(repo, twin)
-      );
-      expect(res.status).toBe(404);
-      expect(twin.calls).toEqual([]);
-    });
-
-    it.each(['foreign', 'unknown'] as const)(
-      'makes no twin call on 403 (%s device)',
-      async status => {
-        const twin = fakeTwinSync();
-        const res = await stopCookHandler(mockRequest('cook-abc'), mockContext().ctx, {
-          ...depsWith(transitioning(), twin),
-          getDeviceOwnership: fakeOwnership({ meatgeek3: status }).getDeviceOwnership,
-        });
-        expect(res.status).toBe(403);
-        expect(twin.calls).toEqual([]);
-      }
-    );
 
     it('makes no twin call when the Cosmos stop write fails', async () => {
       const twin = fakeTwinSync();
