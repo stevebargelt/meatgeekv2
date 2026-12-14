@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { SHA_VARIABLES } from '../build/version-json';
+import { parseConfig } from './config/config';
 
 /**
  * A Vercel preview (agent-vercel-preview.yml) and production are the same
@@ -10,11 +11,12 @@ import { SHA_VARIABLES } from '../build/version-json';
  * API or tenant, and that file must name dev (#969).
  */
 const WEB = resolve(__dirname, '..');
-const config = JSON.parse(readFileSync(join(WEB, 'public/config.json'), 'utf8')) as {
-  apiBaseUrl: string;
-  tenantId: string;
-  apiScope: string;
-};
+const parsed: unknown = JSON.parse(readFileSync(join(WEB, 'public/config.json'), 'utf8'));
+const result = parseConfig(parsed);
+if (result.kind === 'invalid') {
+  throw new Error(`public/config.json: ${result.problems.join(' ')}`);
+}
+const config = result.config;
 
 /** The dev Function App (Terraform: meatgeek-v2-dev-func-<suffix>). */
 const DEV_API_HOST = /^meatgeek-v2-dev-func-[0-9a-f]+\.azurewebsites\.net$/;
