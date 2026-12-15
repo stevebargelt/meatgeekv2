@@ -133,15 +133,30 @@ minute). Then over ssh:
 
 - [ ] **It boots.** You can ssh in as before, and the Pi's red power LED stays on. Touch U1 with a
       fingertip after a minute: barely warm or cool. Hot means a fault: power off.
-- [ ] **The status LED (D6).** D6 is the small LED on the left edge, labelled LED. Nothing in this
-      repository drives it. Raspberry Pi OS's own `pinctrl` tool does (D6 is on GPIO6, active high): - `pinctrl set 6 op dh` → D6 lights red. - `pinctrl set 6 op dl` → D6 goes out.
-- [ ] **The MCP3008 answering on SPI.** Nothing in this repository reads the ADC's raw values, and SPI
-      has no acknowledge, so a missing or dead U1 reads the same as an empty Port. What you can check now: - `ls /dev/spidev0.0` prints the path (SPI is on). - `journalctl -u meatgeek-controller --since "2 min ago" --no-pager | grep -c "ADC read failed"` prints
-      `0`. - The real proof that U1 answers is the probe check after step 2: only a working ADC turns a probe
-      into a room-temperature reading.
-- [ ] **The open-Port readings.** With no probe plugged in: - `curl -s http://localhost:3000/api/robots/MeatGeekBot/commands/get_temps` prints
+
+**The status LED (D6).** D6 is the small LED on the left edge, labelled LED. Nothing in this
+repository drives it. Raspberry Pi OS's own `pinctrl` tool does (D6 is on GPIO6, active high):
+
+- [ ] `pinctrl set 6 op dh` → D6 lights red.
+- [ ] `pinctrl set 6 op dl` → D6 goes out.
+
+**The MCP3008 answering on SPI.** Nothing in this repository reads the ADC's raw values, and SPI has
+no acknowledge, so a missing or dead U1 reads the same as an empty Port. What you can check now:
+
+- [ ] `ls /dev/spidev0.0` prints the path (SPI is on).
+- [ ] `journalctl -u meatgeek-controller --since "2 min ago" --no-pager | grep -c "ADC read failed"`
+      prints `0`.
+
+The real proof that U1 answers is the probe check after step 2: only a working ADC turns a probe into
+a room-temperature reading.
+
+**The open-Port readings.** With no probe plugged in:
+
+- [ ] `curl -s http://localhost:3000/api/robots/MeatGeekBot/commands/get_temps` prints
       `{"result":"{\"smokerTemp\":null,\"food1Temp\":null,\"food2Temp\":null,\"food3Temp\":null,\"food4Temp\":null}"}`.
-      Pass: all five `null`. An open Port reads full scale, which the controller treats as no reading. - `journalctl -u meatgeek-controller -n 5 --no-pager | grep "probe window"` shows, for each of
+      Pass: all five `null`. An open Port reads full scale, which the controller treats as no
+      reading.
+- [ ] `journalctl -u meatgeek-controller -n 20 --no-pager | grep "probe window"` shows, for each of
       Smoker and Food1 to Food4, `"resAverageQueue":0` and `"temp":null`.
 
 ### Step 2: J2, the SMOKER Port jack
@@ -164,7 +179,7 @@ Power off, fit the HAT, power on, wait a minute.
 - [ ] **A probe at room temperature.** Plug a probe into SMOKER and wait 10 seconds. Then
       `curl -s http://localhost:3000/api/robots/MeatGeekBot/commands/get_temps`. Pass: `smokerTemp` is
       within about 5 °F of a room thermometer (most rooms: 60 to 80), and the other four are `null`.
-- [ ] `journalctl -u meatgeek-controller -n 5 --no-pager | grep "probe window"`: Smoker's
+- [ ] `journalctl -u meatgeek-controller -n 20 --no-pager | grep "probe window"`: Smoker's
       `resAverageQueue` is about 1,040 to 1,120 (Ω: a Pt1000 between 10 and 30 °C).
 - [ ] Hold the probe's tip in your hand for 30 seconds and run `get_temps` again: `smokerTemp` has
       risen.
@@ -263,8 +278,8 @@ stands upright and its plastic is flat on the board, reheat to fix if needed, th
 - Care: a right-angle switch: press it down until its body sits **flush** on the board, before you
   solder, and keep it pressed while you tack the first peg. Tilted, the plunger misses the case's
   button. Pin 2 is ground with the normal relief.
-- [ ] Check, with the HAT on the running Pi: `pinctrl set 5 ip pu`, then `pinctrl get 5` ends in `hi`;
-      hold the button down and run `pinctrl get 5` again: it ends in `lo` (GPIO5, active low). The
+- [ ] Check, with the HAT on the running Pi: `pinctrl set 5 ip pu`, then `pinctrl get 5` shows `| hi`;
+      hold the button down and run `pinctrl get 5` again: it shows `| lo` (GPIO5, active low). The
       case's own button check is in [the case README](../case/README.md#check-the-button-wall-test-piece-on-the-soldered-hat).
 
 ## 4. Checks after each part, and how to spot a bad joint
@@ -298,6 +313,8 @@ After each step: look at every joint of that part against the lists above, and c
 - One Port stays `null`, or reads far from the others with the same probe: that jack's three joints,
   then the four small parts in the block behind it.
 - D6 does not light: J1's pin 31 and its GND pins.
-- The LCD stays blank: the jumper cap on JP1, J8's four joints, then J1's pins 3 and 5 (SDA and SCL).
-- The button does not read `lo`: SW1's two pins (not the pegs), then J1's pin 29.
+- The LCD stays blank: the jumper cap on JP1, J8's four joints, then Q1 and Q2 (the level shifters by
+  J1), then J1's pins 3 and 5 (SDA and SCL).
+- The button does not read `lo`: SW1's two pins (not the pegs), then R17 (between SW1 and the Pi), then J1's
+  pin 29.
 - An e-ink display does not respond: J9's eight joints, then J1's pins 11, 18, 19, 22, 23 and 26.
