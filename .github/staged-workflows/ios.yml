@@ -23,8 +23,9 @@ name: iOS
 # iOS proof (apps/ios/MeatGeekLiveUITests/, apps/ios/scripts/run-live-proof.sh,
 # apps/ios/scripts/api-warm.mjs (#932), .github/workflows/ios-live-proof.yml)
 # runs that proof on its branch: the `live-proof` job dispatches
-# ios-live-proof.yml from main with ref=<branch>, waits for that run and finishes with its result, so the required `ios` check
-# is red until the proof passes. A fork's pull request never dispatches it (its
+# ios-live-proof.yml from main with ref=<branch>, waits for that run and
+# finishes with its result, so the required `ios` check is red until the proof
+# passes. A fork's pull request never dispatches it (its
 # token cannot, and the proof holds the acceptance user's secrets); `ios` fails
 # then and says why.
 on:

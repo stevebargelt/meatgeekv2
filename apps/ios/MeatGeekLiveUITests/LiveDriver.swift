@@ -171,7 +171,9 @@ final class LiveSteps {
 /// look that **started** at or after its deadline found nothing: a look that
 /// began before the deadline and ran past it is never the last one. Each
 /// wait therefore takes at most its bound, plus one poll interval, plus one
-/// look. It is never retried and the bound is never raised.
+/// look (step 6b's wait also spends the time of its one Springboard
+/// activation, #978). The wait is never restarted and the bound is never
+/// raised: that activation runs inside the same bound.
 enum LivePoll {
     /// Calls `look` every `every` until it returns a value, and returns that
     /// value; nil once a look that started at or after `deadline` returned
@@ -214,6 +216,34 @@ enum LivePoll {
     /// wait read `.runningBackground` 2.1 s after Home (iPhone 17, iOS 26.5).
     static func turningRunLoop(_ interval: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(interval))
+    }
+
+    /// #978: `holds`, and after each look that started at or after `retryAt`
+    /// found it false (before `deadline`), `retry` is offered the seconds
+    /// since `from`, until it once answers that it acted. The deadline does
+    /// not move. Returns whether it held and, when `retry` acted, those
+    /// seconds. Step 6b's Home press once did nothing: the app stayed
+    /// `runningForeground` the whole bound. `sleep` has no default: its one
+    /// caller reads `app.state`, which behind `Thread.sleep` never changes
+    /// (#899), so it must pass `turningRunLoop`.
+    static func holds(
+        by deadline: Date, retryingOnceAt retryAt: Date, from: Date, every: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void,
+        retry: (TimeInterval) -> Bool,
+        _ holds: () throws -> Bool
+    ) rethrows -> (held: Bool, retriedAfter: TimeInterval?) {
+        var retriedAfter: TimeInterval?
+        var started = now()
+        let held = try find(by: deadline, every: every, now: now, sleep: sleep, clearing: {
+            if retriedAfter == nil && started >= retryAt {
+                let after = now().timeIntervalSince(from)
+                if retry(after) { retriedAfter = after }
+            }
+        }) { () -> Bool? in
+            started = now()
+            return try holds() ? true : nil
+        } ?? false
+        return (held, retriedAfter)
     }
 
     /// `find` for a condition: whether `holds` became true by `deadline`.
