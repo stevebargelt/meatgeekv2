@@ -64,7 +64,11 @@ if ! git diff --quiet "origin/$BASE...HEAD" -- "$skill_paths" 2>/dev/null; then
 fi
 # The skill's last change on BASE: what is on the branch and not on BASE was ruled out above, so
 # a change that reached BASE after the branch was cut still waits for its own Doctor run.
-changed=$(git log -1 --format=%ct "origin/$BASE" -- "$skill_paths" 2>/dev/null || true)
+# A git log that fails is no answer: read as "never changed", it would let a stale pass count.
+if ! changed=$(git log -1 --format=%ct "origin/$BASE" -- "$skill_paths" 2>/dev/null); then
+  echo "the verify skill's last change on $BASE could not be read, so its last passing Doctor run may be stale"
+  exit 0
+fi
 ran=$(jq -r '.createdAt | fromdateiso8601' <<<"$latest")
 if [[ -n "$changed" ]] && (( ran < changed )); then
   echo "the verify skill changed after its last passing Doctor run ($doctor_wf), so that pass is stale"

@@ -56,21 +56,34 @@ enum LiveBound {
     /// its sender, connects simdevice to IoT Hub through DPS (a few seconds;
     /// the runner's twin sync allows 60 s) and sends 5 Readings with no gap.
     static let burst: TimeInterval = 95
-    /// #879: from the burst's `sent` to the stored chart holding it, waited
-    /// out in full (the proof holds no API token to ask the chart). The
-    /// rollup's change feed polls every 30 s once drained
-    /// (`feedPollDelay` in apps/api/src/functions/temperatures/rollup-temperatures.ts),
-    /// then folds the batch in one write; 5 s is room for IoT Hub's route to
-    /// Cosmos and that write. A run that comes back too early says so: the
-    /// proof's pull to refresh then does not show the burst either.
+    /// #879: how long the app stays in the background after the burst's
+    /// `sent`, so the chart can hold the burst by the time it comes back and
+    /// its catch-up read can show it with no pull to refresh. The rollup's
+    /// change feed polls every 30 s once drained (`feedPollDelay` in
+    /// apps/api/src/functions/temperatures/rollup-temperatures.ts), then
+    /// folds the batch in one write; 5 s is room for IoT Hub's route to
+    /// Cosmos and that write. A later rollup is waited for by looking
+    /// (`rollupCap`), not by a longer sleep.
     static let rollup: TimeInterval = 35
+    /// #960: from the burst's `sent` to the cook screen's chart showing it
+    /// after pulls to refresh (step 6d), when the catch-up read came before
+    /// the rollup had stored it. On dev's Flex Consumption the feed's host
+    /// drains and restarts every few minutes, and a restarted host starts and
+    /// leases before it folds anything: runs 49210486482 and 49318093161 had
+    /// no burst on the chart 65 s after it was sent.
+    static let rollupCap: TimeInterval = 150
+    /// #960: step 6d pulls to refresh about this often while it waits for
+    /// the burst; between pulls it looks every `poll`.
+    static let refreshPace: TimeInterval = 10
     /// #881: from the runner's `sent` (the burst, the run's last Reading) to
     /// the live badge reading Online or Offline. The panel is Live for 3
     /// reading intervals after the Reading (90 s at the Device's default 30 s:
     /// a claim stores the default), then reads the Device's state at its next
     /// re-read of GET /devices (`deviceRereadInterval`, 30 s): 120 s, and 30 s
     /// for that request on a cold Function App. Step 6's rollup wait and its
-    /// chart check spend about 40 s of it, so step 7 adds at most about 110 s.
+    /// chart check spend about 40 s of it, so step 7 adds at most about 110 s;
+    /// when 6d waits out a late rollup (#960) they can spend all of it
+    /// (`rollupCap`), and step 7 then takes one look at the badge.
     static let leftLive: TimeInterval = 150
     /// #881: how much older than the runner's `sent` the burst's Readings can
     /// be: stamped from when its simdevice started, which connects to IoT Hub
@@ -240,6 +253,36 @@ enum LivePoll {
     }
 }
 
+/// #960: `LivePoll.find` that pulls to refresh while it waits: after a look
+/// that found nothing before the deadline, `refresh` runs when none has run
+/// yet or the last ran `every` or more ago. Returns what `look` found, or
+/// nil, how many refreshes it made, and how long it waited.
+enum LiveRefresh {
+    struct Outcome<T> {
+        let found: T?
+        let refreshes: Int
+        let waited: TimeInterval
+    }
+
+    static func find<T>(
+        by deadline: Date, every pace: TimeInterval = LiveBound.refreshPace, poll: TimeInterval = LiveBound.poll,
+        now: () -> Date = { Date() }, sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        refresh: () -> Void, look: () throws -> T?
+    ) rethrows -> Outcome<T> {
+        let started = now()
+        var refreshes = 0
+        var last: Date?
+        let found = try LivePoll.find(by: deadline, every: poll, now: now, sleep: sleep, clearing: {
+            let at = now()
+            if let last, at.timeIntervalSince(last) < pace { return }
+            refresh()
+            refreshes += 1
+            last = at
+        }, look: look)
+        return Outcome(found: found, refreshes: refreshes, waited: now().timeIntervalSince(started))
+    }
+}
+
 /// #469: the cook screen is a SwiftUI `List`, which builds a row only once it
 /// scrolls into view. A row below the live panel and a long cook's chart (the
 /// status, Stop cook, the connection log) is not in the hierarchy, so no
@@ -312,6 +355,24 @@ enum Live {
         guard LivePoll.holds(by: Date().addingTimeInterval(bound), { element.exists }) else {
             throw LiveFailure("\(what) did not appear within \(Int(bound)) s")
         }
+    }
+
+    /// Waits up to `LiveBound.app` for the tab `title` and taps it. #980: on
+    /// the iOS 26.5 runtime the tab bar's buttons do not carry the
+    /// identifier `id` that `SignedInView` puts on each `Tab` (macos-26's
+    /// runtime does), so the tab bar's button named `title` counts too, as
+    /// in MeatGeekUITests' `openTab`. Prints which one it tapped.
+    static func openTab(_ app: XCUIApplication, id: String, title: String) throws {
+        let byID = app.buttons[id]
+        let byTitle = app.tabBars.buttons[title]
+        // One key names the identifier match, in the log and in the choice of button.
+        let idKey = "button \(id)"
+        let found = try firstOf("the \(title) tab", bound: LiveBound.app, [
+            (idKey, { byID.exists }),
+            ("tab bar button \(title)", { byTitle.exists }),
+        ])
+        print("the \(title) tab: tapped the \(found)")
+        (found == idKey ? byID : byTitle).tap()
     }
 
     /// Every keystroke the proof types goes through here (#921), as in
