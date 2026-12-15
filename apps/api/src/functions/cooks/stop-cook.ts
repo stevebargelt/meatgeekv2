@@ -16,7 +16,8 @@ import {
 import type { CooksRepository } from '../../shared/cosmos/cooks-repository';
 import { getCooksRepository } from './get-cooks-repository';
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
-import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
+import { chargeAfterError } from '../../shared/cosmos/request-charge';
+import { correlationIdOf, errorBody, jsonResponse, validationError } from './cooks-http';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
 import {
   defaultLockScreenActivity,
@@ -98,23 +99,6 @@ export const defaultStopCookDeps: StopCookDeps = {
   lockScreen: defaultLockScreenActivity,
 };
 
-function jsonResponse(
-  status: number,
-  body: unknown,
-  correlationId: string,
-  requestCharge: number | undefined
-): HttpResponseInit {
-  return {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Request-ID': correlationId,
-      ...requestChargeHeaders(requestCharge),
-    },
-    jsonBody: body,
-  };
-}
-
 export async function stopCookHandler(
   request: HttpRequest,
   context: InvocationContext,
@@ -124,7 +108,7 @@ export async function stopCookHandler(
 
   // Correlation id propagates from the inbound request when present, else the
   // Functions invocation id (matches start-cook).
-  const correlationId = request.headers.get('X-Request-ID') ?? context.invocationId;
+  const correlationId = correlationIdOf(request, context);
 
   // The cooks partition value comes SOLELY from the authenticated Easy Auth
   // principal — never from the body, the query string, or a fabricated tenant.
@@ -140,15 +124,7 @@ export async function stopCookHandler(
   if (!cookId || cookId.trim().length === 0) {
     // Defensive: the route binds `{cookId}`, so this is unreachable in the
     // deployed app, but an empty id must never be addressed against Cosmos.
-    return {
-      status: 400,
-      headers: { 'Content-Type': 'application/json', 'X-Request-ID': correlationId },
-      jsonBody: {
-        error: 'VALIDATION_ERROR',
-        message: 'Missing required path parameter: cookId',
-        requestId: context.invocationId,
-      },
-    };
+    return validationError('Missing required path parameter: cookId', correlationId, context);
   }
 
   let spent = 0;
@@ -165,7 +141,7 @@ export async function stopCookHandler(
     if (!existing.cook) {
       return jsonResponse(
         404,
-        { error: 'NOT_FOUND', message: 'Cook not found', requestId: context.invocationId },
+        errorBody('NOT_FOUND', 'Cook not found', context),
         correlationId,
         spent
       );
@@ -198,11 +174,7 @@ export async function stopCookHandler(
     context.error('stopCook failed: cosmos_stop_failed');
     return jsonResponse(
       500,
-      {
-        error: 'INTERNAL_SERVER_ERROR',
-        message: 'Failed to stop cook',
-        requestId: context.invocationId,
-      },
+      errorBody('INTERNAL_SERVER_ERROR', 'Failed to stop cook', context),
       correlationId,
       chargeAfterError(spent, error)
     );
@@ -213,7 +185,7 @@ export async function stopCookHandler(
   if (!stopped) {
     return jsonResponse(
       404,
-      { error: 'NOT_FOUND', message: 'Cook not found', requestId: context.invocationId },
+      errorBody('NOT_FOUND', 'Cook not found', context),
       correlationId,
       spent
     );

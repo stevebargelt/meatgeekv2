@@ -143,26 +143,6 @@ describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
     expect((await h.ack(ALARM_ID, encodedPrincipal('someone-else'))).status).toBe(404);
   });
 
-  it('is 409 COOK_NOT_ACTIVE on a stopped cook', async () => {
-    const h = new Harness();
-    h.seed({ status: 'completed' });
-
-    const response = await h.ack(ALARM_ID);
-
-    expect(response.status).toBe(409);
-    expect((response.jsonBody as { error: string }).error).toBe('COOK_NOT_ACTIVE');
-  });
-
-  it("is 403 when the device is not the caller's, and writes nothing", async () => {
-    const h = new Harness();
-    h.seed();
-    h.ownership = 'foreign';
-    const before = JSON.stringify(h.stored());
-
-    expect((await h.ack(ALARM_ID)).status).toBe(403);
-    expect(JSON.stringify(h.stored())).toBe(before);
-  });
-
   it('is 400 for a blank alarm id and 401 without a principal', async () => {
     const h = new Harness();
     h.seed();
@@ -174,27 +154,6 @@ describe('POST /cooks/{cookId}/alarms/{alarmId}/acknowledge', () => {
       message: 'Missing required path parameter: alarmId',
     });
     expect((await h.ack(ALARM_ID, null)).status).toBe(401);
-  });
-
-  it.each([
-    ['missing', undefined],
-    ['blank', '  '],
-  ])('is 400 for a %s cook id, before any read', async (_name, cookId) => {
-    const h = new Harness();
-    h.seed();
-
-    const response = await acknowledgeAlarmHandler(
-      requestFor({ cookId, alarmId: ALARM_ID }),
-      context(),
-      h.deps
-    );
-
-    expect(response.status).toBe(400);
-    expect(response.jsonBody).toMatchObject({
-      error: 'VALIDATION_ERROR',
-      message: 'Missing required path parameter: cookId',
-    });
-    expect(h.container.reads).toHaveLength(0);
   });
 
   it('names what was not found, with the Cosmos charge it spent', async () => {

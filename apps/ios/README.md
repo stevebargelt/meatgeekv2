@@ -266,10 +266,14 @@ and `error.type`; a cancelled one, or one refused because the User must sign
 in again, is not counted); `sign_in_success` (1 or 0
 per interactive sign-in, none when cancelled); and `reading_to_screen_ms` (a
 pushed Reading's Device timestamp to the live panel showing it). An export
-refused because the User is not signed in yet is held in memory, at most 20
-metrics, and goes out with the first export after sign-in, so a launch that
-needs an interactive sign-in still reports `app_launch_ms` (#766); one refused
-for any other reason is dropped. UI test mode
+refused because the User is not signed in yet, or one that failed in a way a
+resend can fix (a timeout, a dropped connection, no network, a 408, 429, 499 or
+5xx), is held in memory, at most 20 metrics, each point with its own time
+window, and goes out ahead of the next export, so a launch that needs an
+interactive sign-in still reports `app_launch_ms` (#766) and a sign-in whose
+export reached a starting Function App instance still reports
+`sign_in_success` (#974); one the API rejected (any other 4xx) is dropped,
+with what was held (`HoldingMetricExporter`). UI test mode
 records nothing. Screens do not hold the client:
 they call it through `SessionModel.perform`, which ends the session on a 401
 (see [Sign-in](#sign-in)). Each operation is a method named after its

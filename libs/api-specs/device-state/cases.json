@@ -1,0 +1,118 @@
+{
+  "$comment": "The shared table of Device state cases (#967, #951). Read libs/api-specs/device-state/README.md before editing.",
+  "liveWindowIntervals": 3,
+  "cases": [
+    {
+      "name": "a Reading 2 s old, connected, 30 s interval",
+      "connected": true,
+      "readingIntervalS": 30,
+      "readingAge": { "seconds": 2 },
+      "state": "live",
+      "badge": "Live · last Reading 2 s ago"
+    },
+    {
+      "name": "exactly the Live window, connected, 30 s interval",
+      "connected": true,
+      "readingIntervalS": 30,
+      "readingAge": { "liveWindows": 1 },
+      "state": "live",
+      "badge": "Live · last Reading 1 min 30 s ago"
+    },
+    {
+      "name": "exactly the Live window, not connected, 30 s interval",
+      "connected": false,
+      "readingIntervalS": 30,
+      "readingAge": { "liveWindows": 1 },
+      "state": "live",
+      "badge": "Live · last Reading 1 min 30 s ago"
+    },
+    {
+      "name": "one second past the Live window, connected, 30 s interval",
+      "connected": true,
+      "readingIntervalS": 30,
+      "readingAge": { "liveWindows": 1, "seconds": 1 },
+      "state": "online",
+      "badge": "Online · last Reading 1 min 31 s ago"
+    },
+    {
+      "name": "one second past the Live window, not connected, 30 s interval",
+      "connected": false,
+      "readingIntervalS": 30,
+      "readingAge": { "liveWindows": 1, "seconds": 1 },
+      "state": "offline",
+      "badge": "Offline · last Reading 1 min 31 s ago"
+    },
+    {
+      "name": "a Reading 2 s old, not connected, 5 s interval",
+      "connected": false,
+      "readingIntervalS": 5,
+      "readingAge": { "seconds": 2 },
+      "state": "live",
+      "badge": "Live · last Reading 2 s ago"
+    },
+    {
+      "name": "exactly the Live window, connected, 5 s interval",
+      "connected": true,
+      "readingIntervalS": 5,
+      "readingAge": { "liveWindows": 1 },
+      "state": "live",
+      "badge": "Live · last Reading 15 s ago"
+    },
+    {
+      "name": "one second past the Live window, connected, 5 s interval",
+      "connected": true,
+      "readingIntervalS": 5,
+      "readingAge": { "liveWindows": 1, "seconds": 1 },
+      "state": "online",
+      "badge": "Online · last Reading 16 s ago"
+    },
+    {
+      "name": "one second past the Live window, not connected, 5 s interval",
+      "connected": false,
+      "readingIntervalS": 5,
+      "readingAge": { "liveWindows": 1, "seconds": 1 },
+      "state": "offline",
+      "badge": "Offline · last Reading 16 s ago"
+    },
+    {
+      "name": "a 30 s interval's window is far past at a 5 s interval",
+      "connected": true,
+      "readingIntervalS": 5,
+      "readingAge": { "seconds": 90 },
+      "state": "online",
+      "badge": "Online · last Reading 1 min 30 s ago"
+    },
+    {
+      "name": "ten minutes past the Live window, connected, 30 s interval",
+      "connected": true,
+      "readingIntervalS": 30,
+      "readingAge": { "liveWindows": 1, "seconds": 600 },
+      "state": "online",
+      "badge": "Online · last Reading 11 min 30 s ago"
+    },
+    {
+      "name": "two hours old, not connected, 30 s interval",
+      "connected": false,
+      "readingIntervalS": 30,
+      "readingAge": { "seconds": 7500 },
+      "state": "offline",
+      "badge": "Offline · last Reading 2 h 5 min ago"
+    },
+    {
+      "name": "no Reading at all, connected",
+      "connected": true,
+      "readingIntervalS": 30,
+      "readingAge": null,
+      "state": "online",
+      "badge": "Online · no Readings yet"
+    },
+    {
+      "name": "no Reading at all, not connected",
+      "connected": false,
+      "readingIntervalS": 5,
+      "readingAge": null,
+      "state": "offline",
+      "badge": "Offline · no Readings yet"
+    }
+  ]
+}

@@ -16,7 +16,7 @@ import type { CooksRepository, StoredCookDocument } from '../../shared/cosmos/co
 import { getDeviceOwnership, type DeviceOwnership } from '../../shared/cosmos/devices-repository';
 import { chargeAfterError, requestChargeHeaders } from '../../shared/cosmos/request-charge';
 import { syncDeviceTwin, type SyncDeviceTwin } from '../../shared/iothub/device-twin-sync';
-import { correlationIdOf, readJsonBody } from '../devices/devices-http';
+import { correlationIdOf, readJsonBody } from './cooks-http';
 import {
   DEFAULT_SMOKER_RANGE,
   invalidSmokerRange,

@@ -3,6 +3,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 
+import { LIVE_WINDOW_INTERVALS } from '@meatgeekv2/api-specs';
+
 import {
   ClaimCodeError,
   DEFAULT_WEB_BASE_URL,
@@ -1147,12 +1149,11 @@ describe('the dropped connection (#878)', () => {
       expect(PROOF_LIVE_WINDOW_MS).toBe(30_000);
     });
 
-    it("the 30 s window is the web panel's own rule: Live for 3 reading intervals", () => {
+    it("the 30 s window is the contract's: Live for LiveWindowIntervals reading intervals, which the web panel reads (#956)", () => {
+      expect(PROOF_LIVE_WINDOW_MS).toBe(LIVE_WINDOW_INTERVALS * PROOF_READING_INTERVAL_S * 1000);
       const panel = readFileSync(resolve(__dirname, '../../web/src/live/live-panel.tsx'), 'utf8');
-      expect(panel).toContain('const LIVE_AFTER_INTERVALS = 3;');
-      expect(panel).toContain(
-        'const pollingS = loaded?.configuration?.pollingInterval ?? DEFAULT_POLLING_INTERVAL_S;'
-      );
+      expect(panel).toContain('liveWindowIntervals: LIVE_WINDOW_INTERVALS,');
+      expect(panel).toContain('readingIntervalS: loaded?.configuration?.pollingInterval,');
     });
 
     it('reads every 500 ms until the panel says Online or Offline with the Reading age', async () => {

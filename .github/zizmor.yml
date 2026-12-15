@@ -40,6 +40,9 @@ rules:
       # DESIGN: agent-vercel-preview.yml installs the Vercel CLI globally in each job;
       # no lockfile covers a global CLI (install-agent-action).
       - agent-vercel-preview.yml
+      # DESIGN: vercel-preview-env.yml installs the Vercel CLI at the exact
+      # version in VERCEL_CLI_VERSION, as web-deploy-prod.yml does.
+      - vercel-preview-env.yml
 
   excessive-permissions:
     ignore:

@@ -609,8 +609,9 @@ export async function waitForStoredDip(
  */
 export const PROOF_READING_INTERVAL_S = 10;
 /**
- * The Live window at {@link PROOF_READING_INTERVAL_S}: 3 reading intervals
- * (apps/web/src/live/live-panel.tsx `LIVE_AFTER_INTERVALS`).
+ * The Live window at {@link PROOF_READING_INTERVAL_S}: 3 reading intervals,
+ * the contract's `LiveWindowIntervals` that the web panel reads
+ * (apps/web/src/live/live-panel-model.ts). helpers.test.ts fails when they part.
  */
 export const PROOF_LIVE_WINDOW_MS = 3 * PROOF_READING_INTERVAL_S * 1000;
 

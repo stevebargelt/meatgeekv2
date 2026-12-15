@@ -421,11 +421,12 @@ model {
             deleted as for target notifications.
           '''
         }
-        silenceLog = component 'device silence log' {
+        silenceLog = component 'Device Quiet log' {
           technology 'Timer trigger'
           description '''
-            deviceSilence (#231, #427): logs, for the device-silent-during-cook log alert, how many
-            devices hold an active cook and have sent no Reading for 10 minutes. It writes nothing.
+            deviceQuiet (#231, #427, #958): logs, for the Device quiet during a Cook log alert
+            (GLOSSARY.md's Device Quiet; not the Device Silent Alarm), how many devices hold an
+            active cook and have sent no Reading for 10 minutes. It writes nothing.
           '''
         }
         activityRestart = component 'lock-screen restart' {
@@ -601,8 +602,8 @@ model {
             ingestion-cap-reached fires when _LogOperation has an OverQuota row in 30 minutes,
             checked every 15 minutes. ingestion-near-cap fires when billable Usage over a trailing
             24 hours passes 80% of the daily cap (1600 MB in dev), checked hourly. The cap rule
-            was proven to fire on 2026-11-25 (HAR-179). device-silent-during-cook (#231) fires
-            when the API's deviceSilence timer line in FunctionAppLogs shows silent= above 0 in
+            was proven to fire on 2026-11-25 (HAR-179). Device quiet during a Cook
+            (device-silent-during-cook, #231, #958) fires when the API's deviceQuiet timer line in FunctionAppLogs shows silent= above 0 in
             10 minutes, checked every 5 minutes; proven to fire on dev's real Cooks (#847). The User-journey
             objectives (#598): api-success, lock-screen-activity-updates, reading-to-screen and,
             with browser RUM, sign-in-success. The iOS app's are a Prometheus rule group (ios-rum:
@@ -1236,6 +1237,17 @@ model {
       '''
     }
 
+    previewEnv = workflow 'Vercel Preview env' {
+      #live
+      technology '.github/workflows/vercel-preview-env.yml, Vercel CLI, environment vercel-preview'
+      description '''
+        Lists the Vercel project's Preview environment variables by name, a URL by its host only,
+        and fails when a value names prod (#969). The web build reads none of them (its API
+        and sign-in come from `apps/web/public/config.json`), so this is the record. Runs on the
+        push that changes it and by hand.
+      '''
+    }
+
     prodDeploy = workflow 'Prod deploys (off)' {
       #scaffold
       technology '.github/workflows/app-deploy-prod.yml, infra-deploy-prod.yml, environment production'
@@ -1449,6 +1461,7 @@ model {
   team -> delivery.testRepeat 'pull requests'
   team -> delivery.agents 'labels issues ready-for-agent, reads and merges the agents\' pull requests'
   delivery.webDeploy -> vercel 'vercel build --prod, then vercel deploy --prebuilt --prod'
+  delivery.previewEnv -> vercel 'vercel pull --environment=preview (names and URL hosts only)'
   delivery.collectorRelease -> meatgeek.edge.otelcol 'release collector-v<version>, installed by onboarding (onboard-pi.sh)'
   delivery.apply -> meatgeek 'terraform apply (dev)'
   delivery.deploy -> meatgeek.cloud.api 'publishes the bundle'

@@ -311,20 +311,24 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "ingestion_near_cap" {
 }
 
 # -----------------------------------------------------------------------------
-# Device Silent during an Active Cook. The API's deviceSilence timer
-# (apps/api/src/functions/devices/device-silence.ts) joins active Cooks (Cosmos)
-# with each Device's newest Reading (#427) every 5 minutes and logs one line of
-# counts, e.g.
-#   deviceSilence activeCooks=1 silent=1 reporting=0 unknown=0 silentDevices=<id>
+# Device quiet during a Cook (GLOSSARY.md's Device Quiet, #958): an operator
+# alert, not the Owner's Device Silent Alarm (2 minutes, with the claim bound).
+# The API's deviceQuiet timer (apps/api/src/functions/devices/device-quiet.ts)
+# joins active Cooks (Cosmos) with each Device's newest Reading (#427) every
+# 5 minutes and logs one line of counts, e.g.
+#   deviceQuiet activeCooks=1 silent=1 reporting=0 unknown=0 silentDevices=<id>
 # This fires when the largest silent= in the last 10 minutes is above 0.
 # Stateful. The IoT Hub Connections log cannot tell which Devices have a Cook.
+# The resource name and address keep "device-silent": name forces a replace,
+# so #958 changed only display_name, description and the query's marker.
 # -----------------------------------------------------------------------------
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "device_silent_during_cook" {
   name                = "${var.resource_prefix}-device-silent-during-cook"
   resource_group_name = var.resource_group_name
   location            = var.location
   scopes              = [var.log_analytics_workspace_id]
-  description         = "A device with an active cook has sent no reading for 10 minutes or more, connected to IoT Hub or not. Check the device: power, network, the probe board, and the meatgeek-pusher service (systemctl status meatgeek-pusher). If the cook is over, stop it in the app; the alert resolves after the next evaluations see silent=0 (up to about 30 minutes). The deviceSilence line in FunctionAppLogs has the counts and, in silentDevices=, the ids of the silent devices."
+  display_name        = "Device quiet during a Cook"
+  description         = "Device quiet during a Cook: a device with an active cook has sent no reading for 10 minutes or more, connected to IoT Hub or not. This is the operator alert, not the Owner's Device Silent Alarm (2 minutes). Check the device: power, network, the probe board, and the meatgeek-pusher service (systemctl status meatgeek-pusher). If the cook is over, stop it in the app; the alert resolves after the next evaluations see silent=0 (up to about 30 minutes). The deviceQuiet line in FunctionAppLogs has the counts and, in silentDevices=, the ids of the quiet devices."
   severity            = 2
 
   evaluation_frequency    = "PT5M"
@@ -332,7 +336,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "device_silent_during_
   auto_mitigation_enabled = true
 
   criteria {
-    query                   = "FunctionAppLogs | where Message startswith \"deviceSilence \" | extend SilentDevices = toint(extract(@\"silent=(\\d+)\", 1, Message)) | summarize SilentDevices = max(SilentDevices)"
+    query                   = "FunctionAppLogs | where Message startswith \"deviceQuiet \" | extend SilentDevices = toint(extract(@\"silent=(\\d+)\", 1, Message)) | summarize SilentDevices = max(SilentDevices)"
     time_aggregation_method = "Maximum"
     metric_measure_column   = "SilentDevices"
     operator                = "GreaterThan"

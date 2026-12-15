@@ -155,7 +155,8 @@ Review rules (stored shapes, clear-then-set, claims, fakes, units): [CODING_STAN
   - After any change under `libs/api-specs/spec/`, run `npx nx run api-specs:bundle-ios` and commit
     `apps/ios/MeatGeekKit/Sources/MeatGeekAPI/openapi.yaml`. `nx test api-specs` fails while it is stale.
   - `libs/api-specs/src/generated/` is not committed. `npx nx generate-types api-specs` writes it, and `web`'s
-    build, lint, typecheck and test run it first.
+    build, lint, typecheck and test run it first; so do `api`'s and `api-specs`' targets, since the API reads the
+    contract's `LIVE_WINDOW_INTERVALS` (`libs/api-specs/src/index.ts`, typed by the generated schema).
 - Lockfiles: write `package-lock.json` with the pinned npm (`corepack npm install ...`); see
   [npm and the lockfile](docs/development/ci-cd.md#npm-and-the-lockfile).
   Terraform providers are locked by committed `.terraform.lock.hcl` files (root and each tested module), and CI inits
